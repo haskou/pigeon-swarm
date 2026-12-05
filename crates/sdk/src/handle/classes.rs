@@ -4,6 +4,9 @@
 
 use std::time::Duration;
 
+use pigeon_core::handle_publication::Published as WantedUsername;
+use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
+
 use super::{
     delivery::{Handed, Ticket},
     error::HandleError,
@@ -13,6 +16,7 @@ use super::{
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
+    username_status::UsernameStatus,
     wire::{wire_public, wire_secret},
 };
 use crate::{
@@ -25,9 +29,11 @@ use crate::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
     own_recheck::NetworkNodes,
+    profile::username::{AccountHandle, HandleLookup, UsernameOutcome},
 };
 
 // Public: each has `Debug`, which `wire_public!` asserts.
+wire_public!(AccountHandle);
 wire_public!(AccountId);
 wire_public!(AddedContact);
 wire_public!(DeliveryState);
@@ -38,6 +44,9 @@ wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
 wire_public!(Duration);
 wire_public!(HandleError);
+wire_public!(HandleLookup);
+wire_public!(HandleName);
+wire_public!(HandleSuffix);
 wire_public!(HistoryCursor);
 wire_public!(HistoryPageSize);
 wire_public!(LinkedView);
@@ -61,6 +70,9 @@ wire_public!(RotationRunReport);
 wire_public!(SafetyNumber);
 wire_public!(SendReport);
 wire_public!(TransportError);
+wire_public!(UsernameOutcome);
+wire_public!(UsernameStatus);
+wire_public!(WantedUsername);
 wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed

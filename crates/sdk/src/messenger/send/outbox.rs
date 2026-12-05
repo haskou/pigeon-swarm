@@ -528,28 +528,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         })
     }
 
-    /// The state of the copy `id` of the message to device `device_id` of the contact `account`,
-    /// as the outbox holds it now ([`DeliveryState`](super::DeliveryState)): queued, or the state
-    /// of its finished record; `None` for a copy that never existed, whose finished record was
-    /// pruned, or that was queued for a key that no longer holds the device id in the stored list
-    /// (the address of a copy is computed from the active holder, never read from a row).
+    /// The state of the copy `id` of a message, as the outbox holds it now
+    /// ([`DeliveryState`](super::DeliveryState)): queued, or the state of its finished record;
+    /// `None` for a copy that never existed or whose finished record was pruned. The id is 16
+    /// random bytes drawn once per copy, so it names the copy by itself, also after the key that
+    /// held the device id was revoked or replaced.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the profile cannot read its records.
-    pub fn outbox_state(
-        &self,
-        account: &crate::identifiers::AccountId,
-        device_id: crate::identifiers::DeviceId,
-        id: &MessageId,
-    ) -> Result<Option<super::DeliveryState>, SdkError> {
-        let Some(contact) = self.profile.contact_crypto(account.as_crypto())? else {
-            return Ok(None);
-        };
-        let Some(holder) = contact.holder_of(device_id.to_crypto()) else {
-            return Ok(None);
-        };
-        let address = SessionRecordAddress::of(&holder)?;
-        let state = self.profile.queue_state(&address, &id.to_core())?;
+    pub fn outbox_state(&self, id: &MessageId) -> Result<Option<super::DeliveryState>, SdkError> {
+        let state = self.profile.copy_state(&id.to_core())?;
         Ok(state.map(super::DeliveryState::from_core))
     }
 }

@@ -181,6 +181,37 @@ fn published_at_may_be_ahead_by_the_skew_and_not_one_second_more() {
 }
 
 #[test]
+fn a_time_is_usable_up_to_the_clock_plus_the_skew_and_not_one_second_more() {
+    let rules = rules();
+    for (stored, now, usable) in [
+        (NOW + SKEW, NOW, NOW + SKEW),
+        (NOW + SKEW + 1, NOW, 0),
+        (NOW, NOW, NOW),
+        (NOW - 1, NOW, NOW - 1),
+        (0, NOW, 0),
+        (u64::MAX, NOW, 0),
+        (u64::MAX, u64::MAX, u64::MAX),
+        (u64::MAX, u64::MAX - SKEW, u64::MAX),
+    ] {
+        assert_eq!(
+            rules.usable_published_at(stored, now),
+            usable,
+            "{stored} at {now}"
+        );
+    }
+}
+
+#[test]
+fn the_usable_bound_is_the_skew_of_the_rules() {
+    let reserved = ReservedNames::new(["pigeon"]).expect("canonical list");
+    for skew in [60, 3_600] {
+        let rules = HandleEntryRules::new(reserved.clone(), skew);
+        assert_eq!(rules.usable_published_at(NOW + skew, NOW), NOW + skew);
+        assert_eq!(rules.usable_published_at(NOW + skew + 1, NOW), 0);
+    }
+}
+
+#[test]
 fn an_entry_is_valid_for_ninety_days_and_not_one_second_more() {
     let account = account_a();
     let key = full_key(&account, "alice");

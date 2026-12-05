@@ -365,15 +365,20 @@ fn largest_blob(n: u8) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_writer_at_its_byte_cap_is_refused_and_another_mailbox_still_accepts() {
-    // Two slots over 2 MiB: every mailbox may hold 1 MiB.
-    let mut args = OPEN.to_vec();
+    // Four slots over 4 MiB: every mailbox may hold 1 MiB. Half of the total is the
+    // largest handle share, and it must hold the room of one account (1.4 MiB).
     // The intro budget is its own and may not go below 16 MiB.
-    args.extend([
+    let args = vec![
+        "--allow-new-mailboxes",
+        "--max-mailboxes",
+        "4",
         "--max-total-bytes",
-        "2097152",
+        "4194304",
+        "--max-handle-share-percent",
+        "50",
         "--intro-budget-bytes",
         "16777216",
-    ]);
+    ];
     let node = serve_v1(&args).await;
     let mut client = TestClient::new();
     let peer = client.connect(&node.addr).await;

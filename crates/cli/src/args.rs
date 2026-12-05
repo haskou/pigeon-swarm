@@ -39,6 +39,15 @@ pub enum Command {
     /// (ADR 0021 section 2.5), or else into its intro queue (section 2.7). The
     /// command fails when a device could not be reached.
     Send(SendArgs),
+    /// Send again the copies that no node took for the account of the contact
+    /// card, in the order they were queued, and say how many left.
+    ///
+    /// A message whose copies were queued because no node answered (see `send`)
+    /// stays queued in the profile; this command, and `send` to the same card,
+    /// send it again. Standard input is the password line (unless
+    /// `--password-file` supplies it) and nothing else. The command fails while
+    /// a copy is still queued.
+    Resend(ResendArgs),
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
     Receive(ReceiveArgs),
@@ -170,6 +179,23 @@ pub struct SendArgs {
     pub to: PathBuf,
     /// Where to write this device's own contact card (public data).
     pub card_out: Option<PathBuf>,
+}
+
+/// Arguments of `resend`.
+#[derive(Debug)]
+pub struct ResendArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// A reachable node, as for `send`: the first keeps this device's own
+    /// mailbox and the next different one takes the directory, bundle and
+    /// intro requests.
+    pub node: Vec<String>,
+    /// The network the copies were sent in, as the hexadecimal of its id (1 to
+    /// 255 bytes).
+    pub network: NetworkIdBytes,
+    /// Contact card of the recipient: the account whose copies are sent again
+    /// and the nodes to ask.
+    pub to: PathBuf,
 }
 
 /// Arguments of `receive`.

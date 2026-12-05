@@ -129,13 +129,28 @@ pub(super) fn queued_identity(name: &str) -> Option<QueuedIdentity> {
     let (address, sequence_hex) = before_id.rsplit_once('.')?;
     let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
     let sequence_bytes: [u8; 8] = unhex(sequence_hex)?.try_into().ok()?;
-    let key = StoredAddressKey::parse(address)?;
-    let device_id = address.get(key.key_prefix().len()..)?;
-    is_canonical_device_id(device_id).then(|| QueuedIdentity {
+    is_canonical_address(address).then(|| QueuedIdentity {
         terminal_name: format!("{TERMINAL_PREFIX}{address}.{id_hex}"),
         id,
         sequence: u64::from_be_bytes(sequence_bytes),
     })
+}
+
+/// The message id of the finished record name `name`, or `None` when it is not
+/// exactly `outbox.t.v1.<canonical address>.<32 lower-case hex digits>`.
+pub(super) fn terminal_identity(name: &str) -> Option<MessageId> {
+    let rest = name.strip_prefix(TERMINAL_PREFIX)?;
+    let (address, id_hex) = rest.rsplit_once('.')?;
+    let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
+    is_canonical_address(address).then_some(id)
+}
+
+/// Whether `address` is a session address as `SessionRecordAddress::as_str`
+/// writes it: a canonical key part followed by a canonical device id.
+fn is_canonical_address(address: &str) -> bool {
+    StoredAddressKey::parse(address)
+        .and_then(|key| address.get(key.key_prefix().len()..))
+        .is_some_and(is_canonical_device_id)
 }
 
 /// A device id as `SessionRecordAddress` writes it: a decimal number from 1 to

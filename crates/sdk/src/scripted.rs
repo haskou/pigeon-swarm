@@ -191,7 +191,10 @@ impl MemoryDirectory {
                     one_time_prekey: self.one_time_prekeys.pop_front(),
                 },
             ),
-            DirectoryRequest::Unreadable(_) => DirectoryResponse::error(ErrorCode::Invalid),
+            DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::Unreadable(_) => DirectoryResponse::error(ErrorCode::Invalid),
         }
     }
 }

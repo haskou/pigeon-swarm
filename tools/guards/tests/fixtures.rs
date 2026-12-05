@@ -499,8 +499,8 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold
-/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates` is the exception: it holds
-/// probe sources that `tests/lint_gates.rs` builds in `temp_dir`, not workspaces.
+/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates`, `key-recipes` and `census`
+/// are the exceptions: probe sources and data files that their own tests read, not workspaces.
 const FIXTURE_CONTAINERS: &[&str] = &[
     "adversarial",
     "bad-crypto-exceptions",

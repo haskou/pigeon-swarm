@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use pigeon_crypto::{
-    account::AccountId, error::RecordError, identity_records::identity_doc::account_of_doc,
-    safety_number::SafetyNumber, work_count,
+    account::AccountId, error::RecordError, handle::name::HandleName,
+    identity_records::identity_doc::account_of_doc, safety_number::SafetyNumber, work_count,
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::RecordKind;
@@ -20,6 +20,7 @@ use crate::{
     profile::{
         ContactTrust,
         own_observation::tests::{Scene, device},
+        username::AccountHandle,
     },
     test_mesh::{Ask, Mesh},
     test_profile_net::{Peer, Served},
@@ -472,4 +473,85 @@ async fn re_adding_a_changed_contact_reports_changed() {
 
     assert!(again.trust().verified());
     assert!(again.trust().changed());
+}
+
+/// The entry a lookup of a username found for `account`.
+fn found(account: &AccountId) -> AccountHandle {
+    AccountHandle {
+        account_id: *account.as_bytes(),
+        name: HandleName::from_canonical(b"bob").unwrap(),
+        version: 1,
+        published_at: 1_800_000_000,
+    }
+}
+
+/// The roles of one node at `address`, which takes both classes.
+fn roles_at(address: &str) -> NodeRoles {
+    NodeRoles::choose(&[address.to_owned()]).unwrap()
+}
+
+#[tokio::test]
+async fn a_found_entry_becomes_a_contact_through_the_checks_of_a_card() {
+    let scene = device_of_an_account();
+    let bob = Peer::new(BOB_SEED);
+    let node = address(1);
+    let mesh = serving(&node, &bob.account_id(), &bob.served(1));
+    let messenger = messenger(mesh.clone(), &scene);
+
+    let added = messenger
+        .add_contact_from_entry(&found(&bob.account_id()), &roles_at(&node))
+        .await
+        .unwrap();
+
+    assert_eq!(added.account_id().to_crypto(), bob.account_id());
+    assert_eq!(added.trust(), ContactTrust::default());
+    let expected = SafetyNumber::between(&scene.keys(), &bob.keys()).unwrap();
+    assert_eq!(added.safety_number().digits(), expected.digits());
+    assert!(
+        scene
+            .profile
+            .is_correspondent_crypto(&bob.account_id())
+            .unwrap()
+    );
+    let bob_account = *bob.account_id().as_bytes();
+    assert_eq!(
+        mesh.asks(),
+        [
+            (node.clone(), Ask::Doc(bob_account)),
+            (node, Ask::List(bob_account)),
+        ],
+        "the document and the list are asked of the directory node of the roles, nothing else"
+    );
+    assert_eq!(mesh.other_requests(), 0);
+}
+
+#[tokio::test]
+async fn an_entry_whose_served_identity_doc_does_not_hash_to_its_account_stores_nothing() {
+    let scene = device_of_an_account();
+    let (carol_entry, bob) = (Peer::new(CAROL_SEED), Peer::new(BOB_SEED));
+    let node = address(1);
+    // The node answers the account of the entry with the records of Bob.
+    let mesh = serving(&node, &carol_entry.account_id(), &bob.served(1));
+    let messenger = messenger(mesh.clone(), &scene);
+    let one_number = hashed_bytes_of_one_safety_number();
+    work_count::reset();
+
+    let added = messenger
+        .add_contact_from_entry(&found(&carol_entry.account_id()), &roles_at(&node))
+        .await;
+
+    assert!(
+        matches!(
+            added,
+            Err(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
+        ),
+        "{:?}",
+        added.err()
+    );
+    nothing_stored(&scene, &[&carol_entry, &bob]);
+    assert!(
+        work_count::take().hashed_bytes < one_number,
+        "no safety number was computed for an entry that proved nothing"
+    );
+    assert_eq!(mesh.asks().len(), 1, "nothing is asked after the claim");
 }

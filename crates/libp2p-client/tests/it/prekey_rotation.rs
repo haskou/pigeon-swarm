@@ -19,6 +19,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support::bundle_wire::BundleDirectory;
+use crate::support::username::roles_of;
 use pigeon_sdk::AccountId;
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -47,10 +48,6 @@ const WAIT: Duration = Duration::from_secs(30);
 const PERIOD: Duration = Duration::from_hours(30 * 24);
 const GRACE: Duration = Duration::from_hours(30 * 24);
 const DAY: Duration = Duration::from_hours(24);
-
-fn roles_of(address: &str) -> NodeRoles {
-    NodeRoles::choose(&[address.to_owned()]).unwrap()
-}
 
 // ---- the connector of a sender ------------------------------------------------
 

@@ -1171,7 +1171,7 @@ The sequence is assigned only inside the seal transaction (1 plus the largest of
 parsed into a send target; the one part read back is the account, strict lower hex. A row is read only after its name is
 recomputed from its value, its format, id, route, lengths and states are checked, and a value above the maximum length is refused
 before a field is parsed. A malformed row is never sent: the drain deletes it. The identity of a copy is (address, message id),
-which exists at most once over every q name and the t name. The byte cap is a sum of stored value lengths read inside the commit
+which exists at most once over every q name and the t name. `state_of_copy` reads the state of a copy by the id alone, over the names of every address, so a copy whose holder changed still reads as what ended it. The byte cap is a sum of stored value lengths read inside the commit
 transaction (`sum_value_lengths`, ADR 0028 section 2.1), never an in-memory tally. A copy type has no `Debug`, `Display` or
 `Serialize`; errors carry no name, address or blob; nothing is logged.
 
@@ -1234,16 +1234,12 @@ ratchet already moved, so the copy is a replay (`DuplicatedMessage`, permanent).
 3. The drop on an account seal exists as a function and a transaction test only (`cfg(test)`) until the seal path of card PS-536; the
    copies to the contacts of a sealed own account stop only when that card makes the drain refuse to run. There is no contact removal
    yet, so `Dropped(ContactGone)` fires only for a copy whose contact record is found missing at the resend.
-4. The drain is called by the owner of the handle (`Handle::resend_queued`); the CLI does not call it yet. Closer card PS-1847 (M1.5): a CLI resend command, driven by a test of its public entry.
-5. The state of a copy whose holder changed: a copy that a revocation dropped is read through the old address, so `Handle::outbox_state` answers
-   `None` for it (`Dropped(Revoked)` is readable in the store and sdk tests only). A UI must not word "dropped" from that answer. Closer card
-   PS-1846 (M1.5): a lookup of a copy by message id in `crates/store/src/outbox`, read by `Handle::outbox_state`.
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
-`crates/store/src/outbox.rs` (`copy.rs`, `ending.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
+`crates/store/src/outbox.rs` (`by_id.rs`, `copy.rs`, `ending.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
 `crates/sdk/src/profile/sessions/device_send/queue.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`copies.rs`, `routes.rs`),
 `crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`caps.rs`, `drops.rs`, `expiry.rs`,
-`forward_only.rs`, `pruning.rs`, `reserved_names.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`
+`forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`
 (`an_over_age_copy_ends_as_expired_though_no_node_answers_the_list`,
 `a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits_for_nothing`),
 `crates/libp2p-client/tests/it/revocation/queued_copies.rs`.

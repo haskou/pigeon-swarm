@@ -12,8 +12,10 @@
 //! spawned and nothing stays reserved.
 
 use pigeon_proto::directory::DirectoryRequest;
+use pigeon_proto::directory::handle_limits::MAX_FETCH_HANDLES_RESPONSE_BYTES;
 use pigeon_proto::directory::limits::{
-    MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
+    ENVELOPE_FRAMING_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES,
+    MAX_SMALL_RESPONSE_BYTES,
 };
 
 use super::response_budget::{ResponseHold, SharedBudget};
@@ -30,11 +32,16 @@ pub(super) const fn answer_reserve(request: &DirectoryRequest) -> usize {
         DirectoryRequest::FetchRecord { .. } => MAX_DIRECTORY_MESSAGE_BYTES,
         // A bundle and one one-time prekey.
         DirectoryRequest::FetchBundle { .. } => MAX_FETCH_BUNDLE_RESPONSE_BYTES,
+        // A page of whole handle records and the cursor.
+        DirectoryRequest::LookupHandle { .. } | DirectoryRequest::SearchHandles { .. } => {
+            MAX_FETCH_HANDLES_RESPONSE_BYTES + ENVELOPE_FRAMING_BYTES
+        }
         // A version, two counts or an error code, and the `INVALID` of a message
         // that is not a request.
         DirectoryRequest::PublishRecord { .. }
         | DirectoryRequest::PublishBundle(_)
         | DirectoryRequest::PublishPrekeys(_)
+        | DirectoryRequest::PublishHandle { .. }
         | DirectoryRequest::Unreadable(_) => MAX_SMALL_RESPONSE_BYTES,
     }
 }
@@ -81,5 +88,40 @@ impl DirectoryResponseBudget {
     #[cfg(test)]
     pub(super) fn held_by(&self, source: Option<SourcePrefix>) -> u64 {
         self.0.held_by(source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pigeon_proto::directory::HandleIndexKind;
+    use pigeon_proto::identity_records::NetworkId;
+
+    use super::*;
+
+    fn network() -> NetworkId {
+        NetworkId::new(b"net".to_vec()).unwrap()
+    }
+
+    #[test]
+    fn a_handle_read_reserves_a_page_of_records_and_a_handle_publish_a_small_answer() {
+        let page = MAX_FETCH_HANDLES_RESPONSE_BYTES + ENVELOPE_FRAMING_BYTES;
+        let lookup = DirectoryRequest::LookupHandle {
+            network_id: network(),
+            index_key: [1; 32],
+        };
+        let search = DirectoryRequest::SearchHandles {
+            network_id: network(),
+            name_key: [2; 32],
+            after_account_id: None,
+        };
+        let publish = DirectoryRequest::PublishHandle {
+            index_kind: HandleIndexKind::Name,
+            network_id: network(),
+            index_key: [3; 32],
+            record: vec![0; 1],
+        };
+        assert_eq!(answer_reserve(&lookup), page);
+        assert_eq!(answer_reserve(&search), page);
+        assert_eq!(answer_reserve(&publish), MAX_SMALL_RESPONSE_BYTES);
     }
 }

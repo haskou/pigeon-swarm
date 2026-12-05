@@ -88,7 +88,10 @@ impl Op {
             DirectoryRequest::FetchBundle { .. } => Some(Self::FetchBundle),
             DirectoryRequest::PublishBundle(_) => Some(Self::PublishBundle),
             DirectoryRequest::PublishPrekeys(_) => Some(Self::PublishPrekeys),
-            DirectoryRequest::Unreadable(_) => None,
+            DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::Unreadable(_) => None,
         }
     }
 

@@ -14,8 +14,8 @@ use pigeon_sdk::profile::FirstRunChoice;
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
-    CreateIdentityArgs, LinkDeviceArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, TrustArgs,
-    UnlockArgs,
+    CreateIdentityArgs, LinkDeviceArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -32,6 +32,13 @@ fn send(arguments: &[&str]) -> SendArgs {
     match parse(arguments).expect("a valid `send`").command {
         Command::Send(args) => args,
         other => panic!("not a `send`: {other:?}"),
+    }
+}
+
+fn resend(arguments: &[&str]) -> ResendArgs {
+    match parse(arguments).expect("a valid `resend`").command {
+        Command::Resend(args) => args,
+        other => panic!("not a `resend`: {other:?}"),
     }
 }
 
@@ -98,7 +105,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_sixteen_commands() {
+fn the_program_has_exactly_the_seventeen_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -120,6 +127,7 @@ fn the_program_has_exactly_the_sixteen_commands() {
             "receive",
             "reconfirm",
             "recover",
+            "resend",
             "revoke-device",
             "send",
             "unlock",
@@ -218,6 +226,42 @@ fn send_reads_every_flag() {
 }
 
 #[test]
+fn resend_reads_every_flag_and_has_no_card_out() {
+    let args = resend(&[
+        "resend",
+        "--profile",
+        "me.db",
+        "--password-file",
+        "pass",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+        "--to",
+        "friend.card",
+    ]);
+    assert_eq!(args.profile.profile, path("me.db"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.node, [NODE]);
+    assert_eq!(args.network.0, b"public");
+    assert_eq!(args.to, path("friend.card"));
+    let error = refusal(&[
+        "resend",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c",
+        "--card-out",
+        "x",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
 fn send_leaves_the_password_file_and_the_card_out_unset_by_default() {
     let args = send(&[
         "send",
@@ -267,10 +311,19 @@ fn send_reads_a_network_id_in_either_case() {
 }
 
 #[test]
-fn send_and_receive_require_each_of_their_flags() {
+fn send_resend_and_receive_require_each_of_their_flags() {
     let tables = [
         (
             "send",
+            [
+                ("--profile", "p"),
+                ("--node", NODE),
+                ("--network", "70"),
+                ("--to", "c"),
+            ],
+        ),
+        (
+            "resend",
             [
                 ("--profile", "p"),
                 ("--node", NODE),

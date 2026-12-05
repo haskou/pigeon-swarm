@@ -17,7 +17,7 @@ use super::{
     *,
 };
 use crate::{
-    ContactCard, DeliveryState, Messenger, NodeRoles,
+    ContactCard, DeliveryState, DroppedReason, Messenger, NodeRoles,
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
     identifiers::AccountId as SdkAccountId,
@@ -131,9 +131,7 @@ async fn a_queued_intro_copy_is_sent_by_the_resend_once_and_ends_as_sent() {
     let copy = sent.copies()[0];
     let account = SdkAccountId::from_crypto(bob.account_id());
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Queued)
     );
 
@@ -147,9 +145,7 @@ async fn a_queued_intro_copy_is_sent_by_the_resend_once_and_ends_as_sent() {
         (1, 0, 0)
     );
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Sent)
     );
     assert_eq!(
@@ -283,12 +279,7 @@ async fn a_copy_older_than_the_age_limit_ends_as_failed_and_is_never_sent() {
     let queued_at = alice.profile.outbox_now().unwrap() - 8 * 24 * 3600;
     alice
         .profile
-        .database
-        .transaction(|transaction| {
-            alice
-                .profile
-                .enqueue_in(transaction, &bob.remote(), &stale, &[7; 100], queued_at)
-        })
+        .queue_copy_for_test(&bob.remote(), &stale, &[7; 100], queued_at)
         .unwrap();
     let attempts = mesh.intro_attempts();
 
@@ -365,11 +356,9 @@ async fn a_copy_for_a_key_that_lost_its_id_to_a_newer_device_is_dropped_and_neve
         ))
     );
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
-        None,
-        "the state is read by the active holder, and the id has another holder now"
+        messenger.outbox_state(&copy.id).unwrap(),
+        Some(DeliveryState::Dropped(DroppedReason::DeviceNotActive)),
+        "the state is read by the id, whoever holds the device id now"
     );
 }
 
@@ -399,9 +388,7 @@ async fn a_copy_queued_before_a_restart_is_sent_once_after_it() {
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let account = SdkAccountId::from_crypto(bob.account_id());
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Queued),
         "the file kept the copy"
     );

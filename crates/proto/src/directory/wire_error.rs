@@ -19,6 +19,22 @@ pub enum WireField {
     ErrorCode,
     /// `current` of an error response: set with any code but `STALE`.
     Current,
+    /// `index_kind` of a handle publish: unspecified or not in the closed list.
+    HandleIndexKind,
+    /// `network_id` of a handle body: empty or over 255 bytes.
+    NetworkId,
+    /// `index_key` or `name_key` of a handle body: not exactly 32 bytes.
+    IndexKey,
+    /// `after_account_id` of a search, or `next_after_account_id` of a page:
+    /// set, but not exactly 32 bytes.
+    AfterAccountId,
+    /// `records` of a handle page: more than 8.
+    Records,
+    /// `result`, `version` or `step` of a handle publish answer: an unknown
+    /// or unspecified result, or a field set with a result that has none.
+    HandleResult,
+    /// `key_capacity` of a handle page: not in 1 to 32.
+    KeyCapacity,
 }
 
 /// Why a message was refused.

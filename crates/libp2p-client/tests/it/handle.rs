@@ -24,6 +24,7 @@ use pigeon_sdk::{
 mod gated;
 mod linking;
 
+use crate::support::username::roles_of;
 use crate::support::{
     self, displayed_seed::confirm_new_identity, networks::network, node_process::NodeProcess,
 };
@@ -188,10 +189,6 @@ impl Device {
             InboxOutcome::Control
         ) {}
     }
-}
-
-fn roles_of(address: &str) -> NodeRoles {
-    NodeRoles::choose(&[address.to_owned()]).unwrap()
 }
 
 async fn two_devices(address: &str) -> (Device, Device) {

@@ -18,13 +18,14 @@ use super::{
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
+    username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
 use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
     PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
     error::{SdkError, TransportError, TrustError},
-    identifiers::{AccountId, DeviceId},
+    identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
@@ -65,6 +66,12 @@ impl<T: Wire> Reply<T> {
     /// [`HandleError::Trust`].
     pub(super) fn send_trust(self, result: Result<T, TrustError>) {
         self.send(result.map_err(HandleError::Trust));
+    }
+
+    /// Gives the end of a driven operation whose error is already a [`HandleError`]: its result,
+    /// or [`HandleError::Closed`] when it was cut short.
+    pub(super) fn finish(self, driven: Option<Result<T, HandleError>>) {
+        self.send(driven.unwrap_or(Err(HandleError::Closed)));
     }
 
     /// Gives the end of a driven operation of the messenger: its result, or [`HandleError::Closed`]
@@ -133,13 +140,16 @@ commands! {
             size: HistoryPageSize,
         } -> HistoryPage,
         DeleteConversation { account: AccountId } -> (),
-        OutboxState { account: AccountId, device: DeviceId, id: MessageId } -> Option<DeliveryState>,
+        OutboxState { id: MessageId } -> Option<DeliveryState>,
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
             card: ContactCard,
             network: NetworkId,
         } -> ResendReport,
+    }
+    groups {
+        Username(UsernameCommand),
     }
 }
 
@@ -154,6 +164,7 @@ impl Command {
     /// No wildcard: a new command must be classed here.
     pub(super) const fn care(&self) -> Care {
         match self {
+            Self::Username(command) => command.care(),
             Self::Poll { .. }
             | Self::PollLinking { .. }
             | Self::Receive { .. }

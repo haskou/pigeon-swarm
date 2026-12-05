@@ -104,6 +104,18 @@ Options:
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
           Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
+      --max-clock-skew-secs <MAX_CLOCK_SKEW_SECS>
+          Most seconds that the `published_at` of a handle entry may be ahead of the node's clock (spec §3.6.4, clock skew range). 60 to 3600 [env: PIGEON_MAX_CLOCK_SKEW_SECS=] [default: 300]
+      --max-handle-accounts-per-full-handle-key <MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY>
+          Most accounts under one full-handle key (spec §3.6.4). An account over it is refused and none is evicted. 2 to 8 [env: PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY=] [default: 8]
+      --max-handle-accounts-per-name-key <MAX_HANDLE_ACCOUNTS_PER_NAME_KEY>
+          Most accounts under one name key (spec §3.6.4). An account over it is refused and none is evicted. 2 to 32 [env: PIGEON_MAX_HANDLE_ACCOUNTS_PER_NAME_KEY=] [default: 32]
+      --max-handle-records-per-account <MAX_HANDLE_RECORDS_PER_ACCOUNT>
+          Most handle records, entries and withdrawals, that one account holds in one network on this node (spec §3.6.4). A record under a new key over it is refused and none is evicted. 184 to 1024 [env: PIGEON_MAX_HANDLE_RECORDS_PER_ACCOUNT=] [default: 192]
+      --max-handle-share-percent <MAX_HANDLE_SHARE_PERCENT>
+          Whole percent of --max-total-bytes that the handle records of one network may take together, withdrawals included (spec §3.6.4). A record under a new key over it is refused and none is evicted. 1 to 50; the share must hold at least --max-handle-records-per-account records of 7646 bytes [env: PIGEON_MAX_HANDLE_SHARE_PERCENT=] [default: 25]
+      --reserved-handle-name <RESERVED_HANDLE_NAMES>
+          A username that no handle entry may use (spec §3.6.3; repeatable, or comma-separated in the env var). Giving any replaces the default list: pigeon, admin, administrator, support, system, security, root [env: PIGEON_RESERVED_HANDLE_NAMES=] [default: pigeon admin administrator support system security root]
       --max-mailbox-register-jobs <MAX_MAILBOX_REGISTER_JOBS>
           `Register` requests in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 256 [env: PIGEON_MAX_MAILBOX_REGISTER_JOBS=] [default: 16]
       --max-mailbox-write-jobs <MAX_MAILBOX_WRITE_JOBS>
@@ -240,6 +252,18 @@ Options:
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
           Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
+      --max-clock-skew-secs <MAX_CLOCK_SKEW_SECS>
+          Most seconds that the `published_at` of a handle entry may be ahead of the node's clock (spec §3.6.4, clock skew range). 60 to 3600 [env: PIGEON_MAX_CLOCK_SKEW_SECS=] [default: 300]
+      --max-handle-accounts-per-full-handle-key <MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY>
+          Most accounts under one full-handle key (spec §3.6.4). An account over it is refused and none is evicted. 2 to 8 [env: PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY=] [default: 8]
+      --max-handle-accounts-per-name-key <MAX_HANDLE_ACCOUNTS_PER_NAME_KEY>
+          Most accounts under one name key (spec §3.6.4). An account over it is refused and none is evicted. 2 to 32 [env: PIGEON_MAX_HANDLE_ACCOUNTS_PER_NAME_KEY=] [default: 32]
+      --max-handle-records-per-account <MAX_HANDLE_RECORDS_PER_ACCOUNT>
+          Most handle records, entries and withdrawals, that one account holds in one network on this node (spec §3.6.4). A record under a new key over it is refused and none is evicted. 184 to 1024 [env: PIGEON_MAX_HANDLE_RECORDS_PER_ACCOUNT=] [default: 192]
+      --max-handle-share-percent <MAX_HANDLE_SHARE_PERCENT>
+          Whole percent of --max-total-bytes that the handle records of one network may take together, withdrawals included (spec §3.6.4). A record under a new key over it is refused and none is evicted. 1 to 50; the share must hold at least --max-handle-records-per-account records of 7646 bytes [env: PIGEON_MAX_HANDLE_SHARE_PERCENT=] [default: 25]
+      --reserved-handle-name <RESERVED_HANDLE_NAMES>
+          A username that no handle entry may use (spec §3.6.3; repeatable, or comma-separated in the env var). Giving any replaces the default list: pigeon, admin, administrator, support, system, security, root [env: PIGEON_RESERVED_HANDLE_NAMES=] [default: pigeon admin administrator support system security root]
       --max-mailbox-register-jobs <MAX_MAILBOX_REGISTER_JOBS>
           `Register` requests in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 256 [env: PIGEON_MAX_MAILBOX_REGISTER_JOBS=] [default: 16]
       --max-mailbox-write-jobs <MAX_MAILBOX_WRITE_JOBS>
@@ -392,6 +416,18 @@ Options:
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
           Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
+      --max-clock-skew-secs <MAX_CLOCK_SKEW_SECS>
+          Most seconds that the `published_at` of a handle entry may be ahead of the node's clock (spec §3.6.4, clock skew range). 60 to 3600 [env: PIGEON_MAX_CLOCK_SKEW_SECS=] [default: 300]
+      --max-handle-accounts-per-full-handle-key <MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY>
+          Most accounts under one full-handle key (spec §3.6.4). An account over it is refused and none is evicted. 2 to 8 [env: PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY=] [default: 8]
+      --max-handle-accounts-per-name-key <MAX_HANDLE_ACCOUNTS_PER_NAME_KEY>
+          Most accounts under one name key (spec §3.6.4). An account over it is refused and none is evicted. 2 to 32 [env: PIGEON_MAX_HANDLE_ACCOUNTS_PER_NAME_KEY=] [default: 32]
+      --max-handle-records-per-account <MAX_HANDLE_RECORDS_PER_ACCOUNT>
+          Most handle records, entries and withdrawals, that one account holds in one network on this node (spec §3.6.4). A record under a new key over it is refused and none is evicted. 184 to 1024 [env: PIGEON_MAX_HANDLE_RECORDS_PER_ACCOUNT=] [default: 192]
+      --max-handle-share-percent <MAX_HANDLE_SHARE_PERCENT>
+          Whole percent of --max-total-bytes that the handle records of one network may take together, withdrawals included (spec §3.6.4). A record under a new key over it is refused and none is evicted. 1 to 50; the share must hold at least --max-handle-records-per-account records of 7646 bytes [env: PIGEON_MAX_HANDLE_SHARE_PERCENT=] [default: 25]
+      --reserved-handle-name <RESERVED_HANDLE_NAMES>
+          A username that no handle entry may use (spec §3.6.3; repeatable, or comma-separated in the env var). Giving any replaces the default list: pigeon, admin, administrator, support, system, security, root [env: PIGEON_RESERVED_HANDLE_NAMES=] [default: pigeon admin administrator support system security root]
       --max-mailbox-register-jobs <MAX_MAILBOX_REGISTER_JOBS>
           `Register` requests in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 256 [env: PIGEON_MAX_MAILBOX_REGISTER_JOBS=] [default: 16]
       --max-mailbox-write-jobs <MAX_MAILBOX_WRITE_JOBS>
@@ -855,6 +891,54 @@ exit: 2
 error: invalid value 'not-an-address' for '--listen <LISTEN>': invalid multiaddr
 
 For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAX_CLOCK_SKEW_SECS=59 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-clock-skew-secs must be between 60 and 3600
+
+--- end ---
+=== PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-handle-accounts-per-full-handle-key must be between 2 and 8
+
+--- end ---
+=== PIGEON_MAX_HANDLE_ACCOUNTS_PER_NAME_KEY=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-handle-accounts-per-name-key must be between 2 and 32
+
+--- end ---
+=== PIGEON_MAX_HANDLE_RECORDS_PER_ACCOUNT=183 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-handle-records-per-account must be between 184 and 1024
+
+--- end ---
+=== PIGEON_MAX_HANDLE_SHARE_PERCENT=51 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-handle-share-percent must be between 1 and 50
+
+--- end ---
+=== PIGEON_RESERVED_HANDLE_NAMES=Not-Canonical pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --reserved-handle-name is not a list of canonical usernames
 
 --- end ---
 === PIGEON_PEERS=/ip4/10.0.0.1/tcp/1 pigeon-node health

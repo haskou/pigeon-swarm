@@ -25,6 +25,8 @@ mod existence_tests;
 #[cfg(test)]
 mod gate_tests;
 #[cfg(test)]
+mod handle_service_tests;
+#[cfg(test)]
 mod service_tests;
 #[cfg(test)]
 mod share_tests;

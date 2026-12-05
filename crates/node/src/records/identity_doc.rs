@@ -15,8 +15,8 @@
 //! [`IdentityAdmission`] and `max_identities` apply inside the write transaction, so two first
 //! documents cannot both take the last place. `publish` takes records admitted elsewhere.
 
-mod admission;
-mod admitted;
+pub(super) mod admission;
+pub(super) mod admitted;
 mod pinned;
 mod sqlite;
 

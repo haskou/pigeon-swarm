@@ -39,6 +39,16 @@ fn fixture() -> Fixture {
     node.fill_pool(&second, 1, 2);
     {
         let writer = node.docs.database_for_tests().writer();
+        for kind in [1, 2] {
+            writer
+                .execute(
+                    "INSERT INTO handle_records
+                        (network_id, index_kind, index_key, account_id, published_at, record)
+                     VALUES (x'6e6574', ?1, zeroblob(32), ?2, 1, x'00')",
+                    rusqlite::params![kind, node.alice.account_id_bytes().as_slice()],
+                )
+                .unwrap();
+        }
         for account in [&node.alice, &node.bob] {
             writer
                 .execute(
@@ -149,6 +159,26 @@ fn replace_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
         });
     }
 
+    let key = "x'6e6574', 2, zeroblob(32)";
+    cases.push(ReplaceCase {
+        table: "handle_records",
+        insert_or_replace: format!(
+            "INSERT OR REPLACE INTO handle_records
+                (network_id, index_kind, index_key, account_id, published_at, record)
+             VALUES ({key}, {alice}, 1, x'00')"
+        ),
+        replace_into: format!(
+            "REPLACE INTO handle_records
+                (network_id, index_kind, index_key, account_id, published_at, record)
+             VALUES ({key}, {alice}, 1, x'00')"
+        ),
+        // Moves the full-handle row onto the name row: the conflict is replaced.
+        update_or_replace: format!(
+            "UPDATE OR REPLACE handle_records SET index_kind = 2
+             WHERE index_kind = 1 AND account_id = {alice}"
+        ),
+    });
+
     cases.push(ReplaceCase {
         table: "device_lists",
         insert_or_replace: format!(
@@ -162,6 +192,18 @@ fn replace_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
         update_or_replace: format!(
             "UPDATE OR REPLACE device_lists SET account_id = {bob} WHERE account_id = {alice}"
         ),
+    });
+
+    cases.push(ReplaceCase {
+        table: "handle_network_bytes",
+        insert_or_replace: "INSERT OR REPLACE INTO handle_network_bytes (network_id, bytes)
+                            VALUES (x'6e6574', 0)"
+            .to_owned(),
+        replace_into: "REPLACE INTO handle_network_bytes (network_id, bytes)
+                       VALUES (x'6e6574', 0)"
+            .to_owned(),
+        update_or_replace: "UPDATE OR REPLACE handle_network_bytes SET network_id = x'6e6574'"
+            .to_owned(),
     });
 
     cases.push(ReplaceCase {

@@ -1131,8 +1131,9 @@ that the stored blob holds no plaintext. The messages are one per run: the CLI s
 conversation and there is no group. The SDK stores every sealed copy in a durable outbox in the
 same transaction that moves the ratchet; a copy that no node took stays queued, is sent again by
 `Handle::resend_queued` (also after a restart), and ends when a node took it, when it is
-older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path
-and the CLI does not call the resend yet. A message that could not be sealed is not queued. The
+older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
+The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A message
+that could not be sealed is not queued. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,

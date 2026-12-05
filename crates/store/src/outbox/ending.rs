@@ -33,7 +33,17 @@ pub(super) fn read_terminal(
     address: &SessionRecordAddress,
     id: &MessageId,
 ) -> Result<Option<TerminalRecord>, StoreError> {
-    let Some(value) = reader.get(&terminal_name(address, id))? else {
+    read_terminal_value(reader, &terminal_name(address, id), id)
+}
+
+/// The finished record stored under `name`, which must be the canonical one of
+/// copy `id`: `None` for no row, an error for a row that is not that record.
+pub(super) fn read_terminal_value(
+    reader: &impl RawRecords,
+    name: &str,
+    id: &MessageId,
+) -> Result<Option<TerminalRecord>, StoreError> {
+    let Some(value) = reader.get(name)? else {
         return Ok(None);
     };
     TerminalRecord::decode(&value)

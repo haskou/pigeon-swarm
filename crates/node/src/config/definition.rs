@@ -13,7 +13,7 @@ mod serving;
 use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
 
 use super::{
-    builder::option, directory_budgets::DirectoryBudgetArgs, id,
+    builder::option, directory_budgets::DirectoryBudgetArgs, handle_limits::HandleArgs, id,
     identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
     mailbox_budgets::MailboxBudgetArgs, mailbox_jobs::MailboxJobArgs,
     verification_limits::VerificationArgs, write::WriteArgs,
@@ -47,6 +47,14 @@ pub(super) fn command() -> ClapCommand {
             id::MAX_DIRECTORY_JOBS,
             id::MAX_CONCURRENT_PUBLISHES_PER_PREFIX,
         ]))
+        .group(ArgGroup::new("HandleArgs").multiple(true).args([
+            id::MAX_CLOCK_SKEW_SECS,
+            id::MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY,
+            id::MAX_HANDLE_ACCOUNTS_PER_NAME_KEY,
+            id::MAX_HANDLE_RECORDS_PER_ACCOUNT,
+            id::MAX_HANDLE_SHARE_PERCENT,
+            id::RESERVED_HANDLE_NAMES,
+        ]))
         .group(ArgGroup::new("MailboxJobArgs").multiple(true).args([
             id::MAX_MAILBOX_REGISTER_JOBS,
             id::MAX_MAILBOX_WRITE_JOBS,
@@ -70,6 +78,7 @@ pub(super) fn command() -> ClapCommand {
         .args(IntroArgs::arguments())
         .args(WriteArgs::arguments())
         .args(VerificationArgs::arguments())
+        .args(HandleArgs::arguments())
         .args(MailboxJobArgs::arguments())
         .args(MailboxBudgetArgs::arguments())
         .args(DirectoryBudgetArgs::arguments())

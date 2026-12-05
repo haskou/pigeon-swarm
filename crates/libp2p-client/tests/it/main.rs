@@ -21,6 +21,9 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod f29_add_contact_by_handle;
+mod f30_rename_handle;
+mod f31_publish_handle_states;
 mod handle;
 mod intro_answer;
 mod kdf_cost_contract;

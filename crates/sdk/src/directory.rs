@@ -23,6 +23,7 @@ use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use crate::identifiers::RecordKind as SdkRecordKind;
 use crate::{error::TransportError, mailbox_vault::SendPermit, port::DirectoryNode};
 
+mod handles;
 mod own_account;
 mod served_list;
 

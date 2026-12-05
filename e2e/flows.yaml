@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pigeon Swarm: e2e flow registry (the flow table of e2e/README.md). One entry per flow
-# F01-F28 (F08 is split into F08a and F08b) plus `skeleton` (PS-016). Checked by
+# F01-F31 (F08 is split into F08a and F08b) plus `skeleton` (PS-016). Checked by
 # `tools/flows/check_flows.py` (see "Checker rules").
 # Owner: qa-engineer. Each card that implements a flow replaces `test: pending`
 # with the identifier of its test.
 #
 # Fields of each flow
-#   id         F01..F28 with F08 split into F08a and F08b, or `skeleton`; unique. A flow id
+#   id         F01..F31 with F08 split into F08a and F08b, or `skeleton`; unique. A flow id
 #              may carry one lower-case suffix letter (the F08 split); F08A is not an id.
 #   title      Title in English, identical to the flow table of e2e/README.md (the checker compares them).
 #   milestone  Milestone (M0..M5) whose gate requires the flow to have a test.
@@ -26,9 +26,9 @@
 #   f08a_* -> F08a).
 #
 # Checker rules (CI fails if)
-#   - e2e/README.md is missing (exit 2; `--no-spec` uses the built-in F01-F28 ids with F08a and F08b
+#   - e2e/README.md is missing (exit 2; `--no-spec` uses the built-in F01-F31 ids with F08a and F08b
 #     and skips the titles);
-#   - a flow of the flow table of e2e/README.md or `skeleton` is missing, there is one that is not in the table (e.g. a new F29
+#   - a flow of the flow table of e2e/README.md or `skeleton` is missing, there is one that is not in the table (e.g. a new F32
 #     in the table requires its entry here), an id is repeated, a field is missing, or the milestone is unknown;
 #   - the flow table of e2e/README.md cannot be read (no "v1 flows" section, no `| ID | Flow |` header or no `| F01 | title |` rows),
 #     repeats an id, or has a row whose first cell looks like a flow id (an `F` followed by a digit) but does
@@ -206,3 +206,18 @@ flows:
     milestone: M2
     card: PS-032
     test: pending
+  - id: F29
+    title: "Add a contact by full handle: the lookup finds only a published handle, the safety number of the new contact matches on both sides and a wrong number does not verify"
+    milestone: M1
+    card: PS-158
+    test: f29_add_contact_by_handle
+  - id: F30
+    title: "Rename the handle once per 24 hours: a verified contact stays verified, the old name is withdrawn and a second rename inside 24 hours is refused"
+    milestone: M1
+    card: PS-158
+    test: f30_rename_handle
+  - id: F31
+    title: "Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account"
+    milestone: M1
+    card: PS-158
+    test: f31_publish_handle_states

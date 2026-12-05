@@ -39,6 +39,10 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
         &["--node", NODE_ADDRESS, "--network", NETWORK, "--to", CARD],
     ),
     (
+        "resend",
+        &["--node", NODE_ADDRESS, "--network", NETWORK, "--to", CARD],
+    ),
+    (
         "receive",
         &[
             "--node",

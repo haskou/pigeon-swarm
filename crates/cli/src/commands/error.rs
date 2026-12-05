@@ -36,6 +36,11 @@ pub enum CommandError {
     /// answers one way for every refusal).
     #[error("the message was not delivered to every device of the recipient")]
     NotDelivered,
+    /// After a `resend`, at least one queued copy is still queued: no node took
+    /// it, or an earlier copy of the same device is queued. It stays in the
+    /// profile and a later `resend` or `send` to the same card tries it again.
+    #[error("a queued copy was not delivered; it stays queued and can be sent again")]
+    StillQueued,
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
     PayloadMismatch,

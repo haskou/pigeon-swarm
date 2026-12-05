@@ -22,7 +22,7 @@ LIST_KEYS = ("milestones", "closed")
 # F08 is split into F08a (identity, M1) and F08b (account state and history, M2).
 BUILTIN_IDS = ["skeleton"] + [
     flow_id
-    for n in range(1, 29)
+    for n in range(1, 32)
     for flow_id in (["F08a", "F08b"] if n == 8 else ["F%02d" % n])
 ]
 # A flow id may carry one lower-case suffix letter: f08a_* -> F08a.
@@ -240,7 +240,7 @@ def check(doc, tests, closed, rows=None, clashes=None):
         seen[fid] = flow
         if fid not in expected_ids:
             errors.append("schema: %s is not a known flow id (%s or skeleton)"
-                          % (fid, "flow table" if titles is not None else "F01-F28 with F08 split into F08a and F08b"))
+                          % (fid, "flow table" if titles is not None else "F01-F31 with F08 split into F08a and F08b"))
         if flow["milestone"] not in milestones:
             errors.append("schema: %s has unknown milestone %s" % (fid, flow["milestone"]))
         if not CARD.match(flow["card"]):
@@ -288,7 +288,7 @@ def main(argv=None):
                     help="document whose 'v1 flows' table gives the expected flow ids and titles (default: %(default)s); "
                          "a missing file is a usage error (exit 2)")
     ap.add_argument("--no-spec", action="store_true",
-                    help="do not read the flow table: ids from the built-in F01-F28 list (F08a/F08b), titles not compared")
+                    help="do not read the flow table: ids from the built-in F01-F31 list (F08a/F08b), titles not compared")
     ap.add_argument("--closed", help="comma-separated closed milestones (overrides 'closed:' in flows.yaml)")
     ap.add_argument("--kw-json", metavar="FILE", help="output of `./kw list --json` ('-' = stdin); "
                     "closed = milestones whose last-slice Gate card is done (overrides 'closed:')")
@@ -309,7 +309,7 @@ def main(argv=None):
 
     if args.no_spec:
         rows = None
-        print("flows: --no-spec: titles not compared, ids taken from the built-in F01-F28 list "
+        print("flows: --no-spec: titles not compared, ids taken from the built-in F01-F31 list "
               "(F08 split into F08a and F08b)", file=sys.stderr)
     else:
         rows = spec_rows(args.spec)

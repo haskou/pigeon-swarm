@@ -5,7 +5,9 @@
 //! file and the transaction that removes a revoked key's bundle and pool
 //! ([`device_list::DevicePurge`], [`bundle::BundlePurge`]). The first three
 //! keep each record's signing-domain format under one ratchet
-//! ([`RecordFormat`]).
+//! ([`RecordFormat`]). The handle store ([`handle_entry`], ADR 0030) holds the
+//! username records of every account under two index kinds in the same file;
+//! it keeps no floor of an `IdentityDoc`, and its accounts count as identities.
 //!
 //! **Opening and writing.** Every store opens the file through one helper
 //! (`database`), which creates every table and guard trigger in one fixed
@@ -25,6 +27,7 @@ mod error;
 #[cfg(test)]
 mod fixtures;
 mod format;
+pub mod handle_entry;
 pub mod identity_doc;
 pub mod prekeys;
 mod probe;

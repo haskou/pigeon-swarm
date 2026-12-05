@@ -27,7 +27,7 @@ use identity::{answer_change, create_identity, recover};
 mod linking;
 use linking::{approve_link, link_device};
 mod messaging;
-use messaging::{receive, send};
+use messaging::{receive, resend, send};
 
 /// The default of `--one-time-prekeys`, as `clap` takes it: text that lives for
 /// the whole program. One source of truth: the SDK limit of one publish batch.
@@ -66,7 +66,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its sixteen commands.
+/// The whole program: `pigeon-cli` and its seventeen commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -85,6 +85,7 @@ pub(super) fn cli() -> Command {
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(send())
+        .subcommand(resend())
         .subcommand(receive())
         .subcommand(create_identity())
         .subcommand(recover())

@@ -98,6 +98,10 @@ fn refused_start_stderr_in(args: &[&str], data_dir: &Path) -> String {
 /// one sixteenth of these small totals; the tests set it.
 const INTRO_BUDGET_FLAG: &str = "--intro-budget-bytes";
 const INTRO_BUDGET: &str = "16777216";
+/// Half of these small totals is the largest handle share, and the share must hold
+/// the room of one account (1.4 MiB), so every total here is at least 3 MiB.
+const SHARE_FLAG: &str = "--max-handle-share-percent";
+const SHARE: &str = "50";
 
 /// Flags of a node that admits `max_mailboxes` new mailboxes with `total` bytes.
 fn open_node_flags(max_mailboxes: &'static str, total: &str) -> Vec<String> {
@@ -107,6 +111,8 @@ fn open_node_flags(max_mailboxes: &'static str, total: &str) -> Vec<String> {
         max_mailboxes,
         "--max-total-bytes",
         total,
+        SHARE_FLAG,
+        SHARE,
         INTRO_BUDGET_FLAG,
         INTRO_BUDGET,
     ]
@@ -155,7 +161,14 @@ fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_
     // Closed admission (the default), three held mailboxes, 3 MiB - 1.
     let total = (3 * MIN_MAILBOX_BYTES - 1).to_string();
     let stderr = refused_start_stderr_in(
-        &["--max-total-bytes", &total, INTRO_BUDGET_FLAG, INTRO_BUDGET],
+        &[
+            "--max-total-bytes",
+            &total,
+            SHARE_FLAG,
+            SHARE,
+            INTRO_BUDGET_FLAG,
+            INTRO_BUDGET,
+        ],
         data_dir.path(),
     );
     let raise = format!(

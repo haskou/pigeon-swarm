@@ -14,6 +14,7 @@
 
 mod confirmation_mark;
 mod offered_key;
+mod own_handle;
 mod support;
 mod versions;
 

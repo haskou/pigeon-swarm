@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F07, CLI step (e2e/flows.yaml, PS-809): an account revokes
+# Flow F07, CLI step (e2e/flows.yaml): an account revokes
 # one of its own devices through the real `pigeon-cli revoke-device`, on the
 # account F06 links (the same two commands), against a real `pigeon-node`
 # container on an internal network, with a contact. `run.sh` of this directory
@@ -9,7 +9,7 @@
 #   e2e/flows/f07_revoke_device/cli.sh
 #
 # The rotation of the mailbox write keys that follows a revocation is NOT proven
-# here: its proof is PS-809, the SDK test crates/libp2p-client/tests/f07_revoke_device/
+# here: its proof is the SDK test crates/libp2p-client/tests/f07_revoke_device/
 # rotation.rs (the rotation runs only past the deadline the product drew, 1 h to
 # 48 h, so a container run cannot reach it). This
 # script shows only what the CLI says about it (`devices` names the network whose

@@ -50,6 +50,7 @@ use pigeon_node::{
         RecordStoreError,
         bundle::SqliteBundleStore,
         device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore},
+        handle_entry::{HandleStoreSetup, SqliteHandleStore},
         identity_doc::SqliteIdentityDocStore,
         profile::SqliteProfileStore,
     },
@@ -408,6 +409,7 @@ impl RacingNode {
             )
             .unwrap(),
         );
+        let handles = handle_store(&path, &config, &gate);
         let combined = Arc::new(CombinedPurge::new());
         let racing = Arc::new(RacingPurge {
             inner: combined.clone(),
@@ -461,6 +463,7 @@ impl RacingNode {
             &peer,
             config.identity_admission.policy().unwrap(),
             config.prekey_limits().unwrap(),
+            handle_setup(&config),
             &gate,
             config.publish_share().unwrap(),
         )
@@ -471,6 +474,7 @@ impl RacingNode {
             lists,
             profiles,
             bundles,
+            handles,
             shares,
         );
         Self {
@@ -957,4 +961,29 @@ fn the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not() {
         .len(),
         1
     );
+}
+
+/// The handle store setup of a node configured by `config`, with a clock fixed in time.
+fn handle_setup(config: &pigeon_node::config::Config) -> HandleStoreSetup {
+    HandleStoreSetup {
+        config: config.handles.config(config.max_total_bytes).unwrap(),
+        clock: Arc::new(ManualClock::at_unix_secs(1_800_000_000)),
+    }
+}
+
+/// The handle store of the file at `path`, under the admission policy of `config`.
+fn handle_store(
+    path: &std::path::Path,
+    config: &pigeon_node::config::Config,
+    gate: &Arc<VerificationGate>,
+) -> Arc<SqliteHandleStore> {
+    Arc::new(
+        SqliteHandleStore::open(
+            path,
+            config.identity_admission.policy().unwrap(),
+            handle_setup(config),
+            gate.clone(),
+        )
+        .unwrap(),
+    )
 }

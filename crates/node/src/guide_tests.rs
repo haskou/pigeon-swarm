@@ -33,7 +33,10 @@ const FOREIGN_FLAGS: [&str; 1] = ["--node"];
 /// flag and what its cell must start with. The test that derives the
 /// expectations refuses a multi-valued default that is not listed here, and
 /// pins the values, so a change of either side fails until both are updated.
-const PROSE_DEFAULTS: [(&str, &str); 0] = [];
+const PROSE_DEFAULTS: [(&str, &str); 1] = [(
+    "--reserved-handle-name",
+    "the 7 names pigeon, admin, administrator, support, system, security and root",
+)];
 
 /// Flags with no `clap` default because the value is computed from the machine
 /// when the flag is not given: the flag and what its cell must start with

@@ -462,6 +462,9 @@ impl DirectoryNode for PoolNode {
             | DirectoryRequest::FetchRecord { .. }
             | DirectoryRequest::PublishBundle(_)
             | DirectoryRequest::FetchBundle { .. }
+            | DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),
         };
         let suspended = self.suspended;

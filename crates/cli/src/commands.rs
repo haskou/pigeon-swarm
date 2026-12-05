@@ -35,7 +35,7 @@ pub use linking::{approve_link, link_device};
 mod messaging;
 mod recheck;
 pub use identity::{answer_change, publish_identity, recover};
-pub use messaging::{receive, send};
+pub use messaging::{receive, resend, send};
 mod resume;
 mod settle;
 mod sinks;

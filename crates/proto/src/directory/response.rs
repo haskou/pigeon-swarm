@@ -10,10 +10,12 @@
 
 use prost::Message as _;
 
+use super::handles::{self, HandlePublishOutcome};
 use super::limits::fits_record_field;
 use super::request::check_one_body_field;
 use super::wire::{self, directory_response::Body};
 use super::{DeviceBundle, DirectoryWireError, OneTimePrekey, WireField, caps};
+use crate::identity_records::ACCOUNT_ID_BYTES;
 
 pub use super::wire::ErrorCode;
 
@@ -52,6 +54,19 @@ pub enum DirectoryResponse {
         /// The one-time prekey handed out, if any.
         one_time_prekey: Option<OneTimePrekey>,
     },
+    /// `LookupHandle` or `SearchHandles`: whole records as stored, at most 8.
+    FetchHandles {
+        /// The record bytes, each at most the cap of a `HandleEntry`.
+        records: Vec<Vec<u8>>,
+        /// Set when a further page of a search may exist: the account id to
+        /// continue after.
+        next_after: Option<[u8; ACCOUNT_ID_BYTES]>,
+        /// The most accounts the node holds under the key that was read, 1 to
+        /// 32: its own setting, which may be below the protocol maximum.
+        key_capacity: u32,
+    },
+    /// `PublishHandle`: what the node did with the record.
+    PublishHandle(HandlePublishOutcome),
     /// The request was refused (ADR 0014 section 2.2, `ErrorResponse`).
     Error {
         /// Why.
@@ -113,6 +128,8 @@ impl DirectoryResponse {
             }),
             Body::FetchBundle(response) => fetch_bundle(&response),
             Body::Error(response) => error(&response),
+            Body::FetchHandles(response) => handles::fetch_handles_response(response),
+            Body::PublishHandle(response) => handles::publish_handle_response(&response),
         }
     }
 
@@ -149,6 +166,18 @@ impl DirectoryResponse {
                 bundle: Some(bundle.to_wire()?),
                 one_time_prekey: one_time_prekey.as_ref().map(OneTimePrekey::to_wire),
             }),
+            Self::FetchHandles {
+                records,
+                next_after,
+                key_capacity,
+            } => Body::FetchHandles(handles::fetch_handles_message(
+                records,
+                next_after.as_ref(),
+                *key_capacity,
+            )?),
+            Self::PublishHandle(outcome) => {
+                Body::PublishHandle(handles::publish_handle_response_message(*outcome))
+            }
             Self::Error { code, current } => Body::Error(error_message(*code, *current)?),
         };
         let bytes = wire::DirectoryResponse { body: Some(body) }.encode_to_vec();

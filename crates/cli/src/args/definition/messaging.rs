@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The builders of the two messaging commands, `send` and `receive`.
+//! The builders of the messaging commands: `send`, `resend` and `receive`.
 
 use clap::{Arg, ArgAction, Command, value_parser};
 
@@ -40,6 +40,42 @@ pub(super) fn send() -> Command {
         .arg(
             path_arg(id::CARD_OUT, "card-out", "CARD_OUT")
                 .help("Where to write this device's own contact card (public data)"),
+        )
+}
+
+pub(super) fn resend() -> Command {
+    with_profile(Command::new("resend"))
+        .about(
+            "Send again the copies that no node took for the account of the contact card, and \
+             say how many left",
+        )
+        .long_about(
+            "Send again the copies that no node took for the account of the contact card, in the \
+             order they were queued, and say how many left.\n\n\
+             A message whose copies were queued because no node answered (see `send`) stays \
+             queued in the profile; this command, and `send` to the same card, send it again. \
+             Standard input is the password line (unless `--password-file` supplies it) and \
+             nothing else. The command fails while a copy is still queued.",
+        )
+        .arg(node_list())
+        .arg(
+            Arg::new(id::NETWORK)
+                .long("network")
+                .value_name("NETWORK")
+                .help(
+                    "The network the copies were sent in, as the hexadecimal of its id (1 to 255 \
+                     bytes)",
+                )
+                .required(true)
+                .value_parser(single_network_id),
+        )
+        .arg(
+            path_arg(id::TO, "to", "TO")
+                .help(
+                    "Contact card of the recipient: the account whose copies are sent again and \
+                     the nodes to ask",
+                )
+                .required(true),
         )
 }
 

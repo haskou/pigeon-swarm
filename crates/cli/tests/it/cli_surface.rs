@@ -32,13 +32,14 @@ const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
 
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
-/// The commands whose surface the snapshot holds in full: the first five, the
+/// The commands whose surface the snapshot holds in full: the first six, the
 /// two that read a safety number, which no argument may carry, the three of
 /// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
 /// `publish-device-list` takes only the profile, the node and the password file)
 /// and `forget-key-store-attempts`, which takes only the profile path.
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 12] = [
     "send",
+    "resend",
     "receive",
     "create-identity",
     "recover",

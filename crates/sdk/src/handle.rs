@@ -34,6 +34,9 @@ mod shared;
 mod tests;
 mod trust_calls;
 mod typed_number;
+mod username_calls;
+mod username_command;
+mod username_status;
 mod wire;
 
 use std::{future::Future, sync::Arc, time::Duration};
@@ -55,6 +58,7 @@ pub use self::linking::{
 pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
 pub use self::receivers::ReceiverId;
 pub use self::typed_number::TypedSafetyNumber;
+pub use self::username_status::UsernameStatus;
 use self::{
     call::{Back, Call, Taking},
     command::{Command, Reply},
@@ -73,6 +77,8 @@ use crate::{
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, ProfileError},
 };
+pub use pigeon_core::handle_publication::PublicationState;
+pub use pigeon_crypto::handle::index_key::HandleSuffix;
 
 /// The name of the owner thread: fixed, so no profile detail shows in a process listing.
 const OWNER_THREAD_NAME: &str = "pigeon-sdk-owner";

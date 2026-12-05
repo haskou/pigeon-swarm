@@ -19,9 +19,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_proto::directory::limits::fits_record_field;
 use pigeon_proto::directory::{
-    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind,
+    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, HandleIndexKind, RecordKind,
 };
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
@@ -30,6 +31,7 @@ use super::publish_shares::{Admitted, AdmittedRequest, PublishShares};
 use crate::connection_gate::SourcePrefix;
 use crate::records::bundle::{BundleFetchOutcome, BundleStore};
 use crate::records::device_list::DeviceListStore;
+use crate::records::handle_entry::{HandlePublish, HandleStore};
 use crate::records::identity_doc::IdentityDocStore;
 use crate::records::profile::ProfileStore;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
@@ -74,6 +76,14 @@ impl ClientIdentityDocs {
     }
 }
 
+/// The index of the pure types of `pigeon-crypto` that a wire index kind names.
+const fn index_kind_of(kind: HandleIndexKind) -> IndexKind {
+    match kind {
+        HandleIndexKind::FullHandle => IndexKind::FullHandle,
+        HandleIndexKind::Name => IndexKind::Name,
+    }
+}
+
 /// The directory logic of one node: the four record stores and the share of
 /// publishes each source prefix may have in flight.
 #[derive(Clone)]
@@ -82,6 +92,7 @@ pub struct DirectoryService {
     device_lists: Arc<dyn DeviceListStore>,
     profiles: Arc<dyn ProfileStore>,
     bundles: Arc<dyn BundleStore>,
+    handles: Arc<dyn HandleStore>,
     shares: PublishShares,
 }
 
@@ -96,6 +107,7 @@ impl DirectoryService {
         device_lists: Arc<dyn DeviceListStore>,
         profiles: Arc<dyn ProfileStore>,
         bundles: Arc<dyn BundleStore>,
+        handles: Arc<dyn HandleStore>,
         shares: PublishShares,
     ) -> Self {
         Self {
@@ -103,6 +115,7 @@ impl DirectoryService {
             device_lists,
             profiles,
             bundles,
+            handles,
             shares,
         }
     }
@@ -164,6 +177,35 @@ impl DirectoryService {
                 account_id,
                 device_id,
             } => self.fetch_bundle(requester, &account_id, device_id),
+            DirectoryRequest::PublishHandle {
+                index_kind,
+                network_id,
+                index_key,
+                record,
+            } => self
+                .handles
+                .publish(&HandlePublish {
+                    index_kind: index_kind_of(index_kind),
+                    network_id: &network_id,
+                    index_key,
+                    record: &record,
+                })
+                .map(answer::handle_outcome),
+            DirectoryRequest::LookupHandle {
+                network_id,
+                index_key,
+            } => self
+                .handles
+                .lookup(&network_id, &index_key)
+                .map(answer::handle_page),
+            DirectoryRequest::SearchHandles {
+                network_id,
+                name_key,
+                after_account_id,
+            } => self
+                .handles
+                .search(&network_id, &name_key, after_account_id.as_ref())
+                .map(answer::handle_page),
             DirectoryRequest::Unreadable(_) => Ok(DirectoryResponse::error(ErrorCode::Invalid)),
         };
         answer::store_result(answered)

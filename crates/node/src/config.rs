@@ -20,6 +20,7 @@ mod connection_limits;
 mod definition;
 mod directory_budgets;
 mod extract;
+mod handle_limits;
 mod id;
 mod identity_admission;
 mod intro;
@@ -29,8 +30,13 @@ mod mailbox_jobs;
 mod verification_limits;
 mod write;
 
+/// The default of `--max-total-bytes`: 1 GiB. The handle share is a percent of the
+/// value in force (spec 3.6.4), and the tests of the share take it of this one.
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
+
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
 pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
+pub use handle_limits::HandleArgs;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
 pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
@@ -237,6 +243,10 @@ pub struct Config {
     /// and the bound of directory jobs.
     pub verification: VerificationArgs,
 
+    /// The handle store: slots per key, records per account, clock skew and
+    /// reserved names (spec 3.6.4).
+    pub handles: HandleArgs,
+
     /// The job classes of `/pigeon/mailbox/1` and the `Register` rate of one
     /// source prefix (spec 4.5).
     pub mailbox_jobs: MailboxJobArgs,
@@ -371,6 +381,9 @@ impl Config {
         self.verification_limits()
             .map_err(|error| error.to_string())?;
         self.publish_share().map_err(|error| chain_text(&error))?;
+        self.handles
+            .config(self.max_total_bytes)
+            .map_err(|error| error.to_string())?;
         self.mailbox_job_limits()
             .map_err(|error| error.to_string())?;
         self.register_rate().map_err(|error| error.to_string())?;

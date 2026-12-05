@@ -24,16 +24,13 @@ use pigeon_sdk::{
 };
 
 use crate::support::networks::network;
+pub use crate::support::username::roles_of;
 use crate::support::{self, TestSender, displayed_seed::confirm_new_identity, message};
 
 const NETWORK: &[u8] = b"public";
 const PASSWORD: &str = "receiver confirm test password";
 /// How long a test waits for a message that was sent.
 pub const WAIT: Duration = Duration::from_secs(30);
-
-pub fn roles_of(address: &str) -> NodeRoles {
-    NodeRoles::choose(&[address.to_owned()]).unwrap()
-}
 
 /// One account's first device: its profile, published at the node.
 pub struct Contact {

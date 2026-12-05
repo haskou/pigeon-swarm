@@ -14,13 +14,13 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    ContactCard, DeliveryState, RecordKind,
+    ContactCard, DeliveryState, DroppedReason, RecordKind,
     directory::DirectoryClient,
     messenger::{Delivery, QueuedCopyRef, SendReport},
     port::DirectoryConnector,
 };
 
-use crate::send::{Device, bob_has_granted_alice, nodes::dead_address, roles_of};
+use crate::send::{Device, bob_has_granted_alice, nodes::dead_address};
 use crate::support::{
     self,
     contact::Contact,
@@ -28,6 +28,7 @@ use crate::support::{
     networks::network,
     node_process::NodeProcess,
     recording_connector::Recording,
+    username::roles_of,
 };
 
 /// The card of Bob whose mailbox node nobody listens on and whose intro node is the real node: a
@@ -95,12 +96,7 @@ async fn a_copy_queued_for_a_key_that_a_real_revocation_then_removes_is_dropped_
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     let card = card_with_a_dead_mailbox(&bob, &address);
     let copy = the_one_copy(&alice_device.send(&card, b"for the old key").await);
-    let state = |device: &Device<'_, Recording>| {
-        device
-            .messenger
-            .outbox_state(&bob.account_id, copy.device, &copy.id)
-            .unwrap()
-    };
+    let state = |device: &Device<'_, Recording>| device.messenger.outbox_state(&copy.id).unwrap();
     assert_eq!(state(&alice_device), Some(DeliveryState::Queued));
     bob_revokes_his_key(&bob, &address, false).await;
     recording.clear();
@@ -118,9 +114,8 @@ async fn a_copy_queued_for_a_key_that_a_real_revocation_then_removes_is_dropped_
     );
     assert_eq!(
         state(&alice_device),
-        None,
-        "the revoked key holds no id any more: the copy of its address is not read through the id \
-         (the store test holds its Dropped(Revoked) record)"
+        Some(DeliveryState::Dropped(DroppedReason::Revoked)),
+        "the revocation ended the copy: it is read by its id as dropped, not as never queued"
     );
     assert!(recording.addresses_with("put").is_empty(), "no Put");
     assert!(
@@ -154,12 +149,9 @@ async fn a_new_holder_of_the_id_of_a_revoked_key_gets_neither_the_copy_nor_a_mes
 
     assert_eq!((report.sent(), report.still_queued()), (0, 0));
     assert_eq!(
-        alice_device
-            .messenger
-            .outbox_state(&bob.account_id, copy.device, &copy.id)
-            .unwrap(),
-        None,
-        "the new holder of the id has no copy of the message queued for the old key"
+        alice_device.messenger.outbox_state(&copy.id).unwrap(),
+        Some(DeliveryState::Dropped(DroppedReason::Revoked)),
+        "the copy for the old key reads as dropped by its id, whoever holds the device id now"
     );
     assert!(recording.addresses_with("put").is_empty(), "no Put");
     assert!(
@@ -197,12 +189,8 @@ async fn a_copy_that_no_node_took_is_sent_once_after_a_restart() {
     };
     let alice = alice.reopen();
     let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let state = |device: &Device<'_, Libp2pConnector>| {
-        device
-            .messenger
-            .outbox_state(&bob.account_id, copy.device, &copy.id)
-            .unwrap()
-    };
+    let state =
+        |device: &Device<'_, Libp2pConnector>| device.messenger.outbox_state(&copy.id).unwrap();
     assert_eq!(
         state(&alice_device),
         Some(DeliveryState::Queued),
@@ -280,10 +268,7 @@ async fn a_resend_that_no_node_answers_keeps_the_copy_and_waits_before_the_next_
         "the address waits: nothing was tried"
     );
     assert_eq!(
-        alice_device
-            .messenger
-            .outbox_state(&bob.account_id, copy.device, &copy.id)
-            .unwrap(),
+        alice_device.messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Queued)
     );
 }

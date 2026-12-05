@@ -27,6 +27,7 @@ use crate::records::bundle;
 use crate::records::database::RecordDatabase;
 use crate::records::delete_guard;
 use crate::records::device_list::{self, AccountKeyLookup};
+use crate::records::handle_entry;
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{self, RecordPublishOutcome, RecordTable, StoredRecord};
 use crate::records::write_path;
@@ -249,6 +250,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
             // The records that depend on the document go first and in the same
             // transaction: a failure of any delete keeps all of them. The place
             // of the account is freed by the delete of its document (a trigger).
+            handle_entry::remove_account_records(&transaction, account_id)?;
             bundle::delete_account(&transaction, account_id)?;
             device_list::delete_row(&transaction, account_id)?;
             versioned::delete(&transaction, RecordTable::Profile, account_id)?;

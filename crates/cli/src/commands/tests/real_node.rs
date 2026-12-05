@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `recover`, `recover --finish`, `recover --give-up` and `recover --resume` against a real
-//! `pigeon-node`, with real seeds, records, signatures and profiles (Argon2id at
-//! the test cost of the commands, `profile_environment`). The giving up of a leftover
-//! and of a stuck profile is in `settle_exits`, `send` in `send_to_a_card` and the
-//! warning of `create-identity` about rejected prekeys in `prekey_warning`, the re-check
-//! of the own device list that `receive` drives in `receive_recheck`, and the
+//! `recover`, `recover --finish`, `recover --give-up` and `recover --resume`
+//! against a real `pigeon-node`, with real seeds, records, signatures and
+//! profiles (Argon2id at the test cost of the commands, `profile_environment`).
+//! The giving up of a leftover and of a stuck profile is in `settle_exits`,
+//! `send` in `send_to_a_card`, `resend` in `resend_queued`, the warning of
+//! `create-identity` about rejected prekeys in `prekey_warning`, the re-check of
+//! the own device list that `receive` drives in `receive_recheck`, and the
 //! rotation of the own mailbox that it drives in `receive_rotation`. The fixture
-//! is `tests/notice_support`, which starts the prebuilt node (`PIGEON_NODE_BIN`) and
-//! makes its profiles at the same cost.
+//! is `tests/notice_support`, which starts the prebuilt node
+//! (`PIGEON_NODE_BIN`) and makes its profiles at the same cost.
 
 use pigeon_crypto::{
     error::LocalProtectionError,
@@ -356,6 +357,7 @@ mod linking_cancel;
 mod linking_wait;
 mod prekey_warning;
 mod receive_recheck;
+mod resend_queued;
 mod seam;
 mod send_to_a_card;
 mod settle_exits;

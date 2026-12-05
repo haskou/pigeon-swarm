@@ -18,6 +18,8 @@
 mod bundle;
 mod caps;
 mod error;
+pub mod handle_limits;
+mod handles;
 mod kind;
 pub mod limits;
 mod prekey_batch;
@@ -42,6 +44,7 @@ pub mod wire {
 pub use bundle::{DeviceBundle, KyberPrekey, SignedPrekey};
 pub use caps::{request_cap, response_cap};
 pub use error::{DirectoryEncodingError, DirectoryField};
+pub use handles::{HandleIndexKind, HandlePublishOutcome, HandleRefusedStep};
 pub use kind::RecordKind;
 pub use prekey_batch::{OneTimePrekey, PrekeyBatch};
 pub use request::DirectoryRequest;

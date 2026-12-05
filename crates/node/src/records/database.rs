@@ -129,12 +129,13 @@ fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
 }
 
 /// Every table and trigger, in the one order of the file: the `IdentityDoc` that
-/// the others are guarded by with the count of identities admitted through this
-/// node, the `Profile`, the `DeviceList` with the triggers of both, the
+/// the others are guarded by, the handle records, the count of identities
+/// admitted through this node, the `Profile`, the `DeviceList` with the triggers of both, the
 /// bundle and prekey tables with their own, then the delete flag and the guards of
 /// every table.
 fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
     RecordTable::IdentityDoc.create(connection)?;
+    super::handle_entry::create_table(connection)?;
     super::identity_doc::create_admitted_table(connection)?;
     RecordTable::Profile.create(connection)?;
     device_list::create_table(connection)?;

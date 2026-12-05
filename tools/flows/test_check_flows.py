@@ -80,8 +80,8 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E)])
         self.assertEqual(code, 0, out.getvalue())
 
-    def test_real_spec_lists_f01_to_f28_with_the_f08_split(self):
-        expected = [fid for n in range(1, 29)
+    def test_real_spec_lists_f01_to_f31_with_the_f08_split(self):
+        expected = [fid for n in range(1, 32)
                     for fid in (["F08a", "F08b"] if n == 8 else ["F%02d" % n])]
         self.assertEqual([fid for fid, _ in check_flows.spec_rows(SPEC)], expected)
 
@@ -95,6 +95,17 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E), "--spec", str(planted)])
         self.assertEqual(code, 1, out.getvalue())
         self.assertIn("F12 is not a known flow id", out.getvalue())
+
+    def test_a_planted_missing_f30_row_in_the_real_readme_fails(self):
+        text = SPEC.read_text(encoding="utf-8")
+        row = [line for line in text.splitlines() if line.startswith("| F30 | Rename the handle")]
+        self.assertEqual(len(row), 1, row)
+        planted = tmpfile(".md", text.replace(row[0] + "\n", "", 1))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E), "--spec", str(planted)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("F30 is not a known flow id", out.getvalue())
 
     def test_a_planted_changed_title_in_the_real_readme_fails(self):
         text = SPEC.read_text(encoding="utf-8")
@@ -281,14 +292,14 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_new_flow_in_spec_fails(self):
-        code, out = run_spec(BASE, spec_text(base_rows() + [("F29", "A new flow")]))
+        code, out = run_spec(BASE, spec_text(base_rows() + [("F32", "A new flow")]))
         self.assertEqual(code, 1, out)
-        self.assertIn("flow F29 is missing", out)
+        self.assertIn("flow F32 is missing", out)
 
     def test_flow_removed_from_spec_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows()[:-1]))
         self.assertEqual(code, 1, out)
-        self.assertIn("F28 is not a known flow id", out)
+        self.assertIn("F31 is not a known flow id", out)
 
     def test_table_format_change_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows(), sep="|%s|%s"))  # no spaces, no closing pipe
@@ -319,7 +330,7 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertIn("section 'v1 flows' not found", out)
 
     def test_rows_outside_section_are_not_taken(self):
-        text = spec_text(base_rows()) + "\n| F29 | Outside the section |\n"
+        text = spec_text(base_rows()) + "\n| F32 | Outside the section |\n"
         code, out = run_spec(BASE, text)
         self.assertEqual(code, 0, out)
 

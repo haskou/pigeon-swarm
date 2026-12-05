@@ -32,6 +32,7 @@ use crate::connection_gate::SourcePrefix;
 use crate::intro::CombinedPurge;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
+use crate::records::handle_entry::{HandleStoreSetup, SqliteHandleStore};
 use crate::records::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
 use crate::records::prekeys::PrekeyLimits;
 use crate::records::profile::ProfileStore;
@@ -213,7 +214,16 @@ pub(crate) fn service_over_profiles(
             device_lists.clone(),
             &PeerId::random(),
             users_limits(),
-            gate,
+            gate.clone(),
+        )
+        .unwrap(),
+    );
+    let handles = Arc::new(
+        SqliteHandleStore::open(
+            &path,
+            IdentityAdmission::Closed,
+            HandleStoreSetup::for_tests(),
+            gate.clone(),
         )
         .unwrap(),
     );
@@ -223,6 +233,7 @@ pub(crate) fn service_over_profiles(
         device_lists,
         profiles,
         bundles,
+        handles,
         shares.clone(),
     );
     (service, shares, files)
@@ -271,6 +282,7 @@ impl Fixture {
             &peer,
             admission,
             users_limits(),
+            HandleStoreSetup::for_tests(),
             &gate,
             publishes_per_prefix,
         )

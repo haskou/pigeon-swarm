@@ -225,5 +225,6 @@ pub(crate) mod test_mailboxes;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transaction;
+pub mod username;
 mod vault;
 mod wall_clock;

@@ -9,7 +9,8 @@
 //!   connection holds a token in a `TEMP` table (a table of that connection alone) and its
 //!   authorizer honours only a window opened with that token, so another connection on the
 //!   same thread stays refused;
-//! - every write to the quota counter except the one a count trigger issues;
+//! - every write to the quota counter and to the byte counter of the handle records except
+//!   the ones their count triggers issue;
 //! - every write to a SQLite table (`sqlite_sequence` and the like); SQLite's own
 //!   `AUTOINCREMENT` bookkeeping does not go through the authorizer.
 //!
@@ -33,6 +34,18 @@ pub(super) const COUNTER_TABLE: &str = "admitted_identity_counter";
 pub(super) const COUNTER_TRIGGERS: [&str; 2] = [
     "admitted_identities_count_up",
     "admitted_identities_count_down",
+];
+
+/// The table that counts the encoded bytes of the handle records of each
+/// network. Only its count triggers may write it, or a statement could empty the
+/// share of a network.
+pub(super) const HANDLE_BYTES_TABLE: &str = "handle_network_bytes";
+
+/// The triggers that write [`HANDLE_BYTES_TABLE`] (`handle_entry::schema`).
+pub(super) const HANDLE_BYTES_TRIGGERS: [&str; 3] = [
+    "handle_records_count_bytes_up",
+    "handle_records_count_bytes_change",
+    "handle_records_count_bytes_down",
 ];
 
 /// The `TEMP` table that holds the token of the connection. A caller cannot
@@ -147,6 +160,15 @@ fn authorize(context: AuthContext<'_>, token: i64) -> Authorization {
     }
 }
 
+/// Whether the statement comes from one of `triggers`, compared without case.
+fn written_by(accessor: Option<&str>, triggers: &[&str]) -> bool {
+    accessor.is_some_and(|trigger| {
+        triggers
+            .iter()
+            .any(|allowed| trigger.eq_ignore_ascii_case(allowed))
+    })
+}
+
 /// A write to `table`, issued by `accessor` (the innermost trigger, or `None`
 /// for a statement from the caller) on the connection with `token`. Names are
 /// compared without case: SQLite does not distinguish it.
@@ -160,11 +182,9 @@ fn authorize_write(table: &str, accessor: Option<&str>, token: i64) -> Authoriza
     } else if table.eq_ignore_ascii_case(DELETE_FLAG_TABLE) {
         OPEN_WINDOW.with(Cell::get) == Some(token)
     } else if table.eq_ignore_ascii_case(COUNTER_TABLE) {
-        accessor.is_some_and(|trigger| {
-            COUNTER_TRIGGERS
-                .iter()
-                .any(|counter_trigger| trigger.eq_ignore_ascii_case(counter_trigger))
-        })
+        written_by(accessor, &COUNTER_TRIGGERS)
+    } else if table.eq_ignore_ascii_case(HANDLE_BYTES_TABLE) {
+        written_by(accessor, &HANDLE_BYTES_TRIGGERS)
     } else {
         true
     };

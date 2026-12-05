@@ -91,7 +91,7 @@ impl IdentityAdmission {
     /// # Errors
     /// [`AdmissionRefusal::RegistrationClosed`] or
     /// [`AdmissionRefusal::NetworkNotListed`].
-    pub(super) fn judge_document(
+    pub(in crate::records) fn judge_document(
         &self,
         listed: &[NetworkId],
     ) -> Result<NonZeroU64, AdmissionRefusal> {
@@ -114,6 +114,6 @@ impl IdentityAdmission {
 }
 
 /// Whether `admitted` identities fill a quota of `max_identities`.
-pub(super) const fn is_full(admitted: u64, max_identities: NonZeroU64) -> bool {
+pub(in crate::records) const fn is_full(admitted: u64, max_identities: NonZeroU64) -> bool {
     admitted >= max_identities.get()
 }

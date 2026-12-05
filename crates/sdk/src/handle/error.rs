@@ -2,10 +2,15 @@
 //! The errors of the owned handle: what its own machinery refuses, and the [`SdkError`] of the
 //! operation it ran.
 
+use pigeon_crypto::handle::name::HandleNameError;
+
 use crate::{
     error::{SdkError, TrustError},
     linking::{LinkingError, SendError, StepFourError},
-    profile::ProfileError,
+    profile::{
+        ProfileError,
+        username::{UsernameConfigError, UsernameError},
+    },
 };
 
 /// Why a call on the handle failed. No variant carries a key, a seed or a plaintext.
@@ -86,6 +91,22 @@ pub enum HandleError {
     /// before it is still read).
     #[error("the chat history of the conversation is damaged")]
     HistoryDamaged,
+    /// A username command ran and the library stopped it: a reserved name, a rename that comes
+    /// too soon, a key or an account that is full at the node, a stale version, or a request that
+    /// did not complete. The same error as the call of the [`Profile`](crate::Profile) gives; it
+    /// names the refused key kinds and the answer of the node, never a key, an account or a name.
+    #[error(transparent)]
+    Username(#[from] UsernameError),
+    /// The typed username breaks a rule of the format (spec 3.6.3); nothing was queued. It names
+    /// the rule, never a character of the name.
+    #[error(transparent)]
+    UsernameName(#[from] HandleNameError),
+    /// No username is published in this network, so there is nothing to rename; nothing was sent.
+    #[error("no username is published in this network")]
+    NoUsername,
+    /// The configuration of the usernames of the handle is not valid; nothing was sent.
+    #[error("the configuration of the usernames is not valid")]
+    UsernameConfig(#[source] UsernameConfigError),
     /// The owner thread panicked. The payload is neither kept nor returned.
     #[error("the owner thread of the handle panicked")]
     ActorPanicked,

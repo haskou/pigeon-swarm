@@ -50,6 +50,28 @@ impl HandleEntryRules {
             max_clock_skew_seconds,
         }
     }
+
+    /// The part of a `stored` time (the `published_at` of a record a node held,
+    /// or of the entry that introduced a name) that a device or a node may
+    /// follow at `now`: the time itself while it is not later than `now` plus
+    /// the skew (equal is followed), else 0, the value before the first record.
+    /// An honest node with a right clock holds no later time, so a later one
+    /// was taken while a clock was wrong and must not decide what is signed or
+    /// when a rename is open (spec 3.6.4, bound of `published_at`).
+    #[must_use]
+    pub const fn usable_published_at(&self, stored: u64, now: u64) -> u64 {
+        if self.is_ahead(stored, now) {
+            0
+        } else {
+            stored
+        }
+    }
+
+    /// Whether `published_at` is later than `now` plus the skew: the one
+    /// comparison of step 4 and of [`Self::usable_published_at`].
+    const fn is_ahead(&self, published_at: u64, now: u64) -> bool {
+        published_at > now.saturating_add(self.max_clock_skew_seconds)
+    }
 }
 
 /// Where and when an entry is checked.
@@ -220,7 +242,7 @@ fn check_fields(
     if fields.network_id != *context.network_id {
         return Err(HandleEntryError::WrongNetwork);
     }
-    if fields.published_at > context.now.saturating_add(rules.max_clock_skew_seconds) {
+    if rules.is_ahead(fields.published_at, context.now) {
         return Err(HandleEntryError::PublishedInFuture);
     }
     if fields

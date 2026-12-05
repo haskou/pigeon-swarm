@@ -66,7 +66,7 @@ pub const DEVICE_BUNDLE_CONTENT_BYTES: usize = ACCOUNT_ID_BYTES
 /// One field's tag (one byte, every field number is below 16) and its varint
 /// length prefix (at most 2 bytes for anything here, all below 16 384) or a
 /// varint value (at most 10 bytes for a `uint64`): 12 bounds both.
-const FIELD_OVERHEAD: usize = 12;
+pub(super) const FIELD_OVERHEAD: usize = 12;
 
 /// The largest encoded `DeviceBundle`: the content and the framing of its nine
 /// fields and the six fields of its two prekeys.

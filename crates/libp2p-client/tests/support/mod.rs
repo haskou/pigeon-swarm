@@ -26,6 +26,7 @@ pub mod rotating;
 #[path = "../../../sdk/tests/support/test_profile.rs"]
 pub mod test_profile;
 pub mod test_seed;
+pub mod username;
 
 use std::{
     sync::{Arc, OnceLock},

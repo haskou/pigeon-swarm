@@ -26,8 +26,16 @@ use super::identity_doc::SqliteIdentityDocStore;
 use super::profile::SqliteProfileStore;
 
 /// The tables and triggers of the file, in the order they were created.
-const EXPECTED_SCHEMA: [(&str, &str); 39] = [
+const EXPECTED_SCHEMA: [(&str, &str); 51] = [
     ("table", "identity_docs"),
+    ("table", "handle_records"),
+    ("table", "handle_network_bytes"),
+    ("trigger", "handle_records_count_bytes_up"),
+    ("trigger", "handle_records_count_bytes_change"),
+    ("trigger", "handle_records_count_bytes_down"),
+    ("index", "handle_records_by_account"),
+    ("index", "handle_records_by_expiry"),
+    ("trigger", "handle_records_free_the_admitted_place"),
     ("table", "admitted_identities"),
     ("table", "admitted_identity_counter"),
     ("trigger", "admitted_identities_count_up"),
@@ -52,6 +60,10 @@ const EXPECTED_SCHEMA: [(&str, &str); 39] = [
     ("table", "record_delete_flag"),
     ("trigger", "identity_docs_deletes_need_a_helper"),
     ("trigger", "identity_docs_key_changes_need_a_helper"),
+    ("trigger", "handle_records_deletes_need_a_helper"),
+    ("trigger", "handle_records_key_changes_need_a_helper"),
+    ("trigger", "handle_network_bytes_deletes_need_a_helper"),
+    ("trigger", "handle_network_bytes_key_changes_need_a_helper"),
     ("trigger", "admitted_identities_deletes_need_a_helper"),
     ("trigger", "admitted_identities_key_changes_need_a_helper"),
     ("trigger", "admitted_identity_counter_deletes_need_a_helper"),

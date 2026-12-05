@@ -50,10 +50,12 @@ impl JobClass {
             DirectoryRequest::PublishRecord { .. }
             | DirectoryRequest::PublishBundle(_)
             | DirectoryRequest::PublishPrekeys(_)
+            | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::Unreadable(_) => Self::Publish,
-            DirectoryRequest::FetchRecord { .. } | DirectoryRequest::FetchBundle { .. } => {
-                Self::Fetch
-            }
+            DirectoryRequest::FetchRecord { .. }
+            | DirectoryRequest::FetchBundle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. } => Self::Fetch,
         }
     }
 }

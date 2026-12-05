@@ -23,6 +23,7 @@ use pigeon_sdk::{
 };
 
 use crate::support::contact::Contact;
+use crate::support::username::roles_of;
 use crate::support::{
     message, networks::network, node_process::NodeProcess, recording_connector::Recording,
 };
@@ -115,10 +116,6 @@ where
             .unwrap()
             .len()
     }
-}
-
-pub(crate) fn roles_of(address: &str) -> NodeRoles {
-    NodeRoles::choose(&[address.to_owned()]).unwrap()
 }
 
 /// Alice sent a first message to Bob (through his intro queue, no grant exists

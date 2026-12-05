@@ -35,7 +35,9 @@ use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
     node::{Node, NodeEvent},
+    records::handle_entry::HandleStoreSetup,
 };
+use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use tokio::sync::{mpsc, oneshot};
 
@@ -78,6 +80,10 @@ async fn serve(gate: &Arc<VerificationGate>, share: usize, args: &[String]) -> S
         &peer_id,
         config.identity_admission.policy().unwrap(),
         config.prekey_limits().unwrap(),
+        HandleStoreSetup {
+            config: config.handles.config(config.max_total_bytes).unwrap(),
+            clock: Arc::new(SystemClock),
+        },
         gate,
         NonZeroUsize::new(share).unwrap(),
     )

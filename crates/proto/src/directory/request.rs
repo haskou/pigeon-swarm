@@ -16,10 +16,12 @@
 
 use prost::Message as _;
 
+use super::handle_limits::HANDLE_INDEX_KEY_BYTES;
+use super::handles::{self, HandleIndexKind};
 use super::limits::{MAX_DEVICE_BUNDLE_BYTES, fits_record_field};
 use super::wire::{self, directory_request::Body};
 use super::{DeviceBundle, DirectoryWireError, PrekeyBatch, RecordKind, WireField, caps};
-use crate::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID};
+use crate::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID, NetworkId};
 
 /// A request of `/pigeon/directory/0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +51,35 @@ pub enum DirectoryRequest {
         account_id: [u8; ACCOUNT_ID_BYTES],
         /// The device, in `1..=127`.
         device_id: u8,
+    },
+    /// `PublishHandle`: a `HandleEntry` under one index key of a network (spec
+    /// 3.6.4). The node recomputes the key from the entry and compares.
+    PublishHandle {
+        /// Which index the key belongs to.
+        index_kind: HandleIndexKind,
+        /// The network the entry is stored in.
+        network_id: NetworkId,
+        /// The key the entry is sent under (32 bytes).
+        index_key: [u8; HANDLE_INDEX_KEY_BYTES],
+        /// The record bytes, at most the cap of a `HandleEntry`.
+        record: Vec<u8>,
+    },
+    /// `LookupHandle`: every record under one full-handle key (at most 8).
+    LookupHandle {
+        /// The network read.
+        network_id: NetworkId,
+        /// The full-handle key (32 bytes).
+        index_key: [u8; HANDLE_INDEX_KEY_BYTES],
+    },
+    /// `SearchHandles`: one page of the records under a name key, in order of
+    /// account id.
+    SearchHandles {
+        /// The network read.
+        network_id: NetworkId,
+        /// The name key (32 bytes).
+        name_key: [u8; HANDLE_INDEX_KEY_BYTES],
+        /// Start after this account; `None` for the first page.
+        after_account_id: Option<[u8; ACCOUNT_ID_BYTES]>,
     },
     /// Bytes that fit the stream cap but are not a valid request. **Produced
     /// only by [`DirectoryRequest::decode`], never sent** ([`encode`]
@@ -90,6 +121,9 @@ impl DirectoryRequest {
                 PrekeyBatch::from_wire(&request)?,
             ))),
             Body::FetchBundle(request) => fetch_bundle(&request),
+            Body::PublishHandle(request) => handles::publish_handle_request(&request),
+            Body::LookupHandle(request) => handles::lookup_handle_request(&request),
+            Body::SearchHandles(request) => handles::search_handles_request(&request),
         }
     }
 
@@ -136,6 +170,30 @@ impl DirectoryRequest {
                 account_id: account_id.to_vec(),
                 device_id: u32::from(*device_id),
             }),
+            Self::PublishHandle {
+                index_kind,
+                network_id,
+                index_key,
+                record,
+            } => Body::PublishHandle(handles::publish_handle_message(
+                *index_kind,
+                network_id,
+                index_key,
+                record,
+            )?),
+            Self::LookupHandle {
+                network_id,
+                index_key,
+            } => Body::LookupHandle(handles::lookup_handle_message(network_id, index_key)),
+            Self::SearchHandles {
+                network_id,
+                name_key,
+                after_account_id,
+            } => Body::SearchHandles(handles::search_handles_message(
+                network_id,
+                name_key,
+                after_account_id.as_ref(),
+            )),
             Self::Unreadable(_) => return Err(DirectoryWireError::NotSendable),
         };
         let bytes = wire::DirectoryRequest { body: Some(body) }.encode_to_vec();

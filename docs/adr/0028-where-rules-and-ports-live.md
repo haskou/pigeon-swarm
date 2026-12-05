@@ -1086,6 +1086,11 @@ and the send permit are the ones of the messenger, and the error is the one it r
 |---|---|
 | `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name |
 | `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name; the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
+| `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists |
+| `publish_username` | `Profile::publish_username` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out; a removed device is refused before any node is dialled. The typed name is made canonical at the call (`HandleError::UsernameName`, nothing queued); the library's refusals (reserved name, `RenameTooSoon`, a node answer such as `KeyFull`, `Stale` or `AccountCapReached`) are `HandleError::Username` and carry no key, account or name |
+| `withdraw_username`, `rename_username` | `Profile::publish_username` with what the store holds: a withdrawal is the held name in the state not published (nothing held: `Unchanged`, no node dialled), a rename is the new name in the held state (nothing published: `HandleError::NoUsername`); the store is read on the owner thread when the command runs, so no other command changes it between, and a rename keeps the library's limit of one per 24 hours |
+| `username_status` | `Profile::own_username` reduced to a `UsernameStatus` (name, state, the time from which a rename is allowed, whether a signed step is still to send); it reads the store and asks no node |
+| `find_username`, `search_usernames` | `Profile::lookup_handle` and `Profile::search_handles` over the same node; reads, so they may be cut short (`Care::Interruptible`); each record is verified before it is shown, a search reads at most four pages |
 | `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit |
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
 | `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names; the plaintext is passed as a slice, never copied |
@@ -1259,7 +1264,11 @@ most its 60 s. The re-check has no thread of its own.
 types are `Wire`. The enum of the commands is written only by the `commands!` macro of that file, which writes
 `Slot<Type>` for
 every field and `Reply<Type>` for every answer, so a raw field cannot be written (the compile-fail cases
-`command_with_a_field_that_is_not_wire` and `command_with_an_answer_that_is_not_wire`, with a pass control). A payload
+`command_with_a_field_that_is_not_wire` and `command_with_an_answer_that_is_not_wire`, with a pass control). The commands are
+one flat enum and groups of commands (`UsernameCommand`): a `groups` block of `commands!` accepts only an enum that
+`commands!` wrote, because the macro emits for each enum the sealed marker `CommandGroup` and asserts it for every group
+type, so a hand-written enum with an unclassed field cannot sit in the closed set (the compile-fail case
+`command_group_that_is_not_a_command_enum`, with the pass control `command_group_of_a_command_enum`). A payload
 cannot ride the channel without a line in `handle/classes.rs`. `wire_public!(T)` asserts that `T` has `Debug`;
 `wire_secret!(T)` asserts, with the
 ambiguity trick, that `T` has neither `Debug` nor `Display`. The type's own derives decide, so a class cannot disagree with
@@ -1281,7 +1290,10 @@ without `skip_all`.
 
 **Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Trust` (the refusal of a trust command, unchanged), `Closed`, `Busy`, `Spawn`, `OpenFailed`,
 `UnknownReceiver`, `ReceiverExists`, `ReceiverLimit`, `RecheckRunning`, `ReceiveWaitTooLong`, `UnknownOffer`,
-`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour`, `HistoryCursorOutOfRange`, `HistoryDamaged` and `ActorPanicked`. A panic on the owner
+`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour`, `HistoryCursorOutOfRange`, `HistoryDamaged`, `Username` (the refusal of a username
+publication or read, unchanged: it names key kinds and node answers, never a key, an account or a name), `UsernameName` (a
+typed name that breaks a rule of the format; names the rule, nothing is queued), `NoUsername` (a rename with no published
+name), `UsernameConfig` and `ActorPanicked`. A panic on the owner
 thread
 unwinds, which drops the profile (zeroize, lock release); every pending reply gets `Closed` and `close` returns
 `ActorPanicked`. There is no `catch_unwind`, and neither the payload nor the message is logged or returned. The process

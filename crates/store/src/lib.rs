@@ -55,6 +55,7 @@ mod mailbox_names;
 pub mod offered_keys;
 pub mod outbox;
 pub mod own_device_notices;
+pub mod own_handles;
 pub mod own_mailboxes;
 pub mod own_records;
 pub mod prekey_ids;

@@ -15,8 +15,8 @@ use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
     CreateIdentityArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs, LinkDeviceArgs, NetworkIdBytes,
-    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs,
-    SendArgs, TrustArgs, UnlockArgs,
+    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -30,7 +30,7 @@ pub(super) enum ExtractError {
     /// An argument is not defined, or holds a value of another type.
     #[error("the argument cannot be read")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the sixteen.
+    /// The subcommand is none of the commands of the program.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -83,6 +83,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         .ok_or(ExtractError::UnknownCommand)?;
     match name.as_str() {
         "send" => send(&mut matches).map(Command::Send),
+        "resend" => resend(&mut matches).map(Command::Resend),
         "receive" => receive(&mut matches).map(Command::Receive),
         "add-contact" => add_contact(&mut matches).map(Command::AddContact),
         "verify" => trust(&mut matches).map(Command::Verify),
@@ -135,6 +136,15 @@ fn send(matches: &mut ArgMatches) -> Result<SendArgs, ExtractError> {
         network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
         to: required::<PathBuf>(matches, id::TO)?,
         card_out: optional::<PathBuf>(matches, id::CARD_OUT)?,
+    })
+}
+
+fn resend(matches: &mut ArgMatches) -> Result<ResendArgs, ExtractError> {
+    Ok(ResendArgs {
+        profile: profile(matches)?,
+        node: repeated::<String>(matches, id::NODE)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
+        to: required::<PathBuf>(matches, id::TO)?,
     })
 }
 

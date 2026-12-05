@@ -13,12 +13,14 @@
 //! as one terminal state, by the table of `pigeon_core::outbox::state`, which
 //! this module enforces; nothing writes a queued row from a finished one.
 //! `queue` holds the caps and the reads of the drain, `ending` the finish,
-//! the range drops of a revocation or a seal and the pruning. The generic
+//! the range drops of a revocation or a seal and the pruning, `by_id` the state
+//! of a copy read by its message id alone. The generic
 //! writers of the database refuse the prefix; only this module writes it.
 
 use crate::error::{OutboxError, StoreError};
 
 mod address_rows;
+mod by_id;
 mod copy;
 mod ending;
 mod names;
@@ -30,6 +32,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use by_id::state_of_copy;
 pub use copy::{QueuedCopy, Route};
 pub use ending::{
     delivery_state, drop_address_in, drop_key_in, drop_queued_for_account, expire_account_in,

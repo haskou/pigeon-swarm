@@ -7,26 +7,23 @@ use std::future::Future;
 use super::{Handle, HandleError, ReceiverId, command::Command, wire::Slot};
 use crate::{
     ContactCard, NetworkId,
-    identifiers::{AccountId, DeviceId},
+    identifiers::AccountId,
     messenger::{DeliveryState, MessageId, ResendReport},
 };
 
 impl Handle {
-    /// Where the copy `id` that a send queued for `device` of `account` is in its life, or `None`
-    /// when no such copy is known (it is not the copy of the key that holds the device id now, or
-    /// its record was pruned). Public data only: a state, never a key, an address or a blob.
+    /// Where the copy `id` that a send reported is in its life, or `None` when no such copy is
+    /// known (it never existed, or its finished record was pruned). The id names the copy by
+    /// itself, so the state stays readable after the key that held the device id was revoked or
+    /// replaced. Public data only: a state, never a key, an address or a blob.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] for a store failure.
     pub fn outbox_state(
         &self,
-        account: &AccountId,
-        device: DeviceId,
         id: MessageId,
     ) -> impl Future<Output = Result<Option<DeliveryState>, HandleError>> + Send + use<> {
         self.call(|reply| Command::OutboxState {
-            account: Slot::new(*account),
-            device: Slot::new(device),
             id: Slot::new(id),
             reply,
         })

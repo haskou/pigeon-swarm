@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Opening the record stores at node start-up (ADR 0014 sections 2.4, 2.7 and 2.10).
-//! The four stores share one database file, `directory.db` in the data directory, and
+//! The five stores share one database file, `directory.db` in the data directory, and
 //! each opens it through the one helper of the records (`RecordDatabase::open`). They
 //! are wired as the records module documents: the `IdentityDoc` store is the
 //! `AccountKeyLookup` of the others and the `DeviceList` store purges bundles, and the
@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_crypto::signature_gate::VerificationGate;
+use pigeon_platform::clock::SystemClock;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::publish_shares::{PublishShareError, PublishShares};
@@ -27,6 +28,7 @@ use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
 use crate::records::RecordStoreError;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
+use crate::records::handle_entry::{HandleConfigError, HandleStoreSetup, SqliteHandleStore};
 use crate::records::identity_doc::{
     IdentityAdmission, IdentityDocStore as _, SqliteIdentityDocStore,
 };
@@ -54,14 +56,18 @@ pub enum DirectoryOpenError {
     /// The share of publishes per source prefix is out of range.
     #[error("invalid share of publishes per source prefix")]
     PublishShare(#[from] PublishShareError),
+    /// The handle limits, the clock skew or the reserved names are refused.
+    #[error("invalid handle limits")]
+    Handles(#[from] HandleConfigError),
     /// The database could not be opened or set up.
     #[error("cannot open the directory records")]
     Store(#[from] RecordStoreError),
 }
 
-/// The four record stores of a node, on one file.
+/// The five record stores of a node, on one file.
 pub struct DirectoryStores {
     identity_docs: Arc<SqliteIdentityDocStore>,
+    handles: Arc<SqliteHandleStore>,
     device_lists: Arc<SqliteDeviceListStore>,
     profiles: Arc<SqliteProfileStore>,
     bundles: Arc<SqliteBundleStore>,
@@ -77,7 +83,8 @@ impl DirectoryStores {
     /// Opens the stores at `path` for the node `node_peer_id` (the peer id a batch
     /// of one-time prekeys must be signed for, ADR 0014 section 2.6 rule 3), with
     /// `admission` for the first documents that clients submit, the validated
-    /// `limits` and the node's one verification `gate`: every store takes the same
+    /// `limits`, the `handles` setup (limits, reserved names, clock skew and the
+    /// clock) and the node's one verification `gate`: every store takes the same
     /// `Arc`, so a publish through any of them draws on one limit (built once in
     /// [`DirectoryStores::open_for`]). `publishes_per_prefix` is the validated
     /// share of publishes one source prefix may have in flight
@@ -91,12 +98,20 @@ impl DirectoryStores {
         node_peer_id: &PeerId,
         admission: IdentityAdmission,
         limits: PrekeyLimits,
+        handles: HandleStoreSetup,
         gate: &Arc<VerificationGate>,
         publishes_per_prefix: NonZeroUsize,
     ) -> Result<Self, RecordStoreError> {
+        let handle_admission = admission.clone();
         let identity_docs = Arc::new(SqliteIdentityDocStore::open_with_admission(
             path,
             admission,
+            gate.clone(),
+        )?);
+        let handles = Arc::new(SqliteHandleStore::open(
+            path,
+            handle_admission,
+            handles,
             gate.clone(),
         )?);
         let profiles = Arc::new(SqliteProfileStore::open(
@@ -121,6 +136,7 @@ impl DirectoryStores {
         )?);
         Ok(Self {
             identity_docs,
+            handles,
             device_lists,
             profiles,
             bundles,
@@ -141,6 +157,10 @@ impl DirectoryStores {
         let limits = config.prekey_limits()?;
         let verification = config.verification_limits()?;
         let publishes_per_prefix = config.publish_share()?;
+        let handles = HandleStoreSetup {
+            config: config.handles.config(config.max_total_bytes)?,
+            clock: Arc::new(SystemClock),
+        };
         #[expect(
             clippy::disallowed_methods,
             reason = "the one gate of a node, built here from validated configuration; a store that built its own would have its own limit"
@@ -152,6 +172,7 @@ impl DirectoryStores {
             node_peer_id,
             admission,
             limits,
+            handles,
             &Arc::new(gate),
             publishes_per_prefix,
         )?)
@@ -207,6 +228,7 @@ impl DirectoryStores {
             self.device_lists.clone(),
             self.profiles.clone(),
             self.bundles.clone(),
+            self.handles.clone(),
             self.shares.clone(),
         )
     }

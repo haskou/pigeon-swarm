@@ -51,6 +51,9 @@ impl DirectoryNode for StoringNode {
             | DirectoryRequest::FetchRecord { .. }
             | DirectoryRequest::PublishBundle(_)
             | DirectoryRequest::FetchBundle { .. }
+            | DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),
         };
         std::future::ready(result)

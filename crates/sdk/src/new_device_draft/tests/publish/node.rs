@@ -52,7 +52,10 @@ fn kind_of(request: &DirectoryRequest) -> Option<Kind> {
         DirectoryRequest::PublishBundle(_) => Some(Kind::Bundle),
         DirectoryRequest::PublishPrekeys(_) => Some(Kind::Prekeys),
         DirectoryRequest::FetchBundle { .. } => Some(Kind::FetchBundle),
-        DirectoryRequest::Unreadable(_) => None,
+        DirectoryRequest::PublishHandle { .. }
+        | DirectoryRequest::LookupHandle { .. }
+        | DirectoryRequest::SearchHandles { .. }
+        | DirectoryRequest::Unreadable(_) => None,
     }
 }
 

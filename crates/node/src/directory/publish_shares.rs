@@ -117,9 +117,12 @@ impl PublishShares {
         let share = match &request {
             DirectoryRequest::PublishRecord { .. }
             | DirectoryRequest::PublishBundle(_)
-            | DirectoryRequest::PublishPrekeys(_) => self.take(requester.source)?,
+            | DirectoryRequest::PublishPrekeys(_)
+            | DirectoryRequest::PublishHandle { .. } => self.take(requester.source)?,
             DirectoryRequest::FetchRecord { .. }
             | DirectoryRequest::FetchBundle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
             | DirectoryRequest::Unreadable(_) => ShareHold { place: None },
         };
         // The request carries a second handle to the same counted place, so the

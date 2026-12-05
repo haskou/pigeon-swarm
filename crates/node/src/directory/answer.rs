@@ -9,6 +9,7 @@
 //! | `Stale`, `Conflict`, `UnknownAccount`, `DeviceNotActive` | `STALE` (with `current`), `CONFLICT`, `UNKNOWN_ACCOUNT`, `DEVICE_NOT_ACTIVE` |
 //! | `Invalid`, `FormatRefused` (a format below the account's ratchet: a code of its own would show that the ratchet exists, ADR 0014 section 2.9.1) | `INVALID` |
 //! | `RegistrationClosed`, `QuotaExceeded`, `NetworkNotListed` | `REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, `NETWORK_NOT_LISTED` |
+//! | a handle record | `PublishHandle` with the typed outcome (stored, already held, stale, a full key, the account cap, the share, the identity limit, or the refused step); nothing is evicted |
 //! | a store failure ([`RecordStoreError`]) | `INTERNAL` |
 //! | the verification gate is full | no answer: the stream ends with no bytes (spec 4.5) |
 //! | nothing stored for a fetch | `NOT_FOUND` |
@@ -17,6 +18,7 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use crate::records::bundle::BundlePublishOutcome;
 use crate::records::device_list::PublishOutcome;
+use crate::records::handle_entry::{HandlePage, HandlePublishOutcome};
 use crate::records::identity_doc::AdmissionRefusal;
 use crate::records::prekeys::PrekeyPublishOutcome;
 use crate::records::{RecordPublishOutcome, RecordStoreError, Refusal};
@@ -60,6 +62,23 @@ pub fn record_outcome(outcome: RecordPublishOutcome) -> DirectoryResponse {
         }
         RecordPublishOutcome::UnknownAccount => DirectoryResponse::error(ErrorCode::UnknownAccount),
         RecordPublishOutcome::Refused(refusal) => DirectoryResponse::error(admission_code(refusal)),
+    }
+}
+
+/// The answer to a published handle record: the typed outcome, as the wire
+/// carries it (spec 3.6.4, "Typed outcomes").
+#[must_use]
+pub const fn handle_outcome(outcome: HandlePublishOutcome) -> DirectoryResponse {
+    DirectoryResponse::PublishHandle(outcome)
+}
+
+/// The answer to a lookup or a search: the page as stored.
+#[must_use]
+pub fn handle_page(page: HandlePage) -> DirectoryResponse {
+    DirectoryResponse::FetchHandles {
+        records: page.records,
+        next_after: page.next_after,
+        key_capacity: page.key_capacity,
     }
 }
 

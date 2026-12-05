@@ -17,6 +17,9 @@ fn account_of(request: &DirectoryRequest) -> Option<[u8; 32]> {
         DirectoryRequest::PublishRecord { .. }
         | DirectoryRequest::PublishBundle(_)
         | DirectoryRequest::PublishPrekeys(_)
+        | DirectoryRequest::PublishHandle { .. }
+        | DirectoryRequest::LookupHandle { .. }
+        | DirectoryRequest::SearchHandles { .. }
         | DirectoryRequest::Unreadable(_) => None,
     }
 }

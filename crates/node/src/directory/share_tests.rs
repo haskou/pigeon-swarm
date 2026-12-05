@@ -12,6 +12,7 @@ use super::test_support::{Account, Fixture, answer, fetch, open_admission, publi
 use super::{Admitted, Requester};
 use crate::connection_gate::SourcePrefix;
 use crate::records::gate_tests::support::{Saturated, gate_of};
+use crate::records::handle_entry::HandleStoreSetup;
 use crate::records::verification_gate::roomy_gate_for_tests;
 
 fn one() -> NonZeroUsize {
@@ -79,6 +80,7 @@ fn every_service_of_one_node_counts_in_one_share() {
         &PeerId::random(),
         open_admission(10),
         users_limits(),
+        HandleStoreSetup::for_tests(),
         &roomy_gate_for_tests(),
         NonZeroUsize::new(2).unwrap(),
     )

@@ -34,6 +34,7 @@ use pigeon_node::{
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
     mailbox_v1,
     node::{Node, NodeEvent},
+    records::handle_entry::HandleStoreSetup,
     store::SqliteMailboxStore,
 };
 use pigeon_platform::clock::SystemClock;
@@ -569,6 +570,10 @@ async fn serve_directory_over(gate: &Arc<VerificationGate>) -> Served {
         &peer_id,
         config.identity_admission.policy().unwrap(),
         config.prekey_limits().unwrap(),
+        HandleStoreSetup {
+            config: config.handles.config(config.max_total_bytes).unwrap(),
+            clock: Arc::new(SystemClock),
+        },
         gate,
         config.publish_share().unwrap(),
     )

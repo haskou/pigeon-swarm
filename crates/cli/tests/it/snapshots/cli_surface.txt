@@ -9,6 +9,7 @@ Usage: pigeon-cli <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  resend                     Send again the copies that no node took for the account of the contact card, and say how many left
   receive                    Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
   create-identity            Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover                    Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
@@ -42,6 +43,7 @@ Usage: pigeon-cli <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  resend                     Send again the copies that no node took for the account of the contact card, and say how many left
   receive                    Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
   create-identity            Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover                    Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
@@ -78,6 +80,7 @@ Usage: pigeon-cli <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  resend                     Send again the copies that no node took for the account of the contact card, and say how many left
   receive                    Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
   create-identity            Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover                    Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
@@ -129,6 +132,7 @@ Usage: pigeon-cli <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
+  resend                     Send again the copies that no node took for the account of the contact card, and say how many left
   receive                    Register an inbox on `--node`, write the contact card, wait for one message and print it (or check it with `--expect-stdin`)
   create-identity            Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover                    Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
@@ -304,6 +308,114 @@ exit: 2
 error: unexpected argument '--unknown-flag' found
 
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+  --network <NETWORK>
+  --to <TO>
+
+Usage: pigeon-cli resend --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend --help
+exit: 0
+--- stdout ---
+Send again the copies that no node took for the account of the contact card, in the order they were queued, and say how many left.
+
+A message whose copies were queued because no node answered (see `send`) stays queued in the profile; this command, and `send` to the same card, send it again. Standard input is the password line (unless `--password-file` supplies it) and nothing else. The command fails while a copy is still queued.
+
+Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
+
+      --network <NETWORK>
+          The network the copies were sent in, as the hexadecimal of its id (1 to 255 bytes)
+
+      --to <TO>
+          Contact card of the recipient: the account whose copies are sent again and the nodes to ask
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli resend -h
+exit: 0
+--- stdout ---
+Send again the copies that no node took for the account of the contact card, and say how many left
+
+Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
+      --network <NETWORK>              The network the copies were sent in, as the hexadecimal of its id (1 to 255 bytes)
+      --to <TO>                        Contact card of the recipient: the account whose copies are sent again and the nodes to ask
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help resend
+exit: 0
+--- stdout ---
+Send again the copies that no node took for the account of the contact card, in the order they were queued, and say how many left.
+
+A message whose copies were queued because no node answered (see `send`) stays queued in the profile; this command, and `send` to the same card, send it again. Standard input is the password line (unless `--password-file` supplies it) and nothing else. The command fails while a copy is still queued.
+
+Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --node <NODE>
+          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
+
+      --network <NETWORK>
+          The network the copies were sent in, as the hexadecimal of its id (1 to 255 bytes)
+
+      --to <TO>
+          Contact card of the recipient: the account whose copies are sent again and the nodes to ask
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli resend --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 For more information, try '--help'.
 

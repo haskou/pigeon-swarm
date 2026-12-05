@@ -114,9 +114,6 @@ async fn the_pages_walk_the_conversation_newest_first_and_cover_it_once() {
 
 #[tokio::test]
 async fn a_message_the_user_sent_is_marked_sent_and_carries_the_time_it_was_written_at() {
-    // The message is read inside `within` and checked after it: a failed assertion inside would
-    // skip the wait for the owner thread, and the process would exit while that thread still
-    // closes the profile, which can fault inside the C libraries (a signal, not a failure).
     let (direction, time_ms, text) = within(async {
         let home = home_with(account_a(), &numbered(1));
         let handle = running(&home).await;

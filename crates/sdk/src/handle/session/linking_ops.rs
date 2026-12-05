@@ -174,7 +174,7 @@ where
         if messenger.linking().lock().await.pending().is_none() {
             self.offers.end_sent();
         }
-        reply.send(driven.unwrap_or(Err(HandleError::Closed)));
+        reply.finish(driven);
     }
 }
 

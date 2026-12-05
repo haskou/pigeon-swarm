@@ -30,6 +30,7 @@
 )]
 
 use crate::support::ids::{lower_device, lower_key, sdk_device};
+use crate::support::username::roles_of;
 use pigeon_sdk::AccountId;
 use std::{
     path::{Path, PathBuf},
@@ -150,10 +151,6 @@ async fn link_new_device(
 
 fn messenger_of(party: &Party) -> Messenger<'_, Libp2pConnector> {
     Messenger::new(Libp2pConnector, &party.profile, Arc::new(SystemClock)).unwrap()
-}
-
-fn roles_of(address: &String) -> NodeRoles {
-    NodeRoles::choose(std::slice::from_ref(address)).unwrap()
 }
 
 fn card_of(party: &Party, address: &String) -> ContactCard {

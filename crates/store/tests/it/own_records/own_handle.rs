@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The username a device last published in a network: it loads back after a restart, moves forward
+//! by compare-and-swap only, keeps the signed bytes of the step it is sending, and a damaged value
+//! is refused and never rewritten.
+
+use super::support::Profile;
+use pigeon_core::handle_publication::{IndexKeys, PublicationState, Published};
+use pigeon_crypto::handle::name::HandleName;
+use pigeon_proto::handle_entry::{HandleKind, MAX_HANDLE_ENTRY_ENCODED};
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::error::{OwnRecordError, StoreError};
+use pigeon_store::own_handles::{OwnHandle, PendingStep, load, network_of, record_name, replace};
+
+const BOTH: IndexKeys = IndexKeys {
+    full_handle: true,
+    name: true,
+};
+const FULL_ONLY: IndexKeys = IndexKeys {
+    full_handle: true,
+    name: false,
+};
+
+fn network(name: &[u8]) -> NetworkId {
+    NetworkId::new(name.to_vec()).unwrap()
+}
+
+fn published(name: &str, state: PublicationState) -> Published {
+    Published {
+        name: HandleName::from_canonical(name.as_bytes()).unwrap(),
+        state,
+    }
+}
+
+fn pending(keys: IndexKeys, record: &[u8]) -> PendingStep {
+    PendingStep::new(HandleKind::Entry, keys, record.to_vec(), Some(7)).unwrap()
+}
+
+fn handle(version: u64, step: Option<PendingStep>) -> OwnHandle {
+    OwnHandle::new(
+        Some(published("alice", PublicationState::FindableByName)),
+        Some(1_800_000_000),
+        version,
+        step,
+    )
+}
+
+#[test]
+fn a_network_where_nothing_was_published_loads_none() {
+    let profile = Profile::new();
+    assert!(load(&profile.database, &network(b"net")).unwrap().is_none());
+}
+
+#[test]
+fn what_was_published_loads_back_exactly_after_a_restart() {
+    let mut profile = Profile::new();
+    let held = handle(3, Some(pending(BOTH, b"signed once")));
+    replace(&profile.database, &network(b"net"), None, &held).unwrap();
+
+    profile.restart();
+
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(held)
+    );
+}
+
+#[test]
+fn a_name_that_was_unpublished_is_kept_with_its_state() {
+    let profile = Profile::new();
+    let held = OwnHandle::new(
+        Some(published("alice", PublicationState::NotPublished)),
+        Some(7),
+        2,
+        None,
+    );
+    replace(&profile.database, &network(b"net"), None, &held).unwrap();
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(held)
+    );
+}
+
+#[test]
+fn a_state_before_the_first_name_loads_with_no_name() {
+    let profile = Profile::new();
+    let held = OwnHandle::new(None, None, 0, None);
+    replace(&profile.database, &network(b"net"), None, &held).unwrap();
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(held)
+    );
+}
+
+#[test]
+fn each_network_has_its_own_record() {
+    let profile = Profile::new();
+    replace(&profile.database, &network(b"one"), None, &handle(1, None)).unwrap();
+    replace(&profile.database, &network(b"two"), None, &handle(5, None)).unwrap();
+    assert_eq!(
+        load(&profile.database, &network(b"one"))
+            .unwrap()
+            .unwrap()
+            .last_version(),
+        1
+    );
+    assert_eq!(
+        load(&profile.database, &network(b"two"))
+            .unwrap()
+            .unwrap()
+            .last_version(),
+        5
+    );
+}
+
+#[test]
+fn a_higher_version_replaces_the_stored_one() {
+    let profile = Profile::new();
+    let first = handle(1, Some(pending(BOTH, b"v1")));
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    let second = handle(2, Some(pending(FULL_ONLY, b"v2")));
+    replace(&profile.database, &network(b"net"), Some(&first), &second).unwrap();
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(second)
+    );
+}
+
+#[test]
+fn a_lower_version_is_refused() {
+    let profile = Profile::new();
+    let first = handle(4, None);
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    assert_eq!(
+        replace(
+            &profile.database,
+            &network(b"net"),
+            Some(&first),
+            &handle(3, None)
+        )
+        .err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(first)
+    );
+}
+
+#[test]
+fn other_signed_bytes_at_the_stored_version_are_refused_and_the_first_stay() {
+    let profile = Profile::new();
+    let first = handle(1, Some(pending(BOTH, b"signed once")));
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    let resigned = handle(1, Some(pending(BOTH, b"signed twice")));
+    assert_eq!(
+        replace(&profile.database, &network(b"net"), Some(&first), &resigned).err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(first)
+    );
+}
+
+#[test]
+fn at_the_stored_version_the_pending_step_only_loses_keys_and_then_goes() {
+    let profile = Profile::new();
+    let first = handle(1, Some(pending(BOTH, b"signed once")));
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    let half = handle(1, Some(pending(FULL_ONLY, b"signed once")));
+    replace(&profile.database, &network(b"net"), Some(&first), &half).unwrap();
+    let done = handle(1, None);
+    replace(&profile.database, &network(b"net"), Some(&half), &done).unwrap();
+    // A step that is over cannot come back, nor can a key that was sent.
+    for back in [&half, &first] {
+        assert_eq!(
+            replace(&profile.database, &network(b"net"), Some(&done), back).err(),
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+        );
+    }
+}
+
+#[test]
+fn another_name_or_time_at_the_stored_version_is_refused() {
+    let profile = Profile::new();
+    let first = handle(1, None);
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    let renamed = OwnHandle::new(
+        Some(published("alicia", PublicationState::FindableByName)),
+        Some(1_800_000_000),
+        1,
+        None,
+    );
+    let retimed = OwnHandle::new(
+        Some(published("alice", PublicationState::FindableByName)),
+        Some(1_800_000_001),
+        1,
+        None,
+    );
+    for other in [&renamed, &retimed] {
+        assert_eq!(
+            replace(&profile.database, &network(b"net"), Some(&first), other).err(),
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+        );
+    }
+}
+
+#[test]
+fn a_stale_read_loses_the_compare_and_swap_and_nothing_is_written() {
+    let profile = Profile::new();
+    let read = handle(1, None);
+    replace(&profile.database, &network(b"net"), None, &read).unwrap();
+    replace(
+        &profile.database,
+        &network(b"net"),
+        Some(&read),
+        &handle(2, None),
+    )
+    .unwrap();
+    assert_eq!(
+        replace(
+            &profile.database,
+            &network(b"net"),
+            Some(&read),
+            &handle(3, None)
+        )
+        .err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
+    assert_eq!(
+        load(&profile.database, &network(b"net"))
+            .unwrap()
+            .unwrap()
+            .last_version(),
+        2
+    );
+}
+
+#[test]
+fn a_first_write_over_a_stored_record_loses() {
+    let profile = Profile::new();
+    replace(&profile.database, &network(b"net"), None, &handle(1, None)).unwrap();
+    assert_eq!(
+        replace(&profile.database, &network(b"net"), None, &handle(2, None)).err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
+    );
+}
+
+#[test]
+fn a_pending_step_has_a_record_a_key_and_a_size_within_the_cap() {
+    let step = |keys, record: Vec<u8>| PendingStep::new(HandleKind::Entry, keys, record, None);
+    assert!(step(BOTH, Vec::new()).is_err());
+    assert!(step(IndexKeys::NONE, b"record".to_vec()).is_err());
+    assert!(step(BOTH, vec![0; MAX_HANDLE_ENTRY_ENCODED + 1]).is_err());
+    assert!(step(BOTH, vec![0; MAX_HANDLE_ENTRY_ENCODED]).is_ok());
+}
+
+#[test]
+fn the_name_of_the_record_is_the_hex_of_the_network_and_reads_back_strictly() {
+    let net = network(b"net");
+    assert_eq!(record_name(&net), "own.handle.v1.6e6574");
+    assert_eq!(network_of("own.handle.v1.6e6574"), Some(net));
+    for refused in [
+        "own.handle.v1.6E6574",
+        "own.handle.v1.6e657",
+        "own.handle.v1.",
+        "own.handle.v1.zz",
+        "own.records.v1",
+    ] {
+        assert_eq!(network_of(refused), None, "{refused}");
+    }
+}
+
+#[test]
+fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
+    let profile = Profile::new();
+    let net = network(b"net");
+    replace(
+        &profile.database,
+        &net,
+        None,
+        &handle(1, Some(pending(BOTH, b"signed"))),
+    )
+    .unwrap();
+    let name = record_name(&net);
+    let good = profile.database.get(&name).unwrap().unwrap().to_vec();
+    let mut bad_state = good.clone();
+    bad_state[2] = 9;
+    let mut trailing = good.clone();
+    trailing.push(0);
+    let truncated = good[..good.len() - 1].to_vec();
+    let mut unknown_format = good.clone();
+    unknown_format[0] = 2;
+    let mut empty_keys = good.clone();
+    let keys_at = good.len() - ("signed".len() + 2 + 9 + 1);
+    empty_keys[keys_at] = 0;
+    let mut unknown_kind = good.clone();
+    unknown_kind[keys_at - 1] = 9;
+    let mut extra_key_bit = good.clone();
+    extra_key_bit[keys_at] = 7;
+    let mut not_canonical = good.clone();
+    not_canonical[4] = b'A';
+    for damaged in [
+        bad_state,
+        trailing,
+        truncated,
+        unknown_format,
+        empty_keys,
+        extra_key_bit,
+        unknown_kind,
+        not_canonical,
+    ] {
+        profile.database.put(&name, &damaged).unwrap();
+        assert_eq!(
+            load(&profile.database, &net).err(),
+            Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+        );
+        assert_eq!(
+            profile.database.get(&name).unwrap().unwrap().to_vec(),
+            damaged
+        );
+    }
+}
+
+#[test]
+fn a_step_that_moves_the_pending_keys_may_move_the_name_state_and_time_with_it() {
+    let profile = Profile::new();
+    let first = handle(1, Some(pending(BOTH, b"signed once")));
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    let after_a_refusal = OwnHandle::new(
+        Some(published("alice", PublicationState::FullHandleOnly)),
+        Some(7),
+        1,
+        Some(pending(FULL_ONLY, b"signed once")),
+    );
+    replace(
+        &profile.database,
+        &network(b"net"),
+        Some(&first),
+        &after_a_refusal,
+    )
+    .unwrap();
+    // The same keys left changes nothing else.
+    let retimed = OwnHandle::new(
+        Some(published("alice", PublicationState::FullHandleOnly)),
+        Some(8),
+        1,
+        Some(pending(FULL_ONLY, b"signed once")),
+    );
+    assert_eq!(
+        replace(
+            &profile.database,
+            &network(b"net"),
+            Some(&after_a_refusal),
+            &retimed
+        )
+        .err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
+}
+
+#[test]
+fn the_kind_and_the_time_before_of_a_pending_step_load_back_and_a_step_of_another_kind_is_not_a_continuation()
+ {
+    let profile = Profile::new();
+    let first = handle(1, Some(pending(BOTH, b"signed once")));
+    replace(&profile.database, &network(b"net"), None, &first).unwrap();
+    assert_eq!(
+        load(&profile.database, &network(b"net")).unwrap(),
+        Some(first.clone())
+    );
+    let withdrawal = PendingStep::new(
+        HandleKind::Withdrawal,
+        FULL_ONLY,
+        b"signed once".to_vec(),
+        Some(7),
+    )
+    .unwrap();
+    let other = handle(1, Some(withdrawal));
+    assert_eq!(
+        replace(&profile.database, &network(b"net"), Some(&first), &other).err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
+}
+
+#[test]
+fn a_pending_step_without_a_sent_key_keeps_the_rest_of_the_step_and_without_all_of_them_is_over() {
+    let step = PendingStep::new(
+        HandleKind::Withdrawal,
+        BOTH,
+        b"signed once".to_vec(),
+        Some(7),
+    )
+    .unwrap();
+    let rest = step
+        .without(FULL_ONLY)
+        .unwrap()
+        .expect("the name key is left");
+    assert_eq!(
+        rest.unsent(),
+        IndexKeys {
+            full_handle: false,
+            name: true
+        }
+    );
+    assert_eq!(rest.kind(), HandleKind::Withdrawal);
+    assert_eq!(rest.record(), b"signed once");
+    assert_eq!(rest.published_before(), Some(7));
+    assert!(step.without(BOTH).unwrap().is_none());
+}
+
+const NAME_ONLY: IndexKeys = IndexKeys {
+    full_handle: false,
+    name: true,
+};
+
+#[test]
+fn every_state_and_key_set_loads_back_through_the_accessors() {
+    let profile = Profile::new();
+    for (index, (state, keys, before)) in [
+        (PublicationState::NotPublished, FULL_ONLY, None),
+        (PublicationState::FullHandleOnly, NAME_ONLY, Some(5)),
+        (PublicationState::FindableByName, BOTH, Some(0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let net = network(&[b'n', u8::try_from(index).unwrap()]);
+        let step = PendingStep::new(HandleKind::Entry, keys, b"signed".to_vec(), before).unwrap();
+        let held = OwnHandle::new(
+            Some(published("alice", state)),
+            Some(1_800_000_000 + u64::try_from(index).unwrap()),
+            4,
+            Some(step),
+        );
+        replace(&profile.database, &net, None, &held).unwrap();
+
+        let loaded = load(&profile.database, &net).unwrap().unwrap();
+        let current = loaded.current().expect("a name was used");
+        assert_eq!(current.state, state);
+        assert_eq!(current.name.as_str(), "alice");
+        assert_eq!(
+            loaded.name_published_at(),
+            Some(1_800_000_000 + u64::try_from(index).unwrap())
+        );
+        let pending = loaded.pending().expect("a step is pending");
+        assert_eq!(pending.unsent(), keys);
+        assert_eq!(pending.record(), b"signed");
+        assert_eq!(pending.published_before(), before);
+    }
+}
+
+#[test]
+fn the_published_at_of_the_last_record_rises_with_progress_and_never_falls_at_one_version() {
+    let profile = Profile::new();
+    let net = network(b"net");
+    let first =
+        handle(1, Some(pending(BOTH, b"signed once"))).with_last_published_at(1_800_000_000);
+    replace(&profile.database, &net, None, &first).unwrap();
+    let loaded = load(&profile.database, &net).unwrap().unwrap();
+    assert_eq!(loaded.last_published_at(), 1_800_000_000);
+    assert_eq!(loaded, first);
+    let not_newer = Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer));
+    // A lower time is refused even with progress.
+    let lowered = handle(1, Some(pending(FULL_ONLY, b"signed once"))).with_last_published_at(5);
+    assert_eq!(
+        replace(&profile.database, &net, Some(&first), &lowered).err(),
+        not_newer
+    );
+    // A higher time with no progress of the pending step is refused too.
+    let raised_alone =
+        handle(1, Some(pending(BOTH, b"signed once"))).with_last_published_at(1_800_000_050);
+    assert_eq!(
+        replace(&profile.database, &net, Some(&first), &raised_alone).err(),
+        not_newer
+    );
+    // A higher time together with a key that left the pending step is taken.
+    let raised =
+        handle(1, Some(pending(FULL_ONLY, b"signed once"))).with_last_published_at(1_800_000_050);
+    replace(&profile.database, &net, Some(&first), &raised).unwrap();
+    assert_eq!(
+        load(&profile.database, &net)
+            .unwrap()
+            .unwrap()
+            .last_published_at(),
+        1_800_000_050
+    );
+    let later = handle(2, None).with_last_published_at(1_800_000_100);
+    replace(&profile.database, &net, Some(&raised), &later).unwrap();
+}
+
+#[test]
+fn a_higher_version_may_carry_lower_held_times() {
+    let profile = Profile::new();
+    let net = network(b"net");
+    let far_future = 1_800_000_000 + 3 * 365 * 86_400;
+    let held = OwnHandle::new(
+        Some(published("alice", PublicationState::FindableByName)),
+        Some(far_future),
+        1,
+        None,
+    )
+    .with_last_published_at(far_future);
+    replace(&profile.database, &net, None, &held).unwrap();
+    let dropped = OwnHandle::new(
+        Some(published("alice", PublicationState::FindableByName)),
+        Some(0),
+        2,
+        None,
+    );
+    replace(&profile.database, &net, Some(&held), &dropped).unwrap();
+    let loaded = load(&profile.database, &net).unwrap().unwrap();
+    assert_eq!(loaded.last_published_at(), 0);
+    assert_eq!(loaded.name_published_at(), Some(0));
+    assert_eq!(loaded.last_version(), 2);
+}

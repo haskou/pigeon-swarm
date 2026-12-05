@@ -156,3 +156,26 @@ fn a_finished_name_ends_with_the_dot_and_the_id_of_its_value() {
     let glued = format!("outbox.t.v1.x{}", "09".repeat(16));
     assert!(!name_ends_with_id(&glued, &id(9)));
 }
+
+#[test]
+fn a_canonical_finished_name_gives_its_id_and_nothing_else_does() {
+    let address = address_of(5, mothers::device_auth_public_key());
+    let good = terminal_name(&address, &id(0x5a));
+    assert_eq!(terminal_identity(&good), Some(id(0x5a)));
+    let key_part = address.as_str().rsplit_once('.').unwrap().0;
+    let bad = [
+        good.replacen("outbox.t.v1.", "outbox.q.v1.", 1),
+        good.replacen("outbox.t.v1.", "outbox.t.v2.", 1),
+        format!("{good}.x"),
+        format!("{good}."),
+        format!("outbox.t.v1.{key_part}.05.{}", "5a".repeat(16)),
+        format!("outbox.t.v1.{key_part}.0.{}", "5a".repeat(16)),
+        format!("outbox.t.v1.{key_part}.128.{}", "5a".repeat(16)),
+        format!("outbox.t.v1.{key_part}.5.{}", "5A".repeat(16)),
+        format!("outbox.t.v1.{key_part}.5.{}", "5a".repeat(15)),
+        format!("outbox.t.v1.{key_part}.5"),
+    ];
+    for name in &bad {
+        assert!(terminal_identity(name).is_none(), "{name}");
+    }
+}

@@ -24,6 +24,8 @@ use pigeon_proto::{
 };
 use tokio::sync::watch;
 
+use super::names_node::{Directory, Names};
+
 use crate::{
     error::{IntroSendError, TransportError},
     linking::{
@@ -94,6 +96,9 @@ pub(super) struct Script {
     served_list: Mutex<Option<Vec<u8>>>,
     /// The node the linking connections reach; none refuses them.
     linking_node: Mutex<Option<ScriptedConnector>>,
+    /// The username node of [`Script::serve_names`].
+    pub(super) names: Arc<Names>,
+    serves_names: AtomicBool,
 }
 
 impl Script {
@@ -121,6 +126,8 @@ impl Script {
             dropped_on: Mutex::new(Vec::new()),
             served_list: Mutex::new(None),
             linking_node: Mutex::new(None),
+            names: Arc::new(Names::default()),
+            serves_names: AtomicBool::new(false),
         })
     }
 
@@ -162,6 +169,12 @@ impl Script {
     /// Directory connections serve `list` to every request.
     pub(super) fn serve_list(&self, list: Vec<u8>) {
         *self.served_list.lock().unwrap() = Some(list);
+    }
+
+    /// Directory connections reach the username node [`Script::names`], which keeps the handle
+    /// records it is sent and serves the identity records it is given.
+    pub(super) fn serve_names(&self) {
+        self.serves_names.store(true, Ordering::SeqCst);
     }
 
     /// Directory connections are refused until [`Script::serve_list`] serves a list again.
@@ -339,18 +352,21 @@ impl NodeConnector for Net {
 }
 
 impl DirectoryConnector for Net {
-    type Node = ListNode;
+    type Node = Directory;
 
-    async fn connect_directory(&self, address: &str) -> Result<ListNode, TransportError> {
+    async fn connect_directory(&self, address: &str) -> Result<Directory, TransportError> {
         self.0.note_dial("directory", address);
         self.0.directory_connects.fetch_add(1, Ordering::SeqCst);
         if self.0.holds_directory.load(Ordering::SeqCst) {
             self.0.directory_gate.pass().await;
         }
         self.0.directory_passed.fetch_add(1, Ordering::SeqCst);
+        if self.0.serves_names.load(Ordering::SeqCst) {
+            return Ok(Directory::Names(Arc::clone(&self.0.names)));
+        }
         let served = self.0.served_list.lock().unwrap().clone();
         match served {
-            Some(list) => Ok(ListNode::serving(list)),
+            Some(list) => Ok(Directory::List(ListNode::serving(list))),
             None => Err(TransportError::TimedOut),
         }
     }

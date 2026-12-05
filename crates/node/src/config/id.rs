@@ -59,5 +59,12 @@ pub(super) const DIRECTORY_READ_BUDGET_MIB: &str = "directory_read_budget_mib";
 pub(super) const DIRECTORY_RESPONSE_BUDGET_MIB: &str = "directory_response_budget_mib";
 pub(super) const REGISTER_BURST_PER_PREFIX: &str = "register_burst_per_prefix";
 pub(super) const REGISTERS_PER_HOUR_PER_PREFIX: &str = "registers_per_hour_per_prefix";
+pub(super) const MAX_CLOCK_SKEW_SECS: &str = "max_clock_skew_secs";
+pub(super) const MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY: &str =
+    "max_handle_accounts_per_full_handle_key";
+pub(super) const MAX_HANDLE_ACCOUNTS_PER_NAME_KEY: &str = "max_handle_accounts_per_name_key";
+pub(super) const MAX_HANDLE_RECORDS_PER_ACCOUNT: &str = "max_handle_records_per_account";
+pub(super) const MAX_HANDLE_SHARE_PERCENT: &str = "max_handle_share_percent";
+pub(super) const RESERVED_HANDLE_NAMES: &str = "reserved_handle_names";
 pub(super) const STATUS_INTERVAL_SECS: &str = "status_interval_secs";
 pub(super) const STATUS_MAX_AGE_SECS: &str = "status_max_age_secs";

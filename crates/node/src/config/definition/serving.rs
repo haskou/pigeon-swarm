@@ -3,12 +3,14 @@
 //! directory, the storage quota, the timeouts, the read challenges and the
 //! limits of connections and requests.
 
-use std::{num::NonZeroU32, path::PathBuf};
+use std::{num::NonZeroU32, path::PathBuf, sync::LazyLock};
 
 use clap::{Arg, ArgAction, ValueHint, value_parser};
 use libp2p::Multiaddr;
 
-use super::super::{builder::option, id, parse_peer_addr};
+use super::super::{DEFAULT_MAX_TOTAL_BYTES, builder::option, id, parse_peer_addr};
+
+static DEFAULT_TOTAL_TEXT: LazyLock<String> = LazyLock::new(|| DEFAULT_MAX_TOTAL_BYTES.to_string());
 
 /// The arguments from `--listen` to `--request-burst`, in the order of the help.
 pub(super) fn arguments() -> Vec<Arg> {
@@ -73,7 +75,7 @@ fn storage_arguments() -> [Arg; 5] {
             "Quota: most blob bytes the node stores in total",
         )
         .value_parser(value_parser!(u64))
-        .default_value("1073741824"),
+        .default_value(DEFAULT_TOTAL_TEXT.as_str()),
         option(
             id::MAX_BLOBS_PER_MAILBOX,
             "max-blobs-per-mailbox",

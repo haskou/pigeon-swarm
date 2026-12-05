@@ -25,10 +25,11 @@ use super::{
     identity_change::{marks_a_change_of, verifies},
     outbox::smallest_device_cap,
     outbox_resend::{card_at, node_address, refusal, scene},
+    revoked_support::{learn, revoking_list},
     *,
 };
 use crate::{
-    ContactCard, DeliveryState, FailedReason, Messenger, NodeRoles, ResendReport,
+    ContactCard, DeliveryState, DroppedReason, FailedReason, Messenger, NodeRoles, ResendReport,
     error::{IntroSendError, TransportError},
     identifiers::AccountId as SdkAccountId,
     messenger::Delivery,
@@ -47,12 +48,7 @@ fn plant_copy(owner: &Party, device: &RemoteDevice, route: CopyRoute, queued_at:
     let copy = QueueCopy::fresh(route);
     owner
         .profile
-        .database
-        .transaction(|transaction| {
-            owner
-                .profile
-                .enqueue_in(transaction, device, &copy, &[7; 100], queued_at)
-        })
+        .queue_copy_for_test(device, &copy, &[7; 100], queued_at)
         .unwrap();
     copy
 }
@@ -116,9 +112,7 @@ async fn a_card_of_another_account_sends_nothing_and_leaves_the_copies_queued() 
         "no node was asked with the card of another account"
     );
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Queued)
     );
 }
@@ -198,9 +192,7 @@ async fn a_verified_contact_whose_identity_changed_keeps_its_copies_queued_and_g
         "the gate runs before a send"
     );
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Queued),
         "kept, not dropped"
     );
@@ -238,9 +230,7 @@ async fn an_intro_copy_its_custodian_refuses_for_good_ends_as_failed_and_is_not_
         (0, 0, 1)
     );
     assert_eq!(
-        messenger
-            .outbox_state(&account, copy.device, &copy.id)
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Failed(FailedReason::Unreachable))
     );
     assert_eq!(again, ResendReport::default());
@@ -266,13 +256,7 @@ async fn an_intro_a_node_refuses_for_good_at_the_first_send_ends_its_copy_as_fai
     );
     let copy = sent.copies()[0];
     assert_eq!(
-        messenger
-            .outbox_state(
-                &SdkAccountId::from_crypto(bob.account_id()),
-                copy.device,
-                &copy.id
-            )
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Failed(FailedReason::Unreachable)),
         "a copy that was refused for good is not left queued"
     );
@@ -867,13 +851,29 @@ async fn an_intro_copy_the_custodian_refuses_behind_a_queued_copy_is_reported_as
     );
     let copy = second.copies()[0];
     assert_eq!(
-        messenger
-            .outbox_state(
-                &SdkAccountId::from_crypto(bob.account_id()),
-                copy.device,
-                &copy.id
-            )
-            .unwrap(),
+        messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Failed(FailedReason::Unreachable))
+    );
+}
+
+#[tokio::test]
+async fn a_copy_whose_key_was_revoked_still_reads_as_dropped() {
+    let (alice, bob, node) = scene(true).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let sent = messenger
+        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
+        .await
+        .unwrap();
+    let copy = sent.copies()[0];
+    learn(&alice, &bob, &revoking_list(&bob, FIRST_VERSION + 1)).unwrap();
+
+    let state = messenger.outbox_state(&copy.id);
+
+    assert_eq!(
+        state.unwrap(),
+        Some(DeliveryState::Dropped(DroppedReason::Revoked)),
+        "the device id has no active holder any more"
     );
 }

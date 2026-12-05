@@ -21,9 +21,10 @@ use crate::{
         lifecycle::lifecycle,
         linking::OfferId,
         receivers::{ReceiverId, ReceiverIds, Receivers},
+        username_command::UsernameCommand,
         wire::Slot,
     },
-    identifiers::{AccountId, DeviceId},
+    identifiers::AccountId,
     messenger::MessageId,
     profile::devices::own_observation::tests::Scene,
 };
@@ -150,6 +151,94 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
     ]
 }
 
+/// The commands on usernames and the add of a contact from a found entry.
+fn username_rows() -> Vec<Row> {
+    let (network, roles) = (network(b"public"), roles());
+    let name =
+        || Slot::new(pigeon_crypto::handle::name::HandleName::from_canonical(b"alice").unwrap());
+    let entry = crate::profile::username::AccountHandle {
+        account_id: [7; 32],
+        name: pigeon_crypto::handle::name::HandleName::from_canonical(b"alice").unwrap(),
+        version: 1,
+        published_at: 1,
+    };
+    vec![
+        (
+            "AddContactFromEntry",
+            Command::Username(UsernameCommand::AddFound {
+                entry: Slot::new(entry),
+                roles: Slot::new(roles.clone()),
+                reply: Reply::channel().0,
+            }),
+            Care::Whole,
+        ),
+        (
+            "PublishUsername",
+            Command::Username(UsernameCommand::Publish {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                wanted: Slot::new(pigeon_core::handle_publication::Published {
+                    name: pigeon_crypto::handle::name::HandleName::from_canonical(b"alice")
+                        .unwrap(),
+                    state: pigeon_core::handle_publication::PublicationState::FindableByName,
+                }),
+                reply: Reply::channel().0,
+            }),
+            Care::Whole,
+        ),
+        (
+            "WithdrawUsername",
+            Command::Username(UsernameCommand::Withdraw {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                reply: Reply::channel().0,
+            }),
+            Care::Whole,
+        ),
+        (
+            "RenameUsername",
+            Command::Username(UsernameCommand::Rename {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                name: name(),
+                reply: Reply::channel().0,
+            }),
+            Care::Whole,
+        ),
+        (
+            "UsernameStatus",
+            Command::Username(UsernameCommand::Status {
+                network: Slot::new(network.clone()),
+                reply: Reply::channel().0,
+            }),
+            Care::Whole,
+        ),
+        (
+            "FindUsername",
+            Command::Username(UsernameCommand::Find {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                name: name(),
+                suffix: Slot::new(pigeon_crypto::handle::index_key::HandleSuffix::from_bytes(
+                    [1; 10],
+                )),
+                reply: Reply::channel().0,
+            }),
+            Care::Interruptible,
+        ),
+        (
+            "SearchUsernames",
+            Command::Username(UsernameCommand::Search {
+                network: Slot::new(network),
+                roles: Slot::new(roles),
+                name: name(),
+                reply: Reply::channel().0,
+            }),
+            Care::Interruptible,
+        ),
+    ]
+}
+
 /// The commands on the trust of a contact: they ask no node.
 fn trust_rows() -> Vec<Row> {
     let account = || {
@@ -229,8 +318,6 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
         (
             "OutboxState",
             Command::OutboxState {
-                account: Slot::new(*account),
-                device: Slot::new(DeviceId::new(1).unwrap()),
                 id: Slot::new(MessageId::from_bytes([7; 16])),
                 reply: Reply::channel().0,
             },
@@ -412,6 +499,7 @@ fn receiver_rows() -> Vec<Row> {
 fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard) -> Vec<Row> {
     let mut rows = messenger_rows(card);
     rows.extend(profile_rows(card));
+    rows.extend(username_rows());
     rows.extend(trust_rows());
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
@@ -428,7 +516,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 36, "one row per command");
+    assert_eq!(table.len(), 43, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -450,6 +538,8 @@ fn only_the_reads_the_rotation_run_and_the_offer_may_be_cut_short() {
         [
             "RunDueRotations",
             "FetchContactProfile",
+            "FindUsername",
+            "SearchUsernames",
             "LinkOffer",
             "Poll",
             "PollLinking",
@@ -515,22 +605,12 @@ async fn the_outbox_commands_reach_the_messenger_and_answer_what_it_answers() {
         let account = AccountId::from_crypto(scene.account_id());
         let card = super::fixture::card_of(&scene.account_id());
 
-        let state = handle
-            .outbox_state(
-                &account,
-                DeviceId::new(1).unwrap(),
-                MessageId::from_bytes([7; 16]),
-            )
-            .await;
+        let state = handle.outbox_state(MessageId::from_bytes([7; 16])).await;
         let resent = handle
             .resend_queued(receiver, &account, &card, &network(b"public"))
             .await;
 
-        assert_eq!(
-            state.unwrap(),
-            None,
-            "a copy of an account that is no contact never existed"
-        );
+        assert_eq!(state.unwrap(), None, "no copy has this id");
         assert_eq!(
             resent.unwrap(),
             crate::ResendReport::default(),

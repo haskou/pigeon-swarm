@@ -314,6 +314,29 @@ impl Profile {
         Ok(outbox::delivery_state(&self.database, address, id)?)
     }
 
+    /// The state of copy `id` whichever device key held its device id when it
+    /// was sealed: queued, or the state of its finished record; `None` when it
+    /// never existed or its record was pruned.
+    pub(crate) fn copy_state(&self, id: &MessageId) -> Result<Option<DeliveryState>, SdkError> {
+        Ok(outbox::state_of_copy(&self.database, id)?)
+    }
+
+    /// Queues `blob` for `device` at `queued_at` in a transaction of its own,
+    /// as a seal does, so the tests of the layers above need no seal to have a
+    /// copy.
+    #[cfg(test)]
+    pub(crate) fn queue_copy_for_test(
+        &self,
+        device: &RemoteDevice,
+        queue: &QueueCopy,
+        blob: &[u8],
+        queued_at: u64,
+    ) -> Result<(), SdkError> {
+        Ok(self.database.transaction(|transaction| {
+            self.enqueue_in(transaction, device, queue, blob, queued_at)
+        })?)
+    }
+
     /// Prunes the finished records past their retention, in a transaction of
     /// its own.
     pub(crate) fn prune_finished_copies(&self) -> Result<usize, SdkError> {

@@ -28,6 +28,7 @@ mod messenger_ops;
 mod outbox_ops;
 mod receiver_ops;
 mod trust_ops;
+mod username_ops;
 
 /// What the owner thread holds while it serves commands. `C` is the connector the messenger holds
 /// too (a clone of one `SharedConnector`), which the linking commands dial with.
@@ -128,6 +129,7 @@ where
                 self.fetch_contact_profile(mode, card, reply).await;
             }
             Command::ContactProfile { account, reply } => self.contact_profile(account, reply),
+            Command::Username(command) => self.username(mode, command).await,
             Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
@@ -210,12 +212,7 @@ where
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }
-            Command::OutboxState {
-                account,
-                device,
-                id,
-                reply,
-            } => self.outbox_state(account, device, id, reply),
+            Command::OutboxState { id, reply } => self.outbox_state(id, reply),
             Command::ResendQueued {
                 receiver,
                 account,

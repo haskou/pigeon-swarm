@@ -488,6 +488,9 @@ impl DirectoryNode for BundleNode {
             | DirectoryRequest::FetchRecord { .. }
             | DirectoryRequest::PublishPrekeys(_)
             | DirectoryRequest::FetchBundle { .. }
+            | DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
             | DirectoryRequest::Unreadable(_) => {
                 self.other_requests += 1;
                 self.requests.push(OTHER);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The messaging commands, `send` and `receive`, with the helper that hands a received
-//! message to the user.
+//! The messaging commands, `send`, `resend` and `receive`, with the helper that hands a
+//! received message to the user.
 
 use std::{
     io::Write,
@@ -10,10 +10,11 @@ use std::{
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
-    ContactCard, ContactTrust, DeviceId, InboxOutcome, MessageSender, Messenger, NodeRoles,
-    Profile,
+    ContactCard, ContactTrust, DeviceId, InboxOutcome, MessageSender, Messenger, NetworkId,
+    NodeRoles, Profile, Receiver,
     error::SdkError,
-    messenger::{Delivery, SendReport},
+    messenger::{Delivery, ResendReport, SendReport},
+    port::NodeConnector,
 };
 use zeroize::Zeroizing;
 
@@ -22,15 +23,16 @@ use super::{
     sinks::Sinks, write_card,
 };
 use crate::{
-    args::{ReceiveArgs, SendArgs},
+    args::{ReceiveArgs, ResendArgs, SendArgs},
     hex,
     input::Input,
     notices::NoticeReporter,
 };
 
-/// `send`: publish an inbox of our own (so the recipient can answer), write the
-/// card of this device, then send the message of standard input to every active
-/// device of the card's account.
+/// `send`: publish an inbox of our own (so the recipient can answer), send again
+/// the queued copies of the card's account (a failure of that is only logged),
+/// write the card of this device, then send the message of standard input to
+/// every active device of the card's account.
 ///
 /// The node of the own mailbox is chosen outside the recipient's card, so this
 /// device sends no request that names an account to its own mailbox node while
@@ -47,7 +49,13 @@ use crate::{
 /// changed, or [`CommandError::NotDelivered`] when the message did not reach
 /// every device.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
-    send_with_notes(args, input, profile, &mut std::io::stderr()).await
+    Box::pin(send_with_notes(
+        args,
+        input,
+        profile,
+        &mut std::io::stderr(),
+    ))
+    .await
 }
 
 /// [`send`], with the warning written to `notes` (standard error in `send`).
@@ -59,7 +67,7 @@ pub(super) async fn send_with_notes(
 ) -> Result<(), CommandError> {
     let messenger = messenger(&profile)?;
     let card = read_card(&args.to)?;
-    let report = match send_to_card(args, input, &messenger, &card).await {
+    let report = match send_to_card(args, input, &messenger, &profile, &card).await {
         Ok(report) => report,
         Err(error) => {
             warn_after_a_failed_send(&profile, &card, notes);
@@ -83,11 +91,13 @@ pub(super) async fn send_with_notes(
     Ok(())
 }
 
-/// The network part of [`send`]: the inbox, the own card, the message.
+/// The network part of [`send`]: the inbox, the queued copies of the card's account sent
+/// again (a failure is only logged), the own card, the message.
 async fn send_to_card(
     args: &SendArgs,
     input: &Input,
     messenger: &Messenger<'_, Libp2pConnector>,
+    profile: &Profile,
     card: &ContactCard,
 ) -> Result<SendReport, CommandError> {
     let card_nodes: Vec<&str> = card.node_addresses().collect();
@@ -95,12 +105,85 @@ async fn send_to_card(
     let network = network(&args.network.0)?;
     let mut receiver = messenger.publish_inbox(&network, &roles).await?;
     tracing::info!("inbox registered");
+    resend_before_a_send(messenger, &mut receiver, profile, card, &network).await;
     if let Some(path) = &args.card_out {
         write_card(path, &messenger.contact_card(&roles).await?)?;
     }
     Ok(messenger
         .send(&mut receiver, card, &network, input.message())
         .await?)
+}
+
+/// The receiver that the inbox of this command's messenger gives.
+type LiveReceiver<'profile> = Receiver<
+    'profile,
+    <Libp2pConnector as NodeConnector>::Own,
+    <Libp2pConnector as NodeConnector>::Outbound,
+>;
+
+/// Sends again the queued copies of the card's account before a new message. A failure is
+/// logged and goes no further: the send that follows asks the same nodes and reports its own.
+async fn resend_before_a_send<'profile>(
+    messenger: &Messenger<'profile, Libp2pConnector>,
+    receiver: &mut LiveReceiver<'profile>,
+    profile: &Profile,
+    card: &ContactCard,
+    network: &NetworkId,
+) {
+    if let Err(error) = resend_for_card(messenger, receiver, profile, card, network).await {
+        tracing::warn!(error = %chain_text(&error), "queued copies were not sent again");
+    }
+}
+
+/// The copies of the account of `card` that the outbox holds, sent again, and what that did in
+/// counts (no account, device or message is named). A card of an account the profile holds no
+/// contact of has none: the report is empty and no node is asked.
+async fn resend_for_card<'profile>(
+    messenger: &Messenger<'profile, Libp2pConnector>,
+    receiver: &mut LiveReceiver<'profile>,
+    profile: &Profile,
+    card: &ContactCard,
+    network: &NetworkId,
+) -> Result<ResendReport, SdkError> {
+    let report = match profile.held_contact_account(card)? {
+        Some(account) => {
+            messenger
+                .resend_queued(receiver, &account, card, network)
+                .await?
+        }
+        None => ResendReport::default(),
+    };
+    tracing::info!(
+        sent = report.sent(),
+        still_queued = report.still_queued(),
+        failed = report.failed(),
+        dropped = report.dropped(),
+        "queued copies sent again"
+    );
+    Ok(report)
+}
+
+/// `resend`: publish an inbox of our own, then send again the copies that no node took for the
+/// account of the card, in the order they were queued (ADR 0021 section 2.6.1, "In flight").
+/// The counts are logged; a copy that is still queued ends the command with
+/// [`CommandError::StillQueued`], and a card of an account the profile holds no contact of has
+/// no copy, so nothing is asked of any node.
+///
+/// # Errors
+/// [`CommandError`] for a bad card, a node that cannot be used, a profile that cannot be
+/// opened, or [`CommandError::StillQueued`] while a copy is still queued.
+pub async fn resend(args: &ResendArgs, profile: &Profile) -> Result<(), CommandError> {
+    let messenger = messenger(profile)?;
+    let card = read_card(&args.to)?;
+    let card_nodes: Vec<&str> = card.node_addresses().collect();
+    let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
+    let network = network(&args.network.0)?;
+    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
+    let report = resend_for_card(&messenger, &mut receiver, profile, &card, &network).await?;
+    if report.still_queued() > 0 {
+        return Err(CommandError::StillQueued);
+    }
+    Ok(())
 }
 
 /// The line `send` writes to standard error, never to standard output, when

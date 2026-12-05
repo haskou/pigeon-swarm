@@ -69,10 +69,10 @@ fn foreign_first_byte_then_empty_entries(leading: &[u8]) -> (Vec<u8>, usize) {
 
 /// Leading fields protobuf skips as unknown when it reads a request.
 const FOREIGN_LEADING_FIELDS: [&[u8]; 4] = [
-    // A varint field 8 (a tag no message of the protocol has).
-    &[0x40, 0x00],
-    // The error response tag of the response oneof, empty.
-    &[0x32, 0x00],
+    // A varint field 10 (a tag no message of the protocol has).
+    &[0x50, 0x00],
+    // A length-delimited field 9, empty.
+    &[0x4a, 0x00],
     // A varint field 9.
     &[0x48, 0x01],
     // A length-delimited field 11, empty.

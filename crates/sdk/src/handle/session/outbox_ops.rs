@@ -6,7 +6,7 @@ use super::Session;
 use crate::{
     ContactCard, NetworkId,
     handle::{command::Reply, interrupts::Care, receivers::ReceiverId, wire::Slot},
-    identifiers::{AccountId, DeviceId},
+    identifiers::AccountId,
     messenger::{DeliveryState, MessageId, ResendReport},
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
@@ -15,16 +15,13 @@ impl<C> Session<'_, '_, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    /// Reads where the copy `id` for `device` of `account` is in its life.
+    /// Reads where the copy `id` is in its life.
     pub(super) fn outbox_state(
         &mut self,
-        account: Slot<AccountId>,
-        device: Slot<DeviceId>,
         id: Slot<MessageId>,
         reply: Reply<Option<DeliveryState>>,
     ) {
-        let (account, device, id) = (account.into_inner(), device.into_inner(), id.into_inner());
-        reply.send_sdk(self.messenger.outbox_state(&account, device, &id));
+        reply.send_sdk(self.messenger.outbox_state(&id.into_inner()));
     }
 
     /// Sends again the queued copies of the contact of `card`: [`Messenger::resend_queued`].

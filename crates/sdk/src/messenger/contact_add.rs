@@ -11,6 +11,10 @@
 //! correspondent record are stored in one transaction, only when the fold reports no refusal. The
 //! safety number comes from the verified keys, never from the card.
 //!
+//! A contact is also added from an entry a username lookup found ([`Messenger::add_contact_from_entry`]): the
+//! entry names an account and no node, so the one node of the directory role of the caller is
+//! asked, and the same answer path and the same checks decide: the entry is a claim, as a card is.
+//!
 //! A new contact is unverified; a held one keeps its trust state, which only verify and reconfirm
 //! change ([`AddedContact::trust`]). No log line or error carries a card byte, address or account
 //! id. Further reasoning: ADR 0021 section 2.15.
@@ -25,14 +29,15 @@ use crate::{
     error::SdkError,
     identifiers::SafetyNumber,
     mailbox_vault::MailboxVault as _,
+    node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
-    profile::ContactTrust,
+    profile::{ContactTrust, username::AccountHandle},
 };
 
 #[cfg(test)]
 mod tests;
 
-/// A contact that was added from a card. A new contact is stored unverified: the
+/// A contact that was added from a card or from an entry of a username lookup. A new contact is stored unverified: the
 /// user compares the [`safety number`](Self::safety_number) with the other party
 /// out of band, and verifying it is the verify command of flow F09. A contact
 /// the profile already held keeps its [`trust`](Self::trust) state.
@@ -66,7 +71,7 @@ impl AddedContact {
     }
 }
 
-/// What one card node served for the claimed account.
+/// What one node of a card, or the directory node of an entry, served for the claimed account.
 struct Answer {
     account_id: AccountId,
     identity_doc: Vec<u8>,
@@ -96,10 +101,37 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// the contact is malformed; [`SdkError::Crypto`]
     /// when the number cannot be derived.
     pub async fn add_contact(&self, card: &ContactCard) -> Result<AddedContact, SdkError> {
-        let _ = self.profile.refuse_when_removed()?;
         let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
-        let (account_id, answers) = self.answers_of_intro_nodes(card, &nodes).await?;
+        self.add_claimed(card.account_bytes(), &addresses).await
+    }
+
+    /// Adds the account `entry` names as a contact, as [`add_contact`](Self::add_contact) adds
+    /// the account of a card: an entry of a username lookup is a claim too, so the `IdentityDoc`
+    /// of the account is fetched at the directory node of `roles` (class N, ADR 0021 section
+    /// 2.13) and its two keys must hash to the account of the entry before anything else of it is
+    /// used. Same results, same refusals, nothing stored on a refusal.
+    ///
+    /// # Errors
+    /// The errors of [`add_contact`](Self::add_contact); a document whose keys do not name the
+    /// account of the entry is [`SdkError::PeerRecord`] with `WrongAccount`.
+    pub async fn add_contact_from_entry(
+        &self,
+        entry: &AccountHandle,
+        roles: &NodeRoles,
+    ) -> Result<AddedContact, SdkError> {
+        self.add_claimed(&entry.account_id, &[roles.named()]).await
+    }
+
+    /// The add of the account `claimed`, asked of the nodes at `addresses` in card order: the one
+    /// path of a card and of an entry.
+    async fn add_claimed(
+        &self,
+        claimed: &[u8; 32],
+        addresses: &[&str],
+    ) -> Result<AddedContact, SdkError> {
+        let _ = self.profile.refuse_when_removed()?;
+        let nodes = CardNodes::of(addresses)?;
+        let (account_id, answers) = self.answers_of_intro_nodes(claimed, &nodes).await?;
         let served: Vec<(&[u8], &[u8])> = answers
             .iter()
             .map(|answer| {
@@ -126,8 +158,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     }
 
     /// The answers of the intro nodes of `nodes` that answered, in card order,
-    /// with the account they prove (the claim of the card: every answer hashed to
-    /// it). At least one answer.
+    /// with the account they prove (the claim `claimed` of a card or of an entry: every
+    /// answer hashed to it). At least one answer.
     ///
     /// # Errors
     /// [`SdkError::OwnListAsContactList`] as soon as a node is asked for the own
@@ -135,14 +167,14 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// first refusal of a served record, or else the first transport error.
     async fn answers_of_intro_nodes(
         &self,
-        card: &ContactCard,
+        claimed: &[u8; 32],
         nodes: &CardNodes<'_>,
     ) -> Result<(AccountId, Vec<Answer>), SdkError> {
         let mut answers = Vec::with_capacity(nodes.intro.len());
         let mut first_refusal: Option<SdkError> = None;
         let mut first_transport: Option<SdkError> = None;
         for address in nodes.intro {
-            match self.answer_of(address, card).await {
+            match self.answer_of(address, claimed).await {
                 Ok(answer) => answers.push(answer),
                 Err(SdkError::OwnListAsContactList) => return Err(SdkError::OwnListAsContactList),
                 Err(failed @ SdkError::Transport(_)) => {
@@ -163,11 +195,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 
     /// What the node at `address` serves for the claimed account: the
     /// `IdentityDoc`, whose two keys name the claim, and then the `DeviceList`.
-    async fn answer_of(&self, address: &str, card: &ContactCard) -> Result<Answer, SdkError> {
+    async fn answer_of(&self, address: &str, claimed: &[u8; 32]) -> Result<Answer, SdkError> {
         let node = self.connector.connect_directory(address).await?;
         let mut directory = DirectoryClient::new(node);
-        let (account_id, identity_doc) =
-            resolve_claimed_account(&mut directory, *card.account_bytes()).await?;
+        let (account_id, identity_doc) = resolve_claimed_account(&mut directory, *claimed).await?;
         let device_list = directory
             .fetch_device_list(*account_id.as_bytes())
             .await?

@@ -23,7 +23,14 @@
 pub(crate) mod seal {
     /// Implemented by `wire_public!` and `wire_secret!` and by the wrappers below.
     pub trait Sealed {}
+
+    /// Implemented by `commands!` for the enum it writes, and by nothing else.
+    pub trait SealedGroup {}
 }
+
+/// An enum that `commands!` wrote: the only type a `groups` block accepts, so a hand-written enum
+/// with an unclassed field cannot sit inside the closed set of commands.
+pub(crate) trait CommandGroup: seal::SealedGroup {}
 
 /// A type that may be sent over the channel of the handle, classed by one of the two macros.
 pub(crate) trait Wire: seal::Sealed + Send + 'static {}
@@ -80,13 +87,17 @@ macro_rules! wire_secret {
 /// answer as `-> Type`, and the macro writes `Slot<Type>` for every field and `Reply<Type>` for the
 /// answer. A raw field cannot be written, so the rule "every field is a `Slot`" holds for every
 /// variant. `Reply` is the name the caller has in scope: a wrapper
-/// over a channel whose value is `Wire` (it is named here only as the macro writes it).
+/// over a channel whose value is `Wire` (it is named here only as the macro writes it). A `groups`
+/// block adds variants that hold the enum of another group of commands: the macro asserts that each
+/// is a [`CommandGroup`], which only `commands!` implements, so the rule holds for them too
+/// (compile-fail case `command_group_that_is_not_a_command_enum`).
 macro_rules! commands {
     (
         $(#[$meta:meta])*
         $vis:vis enum $name:ident {
             $( $variant:ident { $($field:ident : $type:ty),* $(,)? } -> $answer:ty ),* $(,)?
         }
+        $( groups { $( $group:ident($inner:ty) ),* $(,)? } )?
     ) => {
         $(#[$meta])*
         $vis enum $name {
@@ -96,7 +107,16 @@ macro_rules! commands {
                     reply: Reply<$answer>,
                 },
             )*
+            $( $( $group($inner), )* )?
         }
+        impl $crate::handle::wire::seal::SealedGroup for $name {}
+        impl $crate::handle::wire::CommandGroup for $name {}
+        $( $(
+            const _: fn() = || {
+                fn is_a_command_group<T: $crate::handle::wire::CommandGroup>() {}
+                is_a_command_group::<$inner>();
+            };
+        )* )?
     };
 }
 

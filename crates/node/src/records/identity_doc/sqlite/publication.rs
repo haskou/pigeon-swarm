@@ -69,8 +69,12 @@ impl IdentityDocPublication<'_> {
             Ok(max_identities) => max_identities,
             Err(refusal) => return Ok(Some(RecordPublishOutcome::Refused(refusal))),
         };
-        let admitted = admitted::count(&self.store.database.reader())?;
-        Ok(over_quota(admitted, max_identities))
+        let reader = self.store.database.reader();
+        // A place already held (by a handle record) is not taken again.
+        if admitted::is_counted(&reader, &self.header.account_id)? {
+            return Ok(None);
+        }
+        Ok(over_quota(admitted::count(&reader)?, max_identities))
     }
 }
 
@@ -175,7 +179,9 @@ impl Publication for IdentityDocPublication<'_> {
         let Some(admission) = self.admission else {
             return Ok(None);
         };
-        if admitted::has_document(connection, &self.header.account_id)? {
+        if admitted::has_document(connection, &self.header.account_id)?
+            || admitted::is_counted(connection, &self.header.account_id)?
+        {
             return Ok(None);
         }
         // A closed node refused every first document in `decide`, which runs

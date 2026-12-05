@@ -401,7 +401,7 @@ jobs:
             start=$(date +%s)
             timeout -k 1m 45m env CARGO_TARGET_DIR="$RUNNER_TEMP/tamper-target" cargo build --locked -p "serde@$version" > "$RUNNER_TEMP/tamper.log" 2>&1 || rc=$?
             if grep -q 'tampered by the probe' "$source_dir/src/lib.rs" 2>/dev/null && [ "$rc" -eq 0 ]; then
-              verdict='ACCEPTED: cargo unpacked the changed file and built it; record this for ADR 0029 row 8'
+              verdict='ACCEPTED: cargo unpacked the changed file and built it; record this for ADR 0029 row 5'
             elif [ "$rc" -ne 0 ] && grep -qi 'checksum' "$RUNNER_TEMP/tamper.log"; then
               verdict="REFUSED on the checksum: cargo exited $rc"
             elif [ "$rc" -ne 0 ]; then

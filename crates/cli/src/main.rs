@@ -112,6 +112,15 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(())
             })
         }
+        Command::Resend(args) => {
+            let mut input = read_input(&args.profile)?;
+            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            notices.report();
+            notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+                runtime()?.block_on(commands::resend(args, &profile))?;
+                Ok(())
+            })
+        }
         Command::Receive(args) => {
             let mut input = read_input(&args.profile)?;
             let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;

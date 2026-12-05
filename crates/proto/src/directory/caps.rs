@@ -10,6 +10,10 @@
 //! one of those tags is not a canonical message of the protocol.
 
 use super::DirectoryWireError;
+use super::handle_limits::{
+    MAX_FETCH_HANDLES_RESPONSE_BYTES, MAX_HANDLE_READ_REQUEST_BYTES,
+    MAX_PUBLISH_HANDLE_REQUEST_BYTES,
+};
 use super::limits::{
     ENVELOPE_FRAMING_BYTES, MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES,
     MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
@@ -29,8 +33,18 @@ const TAG_PUBLISH_BUNDLE: u8 = 0x1a;
 pub(super) const TAG_PUBLISH_PREKEYS: u8 = 0x22;
 /// A request: `fetch_bundle` (field 5).
 const TAG_FETCH_BUNDLE: u8 = 0x2a;
+/// A request: `publish_handle` (field 6).
+const TAG_PUBLISH_HANDLE: u8 = 0x32;
+/// A request: `lookup_handle` (field 7).
+const TAG_LOOKUP_HANDLE: u8 = 0x3a;
+/// A request: `search_handles` (field 8).
+const TAG_SEARCH_HANDLES: u8 = 0x42;
 /// A response: `error` (field 6).
 const TAG_ERROR: u8 = 0x32;
+/// A response: `fetch_handles` (field 7).
+const TAG_FETCH_HANDLES: u8 = 0x3a;
+/// A response: `publish_handle` (field 8).
+const TAG_PUBLISH_HANDLE_RESPONSE: u8 = 0x42;
 
 /// The largest encoded request that starts with `first_byte`. A transport uses
 /// it to stop reading a stream at the cap of the message it carries.
@@ -43,6 +57,10 @@ pub const fn request_cap(first_byte: u8) -> Result<usize, DirectoryWireError> {
         TAG_FETCH_RECORD | TAG_FETCH_BUNDLE => Ok(MAX_FETCH_REQUEST_BYTES),
         TAG_PUBLISH_BUNDLE => Ok(MAX_DEVICE_BUNDLE_BYTES + ENVELOPE_FRAMING_BYTES),
         TAG_PUBLISH_PREKEYS => Ok(MAX_PUBLISH_PREKEYS_REQUEST_BYTES + ENVELOPE_FRAMING_BYTES),
+        TAG_PUBLISH_HANDLE => Ok(MAX_PUBLISH_HANDLE_REQUEST_BYTES + ENVELOPE_FRAMING_BYTES),
+        TAG_LOOKUP_HANDLE | TAG_SEARCH_HANDLES => {
+            Ok(MAX_HANDLE_READ_REQUEST_BYTES + ENVELOPE_FRAMING_BYTES)
+        }
         _ => Err(DirectoryWireError::UnknownBody),
     }
 }
@@ -53,11 +71,14 @@ pub const fn request_cap(first_byte: u8) -> Result<usize, DirectoryWireError> {
 /// [`DirectoryWireError::UnknownBody`] for a byte that is no response tag.
 pub const fn response_cap(first_byte: u8) -> Result<usize, DirectoryWireError> {
     match first_byte {
-        TAG_PUBLISH_RECORD | TAG_PUBLISH_BUNDLE | TAG_PUBLISH_PREKEYS | TAG_ERROR => {
-            Ok(MAX_SMALL_RESPONSE_BYTES)
-        }
+        TAG_PUBLISH_RECORD
+        | TAG_PUBLISH_BUNDLE
+        | TAG_PUBLISH_PREKEYS
+        | TAG_PUBLISH_HANDLE_RESPONSE
+        | TAG_ERROR => Ok(MAX_SMALL_RESPONSE_BYTES),
         TAG_FETCH_RECORD => Ok(MAX_DIRECTORY_MESSAGE_BYTES),
         TAG_FETCH_BUNDLE => Ok(MAX_FETCH_BUNDLE_RESPONSE_BYTES),
+        TAG_FETCH_HANDLES => Ok(MAX_FETCH_HANDLES_RESPONSE_BYTES + ENVELOPE_FRAMING_BYTES),
         _ => Err(DirectoryWireError::UnknownBody),
     }
 }

@@ -29,6 +29,9 @@ warm, plus the flows.
 | F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
 | F06 | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
 | F07 | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
+| F29 | `flows/f29_add_contact_by_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs` against a real node: a handle is found by its full suffix, added as a contact from the entry, the safety number is equal on both sides and a wrong number does not verify; a handle that is not published, mistyped or withdrawn finds nothing; no CLI step; not part of `harness/run.sh` |
+| F30 | `flows/f30_rename_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f30_rename_handle.rs` against a real node: a rename withdraws the old name, publishes the new one and keeps a verified contact verified; a second rename inside 24 hours, a full name key and a reserved name are refused; no CLI step; not part of `harness/run.sh` |
+| F31 | `flows/f31_publish_handle_states/run.sh` | the SDK test `crates/libp2p-client/tests/it/f31_publish_handle_states.rs` against a real node: the three publication states and what a lookup by full handle and a search by name find in each; a full name key refuses a third account; no CLI step; not part of `harness/run.sh` |
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
@@ -71,10 +74,19 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F26 | A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache |
 | F27 | The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them |
 | F28 | The network switches from full replication to k copies as it grows, and back as it shrinks, without losing data (T reduced in the test configuration) |
+| F29 | Add a contact by full handle: the lookup finds only a published handle, the safety number of the new contact matches on both sides and a wrong number does not verify |
+| F30 | Rename the handle once per 24 hours: a verified contact stays verified, the old name is withdrawn and a second rename inside 24 hours is refused |
+| F31 | Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account |
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
 
 Flow F07 (`f07_revoke_device`) revokes the second device of an account behind the password-or-presence gate and then runs the due rotation of the remaining devices on a manual clock; its last step is the DENIED case of §7.3: a `Put` signed with the mailbox write key that the revoked device holds is refused with `DENIED` once a node holds registration version + 1 (§4.5.7), while the same `Put` before the rotation is accepted.
+
+Flows F29 to F31 (`f29_add_contact_by_handle`, `f30_rename_handle`, `f31_publish_handle_states`) are modules of the `it` test binary of
+`pigeon-libp2p-client` at the SDK level, with no CLI step and no container: each `run.sh` builds the node (`just node-prebuild`)
+inside `./dev` and runs its module against real `pigeon-node` processes on the loopback address, with real accounts and
+every call on the owned `Handle`. They have no variables; passwords and safety numbers are never in an argument. F30 runs the
+renaming account on a manual clock that starts 25 hours behind, because the node reads the real clock.
 
 ## Flows F06 and F07 through the CLI
 

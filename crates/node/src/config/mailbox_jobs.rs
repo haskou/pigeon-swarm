@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the mailbox job classes and of the `Register` rate (spec 4.5):
+//! The flags of the mailbox job classes and of the `Register` rate (ADR 0021 section 10):
 //! `--max-mailbox-register-jobs`,
 //! `--max-mailbox-write-jobs`, `--max-mailbox-read-jobs`,
 //! `--register-burst-per-prefix` and `--registers-per-hour-per-prefix`,
@@ -8,7 +8,7 @@
 //! A `/pigeon/mailbox/1` request runs on the blocking pool, off the swarm loop,
 //! in one of three classes with a bound of its own (`crate::node`): a flood of
 //! one class never takes a slot of another. The bounds and the defaults are the
-//! values recorded in spec 4.5. The number
+//! values recorded in ADR 0021 section 10. The number
 //! of blocking threads the runtime needs is the one sum of
 //! [`Config::blocking_threads`], which `main` uses.
 
@@ -32,11 +32,11 @@ use super::{
 use crate::flag_range::{OutOfRange, nonzero_usize};
 use crate::registration::rate::{DEFAULT_BURST, DEFAULT_PER_HOUR, RegisterRate, RegisterRateError};
 
-/// The default `--max-mailbox-register-jobs` (spec 4.5).
+/// The default `--max-mailbox-register-jobs` (ADR 0021 section 10).
 pub const DEFAULT_REGISTER_JOBS: u32 = 16;
-/// The default `--max-mailbox-write-jobs` (spec 4.5).
+/// The default `--max-mailbox-write-jobs` (ADR 0021 section 10).
 pub const DEFAULT_WRITE_JOBS: u32 = 32;
-/// The default `--max-mailbox-read-jobs` (spec 4.5).
+/// The default `--max-mailbox-read-jobs` (ADR 0021 section 10).
 pub const DEFAULT_READ_JOBS: u32 = 32;
 /// Valid `--max-mailbox-register-jobs`.
 pub const REGISTER_JOBS_RANGE: RangeInclusive<u32> = 1..=256;
@@ -195,25 +195,25 @@ impl MailboxJobLimits {
 /// validate them.
 #[derive(Clone, Debug)]
 pub struct MailboxJobArgs {
-    /// `Register` requests in flight on the blocking pool (spec 4.5). A request
+    /// `Register` requests in flight on the blocking pool (ADR 0021 section 10). A request
     /// over the bound is dropped unanswered. 1 to 256.
     pub max_mailbox_register_jobs: u32,
 
     /// Requests that can change a stored row (`Put`, the intro and linking
-    /// writes) in flight on the blocking pool (spec 4.5). A request over the
+    /// writes) in flight on the blocking pool (ADR 0021 section 10). A request over the
     /// bound is dropped unanswered. 1 to 512.
     pub max_mailbox_write_jobs: u32,
 
     /// Requests that only read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and
-    /// every challenge) in flight on the blocking pool (spec 4.5). A request over
+    /// every challenge) in flight on the blocking pool (ADR 0021 section 10). A request over
     /// the bound is dropped unanswered. 1 to 512.
     pub max_mailbox_read_jobs: u32,
 
     /// `Register` requests one source prefix may send at once after being idle
-    /// (spec 4.5): the default is one linking device in every network. 1 to 1024.
+    /// (ADR 0021 section 10): the default is one linking device in every network. 1 to 1024.
     pub register_burst_per_prefix: u32,
 
-    /// `Register` requests one source prefix gets per hour (spec 4.5). A request
+    /// `Register` requests one source prefix gets per hour (ADR 0021 section 10). A request
     /// over the rate is dropped unanswered, before any signature check. 1 to 3600.
     pub registers_per_hour_per_prefix: u32,
 }
@@ -227,7 +227,8 @@ impl MailboxJobArgs {
                 "max-mailbox-register-jobs",
                 "MAX_MAILBOX_REGISTER_JOBS",
                 "PIGEON_MAX_MAILBOX_REGISTER_JOBS",
-                "`Register` requests in flight on the blocking pool (spec §4.5). A request over \
+                "`Register` requests in flight on the blocking pool (ADR 0021 section 10). A \
+                 request over \
                  the bound is dropped unanswered. 1 to 256",
             )
             .value_parser(value_parser!(u32))
@@ -238,7 +239,8 @@ impl MailboxJobArgs {
                 "MAX_MAILBOX_WRITE_JOBS",
                 "PIGEON_MAX_MAILBOX_WRITE_JOBS",
                 "Requests that can change a stored row (`Put`, the intro and linking writes) in \
-                 flight on the blocking pool (spec §4.5). A request over the bound is dropped \
+                 flight on the blocking pool (ADR 0021 section 10). A request over the bound is \
+                 dropped \
                  unanswered. 1 to 512",
             )
             .value_parser(value_parser!(u32))
@@ -249,7 +251,8 @@ impl MailboxJobArgs {
                 "MAX_MAILBOX_READ_JOBS",
                 "PIGEON_MAX_MAILBOX_READ_JOBS",
                 "Requests that only read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every \
-                 challenge) in flight on the blocking pool (spec §4.5). A request over the bound \
+                 challenge) in flight on the blocking pool (ADR 0021 section 10). A request over \
+                 the bound \
                  is dropped unanswered. 1 to 512",
             )
             .value_parser(value_parser!(u32))
@@ -259,8 +262,8 @@ impl MailboxJobArgs {
                 "register-burst-per-prefix",
                 "REGISTER_BURST_PER_PREFIX",
                 "PIGEON_REGISTER_BURST_PER_PREFIX",
-                "`Register` requests one source prefix may send at once after being idle (spec \
-                 §4.5): the default is one linking device in every network. 1 to 1024",
+                "`Register` requests one source prefix may send at once after being idle (ADR \
+                 0021 section 10): the default is one linking device in every network. 1 to 1024",
             )
             .value_parser(value_parser!(u32))
             .default_value(DEFAULT_BURST_TEXT.as_str()),
@@ -269,7 +272,8 @@ impl MailboxJobArgs {
                 "registers-per-hour-per-prefix",
                 "REGISTERS_PER_HOUR_PER_PREFIX",
                 "PIGEON_REGISTERS_PER_HOUR_PER_PREFIX",
-                "`Register` requests one source prefix gets per hour (spec §4.5). A request over \
+                "`Register` requests one source prefix gets per hour (ADR 0021 section 10). A \
+                 request over \
                  the rate is dropped unanswered, before any signature check. 1 to 3600",
             )
             .value_parser(value_parser!(u32))

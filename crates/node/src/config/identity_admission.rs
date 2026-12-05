@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the admission of new identities (spec §4.5, ADR 0014 section
-//! 2.7): `--allow-new-identities`, `--max-identities` and
+//! The flags of the admission of new identities (ADR 0014 section
+//! 2.4.1): `--allow-new-identities`, `--max-identities` and
 //! `--served-network`, validated together at start-up like the other limits.
 //!
 //! The node refuses to start with a number that cannot work, with
 //! `--max-identities` and `--served-network` in the wrong company of the switch,
 //! or with a network id that is not 1 to 255 bytes of hexadecimal. There is no
-//! default quota (the spec gives none: the owner chooses, as for
+//! default quota (no number is decided: the owner chooses, as for
 //! `--max-mailboxes`), and no default network.
 
 use std::num::NonZeroU64;
@@ -27,8 +27,8 @@ pub enum IdentityAdmissionError {
     /// `--max-identities` is zero.
     #[error("--max-identities must be greater than zero")]
     ZeroQuota,
-    /// The switch is on and there is no quota (ADR 0014 section 2.7).
-    #[error("--allow-new-identities needs --max-identities (the spec sets no default)")]
+    /// The switch is on and there is no quota (ADR 0014 section 2.4.1).
+    #[error("--allow-new-identities needs --max-identities (no default quota)")]
     MissingQuota,
     /// The switch is on and the node serves no network to admit them to.
     #[error("--allow-new-identities needs at least one --served-network")]
@@ -48,15 +48,15 @@ pub enum IdentityAdmissionError {
 #[derive(Clone, Debug, Default)]
 pub struct IdentityAdmissionArgs {
     /// Allow identities to enter a network through this node: it then takes the
-    /// first `IdentityDoc` of an unknown account that a client submits (spec
-    /// §4.5). Off unless set. Needs `--max-identities` and `--served-network`.
+    /// first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1).
+    /// Off unless set. Needs `--max-identities` and `--served-network`.
     /// It gates only identities that enter through this node, not records that
     /// arrive by replication or by a bridge.
     pub allow_new_identities: bool,
 
     /// Most identities that entered through this node. Over it a first
     /// `IdentityDoc` gets an explicit quota error and nothing is removed. No
-    /// default: the spec gives no number, so the owner must choose one;
+    /// default: no number is decided, so the owner must choose one;
     /// required with `--allow-new-identities` and meaningless without it.
     pub max_identities: Option<u64>,
 
@@ -77,7 +77,8 @@ impl IdentityAdmissionArgs {
                 "ALLOW_NEW_IDENTITIES",
                 "PIGEON_ALLOW_NEW_IDENTITIES",
                 "Allow identities to enter a network through this node: it then takes the first \
-             `IdentityDoc` of an unknown account that a client submits (spec §4.5). Off unless \
+             `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). \
+             Off unless \
              set. Needs `--max-identities` and `--served-network`. It gates only identities \
              that enter through this node, not records that arrive by replication or by a \
              bridge",
@@ -89,8 +90,8 @@ impl IdentityAdmissionArgs {
                 "MAX_IDENTITIES",
                 "PIGEON_MAX_IDENTITIES",
                 "Most identities that entered through this node. Over it a first `IdentityDoc` \
-             gets an explicit quota error and nothing is removed. No default: the spec gives \
-             no number, so the owner must choose one; required with `--allow-new-identities` \
+             gets an explicit quota error and nothing is removed. No default: no number is \
+             decided, so the owner must choose one; required with `--allow-new-identities` \
              and meaningless without it",
             )
             .value_parser(value_parser!(u64)),

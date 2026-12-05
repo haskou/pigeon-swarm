@@ -1225,6 +1225,7 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 | History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 258 025 bytes of text, about 25.8 MB (section 2.10) |
 | History delete chunk | 100 rows per `delete_name_range` (the page maximum), so a delete never loads more than 100 values at once (section 2.10) |
 | Shutdown | its own signal in the shared state; it never waits behind the queue |
+| Username configuration | `UsernameConfig` (the reserved names, the clock skew and the renewal age; values in ADR 0030 sections 1 to 3), set with `HandleLimits::with_usernames`; without it `UsernameConfig::standard` applies. It is built once, at spawn, and a standard configuration that is not valid is `HandleError::UsernameConfig` |
 
 An awaited send would let every waiter hold its command outside the bound, and the Node binding turns each JavaScript call
 into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no throughput because execution is serial.

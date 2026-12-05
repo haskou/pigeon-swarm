@@ -221,7 +221,7 @@ fn is_ip_then_tcp(protocols: &[libp2p::multiaddr::Protocol<'_>]) -> bool {
     )
 }
 
-// The default node has no QUIC listener (spec section 4.5, "Residual,
+// The default node has no QUIC listener (threat model section 2.9, "Residual,
 // QUIC listener turned on by its owner").
 #[test]
 fn default_listen_addresses_are_plain_tcp_only() {
@@ -362,8 +362,8 @@ fn the_non_zero_rates_hold_non_zero_values() {
 }
 
 #[test]
-fn the_parked_total_defaults_to_the_user_decision() {
-    // The recorded default is 65536 (spec §4.5).
+fn the_parked_total_defaults_to_65536() {
+    // The recorded default is 65536 (ADR 0021 section 2.0).
     let config = parse(&[]).unwrap();
     assert_eq!(config.max_parked_request_buckets, 65_536);
     assert_eq!(config.parking_limits().total, 65_536);

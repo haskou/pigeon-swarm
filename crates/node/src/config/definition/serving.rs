@@ -37,8 +37,8 @@ fn address_arguments() -> [Arg; 3] {
         .value_delimiter(',')
         .value_parser(value_parser!(Multiaddr))
         // TCP only: a QUIC listener costs an ECDHE and a signature per spoofed
-        // Initial before any limit, so an owner turns it on knowingly (spec
-        // section 4.5, "Residual, QUIC listener turned on by its owner").
+        // Initial before any limit, so an owner turns it on knowingly (threat
+        // model section 2.9, "Residual, QUIC listener turned on by its owner").
         .default_values(["/ip4/0.0.0.0/tcp/0"]),
         option(
             id::PEERS,
@@ -99,8 +99,8 @@ fn storage_arguments() -> [Arg; 5] {
             "request-timeout-secs",
             "REQUEST_TIMEOUT_SECS",
             "PIGEON_REQUEST_TIMEOUT_SECS",
-            "Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (spec \
-             §4.5): the request holds and both read-budget holds last as \
+            "Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to 120 (ADR 0021 \
+             section 2.14): the request holds and both read-budget holds last as \
              long as this timeout",
         )
         .value_parser(value_parser!(u64))
@@ -117,7 +117,7 @@ fn storage_arguments() -> [Arg; 5] {
     ]
 }
 
-/// The read challenges (spec section 4.5).
+/// The read challenges (ADR 0021 section 2.0).
 fn challenge_arguments() -> [Arg; 3] {
     [
         option(
@@ -125,8 +125,8 @@ fn challenge_arguments() -> [Arg; 3] {
             "challenge-ttl-secs",
             "CHALLENGE_TTL_SECS",
             "PIGEON_CHALLENGE_TTL_SECS",
-            "Seconds a read challenge stays valid after the node issues it. At most 300 (spec \
-             §4.5). A value that overflows the system clock \
+            "Seconds a read challenge stays valid after the node issues it. At most 300 (ADR \
+             0021 section 2.0). A value that overflows the system clock \
              range \
              stops the node at startup",
         )
@@ -140,7 +140,8 @@ fn challenge_arguments() -> [Arg; 3] {
             "Most read challenges open at once over all peers. At the limit the oldest \
              challenge of the peer that holds the most is dropped (fair share), so only a \
              flood from about this many distinct peer ids within one time to live can make \
-             another reader ask again (see `crate::challenge`). At most 262144 (spec §4.5)",
+             another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section \
+             2.0)",
         )
         .value_parser(value_parser!(usize))
         .default_value("65536"),
@@ -157,7 +158,7 @@ fn challenge_arguments() -> [Arg; 3] {
     ]
 }
 
-/// The limits of incoming connections (spec section 4.5).
+/// The limits of incoming connections (ADR 0021 section 2.0).
 fn connection_arguments() -> [Arg; 8] {
     [
         option(
@@ -166,7 +167,7 @@ fn connection_arguments() -> [Arg; 8] {
             "MAX_INCOMING_CONNECTIONS",
             "PIGEON_MAX_INCOMING_CONNECTIONS",
             "Most established incoming connections over all sources \
-             (default 128, spec §4.5). Over it a new connection \
+             (default 128, ADR 0021 section 2.0). Over it a new connection \
              is refused before any stream exists",
         )
         .value_parser(value_parser!(u32))
@@ -176,8 +177,8 @@ fn connection_arguments() -> [Arg; 8] {
             "max-parked-request-buckets",
             "MAX_PARKED_REQUEST_BUCKETS",
             "PIGEON_MAX_PARKED_REQUEST_BUCKETS",
-            "Most request buckets of closed connections kept over all source prefixes (spec \
-             §4.5). At least `--max-incoming-connections`, \
+            "Most request buckets of closed connections kept over all source prefixes (ADR 0021 \
+             section 2.0). At least `--max-incoming-connections`, \
              at most \
              262144: raise this flag when you raise that one past 65536. When the store is full \
              a source prefix with no kept bucket starts empty and earns requests at the request \
@@ -190,7 +191,8 @@ fn connection_arguments() -> [Arg; 8] {
             "max-pending-incoming",
             "MAX_PENDING_INCOMING",
             "PIGEON_MAX_PENDING_INCOMING",
-            "Most incoming connections still in their handshake over all sources (spec §4.5)",
+            "Most incoming connections still in their handshake over all sources (ADR 0021 \
+             section 2.0)",
         )
         .value_parser(value_parser!(u32))
         .default_value("128"),
@@ -199,7 +201,7 @@ fn connection_arguments() -> [Arg; 8] {
             "max-connections-per-peer",
             "MAX_CONNECTIONS_PER_PEER",
             "PIGEON_MAX_CONNECTIONS_PER_PEER",
-            "Most established connections to one peer, in both directions (spec §4.5). \
+            "Most established connections to one peer, in both directions (ADR 0021 section 2.0). \
              Must not exceed `--max-incoming-connections`",
         )
         .value_parser(value_parser!(u32))
@@ -210,7 +212,7 @@ fn connection_arguments() -> [Arg; 8] {
             "MAX_INCOMING_PER_PREFIX",
             "PIGEON_MAX_INCOMING_PER_PREFIX",
             "Most incoming connections, pending and established, from one source prefix \
-             (spec §4.5). Must not exceed `--max-incoming-connections`",
+             (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections`",
         )
         .value_parser(value_parser!(u32))
         .default_value("16"),
@@ -220,8 +222,8 @@ fn connection_arguments() -> [Arg; 8] {
             "MAX_STREAMS_PER_CONNECTION",
             "PIGEON_MAX_STREAMS_PER_CONNECTION",
             "Most request streams one connection may hold open at once, for each of the two \
-             protocols (mailbox and directory) separately, 1 to 99; default 4 (spec \
-             §4.5). A stream over it is dropped before its request is \
+             protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section \
+             2.0). A stream over it is dropped before its request is \
              read. The cap bounds concurrent streams, not memory",
         )
         .value_parser(value_parser!(u32))
@@ -232,7 +234,7 @@ fn connection_arguments() -> [Arg; 8] {
             "IPV4_PREFIX_BITS",
             "PIGEON_IPV4_PREFIX_BITS",
             "Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact \
-             address (spec §4.5)",
+             address (ADR 0021 section 2.0)",
         )
         .value_parser(value_parser!(u8))
         .default_value("32"),
@@ -241,7 +243,8 @@ fn connection_arguments() -> [Arg; 8] {
             "ipv6-prefix-bits",
             "IPV6_PREFIX_BITS",
             "PIGEON_IPV6_PREFIX_BITS",
-            "Bits of an IPv6 address that form its source prefix, 1 to 128 (spec §4.5: 56, \
+            "Bits of an IPv6 address that form its source prefix, 1 to 128 (ADR 0021 section \
+             2.0: 56, \
              the size of a residential allocation)",
         )
         .value_parser(value_parser!(u8))
@@ -258,7 +261,7 @@ fn rate_arguments() -> [Arg; 2] {
             "REQUESTS_PER_SECOND",
             "PIGEON_REQUESTS_PER_SECOND",
             "Mailbox requests per second one connection may sustain \
-             (spec §4.5). A request over the rate is dropped unanswered",
+             (ADR 0021 section 2.0). A request over the rate is dropped unanswered",
         )
         .value_parser(value_parser!(NonZeroU32))
         .default_value("10"),
@@ -267,7 +270,8 @@ fn rate_arguments() -> [Arg; 2] {
             "request-burst",
             "REQUEST_BURST",
             "PIGEON_REQUEST_BURST",
-            "Mailbox requests one connection may send at once after being idle (spec §4.5)",
+            "Mailbox requests one connection may send at once after being idle (ADR 0021 section \
+             2.0)",
         )
         .value_parser(value_parser!(NonZeroU32))
         .default_value("20"),

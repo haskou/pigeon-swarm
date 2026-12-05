@@ -25,7 +25,7 @@
   rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section 3.3) and row V13 (ADR 0012
   section 10.2). Format version 1 is implemented in `crates/crypto/src/history`. Open point O4 (the status) is closed.
 - Non-goals: the history synchronisation protocol (where objects live in the DHT, how a device lists them, deletion,
-  the payload schema); an edit of another document (section 8 proposes text).
+  the payload schema); an edit of another document (section 8 lists what other documents hold of this ADR).
 
 Amended 2026-10-24: revision r2 after review: padding is a rule, section 2.11.
 Amended 2026-10-24: the registry rows, ADR 0013 row 22 and ADR 0012 section 10.2 row V13 applied; the threat model section 2 row stays pending, section 8.
@@ -664,7 +664,7 @@ Open points (not decided here):
   `crates/crypto/src/history`, which implements the values of sections 2 and 3 (F1), and found no failure (the review
   record in section 5). The ADR is Accepted.
 
-Follow-up work (proposed):
+Follow-up work:
 
 There is no F3 in this list.
 
@@ -674,13 +674,13 @@ There is no F3 in this list.
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
 | F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
 
-## 8. Proposed text for other documents (for the maintainers of the spec; not edited here)
+## 8. What other documents hold of this ADR
 
 **Status:** the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and ADR 0012 section 10.2 row V13 are applied.
 They are: the two registry rows `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1`
 in ADR 0001 section 2.3.1, row 22 in ADR 0013 section 3.3 and row V13 in ADR 0012 section 10.2. The threat model section 2 row below is still pending (it waits for the synchronisation design, F4).
 
-**threat model section 2, a row:** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
+**threat model section 2, a row (not applied yet):** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
 padded before sealing; the scheme is an open decision, ADR 0019 §2.11), its version bytes, its storage key, and when and from where it is written and read | The content and its kind, any key, the
 account it belongs to (unless the storage protocol reveals it, ADR 0019 §2.10).
 

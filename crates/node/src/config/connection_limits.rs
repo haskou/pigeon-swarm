@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The connection-limit settings of [`Config`] (spec §4.5): their validation
+//! The connection-limit settings of [`Config`] (ADR 0021 section 2.0): their validation
 //! and the limits handed to the connection gate, the request limiter and the
 //! stream cap of the request-response behaviour.
 
@@ -11,13 +11,12 @@ use crate::{
 
 /// Largest `--max-parked-request-buckets`: 262144, the ceiling of the read
 /// challenges (`--max-challenges`), so one bound limits the memory both
-/// stores can hold (spec §4.5).
+/// stores can hold (ADR 0021 section 2.0).
 pub const MAX_PARKED_REQUEST_BUCKETS_CAP: u32 = 262_144;
 
 /// Largest `--max-streams-per-connection`: 99, one below the default of 100 of
 /// `libp2p-request-response`, so no value of the flag restores the library
-/// default (spec
-/// §4.5, "Streams per connection").
+/// default (ADR 0021 section 2.0, "Streams per connection").
 pub const MAX_STREAMS_PER_CONNECTION: u32 = 99;
 
 impl Config {

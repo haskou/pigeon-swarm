@@ -14,7 +14,8 @@ pub(super) fn mailbox_arguments() -> [Arg; 2] {
             "allow-new-mailboxes",
             "ALLOW_NEW_MAILBOXES",
             "PIGEON_ALLOW_NEW_MAILBOXES",
-            "Allow identities to register new mailboxes through this node (spec §4.5). Off \
+            "Allow identities to register new mailboxes through this node (ADR 0021 section \
+             2.3.1). Off \
              unless set: a node whose owner did not opt in registers nobody. Needs \
              `--max-mailboxes`",
         )
@@ -25,7 +26,7 @@ pub(super) fn mailbox_arguments() -> [Arg; 2] {
             "MAX_MAILBOXES",
             "PIGEON_MAX_MAILBOXES",
             "Most mailboxes the node keeps. Over it a new registration gets an explicit quota \
-             error and no mailbox is removed. No default: the spec gives no number, so the \
+             error and no mailbox is removed. No default: no number is decided, so the \
              owner must choose one; required with `--allow-new-mailboxes` and meaningless \
              without it",
         )

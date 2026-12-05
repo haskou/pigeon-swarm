@@ -268,13 +268,12 @@ impl Database {
 }
 
 /// The bounds `(first, end)` of the names that start with `prefix`, as
-/// `first <= name < end`: the one computation of the end of a name range, for
-/// a prefix that ends in `.` (so `end` is that prefix with `/`, the next byte,
-/// in place of the `.`).
-///
-/// A prefix of one of the callers always has an end. For a prefix that has none
-/// (the empty one), the range is empty, so a read, a sum or a delete over it
-/// touches nothing.
+/// `first <= name < end`: the one computation of the end of a name range.
+/// `end` is the least string above every name that starts with `prefix`:
+/// trailing U+10FFFF characters are dropped and the last remaining character
+/// becomes the next scalar value (a prefix that ends in `.` ends in `/`). A
+/// prefix with no such string (the empty one, or one made only of U+10FFFF)
+/// gives an empty range, so a read, a sum or a delete over it touches nothing.
 pub(crate) fn range_of_prefix(prefix: &str) -> (String, String) {
     let end = sqlcipher::prefix_end(prefix).unwrap_or_else(|| prefix.to_owned());
     (prefix.to_owned(), end)

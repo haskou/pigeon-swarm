@@ -1512,8 +1512,13 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
   findable by name too. A rename withdraws the old name and publishes the new one, at most once
   a day, and the client enforces that limit, because no node sees both names (ADR 0030 section 3).
 - **The SDK.** The owned `Handle` has `publish_username`, `rename_username`, `withdraw_username`,
-  `username_status`, `find_username`, `search_usernames` and `add_contact_from_entry`. Each signed
-  step is kept in the store before it is sent, so an interrupted call sends the same bytes next time.
+  `username_status`, `find_username`, `search_usernames`, `renew_username_if_due` and
+  `add_contact_from_entry`. Each signed step is kept in the store before it is sent, so an interrupted
+  call sends the same bytes next time. An entry is valid for 90 days from its signed time, so
+  `renew_username_if_due` signs the next version once the entry is old enough (ADR 0030 section 3).
+  Nothing calls it on a schedule yet: the front end that does comes in milestone M2.10, and until
+  then a name lapses 90 days (plus the clock skew) after its last signed `published_at` that a node
+  holds, unless a caller renews it.
   A found entry names an account and no node; `add_contact_from_entry` then runs the add of a contact
   card, and the keys served for the account must hash to the account of the entry.
 - **Not a credential.** A username is an alias. The contact is pinned by account id and the safety

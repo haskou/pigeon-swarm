@@ -31,7 +31,7 @@ mod verification_limits;
 mod write;
 
 /// The default of `--max-total-bytes`: 1 GiB. The handle share is a percent of the
-/// value in force (spec 3.6.4), and the tests of the share take it of this one.
+/// value in force (ADR 0030 section 2.2), and the tests of the share take it of this one.
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
 
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
@@ -67,7 +67,7 @@ use crate::{
 /// challenge limits", and section 2.0.
 pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
 
-/// Largest `--request-timeout-secs`: spec §4.5. The request holds and both
+/// Largest `--request-timeout-secs`: ADR 0021 section 2.14. The request holds and both
 /// read-budget holds last as long as this timeout (threat model 2.9), so it
 /// has a bound.
 pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
@@ -86,7 +86,7 @@ pub struct PeerAddr {
 }
 
 /// Parses `/ip4/.../tcp/.../p2p/<peer-id>`. The peer id is mandatory: the
-/// address carries the key, so the node authenticates whom it dials (spec §4.3).
+/// address carries the key, so the node authenticates whom it dials.
 ///
 /// # Errors
 /// A message when the address is malformed or has no `/p2p/` suffix.
@@ -139,7 +139,7 @@ pub struct Config {
     pub idle_timeout_secs: u64,
 
     /// Seconds a read challenge stays valid after the node issues it. At most
-    /// 300 (spec §4.5). A value that overflows the
+    /// 300 (ADR 0021 section 2.0). A value that overflows the
     /// system clock range stops the node at startup.
     pub challenge_ttl_secs: u64,
 
@@ -147,14 +147,14 @@ pub struct Config {
     /// oldest challenge of the peer that holds the most is dropped (fair
     /// share), so only a flood from about this many distinct peer ids within
     /// one time to live can make another reader ask again (see
-    /// `crate::challenge`). At most 262144 (spec §4.5).
+    /// `crate::challenge`). At most 262144 (ADR 0021 section 2.0).
     pub max_challenges: usize,
 
     /// Most read challenges open at once for one peer; beyond it that peer's
     /// own oldest is dropped. Must not exceed `--max-challenges`.
     pub max_challenges_per_peer: usize,
 
-    /// Most established incoming connections over all sources (spec §4.5).
+    /// Most established incoming connections over all sources (ADR 0021 section 2.0).
     /// Over it a new connection is refused before any stream exists.
     pub max_incoming_connections: u32,
 
@@ -164,15 +164,15 @@ pub struct Config {
     pub max_parked_request_buckets: u32,
 
     /// Most incoming connections still in their handshake over all sources
-    /// (spec §4.5).
+    /// (ADR 0021 section 2.0).
     pub max_pending_incoming: u32,
 
-    /// Most established connections to one peer, in both directions (spec
-    /// §4.5). Must not exceed `--max-incoming-connections`.
+    /// Most established connections to one peer, in both directions (ADR 0021 section
+    /// 2.0). Must not exceed `--max-incoming-connections`.
     pub max_connections_per_peer: u32,
 
     /// Most incoming connections, pending and established, from one source
-    /// prefix (spec §4.5). Must not exceed
+    /// prefix (ADR 0021 section 2.0). Must not exceed
     /// `--max-incoming-connections`.
     pub max_incoming_per_prefix: u32,
 
@@ -180,34 +180,34 @@ pub struct Config {
     /// the two protocols separately: `/pigeon/mailbox/1` and
     /// `/pigeon/directory/0` get this many each. A stream over it is dropped
     /// before its request is read. 1 to 99, so no value restores the default
-    /// of 100 of the request-response library (spec
-    /// §4.5). Default 4 (spec §4.5).
+    /// of 100 of the request-response library (ADR 0021
+    /// section 2.0). Default 4.
     pub max_streams_per_connection: u32,
 
     /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
-    /// exact address (spec §4.5).
+    /// exact address (ADR 0021 section 2.0).
     pub ipv4_prefix_bits: u8,
 
-    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (spec
-    /// §4.5: 56, the size of a residential allocation).
+    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (ADR 0021 section
+    /// 2.0: 56, the size of a residential allocation).
     pub ipv6_prefix_bits: u8,
 
-    /// Mailbox requests per second one connection may sustain (spec §4.5). A
+    /// Mailbox requests per second one connection may sustain (ADR 0021 section 2.0). A
     /// request over the rate is dropped unanswered.
     pub requests_per_second: NonZeroU32,
 
-    /// Mailbox requests one connection may send at once after being idle (spec
-    /// §4.5).
+    /// Mailbox requests one connection may send at once after being idle (ADR 0021 section
+    /// 2.0).
     pub request_burst: NonZeroU32,
 
-    /// Allow identities to register new mailboxes through this node (spec §4.5).
+    /// Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1).
     /// Off unless set: a node whose owner did not opt in registers nobody.
     /// Needs `--max-mailboxes`.
     pub allow_new_mailboxes: bool,
 
     /// Most mailboxes the node keeps. Over it a new registration gets an
-    /// explicit quota error and no mailbox is removed. No default: the spec
-    /// gives no number, so the owner must choose one; required with
+    /// explicit quota error and no mailbox is removed. No default: no number
+    /// is decided, so the owner must choose one; required with
     /// `--allow-new-mailboxes` and meaningless without it.
     pub max_mailboxes: Option<u64>,
 
@@ -244,19 +244,19 @@ pub struct Config {
     pub verification: VerificationArgs,
 
     /// The handle store: slots per key, records per account, clock skew and
-    /// reserved names (spec 3.6.4).
+    /// reserved names (ADR 0030 section 2.2).
     pub handles: HandleArgs,
 
     /// The job classes of `/pigeon/mailbox/1` and the `Register` rate of one
-    /// source prefix (spec 4.5).
+    /// source prefix (ADR 0021 section 10).
     pub mailbox_jobs: MailboxJobArgs,
 
     /// The byte budgets of `/pigeon/mailbox/1`: requests and answers in flight
-    /// (spec 4.5).
+    /// (ADR 0021 section 10).
     pub mailbox_budgets: MailboxBudgetArgs,
 
     /// The byte budgets of `/pigeon/directory/0`: requests and answers in flight
-    /// (spec 4.5).
+    /// (ADR 0014 section 8).
     pub directory_budgets: DirectoryBudgetArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
@@ -357,8 +357,7 @@ impl Config {
             }
             (true, None) => {
                 return Err(
-                    "--allow-new-mailboxes needs --max-mailboxes (the spec sets no default)"
-                        .to_owned(),
+                    "--allow-new-mailboxes needs --max-mailboxes (no default quota)".to_owned(),
                 );
             }
             (false, Some(_)) => {
@@ -429,7 +428,7 @@ impl Config {
     }
 
     /// The limit on concurrent record verifications, its queue and the bound of
-    /// directory jobs (spec 4.5), validated as a set.
+    /// directory jobs (ADR 0014 section 2.5.2), validated as a set.
     ///
     /// # Errors
     /// [`VerificationLimitsError`] naming the flag that is out of range or the

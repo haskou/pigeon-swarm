@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the handle store (spec 3.6.4): `--max-clock-skew-secs`,
+//! The flags of the handle store (ADR 0030 section 2.2): `--max-clock-skew-secs`,
 //! `--max-handle-accounts-per-full-handle-key`,
 //! `--max-handle-accounts-per-name-key`, `--max-handle-records-per-account`,
 //! `--max-handle-share-percent` and `--reserved-handle-name`, validated as a
@@ -49,20 +49,22 @@ fn range_text(range: &RangeInclusive<u32>) -> String {
 static SKEW_HELP: LazyLock<String> = LazyLock::new(|| {
     format!(
         "Most seconds that the `published_at` of a handle entry may be ahead of the node's \
-         clock (spec §3.6.4, clock skew range). {}",
+         clock (ADR 0030 section 2.2, clock skew). {}",
         range_text(&clock_skew_range())
     )
 });
 static FULL_HANDLE_HELP: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "Most accounts under one full-handle key (spec §3.6.4). An account over it is refused \
+        "Most accounts under one full-handle key (ADR 0030 section 2.2). An account over it is \
+         refused \
          and none is evicted. {}",
         range_text(&full_handle_key_range())
     )
 });
 static NAME_HELP: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "Most accounts under one name key (spec §3.6.4). An account over it is refused and \
+        "Most accounts under one name key (ADR 0030 section 2.2). An account over it is refused \
+         and \
          none is evicted. {}",
         range_text(&name_key_range())
     )
@@ -70,7 +72,8 @@ static NAME_HELP: LazyLock<String> = LazyLock::new(|| {
 static PER_ACCOUNT_HELP: LazyLock<String> = LazyLock::new(|| {
     format!(
         "Most handle records, entries and withdrawals, that one account holds in one network \
-         on this node (spec §3.6.4). A record under a new key over it is refused and none is \
+         on this node (ADR 0030 section 2.2). A record under a new key over it is refused and \
+         none is \
          evicted. {}",
         range_text(&RECORDS_PER_ACCOUNT_RANGE)
     )
@@ -78,7 +81,8 @@ static PER_ACCOUNT_HELP: LazyLock<String> = LazyLock::new(|| {
 static SHARE_HELP: LazyLock<String> = LazyLock::new(|| {
     format!(
         "Whole percent of --max-total-bytes that the handle records of one network may take \
-         together, withdrawals included (spec §3.6.4). A record under a new key over it is \
+         together, withdrawals included (ADR 0030 section 2.2). A record under a new key over it \
+         is \
          refused and none is evicted. {}; the share must hold at least \
          --max-handle-records-per-account records of {MAX_HANDLE_ENTRY_ENCODED} bytes",
         range_text(&SHARE_PERCENT_RANGE)
@@ -89,7 +93,7 @@ static SHARE_HELP: LazyLock<String> = LazyLock::new(|| {
 #[derive(Clone, Debug)]
 pub struct HandleArgs {
     /// Most seconds that the `published_at` of a handle entry may be ahead of
-    /// the node's clock (spec 3.6.4, "Clock skew range"), in the range of
+    /// the node's clock (ADR 0030 section 2.2, clock skew), in the range of
     /// `clock_skew_range`. Default 300.
     pub max_clock_skew_secs: u32,
 
@@ -107,7 +111,7 @@ pub struct HandleArgs {
     pub max_handle_records_per_account: u32,
 
     /// The whole percent of `--max-total-bytes` that the handle records of one
-    /// network may take together (spec 3.6.4, "The value of the share"), in
+    /// network may take together (ADR 0030 section 2.2, the share), in
     /// `SHARE_PERCENT_RANGE`. Default `DEFAULT_SHARE_PERCENT`.
     pub max_handle_share_percent: u32,
 
@@ -171,7 +175,7 @@ impl HandleArgs {
                 "reserved-handle-name",
                 "RESERVED_HANDLE_NAMES",
                 "PIGEON_RESERVED_HANDLE_NAMES",
-                "A username that no handle entry may use (spec §3.6.3; repeatable, or \
+                "A username that no handle entry may use (ADR 0030 section 1; repeatable, or \
                  comma-separated in the env var). Giving any replaces the default list: pigeon, \
                  admin, administrator, support, system, security, root",
             )

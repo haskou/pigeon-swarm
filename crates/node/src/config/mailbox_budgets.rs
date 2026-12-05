@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the byte budgets of `/pigeon/mailbox/1` (spec 4.5, ADR
-//! 0021 section 2.14): `--mailbox-read-budget-mib` and
+//! The flags of the byte budgets of `/pigeon/mailbox/1` (ADR 0021
+//! sections 2.14 and 10): `--mailbox-read-budget-mib` and
 //! `--mailbox-response-budget-mib`, validated at start-up by
 //! [`Config::validate`].
 //!
 //! Two budgets of bytes in flight bound the memory that requests and answers hold
 //! (`crate::node::mailbox_jobs`, `pigeon_net::mailbox_v1`): the **read budget** is reserved for
 //! a request after its first byte and before its body is read, the **response budget** is
-//! reserved for the answer of a request before its job is spawned. The values are those of spec
-//! 4.5 (row "Mailbox byte budgets"); the ranges are the least that hold one largest message and
-//! the most that keeps the bound under a few GiB.
+//! reserved for the answer of a request before its job is spawned. The values are those of ADR
+//! 0021 section 10 (row "Mailbox byte budgets"); the ranges are the least that hold one largest
+//! message and the most that keeps the bound under a few GiB.
 
 use std::{ops::RangeInclusive, sync::LazyLock};
 
@@ -144,12 +144,12 @@ impl MailboxBudgets {
 /// The raw flags; [`Config::mailbox_budgets`] validates them.
 #[derive(Clone, Debug)]
 pub struct MailboxBudgetArgs {
-    /// MiB of requests in flight on `/pigeon/mailbox/1` (spec 4.5): reserved
+    /// MiB of requests in flight on `/pigeon/mailbox/1` (ADR 0021 section 10): reserved
     /// after the first byte of a request and before its body is read. A request
     /// that does not fit is answered `INTERNAL`. 1 to 1024.
     pub mailbox_read_budget_mib: u32,
 
-    /// MiB of answers in flight on `/pigeon/mailbox/1` (spec 4.5): reserved
+    /// MiB of answers in flight on `/pigeon/mailbox/1` (ADR 0021 section 10): reserved
     /// before a request is run and held until its answer is written. A request
     /// that does not fit is answered `INTERNAL`. 2 to 1024.
     pub mailbox_response_budget_mib: u32,
@@ -164,7 +164,8 @@ impl MailboxBudgetArgs {
                 "mailbox-read-budget-mib",
                 "MAILBOX_READ_BUDGET_MIB",
                 "PIGEON_MAILBOX_READ_BUDGET_MIB",
-                "MiB of `/pigeon/mailbox/1` requests in flight (spec §4.5): reserved after the \
+                "MiB of `/pigeon/mailbox/1` requests in flight (ADR 0021 section 10): reserved \
+                 after the \
                  first byte of a request, before its body is read. A request that does not fit \
                  is answered `INTERNAL`. 1 to 1024",
             )
@@ -175,7 +176,8 @@ impl MailboxBudgetArgs {
                 "mailbox-response-budget-mib",
                 "MAILBOX_RESPONSE_BUDGET_MIB",
                 "PIGEON_MAILBOX_RESPONSE_BUDGET_MIB",
-                "MiB of `/pigeon/mailbox/1` answers in flight (spec §4.5): reserved before a \
+                "MiB of `/pigeon/mailbox/1` answers in flight (ADR 0021 section 10): reserved \
+                 before a \
                  request is run, held until its answer is written. A request that does not fit \
                  is answered `INTERNAL`. One source prefix holds at most an eighth of it. 2 to \
                  1024",

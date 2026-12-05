@@ -166,7 +166,9 @@ decoder refuses any other shape.
   it has not read, and the user sees `NodeRefused` and publishes again by hand if wanted. A kept renewal counts from its
   own time before a node holds it; it is sent before anything else. A renewal leaves the time that introduced the name
   alone, so it does not restart the rename limit. The call signs nothing and dials no node when no step is kept and no
-  renewal is due, and `username_status` gives `renewal_due_at`. **Residual:** a device renews only the name its own record
+  renewal is due, and `username_status` gives `renewal_due_at`. Nothing schedules `renew_username_if_due` yet: the front end that
+  runs it comes in milestone M2.10, and until then a name lapses 90 days after its last signed `published_at` (plus the
+  skew) unless a caller renews it. **Residual:** a device renews only the name its own record
   holds, so the name of a device that stops renewing (lost, wiped, removed or unused) drops at the oldest held entry's
   `published_at` plus 90 days plus the skew, at most about 90 days after the last renewal a node held; other devices of
   the account show no username and renew nothing. The effect is availability only: no other account can sign under this

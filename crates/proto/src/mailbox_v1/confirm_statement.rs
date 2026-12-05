@@ -13,7 +13,7 @@
 //! confirm time, a count (1 to 64) and the digests. One confirm has one
 //! encoding: fixed lengths, counts, and the strict order [`IntroBlobNames`] and
 //! [`MailboxBlobDigests`] hold by type. No cryptography here (ADR 0004).
-//! Offsets: ADR 0011 section 2.6.8, `mailbox_v1/confirm_statement.rs`.
+//! Offsets: ADR 0021 section 2.5.3, `mailbox_v1/confirm_statement.rs`.
 
 use super::{
     INTRO_CONFIRM_DOMAIN, IntroBlobNames, IntroQueueKey, LINKING_CONFIRM_DOMAIN,

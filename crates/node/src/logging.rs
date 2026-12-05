@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The log filter of the node. The operator's `RUST_LOG` picks the levels, but the
 //! targets in [`CAPPED_TARGETS`] are held at a ceiling whatever it says: the audit in
-//! `docs/security-logging.md` found that the `trace` events of one can carry bearer
+//! `docs/security/logging.md` found that the `trace` events of one can carry bearer
 //! tokens and that two others write a warning for every stream a peer opens over a
 //! cap. The caps are a second filter every event must also pass, so no `RUST_LOG`
 //! value can raise them (the same design as `crates/cli/src/logging.rs`).
@@ -32,7 +32,7 @@ pub struct Cap {
     pub reason: &'static str,
 }
 
-/// The dependencies capped by the audit (`docs/security-logging.md`).
+/// The dependencies capped by the audit (`docs/security/logging.md`).
 ///
 /// `rustls` is not here: its log macros are compiled out in this build (its
 /// `logging` feature is off) and it logs through `log`, not `tracing`.
@@ -261,7 +261,7 @@ mod tests {
     fn the_identify_warning_for_a_stream_over_the_cap_is_not_printed_at_the_default_filter() {
         // `libp2p-identify` warns once for every inbound identify stream it
         // drops over its 10 per connection, before the node sees it: the
-        // filter is the only bound on those lines (`docs/security-logging.md`).
+        // filter is the only bound on those lines (`docs/security/logging.md`).
         let output = logged(None, || {
             for _ in 0..1000 {
                 tracing::warn!(

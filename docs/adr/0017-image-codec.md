@@ -166,20 +166,20 @@ This subsection is a proposal.
 
 The order is fixed. The record rules of ADR 0011 section 2.6.4 come first and are not repeated in this path: the record size cap and both signatures are checked before any image header is parsed.
 
-1. **Length** against the role's byte cap (table below).
+1. **Length** against the role's byte cap (ADR 0011 section 2.6.4).
 2. **Strict container check (IC4).** `RIFF`, the size field equal to the length minus 8, `WEBP`, one chunk `VP8 ` whose size fits exactly, a zero pad byte if that size is odd, nothing after it. In the VP8 frame header: key frame, start code `9d 01 2a`, the two scale bits zero, width and height (14 bits each) non-zero.
 3. **Dimensions and decoded size (IC2).** Width and height from step 2 (the `VP8 ` chunk's own header, which is what the decoder allocates from) against the role; `width x height x 3` (lossy output is RGB8) against the role's decoded-byte cap. Done before `image-webp` is constructed.
 4. **Decode** with `image-webp` into a buffer of exactly `output_buffer_size()` bytes (which step 3 already bounded); check `is_lossy()` and not `is_animated()` again (belt and braces).
 5. **Pixels** (RGB8) go to the PNG step of section 2.6. Not built yet: no PNG step exists. Steps 1 to 3 are `validate_received` and step 4 is `decode_rgb`, both in `crates/image/src/webp`.
 
-Roles and limits. Bytes and dimensions are the profile image sizes decided on 2026-10-23 (the same sizes are in ADR 0011 section 2.6.4); the decoded-byte cap is derived (`width x height x 3`).
+Roles and limits. The roles are the four profile pictures: avatar thumbnail, banner thumbnail, avatar original and banner original. Their byte caps and dimensions are the profile image sizes in the table of [ADR 0011 section 2.6.4](0011-identity-signing-domains.md#the-records-the-version-rule-the-merge-and-the-revoked-key), the one home of those values; this section does not repeat them. The decoded-byte cap of a role is derived: `width x height x 3` at the role's largest dimensions.
 
-| Role | Bytes | Dimensions | Decoded bytes (cap) |
-|---|---|---|---|
-| Avatar thumbnail | at most 12 288 | exactly 192 x 192 | 110 592 |
-| Banner thumbnail | at most 24 576 | exactly 768 x 256 | 589 824 |
-| Avatar original | at most 1 MiB | at most 1024 x 1024 | 3 145 728 |
-| Banner original | at most 2 MiB | at most 1800 x 600 | 3 240 000 |
+| Role | Decoded bytes (cap) |
+|---|---|
+| Avatar thumbnail | 110 592 |
+| Banner thumbnail | 589 824 |
+| Avatar original | 3 145 728 |
+| Banner original | 3 240 000 |
 
 No link-preview role exists until ADR 0016 decides its values (O4 there); `crates/image/src/webp/limits.rs` has the four
 rows above only. An original reference in a `Profile` names WebP only: the record format refuses the reserved PNG and
@@ -330,7 +330,7 @@ A **leaf**: it depends on **no internal crate** (limits and roles come in as par
   its own hostile-file corpus and its own `forbid(unsafe_code)` surface. In its own crate a guard can say the
   strongest thing: **only `pigeon-image` may have a codec crate as a direct dependency** (same shape as
   `[crypto]` of `metadata_check.py`). In `core` that rule would admit the whole domain crate.
-- It keeps `core` readable (ADR 0004 and the handbook: one responsibility per module) and gives the fuzzers a small
+- It keeps `core` readable (ADR 0004: one responsibility per module) and gives the fuzzers a small
   target that builds fast.
 - The cost is one more crate in the workspace (the `image` entry of ADR 0004 section 13.1). ADR 0004 section 2 holds that **one trait**
   does not justify a crate of its own; a codec with five dependencies, three decoders on untrusted input and
@@ -416,7 +416,7 @@ The rows follow the status block of this ADR: a change of the status changes the
 
 **Profile images and presence (decided on 2026-10-23; ADR 0011 section 2.6.4)**
 
-Avatar thumbnail 192 x 192 at most 12 KiB, banner thumbnail 768 x 256 at most 24 KiB (WebP, lossy VP8 only); originals: avatar at most 1024 x 1024 and 1 MiB, banner at most 1800 x 600 and 2 MiB.
+Profile images are WebP, lossy VP8 only; the sizes are in the table of ADR 0011 section 2.6.4.
 
 **Image codec (ADR 0017, accepted on 2026-10-24 except the encoder; the encoder decision is pending)**
 

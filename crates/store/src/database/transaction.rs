@@ -13,7 +13,7 @@
 //! [`Transaction::delete_name_range`]
 //! removes a run of names in one statement for a record module that owns the meaning of its names
 //! (ADR 0011 section 2.6, merge list, point 6.5); it is a range on the primary key, never a scan,
-//! and private to this crate. Notes: ADR 0002 section 2.12.1, `transaction.rs`.
+//! and private to this crate. Notes: ADR 0028 section 2.1.1, `transaction.rs`.
 
 use zeroize::Zeroizing;
 

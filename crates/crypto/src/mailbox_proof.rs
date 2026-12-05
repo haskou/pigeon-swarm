@@ -9,7 +9,7 @@
 //! (`close_proof::LinkingCloseProof`). Each has a fixed layout and none is
 //! parsed back from received bytes: the verifier rebuilds the signed bytes from
 //! the values it holds, so one value has one encoding. Signers and messages:
-//! ADR 0011 section 2.6.8, `mailbox_proof.rs`.
+//! ADR 0021 section 2.5.3, `mailbox_proof.rs`.
 
 use pigeon_proto::challenge::node_peer_id_length_prefix;
 use thiserror::Error;

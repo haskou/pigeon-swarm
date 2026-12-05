@@ -12,7 +12,7 @@
 //! canonical keys strictly ascending, and every schedule built through
 //! `MailboxSchedule::from_parts`, the one home of its invariants. A record is
 //! at most about 3.5 MiB, checked before it is read; every value is public
-//! data. The full list of refusals: ADR 0027 section 10.1, `record.rs`.
+//! data. The full list of refusals: ADR 0021 section 2.6.3, `record.rs`.
 
 use std::{collections::BTreeMap, num::NonZeroU16};
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! With the real binary: whatever `RUST_LOG` says, the node never prints a payload, a mailbox
 //! id, a proof or a challenge nonce, and the dependencies the audit found risky
-//! (`docs/security-logging.md`) stay quiet.
+//! (`docs/security/logging.md`) stay quiet.
 //!
 //! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic that carries
 //! planted proofs over TCP (noise + yamux) and over QUIC (quinn): a registered record (mailbox

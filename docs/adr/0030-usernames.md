@@ -4,9 +4,9 @@
 - Status: **Accepted.** Custom construction: **no**. No new signed or hashed input: the record, its two
   signatures and both hash prefixes are those of ADR 0012 section 10.6 and ADR 0001 section 2.9 (the registry
   rows `pigeon.handle-entry.v1`, `pigeon.handle-index-key.v1`, `pigeon.handle-name-key.v1`). The store, the limits
-  and the wire bodies are security-relevant, so the security lead reviews their code.
-- Spec: the design is `internal/design/username.md`, sections 3.6.1 to 3.6.5, a studio record that is not part of
-  `docs/`; this ADR holds the part that is built, with the values that the code and the tests pin. What is not built is
+  and the wire bodies are security-relevant, so their code gets a security review.
+- Spec: the design of the username is sections 3.6.1 to 3.6.5 of the
+  [design index](../architecture/v1-design.md#36-username-handle) and is not published; this ADR holds the part that is built, with the values that the code and the tests pin. What is not built is
   in section 4.
 - Shape: Context first, then the decision in sections 1 to 4 (their numbers are cited by other documents and stay), then
   Consequences, Alternatives rejected and Sources.
@@ -171,9 +171,9 @@ decoder refuses any other shape.
   `published_at` plus 90 days plus the skew, at most about 90 days after the last renewal a node held; other devices of
   the account show no username and renew nothing. The effect is availability only: no other account can sign under this
   account's keys, the full handle stays bound to the `AccountId` suffix, and contacts pinned by `AccountId` keep
-  messaging. Publishing again on any device restores the name. It closes in PS-1869 (milestone M2.10): every device of the
+  messaging. Publishing again on any device restores the name. Closed in milestone M2.10 (every device of the
   account renews the name from own-handle state that the devices share, and a `Stale` answer makes the device read and
-  verify the held record and adopt its version and state.
+  verify the held record and adopt its version and state), before Gate M2.
 - **A rename that stops half way.** The new entry is sent only after every withdrawal of the old name is `Stored` or
   `AlreadyHeld`; a withdrawal is retried with the same bytes until it is, because no cap refuses it. Before the first
   withdrawal the runner reads the new name key and stops with `KeyFull` when it already holds as many accounts besides this
@@ -250,7 +250,8 @@ decoder refuses any other shape.
 
 ## Sources
 
-- The design, a studio record: `internal/design/username.md`, sections 3.6.1 to 3.6.5.
+- The design of the username, sections 3.6.1 to 3.6.5 (not published; the
+  [design index](../architecture/v1-design.md#36-username-handle) lists the headings).
 - ADR 0012 section 10.6 (dual signature), ADR 0001 section 2.9 (the registry rows), ADR 0014 (directory protocol), ADR 0021 (the record
   cap), ADR 0028 section 2.9 (the owner thread and the username commands).
 - Tests that pin the values, by crate:

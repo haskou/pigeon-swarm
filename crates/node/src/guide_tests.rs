@@ -888,19 +888,28 @@ fn row_fill_problems(row: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the text after `label` starts with a tracker id (`PS-` and a number), so a
-/// residual with an empty closer does not pass.
-fn names_a_closing_card(row: &str, label: &str) -> bool {
-    row.split_once(label).is_some_and(|(_, after)| {
-        after
-            .trim_start()
-            .strip_prefix("PS-")
-            .is_some_and(|number| number.starts_with(|c: char| c.is_ascii_digit()))
+/// Whether the row names the milestone that closes its residual ("Closed in
+/// milestone" and a milestone number, then "before Gate M"), so a residual with
+/// no closer does not pass.
+fn names_a_closing_milestone(row: &str) -> bool {
+    const LABEL: &str = "Closed in milestone M";
+    row.split(LABEL).skip(1).any(|after| {
+        after.starts_with(|c: char| c.is_ascii_digit()) && after.contains("before Gate M")
     })
 }
 
 #[test]
-fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
+fn a_row_without_a_closing_milestone_and_its_gate_is_refused() {
+    assert!(!names_a_closing_milestone("Closed in milestone M"));
+    assert!(!names_a_closing_milestone("no closer"));
+    assert!(!names_a_closing_milestone("Closed in milestone M2.7"));
+    assert!(names_a_closing_milestone(
+        "Closed in milestone M2.7, before Gate M2"
+    ));
+}
+
+#[test]
+fn the_mailbox_slots_row_states_its_bound_pins_closers_and_acceptance_date() {
     let row = mailbox_slots_row();
     // The bound in numbers of the floor: 1 GiB over 1 MiB.
     assert_eq!(MIN_MAILBOX_BYTES, 1 << 20, "the row says 1 MiB");
@@ -910,21 +919,19 @@ fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
     // The fill times come from the defaults of the registration limiter.
     let found = row_fill_problems(&row);
     assert!(found.is_empty(), "{found:#?}");
-    // The row carries its fixed signature line, with no pending marker and
-    // no second signature line.
-    assert!(
-        row.contains(
-            "signed 2026-11-12 by the security lead under the user's delegation of that day"
-        ),
+    // The row carries its fixed acceptance date, with no pending marker and
+    // no second acceptance line.
+    assert!(row.contains("accepted 2026-11-12;"), "{row}");
+    assert!(!row.contains("sign-off pending"), "{row}");
+    assert_eq!(
+        row.matches("a stated residual; accepted ").count(),
+        1,
         "{row}"
     );
-    assert!(!row.contains("user sign-off pending"), "{row}");
-    assert!(!row.contains("signed by the user"), "{row}");
-    // The residual names its closing tracker items, and the gate that waits
+    // The residual names the milestones that close it, and the gate that waits
     // on them.
-    assert!(names_a_closing_card(&row, "**Closing cards:**"), "{row}");
+    assert!(names_a_closing_milestone(&row), "{row}");
     assert!(row.contains("Gate M2"), "{row}");
-    assert!(!row.contains("No closing card"), "{row}");
 }
 
 #[test]
@@ -1046,17 +1053,17 @@ fn custody_figures() -> Vec<String> {
 }
 
 #[test]
-fn the_key_custody_row_states_its_bound_closer_pin_and_that_the_user_signed_it() {
+fn the_key_custody_row_states_its_bound_closer_pin_and_acceptance_date() {
     let row = key_custody_row();
     let missing: Vec<String> = custody_figures()
         .into_iter()
         .filter(|figure| !row.contains(figure.as_str()))
         .collect();
     assert!(missing.is_empty(), "the row lacks {missing:?}");
-    // The row carries its signature line of 2026-11-11 and no pending marker.
-    assert!(row.contains("signed by the user 2026-11-11"), "{row}");
-    assert!(!row.contains("user sign-off pending"), "{row}");
-    assert!(names_a_closing_card(&row, "**Closing card:**"), "{row}");
+    // The row carries its acceptance date of 2026-11-11 and no pending marker.
+    assert!(row.contains("accepted 2026-11-11"), "{row}");
+    assert!(!row.contains("sign-off pending"), "{row}");
+    assert!(names_a_closing_milestone(&row), "{row}");
     for closer in ["Gate M2", "t_cust"] {
         assert!(row.contains(closer), "the row lacks `{closer}`");
     }

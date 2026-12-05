@@ -4,8 +4,8 @@
 //! runs"; spec section 4.5.7): per own mailbox, the keys a rotation has been
 //! done for and the rounds that wait for their deadline. The rules are
 //! `pigeon_core::rotation::rounds`; this module keeps the one record,
-//! `own.rotation_mark.v1`, replaced in place (`record.rs`, ADR 0027 section
-//! 10.1), and the two calls that touch it.
+//! `own.rotation_mark.v1`, replaced in place (`record.rs`, ADR 0021 section
+//! 2.6.3), and the two calls that touch it.
 //!
 //! [`read_in`] gives the rules the record as it is in the transaction;
 //! [`apply_in`] is the only writer: it takes the [`RoundVerdict`] of a rule,

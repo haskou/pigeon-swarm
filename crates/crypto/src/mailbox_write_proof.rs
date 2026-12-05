@@ -10,7 +10,7 @@
 //! digest is computed here, because only `pigeon-crypto` names a hash (ADR
 //! 0004). [`PutSigner`] is a sealed trait of the two write key types and no
 //! `XEdDSA` oracle: its message is built only by [`MailboxWriteProof::sign`],
-//! with the write domain in front. Notes: ADR 0011 section 2.6.8,
+//! with the write domain in front. Notes: ADR 0021 section 2.5.3,
 //! `mailbox_write_proof.rs`.
 
 use std::fmt;

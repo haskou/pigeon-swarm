@@ -12,7 +12,7 @@
 //! sides, and each digest is the blob's `SHA-256`, the one its write proof
 //! signs ([`crate::mailbox_write_proof::BlobDigest`]). The domain differs from
 //! `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` at byte 15. Notes: ADR
-//! 0011 section 2.6.8, `mailbox_confirm_proof.rs`.
+//! 0021 section 2.5.3, `mailbox_confirm_proof.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{

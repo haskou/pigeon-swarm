@@ -127,7 +127,7 @@ hmac = { version = "0.13.0", features = ["zeroize"] }
 # ADR 0001 sections 2.6 and 2.8: `AccountEntropyPool::generate` makes new seeds
 # (wrap for generation); same pinned commit as `libsignal-protocol`.
 libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
-# Feature `mlkem1024` (ADR 0012 section 4 card PQ-15, ADR 0001 section 2.8 [A6]):
+# Feature `mlkem1024` (ADR 0012 section 4 row PQ-15, ADR 0001 section 2.8 [A6]):
 # the Kyber prekey is ML-KEM-1024 of FIPS 203, key type `0x0A`; libsignal always
 # builds and reads the round-3 `Kyber1024` (`0x08`), which the key adapter refuses.
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d", features = ["mlkem1024"] }
@@ -179,9 +179,9 @@ expect_used = "deny"
 # changes a threshold, because clippy reads only the nearest `clippy.toml` and every member has
 # its own. A message prints the measure and the limit, for example "(8/7)"; the lint name keys
 # the comment. What to do: split the function or group the arguments in a type. The only
-# exception is `#[expect(clippy::<lint>, reason = "...")]` on the item, a gate shape the
-# security-lead reads (an `allow` never reports when it goes stale, so these lints use `expect`);
-# a `#[clippy::<lint> = "N"]` tool attribute is a gate shape too.
+# exception is `#[expect(clippy::<lint>, reason = "...")]` on the item, which gets a security
+# review (an `allow` never reports when it goes stale, so these lints use `expect`);
+# a `#[clippy::<lint> = "N"]` tool attribute gets one too.
 # too_many_arguments: a function takes at most 7 arguments (clippy default 7).
 too_many_arguments = "deny"
 # too_many_lines: a function body has at most 100 lines, blank and comment lines not counted.

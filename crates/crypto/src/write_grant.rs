@@ -13,7 +13,7 @@
 //! `tests/ui/fail`). [`WriteGrant::parse_prefix`] and [`WriteGrant::parse`]
 //! refuse every second encoding; the sender and network checks are the session
 //! layer's. This file is held by its digest in `tests/capability_files.txt`.
-//! Layout: ADR 0011 section 2.6.8, `write_grant.rs`.
+//! Layout: ADR 0021 section 2.5.3, `write_grant.rs`.
 
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};

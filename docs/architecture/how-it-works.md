@@ -12,8 +12,7 @@ Read it with three rules in mind:
   home each, in the [decision records](../adr/) and, for the flows, in
   [e2e/README.md](../../e2e/README.md), and this page links them instead of owning them. The
   [design index](v1-design.md) maps each heading of the old spec to its home. Where a decision
-  record says something else than the code does, this page says what the code does, and the last
-  section lists the difference.
+  record says something else than the code does, this page says what the code does.
 - Every paragraph ends with a `Source:` line: the crate and module path that hold the behaviour,
   or the decision record section that fixes the rule. Read those when you need the exact rule.
 - It is checked against the code at each stage gate. Two guides list what the binaries do
@@ -378,7 +377,7 @@ Node.js binding for bots is empty.
 | `pigeon-net` | The `libp2p` codecs of the two node protocols, shared by node and client. |
 | `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
-| `pigeon-image` | A pure-Rust image codec; only `pigeon-core` may depend on it, and nothing does yet. |
+| `pigeon-image` | A pure-Rust image codec: the check and decode of a received lossy WebP picture. Only `pigeon-core` may depend on it, and it does, to check the thumbnails of a `Profile`. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
@@ -398,6 +397,7 @@ flowchart TD
     store --> core
     newdev --> core
     core --> crypto["pigeon-crypto"]
+    core --> image["pigeon-image"]
     store --> crypto
     node["pigeon-node"] --> net
     node --> crypto
@@ -588,12 +588,16 @@ confidentiality of 1:1 chats, and Q2, the dual signatures on the records, are bu
 described above. Q1, post-quantum community messages, is not built: OpenMLS is not a dependency
 yet (section 8). A hybrid post-quantum key exchange for the `libp2p` connection (X25519MLKEM768
 on the TLS handshake, classical-only peers refused) is decided and not built (ADR 0012 section 7,
-item 9, and residual R5 in section 8). Post-quantum authentication of sessions and of the
-connection is not a planned stage; the roadmap watches the libraries for it. The classical
-authentication of sessions stays the residual of section 2's table: compare safety numbers.
+item 9, and residual R5 in section 8); it covers QUIC, and TCP only if TCP moves from Noise to
+`libp2p` TLS. Post-quantum authentication inside libsignal and of the connection is not planned;
+the roadmap's review at each stage gate (PQ-16) watches the libraries for it. Pigeon's own session
+binding gets a second, post-quantum signature by a per-device ML-DSA-87 key in milestone M2
+(planned, not built; ADR 0012 residual R3). Until then the classical authentication of sessions
+stays the residual of section 2's table, and the safety number does not show an attacker with a
+quantum computer.
 
 Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2.6, 2.10, 7
-(item 9) and 8 (R5); `Cargo.toml` (no `openmls` entry).
+(item 9) and 8 (R3, R5); `Cargo.toml` (no `openmls` entry).
 
 ## 3. Identity and keys
 
@@ -880,7 +884,10 @@ is a rollback that this does not detect: [ADR 0002](../adr/0002-password-kdf.md)
 
 Source: `pigeon-store` `key_files`, `database`, `database::sqlcipher`; `pigeon-crypto`
 `local_protection::database_key`, `local_protection::record_tag`; `pigeon-platform`
-`key_files`, `profile_lock`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.10 to 2.12.
+`key_files`, `profile_lock`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.10 to 2.12 (the
+database key, the settings and the record tags);
+[ADR 0008](../adr/0008-keystore-second-factor.md#210-the-locator-file) section 2.10 (the key
+files and the profile lock).
 
 Each secret is also sealed on its own under the root key with AES-256-GCM (through libsignal's
 own AES-GCM), so inside the encrypted database it is encrypted twice. Each kind has a purpose
@@ -1428,7 +1435,9 @@ defaults and ranges. The main groups:
 - **Connections.** The connection gate is the first behaviour, so a refused connection costs no
   stream: 128 established and 128 in handshake by default, 4 per peer, 16 per source prefix
   (IPv4 /32, IPv6 /56), 4 streams per connection per protocol, an idle timeout of 60 s.
-- **Request rate.** 10 mailbox requests per second per connection with a burst of 20; a request over
+- **Request rate.** Mailbox and directory requests spend tokens from one bucket per connection
+  ([ADR 0014](../adr/0014-identity-record-transport.md#211-values-and-rules) section 2.1.1); the
+  rate and the burst are node settings, with their defaults in the node guide. A request over
   the rate is dropped unanswered. A closed connection's bucket is kept under its source prefix, so
   reconnecting does not refill it. Configured `--peer` nodes are exempt from this rate, and their
   connections also get replica treatment on the mailbox protocol (section 5.2, `Put`): no lower
@@ -1680,24 +1689,10 @@ Each item is one line; the guides list the details of what the binaries cannot d
   the record; the bytes need the swarm storage). The SDK signs, publishes and reads the profile.
 - The hybrid post-quantum key exchange for the `libp2p` connection: decided, not built
   ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
-  Post-quantum authentication of a session is not a planned stage (section 2.5).
+  A second, post-quantum signature on the session binding is planned for milestone M2, and
+  post-quantum authentication inside libsignal is not planned (section 2.5).
 - A persistent node identity, discovery, bootstrap, replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding, the two front ends of the owned handle
   (section 1).
-
-## Where the decision records differ from the code
-
-Each line names the document and its section, what it says, and what the code does.
-
-- [ADR 0004](../adr/0004-crate-graph.md) section 1, point 1, section 2, decision 2, and section
-  13.2 — say the secret buffers come from a locked-allocation port in `pigeon-platform`;
-  `pigeon-platform` has no such port ([ADR 0001](../adr/0001-seed-and-identity-derivation.md)
-  section 2.7, rule 11, marks it "Not built yet").
-- [ADR 0018](../adr/0018-client-peer-id.md) header — "Proposed", with nothing decided; every
-  client connection already uses a fresh `libp2p` identity (`pigeon-libp2p-client` `transport`), and the
-  one decided row, no proof of work for client peer ids, sits in section 11 of the same ADR.
-- [ADR 0018](../adr/0018-client-peer-id.md) section 1 — says the client dials a node by its
-  address `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in
-  `/p2p/<peer-id>` (CLI `--node`, contact card, linking code).

@@ -405,7 +405,7 @@ on the padding decision. A sender that cannot pad must not send.
 
 ### 2.12 Module notes: the history of `crates/crypto`
 
-Each note holds the longer text of the module doc of the named file; the module doc keeps the purpose, the invariants and the anchor, and points here.
+Each note holds the longer text of the module doc of the named file; the module doc keeps the purpose, the invariants and the anchor, and points here. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/history.rs`.**
 
@@ -595,7 +595,7 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
   object.
 - A revoked device keeps reading and writing history until the account is replaced (section 2.10); this is the existing limitation of ADR 0025 section 10 step 3 and ADR 0001 section 2.5.2, not a new one, and the threat model says it as a residual in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
 
-## 5. Review checklist of the custom construction (for the security lead)
+## 5. Review checklist of the custom construction
 
 1. Expand-only HKDF with `HistoryKey_k` as PRK (RFC 5869 §3.3), `info = label ‖ 0x00 ‖ 35-byte header`: unique parse,
    binding of cipher id and key version into the key.
@@ -670,7 +670,7 @@ There is no F3 in this list.
 
 | # | Title | State |
 |---|---|---|
-| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the object-key secret type and for the padded-plaintext-only writer entry (section 2.11); no upload | Done: `crates/crypto/src/history` |
+| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
 | F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
 

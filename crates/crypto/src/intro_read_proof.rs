@@ -9,7 +9,7 @@
 //! lets the node refuse a revoked key; for linking it is the temporary bundle's
 //! device key. The active holder, the challenge's purpose and the nonce's
 //! single use are the node's checks; this module is the signature. Notes: ADR
-//! 0011 section 2.6.8, `intro_read_proof.rs`.
+//! 0021 section 2.5.3, `intro_read_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::INTRO_READ_DOMAIN;

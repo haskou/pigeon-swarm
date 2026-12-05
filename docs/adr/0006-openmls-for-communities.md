@@ -59,7 +59,7 @@ with `advisories` on, because OpenMLS ships security fixes often and code after 
 
 ### 2.3 Storage
 
-Built in `crates/store`: the crypto-library rule, the source carrier and the Settings bullet (2.3.1). Not built: the MLS
+Built in `crates/store`: the crypto-library rule, the source carrier and the Settings bullet (the pragma reasons are in ADR 0002 section 2.11.1). Not built: the MLS
 `StorageProvider` and the web route. The design of both is not published yet; the work is planned for milestone M6.
 
 - **Every backend.** MLS state is records of `crates/store`: a Pigeon `StorageProvider` (the trait of
@@ -79,35 +79,12 @@ Built in `crates/store`: the crypto-library rule, the source carrier and the Set
 - **Settings.** `cipher_memory_security` is set explicitly because the bundled build has it off by default (M4).
   The SQLCipher feature wins by Cargo feature unification today, which is an accident to pin. One store thread owns
   the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` is `ON` and `journal_mode` is `DELETE` (no WAL), set and read
-  back on every open (ADR 0002 section 2.11.1; the reasons are in 2.3.1), because old pages weaken forward secrecy against device compromise.
+  back on every open (ADR 0002 section 2.11.1, with the reason of each pragma), because old pages weaken forward secrecy against device compromise.
 - **Web.** The provider is the same on every backend, so communities on the web wait only for the web backend (ADR 0005 section 2.4, gate G4) and are desktop-only until then.
 
 #### 2.3.1 Module notes: the pragma reasons of `crates/store`
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
-ADR 0002 section 2.11.1 states the SQLCipher settings and their rules; this table holds the reason of each pragma. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and ADR 0002 section 2.11.1 apply.
-
-**Module notes: `crates/store/src/database/sqlcipher/policy.rs`.**
-
-The `SQLCipher` database and its fixed policy (ADR 0002 section 2.1.1, section
-2.3), in the order it is applied.
-
-| Pragma | Value | Why |
-|---|---|---|
-| `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 over a passphrase; the page HMAC key is still derived from it (`cipher_kdf_algorithm` below, ADR 0013 section 3.5) |
-| `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
-| `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
-| `cipher_page_size` | `4096` | the page size the files of this build are written with; pinned with the next five, so a library whose defaults moved refuses the file instead of reading it with other settings (a committed file, `crates/store/tests/it/database/frozen/`, opens in a test) |
-| `cipher_hmac_algorithm` | `HMAC_SHA512` | the page HMAC of the files of this build |
-| `cipher_kdf_algorithm` | `PBKDF2_HMAC_SHA512` | derives the HMAC key from the raw key; another value fails the file (measured) |
-| `kdf_iter` | `256000` | inert under the raw key (measured: a connection with `kdf_iter` 1 opens the file); read back with the rest, so a change of the key mode cannot take another count unseen |
-| `cipher_use_hmac` | `ON` | every page carries its HMAC (ADR 0002 section 2.11.1). Reads back as `1` |
-| `cipher_plaintext_header_size` | `0` | no plain header: page 1 is encrypted whole |
-| `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
-| `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (section 2.3) |
-| `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
-| `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages. Reads back as `3` |
-| `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing |
+Moved to [ADR 0002 section 2.11.1](0002-password-kdf.md#2111-the-sqlcipher-database-settings), with the module notes of `crates/store/src/database/sqlcipher/policy.rs`.
 
 ### 2.4 Credential binding to the libsignal identity (custom construction)
 
@@ -153,7 +130,7 @@ Pigeon's credential binding are not audited."
 
 ### 2.6 Conditions (each one has an owner)
 
-The conditions C1 to C6 are open; each belongs to one piece of the communities work (milestone M6), and an owner is named
+The conditions C1 to C6 are open; each belongs to one piece of the communities work (milestone M6), and it is assigned to that piece
 when that piece is planned. Each answers a fact: C1 the version drift (M2), C2
 the audit that excluded provider and binding (M1), C3 the failed write (M4), C4 the network-fed objects, C5 the
 missing commit order (M8), C6 the duplicate crates (M9).

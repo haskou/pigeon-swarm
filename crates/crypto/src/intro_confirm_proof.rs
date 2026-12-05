@@ -13,7 +13,7 @@
 //! proof confirms no other queue. The active holder, the nonce's purpose and
 //! single use, and the deletion are the node's (ADR 0021 section 2.11); this
 //! module is the signature. The temporary queue uses `ConfirmLinkingIntro`.
-//! Notes: ADR 0011 section 2.6.8, `intro_confirm_proof.rs`.
+//! Notes: ADR 0021 section 2.5.3, `intro_confirm_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{

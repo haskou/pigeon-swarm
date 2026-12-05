@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The fixed pragma policy of a store connection, each value set and read
-//! back (spec section 3.3, ADR 0006 section 2.3.1): a value that does not
+//! back (spec section 3.3, ADR 0002 section 2.11.1): a value that does not
 //! read back refuses the connect with [`StoreError::BackendPolicyNotApplied`].
 //!
 //! The cipher settings are pinned to the values `SQLCipher` 4.20.0 writes, so

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Wire types of `/pigeon/mailbox/1` (ADR 0021 section 2.12; ADR 0012 V10), the
-//! only mailbox protocol (`/0` is retired). The message set: ADR 0011 section
-//! 2.6.8, `mailbox_v1.rs`. Guaranteed before any other code sees a message:
+//! only mailbox protocol (`/0` is retired). The message set: ADR 0021 section
+//! 2.5.3, `mailbox_v1.rs`. Guaranteed before any other code sees a message:
 //! size first (`decode` refuses more than the overall cap, and more than the
 //! variant's cap of [`limits`] before it builds the typed value); exact lengths
 //! by array types, keys with the `0x05` type byte; a `device_id` outside 1 to

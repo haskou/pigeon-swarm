@@ -82,7 +82,7 @@ These rules are not negotiable, and a review will stop a change that breaks one.
   on drop.
 - No secret (password, seed, private key) appears in logs, on disk outside the encrypted database, or in
   network traffic. Log hygiene of the node is documented in
-  [`docs/security-logging.md`](docs/security-logging.md).
+  [`docs/security/logging.md`](docs/security/logging.md).
 - Everything that arrives from the network is validated, with size limits, before it is processed.
 - A hash, identifier or signature computed over serialized external bytes first checks that the bytes are in
   canonical form (exact length, type byte, canonical encoding), so one value cannot have several encodings.

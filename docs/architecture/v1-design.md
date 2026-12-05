@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Pigeon Swarm v1 — design
 
-Map: [map.md](map.md) points from each flow F01-F28 and each topic to its section here, its explanation in [how-it-works.md](how-it-works.md) and its code. The design of Pigeon Swarm lives in the decision records ([`docs/adr/`](../adr/)), which hold the values and rules of every part that is built, and in how-it-works, which says what the code does today. This page is only an index. Each heading below keeps the text and the anchor it had, so an older link or a code comment that cites a section still resolves, and the line under it links the place that holds that text now. The decision rows of section 1 are in the decision records they belong to; a row that was only project process is dropped. A part that is not built yet says "Not built yet."; a heading that carried no design text says "No design text here."
+Map: [map.md](map.md) points from each flow F01-F31 and each topic to its section here, its explanation in [how-it-works.md](how-it-works.md) and its code. The design of Pigeon Swarm lives in the decision records ([`docs/adr/`](../adr/)), which hold the values and rules of every part that is built, and in how-it-works, which says what the code does today. This page is only an index. Each heading below keeps the text and the anchor it had, so an older link or a code comment that cites a section still resolves, and the line under it links the place that holds that text now. The decision rows of section 1 are in the decision records they belong to; a row that was only project process is dropped. A part that is not built yet says "Not built yet."; a heading that carried no design text says "No design text here."
 
 ## 0. Intent
 
@@ -109,7 +109,7 @@ Not built yet.
 
 ### 3.6 Username (handle)
 
-Not built yet.
+[ADR 0030](../adr/0030-usernames.md) holds the built part. The other part: Not built yet.
 
 #### 3.6.1 What the username is, and is not
 

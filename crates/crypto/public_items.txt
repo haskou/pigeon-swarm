@@ -2,7 +2,7 @@
 # The complete public surface of `pigeon-crypto`, one normalized line per item
 # (ADR 0001 section 2.7 rule 1, amendment A2). `tests/it/public_inventory.rs`
 # builds the same list from `src/` with `syn` and fails on any difference in
-# either direction. Every edit of this file is a review point for security-lead:
+# either direction. Every edit of this file needs a security review:
 # it lists the places where a secret or a libsignal type could leave the crate.
 #
 # Kinds: mod, struct, enum, variant, field, fn, const, static, type, trait,

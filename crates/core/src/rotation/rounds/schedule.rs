@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The schedule values of one own mailbox and the invariants that make a
-//! schedule lawful (ADR 0021 section 2.6, "When the rotation runs"; ADR 0027
-//! section 10.1): [`MailboxSchedule`], its [`Round`]s and
+//! schedule lawful (ADR 0021 section 2.6, "When the rotation runs", and
+//! section 2.6.3): [`MailboxSchedule`], its [`Round`]s and
 //! [`MailboxSchedule::from_parts`], the one home of those invariants. The rules
 //! that change a schedule are `super` (`rounds.rs`); the values have no public
 //! mutator.

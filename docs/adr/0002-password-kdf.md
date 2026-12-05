@@ -380,7 +380,34 @@ Consequence, stated in the threat model: because the root key and the database k
 
 #### 2.11.1 The `SQLCipher` database settings
 
-The client profile database is `SQLCipher` built from bundled sources with a vendored OpenSSL, opened with the raw database key (section 2.1.1, so no PBKDF2 stretches the key; `SQLCipher` still derives the page HMAC key from it and the file salt with 2 iterations of PBKDF2-HMAC-SHA512, ADR 0013 section 3.5). On every open `crates/store` applies, in this order: `cipher_memory_security` `ON` (process-wide, proved before the key statement, so `SQLCipher` wipes its own key and page buffers), the key, the `cipher_version` check (an empty one, a plain `SQLite`, fails the open before any data is written), then `cipher_log_level` `NONE`, the cipher settings a file of this build is written with (`cipher_page_size` 4096, `cipher_hmac_algorithm` `HMAC_SHA512`, `cipher_kdf_algorithm` `PBKDF2_HMAC_SHA512`, `kdf_iter` 256000, inert under the raw key, `cipher_use_hmac` `ON` and `cipher_plaintext_header_size` 0, so a library whose defaults moved refuses the file instead of reading it otherwise; a committed database file, `crates/store/tests/it/database/frozen/`, opens in a test), `secure_delete` `ON` (a deleted secret is not left in a free page), `journal_mode` `DELETE` (a rollback journal; no WAL, whose old frames keep superseded pages), `temp_store` `MEMORY`, `synchronous` `EXTRA` and `fullfsync` `ON`. Every value is read back, and a value that does not read back as set fails the open. Code and the reason for each value: `crates/store/src/database/sqlcipher/policy.rs`, ADR 0006 §2.3. A test decrypts every page with the `openssl` command, independently of `SQLCipher`, to show that a deleted secret cannot be recovered (`a_deleted_secret_cannot_be_recovered_from_the_file`, `crates/store/tests/it/database/sqlcipher.rs`). After every statement `crates/store` reads `PRAGMA cipher_status`, and a page that failed its HMAC fails the operation with `StoreError::ContainerAuthentication` and every later one on that connection (`SQLCipher` zeroes such a page and hands it to `SQLite` as read, so an overflow page would otherwise come back as a zero value tail with no error).
+The client profile database is `SQLCipher` built from bundled sources with a vendored OpenSSL, opened with the raw database key (section 2.1.1, so no PBKDF2 stretches the key; `SQLCipher` still derives the page HMAC key from it and the file salt with 2 iterations of PBKDF2-HMAC-SHA512, ADR 0013 section 3.5). On every open `crates/store` applies, in this order: `cipher_memory_security` `ON` (process-wide, proved before the key statement, so `SQLCipher` wipes its own key and page buffers), the key, the `cipher_version` check (an empty one, a plain `SQLite`, fails the open before any data is written), then `cipher_log_level` `NONE`, the cipher settings a file of this build is written with (`cipher_page_size` 4096, `cipher_hmac_algorithm` `HMAC_SHA512`, `cipher_kdf_algorithm` `PBKDF2_HMAC_SHA512`, `kdf_iter` 256000, inert under the raw key, `cipher_use_hmac` `ON` and `cipher_plaintext_header_size` 0, so a library whose defaults moved refuses the file instead of reading it otherwise; a committed database file, `crates/store/tests/it/database/frozen/`, opens in a test), `secure_delete` `ON` (a deleted secret is not left in a free page), `journal_mode` `DELETE` (a rollback journal; no WAL, whose old frames keep superseded pages), `temp_store` `MEMORY`, `synchronous` `EXTRA` and `fullfsync` `ON`. Every value is read back, and a value that does not read back as set fails the open. Code and the reason for each value: `crates/store/src/database/sqlcipher/policy.rs` and its module notes below. A test decrypts every page with the `openssl` command, independently of `SQLCipher`, to show that a deleted secret cannot be recovered (`a_deleted_secret_cannot_be_recovered_from_the_file`, `crates/store/tests/it/database/sqlcipher.rs`). After every statement `crates/store` reads `PRAGMA cipher_status`, and a page that failed its HMAC fails the operation with `StoreError::ContainerAuthentication` and every later one on that connection (`SQLCipher` zeroes such a page and hands it to `SQLite` as read, so an overflow page would otherwise come back as a zero value tail with no error).
+
+**Module notes: the pragma reasons of `crates/store`.**
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+The rules above state the SQLCipher settings; this table holds the reason of each pragma. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the rules above apply.
+
+**Module notes: `crates/store/src/database/sqlcipher/policy.rs`.**
+
+The `SQLCipher` database and its fixed policy (ADR 0002 section 2.1.1, ADR 0006 section
+2.3), in the order it is applied.
+
+| Pragma | Value | Why |
+|---|---|---|
+| `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 over a passphrase; the page HMAC key is still derived from it (`cipher_kdf_algorithm` below, ADR 0013 section 3.5) |
+| `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (ADR 0006 fact M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
+| `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
+| `cipher_page_size` | `4096` | the page size the files of this build are written with; pinned with the next five, so a library whose defaults moved refuses the file instead of reading it with other settings (a committed file, `crates/store/tests/it/database/frozen/`, opens in a test) |
+| `cipher_hmac_algorithm` | `HMAC_SHA512` | the page HMAC of the files of this build |
+| `cipher_kdf_algorithm` | `PBKDF2_HMAC_SHA512` | derives the HMAC key from the raw key; another value fails the file (measured) |
+| `kdf_iter` | `256000` | inert under the raw key (measured: a connection with `kdf_iter` 1 opens the file); read back with the rest, so a change of the key mode cannot take another count unseen |
+| `cipher_use_hmac` | `ON` | every page carries its HMAC (the rules above). Reads back as `1` |
+| `cipher_plaintext_header_size` | `0` | no plain header: page 1 is encrypted whole |
+| `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
+| `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (ADR 0006 section 2.3) |
+| `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
+| `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages. Reads back as `3` |
+| `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing |
 
 ### 2.12 Record tags and the record-set sum
 
@@ -421,31 +448,7 @@ The client profile database is `SQLCipher` built from bundled sources with a ven
 
 #### 2.12.1 Module notes: the transaction of `crates/store`
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
-
-**Module notes: `crates/store/src/database/transaction.rs`.**
-
-Several record writes that commit together or not at all.
-
-`Database::transaction` opens one `SQLite` write transaction, hands the
-caller a `Transaction` to write through, and commits only if the caller's
-closure returns `Ok`. Any error, including a lost compare-and-swap, drops
-the transaction and rolls back every write the closure made, so a caller can
-store a contact and spend a prekey in one step: either both are stored or
-neither is.  A read through the `Transaction` sees
-the writes made earlier in it; a caller that reads and then writes in one
-step uses that one handle for both (a read on the `Database` would be a
-different handle, and nothing would tie it to the transaction). The
-compare-and-swap checks the value again at the write.
-
-The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
-handle or process waits for the driver's busy timeout instead of failing at
-the first write after a long closure.
-
-`Transaction::delete_name_range` removes a run of names in one statement,
-for a record module that owns the meaning of its names (the session rows of
-one device key, ADR 0011 section 2.6, merge list, point 6.5). It is a range on
-the primary key of `records`, never a scan, and it is private to this crate.
+Moved to [ADR 0028 section 2.1.1](0028-where-rules-and-ports-live.md#211-module-notes-the-transaction-of-cratesstore).
 
 #### 2.12.2 Module notes: the password KDF and the local protection of `crates/crypto`
 

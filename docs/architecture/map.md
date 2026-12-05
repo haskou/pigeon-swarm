@@ -49,9 +49,8 @@ Find your topic or flow, then open the three places of its row. This page holds 
 | 7.3 Own-device notices | [§3.10.8](v1-design.md#3108-own-device-notice-observed-set-notices-and-bounds) | [7.3](how-it-works.md#73-own-device-notices) | `crates/crypto/src/identity_records/device_list`, `crates/store/src/own_device_notices`, `crates/cli/src/notices` |
 | 7.4 Revoking a device | [§4.5.7](v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation), [§3.2](v1-design.md#32-devices) | [7.4](how-it-works.md#74-revoking-a-device) | `crates/sdk/src/revocation`, `crates/core/src/rotation`, `crates/core/src/registration` |
 | 8 Not built yet | [§8](v1-design.md#8-phases) | [8](how-it-works.md#8-what-is-not-built-yet) | none |
-| Where the decision records differ from the code | none | [where the decision records differ from the code](how-it-works.md#where-the-decision-records-differ-from-the-code) | none |
 
-## Flows F01-F28
+## Flows F01-F31
 
 The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-its-e2e-test-in-e2eflowsyaml), which links the table in [e2e/README.md](../../e2e/README.md). F08 is split into F08a and F08b.
 
@@ -86,3 +85,6 @@ The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-
 | F26 | [§4.3.1](v1-design.md#431-bootstrap-without-centralization) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F27 | [§4.3.3](v1-design.md#433-rendezvous-the-public-provider-record-and-the-sealed-ipns-record-of-a-private-network-adr-0010) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F28 | [§4.4](v1-design.md#44-swarms) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
+| F29 | [§3.6.4](v1-design.md#364-binding-to-the-accountid-and-publication-per-network), [§3.13.9](v1-design.md#3139-account-safety-number-a31-adr-0001-211), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames), [5.6](how-it-works.md#56-verifying-a-contact) | `crates/sdk/src/profile/username`, `crates/sdk/src/contacts`, `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs`, `e2e/flows/f29_add_contact_by_handle` |
+| F30 | [§3.6.5](v1-design.md#365-rename-release-and-expiry), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames) | `crates/core/src/handle_publication`, `crates/sdk/src/profile/username`, `crates/libp2p-client/tests/it/f30_rename_handle.rs`, `e2e/flows/f30_rename_handle` |
+| F31 | [§3.6.4](v1-design.md#364-binding-to-the-accountid-and-publication-per-network), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames) | `crates/core/src/handle_publication`, `crates/node/src/records/handle_entry`, `crates/libp2p-client/tests/it/f31_publish_handle_states.rs`, `e2e/flows/f31_publish_handle_states` |

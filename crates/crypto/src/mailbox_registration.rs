@@ -10,7 +10,7 @@
 //! the cryptographic half of the node's accept rule: both keys canonical, the
 //! version against the verifier's floor, then the signature (`s < L`). The size
 //! cap, the canonical protobuf re-encoding and the admission policy are
-//! `pigeon-proto`'s and the node's. Notes: ADR 0011 section 2.6.8,
+//! `pigeon-proto`'s and the node's. Notes: ADR 0021 section 2.5.3,
 //! `mailbox_registration.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;

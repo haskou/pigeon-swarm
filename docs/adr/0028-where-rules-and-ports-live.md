@@ -1,25 +1,25 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0028 — Where rules and ports live: the record backend, the placement rule, the ports of `sdk` and the handles of `Profile`
 
-- Status: **Accepted**. A technical-director decision within ADR 0004 section 13.1 and ADR 0004 section 13.2, on the decisions
-  (section 2.7) and the picks and conditions of the security-lead, which are the rules of
+- Status: **Accepted**. An architecture decision within ADR 0004 section 13.1 and ADR 0004 section 13.2, on the decisions
+  (section 2.7) and the picks and conditions of the security review, which are the rules of
   the text below. Custom construction: **yes, two**. (1) The verdict token of section 2.6 is a compile-time seal of the
   kind `ObservedTransition` already is (visibility only, no cryptographic step) and it carries the subject it was decided
-  for; the security-lead reads every change that builds it. (2) The record protection of a backend that has no encryption and authentication of its own
-  (section 2.1, rules 2 and 6): this ADR does not design it, and no such backend is an implementation until the
-  security-lead has accepted a design for it, which is then read once.
+  for; every change that builds it gets a security review. (2) The record protection of a backend that has no encryption and authentication of its own
+  (section 2.1, rules 2 and 6): this ADR does not design it, and no such backend is an implementation until a
+  security review has accepted a design for it, which is then read once.
 - Spec: `docs/architecture/v1-design.md` §2.1 (`store`, `core`, `sdk`), §2.2, §2.2.1 and §2.2.2 (gate G4). Builds on
   ADR 0002 section 2.12 (the record tags and the record-set sum). Amended with this ADR: ADR 0004 (section 14,
   the text of sections 3 and 7, the copy of the spec in section 13), ADR 0005 (G4), and the lines of ADR 0017 and of
   `docs/architecture/how-it-works.md` that state the edge `core -> image` (section 3).
-- Source: decision (store port now, no web work now, the rest as the security-lead
-  picks); the options paper of the technical-director and the picks and conditions of the security-lead
+- Source: decision (store port now, no web work now, the rest as the security review
+  picks); the architecture options paper and the picks and conditions of the security review
   (the options paper is not in the repository); the architecture audit (not in the repository), section 1 (layers);
   ADR 0002 section 2.12 for the record tags (the
-  security-lead review asked that they sit above the trait). The numbers of this page are measured; the
+  security review asked that they sit above the trait). The numbers of this page are measured; the
   command behind each one, the tables of files and the waves are kept in the project's internal plans, not
   published; the bracket labels `[A..]`, `[D..]`, `[E..]` and `W1` to `W5` name their entries, except `[E5]`, which is
-  Appendix A of this page, because the security-lead signs it
+  Appendix A of this page, because it is signed off in a security review
   (decision: design, a pilot on `directory`, the rest after the pilot review).
 
 ## 1. Context
@@ -27,7 +27,7 @@
 ADR 0004 section 13.1 describes `store` as "trait; native=SQLCipher, web=encrypted IndexedDB" and `core` as "No direct I/O
 (ports/traits)"; ADR 0005 gate G4 says "behind the `store` trait". The code has neither: `core` holds no trait [C1] and
 `store` is one concrete `SQLCipher` crate. The audit asked four questions about where rules and ports
-live, and the user added one requirement: the storage backend must be swappable (SQL, Mongo or any other).
+live, and one requirement was added: the storage backend must be swappable (SQL, Mongo or any other).
 The facts the answers start from:
 
 1. **The store is a record key-value table with typed modules on top.** One table `records(name, seq, tag, value)` and
@@ -149,7 +149,7 @@ stays in that backend too.
    (a session size, an attachment size), the total number of records, and which record changes at a write. A backend
    whose container shows one of them finer (a per-record ciphertext whose length is the value length, whose changes
    a storage host sees one by one) is not an implementation unless the design of the second way below bounds the leak
-   in numbers and the security-lead accepts the bound. The tags and the sum of rule 2 authenticate and hide nothing,
+   in numbers and a security review accepts the bound. The tags and the sum of rule 2 authenticate and hide nothing,
    so they do not meet this rule. Two ways meet it. The backend encrypts and authenticates its container or its pages
    as `SQLCipher` does and holds the database key (`DatabaseKey::with_sqlcipher_key_statement` is today the one entry
    for it; `DatabaseKey::record_keys` is the other reader of the key, and it stays in `Database`). Or the `Database`
@@ -157,7 +157,7 @@ stays in that backend too.
    ciphertext and names it does not interpret and never the `DatabaseKey`; that way is a custom construction, it
    defines the operations that take or return names or ranges (2, 3, 4 and 8) over the names it protects, and it keeps
    the tags and the sum of rule 2 working over what the backend stores. It is not designed in this ADR: it is a design
-   for the security-lead before any backend that needs it. Where the storage is another host, the store host is an
+   that passes a security review before any backend that needs it. Where the storage is another host, the store host is an
    adversary that the review of the adapter must answer.
 7. **The error type is backend-neutral.** The 7 variants of `StoreError` that name `SQLite` or `SQLCipher` [A7] become
    classes: key refused, container authentication failed (the page of `SQLCipher`), backend without encryption, policy
@@ -174,7 +174,7 @@ head of the empty set at a creation, runs the open check of rule 2 at an open, a
 constructor outside `store` (a path, an alias, a qualified path, a function value), and no member needs a file-ban row
 for it beside the one of `Database::create` (5 members today [C8]); a compile-fail case of
 `crates/store/tests/key_files_ui` pins it. The change that adds a second backend crate opens the constructor and its
-access to the suite, with its own hold, under security-lead review. A second backend is a crate of its own that depends
+access to the suite, with its own hold, under security review. A second backend is a crate of its own that depends
 on `store` for the trait: `store` keeps `SQLCipher` only, holds no `cfg(target_arch)` and no `cfg(target_os)` (only
 `platform` and `win32` may), and a platform primitive of another backend (the OPFS sync handle, for one) lives in `platform`.
 
@@ -182,7 +182,7 @@ on `store` for the trait: `store` keeps `SQLCipher` only, holds no `cfg(target_a
 entries (`ProfileEnvironment`) gains no public backend setter. The backend is chosen in one reviewed place of `sdk`,
 by a selector that takes no argument and fills a field no caller fills, in the way `os_keychain_source` chooses the
 keychain; it is never chosen through a Cargo feature or a `cfg` of `sdk` (section 2.7). The selector, its place and
-the profile lifecycle of a second backend are designed by the change that builds that backend, with the security-lead;
+the profile lifecycle of a second backend are designed by the change that builds that backend, under security review;
 none exists now, and the three `Database::open` sites of `sdk` (create, key unlock, staging) do not change until
 then. The profile lifecycle (the staging database, its promotion by rename and its removal, `KeyFiles`,
 `ProfileLock`) is file work of the native store and is not an operation of the port. A backend whose storage is not a
@@ -191,7 +191,7 @@ file brings its own lifecycle in the change that builds it, and that change deci
 **Test code stays out of products.** The test backend and the suite are test code. They live under `cfg(test)` of
 `store` only, and `store` has no `test-support` feature, so a product build never compiles them and no manifest can
 enable them (the unchanged sync check of `tools/dev/product-artifact-check.sh` refuses a `test-support` feature in
-`crates/store`). The change that adds a second backend crate decides its access to the suite under security-lead
+`crates/store`). The change that adds a second backend crate decides its access to the suite under security
 review. The test backend has hooks that
 plant a raw row, a raw head and a raw removal below the tags, and one that makes its container fail its authentication
 (layer 1: an injected error in memory, a page whose HMAC fails on `SQLCipher`); they exist only there.
@@ -206,23 +206,51 @@ trunk, `quick_check`; `crates/store/tests/it/database/page_authentication/splice
 `database/record_set/free_page_tests.rs`) stay tests of the `SQLCipher` backend, because they plant pages. A later
 backend runs the same suite; the change that builds it decides how (above). Rule 7 is a type. Rules 3 to 6 are
 claims about a storage medium that no suite proves: `SQLCipher` holds them by its policy tests and by the `Zeroizing`
-read type, and the security-lead reviews every other adapter against them. Passing the suite is necessary, not
+read type, and a security review checks every other adapter against them. Passing the suite is necessary, not
 sufficient.
 
 **The absence rule.** Every new required record states how its absence is handled: refused at the open, created at the
 first use with a named default, or optional, its absence a normal state (section 2.5.9 is the full text). The first case
-is `profile.format`: a missing record is `ProfileFormatError::Missing` and refuses the open. A reviewer of a record
-module finds the rule here, at the port, and sends back a required record whose absence no open handles.
+is `profile.format`: a missing record is `ProfileFormatError::Missing` and refuses the open. A code review of a record
+module finds the rule here, at the port, and refuses a required record whose absence no open handles.
 
-**Synchronous.** `Profile` and `RecordBackend` stay synchronous (security-lead pick under the user's delegation).
+**Synchronous.** `Profile` and `RecordBackend` stay synchronous (a pick of the security review).
 A medium that is asynchronous only, IndexedDB for one, cannot meet rule 4 with a working set flushed later,
 so it is not a backend. The web backend is page-encrypted SQLite over the OPFS sync access handle in the Worker of ADR
 0005 gate G6 (a): `sqlite-wasm-rs` with the `sahpool` VFS and SQLite3MultipleCiphers, in the SQLCipher scheme. The
 rules bind it like any backend:
 - `xSync` flushes OPFS before `commit` returns `Ok` (rule 4);
 - the exclusive access handle refuses a second tab (rule 5);
-- the wasm cipher library needs an ADR and a security-lead review in the change that builds the backend (the web store adapter, M4);
+- the wasm cipher library needs an ADR and a security review in the change that builds the backend (the web store adapter, M4);
 - browser eviction of the OPFS origin is a residual, measured and closed in that change (section 3, residual 5).
+
+#### 2.1.1 Module notes: the transaction of `crates/store`
+
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code, the numbered rules of this ADR and those of ADR 0002 apply.
+
+**Module notes: `crates/store/src/database/transaction.rs`.**
+
+Several record writes that commit together or not at all.
+
+`Database::transaction` opens one `SQLite` write transaction, hands the
+caller a `Transaction` to write through, and commits only if the caller's
+closure returns `Ok`. Any error, including a lost compare-and-swap, drops
+the transaction and rolls back every write the closure made, so a caller can
+store a contact and spend a prekey in one step: either both are stored or
+neither is.  A read through the `Transaction` sees
+the writes made earlier in it; a caller that reads and then writes in one
+step uses that one handle for both (a read on the `Database` would be a
+different handle, and nothing would tie it to the transaction). The
+compare-and-swap checks the value again at the write.
+
+The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
+handle or process waits for the driver's busy timeout instead of failing at
+the first write after a long closure.
+
+`Transaction::delete_name_range` removes a run of names in one statement,
+for a record module that owns the meaning of its names (the session rows of
+one device key, ADR 0011 section 2.6, merge list, point 6.5). It is a range on
+the primary key of `records`, never a scan, and it is private to this crate.
 
 ### 2.2 The placement rule
 
@@ -346,7 +374,7 @@ the six carry a security claim and four only group state:
 One design (this section), one pilot on `directory` (707 code lines [D4]), then the waves of 2.5.7. The measures of
 this design carry the labels `[E1]` to `[E4]` and `[E7]` to `[E9]` and were taken at commit `c282d8c7`.
 
-**Status.** Built: `Vault` (W1, PS-1625) and `DeviceSigner` with `PermittedSigner` (W2, PS-1626 and PS-1729). Stopped by the pilot verdict of 2.5.7: `Records`, `Clocks`, `Ledgers` and `Events`; their fields stay on `Profile`, which has 16 fields today. Sections 2.5.1 to 2.5.3 give the design as decided, with the measures of the base; they describe built code only for the two key handles.
+**Status.** Built: `Vault` (W1) and `DeviceSigner` with `PermittedSigner` (W2). Stopped by the pilot verdict of 2.5.7: `Records`, `Clocks`, `Ledgers` and `Events`; their fields stay on `Profile`, which has 16 fields today. Sections 2.5.1 to 2.5.3 give the design as decided, with the measures of the base; they describe built code only for the two key handles.
 
 **Why the waves go by handle and not by domain.** A field of `Profile` is visible to every descendant module of
 `profile`. A key is therefore sealed from a domain only when its field is no longer on `Profile`, and that is one change
@@ -603,7 +631,7 @@ Appendix A lists every place where `sdk` makes the device key sign: 14 call path
 domain, the typed statement, the site and the method of `PermittedSigner` or `IntroSigner` that signs it. Nine signing domains of the
 device authentication key are registered; five are signed with the profile's key (device bundle, prekey batch, session binding, intro read and intro confirm: I1 to I14), two are retired and never
 signed again, and two are signed with a temporary key of a linking, which is not the device key. The inventory is
-what the security-lead signs, with the decision of 2.5.2 that a refusal and the signer are made together.
+what the security review signs off, with the decision of 2.5.2 that a refusal and the signer are made together.
 
 #### 2.5.5 Holders, escapes and probes
 
@@ -643,7 +671,7 @@ entries below), and by the `auth_key` entry:
 | `pigeon_crypto::local_protection::Unlocked::into_parts` | the way a root key enters `sdk` from a key file with no type spelled at the call | 2: `key_unlock.rs`, `authorization.rs` |
 | `pigeon_sdk::profile::key_unlock::unlock`, `pigeon_sdk::profile::create::create`, `pigeon_sdk::profile::key_protection::set_up::write_new_key_files` | the sdk functions that return a `RootKey` to their caller (alone, in a tuple or in the alias `OpenedKeyFile`); `draft_root_key` is on the list already, as the precedent | 6 pins in the lifecycle set: `unlock` in `open/from.rs` and `held_lock.rs`; `create` in `open/from.rs` and `profile/tests/device_id.rs`; `write_new_key_files` in `create.rs` and `key_protection/staged/tests.rs` |
 
-`RootKey` has no type entry (decided in W1, a finding of the security-lead). A reviewed lint-suppression site
+`RootKey` has no type entry (decided in W1, a finding of the security review). A reviewed lint-suppression site
 (ADR 0002 section 2.4) pins a `disallowed_types` expect only on a `fn`, an impl `fn`, a `let` or an expression, and a
 `disallowed_methods` expect only on a `let` or an expression statement (`NodeKind::admits`). The type entry for the root
 key needed about 27 expects on `use`, struct, impl, alias, static and const nodes (the field of `Vault`,
@@ -652,7 +680,7 @@ the kinds is a change of the suppression rule, which is not taken here. The root
 H1 visibility (`Vault` is `pub(in crate::profile)` with a private field and lends nothing), by the assertions of H2 and by
 the method entries, which ban every producer of a root key (`into_parts`, `unlock`, `create`, `write_new_key_files`,
 `draft_root_key`, `into_attempt`). What it no longer forbids is a new getter that returns `&RootKey` from `Vault` or
-`mailbox_vault` (E-a for the root key): that stays with the security-lead lane on key code (finding of medium severity,
+`mailbox_vault` (E-a for the root key): that stays with the security review of key code (finding of medium severity,
 recorded, not a regression: on `main` the profile holds the key as a field).
 
 Every call of one of the methods carries `#[expect(clippy::disallowed_methods, reason = "...")]` on its `let` or
@@ -720,7 +748,7 @@ the review; neither has a type entry, see Holder 2):
   lifecycle modules, so it bounds and the entry holds: W1 narrowed `write_new_key_files` and `StagingRecords` to
   `pub(in crate::profile)` (`draft_root_key` stays `pub(crate)`: `new_device_draft` calls it). `RootKey` has no type
   entry, so a new item that yields a key (a new producer or a getter in the lifecycle set) is red only when it calls an
-  entry above; any other one is held by review (the security-lead lane on key code, as Holder 2 states for E-a) and
+  entry above; any other one is held by review (the security review of key code, as Holder 2 states for E-a) and
   joins the list in the same change with its visibility.
 
 **H2. "The capability types leak no key and are not copied."**
@@ -736,9 +764,9 @@ drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
   `SendingDevice` (the core carrier of the device key), and for each field type that holds key bytes: `RootKey`
   (probes exist in `crypto/tests/ui/fail/root_key_*.rs`; the assertion in `sdk` adds the view from `sdk`),
   `DeviceAuthKey` (`device_auth_*.rs` the same) and `DeviceState`, which gets all of them in the same file. The `Serialize` and `Deserialize` assertions name `serde::Serialize` and `serde::Deserialize`; `serde` is not
-  in `[dependencies]` of `sdk` (so product code cannot write a derive or an impl), and it was added by PS-1621 to
+  in `[dependencies]` of `sdk` (so product code cannot write a derive or an impl), and it was added, with the sealed intro signer of section 2.4, to
   `[dev-dependencies]` of `crates/sdk/Cargo.toml` with a comment that says it is there for the assertions and the
-  probes only, as `crates/crypto/Cargo.toml` does (a gate file: a hunk for the security-lead; ADR 0004 names no rule
+  probes only, as `crates/crypto/Cargo.toml` does (a gate file, so the hunk gets a security review; ADR 0004 names no rule
   on `serde` for `sdk`, and W1 ran `just guards` to confirm). Without it the assertion does not compile and a probe
   fails on `E0433` (an unresolved crate), which proves nothing; with it the probe fails on `E0277` (the trait bound),
   and its `.stderr` names the trait. The compiler answers: a `derive` or an `impl` in any module or crate of the build
@@ -823,7 +851,7 @@ the two probes above replace it. The `fail/` probes on `OwnIntroQueue::auth_key`
 in W2 with the accessors, for the same reason. No probe is listed for the claim "a domain
 module cannot name the key" (inside `sdk`, not buildable) or for `Vault` (no public path to name).
 
-**Acceptance.** The security-lead accepts H1 to H3 and signs the inventory of Appendix A in a note `HOLDER ACCEPTED` before
+**Acceptance.** A security review accepts H1 to H3 and signs off the inventory of Appendix A before
 the pilot starts. The accepted holder is the six method entries
 with their controls,
 the closed list of root-key producers, the assertions of H2 (traits and fields), the signature pins, the carrier list
@@ -844,20 +872,20 @@ move (section 2.4).
 
 The waves (one field family each, with their measures, points and order) are in the internal plans, section "The waves". The order is the pilot, W1, W2, W3, W4, W5; W3 and W4 may swap. W1 and W2 were independent of the grouping handles: they carry the two claims and take `&Database` as the store argument, so they did not wait for the types of the pilot.
 
-**Gate files and gate shapes of W1 and W2** (each hunk is read by the security-lead, `review.md`, "Gate files"). W1
+**Gate files and gate shapes of W1 and W2** (each hunk gets a security review). W1
 changed `crates/sdk/clippy.toml` (four `RootKey` method entries), `crates/sdk/Cargo.toml` (the
 registration of the control source), `crates/sdk/tests/clippy_controls/` and
 `crates/sdk/tests/clippy_disallowed.rs` (the controls and their comparison with the entries). W2 changed the same four
 files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls) and
 `crates/store/src/device_state.rs` (the field-bound test). Each new item-level `#[expect(clippy::disallowed_*)]` is a
-gate shape, and the change names them in its submit. W1 listed those on `into_parts` (`key_unlock.rs`,
+gate shape, and the change lists them. W1 listed those on `into_parts` (`key_unlock.rs`,
 `authorization.rs`) and on the three producers (their callers in the lifecycle set), each with its row in
 `tools/guards/keylint/suppression-sites.txt`. W2 listed those on `auth_key` (the one private key reader of `device_signer.rs`, which `device_key_for_test` also
 goes through) and the `expect` of `first_records` named in the W2 row; there is none on `DeviceAuthKey::sign`, because
 the three tests that signed with it call `re_signed_device_bundle` of the crypto mothers.
 
-**Criteria at the pilot review** (the security-lead reads the pilot diff and the capability files; the producer decides
-with the numbers the pilot report states):
+**Criteria at the pilot review** (a security review reads the pilot diff and the capability files; the decision follows
+the numbers the pilot report states):
 
 1. The `sdk` nextest count and every assertion of the tests of `directory` are unchanged, and no `#[allow]` or `expect`
    is added outside the list of H1.
@@ -870,7 +898,7 @@ with the numbers the pilot report states):
    a module reads or clarify ownership; if they do not, the four grouping handles stay on `Profile`, W3 and W4 are
    dropped, and this section records the pilot as the reason. W5 follows whichever waves are scheduled.
 5. If a pilot finding shows that `Vault` or `DeviceSigner` cannot meet H1 to H3 in the shapes of 2.5.2, W1 and W2 are
-   redesigned with the security-lead before any code.
+   redesigned under security review before any code.
 
 **Verdict of the pilot review.** W1 and W2 are released (criteria 1 and 2 hold). W3 and W4 are stopped by criterion 4: `Records` and `Events` narrow nothing a module reads, so the four grouping handles stay on `Profile` and the pilot views are reverted.
 
@@ -1012,9 +1040,9 @@ in the closure of `store` and `cargo tree` does not.
 
 ### 2.7 The web client is out of scope now; what stays ready
 
-**Decided by the project owner.** No web work now: the focus is native, and the code is kept ready for a later
+**Decision.** No web work now: the focus is native, and the code is kept ready for a later
 web client. The storage backend must be swappable (SQL to Mongo or to any other), so the store trait is built now and
-not at the web adapter. The web-store spike is dropped. The rest follows the security-lead picks of section 2.
+not at the web adapter. The web-store spike is dropped. The rest follows the picks of the security review in section 2.
 
 **Not built.** Any web adapter or web-store code. `Profile` and the trait stay synchronous (section 2.1,
 "Synchronous"), so the web backend is the OPFS one named there and no asynchronous `Profile` is planned. ADR 0005 stays
@@ -1040,7 +1068,7 @@ backends is closed").
 | Option | Why not |
 |---|---|
 | One repository trait per aggregate in `core` (about 17 traits, `store -> core` for records) | An estimated 28 to 35 points over the 118 files of `sdk` that name `pigeon_store` [A5]; moves secret-bearing record types (`private_prekeys`, `sessions`) into `core`; a second backend would implement 17 traits, 17 times the review surface. |
-| Keep `store` concrete and amend the spec | Ends the swappability the user requires; the trait is mechanical now (the typed modules do not change) and a late refactor under a web gate is the riskiest time for it. |
+| Keep `store` concrete and amend the spec | Ends the required swappability; the trait is mechanical now (the typed modules do not change) and a late refactor under a web gate is the riskiest time for it. |
 | New crate for the device-list state logic; `observation` to `core` | Section 2.3. |
 | Ports and adapters both stay in `sdk` | Every future adapter lands in `sdk`, and a web build must gate `libp2p` inside it by feature. |
 | Ports in `core`, adapters in `net` | Cannot be built (section 2.4). |
@@ -1242,7 +1270,7 @@ neither is a loss of text. The event of `poll_linking` is not handed out (the pe
 `linking_status` shows it). A cut in the finish step of an open drops the grant it held and the answer to an intro: a
 contact that lost its grant is handled by spec section 4.5.8, but a grant that a sibling device sent is not sent again.
 In v1 no device writes into a sibling's mailbox (ADR 0021 section 2.6.1), so nothing stops working; a later rotation
-brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0021 section 2.6.1, which is not built (PS-1265).
+brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0021 section 2.6.1, which is not built.
 Closing a receiver drops what it still parked, as the library does.
 
 **Shutdown and drop order.** `close` asks for shutdown on a `watch` signal that is not in the queue, waits until the
@@ -1288,8 +1316,8 @@ dependency outside its tests, so `Serialize` cannot be named in product code; un
 (`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `LinkingCodeText`, `GatePassword` and `TypedSafetyNumber` to none of
 `Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
 holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
-public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside is a
-security-lead hunk. `Command` and `Reply` have no `Debug`, and no `#[instrument]` covers a function of the thread
+public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside needs a
+security review. `Command` and `Reply` have no `Debug`, and no `#[instrument]` covers a function of the thread
 without `skip_all`.
 
 **Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Trust` (the refusal of a trust command, unchanged), `Closed`, `Busy`, `Spawn`, `OpenFailed`,
@@ -1405,7 +1433,7 @@ AMD Ryzen 7 7800X3D, 8 cores and 16 threads, 32 GB, Linux, inside the Docker ima
 | 10 000 of 4 KiB of text | 46.8 MB | 900 ms | 171 ms | 1.1 ms |
 
 There is no automatic limit on the size of a history (a silent deletion is a loss of data); the bound of the open time and the
-retention are the work of the card PS-1797 (M2.0a).
+retention are planned for milestone M2.0a (a bound on the open-check cost and a retention rule for the 1:1 history).
 
 **Not here.** Deleting a contact (it calls `delete_conversation` in its own transaction; M2.0a), a retention cap, the history of
 the own account, attachments, search and a second index.
@@ -1428,7 +1456,7 @@ was.
 package cell), `ALLOWED_EDGES` of `tools/guards/metadata_check.py` gains no entry and no guard test changes: the table and the constant are compared by a test, so the rows arrive in the change
 that builds the edge or the crate. Section 14 of ADR 0004 lists them.
 
-**Guard and gate hunks the code changes carry** (each is read by the security-lead): the two edge rows and the test
+**Guard and gate hunks the code changes carry** (each gets a security review): the two edge rows and the test
 `image_is_a_leaf_that_only_core_depends_on`; the lines of `crypto-exceptions.txt` for `pigeon-sdk`; the file-ban
 block and the `clippy.toml` of the new crate; the `site` digests of `tools/guards/keylint/suppression-sites.txt` that
 cover the code the backend trait moves; the rows of `REUSE.toml` and `tools/guards/reuse-lint.sh` for the new crate.
@@ -1448,41 +1476,41 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
    fails a verdict applied to another record; a wrong load of current bytes is held by review and by the tests of the
    loads.
 3. **1 202 lines of client-only observation stay in `crypto`.** Accepted, with the reason of section 2.3.
-4. **The handles beyond the pilot were not committed.** Closed: W1 (`Vault`, PS-1625) and W2 (`DeviceSigner`,
-   PS-1626 and PS-1729) are built, and the security-lead review of the pilot stopped W3 and W4 on criterion 4 of
+4. **The handles beyond the pilot were not committed.** Closed: W1 (`Vault`) and W2 (`DeviceSigner`)
+   are built, and the security review of the pilot stopped W3 and W4 on criterion 4 of
    section 2.5.7, so the rest stays on `Profile` (section 2.5).
 5. **Browser eviction of the OPFS origin.** The browser may evict the origin that holds the web store, and the user
-   then loses the local state. Accepted as a residual until the web store adapter (M4) closes it: it measures how often it
-   happens and what the user sees, and anything left gets a bound signed by the security-lead in that change (section 2.1,
-   "Synchronous").
+   then loses the local state. Accepted as a residual. Closed in milestone M4 (the web store adapter measures how often it
+   happens and what the user sees, and anything left gets a bound, signed off in a security review, in that change; section 2.1,
+   "Synchronous"), before Gate M4.
 6. **A second backend contradicts claims that name `SQLCipher`.** The threat model says that secrets are on disk
    only inside `SQLCipher`, and accepts the record-name binding of the mailbox records only on the native `SQLCipher`
    store; ADR 0002 section 2.1.1 ("Local data": everything in `SQLCipher`) and §3.4 invariant 2 say the same; ADR 0002 R7 and section
    2.12 accept only a rollback of the whole file at rest, and the page-level cases of 2.12 (a partial restore of
    pages, an overflow page under a current cell) are claims about `SQLCipher` pages. A second backend ships only
    together with the amendment of those texts,
-   reviewed by the security-lead: the claims are restated for the backend (rules 2 and 6 of section 2.1), the R7
+   under security review: the claims are restated for the backend (rules 2 and 6 of section 2.1), the R7
    residual covers a whole-store rollback and nothing wider, and a backend on another host adds the store host as an
    adversary. Until a second backend exists, `SQLCipher` is the only one and every current claim is true.
 7. **The pilot did not exercise the two key handles.** `directory` reads neither key outside a test module, so the
    claims of `Vault` and `DeviceSigner` had no code in the pilot. Held until then by the holders of 2.5.5, accepted
-   by the security-lead before the pilot started. Closed: W1 (`Vault`, PS-1625) and W2 (`DeviceSigner`, PS-1626 and
-   PS-1729) built them, each tests-first with its assertions, entries and controls in the same
+   in a security review before the pilot started. Closed: W1 (`Vault`) and W2 (`DeviceSigner`)
+   built them, each tests-first with its assertions, entries and controls in the same
    change.
 8. **The process panic hook prints the panic message.** The owner thread logs and returns no payload, but the standard
-   hook of the process prints the message to stderr and a library cannot own it. Closed by each binary that installs a
-   hook that prints none: `sdk-node` (PS-055, M4) and the desktop client (PS-255, M4).
-9. **Plaintext ends its `Zeroizing` at the Node copy.** A JavaScript string or buffer cannot be wiped. Closed by PS-055
-   (M4), in the same class as its seed-sealing criterion.
+   hook of the process prints the message to stderr and a library cannot own it. Closed in milestone M4 for the Node.js binding `sdk-node` and in milestone MMAC for the desktop client (each binary installs a
+   hook that prints none), before Gate M4 and before the end of milestone MMAC.
+9. **Plaintext ends its `Zeroizing` at the Node copy.** A JavaScript string or buffer cannot be wiped. Closed in milestone M4
+   (the Node.js binding, in the same class as its sealing of the seed), before Gate M4.
 10. **Web has no threads.** On `wasm32` the spawn fails closed with `HandleError::Spawn` and nothing opens; a web
-    client holds its `Profile` on its one thread through the same command set. Closed by PS-072 (the web threat model,
-    M4); section 2.7 keeps the web out of scope now.
+    client holds its `Profile` on its one thread through the same command set. Closed in milestone M4 (the web threat model),
+    before Gate M4; section 2.7 keeps the web out of scope now.
 11. **No event stream on the handle.** The own-device and contact-device notices of the profile are not a `Messenger`
     operation and are not on the handle; they get an owned stream whose payloads are classed through `Wire` like every
-    other. Closed by PS-051 (M4).
+    other. Closed in milestone MMAC (the desktop app runtime builds the owned event stream of the handle).
 
 **Cost of the plan this ADR decides, in points:** store error classes 3 and the record backend trait 8 (at the cap: it
-moves the SQL out of `rows.rs` and `record_set.rs` and keeps their tag logic in `Database`; if the measure at the claim
+moves the SQL out of `rows.rs` and `record_set.rs` and keeps their tag logic in `Database`; if the measure when the work starts
 shows more, the work is split in two, the trait with the `SQLCipher` backend, then the test backend, the suite and the
 guard rows, and the total grows); the declared
 edge 2 and the verdict of the rotation rounds 5; the domain types step 3, the tests made independent of the adapter

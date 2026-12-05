@@ -72,7 +72,7 @@ The more of this a report has, the faster it can be confirmed:
 
 Do not send real secrets. Redact seeds, passwords, private keys and tokens, even from a test setup. If you
 attach node logs, remove peer ids and addresses that could identify people. What the node may print at each log
-level, and what it holds back, is documented in [`docs/security-logging.md`](docs/security-logging.md). A log
+level, and what it holds back, is documented in [`docs/security/logging.md`](docs/security/logging.md). A log
 line that prints a key, a seed, a password, a message blob, a mailbox id, a proof or a challenge nonce at any
 `RUST_LOG` level is itself a vulnerability: please report it.
 

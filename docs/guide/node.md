@@ -208,7 +208,7 @@ every 60 seconds, and once more when it stops, with the two counts
 (`dropped_over_rate`, `responses_not_sent`) and no peer or address. A stream
 dropped over `--max-streams-per-connection` is dropped by the networking library,
 whose own warning for it is hidden by the log filter whatever `RUST_LOG` says
-(`docs/security-logging.md`).
+(`docs/security/logging.md`).
 
 **Request buckets of closed connections.** A connection that closes keeps its
 request bucket, under its source prefix, until the bucket would be full again,
@@ -793,7 +793,7 @@ The rate, the live counts and the bundles are forgotten at a restart.
   lines.
 - `RUST_LOG` picks the levels (default `info`). A few dependencies are capped
   below what `RUST_LOG` asks for because their detailed events can carry
-  tokens; see [the logging audit](../security-logging.md).
+  tokens; see [the logging audit](../security/logging.md).
 - Logs never contain blobs, proofs, tokens, keys, account or device ids, or
   the source prefix of a requester.
 

@@ -5,7 +5,7 @@
 //!
 //! [`RecordBackend`] is the port, thirteen operations over rows and one head;
 //! `SQLCipher` is its one implementation (module `sqlcipher`, with its policy
-//! of spec section 3.3, ADR 0006 section 2.3.1). Every row carries its own tag
+//! of spec section 3.3, ADR 0002 section 2.11.1). Every row carries its own tag
 //! ([`StoreError::RecordAuthentication`], module `rows`) and the store a keyed
 //! sum of them ([`StoreError::RecordSetAuthentication`], module
 //! `record_set`); the record keys come from the database key and never reach

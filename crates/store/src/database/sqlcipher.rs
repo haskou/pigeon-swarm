@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `SQLCipher` implementation of the record backend: every SQL statement
-//! of the store, its schema and its fixed policy (spec section 3.3, ADR 0006
-//! section 2.3, ADR 0028 section 2.1).
+//! of the store, its schema and its fixed policy (spec section 3.3, ADR 0002
+//! section 2.11.1, ADR 0028 section 2.1).
 //!
 //! Order on every connect: attached-database limit 0, memory security, key,
 //! `cipher_version` check (an empty one is a plain `SQLite` and fails before

@@ -12,7 +12,7 @@
 //! [`EnvelopeLayout::locate`] checks [`MAX_ENVELOPE_BYTES`] first, never
 //! allocates by input length, returns ranges, and decides for both carriers;
 //! senders use [`check_plan`], [`entry_header`]. The text body (`text.rs`) is
-//! [`TEXT_BODY_VERSION`], then UTF-8 text. Notes: ADR 0011 section 2.6.8,
+//! [`TEXT_BODY_VERSION`], then UTF-8 text. Notes: ADR 0021 section 2.5.3,
 //! `payload_envelope.rs`.
 
 use std::ops::Range;

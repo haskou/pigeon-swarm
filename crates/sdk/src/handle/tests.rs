@@ -7,6 +7,7 @@
 
 mod care;
 mod classes;
+mod contact_list;
 mod delivery;
 mod fixture;
 mod history;

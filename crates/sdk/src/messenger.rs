@@ -16,6 +16,7 @@
 //! Further reasoning: ADR 0021 section 2.15.
 
 mod contact_add;
+mod contact_list;
 mod contact_profile;
 mod own_profile;
 mod receiver;
@@ -31,6 +32,7 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
+pub(crate) use self::contact_list::{ContactListing, ListedContact};
 pub(crate) use self::receiver::Handout;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]

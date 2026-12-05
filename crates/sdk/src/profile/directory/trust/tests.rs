@@ -157,7 +157,19 @@ impl Profile {
             .put(&trust_name(peer), &encode_state(&new))
             .unwrap();
     }
+
+    /// Test only: replaces the trust record of `peer` by bytes the store never
+    /// writes, as damage on disk would.
+    pub(crate) fn damage_trust_record_for_tests(&self, peer: &AccountId) {
+        self.database
+            .put(&trust_name(peer), &DAMAGED_TRUST_RECORD)
+            .unwrap();
+    }
 }
+
+/// A trust record that is not canonical: a format byte and a state the encoder
+/// never writes.
+const DAMAGED_TRUST_RECORD: [u8; 5] = [1, 1, 0, 0, 0];
 
 fn trust_name(account: &AccountId) -> String {
     let digits = account
@@ -257,12 +269,10 @@ fn an_absent_record_reads_unverified() {
 fn a_malformed_trust_record_is_a_typed_error_and_never_unverified() {
     let scene = Scene::new();
     let alice = scene.contact(ALICE_SEED);
-    let damaged = [1_u8, 1, 0, 0, 0];
+    let damaged = DAMAGED_TRUST_RECORD;
     scene
         .profile
-        .database
-        .put(&trust_name(&alice.account_id()), &damaged)
-        .unwrap();
+        .damage_trust_record_for_tests(&alice.account_id());
     let malformed = SdkError::Store(StoreCause(StoreError::Contact(
         ContactError::TrustMalformed,
     )));

@@ -9,11 +9,12 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 use super::{
+    contact_list::{ContactListCursor, ContactListPage},
     delivery::Handed,
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
     interrupts::Care,
-    limits::HistoryPageSize,
+    limits::{ContactListPageSize, HistoryPageSize},
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -112,6 +113,10 @@ commands! {
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
+        ContactList {
+            cursor: Option<ContactListCursor>,
+            size: ContactListPageSize,
+        } -> ContactListPage,
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
@@ -180,6 +185,7 @@ impl Command {
             | Self::OwnProfile { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
+            | Self::ContactList { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }

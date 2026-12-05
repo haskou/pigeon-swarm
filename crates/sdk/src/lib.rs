@@ -102,7 +102,8 @@ pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
 pub use handle::{
-    CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, Handle, HandleError,
+    CheckCodeText, CheckCodeTextError, ContactListCursor, ContactListPage, ContactListPageSize,
+    ContactRow, ContactTrustState, GatePassword, GatePasswordError, Handle, HandleError,
     HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
     LinkingStatus, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
     TypedSafetyNumber,

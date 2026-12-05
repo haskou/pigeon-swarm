@@ -86,6 +86,11 @@ pub enum HandleError {
     /// deleted or is shorter than when the cursor was given. Read the first page again.
     #[error("the history cursor is above the end of the conversation")]
     HistoryCursorOutOfRange,
+    /// The order of the contact list changed since the page that gave the cursor (a contact was
+    /// added, a fetched name moved a row), or another handle gave the cursor: its position would
+    /// skip a contact or give one twice. No row was given. Read the first page again.
+    #[error("the contact list changed since the cursor was given")]
+    ContactListChanged,
     /// The history rows of the conversation are not in the shape the store keeps them in: a page
     /// that reaches the damage is refused until the conversation is deleted (a page that stops
     /// before it is still read).

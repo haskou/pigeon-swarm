@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The contact list through the owned handle: the contacts the user accepted, each with the name
+//! to show, its trust state and its account, sorted by name and read page by page (ADR 0028
+//! section 2.9).
+//!
+//! The types here are the sdk's own. A page holds the contact graph of the user and the names the
+//! contacts chose, so it is classed secret: no `Debug`, `Display`, `Clone` or `Serialize`, and no
+//! log line prints it. A name is untrusted text: the signature of its profile says that the
+//! account chose it, not that it is true. The list is read from the profile file alone and asks no
+//! node.
+//!
+//! Three rules live here and nowhere else: which name a row shows ([`ContactRow::name`]), the one
+//! trust state a row shows ([`ContactTrustState::of`]) and the order of the rows
+//! ([`Handle::contact_list`]). Which cursors still hold is the rule of the `revision` module.
+
+mod revision;
+
+use std::{cmp::Ordering, future::Future};
+
+use self::revision::Revision;
+pub(super) use self::revision::Revisions;
+use super::{ContactListPageSize, Handle, HandleError, command::Command, wire::Slot};
+use crate::{
+    ContactTrust,
+    identifiers::AccountId,
+    messenger::{ContactListing, ListedContact},
+    text_display::lowercase_hex,
+};
+
+/// Where a page of the contact list starts: the number of rows before it, in the order of the
+/// list the page before it was cut from. The owner thread alone makes it, and it has no
+/// constructor from numbers (as a `ReceiverId` has none), so a caller can only hand back a cursor
+/// that a page gave it. It names no contact. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactListCursor {
+    /// The order of the list the position counts in.
+    revision: Revision,
+    /// The number of rows before the page.
+    position: usize,
+}
+
+/// The one trust state a front end shows for a contact (ADR 0025 section 10, "Verification").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three states of a contact, which a front end must each show: a fourth state must break its build, never fall into a default arm"
+)]
+pub enum ContactTrustState {
+    /// The user compared the safety number of the contact, and its identity has not changed
+    /// since.
+    Verified,
+    /// The user has not compared the safety number of the contact.
+    NotVerified,
+    /// The identity keys of the contact changed and the user has not reconfirmed it. It wins over
+    /// [`ContactTrustState::Verified`]: a verified contact whose keys changed is shown as
+    /// changed, never as verified.
+    KeysChanged,
+}
+
+impl ContactTrustState {
+    /// The state `trust` is shown as: [`ContactTrust::changed`] first, then
+    /// [`ContactTrust::verified`]. A screen of one contact and the list use this one rule.
+    #[must_use]
+    pub const fn of(trust: ContactTrust) -> Self {
+        if trust.changed() {
+            Self::KeysChanged
+        } else if trust.verified() {
+            Self::Verified
+        } else {
+            Self::NotVerified
+        }
+    }
+}
+
+/// The name a row shows, and where it comes from.
+enum ShownName {
+    /// The display name of the verified profile held for the contact: text the contact chose.
+    Chosen(String),
+    /// The account id of the contact in lower-case hexadecimal: no usable name is held.
+    AccountId(String),
+}
+
+/// Whether `character` draws nothing, by a fixed set: the white space of Unicode
+/// ([`char::is_whitespace`]), its 4174 default ignorable code points (the property
+/// `Default_Ignorable_Code_Point` of `DerivedCoreProperties.txt`, Unicode 18.0: the zero width
+/// and format characters, the marks of direction, the variation selectors, the Hangul fillers,
+/// the tags) and U+2800, the blank pattern of Braille, which fonts draw as an empty cell.
+///
+/// The set is written out here because `std` has no table of that property and the crate takes no
+/// dependency for it. A font may still draw another character as nothing.
+fn draws_nothing(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(
+            character,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
+impl ShownName {
+    /// The name of a contact whose verified display name is `display_name`: that name, unless it
+    /// is absent or none of its characters draws anything ([`draws_nothing`]; an empty name is
+    /// such a name). A list would show it as an empty row, which a user cannot tell from another
+    /// empty row.
+    fn of(display_name: Option<String>, account_id: &AccountId) -> Self {
+        match display_name {
+            Some(name) if !name.chars().all(draws_nothing) => Self::Chosen(name),
+            _ => Self::AccountId(lowercase_hex(account_id.as_bytes())),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Chosen(name) | Self::AccountId(name) => name,
+        }
+    }
+}
+
+/// One contact of the list. No `Debug`, `Display`, `Clone` or `Serialize`: it names a contact of
+/// the user.
+pub struct ContactRow {
+    account_id: AccountId,
+    name: ShownName,
+    trust: ContactTrustState,
+}
+
+impl ContactRow {
+    /// The account of the contact: the id every command on one contact takes.
+    #[must_use]
+    pub const fn account_id(&self) -> AccountId {
+        self.account_id
+    }
+
+    /// The name to show. It is the display name of the profile held for the contact, when the
+    /// signatures of that profile hold for the keys the contact is pinned to and one character of
+    /// the name at least draws something. Otherwise it is the fallback: the account id as 64
+    /// lower-case hexadecimal digits. [`ContactRow::has_display_name`] tells the two apart.
+    ///
+    /// A name draws nothing when each of its characters is white space
+    /// ([`char::is_whitespace`]), a default ignorable code point of Unicode (the zero width and
+    /// format characters, the marks of direction, the variation selectors, the Hangul fillers)
+    /// or U+2800, the blank pattern of Braille. The set is fixed and promises nothing about a
+    /// font, so a front end must not rely on a chosen name being visible.
+    ///
+    /// A display name is untrusted text of at most 128 bytes with no control character; it may
+    /// hold any other character, marks of direction included.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    /// Whether [`ContactRow::name`] is text the contact chose, and not the fallback. A contact
+    /// can choose a name that reads like an account id, so a front end shows the two differently.
+    #[must_use]
+    pub const fn has_display_name(&self) -> bool {
+        matches!(self.name, ShownName::Chosen(_))
+    }
+
+    /// The trust state of the contact, read when the page was made: what the trust record of
+    /// its account stores. It does not say that this call checked the stored keys of the contact.
+    /// The list checks them only on the way to a name, so a contact with no held profile gets no
+    /// signature check, and a contact whose stored record no longer verifies keeps its row and
+    /// its stored trust state and shows the fallback name.
+    #[must_use]
+    pub const fn trust(&self) -> ContactTrustState {
+        self.trust
+    }
+
+    /// The row of a listed contact.
+    fn of(listed: ListedContact) -> Self {
+        let account_id = AccountId::from_crypto(listed.account_id);
+        Self {
+            name: ShownName::of(listed.display_name, &account_id),
+            account_id,
+            trust: ContactTrustState::of(listed.trust),
+        }
+    }
+
+    /// The order of the list: see [`Handle::contact_list`]. Total, because no two rows hold the
+    /// same account.
+    fn order(&self, lower_case: &str, other: &Self, other_lower_case: &str) -> Ordering {
+        lower_case
+            .cmp(other_lower_case)
+            .then_with(|| self.name().cmp(other.name()))
+            .then_with(|| self.account_id.as_bytes().cmp(other.account_id.as_bytes()))
+    }
+}
+
+/// One page of the contact list. No `Debug`, `Display`, `Clone` or `Serialize`: it holds contacts
+/// of the user.
+pub struct ContactListPage {
+    rows: Vec<ContactRow>,
+    next: Option<ContactListCursor>,
+    unreadable: usize,
+}
+
+impl ContactListPage {
+    /// The rows of the page, in the order of the list.
+    #[must_use]
+    pub fn rows(&self) -> &[ContactRow] {
+        &self.rows
+    }
+
+    /// The rows of the page, moved out.
+    #[must_use]
+    pub fn into_rows(self) -> Vec<ContactRow> {
+        self.rows
+    }
+
+    /// Where the next page starts; `None` when this page reaches the end of the list.
+    #[must_use]
+    pub const fn next_cursor(&self) -> Option<ContactListCursor> {
+        self.next
+    }
+
+    /// How many stored records the list could not read, each of a contact that has no row: the
+    /// count of the whole list when this page was made, not of this page. It counts a contact
+    /// record that does not name its account (whether or not the user accepted that contact: a
+    /// record that names no account cannot say), and an acceptance record or a trust record that
+    /// is not in the form the store writes. A malformed trust state is never shown as not
+    /// verified, so such a contact has no row.
+    ///
+    /// A record that can be read and no longer verifies is not counted: see
+    /// [`ContactRow::trust`].
+    #[must_use]
+    pub const fn unreadable(&self) -> usize {
+        self.unreadable
+    }
+
+    /// The page of `listing` that starts at `cursor` and holds at most `size` rows. `revisions`
+    /// is what the owner thread remembers of the order of the list; this read becomes its last.
+    ///
+    /// # Errors
+    /// [`HandleError::ContactListChanged`] for a cursor that was made at another order of the
+    /// list, or by another owner thread.
+    pub(super) fn of(
+        listing: ContactListing,
+        cursor: Option<ContactListCursor>,
+        size: ContactListPageSize,
+        revisions: &mut Revisions,
+    ) -> Result<Self, HandleError> {
+        let mut sorted: Vec<(String, ContactRow)> = listing
+            .contacts
+            .into_iter()
+            .map(ContactRow::of)
+            .map(|row| (row.name().to_lowercase(), row))
+            .collect();
+        sorted.sort_unstable_by(|(lower_case, row), (other_lower_case, other)| {
+            row.order(lower_case, other, other_lower_case)
+        });
+        let revision = revisions.of(sorted.iter().map(|(_, row)| row.account_id).collect());
+        let total = sorted.len();
+        let start = match cursor {
+            None => 0,
+            // A page gives a cursor only before the end of its order, so a position of this
+            // revision is inside the list. The cut to the end keeps the arithmetic below safe
+            // without trusting that.
+            Some(cursor) if cursor.revision == revision => cursor.position.min(total),
+            Some(_) => return Err(HandleError::ContactListChanged),
+        };
+        let end = start.saturating_add(size.rows()).min(total);
+        let next = (end < total).then_some(ContactListCursor {
+            revision,
+            position: end,
+        });
+        let rows = sorted
+            .into_iter()
+            .skip(start)
+            .take(end - start)
+            .map(|(_, row)| row)
+            .collect();
+        Ok(Self {
+            rows,
+            next,
+            unreadable: listing.unreadable,
+        })
+    }
+}
+
+impl Handle {
+    /// One page of the contact list: at most `size` rows from `cursor` on, or from the first row
+    /// when there is none. A list with no contact is an empty page with no cursor.
+    ///
+    /// **Who is listed.** The accounts the user accepted and this profile holds a contact of: a
+    /// contact that was added, written to first or replied to. A stranger whose first message was
+    /// never answered is not listed, and neither is the own account.
+    ///
+    /// **Order.** By the shown name ([`ContactRow::name`]) in lower case, as
+    /// [`str::to_lowercase`] gives it: the lower-case mapping of Unicode, the same for every
+    /// locale, with no normalization and no collation table, so the lower-cased names compare by
+    /// code point. Names that are equal that way compare as they are written, by code point, and
+    /// rows of one name by the bytes of the account id. The order is total and the same on every
+    /// call. It is not the order of a language: a name that starts with a letter outside ASCII
+    /// (U+00C1, a capital A with an acute accent, for one) comes after every name that starts
+    /// with `a` to `z`. A front end that shows the order of the user's language reads every page
+    /// and sorts the rows itself; sorting inside one page is not enough, because the pages are
+    /// cut in this order.
+    ///
+    /// **Pages.** Every call reads the list anew, so every page shows the names and the trust
+    /// states of the moment. A cursor is a position in the order of the list and holds as long as
+    /// that order does: a trust state that changes, and a name that changes and moves no row,
+    /// keep it. When the order changed since the page that gave the cursor (a contact was added,
+    /// a fetched name moved a row), the position would skip a contact or give one twice, so the
+    /// call is refused with [`HandleError::ContactListChanged`] and gives no row: read from the
+    /// first page again. A cursor of another handle is refused the same way. The pages of one
+    /// walk that no call refused hold every contact once.
+    ///
+    /// **Cost.** It asks no node. Each call checks the signatures of the stored records and of
+    /// the held profile of every contact that has a profile, of the whole list and not only of
+    /// the page, on the owner thread; a contact with no held profile costs none. The cost of a
+    /// call does not depend on the page size, so a walk of the whole list pays it once a page: a
+    /// larger page is fewer reads (ADR 0028 section 2.9, "Values", has the measured cost).
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::ContactListChanged`] for a cursor that was made at another
+    /// order of the list, and [`HandleError::Sdk`] when the database fails. Damage to the stored
+    /// records of one contact is not an error. A contact record, an acceptance record or a trust
+    /// record that is not in the form the store writes leaves the contact out, and the page
+    /// counts it ([`ContactListPage::unreadable`]). A held profile that is malformed or does not
+    /// verify, and a contact record that no longer verifies, keep the row and take its name: it
+    /// shows the fallback ([`ContactRow::trust`] says what its trust state then means).
+    pub fn contact_list(
+        &self,
+        cursor: Option<ContactListCursor>,
+        size: ContactListPageSize,
+    ) -> impl Future<Output = Result<ContactListPage, HandleError>> + Send + use<> {
+        self.call(|reply| Command::ContactList {
+            cursor: Slot::new(cursor),
+            size: Slot::new(size),
+            reply,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

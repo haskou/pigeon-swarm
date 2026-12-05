@@ -14,8 +14,8 @@ use super::{
 use crate::{
     ContactCard,
     handle::{
-        GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText, OutgoingText,
-        TypedSafetyNumber,
+        ContactListPageSize, GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText,
+        OutgoingText, TypedSafetyNumber,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -296,6 +296,20 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
+/// The read of the contact list: store reads and signature checks on the owner thread, with no
+/// await and no node, so nothing could cut it.
+fn contact_list_rows() -> Vec<Row> {
+    vec![(
+        "ContactList",
+        Command::ContactList {
+            cursor: Slot::new(None),
+            size: Slot::new(ContactListPageSize::default()),
+            reply: Reply::channel().0,
+        },
+        Care::Whole,
+    )]
+}
+
 /// The commands of the local history: one read and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
@@ -510,6 +524,7 @@ fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard)
     rows.extend(profile_rows(card));
     rows.extend(username_rows());
     rows.extend(trust_rows());
+    rows.extend(contact_list_rows());
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
     rows.extend(state_rows());
@@ -525,7 +540,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 44, "one row per command");
+    assert_eq!(table.len(), 45, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

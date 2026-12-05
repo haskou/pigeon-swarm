@@ -16,7 +16,10 @@ use pigeon_core::profile_record::{
     ContactProfileVerdict, HeldProfileBytes, ProfileRecordError, check_received_pictures,
     read_contact_profile, verify_held_profile,
 };
-use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
+use pigeon_crypto::{
+    account::AccountId,
+    identity_records::{AccountKeys, profile::VerifiedProfile},
+};
 use pigeon_proto::directory::ErrorCode;
 use pigeon_store::{
     contacts::SignedRecord,
@@ -167,11 +170,28 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         account: &SdkAccountId,
     ) -> Result<Option<PublicProfile>, SdkError> {
+        let Some(verified) = self.held_profile_verified(account.as_crypto())? else {
+            return Ok(None);
+        };
+        let pictures = check_received_pictures(verified.content());
+        Ok(Some(PublicProfile::of(&verified, pictures)))
+    }
+
+    /// The record held as the profile of the contact `account`, verified again with the keys the
+    /// contact record pins, or `None` when no profile was fetched yet: the one path every part of
+    /// a held profile is shown through. Asks no node.
+    ///
+    /// # Errors
+    /// As [`Messenger::contact_profile`].
+    pub(super) fn held_profile_verified(
+        &self,
+        account: &AccountId,
+    ) -> Result<Option<VerifiedProfile>, SdkError> {
         let contact = self
             .profile
-            .contact_crypto(account.as_crypto())?
+            .contact_crypto(account)?
             .ok_or(SdkError::ProfileNotAContact)?;
-        let Some(held) = self.profile.held_contact_profile(account.as_crypto())? else {
+        let Some(held) = self.profile.held_contact_profile(account)? else {
             return Ok(None);
         };
         let verified = verify_held_profile(held.bytes(), contact.identity_doc_crypto().keys())
@@ -179,8 +199,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         if verified.version() != held.version() {
             return Err(StoreError::Contact(ContactError::ContactProfileMalformed).into());
         }
-        let pictures = check_received_pictures(verified.content());
-        Ok(Some(PublicProfile::of(&verified, pictures)))
+        Ok(Some(verified))
     }
 }
 

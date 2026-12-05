@@ -11,7 +11,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::{
     DeliveryState, InboxOutcome, MessageId, ResendReport,
     handle::{
-        GatePassword, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText, TypedSafetyNumber,
+        ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
+        GatePassword, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText,
+        TypedSafetyNumber,
     },
     test_type_probes::implements,
 };
@@ -87,6 +89,30 @@ fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
     assert!(!implements!(HistoryMessage: Clone));
     assert!(!implements!(HistoryMessage: Serialize));
     assert!(!implements!(HistoryMessage: DeserializeOwned));
+}
+
+#[test]
+fn a_contact_list_page_and_a_contact_row_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ContactListPage: Debug));
+    assert!(!implements!(ContactListPage: Display));
+    assert!(!implements!(ContactListPage: Clone));
+    assert!(!implements!(ContactListPage: Serialize));
+    assert!(!implements!(ContactListPage: DeserializeOwned));
+    assert!(!implements!(ContactRow: Debug));
+    assert!(!implements!(ContactRow: Display));
+    assert!(!implements!(ContactRow: Clone));
+    assert!(!implements!(ContactRow: Serialize));
+    assert!(!implements!(ContactRow: DeserializeOwned));
+}
+
+#[test]
+fn the_cursor_the_page_size_and_the_trust_state_of_a_contact_list_are_public_data_with_no_serde() {
+    assert!(implements!(ContactListCursor: Debug));
+    assert!(!implements!(ContactListCursor: Serialize));
+    assert!(implements!(ContactListPageSize: Debug));
+    assert!(!implements!(ContactListPageSize: Serialize));
+    assert!(implements!(ContactTrustState: Debug));
+    assert!(!implements!(ContactTrustState: Serialize));
 }
 
 #[test]

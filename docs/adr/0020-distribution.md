@@ -344,7 +344,7 @@ Negative / accepted:
 | F7 | Flatpak versus the Linux hardware tier | before any Flatpak work. Flatpak separates the pid namespace, so the bus peer has pid 0: T1 there depends on the peer check that reads the uid only (ADR 0008 section 2.7) and on the Secret portal question of 4.3 |
 | F8 | Update ADR (U1): canonical record form, downgrade protection, credential handling (section 5) | only if Q6 says yes |
 
-## 9. Questions for the user (needs-decision)
+## 9. Open questions
 
 Q1 to Q5 block the first release. Each has a recommendation; none is a value invented here.
 

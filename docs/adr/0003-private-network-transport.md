@@ -271,11 +271,12 @@ misses and that cost is not bounded, the S7 fail path applies (ADR 0009 section 
   and a new look at the default after the upstream pull request and the Retry defect.
 - **The cost of off is known and stated:** no in-band recovery after a missed rotation (3.4), weaker hole
   punching, one data plane candidate for private networks.
-- **Precondition for offering the switch.** It is not offered in the UI, CLI or SDK until the vendored QUIC patch
-  (ADR 0009 section 2.5, row b) and the E1 and Retry hardening (row f) are built; E1 alone is not enough. Retry itself is
-  relied on only after the connect failures of ADR 0009 section 2.5, row c, are explained. Turning it on shows a warning first
-  (section 4).
-- **The node-wide listener default** is separate: the [decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run). The vendored patch and the E1 and Retry hardening ship QUIC behind
+- **Precondition for offering the switch.** It is not offered in the UI, CLI or SDK until all three hold: the vendored
+  QUIC patch (ADR 0009 section 2.5, row b), E1 on Initials (row f) and the close of row c. Row c is closed when the Retry
+  connect failures are fixed or shown to be a lab artefact, in which case Retry is on, or when a recorded decision keeps
+  Retry off and the E1 global Initial cap holds the port. Retry is never on while row c is open. E1 alone is not enough.
+  Turning it on shows a warning first (section 4).
+- **The node-wide listener default** is separate: the [decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run). The vendored patch and E1 on Initials ship QUIC behind
   the operator setting, default off; the default listener stays TCP only.
 
 ### 3.7 Browser transport
@@ -303,7 +304,7 @@ Negative / accepted:
   pair marks it as a Pigeon private node; whoever controls an address listed for a member learns the
   dialer's PeerId (F11). Threat model section 2 says so. Turning QUIC on shows a clear warning of exactly these
   three leaks (stable per-network PeerId, port-pair fingerprint, dialer PeerId at a hijacked address). Not built yet: the warning
-  comes with the network settings and governance work (milestone M3), and its design is not published yet.
+  ships with the per-network QUIC switch (milestone M4), and its design is not published yet.
 - With QUIC on, unauthenticated parties, including spoofed sources, can make the node do TLS
   handshakes; only host limits bound it until the upstream PR lands (3.3.1).
 - With QUIC off, a node that misses a PSK rotation needs an out-of-band path or re-admission (3.4).
@@ -318,7 +319,7 @@ As built (checked in the code). Only the public-network instance exists: `libp2p
 - one libp2p instance per private network over TCP, `pnet`, Noise and Yamux: M2;
 - the membership gate: its deny half (M2), the certificate half (M3, after governance);
 - the port registry: M2;
-- the vendored libp2p-quic patch and its upstream PR, E1 and Retry hardening: M2;
+- the vendored libp2p-quic patch and its upstream PR, and E1 on Initials: M2;
 - the WebRTC-direct endpoint and its browser test: M4;
 - the `SSLKEYLOGFILE` refusal (rule 10) is built in `pigeon-node` and `pigeon-cli`
   (`pigeon_platform::refuse_key_log_env`, empty value included); the native client and `sdk-node` come in M4.
@@ -401,8 +402,8 @@ Open points for other work:
 Decision row of 2026-11-08.
 
 The default `--listen` of `pigeon-node` stays TCP only until the distributed DoS run of milestone M5 passes its row bound
-for the QUIC Initial flood (threat model section 2.9). The M2.3 work that builds the vendored patch and the E1 and Retry
-hardening ships QUIC behind the operator setting, default off, and with it the per-network switch of section 3.6 may be
+for the QUIC Initial flood (threat model section 2.9). The M2.3 work that builds the vendored patch and E1 on Initials
+ships QUIC behind the operator setting, default off, and with it the per-network switch of section 3.6 may be
 offered (its precondition is unchanged); it does not restore the default listener. After the run the default changes only
 through a new decision row (an amendment of this ADR).
 

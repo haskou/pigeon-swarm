@@ -24,7 +24,7 @@ continuing. ADR 0003 added what S7 must measure for private networks, which cann
 measurements M1 to M6 of the S7 report), and the decision rule: TCP+pnet must meet the full thresholds because it is
 the recommended default of private networks (ADR 0003 section 3.6).
 
-### 1.1 Definitions fixed by the project owner
+### 1.1 Definitions
 
 The design had no value for these; they were fixed after S7 ran with stand-ins:
 
@@ -80,7 +80,7 @@ private network uses TCP + `pnet` + Noise + Yamux, and QUIC only by the network'
 
 S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Noise + Yamux, no `pnet`)
 measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
-criterion of section 1 (S7 report 2.2). It is a known gap (threat model section 3.1, which plans its close in milestone M2.3).
+criterion of section 1 (S7 report 2.2). It is a known gap, to be measured with 2 to 4 connections per peer in milestone M2.3b; if it still misses 2x, a decision row of ADR 0003 or ADR 0009 settles it before Gate M2.
 
 ### 2.3 Candidates not adopted
 
@@ -104,7 +104,7 @@ follows. The choice of winner does not change.
    a measurement of it is needed (not built yet).
 2. Enable QUIC per network by policy, as ADR 0003 section 3.6 already allows (accepted 2026-10-23, ADR 0003 section 6,
    question 1). The switch is **not offered in the UI, CLI or SDK until the precondition of ADR 0003 section 3.6 is met**:
-   conditions 2.5 b and f built (neither is built yet).
+   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (none is built yet).
 3. Revisit the default after the upstream pull request and the Retry defect (2.5 b and c), through a new
    decision row of ADR 0003. Until then the default is off (decided 2026-10-23, with ADR 0003 section 6, question 3).
 

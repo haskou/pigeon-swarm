@@ -1362,9 +1362,9 @@ the bound.
   ADR 0012.
 - *Closes it* (planned work, not built yet; [ADR 0012 §8, R17](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases)):
   the intro read and the intro confirm will carry a second signature by the device's own ML-DSA-87 key, whose hash its
-  `DeviceList` entry lists (milestone M2.6b), and the mailbox registration and confirm will be signed under a hybrid
-  mailbox key (milestone M2.5a), both before Gate M2. What stays classical after milestone M2, for example the `WK`
-  write proof, is listed by the review of classical parts of milestone M2.11, and the crypto-agility review work
+  `DeviceList` entry lists (milestone M2.6b), and the mailbox registration, read and confirm will be signed under a
+  hybrid mailbox key, with a dual `WK` proof on every Put (milestone M2.5a), all before Gate M2. What stays classical
+  after milestone M2 is listed by the review of classical parts of milestone M2.11, and the crypto-agility review work
   (PQ-16), before Gate M5, re-reads it at each gate
   ([ADR 0012 §4, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until that work is built the proofs
   stay `XEdDSA`: ADR 0012 §2.8 keeps the device authentication keys `XEdDSA`, and the QUIC post-quantum key-exchange

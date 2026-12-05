@@ -750,7 +750,7 @@ swapped one-time prekey), a denial of service on first contact that the client a
 
 #### 2.6.2 Module notes: the prekey and seen-base-key records of `crates/store`
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/store/src/batch_sequence.rs`.**
 
@@ -881,7 +881,7 @@ logged.
 
 #### 2.6.3 Module notes: the prekeys, the device bundle, the device join and the directory forms of `crates/crypto` and `crates/proto`
 
-Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/bundle_wire.rs`.**
 
@@ -1703,7 +1703,7 @@ signs nothing but registered domains (ADR 0001 section 2.3.1). No new identity-k
 
 ### 2.13 Module notes: `crates/sdk`
 
-Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **`crates/sdk/src/identity/reconcile.rs` (the reconcile).**
 

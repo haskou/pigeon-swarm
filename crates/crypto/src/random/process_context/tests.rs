@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The process context of ADR 0013 rows 3, 9, 20, 26, 27, 32, 33 and 34: its
+//! The process context of ADR 0013 rows 3, 9, 20, 26, 27, 32 to 34 and 36: its
 //! byte layout, the start time read once, one counter per domain, and the
 //! failure path of the clock. Real HKDF-SHA-256; nothing is mocked.
 

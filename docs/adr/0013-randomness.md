@@ -54,7 +54,7 @@ named, with what covers them.
 
 Each subsection 3.N below states the decision and its reasons, then the values and rules of the same N. "Rule 3.8.N" is rule N of section 3.8. D1 to D6, G1 to G4, R1 to R4, C1 to C3 and F1 to F6 name its decisions, goals, residual risks, constructions and follow-ups. The rows of section 3.3 are cited by number as "ADR 0013 row N".
 
-Versions read from source on 2026-10-23 (cargo volumes `pigeon-cargo-git` and `pigeon-cargo-registry`, through `./dev`): libsignal commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (v0.105.4, [ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads)); `rand` 0.9.5 and 0.10.3; `rand_core` 0.6.4 and 0.9.5; `getrandom` 0.2.17, 0.3.4 and 0.4.3; `libp2p-identity` 0.3.0; `libp2p-noise` 0.47.0; `snow` 0.10.0; `openmls` 0.9.2, `openmls_rust_crypto` 0.6.0, `hpke-rs-rust-crypto` 0.7.0 (pinned by the lockfile of the OpenMLS spike, which is not in the repository; not yet in the workspace lockfile); `libsqlite3-sys` 0.38.2 (bundled `SQLCipher`) with `openssl-src` 300.6.1+3.6.3; `quinn-proto` 0.11.19, `libp2p-quic` 0.14.0, `libp2p-tls` 0.7.0, `rcgen` 0.13.2
+Versions read from source on 2026-10-23 (cargo volumes `pigeon-cargo-git` and `pigeon-cargo-registry`, through `./dev`): libsignal commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (v0.105.4, [ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads)); `rand` 0.9.5 and 0.10.3; `rand_core` 0.6.4 and 0.9.5; `getrandom` 0.2.17, 0.3.4 and 0.4.3; `libp2p-identity` 0.3.0; `libp2p-noise` 0.47.0; `snow` 0.10.0; `openmls` 0.9.2, `openmls_rust_crypto` 0.6.0, `hpke-rs-rust-crypto` 0.7.0 (pinned by the lockfile of the OpenMLS spike, which is not in the repository; not yet in the workspace lockfile); `openssl-src` 300.6.1+3.6.3; `quinn-proto` 0.11.19, `libp2p-quic` 0.14.0, `libp2p-tls` 0.7.0, `rcgen` 0.13.2. Read from source on 2026-12-05, at the versions of the workspace lockfile: `getrandom` 0.2.17 (its Linux backend, section 3.1 rule 1); `libsqlite3-sys` 0.40.0 with `sqlcipher-src` 420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2 (bundled `SQLCipher` 4.20.0) and `openssl-src` 300.6.1+3.6.3 (section 3.5)
 
 ### 3.1 One source: the operating system's generator, drawn per value (decision D2)
 
@@ -65,10 +65,17 @@ Every random value with a security role starts from the operating system's gener
    other crate takes such a value from a `pigeon-crypto` function (row 12; ADR 0001 section 2.7.1 rule 9). Three `getrandom`
    versions are in the graph: 0.3, the one Pigeon reads; 0.4, under libp2p; and 0.2, under `password-hash` (through
    `rand_core` 0.6, from which Pigeon never draws) and under `ring`, whose `SystemRandom` makes the TLS certificate key
-   of row 18. Read from source for 0.3 and 0.4 (0.2 was not read): on Linux both call the `getrandom` syscall with flags `0`
+   of row 18. Read from source for 0.3 and 0.4: on Linux both call the `getrandom` syscall with flags `0`
    (`getrandom-0.3.4/src/backends/linux_android_with_fallback.rs`, `getrandom-0.4.3/.../linux_android_with_fallback.rs`),
    which blocks until the kernel generator is seeded, and fall back to `/dev/urandom` only after polling
-   `/dev/random` (`use_file.rs`); macOS uses `getentropy`, Windows 10+ `ProcessPrng`, the web build
+   `/dev/random` (`use_file.rs`). Read from source for 0.2.17, which on `x86_64` and `aarch64` Linux compiles
+   `src/linux_android_with_fallback.rs` (`src/lib.rs`; the crate feature `linux_disable_fallback` is off in our graph):
+   `getrandom_inner` calls `util_libc::getrandom_syscall`, which is `libc::syscall(SYS_getrandom, buf, len, 0)`, so flags
+   `0`, which blocks until the kernel generator is initialised; `util_libc::sys_fill_exact` continues a short read and
+   retries `EINTR`, and returns any other error to the caller. The fallback is taken only when a zero-length probe call
+   fails with `ENOSYS` (a kernel older than 3.17) or `EPERM` (blocked by seccomp) (`is_getrandom_available`); it then reads
+   `/dev/urandom`, opened once and never closed, and only after `use_file::wait_until_rng_ready` has seen `/dev/random`
+   readable through `poll` with no timeout (`src/use_file.rs`, `get_rng_fd`). macOS uses `getentropy`, Windows 10+ `ProcessPrng`, the web build
    `crypto.getRandomValues` (`wasm_js` backend, ADR 0005). The kernel generators mix many sources
    (interrupt timing, CPU instruction, boot seed) and, on Linux since 5.18, reseed when a VM generation ID changes.
 2. **No user-space generator state for any value with a security role.** Each value is drawn when it is needed; no
@@ -180,7 +187,7 @@ adds it.
 | 16 | Linking: temporary identity, temporary device key and QR nonce ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps), step 1) | nonce 16 | `crypto/src/identity_records/linking_bundle/temporary.rs` `generate_with` (the nonce, `random::fill`) and `crypto/src/identity_records/linking_bundle/temporary_device_key.rs` (the temporary device key) | — | Temporary identity: row 14; temporary device key: row 9, OS only. QR nonce (the linking nonce): **OS only**, through the aborting draw path, no domain: the profile is made only by linking, so `HK` never exists when the nonce is drawn, and a hedge of the nonce alone would add nothing while the temporary key pairs (row 14) are not hedged (ADR 0025 §2.1) | — | — | — |
 | 17 | OpenMLS: leaf and path secrets, HPKE ephemeral keys, signature keys | — | the communities work (milestone M6) | `openmls_rust_crypto` provider generator (section 3.5) | Requirements for the MLS build in section 3.5 (F4) | — | — | — |
 | 18 | libp2p internals: node identity, the client's connection identity, Noise ephemeral keys; QUIC connection ids, stateless-reset key, address-validation tokens; TLS certificate key | 32 / varies | inside libp2p, `quinn-proto`, `rcgen`; the client's connection identity inside libp2p in `libp2p-client` (`SwarmBuilder::with_new_identity()`, a fresh Ed25519 key per connection, ADR 0018) | Identity and Noise: `StdRng` seeded from `ThreadRng`; QUIC: `rand::rng()` (`ThreadRng`) in `quinn-proto` `cid_generator.rs`, `token.rs`, `config/mod.rs` l.187, except the reset key, which `libp2p-quic` `config.rs` l.167-172 derives from the node keypair (`derive_secret`); TLS certificate key: `rcgen` `KeyPair::generate_for` with `ring` `SystemRandom` (OS) (section 3.5) | OS through rand's `ThreadRng` or `ring`; covered by D2 rule 3 and by the health check, which the node runs at start before any of these draws, and the CLI at start before it builds a connection (section 3.7); node identity persistence is not built yet | — | — | — |
-| 19 | `SQLCipher` per-page IVs and file salt | 16 | inside `SQLCipher` | OpenSSL 3.6 `RAND_bytes` (`sqlite3.c`, `sqlcipher_openssl_random`) | OS through OpenSSL's DRBG (reseeds on fork); not hedged (third-party) | — | — | — |
+| 19 | `SQLCipher` per-page IVs and file salt | 16 | inside `SQLCipher` | OpenSSL 3.6 `RAND_bytes` (`sqlcipher.c` of `sqlcipher-src`, `sqlcipher_openssl_random`; section 3.5) | OS through OpenSSL's DRBG (reseeds on fork: the `fork_id` check of `providers/implementations/rands/drbg.c`); not hedged (third-party) | — | — | — |
 | 20 | T1 `os-keychain` factor value (ADR 0008 §2.3 rule 3, ADR 0008 §2.8 row `0x10`) | 32 | `crypto/src/local_protection/factor_modes/os_keychain.rs` `create_with_os_keychain` (when the T1 tier is set up for a new root key) and `rewrap_onto_os_keychain` (each time an existing root key is re-wrapped onto T1: a move of a password-only profile, the link of a new device), one shared draw | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6) | Hedged; drawn by `pigeon-crypto` and handed to the `platform` store adapter. Both flows have the root key **before** the T1 value (the root key takes no input from the factor), so `HK` always exists. The re-wrap of an existing root key repeats `HK`, so under a constant `R` an empty context would give the same value at every retry and every later move, and a superseded item would open the new wrap | `HK` / — | `pigeon.random.os-keychain-value.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 3, 9, 26 and 27; a value made many times, section 3.2) |
 | 21 | ML-DSA signing randomness `rnd` ([ADR 0012 section 10.7](0012-crypto-agility-and-pq-roadmap.md#107-the-ml-dsa-implementation-rustcrypto-ml-dsa-011) condition 7) | 32 | `crypto/src/identity_pq.rs` `IdentityPqKey::sign` | `random::nonzero_block` | OS: drawn by `pigeon-crypto` through the aborting path (an all-zero block aborts, section 3.7) and handed to `sign_randomized` in a one-shot generator; **hedged by FIPS 204 itself** (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal | — | — | — |
 | 22 | History object id (ADR 0019 §2.4) | 32 | `crypto/src/history/object_id.rs` `fresh` | `random::nonzero_block` for `R` | Hedged, bound to the plaintext | `HK` / u32 BE len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE process start time (ms) ‖ u64 BE process counter |
@@ -344,10 +351,34 @@ check runs before a provider exists).
 1024 blocks, panics if a reseed fails, and **not reseeded on fork** (`rand-0.10.3/src/rngs/thread.rs`). D2 rule 3
 (no fork without exec) and the health check cover it (the node runs the check at start, before it draws the node key); the node key becomes persistent when the persistent node secret is built (not built yet).
 
-**`SQLCipher`.** Per-page IVs and the file salt come from `sqlcipher_openssl_random`, i.e. OpenSSL 3.6 `RAND_bytes`
-(bundled `sqlite3.c` of `libsqlite3-sys` 0.38.2, read on 2026-10-23; the lock now pins 0.40.0, and this claim has not been read again at that version). With the raw-key mode of the wrapped `SQLCipher` key the file salt is not used for key
-derivation. An IV repeat under a broken generator would reveal equal leading blocks of two versions of a page
-(AES-CBC); page HMACs keep integrity. Accepted as third-party (residual risk R2).
+**`SQLCipher`.** Read from source on 2026-12-05 at the lockfile versions: `libsqlite3-sys` 0.40.0 compiles the
+amalgamation `sqlcipher/sqlcipher.c` of `sqlcipher-src` 420.0.0 (`SQLCipher` 4.20.0; `build.rs`, `build_bundled::main`).
+Under the feature `bundled-sqlcipher-vendored-openssl`, which `pigeon-store` enables, that build defines no
+`SQLCIPHER_CRYPTO_*` macro and compiles none of the libtomcrypt files that `sqlcipher-src` also ships, so `sqlcipher.c`
+falls back to `SQLCIPHER_CRYPTO_OPENSSL` and registers `sqlcipher_openssl_setup` as the provider, linked against the
+static OpenSSL 3.6.3 of `openssl-src`. The provider's `random` is `sqlcipher_openssl_random`: one OpenSSL `RAND_bytes`
+call under the mutex `SQLCIPHER_MUTEX_PROVIDER_RAND`, which returns `SQLITE_ERROR` when `RAND_bytes` does not return 1.
+It is called in three places:
+
+- `sqlcipher_codec_ctx_init_kdf_salt` (from `sqlcipher_cipher_ctx_key_derive`): the 16-byte file salt
+  (`FILE_HEADER_SZ`) is read from the file header, and drawn only when that read fails, that is for a new file.
+- `sqlcipher_page_cipher`: on every page encryption the whole reserve area of the page is drawn; its first 16 bytes are
+  the page's AES-256-CBC IV, and the page HMAC is then written over its own slot of that area.
+- `sqlcipher_extra_init`, when `SQLCipher` initialises: the seed of the calling thread's xoshiro256++ state (other
+  threads seed theirs from the address of that state), a generator that `SQLCipher` uses only to overwrite memory,
+  never for a key, salt or IV; and the shield mask that `sqlcipher_shield` XORs over the page key and the HMAC key while
+  they are held in memory.
+
+A failed draw makes the call that needed it fail with an `SQLite` error (no salt, no page written); it does not go
+through the abort of section 3.6. The wrapped `SQLCipher` key is passed as a raw key of 32 bytes
+(`PRAGMA key = "x'<64 hex digits>'"`, `with_sqlcipher_key_statement` in
+`crates/crypto/src/local_protection/database_key.rs`). For that form `sqlcipher_cipher_ctx_key_derive` uses the 32
+bytes as the page key with no PBKDF2 over them, but still derives the page HMAC key from the page key and the file salt:
+PBKDF2 with the configured `PBKDF2_HMAC_SHA512` (ADR 0002 section 2.11.1), 2 iterations (`FAST_PBKDF2_ITER`), over the
+salt XORed with `0x3a` (`HMAC_SALT_MASK`). A predictable salt therefore gives nothing to an attacker without the page key,
+and a repeated salt repeats the HMAC key only together with the page key, which is made once per root key (row 7). An
+IV repeat under a broken generator would reveal equal leading blocks of two versions of a page (AES-CBC); page HMACs
+keep integrity. Accepted as third-party (residual risk R2).
 
 ### 3.6 Generator failure aborts the process (decision D5)
 
@@ -553,7 +584,7 @@ when they are not; (e) build scripts of dependencies are not members and are not
 
 ### 3.9 Module notes: the random draws, the hedged keys and their seals in `crates/crypto`
 
-Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. These notes are the module docs as of 2026-11-30, and the note of `crates/crypto/src/random/message_id.rs` as of 2026-12-05; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/device_auth.rs`.**
 
@@ -1049,27 +1080,27 @@ change residual risk R1 measurably.
 
 Residual risks (G4):
 
-- **R1** A generator that is weak but not constant at the moment the **first** secret is made (seed, root key
+- **R1** (recorded 2026-10-23) A generator that is weak but not constant at the moment the **first** secret is made (seed, root key
   without a seed, node identity) is not detected or compensated. Every later secret derives from or is hedged with
   that first one, so its quality bounds the account's. Mitigated only by the OS generator's own design (3.1).
   **Bound:** a stuck, all-zero or failing source is refused before the first value is drawn and the process aborts;
   what passes the check is the OS generator's output. **Pins:** `the_health_check_refuses_zero_constant_and_failing_generators`
   and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4 (planned work, not built yet): the same health check at the start of the desktop client and the web Worker.
-- **R2** Values drawn inside libsignal (row 14), OpenMLS (row 17, until the OpenMLS provider uses the crypto generator), libp2p (row 18) and `SQLCipher` (row 19)
+- **R2** (recorded 2026-10-23) Values drawn inside libsignal (row 14), OpenMLS (row 17, until the OpenMLS provider uses the crypto generator), libp2p (row 18) and `SQLCipher` (row 19)
   are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by a decision
   (F5: not in v1, revisit later); its draws still go through the aborting path of 3.6. **Pins:**
   `the_aborting_generator_fills_and_varies` and `every_refusal_aborts_the_process_with_the_fixed_line`
   (`crates/crypto/src/random.rs`). **Closed by** the OpenMLS provider on the crypto generator work, before Gate M6, and the unhedged dependency draws work, before Gate M5 (planned work, not built yet): the OpenMLS provider draws from the crypto
   generator, and the seed row of the planned guard work covers the libp2p and other dependency draws without
   the hedge (`SQLCipher` row 19 among them).
-- **R3** Libraries that panic on generator failure (`ThreadRng`, `from_entropy`, `UnwrapErr(SysRng)` in hpke-rs) do
+- **R3** (recorded 2026-10-23) Libraries that panic on generator failure (`ThreadRng`, `from_entropy`, `UnwrapErr(SysRng)` in hpke-rs) do
   not go through the abort of C3; under `panic = "unwind"` a caught panic may let the process continue. No value is
   returned from a failed draw, so this is a consistency risk, not a weak-value risk. **Bound:** our own draws abort
   the process on any refusal; a library panic returns no value. **Pins:** `every_refusal_aborts_the_process_with_the_fixed_line`
   (`crates/crypto/src/random.rs`) and `an_all_zero_r_aborts_the_draw` (`crates/crypto/src/random/uniform/tests.rs`). **Closed by** the OpenMLS provider on the crypto generator work, before Gate M6, and the unhedged dependency draws work, before Gate M5 (planned work, not built yet): the
   OpenMLS provider, and with it hpke-rs, draws through the abort of C3, and the seed row of
   the planned guard work covers `ThreadRng` in libp2p.
-- **R4** Clones of a running VM (or a VM resumed twice from one snapshot) share `HK`, the process start time and the counters, and may repeat `R`, so their hedged values, the root key and the device key (rows 3 and 9) included, can be equal across clones;
+- **R4** (recorded 2026-10-23) Clones of a running VM (or a VM resumed twice from one snapshot) share `HK`, the process start time and the counters, and may repeat `R`, so their hedged values, the root key and the device key (rows 3 and 9) included, can be equal across clones;
   this is the state-duplication problem of any cloned device and is not solved by randomness. The same holds under
   any **constant `R`** (a stuck generator that the health check did not catch, or a clone): the wrap salts of
   row 5 depend only on `HK` and the preamble, so the **no-password HKDF salt repeats for a given preamble** and every
@@ -1125,7 +1156,8 @@ Residual risks (G4):
   (`make_rng`) and `src/rngs/thread.rs`; `getrandom-0.3.4` and `getrandom-0.4.3` `src/backends.rs` and backends;
   `libp2p-identity-0.3.0/src/ed25519.rs`; `libp2p-noise-0.47.0/src/protocol.rs`;
   `openmls_rust_crypto-0.6.0/src/provider.rs`; `hpke-rs-rust-crypto-0.7.0/src/lib.rs`;
-  `libsqlite3-sys-0.38.2/sqlcipher/sqlite3.c`
+  `getrandom-0.2.17/src/lib.rs`, `src/linux_android_with_fallback.rs`, `src/util_libc.rs` and `src/use_file.rs`;
+  `libsqlite3-sys-0.40.0/build.rs`; `sqlcipher-src-420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2/sqlcipher/sqlcipher.c`
 
 ## 9. Reproduce
 
@@ -1137,14 +1169,20 @@ grep -rnE 'OsRng|SysRng|thread_rng|rand::rng|rand::random|fill_bytes|random_rang
 ./dev sh -c 'cd /usr/local/cargo/registry/src/*/ && sed -n 30,52p openmls_rust_crypto-0.6.0/src/provider.rs \
   && sed -n 286,295p hpke-rs-rust-crypto-0.7.0/src/lib.rs && sed -n 186,192p libp2p-identity-0.3.0/src/ed25519.rs \
   && sed -n 168,174p libp2p-noise-0.47.0/src/protocol.rs && sed -n 103,113p rand-0.10.3/src/lib.rs \
-  && grep -n "getrandom_fn(" getrandom-0.3.4/src/backends/linux_android_with_fallback.rs'
+  && grep -n "getrandom_fn(" getrandom-0.3.4/src/backends/linux_android_with_fallback.rs \
+  && cat getrandom-0.2.17/src/linux_android_with_fallback.rs getrandom-0.2.17/src/use_file.rs \
+  && grep -n -A10 "fn getrandom_syscall" getrandom-0.2.17/src/util_libc.rs \
+  && grep -n "bundled-sqlcipher\|SQLCIPHER_CRYPTO" libsqlite3-sys-0.40.0/build.rs'
+./dev sh -c 'cd /usr/local/cargo/registry/src/*/sqlcipher-src-420.0.0*/sqlcipher && grep -n \
+  "define SQLCIPHER_CRYPTO_OPENSSL\|provider->random\|RAND_bytes\|define FAST_PBKDF2_ITER\|define HMAC_SALT_MASK" sqlcipher.c'
 ./dev cargo tree --locked --offline -e features -i rand@0.10.3   # shows rand feature "thread_rng"
+./dev cargo tree --locked --offline -e features -i getrandom@0.2.17   # no feature "linux_disable_fallback"
 ```
 
 The `openmls_rust_crypto` and `hpke-rs-rust-crypto` sources were in the registry volume because the OpenMLS spike fetched
 them with its own lockfile (not in the repository); they are not in the workspace lockfile, so a fresh registry volume
-does not hold them: read them from crates.io at the versions of section 3. The same holds for `libsqlite3-sys` 0.38.2:
-the workspace lock now pins 0.40.0.
+does not hold them: read them from crates.io at the versions of section 3. The `getrandom`, `libsqlite3-sys` and
+`sqlcipher-src` sources are in the workspace lockfile (`./dev cargo fetch --locked` puts them in the registry volume).
 
 ## 10. Decision-log row
 

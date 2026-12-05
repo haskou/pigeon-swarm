@@ -220,6 +220,12 @@ ground for free.
   done when final), then seal; sealing without a handover freezes governance for good (decision Q6: a frozen
   network is safer than one a seed holder can administer). The race with a seed holder who acts first exists without
   the seal too.
+- **The freeze and a seed holder.** Sealing the sole administrator without a handover freezes governance. A seed holder
+  of that administrator is bound too once the seal has reached the witnesses: its entries that omit the seal get no
+  honest vote (ADR 0024 section 2.6, "G1-b closed"; not built yet). Before that it is a race: an entry that the
+  witnesses justify before they hold the seal stands. Until witnessed finality is built, the seed holder keeps the power
+  to sign spine entries and to rewrite the entries that are not final at heights where its key alone met the threshold.
+  Handing over first remains the protection.
 - **Pending ADR 0023 Q3(a):** the closing state also signs the replacement where `A` is not the only administrator.
   **Pending ADR 0023 Q3(c):** while voting it counts only the votes in its own local record and chooses its round above
   the highest there, so a seed holder's dummy approvals cannot stop it. Until those questions are decided, only the

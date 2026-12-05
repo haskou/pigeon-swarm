@@ -770,7 +770,7 @@ The intended changes of one operation combine: a list that one gated action sign
 
 ### 10.1 Module notes: the notice records, the rotation schedule and the adoption verdict (`crates/store`, `crates/core`)
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/core/src/own_list/adoption.rs`.**
 
@@ -962,7 +962,7 @@ before it is read. Every value is public data.
 
 ### 10.2 Module notes: the device-list observation of `crates/crypto`
 
-Each note holds the longer account of the module that the short doc of the named file points to.
+Each note holds the longer account of the module that the short doc of the named file points to. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/identity_records/device_list/observation.rs`.**
 

@@ -931,7 +931,7 @@ an older `DeviceList` still teaches. The values and rules they cite are in 2.6.4
 
 #### 2.6.7 Module notes: the stored forms and rules of the identity records, sessions and first messages (`crates/store`, `crates/core`)
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/core/src/held_record.rs`.**
 
@@ -1281,7 +1281,7 @@ store failed.
 
 #### 2.6.8 Module notes: the identity records, sessions, signed statements and wire forms of `crates/crypto` and `crates/proto`
 
-Each note holds, word for word (decision dates dropped), the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+Each note holds, word for word (decision dates dropped), the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/address.rs`.**
 
@@ -2428,37 +2428,6 @@ D2, a witness never votes for two siblings once it knows one is justified), that
    refused before any signature verification (the record's cost bound is 2 approvals per round x 65 536 rounds per
    administrator per height, relayed network-wide).
 
-#### Consequences for ADR 0022 §2.8
-
-Applied in ADR 0022 §2.8; ADR 0022 applies.
-
-1. Item 1: a seal affects governance only through the log, as a side entry (S1), not as a new operation kind.
-2. Item 2: the wrapper (`"pigeon.governance-op.v1" || kind || network_id || previous_entry_hash || seal`), the
-   appender, the member-node appender and its node-key domain are withdrawn. A seal carries no position.
-3. Item 3: withdrawn: append only at the tip, the re-append, the four rules ("never displaces by itself", "the sealed
-   administrator cannot outrun it", "sibling seals" with the lower entry hash, "no older position") and the paragraph
-   "What these rules do not claim". Replaced by a pointer to this section (S1 to S5, the order, the finality property),
-   with Exploits A and B stated together with their refusal.
-4. Item 4: the sealed administrator counts as removed from the spine entry whose checkpoint lists its seal (S3); before
-   that, its approvals of admissions count for nothing in every epoch whose seal set holds the seal (S2), and its
-   approvals of spine entries count only where the checkpoint omits the seal (S5, G1).
-5. Items 5 and 6: the zero-administrator state is the one of this section; the exception to "an operation without
-   quorum is rejected" and to "more than half to change administrators" is the seal side entry only (a checkpoint is an
-   ordinary majority operation).
-6. The one-administrator row "seal without handover", R4 and the share analysis: the freeze binds everyone except a seed
-   holder of the sole administrator, who keeps the power to sign spine entries and to rewrite history at heights where
-   its key alone met the threshold, until the finality witnessed by member nodes of ADR 0024 (G1 option B, decided) voids
-   its approvals in entries that are not yet justified when the seal reaches the witnesses (not built yet); hand over
-   first remains the protection.
-7. R13, R16 and the timing note for R13 (S12b): replaced by S2, S3 and S5. The fork `T -> Q1` against `T -> E -> Q2`
-   cannot arise as such: `E` takes no height. Two complete siblings at one height need an equivocation, a move (R3) or
-   a stolen key; the order decides until the witnessed finality of ADR 0024.
-8. Section 2.10 (governance cell) and the section 3 row "Member node of a private network": member nodes relay seals
-   and never author governance entries.
-9. Every governance message carries the length byte of `network_id` (the signed layout of 2.2).
-10. There is no appender of an administrator-sealed entry: the delivery path hands the
-    seal to nodes and administrators' clients, which fold it in under S4.
-
 #### Required tests for the governance build
 
 Each scenario runs on several simulated nodes, with the entries delivered in both orders (in every drawn permutation
@@ -2568,7 +2537,7 @@ set on every node.
 
 ### 2.8 Module notes: `crates/sdk`
 
-Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **`crates/sdk/src/contacts.rs` (the accept path).**
 

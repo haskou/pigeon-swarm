@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Versioned network types (protobuf via `prost`), shared by node and client.
 //! Every type that arrives from the network is size-checked here, before any
-//! other code sees it (spec section 4.5 and the handbook rule on network size
-//! limits).
+//! other code sees it (spec section 4.5).
 //!
 //! Modules: [`mailbox_id`] and [`challenge`] (over the crate-private `limits`
 //! and `error`, no cycle); [`identity_records`], the records of spec section
@@ -12,8 +11,10 @@
 //! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
 //! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
 //! 2.6); [`payload_envelope`] (ADR 0012 section 10.2 row V21); and
-//! `signing_domains` (tests only), the registry check that no two device-key
-//! domains are prefix-related (ADR 0001 section 2.3, A4). The module graph: ADR
+//! `signing_domains` (tests only), the registry check that no two signing
+//! domains are equal or prefix-related, across every signing key: the device
+//! auth key, the account identity key, the node key, the mailbox key and the
+//! mailbox write key (ADR 0001 section 2.3, A4). The module graph: ADR
 //! 0011 section 2.6.8, `crates/proto/src/lib.rs`.
 
 pub mod challenge;

@@ -115,7 +115,7 @@ Not built yet. The design of the public provider record is not published yet; th
 | R4 | Inner envelope checks: the signed envelope inside the sealed value is checked (fields, freshness, signature) before any of its content is used. The field rules for `capabilities` and `client_addresses` are decided (O7, 2.4); the security review adds the rules for the other fields | not built yet: signer, domain, binding and the rules for `node_key`, `issued_at`, `ttl` and `addresses`; not built yet: the complete order of checks with one typed error; not built yet: one negative test per variant |
 | R5 | The slot encoding in the name derivation is fixed-width (the spike uses a 2-byte big-endian slot; the product width is decided in the security review) | not built yet: slot u16 BE and epoch u64 BE after a `0x00` that ends the label |
 | R6 | The salt of the derivations: a defined, fixed-width salt where the spike uses none; the exact requirement is stated in the security review | not built yet: one HKDF-Extract with the salt "not provided" of RFC 5869, written out as 32 zero bytes, and why no other salt adds anything |
-| R7 | Names derived from an old PSK are retired when the key rotates | not built yet: old keys dropped and old names neither read nor written from the moment a node applies the rotation; what an expelled node and a stale node still see |
+| R7 | Names derived from an old PSK are retired when the key rotates | not built yet: old keys dropped and old names neither read nor written from the moment the rotation is final for the node (governance K2, ADR 0024); what an expelled node and a stale node still see |
 
 ### 2.3.1 The client-facing address is a separate field (answer to ADR 0015 O7)
 
@@ -241,7 +241,7 @@ What each actor sees once the rules are built (milestone M2; their design is not
 | Operator of servers near several names | Links names within one epoch through the IPs; across epochs only through the IPs |
 | Outsider without the network key | As a DHT server; cannot write any name |
 | Member (insider) | Reads everything; overwrites or freezes slots one epoch at a time, repeatably, until expelled; cannot copy or forge another node's envelope; records of non-members are skipped |
-| Expelled node (old key) | Sees only nodes that have not yet applied the rotation; nothing new after that |
+| Expelled node (old key) | Sees only nodes whose rotation is not yet final for them (governance K2, ADR 0024); nothing new after that |
 | Reader (member node) | Uses nothing before all 13 read checks of the reading order pass |
 | Client | Cannot open records (2.3.2) |
 
@@ -259,12 +259,12 @@ design carries both.
 |---|---|
 | DoS cost paid before rejection | Without the network key: one parse of at most the largest valid record (not built yet) and one Ed25519 verification per record. A member: at most two verifications, one AES-256-GCM open of 4 112 bytes and 32 multiaddr decodes per record. The bound per lookup is part of the read rules (not published yet). Every count and length is checked before allocation; the fixed value length is checked before AEAD |
 | Bypass paths | Other transports and relays: the record only lists addresses; every dial still goes through the gate (gate rule 4, ADR 0003 section 3.3: only `PeerId`s in `M`; rendezvous never adds to `M`); no relayed member address (not built yet). Clients: 2.3.2 (Proposed); a gateway applies these checks before it answers. Outbound side: the Amino session is a separate swarm without the per-network key, so an Amino peer reaches no private-network handler (2.3.9). Another backend (plan B, not built yet) runs the same checks |
-| Revocation and expiry timing | A revoked member's records are skipped (`SignerNotMember`) from the moment the revocation is in the reader's log; from the moment a node applies a key rotation it neither reads nor writes the old names (R7); a record ends at its `Validity`, at most `end(e) + W`, and Amino drops it after 48 h |
+| Revocation and expiry timing | A revoked member's records are skipped (`SignerNotMember`) from the moment the revocation is in the reader's log; from the moment a key rotation is final for a node (governance K2, ADR 0024) it neither reads nor writes the old names (R7); a record ends at its `Validity`, at most `end(e) + W`, and Amino drops it after 48 h |
 | Bootstrap and stale-state recovery | A new member derives the names from the key it receives with its certificate (not built yet); a node back after any absence computes the epoch from its clock; a clock wrong by more than `W + skew` reads the wrong epoch, finds nothing and falls back to the other layers (no security failure); a stale key: R7 (what a stale node still sees is part of the rotation rules, not published yet) |
 | Secrets reaching env, disk or logs | `PRK`, the name keys, the seal and nonce keys and `R` are secret types in `crates/crypto`: zeroized on drop; no `Clone`, `Debug`, `Display`, `Serialize` or bytes getter; a compile-fail (`trybuild`) test bound to their field types, not a hand-written `ZeroizeOnDrop` marker. They are derived on demand and never stored: the network key is the only stored input, in `SQLCipher` with the governance state. `EnvelopeError` has no field; logs carry the variant and the slot index only, never an address. The Amino session key is never written |
 | Canonical form of every hashed or signed input | HKDF `info` = label, `0x00`, fixed-width fields; the name is a fixed-length multihash; IPNS `data` is strict DAG-CBOR, verified over the received bytes; the AAD, the nonce IKM and the nonce `info` have fixed lengths (not built yet); the signed message has a fixed-width prefix and a body whose canonical form is checked after the signature over the received bytes; `node_key` is a canonical point; every address re-encodes to the identical bytes |
 
-### 2.4 Open points (neither the spec, a project decision nor a spike settled them) and their status
+### 2.4 Open points and their status
 
 | # | Point | Where it is decided | Status |
 |---|---|---|---|

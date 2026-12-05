@@ -154,7 +154,7 @@ pub enum CryptoError {
     #[error("a session-starting message needs the session binding")]
     BindingRequired,
     /// A session record's current state is not established with PQXDH or has no
-    /// SPQR state: the post-quantum floor (ADR 0012 section 4, card PQ-2). Nothing
+    /// SPQR state: the post-quantum floor (ADR 0012 section 10.5, Session floor). Nothing
     /// was decrypted or stored, and the stored record is unchanged.
     #[error("the session is below the post-quantum floor")]
     SessionBelowFloor,

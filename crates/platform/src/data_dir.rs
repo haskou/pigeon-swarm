@@ -12,7 +12,7 @@
 //! user, a file has no second name). A missing directory is created `0700`,
 //! never below a missing or unsafe parent; an existing one is never changed
 //! with `chmod`. Linux only: other targets get [`DataDirError::Unsupported`].
-//! The threat class: ADR 0001 section 2.7.4, `data_dir.rs`.
+//! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
 
 use std::path::{Path, PathBuf};
 

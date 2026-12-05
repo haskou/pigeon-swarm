@@ -9,9 +9,10 @@
 //! arrival. The floor, count and omission checks read the served view; the
 //! revival check reads the whole join. A refused list teaches only its new
 //! tombstones ([`DeviceListJoin::learn_from_stale`]: cheap checks first, then
-//! the new tombstones, then both signatures, `XEdDSA` first). Only the `.v1`
-//! domain verifies here. The persistent state ([`DeviceListJoin::to_bytes`])
-//! has one encoding and is read back with every check a received list gets.
+//! the new tombstones, then both signatures, `XEdDSA` first). Only the current
+//! `.v2` signing domain verifies here. The persistent state
+//! ([`DeviceListJoin::to_bytes`]) has one encoding and is read back with every
+//! check a received list gets.
 //! Layout and rules: ADR 0014 section 2.6.3, `identity_records/device_join.rs`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 

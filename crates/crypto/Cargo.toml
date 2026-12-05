@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-crypto"
-description = "Facade over libsignal, OpenMLS and KDF/AEAD; the only crate with cryptographic dependencies."
+description = "Facade over libsignal and the primitive crates fixed by the ADRs; the only crate with cryptographic dependencies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

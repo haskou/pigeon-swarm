@@ -10,7 +10,7 @@
 //! `libp2p_tls_is_the_reviewed_version` fails when the locked `libp2p-tls`
 //! version changes, so an upgrade forces a re-read. The variable counts as
 //! present when set at all, even empty; its value is a file path, treated as
-//! sensitive, and never read into a message. Notes: ADR 0001 section 2.7.4,
+//! sensitive, and never read into a message. Notes: ADR 0004 section 13.6,
 //! `key_log.rs`.
 
 use std::{ffi::OsStr, fmt};

@@ -856,13 +856,13 @@ here.
   and `fsync`ed, then committed by the barrier below (a replace by atomic rename, the key file of a creation by hard
   link), in the per-user data directory; off unix every key-file commit answers `io::ErrorKind::Unsupported` (below); the
   Windows location under the user's profile with an owner-only ACL belongs to milestone MPLAT
-  ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), row "macOS and Windows move
-  to MPLAT; native targets other than Linux refuse"). A test pins 0600 at creation (unix). The key file, which must
+  (the row of [ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph) on native targets
+  other than Linux lifts Windows in MPLAT and macOS in MMAC). A test pins 0600 at creation (unix). The key file, which must
   never replace one that is there, is created through a hard link of its synced temporary, and the directory is synced once more
   **before** the link: every entry made before it, the staging database of the creation
   among them, is on the disk before the key-file name can exist, so a power loss never keeps a key file whose staging
   database was lost. A failed sync there links nothing and removes the temporary.
-- **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of module `key_files::barrier`, in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. `pigeon-store` opens its database only in `open_connection` (read-write, never with create) and an in-memory connection only in `open_memory_connection`; each sets `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file. The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), row "macOS and Windows move to MPLAT; native targets other than Linux refuse").
+- **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of module `key_files::barrier`, in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. `pigeon-store` opens its database only in `open_connection` (read-write, never with create) and an in-memory connection only in `open_memory_connection`; each sets `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file. The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux until its lift is built: Windows in milestone MPLAT, macOS in milestone MMAC ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), the row on native targets other than Linux).
 - **One file per kind:** the file name is `<database>.locator-<kind as two hex digits>` (for example
   `<database>.locator-01`), so the locators of two kinds can exist side by side.
 - **Reading it:** the reader opens **the locator whose kind equals the header's kind** and ignores the others. It
@@ -939,7 +939,7 @@ The reasons:
 
 #### 2.10.1 Module notes: the key files of `crates/store`
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/store/src/key_files.rs`.**
 
@@ -980,7 +980,7 @@ not a rule on who may call, because:
 
 #### 2.10.2 Module notes: the factor of `crates/crypto`, the key files and the keystore of `crates/platform`
 
-Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/factor.rs`.**
 

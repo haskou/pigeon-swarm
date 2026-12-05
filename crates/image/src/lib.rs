@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Pure-Rust image codec: WebP, PNG and JPEG decode, WebP and PNG encode.
+//! Pure-Rust image codec: the strict check and decode of received simple lossy WebP.
 //!
 //! A leaf: it depends on no internal crate, takes every limit as a parameter and does pure
 //! computation on bytes (no I/O, no platform `cfg`). Its only internal dependant is `pigeon-core`,

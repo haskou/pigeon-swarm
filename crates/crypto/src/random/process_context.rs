@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The process context of a hedged value that a device makes many times (ADR
 //! 0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 20,
-//! 26, 27, 32, 33 and 34): the process start time (`u64` BE milliseconds, read
+//! 26, 27, 32 to 34 and 36): the process start time (`u64` BE milliseconds, read
 //! once through the `pigeon_platform::clock` port) and a per-domain process
 //! counter (`u64` BE).
 //!
@@ -32,8 +32,8 @@ pub(crate) const CONTEXT_LEN: usize = 16;
 pub(crate) struct ProcessState {
     start_millis: OnceLock<u64>,
     /// One counter per domain string, so the counters of two rows never share
-    /// a value space (ADR 0013 rows 3, 9, 20, 26, 27, 32, 33 and 34 each count
-    /// their own).
+    /// a value space (ADR 0013 rows 3, 9, 20, 26, 27, 32 to 34 and 36 each
+    /// count their own).
     counters: Mutex<BTreeMap<&'static [u8], u64>>,
 }
 
@@ -85,8 +85,8 @@ impl ProcessState {
 
     /// Writes the hedged value of `domain` for the secret `secret` into
     /// `output`: draws the next context of `domain` and derives with it
-    /// ([`hedged_with_context`]). Rows 9, 20, 26, 27, 32, 33 and 34 use this
-    /// entry (rows 32 to 34 once per try); row 3 draws the context first
+    /// ([`hedged_with_context`]). Rows 9, 20, 26, 27, 32 to 34 and 36 use this
+    /// entry (rows 32 to 34 and 36 once per try); row 3 draws the context first
     /// because its secret lives in `Seed`.
     ///
     /// # Errors

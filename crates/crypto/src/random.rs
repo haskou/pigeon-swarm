@@ -9,10 +9,10 @@
 //! - C1, the hedged derivation (`hedged`, `hedged_pieces`; section 3.2):
 //!   unpredictable if `R` or `S` is good; an all-zero `R` is refused.
 //!
-//! Rows 3, 9, 20, 26 and 27 add `process_context`. Any other `OsRng` use is
-//! refused by `tests/it/source_rules.rs` (rules 3.8.1, 3.8.6). Public:
-//! [`check_generator`] and [`node_challenge_nonce`] (row 12). Details: ADR 0013
-//! section 3.9, `random.rs`.
+//! Rows 3, 9, 20, 26, 27, 32 to 34 and 36 add `process_context`. Any other
+//! `OsRng` use is refused by `tests/it/source_rules.rs` (rules 3.8.1, 3.8.6).
+//! Public: [`check_generator`] and [`node_challenge_nonce`] (row 12). Details:
+//! ADR 0013 section 3.9, `random.rs`.
 
 use std::io::Write as _;
 use std::sync::OnceLock;

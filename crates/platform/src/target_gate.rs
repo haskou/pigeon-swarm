@@ -12,7 +12,7 @@
 //! `ProfileLock::acquire`, the SDK's first-run check), asked as the first
 //! statement, so a refused target creates and reads nothing. [`TargetRefused`]
 //! carries no data (spec section 3.4) and prints one fixed line. Notes: ADR
-//! 0001 section 2.7.4, `target_gate.rs`.
+//! 0004 section 13.6, `target_gate.rs`.
 
 /// The `std::env::consts::OS` of the one admitted native target, compared byte
 /// for byte.

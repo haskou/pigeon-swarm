@@ -42,7 +42,7 @@ M1 to M9; they are not the project milestones of the same names:
 
 The values of each part are not built yet and not published yet; the reasons are here.
 
-### 2.1 Use OpenMLS for communities (phase 3)
+### 2.1 Use OpenMLS for communities (milestone M6)
 
 Communities are the work of milestone M6. S4 found it fit, with the conditions of 2.6. The alternatives named by S4 stay as fallbacks if a condition fails:
 (a) libsignal pairwise fan-out for communities up to a few hundred members, (b) libsignal sender-key groups,
@@ -85,7 +85,7 @@ Built in `crates/store`: the crypto-library rule, the source carrier and the Set
 #### 2.3.1 Module notes: the pragma reasons of `crates/store`
 
 Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
-ADR 0002 section 2.11.1 states the SQLCipher settings and their rules; this table holds the reason of each pragma.
+ADR 0002 section 2.11.1 states the SQLCipher settings and their rules; this table holds the reason of each pragma. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and ADR 0002 section 2.11.1 apply.
 
 **Module notes: `crates/store/src/database/sqlcipher/policy.rs`.**
 
@@ -94,7 +94,7 @@ The `SQLCipher` database and its fixed policy (ADR 0002 section 2.1.1, section
 
 | Pragma | Value | Why |
 |---|---|---|
-| `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
+| `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 over a passphrase; the page HMAC key is still derived from it (`cipher_kdf_algorithm` below, ADR 0013 section 3.5) |
 | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
 | `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
 | `cipher_page_size` | `4096` | the page size the files of this build are written with; pinned with the next five, so a library whose defaults moved refuses the file instead of reading it with other settings (a committed file, `crates/store/tests/it/database/frozen/`, opens in a test) |

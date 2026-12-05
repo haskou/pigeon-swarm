@@ -260,7 +260,7 @@ Negative / accepted:
 - The client's `PeerId` and its randomness come from inside libp2p (ADR 0013 row 18). A weak generator would repeat
   `PeerId`s, which only shares a per-peer budget; it does not break authentication of the node.
 
-## 7. Proposed spec text (for the maintainers of the spec; not edited here)
+## 7. Proposed spec text (not applied to the spec yet)
 
 Proposed text for the description of the client endpoint (not published yet), and a new row of the table of what each
 actor can learn (threat model section 2).

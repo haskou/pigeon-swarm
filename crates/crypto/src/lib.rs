@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Facade over `libsignal`, `OpenMLS` and KDF/AEAD; the only crate with
-//! cryptographic dependencies. Module map: ADR 0001 section 2.7.4, `lib.rs`.
+//! Facade over `libsignal` and the primitive crates fixed by the ADRs; the only
+//! crate with cryptographic dependencies. Module map: ADR 0001 section 2.7.4,
+//! `lib.rs`.
 //! Facade rule: no libsignal type appears in any public signature (ADR 0001
 //! section 2.7 rule 1, spec 3.13.5 rule 1). `public_items.txt`
 //! (`tests/it/public_inventory.rs`) pins every public item,

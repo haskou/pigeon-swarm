@@ -477,7 +477,7 @@ fixture tests of `tools/guards/tests/clippy_bans.rs` on the pinned toolchain; th
 
 ## 13. Values: the crate list, the dependency rules and the decision rows
 
-The values and rules that sections 1 to 12 give the reasons for: the crate list (13.1), the dependency rules (13.2), the values and rules of the crate graph (13.3), the `sdk` and `cli` crates (13.4) and the decision rows about the crate graph (13.5). `just guards` checks 13.3; the tables of sections 3 and 9 are the ones that `tools/guards/tests/adr_graph.rs` reads. What the workspace does not build yet is marked "Not built yet".
+The values and rules that sections 1 to 12 give the reasons for: the crate list (13.1), the dependency rules (13.2), the values and rules of the crate graph (13.3), the `sdk` and `cli` crates (13.4) and the decision rows about the crate graph (13.5), and the module notes of three `platform` files (13.6). `just guards` checks 13.3; the tables of sections 3 and 9 are the ones that `tools/guards/tests/adr_graph.rs` reads. What the workspace does not build yet is marked "Not built yet".
 
 ### 13.1 Structure
 
@@ -628,7 +628,98 @@ Linux CLI and the node, and every other native target refuses to start (the last
 | Internal crate graph (amendment 2026-10-22; ADR 0004) | `node` may also depend on `platform` (process hardening); `crypto` may depend on `platform` (the `Clock` trait lives in `pigeon_platform::clock` and `crypto` re-exports it; the locked-memory port of ADR 0001 section 2.7.1 rule 11 is not built yet); `platform` is a leaf of the product graph apart from `win32` (section 13.2); a twelfth crate, the leaf `image` (image codec), may have one edge in, from `core` (ADR 0017 section 2.8, section 7; built: `core` depends on it for the picture check of a `Profile`); a thirteenth crate, the leaf `win32` (Win32 `unsafe` calls), has one edge in, from `platform` (section 11); a fourteenth crate, `new-device` (the new-device side of device linking), takes `crypto`, `proto` and `core`, has one edge in, from `sdk`, and no edge to `net`, `store` or `platform` in any dependency kind (section 12); decided 2026-11-25 (ADR 0028 sections 2.4 and 2.6): `store` may depend on `core` and does (ADR 0028 section 2.6; built, section 14 item 2), and a fifteenth crate, `libp2p-client`, holds the libp2p adapters of `sdk` and has one edge in, from each composition root |
 | Where rules and ports live (decision of 2026-11-25; ADR 0028) | The store is a trait over the record key-value (`RecordBackend` in `store`, 13 operations; the record tags and the record-set sum of ADR 0002 section 2.12 stay in `Database`, above the trait), so the storage backend is swappable; `SQLCipher` is the only implementation now, and a second backend ships only with the amendment of the claims that name `SQLCipher` (ADR 0028 sections 2.1 and 3). `store` depends on `core` and takes verdict tokens that only `core` makes (`TrustVerdict`, applied by `correspondents::trust`; ADR 0028 section 2.6). The ports stay in `sdk`; the libp2p adapters are in a fifteenth crate, `libp2p-client` (ADR 0028 section 2.4): `sdk` takes `PeerId` and `Multiaddr` from `libp2p-identity` and `multiaddr`, its tests drive scripted nodes, the tests of the real adapters are in the new crate, and the intro proofs are signed through the sealed `IntroSigner`. `Profile` gets capability handles (ADR 0028 section 2.5): `Vault` is built, the other waves are not. The device-list rules stay in `crypto` (ADR 0028 section 2.3). No web work now. |
 | Key adapter macro and clippy holders (decision of 2026-10-30, option O1+O3) | The source-text rules that guarded macro use and clippy suppressions inside `crates/crypto/src/keys` are replaced by compiler-based holders: the keylint driver checks that every macro expansion called from `src/keys` is defined in `src/keys` or in a trusted crate identified by origin (std, core, alloc by sysroot path; proptest by locked registry source), refuses `include!` and out-of-folder modules there, and fails closed on any invocation it did not see; a second clippy pass over `pigeon-crypto` with `--cfg pigeon_keys_audit` applies every non-key row to `src/keys`. A separate key crate (option O5) was not chosen. |
-| macOS and Windows move to MPLAT; native targets other than Linux refuse (decision of 2026-11-21) | Every native target other than Linux fails closed until its lift is built (Windows in the platform milestone MPLAT; macOS in the macOS client milestone MMAC, as a local ad-hoc build and not a release): `pigeon_platform` answers every owner-only check, owner-only restriction and directory barrier with `io::ErrorKind::Unsupported` off unix until the platform's own implementation replaces it, and refuses in `harden_process` and in `ProfileLock::acquire` on every native target it does not admit, so `pigeon-cli`, `pigeon-node` and every SDK or Node-binding call that opens a profile return a typed refusal before any key file, password file, lock or database is created or read. No test switch, environment variable, feature or configuration value admits a target; only a code change of the admitted list does. The refusal is compiled natively under `cfg(test)` and tested on Linux, and the cross clippy rows type-check it for Windows and macOS. No product binary or Node-binding prebuild for a target other than Linux is built for release or published before Gate MPLAT. wasm32 is outside this rule; the web keeps F24 and its own gate in M4. |
+| native targets other than Linux refuse; Windows lifts in MPLAT, macOS in MMAC (decision of 2026-11-21) | Every native target other than Linux fails closed until its lift is built (Windows in the platform milestone MPLAT; macOS in the macOS client milestone MMAC, as a local ad-hoc build and not a release): `pigeon_platform` answers every owner-only check, owner-only restriction and directory barrier with `io::ErrorKind::Unsupported` off unix until the platform's own implementation replaces it, and refuses in `harden_process` and in `ProfileLock::acquire` on every native target it does not admit, so `pigeon-cli`, `pigeon-node` and every SDK or Node-binding call that opens a profile return a typed refusal before any key file, password file, lock or database is created or read. No test switch, environment variable, feature or configuration value admits a target; only a code change of the admitted list does. The refusal is compiled natively under `cfg(test)` and tested on Linux, and the cross clippy rows type-check it for Windows and macOS. No product binary or Node-binding prebuild for a target other than Linux is built for release or published before Gate MPLAT. wasm32 is outside this rule; the web keeps F24 and its own gate in M4. |
+
+### 13.6 Module notes: the data directory, the key log and the target gate of `crates/platform`
+
+Each note holds the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules that the note cites (ADR 0001 section 2.7, ADR 0003 rule 10) apply.
+
+**Module notes: `crates/platform/src/data_dir.rs`.**
+
+The data directory of the node: created owner-only, and refused when
+another local user could reach it (the node guide, "The node").
+
+The node keeps its databases (`directory.db`, `mailboxes.db`, `intro.db`)
+and its status file here, and every store reopens its file by path. A local
+user who could write the directory, or any directory above it, could plant a
+write-ahead log or a hot journal that `SQLite` replays when it opens the
+file, or a status file that makes `health` report a healthy node. So
+`prepare` (start) and `check` (`pigeon-node health`) judge:
+
+1. **The ancestors** of the resolved path, from `/` down to the parent: each
+   is owned by root or by the node's user, and is not writable by group or
+   others unless it has the sticky bit (`/tmp`). A parent that is itself a
+   symbolic link is resolved once, and everything below that uses the
+   resolved path (`DataDir::path`).
+2. **The directory itself**, opened without following a link and judged on
+   the open descriptor only (no second path lookup that a swap could
+   outrun): it is a directory, owned by the node's user, with no group or
+   other permission bit.
+3. **Its entries** (one level): each is owned by root or by the node's user,
+   and a file (not a directory) has no second name, so a file planted or
+   linked while the directory was loose does not survive a later
+   `chmod 700`.
+
+A missing directory is created by `prepare` with mode `0700` (never
+below a missing parent, and never inside an unsafe one); an existing
+directory is never changed with `chmod`. Root, `CAP_DAC_OVERRIDE` and code
+of the node's own user are outside the class "another local user" (threat
+model sections 2.3 and 2.4), and file systems whose mode comes from mount
+options (`vfat`, CIFS) are trusted as the kernel reports them.
+
+The check runs on Linux only. Extended ACLs of macOS and BSD and the DACLs of
+Windows are not in `st_mode`, and the node ships as one Linux image (the node guide), so every other target gets `DataDirError::Unsupported`
+instead of a check that silently does nothing.
+
+**Module notes: `crates/platform/src/key_log.rs`.**
+
+Start-up refusal of `SSLKEYLOGFILE`.
+
+`rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
+session secrets of each handshake to the file named by `SSLKEYLOGFILE`
+when a `KeyLogFile` is configured. Anyone who reads that file can decrypt
+the recorded transport traffic. No Pigeon process configures a key log on
+purpose, but a dependency or a future change could; refusing to start while
+the variable is present closes that path for every binary through one
+implementation (this module), before any transport exists.
+
+The dependency is not hypothetical: `libp2p-tls` (0.7.0 when this was
+reviewed) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
+in both its client and server configuration builders, with no option to
+turn it off. So every libp2p TLS or QUIC handshake would write its secrets
+to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
+that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
+`libp2p-tls` version changes, so that an upgrade forces a re-read of its
+key log use (and of this guard) before the expected version is updated.
+
+The variable counts as present when it is set at all, even to an empty
+string. Its value is never read into a message: it is a file path and is
+treated as sensitive.
+
+**Module notes: `crates/platform/src/target_gate.rs`.**
+
+Which native targets may create or open a profile.
+
+Linux is the one admitted native target. Every other native target fails
+closed until its own implementation of the owner-only files, the directory
+barrier and the crash-dump control lands: off unix nothing proves a key file
+owner-only, and the other unix kernels are not tested. `wasm32` (the web
+client) is outside the rule; the browser keeps its own storage port and its
+own gate.
+
+The rule is one pure predicate, `target_verdict`, over the values of
+`std::env::consts::OS` and `std::env::consts::FAMILY`. It carries no `cfg`
+and takes no other input: no test switch, environment variable, feature or
+configuration value admits a target, only a change of the admitted name
+below does. `clear_this_build` is the one reader of the constants, and its
+`ClearedTarget` is the only way past a choke point: `harden_process` at
+process start, `ProfileLock::acquire` before any profile file, and the SDK's
+lock-free first-run check. Each choke point asks for the clearance as its
+first statement, before it looks at any path, so a refused target creates
+and reads nothing.
+
+The refusal, `TargetRefused`, carries no data: no path, no target name and
+no secret can be in it (ADR 0001 section 2.7.2), and it prints one fixed line.
 
 ## 14. The record backend, the verdict edge and the adapter crate (ADR 0028)
 

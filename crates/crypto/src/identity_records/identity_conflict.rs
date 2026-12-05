@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof of an identity conflict: an `IdentityDoc` of a pinned account,
-//! signed by its pinned identity key, that carries another PQ key (decision U1,
-//! option A; ADR 0012 section 2.8, "Proof of an identity conflict"; ADR 0011
+//! signed by its pinned identity key, that carries another PQ key. It is the
+//! one accepted exception to "both signatures must verify": the ML-DSA-87
+//! signature is not checked, because its key is the one in question (ADR 0012
+//! section 2.8, "Proof of an identity conflict", and section 10.6; ADR 0011
 //! section 2.6, "Which keys verify").
 //!
 //! The `AccountId` commits to both keys, so every verifier refuses such a

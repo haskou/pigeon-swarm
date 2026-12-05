@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The session floor (ADR 0012 section 4, card PQ-2; ADR 0001 section 2.8
-//! pin-bump checklist): every session record Pigeon keeps or imports has a
+//! The session floor (ADR 0012 section 10.5, Session floor; ADR 0001 section
+//! 2.8 pin-bump checklist): every session record Pigeon keeps or imports has a
 //! current state established with PQXDH and carrying the SPQR state, judged by
 //! libsignal's `has_usable_sender_chain` with [`FLOOR`].
 //!
@@ -21,7 +21,7 @@ use libsignal_protocol::{SessionRecord, SessionUsabilityRequirements};
 use super::record::SessionRecordError;
 
 /// What a session state must have to be used: established with PQXDH and with the
-/// SPQR state (ADR 0012 section 4, card PQ-2).
+/// SPQR state (ADR 0012 section 10.5, Session floor).
 pub(super) const FLOOR: SessionUsabilityRequirements =
     SessionUsabilityRequirements::EstablishedWithPqxdh.union(SessionUsabilityRequirements::Spqr);
 

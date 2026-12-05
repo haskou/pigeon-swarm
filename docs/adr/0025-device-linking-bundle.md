@@ -257,8 +257,7 @@ rest of the grants is the overflow (2.8.6).
 
 **The accepted correspondents.** After the grant entries the payload carries the accounts the existing device accepted (ADR
 0021 section 2.5): `u16 correspondent_count || correspondent_count x AccountId (32)`, strictly ascending by the 32 bytes,
-none of them the sender's own account; no byte follows the set (`PayloadError::TrailingBytes`, `crates/core/src/linking/payload/correspondents.rs`). The version byte does not change (the layout
-is replaced in place, and a reader of another layout fails on the exact length). The new device stores the set in the
+none of them the sender's own account; no byte follows the set (`PayloadError::TrailingBytes`, `crates/core/src/linking/payload/correspondents.rs`). The version byte stayed `0x01` when the set was added: no build had shipped the earlier layout, so it was replaced in place, and a reader of another layout fails on the exact length. Each later layout change moves the version byte (ADR 0026 section 4.2). The new device stores the set in the
 activation transaction with the grants (2.8.5), so a device that was linked answers the same accounts as the device that
 linked it. The reader checks the count against the bound `MAX_CARRIED_CORRESPONDENTS = (258 048 − 5 − 73 − 87 − 2) / 32 =
 8 058` and then against the bytes left before it slices or allocates, so a junk blob costs a few comparisons and no hash or
@@ -447,7 +446,7 @@ batch takes only the existing device's quarter, so strangers are not shut out.
 
 #### 2.8.7 Module notes: the own records and the offered keys of `crates/store`
 
-Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
+Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/store/src/offered_keys.rs`.**
 
@@ -523,7 +522,7 @@ whose bytes differ at an equal version (which would be a fork).
 
 #### 2.8.8 Module notes: the linking bundle and the linking session of `crates/crypto`
 
-Each note holds the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. Where section 9 holds the same rule, section 9 is the home and wins; the bundle offset table is kept only in section 9.2.
+Each note holds the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here. Where section 9 holds the same rule, section 9 is the home and wins; the bundle offset table is kept only in section 9.2. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/crypto/src/identity_records/linking_bundle.rs`.**
 
@@ -772,7 +771,7 @@ are not counted.
 
 #### 2.8.9 Module notes: the new-device machine of `crates/new-device`
 
-Order of checks and stage mechanics that the module docs of the named files anchor here. What sections 2.8.3 to 2.8.5 already state stays there.
+Order of checks and stage mechanics that the module docs of the named files anchor here. What sections 2.8.3 to 2.8.5 already state stays there. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **Module notes: `crates/new-device/src/machine.rs`.**
 
@@ -916,7 +915,7 @@ The private-network handler refuses a linking request (section 9.5, section 9.12
 
 ### 2.15 Module notes: `crates/sdk`
 
-Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there. These notes are the module docs as of 2026-11-29; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
 **`crates/sdk/src/linking/new_device_side/new_device.rs` (the new device's linking).**
 

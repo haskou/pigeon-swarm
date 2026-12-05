@@ -4,7 +4,7 @@
 `pigeon-node` is the node of the public network. Today it keeps mailboxes:
 clients store end-to-end encrypted blobs in them for their owners. Registering,
 reading and writing a mailbox are served on `/pigeon/mailbox/1` (see
-[Mailbox registrations](#mailbox-registrations-and-upgrading) and
+[Mailbox registrations](#mailbox-registrations-and-the-database-schema) and
 [Writing to a mailbox](#writing-to-a-mailbox)); identity records are served on
 `/pigeon/directory/0`. The node never sees plaintext. Swarm storage,
 private networks and governance are not part of it yet.
@@ -463,7 +463,7 @@ slots) to be held together; the established slots need 8 IPv4 addresses.
 
 **Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 128 connections and 4 streams the node fits a 2 GiB host with QUIC off, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
 
-## Mailbox registrations and upgrading
+## Mailbox registrations and the database schema
 
 A mailbox is registered with a record signed by the mailbox's own key
 (ADR 0021 section 2.3.1). The node keeps the record with its version; a new

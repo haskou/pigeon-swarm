@@ -88,6 +88,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
+# Emoji pictures in the client design, drawn from the Noto Color Emoji font.
+[[annotations]]
+path = ["design/client/nest/assets/emoji-*.png"]
+precedence = "override"
+SPDX-FileCopyrightText = "2013 Google LLC"
+SPDX-License-Identifier = "OFL-1.1"
+
 # Files that cannot carry a header: generated lockfiles, the licence text and
 # the repository's ignore file.
 # Last on purpose: when several annotations match, the last one wins.

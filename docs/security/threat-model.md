@@ -335,6 +335,12 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
 - A user who picks the no-password wrap accepts that anyone who can pass the presence check on that device opens the
   data (rule 5).
 
+**The desktop client (not built yet).** Its rules do not narrow this class. While a profile is unlocked, secrets are
+in clear in the client process and in the helper processes of the system webview, which `harden_process` does not
+cover; what another process of the same user can read there depends on the operating system and was not measured
+([desktop client §5.1](desktop-client.md#51-residuals)). No macOS build opens a profile before the lift of the target
+gate (section 2.2, "Platforms"), so on macOS this describes the design and not a build.
+
 ### 2.4 A compromised operating system or hypervisor
 
 Out of scope. Whoever controls the kernel, the hypervisor or the process memory reads the seed, the root key and every
@@ -367,6 +373,16 @@ The other accepted risks of the password derivation, all from
   revoking list makes it the contact's (section 2.2; the bound and the cost are in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
+
+In the desktop client (not built yet) the same kind of residue is wider than R3, which covers the typed password
+text only. A seed while it is shown, a secret on its way from a field to the process, and message text exist in
+buffers of the UI runtime and in the webview content process. The client cannot wipe them, and they can reach swap.
+The shown seed is the honest limit of
+[ADR 0001 §2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed);
+a typed seed and message text in those buffers are in no accepted risk. The wider residue is not accepted in an ADR
+yet ([desktop client §5.2](desktop-client.md#52-open-decisions), entry 18). The rules that bound it are in
+[desktop client §2.3](desktop-client.md#23-secrets-in-the-state-of-the-ui); what stays open is in
+[desktop client §5.1](desktop-client.md#51-residuals).
 
 ### 2.5 A weak or repeated random generator
 
@@ -1505,7 +1521,9 @@ is per profile, so the record of another profile does not open. On disk the root
 password (Argon2id) and, at tier T1, the second factor (the hardware factor of tier T0 is not built yet)
 ([ADR 0002 §2.1.2](../adr/0002-password-kdf.md#212-argon2id-parameters-and-crates);
 [ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)); in memory it
-exists while the profile is unlocked.
+exists while the profile is unlocked. The seed itself is in clear in the UI layer of the desktop client (not built
+yet) while it is shown once at creation and while the user types it
+([desktop client §5.1](desktop-client.md#51-residuals)).
 
 **What a root-key compromise exposes.** With the root key and the profile files, an attacker opens the database and the
 sealed seed, so it holds:
@@ -1780,3 +1798,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-05 | [ADR 0030](../adr/0030-usernames.md) | Section 2.12, "Forgery or withdrawal of handle entries": the device follows a held `published_at` and a name time only up to its clock plus the skew, and a node does not let a held time later than its clock plus its skew refuse a lower one, so one node that took a far-future record cannot lock the account. New paragraph "Pre-dated replay of a handle entry": severity LOW, the current bound, closer the signed-record-times work of milestone M2.6b |
 | 2026-12-05 | [ADR 0008 §2.4](../adr/0008-keystore-second-factor.md#24-windows-and-linux-designs-each-is-validated-on-its-own), [ADR 0012 §8](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases), [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) and [ADR 0028 §2.1](../adr/0028-where-rules-and-ports-live.md#21-the-store-port-the-trait-is-the-record-key-value-the-tags-are-above-it) | Sections 1, 2.2, 2.3, 2.6 and 2.13: the hardware factor of tier T0 and the no-password mode are marked not built. Sections 2.1, 2.6 and 2.11: the adapted sealed sender is designed in milestone M2.4 and built in milestone M2.8, before Gate M2 (the web client in M4), and the two linking rows of the claim table put what the node cannot learn in that column. Section 2.2: the web store rationale follows the record backend trait of ADR 0028 §2.1, the bound at rest is summarised with a link to ADR 0002 §2.12, and the ADR 0029 sentence of "A restored profile" is removed. Section 2.6: the history paragraphs state one decided, not built node binding; the reclaim and replacement paragraphs are a short summary of ADR 0023 with its residuals, and the first-start code and the reclaim code follow one rule. Section 2.9: the numbers of the kept request buckets stand once, and the half-open lead-in names the current 128 established slots. Section 2.10: linking by QR code is marked not built. Section 2.11: the private-network rows say which parts are not built. Section 2.12: nine items, eight open; the closers of the session binding and of the intro proofs name a per-device ML-DSA-87 key, the mailbox registration and confirm a hybrid mailbox key, and the linking temporary identity its ML-DSA-87 half, all before Gate M2; the identity conflict proof is built and runs on contact accept; the MLS certificate is milestone M6. Section 2.15: the write key replaced after a block is its own not-built item. Section 3.1: the leaked-write-key residual has no rotation action yet, and the intro numbers link section 2.9. Every residual names its acceptance date instead of a signer. No value of an ADR changed |
 | 2026-12-05 | [ADR 0030 §3](../adr/0030-usernames.md#3-the-client), [ADR 0019 §5](../adr/0019-encrypted-history-format.md#5-review-checklist-of-the-custom-construction), [ADR 0012 §8](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases), [ADR 0003 §3.6](../adr/0003-private-network-transport.md#36-per-network-policy-switch-and-its-default) and [ADR 0004 §13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph) | Section 2.12, "Forgery or withdrawal of handle entries": a device that keeps using a name renews its entry once the oldest held entry is 60 days old (30 to 80, ADR 0030 section 3), and a held renewal refuses an older replayed record. Section 2.12, "First sight of an account": `find_username` and `search_usernames` are marked built. Section 3: ADR 0019 is Accepted on 2026-12-05, and its link points to section 5 under its new heading. Section 2.12, "Mailbox and intro-queue proofs", "Closes it": the dual `WK` proof on every `Put` and the mailbox registration, read and confirm under the hybrid mailbox key (milestone M2.5a, ADR 0012 section 8, R17). Section 3.1, data plane: the public TCP surface is to be measured with 2 to 4 connections per peer in milestone M2.3b, and a decision row of ADR 0003 or ADR 0009 settles a miss of the 2x criterion before Gate M2 (it no longer says "closed in M2.3"). Section 2.2, "Platforms": no build for Windows or macOS opens a profile before its lift, Windows in milestone MPLAT and macOS in milestone MMAC; MMAC joins the short milestone names of the introduction. Sections 2.2 and 2.13: the root-key and database-key rotation is milestone M2.10, before Gate M2. Section 2.9, "QUIC Initial flood", "Closes it": the three conditions of ADR 0003 section 3.6 (the vendored QUIC patch, E1 on Initials, and the close of the Retry connect failures; Retry is never on while that is open, and E1 alone is not enough), and the stated-residuals lead-in names the Initial rate rule as the work of the "Retry hardening card". Section 2.9: the log hygiene link points to `docs/security/logging.md`. Section 2.10: the notice screen of the client is named by its work and milestone. Section 2.12, "First sight of an account": PQ-18 is built in milestone M1.5 (`Profile::contact_safety_number`) and stays not the closer of the first-sight gap. Section 1, "Not protected in v1": the relay hop for mailbox reads is the client work of milestone M2.8, before Gate M2. No other text changed |
+| 2026-12-05 | [Security rules of the desktop client](desktop-client.md) | Sections 2.3, 2.4 and 2.13: one paragraph or sentence each places the residuals of the desktop client, which is not built yet (secrets in clear in the client process and in the webview helper processes; rendered and typed secrets and message text in buffers that are not wiped, a residue wider than R3 of ADR 0002 and not accepted in an ADR yet; the seed in the UI layer while it is shown or typed), with a link to the page that states them. No other text changed |

@@ -28,6 +28,7 @@ use pigeon_store::{
 };
 
 use super::{address::sender_address, stored_contacts::ReadContact};
+use crate::profile::sessions::device_send::QueueDrop;
 
 /// The revoked entries that `new` holds and `held` does not (`None`: no contact
 /// was stored, so every revoked entry is new). Compared by key alone: the id a
@@ -79,16 +80,21 @@ pub(in crate::profile) fn newly_revoked(
 }
 
 /// Deletes, inside `transaction`, every session row of each of `keys` of the
-/// account `account_id`, under any device id, and the write grant each key gave
-/// in every network. Errors: `StoreError::BackendFault`.
+/// account `account_id`, under any device id, the write grant each key gave in
+/// every network, and the queued copies of the key (the outbox, ADR 0021
+/// section 2.6.2): a copy sealed for a revoked key is dropped here, in the
+/// transaction that stores the revocation, and never sent, also not to a new
+/// holder of the id. Errors: `StoreError::BackendFault`.
 pub(in crate::profile) fn delete_rows(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
     keys: &[DeviceAuthPublicKey],
+    queue: &QueueDrop,
 ) -> Result<(), StoreError> {
     for key in keys {
         let prefix = SessionRecordKeyPrefix::of(account_id, key);
         sessions::delete_key_rows_in(transaction, &prefix)?;
+        queue.revoked(transaction, &prefix)?;
         received_grants::delete_sender_in(transaction, &sender_address(account_id, key))?;
     }
     Ok(())
@@ -99,7 +105,7 @@ pub(in crate::profile) fn delete_rows(
 /// read ([`sessions::held_session_keys`]). A contact the store cannot read is
 /// skipped (the sweep only removes rows; its refusal comes when it is read); a
 /// database failure stops the open. Errors: `StoreError::BackendFault`.
-pub(in crate::profile) fn sweep(database: &Database) -> Result<(), StoreError> {
+pub(in crate::profile) fn sweep(database: &Database, queue: &QueueDrop) -> Result<(), StoreError> {
     let held = sessions::held_session_keys(database)?;
     for listed in contacts::stored_account_ids(database)? {
         let Ok(account_id) = listed else { continue };
@@ -118,7 +124,8 @@ pub(in crate::profile) fn sweep(database: &Database) -> Result<(), StoreError> {
         if with_rows.is_empty() {
             continue;
         }
-        database.transaction(|transaction| delete_rows(transaction, &account_id, &with_rows))?;
+        database
+            .transaction(|transaction| delete_rows(transaction, &account_id, &with_rows, queue))?;
     }
     Ok(())
 }

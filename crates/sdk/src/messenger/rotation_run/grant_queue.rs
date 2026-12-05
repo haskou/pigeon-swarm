@@ -146,6 +146,7 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
                 Ok(
                     Delivery::Put
                     | Delivery::Intro
+                    | Delivery::Queued
                     | Delivery::Failed(_)
                     | Delivery::Unreachable(_),
                 )

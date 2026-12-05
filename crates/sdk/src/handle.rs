@@ -18,10 +18,12 @@ mod classes;
 mod command;
 mod delivery;
 mod error;
+mod history;
 mod interrupts;
 mod lifecycle;
 mod limits;
 mod linking;
+mod outbox;
 mod owner;
 mod payload;
 mod profile_calls;
@@ -40,9 +42,11 @@ use pigeon_crypto::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 
 pub use self::error::HandleError;
+pub use self::history::{HistoryCursor, HistoryDirection, HistoryMessage, HistoryPage};
 pub use self::limits::{
-    DEFAULT_QUEUE_DEPTH, HandleLimits, HandleLimitsError, MAX_QUEUE_DEPTH, MAX_RECEIVE_WAIT,
-    MIN_QUEUE_DEPTH,
+    DEFAULT_HISTORY_PAGE_SIZE, DEFAULT_QUEUE_DEPTH, HandleLimits, HandleLimitsError,
+    HistoryPageSize, HistoryPageSizeError, MAX_HISTORY_PAGE_SIZE, MAX_QUEUE_DEPTH,
+    MAX_RECEIVE_WAIT, MIN_HISTORY_PAGE_SIZE, MIN_QUEUE_DEPTH,
 };
 pub use self::linking::{
     CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, LinkConfirmation,

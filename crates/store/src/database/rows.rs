@@ -21,6 +21,9 @@ use super::backend::{RawRow, RecordBackend};
 use super::record_set::{read_head, write_head};
 use crate::error::StoreError;
 
+/// The rows of a name range: each name with its value, tag verified.
+pub(super) type NamedRows = Vec<(String, Zeroizing<Vec<u8>>)>;
+
 /// The rows of one database: its backend and its record keys. A change
 /// through it is only made inside a transaction ([`super::Transaction`]); the
 /// [`super::Database`] builds one outside a transaction for its reads alone.
@@ -115,6 +118,33 @@ impl Rows<'_> {
         }
         self.remove_from_head(&tags)?;
         Ok(removed)
+    }
+
+    /// Every row whose name is at or above `first` and below `end`, in byte
+    /// order, as its name and its value, each after its tag verified. The width
+    /// of the range is the caller's bound: the whole answer is held in memory.
+    pub(super) fn read_name_range(&self, first: &str, end: &str) -> Result<NamedRows, StoreError> {
+        self.backend
+            .rows_in_range(first, end)?
+            .into_iter()
+            .map(|(name, row)| {
+                let value = self.verified(&name, row)?.value;
+                Ok((name, value))
+            })
+            .collect()
+    }
+
+    /// The names that start with `prefix`, in byte order, as this handle
+    /// sees them (inside a transaction, with its own writes). Names only: no
+    /// tag is checked, and the caller bounds the count.
+    pub(super) fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.backend.names_with_prefix(prefix)
+    }
+
+    /// The sum of the stored value lengths of the rows from `first` up to, not
+    /// including, `end`. A length, not a value: no tag is checked.
+    pub(super) fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.backend.sum_value_lengths(first, end)
     }
 
     /// The row `name`, checked against its tag.

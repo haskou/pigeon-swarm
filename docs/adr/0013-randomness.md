@@ -195,14 +195,16 @@ adds it.
 | 32 | Delay before a write-key rotation (§4.5.7: uniform over 1 h to 48 h in whole seconds, one draw per mailbox) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RotationDelay` (caller: the write-key rotation) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; a rotation is planned only while a profile is unlocked, so `HK` exists: the function takes the root key itself, never an `Option`, and has no OS-only path. **Uniform by rejection sampling**, with no modulo reduction of a rejected value: a try is the 8 output bytes read as a `u64` BE `x`; with the bound `n` (a `NonZeroU64`, so a bound of 0 cannot be written) the zone is `n.wrapping_neg() % n` (that is, 2^64 mod n); a try with `x > u64::MAX - zone` is rejected and the next try draws a fresh `R` with the next counter, otherwise the result is `x mod n`. Bound 1 still draws one try and gives 0. No cap on the tries: a try is rejected with a chance below 1/2 at any bound and below 2^-46 at bounds up to 169 201, so a cap would be a branch that never runs. A generator error or an all-zero `R` aborts (section 3.6 and section 3.7); the only errors are the clock reading (`CryptoError::ClockBeforeEpoch`, `CryptoError::Internal`) and the derivation of `HK` (`CryptoError::Internal`) | `HK` / — | `pigeon.random.rotation-delay.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter, advanced once per **try**, not once per call (the context of rows 26 and 27; a value made many times, section 3.2) |
 | 33 | Interval to the next re-check of the own device list (ADR 0027 O1: uniform over 15 to 45 minutes, drawn per network; the bounds are a validated client setting) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RecheckInterval` (caller: the re-check of the own device list) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; the re-check runs only while a profile is unlocked. The rule of row 32 (rejection sampling, zone, bound 1, no cap, abort on a generator failure) | `HK` / — | `pigeon.random.recheck-interval.v1` | as row 32, with the counter of its own domain, advanced once per try |
 | 34 | Node a re-check of the own device list asks (ADR 0027 O1: a randomly picked node of the network; the bound is the number of candidate nodes) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RecheckNode` (caller: the re-check of the own device list) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; as row 33. The rule of row 32 | `HK` / — | `pigeon.random.recheck-node.v1` | as row 32, with the counter of its own domain, advanced once per try |
+| 35 | Message id of a queued copy of the durable outbox (ADR 0021 §2.6.2): the identity of one sealed copy among the copies of its device | 16 | `crypto/src/random/message_id.rs` `message_id_bytes` (one caller: `core/src/outbox.rs` `MessageId::fresh`, called only by the seal path of `pigeon-sdk`) | `random::fill`, the aborting draw path (section 3.6) | **OS only**, no domain: a public local id with no secret in it (a name of a row of the profile, shown in a delivery report, never sent); a repeated id is refused by the put-if-absent of the store and by the check of the finished record of that name, a visible failure that loses no queued copy; a hedge would add a root-key read to every send for nothing, the reasoning of row 31 | — | — | — |
+| 36 | Jitter of the wait before a queued copy is sent again (ADR 0021 §2.6.2: uniform in `[d × (1 − j), d]` of a backoff `d`, in milliseconds; the share `j` is a validated outbox setting) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::OutboxRetryJitter` (caller: the drain of the outbox in `pigeon-sdk`, through `core/src/outbox/timing.rs` `OutboxSettings::next_attempt`) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; the drain runs only while a profile is unlocked, so `HK` exists. The rule of row 32 (rejection sampling, zone, bound 1, no cap, abort on a generator failure). The draw is the one thing that keeps many clients from retrying a node at the same moment after it comes back | `HK` / — | `pigeon.random.outbox-retry-jitter.v1` | as row 32, with the counter of its own domain, advanced once per try |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
 
-Rows 3, 9, 20, 26, 27 and 32 to 34 share one context and one helper (`crates/crypto/src/random/process_context.rs`). The **process start
-time** is read once per process, from the first value of any of the eight domains, through the `pigeon_platform::clock` port; the
+Rows 3, 9, 20, 26, 27, 32 to 34 and 36 share one context and one helper (`crates/crypto/src/random/process_context.rs`). The **process start
+time** is read once per process, from the first value of any of the nine domains, through the `pigeon_platform::clock` port; the
 **counter** is per domain (a root key does not consume a mailbox-key value), starts at 0 and counts the values of that domain made by
-this process. For rows 32 to 34 a value is one try of a uniform draw, so the counter moves once per try, a rejected try included.
+this process. For rows 32 to 34 and 36 a value is one try of a uniform draw, so the counter moves once per try, a rejected try included.
 The context is 16 bytes, `u64 BE start time (ms) ‖ u64 BE counter`, appended to `info` after `domain ‖ 0x00` exactly as in
 rows 26 and 27. Why rows 3 and 9: the same seed gives the same root key and the same `HK` on every profile of one account,
 and `DeviceSet::add` refuses a device key that was ever listed (a revoked key never comes back); with a repeated `R` the
@@ -273,6 +275,11 @@ Hedging needs a device secret. At account creation nothing secret exists yet: th
   draws unhedged, so a hedge would add a root-key read to every send for no gain (reasons (a) to (c) under the table of
   section 3.3). What covers them: the OS generator (section 3.1), the health check (section 3.7) and the abort
   (section 3.6); a VM resumed twice is residual risk R4 (ADR 0013 §6).
+- **Message id of a queued copy (row 35).** Drawn from the OS without a hedge although `HK` exists on every sending
+  device: the id is a public local name, so no secret leaves through it and none protects it, and a repeat is refused
+  by the store (the put-if-absent and the check of the finished record), which fails the send visibly and loses no
+  queued copy. A hedge would add a root-key read to every send for nothing (the reasoning of row 31). What covers it:
+  the OS generator (section 3.1), the health check (section 3.7) and the abort (section 3.6).
 - **Third-party transports and storage (rows 18, 19)** use their own generators; section 3.5.
 
 ### 3.5 Randomness drawn inside libraries
@@ -872,6 +879,14 @@ The API is deliberately small: `fill`, `nonzero_block`, `AbortingRng`,
 `check_generator` for binaries and the public `node_challenge_nonce`
 (ADR 0013 row 12), the one draw `pigeon-node` makes.
 
+**Module notes: `crates/crypto/src/random/message_id.rs`.**
+
+The 16 bytes of the id of one queued copy of the durable outbox (ADR 0013 row 35; ADR 0021 section 2.6.2). The id names a row
+of the profile and shows in a delivery report; it is not derived from the content, so two equal messages to one device
+have two ids, and it is not a key. The draw is the operating system's generator through the aborting draw path (ADR 0013
+sections 3.6 and 3.8 rule 1), with no hedge, one draw per call, never cached. The file is held by its reviewed digest in
+`tests/capability_files.txt`, as every child of `random.rs` that draws.
+
 **Module notes: `crates/crypto/src/random/padding_fresh.rs`.**
 
 The fresh bytes of a plain ratchet padded plaintext (ADR 0013 row 31; ADR
@@ -909,8 +924,8 @@ key re-wrapped onto T1 more than once never draws the same value again), the
 mailbox key (26), the mailbox write key (27) and the tries of the uniform
 draws of `random::uniform` (`uniform_below`): the delay before a write-key
 rotation (32), the interval to the next re-check of the own device list (33)
-and the node that re-check asks (34), whose counter moves once per try, not
-once per draw. The history object id (row 22) takes the same type through
+the node that re-check asks (34) and the jitter of the wait before a queued
+copy is sent again (36), whose counter moves once per try, not once per draw. The history object id (row 22) takes the same type through
 a state of its own and puts its version bytes in front of the context
 (`history::object_id`).
 Two profiles of one account made from the same seed, or a linking retry
@@ -921,9 +936,10 @@ resumed twice repeats the context too) stays named in ADR 0013 section 6.
 **Module notes: `crates/crypto/src/random/uniform.rs`.**
 
 A uniform whole number below a bound, drawn from the hedged generator
-(ADR 0013 section 3.3 rows 32 to 34): the delay before a write-key rotation
-(ADR 0021 section 2.6.1) and the interval and node of a re-check of the own device
-list (ADR 0027 O1).
+(ADR 0013 section 3.3 rows 32 to 34 and 36): the delay before a write-key rotation
+(ADR 0021 section 2.6.1), the interval and node of a re-check of the own device
+list (ADR 0027 O1) and the jitter of the wait before a queued copy is sent again
+(ADR 0021 section 2.6.2).
 
 ADR 0021 section 2.6.1 asks for a draw "by rejection sampling, with no modulo bias".
 A try is one hedged value of 8 bytes (ADR 0013 section 3.2, `S = HK`, `X`

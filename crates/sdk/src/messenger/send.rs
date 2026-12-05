@@ -11,11 +11,20 @@
 //!    grant changed, then the intro queue), any other failure is a retryable [`Delivery::Failed`].
 //!    A device without a grant gets an intro blob (16 KiB at least), node by node in card order;
 //!    none took it: [`DeviceUnreachable`] or `Failed`.
+//! 3. A text for which some device got a queued copy (a `Put` or an intro blob a node took, or a
+//!    copy the outbox keeps to send again) is written once to the local chat history of the account
+//!    the node proved. A failed write is only reported ([`SendReport::history_error`]): the send
+//!    happened, so it is never an error of the send.
+//!
+//! Every copy a send seals is stored in the transaction that stores its session row, and a copy
+//! that no node took stays queued and is sent again ([`Messenger::resend_queued`], module `outbox`).
 //!
 //! No log line or error carries a message, blob, grant or card address. Further reasoning: ADR 0021
 //! section 2.15.
 
+mod copies;
 mod fanout;
+mod outbox;
 mod report;
 mod routes;
 
@@ -25,7 +34,12 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
+pub use self::copies::{
+    DeliveryState, DroppedReason, FailedReason, MessageId, OutboxCap, QueuedCopyRef,
+};
 pub use self::fanout::FanoutReport;
+pub(crate) use self::outbox::OutboxPacing;
+pub use self::outbox::ResendReport;
 pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
 use crate::identifiers::AccountId as SdkAccountId;
@@ -34,9 +48,10 @@ use crate::{
     contacts::{StoredContact, block_or},
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
-    identifiers::NetworkId as SdkNetworkId,
+    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
+    profile::HistoryWriteError,
 };
 
 /// What a send carries to each device.
@@ -171,6 +186,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let gate = self.profile.send_gate(&peer)?;
         self.profile.add_correspondent_crypto(&peer)?;
         let mut devices = Vec::new();
+        let mut copies = Vec::new();
         for (device_id, _key) in contact.device_list_crypto().devices().active() {
             let target = Target {
                 peer: &peer,
@@ -178,13 +194,39 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 network,
                 content,
             };
-            let delivery = match self.route(inbox, &mut directory, &nodes, &target).await {
-                Ok(delivery) => delivery,
-                Err(error) => Delivery::Failed(error),
-            };
-            devices.push((device_id, delivery));
+            let routed = self.route(inbox, &mut directory, &nodes, &target).await;
+            if let Some(id) = routed.copy {
+                copies.push(QueuedCopyRef {
+                    device: SdkDeviceId::from_crypto(device_id),
+                    id,
+                });
+            }
+            devices.push((device_id, routed.delivery));
         }
-        Ok(SendReport::new(devices, gate.warns()))
+        let history = self.record_sent(&peer, content, &copies);
+        Ok(SendReport::new(devices, copies, gate.warns(), history))
+    }
+
+    /// Writes the text of a send to the history of the conversation with `peer`,
+    /// once per send and not once per device: only a text, and only when the
+    /// enqueue transaction of some device committed (it queued a copy, which a node
+    /// took or which the outbox sends again), so a message that every device
+    /// refused at first still shows, once, and a send that queued nothing writes
+    /// nothing. `peer` is the account the card's node proved, never the claim of
+    /// the card. The send happened either way: the failure of the write is only
+    /// reported, never an error of the send, so no caller sends again.
+    fn record_sent(
+        &self,
+        peer: &AccountId,
+        content: Content<'_>,
+        copies: &[QueuedCopyRef],
+    ) -> Option<HistoryWriteError> {
+        let Content::Text(text) = content else {
+            return None;
+        };
+        (!copies.is_empty())
+            .then(|| self.profile.record_sent_text(peer, text))
+            .flatten()
     }
 
     /// The error of a send whose records `peer`'s node served were refused: the

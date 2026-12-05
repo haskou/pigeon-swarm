@@ -4,6 +4,9 @@
 //! point 6.5): the paths that read the own `DeviceList`s. The deletion itself is
 //! [`delete_rows`], the one function of `directory/revoked_rows.rs`.
 //!
+//! Both also drop the queued copies of the key (the outbox of ADR 0021 section
+//! 2.6.2), through [`delete_rows`], in the same transaction.
+//!
 //! - [`delete_keep_revocations`]: the keep of a profile with no anchor. A profile
 //!   with an anchor has its keep observed, and `own_observation/rotation_join.rs`
 //!   deletes the rows of an observed revocation; with none no transition
@@ -24,7 +27,10 @@ use pigeon_store::{
 };
 
 use super::own_records::{PublishedRecords, holder::revoked_own_keys};
-use crate::profile::directory::{address::sender_address, revoked_rows::delete_rows};
+use crate::profile::{
+    directory::{address::sender_address, revoked_rows::delete_rows},
+    sessions::device_send::QueueDrop,
+};
 
 /// Deletes, inside the keep `transaction` of a profile with no anchor, the rows
 /// and grants of every key `new` revokes that the replaced list (`held`) did
@@ -35,6 +41,7 @@ pub(in crate::profile) fn delete_keep_revocations(
     transaction: &Transaction<'_>,
     held: Option<&PublishedRecords>,
     new: &PublishedRecords,
+    queue: &QueueDrop,
 ) -> Result<(), StoreError> {
     let before = held.map(|held| held.device_list_crypto().devices().revoked());
     let newly: Vec<DeviceAuthPublicKey> = new
@@ -44,7 +51,12 @@ pub(in crate::profile) fn delete_keep_revocations(
         .into_iter()
         .filter(|key| !before.as_ref().is_some_and(|before| before.contains(key)))
         .collect();
-    delete_rows(transaction, new.device_list_crypto().account_id(), &newly)
+    delete_rows(
+        transaction,
+        new.device_list_crypto().account_id(),
+        &newly,
+        queue,
+    )
 }
 
 /// The start-up sweep for the own account: deletes the session rows and
@@ -55,6 +67,7 @@ pub(in crate::profile) fn delete_keep_revocations(
 pub(in crate::profile) fn sweep_own(
     database: &Database,
     own: &AccountId,
+    queue: &QueueDrop,
 ) -> Result<(), StoreError> {
     let held = sessions::held_session_keys(database)?;
     let grants = own_grant_addresses(database, own)?;
@@ -75,7 +88,7 @@ pub(in crate::profile) fn sweep_own(
     if with_rows.is_empty() {
         return Ok(());
     }
-    database.transaction(|transaction| delete_rows(transaction, own, &with_rows))
+    database.transaction(|transaction| delete_rows(transaction, own, &with_rows, queue))
 }
 
 /// The sender addresses of the received grants that name a device of `own`.

@@ -3,11 +3,14 @@
 //! opens, the connector double, and bounded waits (a failing test ends, it never hangs).
 
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     future::Future,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::PathBuf,
     pin::Pin,
     sync::Arc,
+    task::{Context, Poll},
     time::Duration,
 };
 
@@ -125,22 +128,40 @@ thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Waits for `future` at most [`PATIENCE`]. The outermost call also waits, once `future` is done,
-/// until the owner thread of every handle that `start_with` made has ended: a process that
-/// exits while such a thread still closes the profile can fault inside the C libraries that
-/// finish with it, and the test would fail with a signal after it passed.
+/// A future that ends with the panic of the future it polls, as a value, so the caller decides
+/// when the panic goes on.
+struct CatchPanic<F>(Pin<Box<F>>);
+
+impl<F: Future> Future for CatchPanic<F> {
+    type Output = Result<F::Output, Box<dyn Any + Send>>;
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        match catch_unwind(AssertUnwindSafe(|| self.0.as_mut().poll(context))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Err(panic) => Poll::Ready(Err(panic)),
+        }
+    }
+}
+
+/// Waits for `future` at most [`PATIENCE`]. The outermost call also waits, once `future` is done
+/// or panicked, until the owner thread of every handle that `start_with` made has ended: a
+/// process that exits while such a thread still closes the profile can fault inside the C
+/// libraries that finish with it, and the test would fail with a signal instead of its message.
+/// A panic of `future`, and a wait that ran out, go on to the caller after that wait.
 pub(super) async fn within<T>(future: impl Future<Output = T>) -> T {
     DEPTH.set(DEPTH.get() + 1);
-    let output = timeout(&TokioTimer, PATIENCE, future)
-        .await
-        .expect("the owner thread answers in time");
+    let outcome = CatchPanic(Box::pin(timeout(&TokioTimer, PATIENCE, future))).await;
     DEPTH.set(DEPTH.get() - 1);
     if DEPTH.get() == 0 {
         for ending in STARTED.take() {
             let _ = timeout(&TokioTimer, ENDING, ending).await;
         }
     }
-    output
+    match outcome {
+        Ok(output) => output.expect("the owner thread answers in time"),
+        Err(panic) => resume_unwind(panic),
+    }
 }
 
 /// Waits until `condition` holds, at most [`PATIENCE`].
@@ -185,4 +206,26 @@ pub(super) fn card_of(account: &AccountId) -> ContactCard {
         &[card_address()],
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn a_panic_inside_within_reaches_the_caller_only_after_the_owner_thread_ended() {
+    let mut ended = None;
+    let outcome = CatchPanic(Box::pin(within(async {
+        let home = Home::new();
+        let handle = start(&home, &Script::new()).await;
+        ended = Some(handle.shared.wait_ended());
+        panic!("a failed assertion of a test, with the handle alive");
+    })))
+    .await;
+
+    assert!(outcome.is_err(), "the panic goes on to the caller");
+    let mut ended = Box::pin(ended.expect("the closure ran up to its panic"));
+    let polled = ended
+        .as_mut()
+        .poll(&mut Context::from_waker(std::task::Waker::noop()));
+    assert!(
+        matches!(polled, Poll::Ready(Ok(()))),
+        "the owner thread had ended when the panic arrived"
+    );
 }

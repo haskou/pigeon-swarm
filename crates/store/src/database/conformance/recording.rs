@@ -35,6 +35,10 @@ impl RecordBackend for Recording {
         self.note("names_with_prefix");
         self.inner.names_with_prefix(prefix)
     }
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.note("sum_value_lengths");
+        self.inner.sum_value_lengths(first, end)
+    }
     fn scan_set(&self) -> Result<SetScan, StoreError> {
         self.note("scan_set");
         self.inner.scan_set()

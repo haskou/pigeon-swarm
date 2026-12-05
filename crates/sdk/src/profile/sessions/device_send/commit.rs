@@ -14,12 +14,20 @@
 //! 3.2, `trust.rs`): an identity change marked while the message was sealed
 //! blocks a verified contact. A blob whose commit fails is dropped with nothing
 //! written, and the caller reads again (`SWAP_ROUNDS` rounds).
+//!
+//! A send that is to be kept (`queue.rs`) writes its copy in the same
+//! transaction as the session row: the blob is the only copy once the ratchet
+//! moved, so the step and the copy are stored together or not at all, and a
+//! cap of the outbox that is reached there rolls both back.
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
 use pigeon_store::sessions::SessionRows;
 
-use super::{Profile, before_send_commit};
+use super::{
+    Profile, before_send_commit,
+    queue::{QueueCopy, refusal_of},
+};
 use crate::{
     error::SdkError,
     profile::{
@@ -70,16 +78,22 @@ impl Profile {
     /// returned only after the write succeeded, else the caller reads again.
     /// `target.device` must still be the active holder of its id in
     /// `target.basis`, and only then may a write grant go with `content`
-    /// (`devices/grants/send.rs`).
+    /// (`devices/grants/send.rs`). With a `queue`, the sealed blob is stored
+    /// as a queued copy for `target.device` in the same transaction, so a copy
+    /// the caller then fails to send is sent again by the drain.
     pub(super) fn seal_and_commit(
         &self,
         conversation: &mut OutboundConversation,
         content: &SendContent<'_>,
         own_records: &PublishedRecords,
         target: DeviceAndBasis<'_>,
+        queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
         let DeviceAndBasis { basis, device } = target;
         ensure_holder(basis, device)?;
+        // Before the seal: a clock that cannot stamp the copy refuses the send
+        // before the ratchet moves.
+        let enqueued_at = queue.map(|_| self.outbox_now()).transpose()?.unwrap_or(0);
         let blob = self.seal_content(conversation, content, own_records, target)?;
         before_send_commit();
         let mut blocked = None;
@@ -91,8 +105,13 @@ impl Profile {
             }
             conversation
                 .commit(&mut SessionRows::new(transaction))
-                .map_err(session_commit_error)
-        })?;
+                .map_err(session_commit_error)?;
+            match queue {
+                Some(queue) => self.enqueue_in(transaction, device, queue, &blob, enqueued_at),
+                None => Ok(()),
+            }
+        })
+        .map_err(refusal_of)?;
         blocked.map_or(Ok(blob), Err)
     }
 }

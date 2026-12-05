@@ -119,7 +119,10 @@ pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
 };
 pub use linking_code::{LinkingCode, LinkingCodeError};
-pub use messenger::{Messenger, Receiver};
+pub use messenger::{
+    DeliveryState, DroppedReason, FailedReason, MessageId, Messenger, OutboxCap, QueuedCopyRef,
+    Receiver, ResendReport,
+};
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};

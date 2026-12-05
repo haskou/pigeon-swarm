@@ -5,16 +5,18 @@
 //! [`StoreError`] holds the errors of the database and the file system itself
 //! and wraps one family enum per responsibility (key files, identity, prekeys,
 //! contacts, sessions, own records, the profile format, own-device state,
-//! mailboxes, batch sequences); a new variant goes into its family.
+//! mailboxes, batch sequences, the chat history, the outbox); a new variant goes into its family.
 
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use thiserror::Error;
 
 mod batch_sequence;
 mod contact;
+mod history;
 mod identity;
 mod key_file;
 mod mailbox;
+mod outbox;
 mod own_device;
 mod own_record;
 mod prekey;
@@ -23,9 +25,11 @@ mod session;
 
 pub use batch_sequence::BatchSequenceError;
 pub use contact::ContactError;
+pub use history::HistoryError;
 pub use identity::IdentityError;
 pub use key_file::KeyFileError;
 pub use mailbox::MailboxError;
+pub use outbox::OutboxError;
 pub use own_device::OwnDeviceError;
 pub use own_record::OwnRecordError;
 pub use prekey::PrekeyError;
@@ -113,6 +117,12 @@ pub enum StoreError {
     /// The batch sequence sent to a node peer.
     #[error(transparent)]
     BatchSequence(#[from] BatchSequenceError),
+    /// The rows, the counter and the page reads of the local chat history.
+    #[error(transparent)]
+    History(#[from] HistoryError),
+    /// The queued sealed copies, their delivery state and their caps.
+    #[error(transparent)]
+    Outbox(#[from] OutboxError),
 }
 
 /// The code of a [`StoreError::BackendFault`] as the end of its text: ` <code>`

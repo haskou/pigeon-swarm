@@ -14,7 +14,8 @@ use super::{
 use crate::{
     ContactCard,
     handle::{
-        GatePassword, LinkConfirmation, LinkingCodeText, OutgoingText, TypedSafetyNumber,
+        GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText, OutgoingText,
+        TypedSafetyNumber,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -22,6 +23,8 @@ use crate::{
         receivers::{ReceiverId, ReceiverIds, Receivers},
         wire::Slot,
     },
+    identifiers::{AccountId, DeviceId},
+    messenger::MessageId,
     profile::devices::own_observation::tests::Scene,
 };
 
@@ -195,6 +198,58 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
+/// The commands of the local history: one read and one delete, each a short store call.
+fn history_rows(account: &AccountId) -> Vec<Row> {
+    vec![
+        (
+            "HistoryPage",
+            Command::HistoryPage {
+                account: Slot::new(*account),
+                cursor: Slot::new(None),
+                size: Slot::new(HistoryPageSize::default()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "DeleteConversation",
+            Command::DeleteConversation {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
+/// The commands of the durable outbox: one store read and one resend, which is a `Whole` command
+/// because a copy must not stop between the node taking it and its row saying so.
+fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
+    vec![
+        (
+            "OutboxState",
+            Command::OutboxState {
+                account: Slot::new(*account),
+                device: Slot::new(DeviceId::new(1).unwrap()),
+                id: Slot::new(MessageId::from_bytes([7; 16])),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ResendQueued",
+            Command::ResendQueued {
+                receiver: Slot::new(receiver()),
+                account: Slot::new(*account),
+                card: Slot::new(card.clone()),
+                network: Slot::new(network(b"public")),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
 /// The commands that run no request: the re-check and the linking state.
 fn state_rows() -> Vec<Row> {
     vec![
@@ -354,10 +409,12 @@ fn receiver_rows() -> Vec<Row> {
 }
 
 /// One command of every kind, with the care the table of ADR 0028 section 2.9 gives it.
-fn every_command(card: &ContactCard) -> Vec<Row> {
+fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard) -> Vec<Row> {
     let mut rows = messenger_rows(card);
     rows.extend(profile_rows(card));
     rows.extend(trust_rows());
+    rows.extend(history_rows(&AccountId::from_crypto(account)));
+    rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
     rows.extend(state_rows());
     rows.extend(linking_rows());
     rows.extend(receiver_rows());
@@ -369,9 +426,9 @@ fn every_command_has_the_care_of_the_table() {
     let scene = Scene::new();
     let card = super::fixture::card_of(&scene.account_id());
 
-    let table = every_command(&card);
+    let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 32, "one row per command");
+    assert_eq!(table.len(), 36, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -382,7 +439,7 @@ fn only_the_reads_the_rotation_run_and_the_offer_may_be_cut_short() {
     let scene = Scene::new();
     let card = super::fixture::card_of(&scene.account_id());
 
-    let cut: Vec<&str> = every_command(&card)
+    let cut: Vec<&str> = every_command(scene.account_id(), &card)
         .into_iter()
         .filter(|(_, command, _)| command.care() == Care::Interruptible)
         .map(|(name, _, _)| name)
@@ -440,6 +497,44 @@ async fn a_send_whose_caller_left_still_completes_at_the_node() {
         assert!(
             handle.rotation_status().await.is_ok(),
             "the owner finished the send and serves on"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_outbox_commands_reach_the_messenger_and_answer_what_it_answers() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        let receiver = handle
+            .publish_inbox(&network(b"public"), &roles())
+            .await
+            .unwrap();
+        let scene = Scene::new();
+        let account = AccountId::from_crypto(scene.account_id());
+        let card = super::fixture::card_of(&scene.account_id());
+
+        let state = handle
+            .outbox_state(
+                &account,
+                DeviceId::new(1).unwrap(),
+                MessageId::from_bytes([7; 16]),
+            )
+            .await;
+        let resent = handle
+            .resend_queued(receiver, &account, &card, &network(b"public"))
+            .await;
+
+        assert_eq!(
+            state.unwrap(),
+            None,
+            "a copy of an account that is no contact never existed"
+        );
+        assert_eq!(
+            resent.unwrap(),
+            crate::ResendReport::default(),
+            "nothing is queued for that account: the messenger counts nothing"
         );
     })
     .await;

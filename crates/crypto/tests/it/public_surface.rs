@@ -648,7 +648,16 @@ fn the_padding_fresh_bytes_have_the_documented_signature() {
     );
 }
 
-/// ADR 0013 rows 32 to 34: the bounded uniform draw takes a closed use, a
+/// ADR 0013 row 35: the id of a queued copy is 16 bytes drawn per call from the
+/// operating system, with no argument.
+#[test]
+fn the_message_id_draw_has_the_documented_signature() {
+    let _: fn() -> [u8; pigeon_crypto::random::message_id::MESSAGE_ID_LEN] =
+        pigeon_crypto::random::message_id::message_id_bytes;
+    assert_eq!(pigeon_crypto::random::message_id::MESSAGE_ID_LEN, 16);
+}
+
+/// ADR 0013 rows 32 to 34 and 36: the bounded uniform draw takes a closed use, a
 /// non-zero bound, the root key and the clock port, and no generator.
 #[test]
 fn the_uniform_draw_has_the_documented_signature() {

@@ -74,7 +74,7 @@ records under a prefix reserved like the sessions namespace (rule 1), inside the
 raw connection to it.
 
 The operations of the trait. The handles keep the operations of today (`Database` six, `Transaction` six, 8 record
-operations and 3 control steps [A1, A2]); each of them is composed of these 12, inside one backend write transaction:
+operations and 3 control steps [A1, A2]); each of them is composed of these 13, inside one backend write transaction:
 
 | # | Operation | Contract |
 |---|---|---|
@@ -90,6 +90,7 @@ operations and 3 control steps [A1, A2]); each of them is composed of these 12, 
 | 10 | `begin` | Opens the one write transaction and takes the write lock at once, so a read, a comparison and a write inside it cannot be split by another writer (rule 5). |
 | 11 | `commit` | All or nothing: the rows and the head of the transaction commit together. |
 | 12 | `rollback` | Drops every write of the transaction. |
+| 13 | `sum_value_lengths(first, end)` | The sum of the stored value lengths, in bytes, of the rows with `first <= name < end`, as a range on the key; 0 for an empty range. The outbox byte cap reads it inside the commit transaction, so two handles on one store cannot drift past the cap. |
 
 Every operation outside a transaction is one transaction of its own. A read inside a transaction sees its own writes,
 so `delete_if_present` removes a record only while its required record is stored, also when `required` was written
@@ -142,7 +143,7 @@ stays in that backend too.
 6. **Protection at rest of the whole record set under the profile's database key** (ADR 0002 section 2.1.1, ADR 0001 section 2.7.2): the values, the
    record names, and the number and order of the names under a prefix are not readable without the key. The names
    carry identities: `contact.v1.<account hex>`, `correspondent.v1.<hex>`, the session names with the device address,
-   `grant.v1.<sender device address>.<network>`. A backend that exposes a name, or the number or order of names under a
+   `grant.v1.<sender device address>.<network>`, `history.v1.<account hex>.m.<index hex>`. A backend that exposes a name, or the number or order of names under a
    prefix, in clear is not an implementation. The same holds for three more things, protected today to the
    granularity of `SQLCipher` (one page of 4 KiB; a long value spills to overflow pages): the length of each value
    (a session size, an attachment size), the total number of records, and which record changes at a write. A backend
@@ -195,7 +196,7 @@ review. The test backend has hooks that
 plant a raw row, a raw head and a raw removal below the tags, and one that makes its container fail its authentication
 (layer 1: an injected error in memory, a page whose HMAC fails on `SQLCipher`); they exist only there.
 
-**Conformance.** The 12 operations, rule 1 and layer 2 of rule 2 are one test suite in `store`, run against `SQLCipher`
+**Conformance.** The 13 operations, rule 1 and layer 2 of rule 2 are one test suite in `store`, run against `SQLCipher`
 and against a test backend that implements the trait with no checks of its own (it proves the suite and rule 1).
 Layer 2 is tested through the planting hooks: an old row put back alone (a partial restore) fails the next open; a row
 whose value is another record's under its own tag fails its read; a head older than the rows fails the open; every
@@ -1098,6 +1099,9 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `link_apply_reply` | `ExistingDevice::apply_reply` (step four, A9), built from the own records like the command line builds it, over the directory of the node the roles name (`roles.named()`, class N; ADR 0021 section 2.13.1), never the node of the own mailbox, which must not learn the account |
 | `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT` |
 | `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
+| `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
+| `outbox_state` | `Messenger::outbox_state`: the state of one queued copy of the durable outbox (ADR 0021 section 2.6.2), read from the profile with no node; the answer is an sdk-owned `DeliveryState`, public data |
+| `resend_queued` | `Messenger::resend_queued` on the receiver the id names: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
 The two rotation drivers that take a future (`run_rotations_while_unlocked` and `run_with_rotation`) are not commands:
 a front end calls `run_due_rotations` at the open and on every `ROTATION_TICK` while the profile is unlocked.
@@ -1184,6 +1188,8 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 | Largest linking code or check code text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new` and `CheckCodeText::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
 | Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
 | Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
+| History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 258 025 bytes of text, about 25.8 MB (section 2.10) |
+| History delete chunk | 100 rows per `delete_name_range` (the page maximum), so a delete never loads more than 100 values at once (section 2.10) |
 | Shutdown | its own signal in the shared state; it never waits behind the queue |
 
 An awaited send would let every waiter hold its command outside the bound, and the Node binding turns each JavaScript call
@@ -1198,7 +1204,8 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `publish_own_profile`, `contact_profile`, `contact_trust`,
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
-`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error` and `close_receiver`: 26 in all, as the
+`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
+`delete_conversation`, `outbox_state` and `resend_queued`: 30 in all, as the
 `match` of `Command::care` in `handle/command.rs` lists them) run to the end whether or not anyone waits, and their
 reply is discarded when nobody waits (a `publish_inbox` whose caller left closes its
 receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. One
@@ -1256,8 +1263,8 @@ every field and `Reply<Type>` for every answer, so a raw field cannot be written
 cannot ride the channel without a line in `handle/classes.rs`. `wire_public!(T)` asserts that `T` has `Debug`;
 `wire_secret!(T)` asserts, with the
 ambiguity trick, that `T` has neither `Debug` nor `Display`. The type's own derives decide, so a class cannot disagree with
-them, and a secret type that gains `Debug` stops compiling. `OutgoingText` and `InboxOutcome` are secret classes:
-message plaintext, in `Zeroizing` buffers, in both directions; `LinkingCodeText` and `GatePassword` are two more (see
+them, and a secret type that gains `Debug` stops compiling. `OutgoingText`, `InboxOutcome` and `HistoryPage` are secret classes:
+message plaintext, in `Zeroizing` buffers, in both directions and in the pages read back from the history; `LinkingCodeText` and `GatePassword` are two more (see
 "Linking"), and `TypedSafetyNumber`, the number a user typed, is another; `Handed` (an outcome with its ticket) and `Ticket` are secret
 too, so the return path holds nothing that prints. Never `Wire`: key types, `Profile`,
 `Messenger`, `Receiver`, `AcceptedReply`, `RotationGrantMessage` and every write grant, `LinkingOffer`, `ConfirmedOffer`,
@@ -1265,7 +1272,7 @@ too, so the return path holds nothing that prints. Never `Wire`: key types, `Pro
 `DeviceSigner`, `IntroSigner` and `SendPermit`. `Password` (the crypto type) is never `Wire`; `GatePassword` is
 `wire_secret`, spent by one `link_send`. `sdk` has no `serde`
 dependency outside its tests, so `Serialize` cannot be named in product code; unit tests with the `implements!` probe
-(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `LinkingCodeText`, `GatePassword` and `TypedSafetyNumber` to none of
+(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `LinkingCodeText`, `GatePassword` and `TypedSafetyNumber` to none of
 `Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
 holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
 public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside is a
@@ -1274,7 +1281,7 @@ without `skip_all`.
 
 **Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Trust` (the refusal of a trust command, unchanged), `Closed`, `Busy`, `Spawn`, `OpenFailed`,
 `UnknownReceiver`, `ReceiverExists`, `ReceiverLimit`, `RecheckRunning`, `ReceiveWaitTooLong`, `UnknownOffer`,
-`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour` and `ActorPanicked`. A panic on the owner
+`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour`, `HistoryCursorOutOfRange`, `HistoryDamaged` and `ActorPanicked`. A panic on the owner
 thread
 unwinds, which drops the profile (zeroize, lock release); every pending reply gets `Closed` and `close` returns
 `ActorPanicked`. There is no `catch_unwind`, and neither the payload nor the message is logged or returned. The process
@@ -1293,7 +1300,7 @@ spawns a handle implements `LinkingConnector` (refusing) where it has none.
 
 **Claims.** S1: no private or secret key, profile, signer, permit, authorization or grant is on the channel (a public
 device key crosses in `LinkedView`). The secrets that cross are only the `wire_secret` types of `classes.rs`: message
-plaintext (`OutgoingText`, `InboxOutcome`), the linking code text,
+plaintext (`OutgoingText`, `InboxOutcome`, `HistoryPage`), the linking code text,
 the gate password, the typed safety number, and `Handed` and `Ticket`. The profile, the keys, the receivers, the messenger and every
 guard are built on the owner thread and die there; the command set is closed (the compile-fail cases of
 `wire_*` and the list in `classes.rs`). S2: the receivers drop before the re-check and the messenger, the messenger before
@@ -1305,6 +1312,87 @@ them). S4: the owner thread logs and returns no panic payload. S5: message plain
 S6: the handle adds no accessor to an offer, an authorization or a
 grant; the `UserAuthorization` is made and spent inside `link_send` and never crosses; a refused gate ends its offer; a
 late command of an ended offer touches nothing of the next (`UnknownOffer`).
+
+### 2.10 The local chat history
+
+A conversation with a contact is kept on the device, in the profile store and nowhere else: one record family of
+`crates/store` (placement rule 5, a persistence-only invariant), so every row is under the record tag and the record-set
+sum of ADR 0002 section 2.12 and inside `SQLCipher` like every other record. No new table, no new key and no new
+construction: the `HistoryKey` of ADR 0019 is for swarm objects and is not used.
+
+**Layout** (`crates/store/src/history.rs`, `history/`):
+
+| Record | Value |
+|---|---|
+| `history.v1.<account hex>.m.<index 16 hex>` | one message, written once (`put_if_absent`; a row already there is `HistoryDamaged`): format `0x01`, direction (`0x01` sent, `0x02` received), the local time in milliseconds as `u64` big endian, then the text (1 to `MAX_TEXT_BYTES` = 258 025 bytes of strict UTF-8, the text rule of `pigeon_proto::payload_envelope`; 11 to 258 035 bytes in all) |
+| `history.v1.<account hex>.n` | the index the next message takes, 8 bytes, `u64` big endian |
+
+The names use lower-case hex of a fixed width and are computed, never parsed back, so one message has one name. The prefix
+`history.` is reserved: the generic writers and deleters of `Database` and `Transaction` refuse it
+(`HistoryError::ReservedRecordName`), and only the history module writes and removes it, through the crate-private
+`RawRecords`. Nothing else is stored: no envelope, padding,
+ciphertext, blob, session or ratchet state, grant, prekey, key or sender device id.
+
+**Absence rule** (section 2.5.9). A missing counter is a conversation with no message yet: the first write creates it with
+0. A missing counter while row 0 exists is not read as "empty": the write-once insert of row 0 fails and the write is
+`HistoryDamaged`. The rows of a conversation are contiguous `0..n`, so a page read that does not find exactly the names it
+expects, in order, is `HistoryDamaged` too. A stored row or counter that is not exactly what the writer writes is
+`HistoryMalformed` and fails the whole page read. A delete is the way out of a damaged conversation: it removes whatever
+exists in the chunks of `0..n` and the one bounded chunk `[n, n + 100)` past the counter (where a stray row that blocks the
+next write would sit), then the counter, and returns `Ok`. A gap cannot be planted from outside (row tag and keyed set sum, checked at
+every open), so a damaged conversation comes only from a defect of the module. A counter that is not 8 bytes stays
+`HistoryMalformed` for a delete too, and only removing the profile clears it.
+
+**Who is the contact.** The key of a conversation is the `AccountId`. A received message is written with the account of the
+`ConfirmedSender` that `core` mints (section 2.6): the session authenticated it and a fetched `DeviceList` confirmed it, so
+`record_received` takes the token and no account argument. A sent message is written with the account the send proved
+(`resolve_at_answering_node`), never the claim of the card (`record_sent` takes the `AccountId`). Never the account claimed in
+a clear header, the identity key alone or a device id.
+
+**What is written, and when.** One row per received message, written in `Profile::received_holding` (the one choke that
+every caller reaches, after the ratchet commit) only when the outcome is a `Received::Message` of a confirmed sender: a refused
+blob, a control message, a linking message, a message of an own device (a sibling) and an unconfirmed message
+(`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) are never stored. One row per send, written once after
+the device loop of `Messenger::deliver`, only for a text and only when the enqueue transaction of some device committed (a copy is queued,
+whether a node has taken it yet or not; the durable outbox sends it again until one does); a send that
+queued nothing writes nothing, and a grant-only `accept` writes nothing. The write is a transaction of its own and is not atomic
+with the ratchet step, so a failed write never loses the text and never fails the send: the text is handed out as before, with
+a typed `HistoryWriteError` (`Damaged` or `Unavailable`) beside it (`MessageSender::history_error` on a received message,
+`SendReport::history_error` on a send), logged without text, account or index. There is no retry: a second write for one
+opened blob would break "once per blob".
+
+**Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `n`, write row
+`n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries no sender time,
+and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes
+`[max(0, c - k), c)` newest first, where `c` is the cursor or `n` for the first page, read with one `read_name_range` over at most
+`k` names. The next cursor is the lowest index returned if it is above 0, else none. A cursor above `n` is
+`CursorOutOfRange` before any row is read, and cursor 0 is an empty page. The cursor is a `u64` newtype that the sdk never
+computes with. The counter is incremented with `checked_add` (`HistoryCounterOverflow`).
+
+**Values.** Page size: 50 by default, 1 to 100 (`HistoryPageSize`, refused at the call before it is queued); the worst page is 100 x
+258 035 bytes, about 25.8 MB. Delete chunk: 100 rows (`MAX_PAGE_ROWS`). A conversation is deleted in one transaction, walking the
+indexes in chunks of 100 with `delete_name_range` and then removing the counter, never one range over the whole conversation
+(`delete_name_range` loads and tags every value it removes). Removing the profile removes the database file and so the
+history. The history is read by the owner thread through `history_page` and `delete_conversation` (section 2.9); `HistoryPage` is a
+secret-class wire type: no `Debug`, `Display`, `Clone` or `Serialize`, and the text is in `Zeroizing` buffers from the row to the
+caller.
+
+**Cost at the unlock (measured).** `Database::open` reads and checks every row (ADR 0002 section 2.12), so the time of an unlock grows
+with the size of the history. `crates/store/tests/it/history/unlock.rs` (ignored, run by hand with `--run-ignored only
+--no-capture`) writes 10 000 messages of one conversation and reopens the file; the time is printed, never asserted. Machine class:
+AMD Ryzen 7 7800X3D, 8 cores and 16 threads, 32 GB, Linux, inside the Docker image of the repository. It is the time of
+`Database::open` only: the key derivation of the unlock (Argon2id) is not in it.
+
+| Rows in one conversation | File | Open, dev profile | Open, release profile | Same open, no history (dev) |
+|---|---|---|---|---|
+| 10 000 of 256 bytes of text | 5.1 MB | 41 ms | 45 ms | 1.1 ms |
+| 10 000 of 4 KiB of text | 46.8 MB | 900 ms | 171 ms | 1.1 ms |
+
+There is no automatic limit on the size of a history (a silent deletion is a loss of data); the bound of the open time and the
+retention are the work of the card PS-1797 (M2.0a).
+
+**Not here.** Deleting a contact (it calls `delete_conversation` in its own transaction; M2.0a), a retention cap, the history of
+the own account, attachments, search and a second index.
 
 ## 3. Consequences
 

@@ -22,7 +22,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::error::{ContactError, SessionError, StoreError};
 
-use super::{Sealing, first_send::LearnedInSend};
+use super::{QueueCopy, Sealing, first_send::LearnedInSend};
 use crate::profile::transaction::SWAP_ROUNDS;
 use crate::profile::{
     Profile,
@@ -48,6 +48,7 @@ enum NewState {
 struct SendPlan<'a> {
     content: &'a SendContent<'a>,
     new_state: NewState,
+    queue: Option<&'a QueueCopy>,
 }
 
 /// How a send that must not start a new state ended without an error.
@@ -69,10 +70,12 @@ impl Profile {
         device: PeerDevice<'_>,
         content: &SendContent<'_>,
         clock: Arc<dyn Clock>,
+        queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
         let plan = SendPlan {
             content,
             new_state: NewState::Start,
+            queue,
         };
         let sealed = self
             .seal_in_rounds(account, directory, device, None, &plan, clock)
@@ -102,9 +105,12 @@ impl Profile {
             peer: holder.account_id(),
             device_id: holder.device_id(),
         };
+        // The answer to a message request is not kept: it is sealed on the
+        // session of its sender and sent in the same call.
         let plan = SendPlan {
             content,
             new_state: NewState::Refuse,
+            queue: None,
         };
         self.seal_in_rounds(account, directory, device, Some(*holder), &plan, clock)
             .await
@@ -149,6 +155,7 @@ impl Profile {
             content: plan.content,
             own_records: &own_records,
             clock: &clock,
+            queue: plan.queue,
         };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SWAP_ROUNDS {
@@ -220,6 +227,7 @@ impl Profile {
                             basis: &basis,
                             device: &remote,
                         },
+                        sealing.queue,
                     ) {
                         // The current state went stale: a new state starts
                         // from a bundle, in this record (R4).

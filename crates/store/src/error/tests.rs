@@ -44,6 +44,14 @@ fn a_family_variant_converts_into_the_store_error_that_wraps_it() {
         StoreError::from(BatchSequenceError::NodePeerIdInvalid),
         StoreError::BatchSequence(BatchSequenceError::NodePeerIdInvalid)
     );
+    assert_eq!(
+        StoreError::from(HistoryError::HistoryDamaged),
+        StoreError::History(HistoryError::HistoryDamaged)
+    );
+    assert_eq!(
+        StoreError::from(OutboxError::ReservedRecordName),
+        StoreError::Outbox(OutboxError::ReservedRecordName)
+    );
 }
 
 #[test]
@@ -59,6 +67,10 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
     assert_eq!(
         StoreError::Mailbox(MailboxError::SenderAddressInvalid).to_string(),
         "the sender device address is not canonical"
+    );
+    assert_eq!(
+        StoreError::History(HistoryError::CursorOutOfRange).to_string(),
+        "the history cursor is above the end of the conversation"
     );
 }
 

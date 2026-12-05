@@ -36,6 +36,10 @@ pub(super) const CASES: &[(&str, Case)] = &[
         names_with_prefix,
     ),
     (
+        "sum_value_lengths adds the stored lengths of a range",
+        sum_value_lengths,
+    ),
+    (
         "a failed transaction stores no row and no head",
         all_or_nothing,
     ),
@@ -235,6 +239,61 @@ fn names_with_prefix(store: &dyn Planting, key: &DatabaseKey) {
     assert_eq!(
         ok(database.names_with_prefix("p-"), "names"),
         ["p-a", "p-b"]
+    );
+    // The edges of the range: the prefix itself and the largest character are
+    // under it; the next character after the prefix, and shorter names, are not.
+    for name in [
+        "e-",
+        "e-a",
+        "e-\u{10FFFF}",
+        "e.",
+        "e,",
+        "e",
+        "d-z",
+        "z\u{10FFFF}",
+        "z\u{10FFFF}b",
+        "{",
+        "za",
+    ] {
+        ok(database.put(name, b"v"), name);
+    }
+    assert_eq!(
+        ok(database.names_with_prefix("e-"), "edges"),
+        ["e-", "e-a", "e-\u{10FFFF}"]
+    );
+    assert_eq!(
+        ok(
+            database.names_with_prefix("z\u{10FFFF}"),
+            "largest character"
+        ),
+        ["z\u{10FFFF}", "z\u{10FFFF}b"]
+    );
+    assert_eq!(
+        ok(database.names_with_prefix("e-b"), "none"),
+        Vec::<String>::new()
+    );
+    let all = ok(database.names_with_prefix(""), "empty prefix");
+    for name in ["p-a", "q-a", "{", "za"] {
+        assert!(all.iter().any(|held| held == name), "{name}");
+    }
+}
+
+fn sum_value_lengths(store: &dyn Planting, key: &DatabaseKey) {
+    let database = create(store, key);
+    let handle = raw(store);
+    assert_eq!(ok(handle.sum_value_lengths("s-", "s."), "empty"), 0);
+    for (name, bytes) in [("s-1", 3), ("s-2", 5), ("s.", 7), ("s,", 11), ("s-", 13)] {
+        ok(database.put(name, &vec![0xAB; bytes]), name);
+    }
+    // `s-` and `s-1` and `s-2` are inside `s-` to `s.`; `s.` and `s,` are not.
+    assert_eq!(ok(handle.sum_value_lengths("s-", "s."), "range"), 21);
+    assert_eq!(ok(handle.sum_value_lengths("s-1", "s-2"), "one row"), 3);
+    assert_eq!(ok(handle.sum_value_lengths("s.", "s-"), "reversed"), 0);
+    // The sum reads the stored value, so a replaced value counts at its new length.
+    ok(database.put("s-1", &[1]), "replace");
+    assert_eq!(
+        ok(handle.sum_value_lengths("s-", "s."), "after replace"),
+        19
     );
 }
 

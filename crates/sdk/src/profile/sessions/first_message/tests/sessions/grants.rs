@@ -68,6 +68,7 @@ pub(super) async fn accept_and_seal(
                 &SdkNetworkId::from_proto(public()),
                 SdkSizeClass::MailboxPut,
                 clock(),
+                None,
             )
             .await;
         sealed.push((device, blob));
@@ -142,6 +143,7 @@ async fn grant_only_in<N: DirectoryNode>(
             &SdkNetworkId::from_proto(network.clone()),
             SdkSizeClass::MailboxPut,
             clock(),
+            None,
         )
         .await
 }

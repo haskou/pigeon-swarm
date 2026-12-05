@@ -74,9 +74,35 @@ const READ_RANGE: &str =
 /// `LIKE` or a `substr` would scan the table.
 pub(super) const DELETE_NAME_RANGE: &str = "DELETE FROM records WHERE name >= ?1 AND name < ?2";
 
-/// The names under a prefix, in name order.
-const NAMES_WITH_PREFIX: &str =
-    "SELECT name FROM records WHERE substr(name, 1, length(?1)) = ?1 ORDER BY name";
+/// The sum of the stored value lengths of a range, on the same bounds as
+/// [`READ_RANGE`]; `length()` of a blob is its byte count.
+pub(super) const SUM_VALUE_LENGTHS: &str =
+    "SELECT COALESCE(SUM(length(value)), 0) FROM records WHERE name >= ?1 AND name < ?2";
+
+/// The names under a prefix, in name order, as the range from the prefix to
+/// [`prefix_end`] on the primary key, like [`READ_RANGE`]; a `LIKE` or a
+/// `substr` would scan the table.
+pub(super) const NAMES_IN_PREFIX_RANGE: &str =
+    "SELECT name FROM records WHERE name >= ?1 AND name < ?2 ORDER BY name";
+
+/// Every name from a bound on, for a prefix with no end ([`prefix_end`] is
+/// `None`): the empty prefix.
+const NAMES_FROM: &str = "SELECT name FROM records WHERE name >= ?1 ORDER BY name";
+
+/// The first string after every string that starts with `prefix`: the prefix
+/// with its last character replaced by the next one (a trailing largest
+/// character is dropped first, and a surrogate gap is skipped). `None` when
+/// every string from `prefix` on starts with it, which is only the empty prefix.
+pub(super) fn prefix_end(prefix: &str) -> Option<String> {
+    let mut end = prefix.to_owned();
+    while let Some(last) = end.pop() {
+        if let Some(next) = (u32::from(last) + 1..=u32::from(char::MAX)).find_map(char::from_u32) {
+            end.push(next);
+            return Some(end);
+        }
+    }
+    None
+}
 
 /// The write of one row, replacing the row of that name.
 const WRITE: &str = "INSERT INTO records (name, seq, tag, value) VALUES (?1, ?2, ?3, ?4) \
@@ -204,12 +230,26 @@ impl RecordBackend for SqlCipherBackend {
             .collect()
     }
 
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.checked.run(|connection| {
+            let sum: i64 =
+                connection.query_row(SUM_VALUE_LENGTHS, [first, end], |row| row.get(0))?;
+            u64::try_from(sum).map_err(|_| StoreError::RecordSetAuthentication)
+        })
+    }
+
     fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         self.checked.run(|connection| {
-            let mut statement = connection.prepare(NAMES_WITH_PREFIX)?;
-            let names = statement
-                .query_map([prefix], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
+            let names = match prefix_end(prefix) {
+                Some(end) => connection
+                    .prepare(NAMES_IN_PREFIX_RANGE)?
+                    .query_map([prefix, end.as_str()], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?,
+                None => connection
+                    .prepare(NAMES_FROM)?
+                    .query_map([prefix], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?,
+            };
             Ok(names)
         })
     }

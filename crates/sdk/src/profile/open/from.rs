@@ -7,6 +7,7 @@
 
 use std::{path::Path, sync::Mutex};
 
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::{
     account::AccountId,
     local_protection::{RootKey, UnlockedKind},
@@ -34,6 +35,7 @@ use crate::profile::{
     key_unlock::{remove_other_locators, unlock},
     open::staging::CreatedBy,
     prekeys::mark_held_ids_used,
+    sessions::device_send::QueueDrop,
     stored_seed::{self, SeedSource},
 };
 
@@ -123,7 +125,12 @@ impl Profile {
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.
         mark_held_ids_used(&database, &vault, device.registration_id(), device_id)?;
-        let (events, contact_events) = read_notices_and_sweep(&database, &account_id)?;
+        // The sweeps drop queued copies with the defaults of the outbox, which
+        // a profile holds until a setting is made: the settings only bound the
+        // status records the drop leaves.
+        let outbox_settings = OutboxSettings::default();
+        let queue_drop = QueueDrop::at(outbox_settings, environment.wall_clock_handle().as_ref());
+        let (events, contact_events) = read_notices_and_sweep(&database, &account_id, &queue_drop)?;
         clean_up_key_files(files, &mut lock, token, environment);
         Ok(Self {
             signer: DeviceSigner::new(device),
@@ -135,6 +142,7 @@ impl Profile {
             wall_clock: environment.wall_clock_handle(),
             timer: environment.timer_handle(),
             rotation_delay: Mutex::new(CoreRotationDelay::default()),
+            outbox_settings: Mutex::new(outbox_settings),
             database,
             events,
             lists_fetched: ListsFetched::default(),
@@ -153,6 +161,7 @@ impl Profile {
 fn read_notices_and_sweep(
     database: &Database,
     account_id: &AccountId,
+    queue_drop: &QueueDrop,
 ) -> Result<(EventHub, ContactEventHub), ProfileError> {
     // The pending notices are reported at every unlock, before any network
     // request (ADR 0027 section 2.4); read from the store only.
@@ -163,11 +172,11 @@ fn read_notices_and_sweep(
     // The sessions of every key a contact holds as revoked go before the
     // profile is returned: no send or receive can meet one (ADR 0011 section
     // 2.6 point 6.5). Still before the key files are cleaned up.
-    revoked_rows::sweep(database)?;
+    revoked_rows::sweep(database, queue_drop)?;
     // The same for the keys the own lists hold as revoked: a sibling that
     // was revoked keeps no session and no grant here either (point 6 for an
     // owner device; the transaction of an observation covers the rest).
-    own_revoked_rows::sweep_own(database, account_id)?;
+    own_revoked_rows::sweep_own(database, account_id, queue_drop)?;
     Ok((events, contact_events))
 }
 

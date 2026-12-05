@@ -28,17 +28,17 @@ use crate::support::{
 };
 
 mod identity_change;
-mod nodes;
+pub(crate) mod nodes;
 
 const WAIT: Duration = Duration::from_secs(30);
 
 /// A device in a test: its messenger, the one receiver of its own mailbox and
 /// intro queue, and the card that reaches it.
-struct Device<'profile, C: NodeConnector + DirectoryConnector> {
-    contact: &'profile Contact,
-    messenger: Messenger<'profile, C>,
-    inbox: Receiver<'profile, C::Own, C::Outbound>,
-    card: ContactCard,
+pub(crate) struct Device<'profile, C: NodeConnector + DirectoryConnector> {
+    pub(crate) contact: &'profile Contact,
+    pub(crate) messenger: Messenger<'profile, C>,
+    pub(crate) inbox: Receiver<'profile, C::Own, C::Outbound>,
+    pub(crate) card: ContactCard,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C>
@@ -46,7 +46,7 @@ where
     <C as DirectoryConnector>::Node: 'profile,
 {
     /// Publishes the inbox of `contact` at `roles` and writes its card.
-    async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
+    pub(crate) async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
         let messenger = Messenger::new(connector, &contact.profile, Arc::new(SystemClock)).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
@@ -58,14 +58,14 @@ where
         }
     }
 
-    async fn send(&mut self, to: &ContactCard, text: &[u8]) -> SendReport {
+    pub(crate) async fn send(&mut self, to: &ContactCard, text: &[u8]) -> SendReport {
         self.messenger
             .send(&mut self.inbox, to, &network(), text)
             .await
             .unwrap()
     }
 
-    async fn accept(&mut self, to: &ContactCard) -> SendReport {
+    pub(crate) async fn accept(&mut self, to: &ContactCard) -> SendReport {
         self.messenger
             .accept(&mut self.inbox, to, &network())
             .await
@@ -73,7 +73,7 @@ where
     }
 
     /// The next message, skipping control messages.
-    async fn next_message(&mut self) -> Vec<u8> {
+    pub(crate) async fn next_message(&mut self) -> Vec<u8> {
         message(self.next_outcome().await).to_vec()
     }
 
@@ -93,7 +93,7 @@ where
     }
 
     /// Waits until a control message (a grant-only message) was read.
-    async fn next_control(&mut self) {
+    pub(crate) async fn next_control(&mut self) {
         loop {
             if matches!(
                 self.inbox
@@ -108,7 +108,7 @@ where
     }
 
     /// How many write grants this device holds.
-    fn grants_held(&self) -> usize {
+    pub(crate) fn grants_held(&self) -> usize {
         self.contact
             .profile
             .received_grants_for_test()
@@ -117,15 +117,17 @@ where
     }
 }
 
-fn roles_of(address: &str) -> NodeRoles {
+pub(crate) fn roles_of(address: &str) -> NodeRoles {
     NodeRoles::choose(&[address.to_owned()]).unwrap()
 }
 
 /// Alice sent a first message to Bob (through his intro queue, no grant exists
 /// yet) and Bob, who read it, accepted her: Alice holds the grant of Bob's
 /// mailbox.
-async fn bob_has_granted_alice<'a, 'b, A, B>(alice: &mut Device<'a, A>, bob: &mut Device<'b, B>)
-where
+pub(crate) async fn bob_has_granted_alice<'a, 'b, A, B>(
+    alice: &mut Device<'a, A>,
+    bob: &mut Device<'b, B>,
+) where
     A: NodeConnector + DirectoryConnector,
     B: NodeConnector + DirectoryConnector,
     <A as DirectoryConnector>::Node: 'a,

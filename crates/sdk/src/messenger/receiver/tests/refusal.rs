@@ -6,7 +6,14 @@
 //! review.
 
 use pigeon_core::{
-    envelope::EnvelopeError, error::CoreError, frame::FrameError, padding::PaddingError,
+    envelope::EnvelopeError,
+    error::CoreError,
+    frame::FrameError,
+    outbox::{
+        settings::CapKind,
+        state::{TransitionRefused, Trigger},
+    },
+    padding::PaddingError,
 };
 use pigeon_crypto::{
     error::{
@@ -19,8 +26,9 @@ use pigeon_crypto::{
 };
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
-    BatchSequenceError, ContactError, IdentityError, KeyFileError, MailboxError, OwnDeviceError,
-    OwnRecordError, PrekeyError, ProfileFormatError, SessionError, StoreError,
+    BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
+    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SessionError,
+    StoreError,
 };
 
 use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
@@ -297,6 +305,23 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed),
     StoreError::BatchSequence(BatchSequenceError::BatchSequenceNotHigher),
     StoreError::BatchSequence(BatchSequenceError::BatchSequenceChanged),
+    StoreError::History(HistoryError::HistoryDamaged),
+    StoreError::History(HistoryError::HistoryMalformed),
+    StoreError::History(HistoryError::CursorOutOfRange),
+    StoreError::History(HistoryError::HistoryCounterOverflow),
+    StoreError::History(HistoryError::ReservedRecordName),
+    StoreError::History(HistoryError::PageSizeOutOfRange),
+    StoreError::Outbox(OutboxError::ReservedRecordName),
+    StoreError::Outbox(OutboxError::OutboxFull(CapKind::Device)),
+    StoreError::Outbox(OutboxError::CopyInvalid),
+    StoreError::Outbox(OutboxError::AddressInvalid),
+    StoreError::Outbox(OutboxError::RecordMalformed),
+    StoreError::Outbox(OutboxError::Transition(TransitionRefused {
+        from: None,
+        trigger: Trigger::NodeAccepted,
+    })),
+    StoreError::Outbox(OutboxError::NotAnEnding),
+    StoreError::Outbox(OutboxError::SequenceExhausted),
     StoreError::KeyRefused,
     StoreError::NoEncryption,
     StoreError::StorageMissingOrPresent,

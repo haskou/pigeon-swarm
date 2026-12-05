@@ -181,6 +181,7 @@ const fn route_of(delivery: &Delivery) -> &'static str {
         Delivery::Put => "put",
         Delivery::Intro => "intro",
         Delivery::Unreachable(_) => "unreachable",
+        Delivery::Queued => "queued",
         Delivery::Failed(_) => "failed",
     }
 }
@@ -684,9 +685,10 @@ mod tests {
             route_of(&Delivery::Put),
             route_of(&Delivery::Intro),
             route_of(&Delivery::Unreachable(DeviceUnreachable { device })),
+            route_of(&Delivery::Queued),
             route_of(&Delivery::Failed(SdkError::ClockUnusable)),
         ];
-        assert_eq!(routes, ["put", "intro", "unreachable", "failed"]);
+        assert_eq!(routes, ["put", "intro", "unreachable", "queued", "failed"]);
     }
 
     /// `show` is the step between the notices and the user: the notices of the

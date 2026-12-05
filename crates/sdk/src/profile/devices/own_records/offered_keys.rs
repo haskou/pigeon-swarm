@@ -366,7 +366,12 @@ impl Profile {
                 before.as_ref(),
             )?;
             if kept.transition.is_none() {
-                own_revoked_rows::delete_keep_revocations(transaction, pin.as_ref(), &new)?;
+                own_revoked_rows::delete_keep_revocations(
+                    transaction,
+                    pin.as_ref(),
+                    &new,
+                    &self.queue_drop(),
+                )?;
             }
             let observed = kept
                 .transition

@@ -217,6 +217,7 @@ impl Peer {
                 &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),
+                None,
             )
             .await
             .unwrap()

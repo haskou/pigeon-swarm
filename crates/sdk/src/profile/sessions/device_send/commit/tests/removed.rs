@@ -69,6 +69,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
                 basis: &basis,
                 device: &holder,
             },
+            None,
         )
         .err();
 

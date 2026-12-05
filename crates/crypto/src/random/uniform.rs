@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A uniform whole number below a bound, drawn from the hedged generator (ADR
-//! 0013 section 3.3 rows 32 to 34): the delay before a write-key rotation (spec
-//! section 4.5.7) and the interval and node of a re-check of the own device
-//! list (ADR 0027 O1).
+//! 0013 section 3.3 rows 32 to 34 and 36): the delay before a write-key rotation
+//! (spec section 4.5.7), the interval and node of a re-check of the own device
+//! list (ADR 0027 O1) and the jitter of the wait before a queued copy is sent
+//! again (ADR 0021 section 2.6.2).
 //!
 //! Rejection sampling with no modulo bias (spec section 4.5.7): a try is one
 //! hedged 8-byte value read as a big-endian `u64`; a value in the last `2^64
@@ -29,7 +30,7 @@ const HEDGE_KEY_LEN: usize = 32;
 const TRY_LEN: usize = 8;
 
 /// What a uniform draw is for. Closed: each use has its own registered
-/// domain (spec §3.13.10, ADR 0013 rows 32 to 34), so no caller passes a
+/// domain (spec §3.13.10, ADR 0013 rows 32 to 34 and 36), so no caller passes a
 /// string, and the counters of two uses never share a value space. A new use
 /// is a new variant, a new ADR row and a new registry row: the `match` in
 /// `domain` has no catch-all arm, so a variant without its string does not
@@ -45,6 +46,10 @@ pub enum UniformUse {
     /// The node a re-check of the own device list asks (ADR 0027 O1; ADR
     /// 0013 row 34).
     RecheckNode,
+    /// The wait before the next attempt to send a queued copy to a device,
+    /// drawn between a share of the backoff and the whole backoff (ADR 0013
+    /// row 36).
+    OutboxRetryJitter,
 }
 
 impl UniformUse {
@@ -54,13 +59,14 @@ impl UniformUse {
             Self::RotationDelay => b"pigeon.random.rotation-delay.v1",
             Self::RecheckInterval => b"pigeon.random.recheck-interval.v1",
             Self::RecheckNode => b"pigeon.random.recheck-node.v1",
+            Self::OutboxRetryJitter => b"pigeon.random.outbox-retry-jitter.v1",
         }
     }
 }
 
 /// A whole number below `bound`, uniform over `0..bound`, for `purpose`,
 /// hedged with `HK`, the client hedge key of the unlocked profile of
-/// `root_key` (ADR 0013 section 3.2, rows 32 to 34): the draw stays
+/// `root_key` (ADR 0013 section 3.2, rows 32 to 34 and 36): the draw stays
 /// unpredictable if either the operating system generator or `HK` is good.
 ///
 /// Every try reads the next context of the domain of `purpose` (the process

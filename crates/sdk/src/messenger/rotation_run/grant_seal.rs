@@ -77,6 +77,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                         &SdkNetworkId::from_proto(network.clone()),
                         SizeClass::MailboxPut,
                         Arc::clone(&self.clock),
+                        // The rotation keeps its own pending record and seals
+                        // again on a retry: no copy is queued here.
+                        None,
                     )
                     .await;
                 match blob {

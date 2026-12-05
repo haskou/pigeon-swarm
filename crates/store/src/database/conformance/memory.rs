@@ -144,6 +144,19 @@ impl RecordBackend for MemoryBackend {
         })
     }
 
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.with(false, |data| {
+            if first >= end {
+                return Ok(0);
+            }
+            Ok(data
+                .rows
+                .range::<str, _>((Bound::Included(first), Bound::Excluded(end)))
+                .map(|(_, row)| row.value.len() as u64)
+                .sum())
+        })
+    }
+
     fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         self.with(false, |data| {
             Ok(data

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The local chat history through the owned handle: one conversation read page by page, newest
+//! first, and deleted whole (ADR 0028 sections 2.9 and 2.10).
+//!
+//! The types here are the sdk's own: the store's cursor, message and direction never reach a
+//! caller. A page holds message text, so it is classed secret: no `Debug`, `Display`, `Clone` or
+//! `Serialize`, and the text is wiped on drop. The cursor is a position the last page gave; a
+//! caller keeps it and hands it back, and an old one past the end of a shortened conversation is
+//! [`HandleError::HistoryCursorOutOfRange`].
+
+use std::future::Future;
+
+use pigeon_store::{
+    error::{HistoryError, StoreError},
+    history::{Cursor, Direction, Page, StoredMessage},
+};
+use zeroize::Zeroizing;
+
+use super::{Handle, HandleError, HistoryPageSize, command::Command, wire::Slot};
+use crate::{error::SdkError, identifiers::AccountId, profile::HistoryWriteError};
+
+/// Where a page of a conversation starts: the position the page before it ended at. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryCursor(u64);
+
+impl HistoryCursor {
+    /// The cursor at `position`, as [`HistoryCursor::value`] gave it.
+    #[must_use]
+    pub const fn new(position: u64) -> Self {
+        Self(position)
+    }
+
+    /// The position the cursor stands for.
+    #[must_use]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+
+    /// The cursor as the store holds it.
+    pub(super) const fn to_store(self) -> Cursor {
+        Cursor::new(self.0)
+    }
+}
+
+/// Which way a history message went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two ways of a 1:1 conversation, sent and received, which a front end must each show"
+)]
+pub enum HistoryDirection {
+    /// The user sent it.
+    Sent,
+    /// The contact sent it.
+    Received,
+}
+
+/// One message of a conversation: its direction, the local time it was written at in milliseconds
+/// since 1970 (display only; the wire carries no sender time) and its text. No `Debug`, `Display`,
+/// `Clone` or `Serialize`: it holds message content.
+pub struct HistoryMessage {
+    direction: HistoryDirection,
+    time_ms: u64,
+    text: Zeroizing<Vec<u8>>,
+}
+
+impl HistoryMessage {
+    /// Which way the message went.
+    #[must_use]
+    pub const fn direction(&self) -> HistoryDirection {
+        self.direction
+    }
+
+    /// The local time the message was written at, in milliseconds since 1970.
+    #[must_use]
+    pub const fn time_ms(&self) -> u64 {
+        self.time_ms
+    }
+
+    /// The text: strict UTF-8, the text of a message of the protocol.
+    #[must_use]
+    pub fn text(&self) -> &[u8] {
+        &self.text
+    }
+
+    /// The text, wiped when the buffer drops.
+    #[must_use]
+    pub fn into_text(self) -> Zeroizing<Vec<u8>> {
+        self.text
+    }
+
+    /// The message of a stored one.
+    fn of(stored: StoredMessage) -> Self {
+        let direction = match stored.direction() {
+            Direction::Sent => HistoryDirection::Sent,
+            Direction::Received => HistoryDirection::Received,
+        };
+        let time_ms = stored.time_ms();
+        Self {
+            direction,
+            time_ms,
+            text: stored.into_text(),
+        }
+    }
+}
+
+/// One page of a conversation, newest first. No `Debug`, `Display`, `Clone` or `Serialize`: it holds
+/// messages.
+pub struct HistoryPage {
+    messages: Vec<HistoryMessage>,
+    next: Option<HistoryCursor>,
+}
+
+impl HistoryPage {
+    /// The messages of the page, the newest first.
+    #[must_use]
+    pub fn messages(&self) -> &[HistoryMessage] {
+        &self.messages
+    }
+
+    /// Where the next, older page starts; `None` when this page reaches the first message.
+    #[must_use]
+    pub const fn next_cursor(&self) -> Option<HistoryCursor> {
+        self.next
+    }
+
+    /// The messages and the cursor of the next page.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<HistoryMessage>, Option<HistoryCursor>) {
+        (self.messages, self.next)
+    }
+
+    /// The page of a stored one.
+    pub(super) fn of(page: Page) -> Self {
+        let (messages, next) = page.into_parts();
+        Self {
+            messages: messages.into_iter().map(HistoryMessage::of).collect(),
+            next: next.map(|cursor| HistoryCursor(cursor.value())),
+        }
+    }
+}
+
+/// The error of a history read: a stale cursor and a damaged conversation have a name of their own,
+/// every other failure is the store's, as [`SdkError`].
+pub(super) fn read_error(error: StoreError) -> HandleError {
+    match error {
+        StoreError::History(HistoryError::CursorOutOfRange) => HandleError::HistoryCursorOutOfRange,
+        other if HistoryWriteError::from(other) == HistoryWriteError::Damaged => {
+            HandleError::HistoryDamaged
+        }
+        other => HandleError::Sdk(SdkError::from(other)),
+    }
+}
+
+impl Handle {
+    /// One page of the conversation with `account`, newest first: at most `size` messages that end
+    /// before `cursor`, or at the newest message when there is none. A conversation with no
+    /// message is an empty page with no cursor. Only messages of confirmed contacts and messages
+    /// the user sent are in a history.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryCursorOutOfRange`] for a cursor above the end of the
+    /// conversation, [`HandleError::HistoryDamaged`] when its rows are not the ones the store
+    /// keeps, and [`HandleError::Sdk`] for a store failure.
+    pub fn history_page(
+        &self,
+        account: &AccountId,
+        cursor: Option<HistoryCursor>,
+        size: HistoryPageSize,
+    ) -> impl Future<Output = Result<HistoryPage, HandleError>> + Send + use<> {
+        self.call(|reply| Command::HistoryPage {
+            account: Slot::new(*account),
+            cursor: Slot::new(cursor),
+            size: Slot::new(size),
+            reply,
+        })
+    }
+
+    /// Deletes the whole conversation with `account` from the history, in one transaction; a
+    /// conversation with no row at all is left as it is. It removes whatever rows exist, so it also
+    /// clears a damaged conversation (a missing row, a stray row at the end). The messages of the
+    /// contact are not touched at any node.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryDamaged`] for a counter that is not in the shape the
+    /// store writes (nothing is removed; only removing the profile clears it) and
+    /// [`HandleError::Sdk`] for a store failure.
+    pub fn delete_conversation(
+        &self,
+        account: &AccountId,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::DeleteConversation {
+            account: Slot::new(*account),
+            reply,
+        })
+    }
+}

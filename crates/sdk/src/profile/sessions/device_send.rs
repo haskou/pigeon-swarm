@@ -50,12 +50,15 @@ mod confirmation;
 mod first_send;
 mod grant_confirm;
 mod own_account;
+mod queue;
 mod resolve;
 mod rounds;
 pub use confirmation::FetchedDeviceList;
 pub(crate) use first_send::SpentListFetch;
 pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
+pub(in crate::profile) use queue::QueueDrop;
+pub(crate) use queue::{CopyRoute, QueueCopy};
 pub(in crate::profile) use rounds::Sealed;
 
 /// What a round of a send seals and stamps with: the content, the own records
@@ -64,6 +67,9 @@ struct Sealing<'a> {
     content: &'a SendContent<'a>,
     own_records: &'a PublishedRecords,
     clock: &'a Arc<dyn Clock>,
+    /// The queued copy the seal leaves in the outbox (`queue.rs`), when the
+    /// send is to be kept and sent again.
+    queue: Option<&'a QueueCopy>,
 }
 
 /// Runs in the two gaps of a send where another handle can write the profile
@@ -122,6 +128,7 @@ impl Profile {
         network: &SdkNetworkId,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
+        queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
         self.seal_content_for_device(
             account,
@@ -132,6 +139,7 @@ impl Profile {
             },
             &SendContent::text(plaintext, network.as_proto(), class.to_core()),
             clock,
+            queue,
         )
         .await
     }
@@ -180,6 +188,7 @@ impl Profile {
                 basis: &resolved.stored,
                 device: &resolved.device,
             },
+            sealing.queue,
         )
     }
 

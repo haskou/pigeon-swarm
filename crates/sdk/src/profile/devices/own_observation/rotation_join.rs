@@ -15,7 +15,10 @@
 //! step), one clock read (a notice time before 1970 reads 0, the schedule
 //! refuses it), one compare-and-swap write.
 
-use pigeon_core::rotation::rounds::{self, RoundRefusal, RoundTime};
+use pigeon_core::{
+    outbox::settings::OutboxSettings,
+    rotation::rounds::{self, RoundRefusal, RoundTime},
+};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::observation::transition::ObservedTransition,
@@ -37,6 +40,7 @@ use crate::{
             CoreRotationDelay, DelayDraw, HedgedDelayDraw, round_refusal,
         },
         directory::{contact_device_notices::notice_seconds, revoked_rows},
+        sessions::device_send::QueueDrop,
         wall_clock::unix_seconds,
     },
 };
@@ -50,6 +54,9 @@ pub(crate) struct ScheduleInputs<'a> {
     pub(crate) clock: &'a dyn Clock,
     /// The delay setting of the draws.
     pub(crate) delay: CoreRotationDelay,
+    /// The outbox settings the queued copies of a revoked key are dropped
+    /// with, in the transaction that deletes its session rows.
+    pub(crate) outbox: OutboxSettings,
 }
 
 /// A failure of the step, which the closure of the store returns to roll back.
@@ -99,7 +106,8 @@ fn join_in(
     schedule: &ScheduleInputs<'_>,
     draw: &dyn DelayDraw,
 ) -> Result<(), SdkError> {
-    delete_revoked_rows(transaction, transition)?;
+    let queue = QueueDrop::at(schedule.outbox, schedule.clock);
+    delete_revoked_rows(transaction, transition, &queue)?;
     let own_key = transition.anchor().own_key();
     if transition.observed().is_revoked(own_key) {
         return Ok(());
@@ -140,14 +148,20 @@ fn join_in(
 fn delete_revoked_rows(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,
+    queue: &QueueDrop,
 ) -> Result<(), SdkError> {
     let keys: Vec<DeviceAuthPublicKey> = transition
         .newly_revoked()
         .iter()
         .map(|(_, key)| *key)
         .collect();
-    revoked_rows::delete_rows(transaction, transition.observed().account_id(), &keys)
-        .map_err(own_store_error)
+    revoked_rows::delete_rows(
+        transaction,
+        transition.observed().account_id(),
+        &keys,
+        queue,
+    )
+    .map_err(own_store_error)
 }
 
 impl Profile {
@@ -162,6 +176,7 @@ impl Profile {
             database: &self.database,
             clock: self.wall_clock.as_ref(),
             delay: self.stored_rotation_delay(),
+            outbox: self.outbox_settings(),
         };
         let draw = HedgedDelayDraw::new(&self.vault, self.wall_clock.as_ref());
         commit_transition(transaction, transition, &schedule, &draw)

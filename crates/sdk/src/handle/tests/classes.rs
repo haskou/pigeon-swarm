@@ -9,8 +9,10 @@ use std::fmt::{Debug, Display};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    InboxOutcome,
-    handle::{GatePassword, LinkingCodeText, OutgoingText, TypedSafetyNumber},
+    DeliveryState, InboxOutcome, MessageId, ResendReport,
+    handle::{
+        GatePassword, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText, TypedSafetyNumber,
+    },
     test_type_probes::implements,
 };
 
@@ -71,4 +73,28 @@ fn a_typed_safety_number_keeps_the_text_as_typed_in_a_buffer_of_its_exact_size()
 
     assert_eq!(typed.as_str(), "12345 67890");
     assert_eq!(typed.capacity(), "12345 67890".len());
+}
+
+#[test]
+fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(HistoryPage: Debug));
+    assert!(!implements!(HistoryPage: Display));
+    assert!(!implements!(HistoryPage: Clone));
+    assert!(!implements!(HistoryPage: Serialize));
+    assert!(!implements!(HistoryPage: DeserializeOwned));
+    assert!(!implements!(HistoryMessage: Debug));
+    assert!(!implements!(HistoryMessage: Display));
+    assert!(!implements!(HistoryMessage: Clone));
+    assert!(!implements!(HistoryMessage: Serialize));
+    assert!(!implements!(HistoryMessage: DeserializeOwned));
+}
+
+#[test]
+fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
+    assert!(implements!(DeliveryState: Debug));
+    assert!(!implements!(DeliveryState: Serialize));
+    assert!(implements!(MessageId: Debug));
+    assert!(!implements!(MessageId: Serialize));
+    assert!(implements!(ResendReport: Debug));
+    assert!(!implements!(ResendReport: Serialize));
 }

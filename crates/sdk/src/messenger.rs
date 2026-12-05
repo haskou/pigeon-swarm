@@ -40,7 +40,11 @@ pub use self::rotation_run::{
     GrantQueue, PendingStep, ROTATION_TICK, RotationGrantDelivery, RotationGrantMessage,
     RotationRunReport, RoundOutcome, RoundReport,
 };
-pub use self::send::{Delivery, DeviceUnreachable, FanoutReport, SendReport};
+pub(crate) use self::send::OutboxPacing;
+pub use self::send::{
+    Delivery, DeliveryState, DeviceUnreachable, DroppedReason, FailedReason, FanoutReport,
+    MessageId, OutboxCap, QueuedCopyRef, ResendReport, SendReport,
+};
 use crate::{
     contact_card::ContactCard,
     device_account::DeviceAccount,
@@ -63,6 +67,9 @@ pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
     clock: Arc<dyn Clock>,
     /// What the rotation remembers between its runs: one open of the profile.
     rotation: RotationPacing,
+    /// The wait after a failed send of each address of the outbox: in memory,
+    /// one open of the profile.
+    outbox: OutboxPacing,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -87,6 +94,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             ),
             clock,
             rotation: RotationPacing::new(),
+            outbox: OutboxPacing::new(),
         })
     }
 

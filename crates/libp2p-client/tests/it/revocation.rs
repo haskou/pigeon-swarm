@@ -42,6 +42,7 @@ use pigeon_sdk::{ReconcileError, Reconciled, RevocationError, Revoked};
 
 mod counterexamples;
 mod kept;
+mod queued_copies;
 mod scene;
 
 const NETWORK: &[u8] = b"public";

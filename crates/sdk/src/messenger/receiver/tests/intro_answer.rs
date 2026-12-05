@@ -338,6 +338,7 @@ impl Peer {
                 &SdkNetworkId::from_proto(public()),
                 SdkSizeClass::IntroQueue,
                 clock(),
+                None,
             )
             .await
             .unwrap()
@@ -765,6 +766,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
                 &SdkNetworkId::from_proto(public()),
                 SdkSizeClass::MailboxPut,
                 clock(),
+                None,
             )
             .await
             .unwrap()

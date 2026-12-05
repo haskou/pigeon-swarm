@@ -46,6 +46,7 @@ use pigeon_store::error::StoreError;
 mod attached_records;
 mod commit_refusal;
 mod contact_changed;
+mod history;
 mod refill;
 mod replay;
 mod sessions;

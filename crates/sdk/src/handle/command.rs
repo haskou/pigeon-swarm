@@ -11,7 +11,9 @@ use tokio::sync::oneshot;
 use super::{
     delivery::Handed,
     error::HandleError,
+    history::{HistoryCursor, HistoryPage},
     interrupts::Care,
+    limits::HistoryPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -22,9 +24,11 @@ use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
     PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
     error::{SdkError, TransportError, TrustError},
-    identifiers::AccountId,
+    identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
-    messenger::{AddedContact, RotationRunReport, SendReport},
+    messenger::{
+        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+    },
     own_recheck::NetworkNodes,
 };
 
@@ -123,6 +127,19 @@ commands! {
         LastMailboxError { receiver: ReceiverId } -> Option<TransportError>,
         LastIntroError { receiver: ReceiverId } -> Option<TransportError>,
         CloseReceiver { receiver: ReceiverId } -> (),
+        HistoryPage {
+            account: AccountId,
+            cursor: Option<HistoryCursor>,
+            size: HistoryPageSize,
+        } -> HistoryPage,
+        DeleteConversation { account: AccountId } -> (),
+        OutboxState { account: AccountId, device: DeviceId, id: MessageId } -> Option<DeliveryState>,
+        ResendQueued {
+            receiver: ReceiverId,
+            account: AccountId,
+            card: ContactCard,
+            network: NetworkId,
+        } -> ResendReport,
     }
 }
 
@@ -168,7 +185,11 @@ impl Command {
             | Self::ConfirmDelivered { .. }
             | Self::LastMailboxError { .. }
             | Self::LastIntroError { .. }
-            | Self::CloseReceiver { .. } => Care::Whole,
+            | Self::CloseReceiver { .. }
+            | Self::HistoryPage { .. }
+            | Self::DeleteConversation { .. }
+            | Self::OutboxState { .. }
+            | Self::ResendQueued { .. } => Care::Whole,
         }
     }
 }

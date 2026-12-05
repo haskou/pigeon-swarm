@@ -128,6 +128,9 @@ impl RecordBackend for BrokenBackend {
     fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         self.inner.names_with_prefix(prefix)
     }
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.inner.sum_value_lengths(first, end)
+    }
     fn scan_set(&self) -> Result<SetScan, StoreError> {
         self.inner.scan_set()
     }

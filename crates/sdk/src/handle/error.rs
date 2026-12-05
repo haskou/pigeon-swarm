@@ -77,6 +77,15 @@ pub enum HandleError {
     /// Step four failed, as it fails on an [`ExistingDevice`](crate::linking::ExistingDevice).
     #[error(transparent)]
     StepFour(#[from] StepFourError),
+    /// The cursor of a history page is above the end of the conversation: the conversation was
+    /// deleted or is shorter than when the cursor was given. Read the first page again.
+    #[error("the history cursor is above the end of the conversation")]
+    HistoryCursorOutOfRange,
+    /// The history rows of the conversation are not in the shape the store keeps them in: a page
+    /// that reaches the damage is refused until the conversation is deleted (a page that stops
+    /// before it is still read).
+    #[error("the chat history of the conversation is damaged")]
+    HistoryDamaged,
     /// The owner thread panicked. The payload is neither kept nor returned.
     #[error("the owner thread of the handle panicked")]
     ActorPanicked,

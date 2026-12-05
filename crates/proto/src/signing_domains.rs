@@ -248,6 +248,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.rotation-delay.v1", Kind::HkdfInfo),
     (b"pigeon.random.recheck-interval.v1", Kind::HkdfInfo),
     (b"pigeon.random.recheck-node.v1", Kind::HkdfInfo),
+    // ADR 0013 row 36: the hedged uniform draw of the jitter of the wait before
+    // a queued copy is sent again (`UniformUse::OutboxRetryJitter`).
+    (b"pigeon.random.outbox-retry-jitter.v1", Kind::HkdfInfo),
     // [A19] ADR 0010 section 2.3: the per-epoch name, seal and
     // nonce keys of the sealed rendezvous record, and its hedged nonce (ADR
     // 0013 row 25). [A21] ADR 0021 §2.1 and §2.7: the mailbox id and the

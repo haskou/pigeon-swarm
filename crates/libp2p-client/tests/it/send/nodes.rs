@@ -30,7 +30,7 @@ use crate::support::{
 };
 
 /// An address no node listens on: the connection is refused at once.
-fn dead_address(port: u16) -> String {
+pub(crate) fn dead_address(port: u16) -> String {
     format!("/ip4/127.0.0.1/tcp/{port}/p2p/{}", PeerId::random())
 }
 
@@ -168,7 +168,7 @@ async fn a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_pu
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_put_to_a_node_that_cannot_be_reached_is_a_retryable_failure_and_asks_no_ticket() {
+async fn a_put_to_a_node_that_cannot_be_reached_stays_queued_and_asks_no_ticket() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
@@ -187,11 +187,13 @@ async fn a_put_to_a_node_that_cannot_be_reached_is_a_retryable_failure_and_asks_
     let report = alice_device.send(&card, b"never delivered").await;
 
     assert!(
-        matches!(
-            report.devices(),
-            [(_, Delivery::Failed(SdkError::Transport(_)))]
-        ),
+        matches!(report.devices(), [(_, Delivery::Queued)]),
         "{report:?}"
+    );
+    assert_eq!(
+        report.copies().len(),
+        1,
+        "the copy is kept to be sent again"
     );
     assert!(!report.delivered_to_all());
     assert!(

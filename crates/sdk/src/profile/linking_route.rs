@@ -99,8 +99,8 @@ impl ProfileInbox<'_> {
             return Ok(outcome);
         }
         Ok(match handler.open(account, blob)? {
-            Received::Message(text, confirmed) => {
-                InboxOutcome::Message(text, MessageSender::confirmed(confirmed))
+            Received::Message(text, confirmed, history) => {
+                InboxOutcome::Message(text, MessageSender::confirmed(confirmed, history))
             }
             Received::Unconfirmed(text) => InboxOutcome::UnconfirmedMessage(text),
             Received::Control => InboxOutcome::Control,

@@ -95,6 +95,7 @@ impl OtherHandle {
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             clock(),
+            None,
         ))
         .unwrap()
     }

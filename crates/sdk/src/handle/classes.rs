@@ -7,6 +7,8 @@ use std::time::Duration;
 use super::{
     delivery::{Handed, Ticket},
     error::HandleError,
+    history::{HistoryCursor, HistoryPage},
+    limits::HistoryPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -17,23 +19,30 @@ use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, NetworkId, NodeRoles, OwnProfile,
     PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
     error::TransportError,
-    identifiers::AccountId,
+    identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
-    messenger::{AddedContact, RotationRunReport, SendReport},
+    messenger::{
+        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+    },
     own_recheck::NetworkNodes,
 };
 
 // Public: each has `Debug`, which `wire_public!` asserts.
 wire_public!(AccountId);
 wire_public!(AddedContact);
+wire_public!(DeliveryState);
+wire_public!(DeviceId);
 wire_public!(LinkConfirmation);
 wire_public!(ContactCard);
 wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
 wire_public!(Duration);
 wire_public!(HandleError);
+wire_public!(HistoryCursor);
+wire_public!(HistoryPageSize);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
+wire_public!(MessageId);
 wire_public!(NetworkId);
 wire_public!(NetworkNodes);
 wire_public!(NodeRoles);
@@ -47,16 +56,19 @@ wire_public!(PublicProfile);
 wire_public!(ReceiverId);
 wire_public!(RecheckSettings);
 wire_public!(ReplyEvent);
+wire_public!(ResendReport);
 wire_public!(RotationRunReport);
 wire_public!(SafetyNumber);
 wire_public!(SendReport);
 wire_public!(TransportError);
 wire_public!(bool);
 
-// Secret: message plaintext, what names an unconfirmed message, the two secrets of the linking
-// commands and the number a user typed. None has `Debug` or `Display`, which `wire_secret!` asserts.
+// Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
+// message, the two secrets of the linking commands and the number a user typed. None has `Debug` or
+// `Display`, which `wire_secret!` asserts.
 wire_secret!(GatePassword);
 wire_secret!(Handed);
+wire_secret!(HistoryPage);
 wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
 wire_secret!(OutgoingText);

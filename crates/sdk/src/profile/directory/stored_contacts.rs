@@ -154,6 +154,7 @@ impl Profile {
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
+        let queue = self.queue_drop();
         let removed = self.database.transaction(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
@@ -161,7 +162,7 @@ impl Profile {
             // gap, and what `also` commits was decided against the older read.
             contacts::replace_in(writes, account_id, expected, record)?;
             also(writes)?;
-            revoked_rows::delete_rows(writes, account_id, &keys)?;
+            revoked_rows::delete_rows(writes, account_id, &keys, &queue)?;
             // The notices come from the same diff, in the same transaction:
             // the revocation and its notice are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).

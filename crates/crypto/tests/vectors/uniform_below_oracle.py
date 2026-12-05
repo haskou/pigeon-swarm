@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Known-answer oracle of the bounded uniform draw (ADR 0013 section 3.3 rows 32 to 34; spec section 4.5.7).
+"""Known-answer oracle of the bounded uniform draw (ADR 0013 section 3.3 rows 32 to 34 and 36; spec section 4.5.7).
 
 Python standard library only (`hmac`, `hashlib`): HKDF-SHA-256 (RFC 5869) is written out below, outside the `hkdf`
 crate and outside every Rust line of `pigeon-crypto`. No input is read from Rust.
@@ -40,6 +40,8 @@ USES = (
     ("rotation-delay", b"pigeon.random.rotation-delay.v1", 169_201),
     ("recheck-interval", b"pigeon.random.recheck-interval.v1", 1_801),
     ("recheck-node", b"pigeon.random.recheck-node.v1", 7),
+    # The jitter of a wait of 16 minutes at 50 percent: 8 minutes in milliseconds, and one more value.
+    ("outbox-retry-jitter", b"pigeon.random.outbox-retry-jitter.v1", 480_001),
 )
 REJECT_DOMAIN = b"pigeon.random.rotation-delay.v1"
 REJECT_BOUND = 2**63 + 1

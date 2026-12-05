@@ -36,6 +36,7 @@ impl Profile {
             wall_clock: _,
             timer: _,
             rotation_delay: _,
+            outbox_settings: _,
             database,
             events,
             lists_fetched: _,

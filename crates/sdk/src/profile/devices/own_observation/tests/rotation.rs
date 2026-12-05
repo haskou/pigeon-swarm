@@ -105,6 +105,7 @@ fn receive_with_draw(scene: &Scene, bytes: &[u8], draw: &dyn DelayDraw) -> Resul
             database: &profile.database,
             clock: profile.wall_clock.as_ref(),
             delay: profile.stored_rotation_delay(),
+            outbox: profile.outbox_settings(),
         };
         commit_transition(transaction, &transition, &schedule, draw).map(drop)
     })

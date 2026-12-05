@@ -288,7 +288,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
+pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 33] = [
     (
         "src/creation.rs",
         include_bytes!("../../../src/creation.rs"),
@@ -408,7 +408,13 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
         "src/random/padding_fresh.rs",
         include_bytes!("../../../src/random/padding_fresh.rs"),
     ),
-    // ADR 0013 rows 32 to 34: the uniform draw is a child of
+    // ADR 0013 row 35: the id of a queued copy is a child of `random.rs` that
+    // draws through it, held for the same reason.
+    (
+        "src/random/message_id.rs",
+        include_bytes!("../../../src/random/message_id.rs"),
+    ),
+    // ADR 0013 rows 32 to 34 and 36: the uniform draw is a child of
     // `random.rs` that draws through `process_context`, held for the same reason.
     (
         "src/random/uniform.rs",

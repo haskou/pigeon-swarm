@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The schedule, the jitter range and the age limit, with an injected draw: no
+//! test fixes the jitter at zero.
+
+use super::*;
+use crate::outbox::settings::OutboxValues;
+
+fn settings(change: impl FnOnce(&mut OutboxValues)) -> OutboxSettings {
+    let mut values = OutboxValues::default();
+    change(&mut values);
+    OutboxSettings::new(values).expect("valid settings")
+}
+
+/// The draw that always answers the top of its range.
+fn top(bound: u64) -> u64 {
+    bound - 1
+}
+
+/// The draw that always answers the bottom of its range.
+fn bottom(_bound: u64) -> u64 {
+    0
+}
+
+#[test]
+fn the_waits_double_from_30_seconds_up_to_16_minutes_with_the_top_of_the_jitter() {
+    let defaults = OutboxSettings::default();
+    let waits: Vec<u64> = (0..8)
+        .map(|attempt| defaults.next_attempt(attempt, top).as_secs())
+        .collect();
+    assert_eq!(waits, [30, 60, 120, 240, 480, 960, 960, 960]);
+}
+
+#[test]
+fn the_bottom_of_the_jitter_keeps_half_of_the_wait_at_50_percent() {
+    let defaults = OutboxSettings::default();
+    let waits: Vec<u64> = (0..7)
+        .map(|attempt| defaults.next_attempt(attempt, bottom).as_secs())
+        .collect();
+    assert_eq!(waits, [15, 30, 60, 120, 240, 480, 480]);
+}
+
+#[test]
+fn the_jitter_share_of_10_percent_keeps_nine_tenths() {
+    let tenth = settings(|v| v.jitter_percent = 10);
+    assert_eq!(tenth.next_attempt(0, bottom), Duration::from_secs(27));
+    assert_eq!(tenth.next_attempt(0, top), Duration::from_secs(30));
+}
+
+#[test]
+fn the_draw_is_asked_for_the_width_of_the_jitter_range_plus_one() {
+    let mut asked = 0;
+    let defaults = OutboxSettings::default();
+    let _ = defaults.next_attempt(0, |bound| {
+        asked = bound;
+        0
+    });
+    // 30 s with 50 % jitter: 15 000 ms wide, 15 001 values.
+    assert_eq!(asked, 15_001);
+}
+
+#[test]
+fn a_draw_above_its_range_is_cut_to_the_top() {
+    let defaults = OutboxSettings::default();
+    assert_eq!(
+        defaults.next_attempt(0, |_| u64::MAX),
+        Duration::from_secs(30)
+    );
+}
+
+#[test]
+fn a_wait_below_the_floor_is_raised_to_5_seconds() {
+    let floor = settings(|v| {
+        v.first_delay = MIN_ATTEMPT_DELAY;
+        v.max_delay = MIN_ATTEMPT_DELAY;
+    });
+    assert_eq!(floor.next_attempt(0, bottom), MIN_ATTEMPT_DELAY);
+    assert_eq!(floor.next_attempt(3, bottom), MIN_ATTEMPT_DELAY);
+}
+
+#[test]
+fn a_factor_of_4_grows_four_fold_and_stops_at_the_longest_delay() {
+    let four = settings(|v| {
+        v.factor = 4;
+        v.max_delay = Duration::from_secs(400);
+    });
+    let waits: Vec<u64> = (0..5)
+        .map(|attempt| four.next_attempt(attempt, top).as_secs())
+        .collect();
+    assert_eq!(waits, [30, 120, 400, 400, 400]);
+}
+
+#[test]
+fn a_huge_attempt_count_does_not_overflow() {
+    let defaults = OutboxSettings::default();
+    assert_eq!(
+        defaults.next_attempt(u32::MAX, top),
+        Duration::from_mins(16)
+    );
+}
+
+#[test]
+fn every_draw_lands_in_the_jitter_range_and_never_under_the_floor() {
+    let defaults = OutboxSettings::default();
+    for attempt in 0..8 {
+        let longest = defaults.unjittered_delay(attempt);
+        let shortest = longest / 2;
+        for step in [0_u64, 1, 7, 1000, 14_999] {
+            let wait = defaults.next_attempt(attempt, |bound| step.min(bound - 1));
+            assert!(
+                wait >= shortest && wait <= longest,
+                "{attempt} {step}: {wait:?}"
+            );
+            assert!(wait >= MIN_ATTEMPT_DELAY);
+        }
+    }
+}
+
+#[test]
+fn a_copy_expires_at_exactly_its_maximum_age() {
+    let defaults = OutboxSettings::default();
+    let week = 7 * 86_400;
+    assert!(!defaults.is_expired(1000, 1000 + week - 1));
+    assert!(defaults.is_expired(1000, 1000 + week));
+    assert!(defaults.is_expired(1000, 1000 + week + 1));
+}
+
+#[test]
+fn a_copy_queued_in_the_future_within_the_longest_delay_is_not_expired() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    assert!(!defaults.is_expired(5000 + reach, 5000));
+    assert!(!defaults.is_expired(5001, 5000));
+}
+
+#[test]
+fn a_copy_queued_beyond_the_clock_plus_the_longest_delay_is_expired() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    assert!(defaults.is_expired(5000 + reach + 1, 5000));
+    assert!(defaults.is_expired(u64::MAX, 0));
+}
+
+#[test]
+fn the_age_limit_is_the_setting_and_not_a_fixed_week() {
+    let hour = settings(|v| v.max_age = Duration::from_hours(1));
+    assert!(!hour.is_expired(0, 3599));
+    assert!(hour.is_expired(0, 3600));
+}

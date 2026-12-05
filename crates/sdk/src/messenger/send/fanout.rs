@@ -232,7 +232,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         recipient: &Recipient<'_>,
     ) -> Result<Step, SdkError> {
         let blob = match self
-            .seal(directory, &recipient.target, SizeClass::MailboxPut)
+            .seal(directory, &recipient.target, SizeClass::MailboxPut, None)
             .await
         {
             Ok(blob) => blob,
@@ -254,7 +254,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         recipient: &Recipient<'_>,
     ) -> Result<Step, SdkError> {
         let sent = self
-            .intro_at(nodes.mailbox, &recipient.target, recipient.device)
+            .intro_at(nodes.mailbox, &recipient.target, recipient.device, None)
             .await?;
         Ok(match sent {
             IntroSent::Taken => Step::Done,

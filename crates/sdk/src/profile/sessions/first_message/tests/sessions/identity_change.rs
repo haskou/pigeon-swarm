@@ -50,7 +50,7 @@ fn conflicting_doc(of: &Party) -> Vec<u8> {
 
 /// `viewer` is served the identity change of `peer` beside `peer`'s own list
 /// and marks it; the records stay refused.
-fn marks_a_change_of(viewer: &Profile, peer: &Party) {
+pub(super) fn marks_a_change_of(viewer: &Profile, peer: &Party) {
     let refused = viewer.accept_contact_crypto(
         &peer.account_id(),
         &conflicting_doc(peer),
@@ -72,7 +72,7 @@ fn marks_a_change_of(viewer: &Profile, peer: &Party) {
 }
 
 /// `from` verifies `peer` with the number both show.
-fn verifies(from: &Party, peer: &Party) {
+pub(super) fn verifies(from: &Party, peer: &Party) {
     let number =
         SafetyNumber::between(from.account.keys().unwrap(), peer.account.keys().unwrap()).unwrap();
     from.profile
@@ -213,6 +213,7 @@ async fn the_gate_hashes_no_byte() {
                 &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),
+                None,
             )
             .await;
         let counts = work_count::take();

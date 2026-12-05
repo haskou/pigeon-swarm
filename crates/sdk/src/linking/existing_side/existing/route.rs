@@ -18,7 +18,11 @@ use zeroize::Zeroizing;
 
 use super::{ExistingDevice, accept::ReplyEvent};
 use crate::identifiers::AccountId as SdkAccountId;
-use crate::{identifiers::DeviceId, linking::LinkingError, profile::SpentListFetch};
+use crate::{
+    identifiers::DeviceId,
+    linking::LinkingError,
+    profile::{HistoryWriteError, SpentListFetch},
+};
 
 /// What one blob of the own mailbox came to, for every reader of that mailbox
 /// that asks the linking state first (rule A1): the profile inbox
@@ -65,18 +69,34 @@ pub enum InboxOutcome {
 /// Public data (an account id and a device id), but it names a contact: no
 /// `Clone`, `Debug`, `Serialize` or `Display`, so it is not copied out of the
 /// message or written to a log by accident.
-pub struct MessageSender(ConfirmedSender<SpentListFetch>);
+pub struct MessageSender {
+    sender: ConfirmedSender<SpentListFetch>,
+    history: Option<HistoryWriteError>,
+}
 
 impl MessageSender {
-    /// The sender of a message whose standing the profile confirmed.
-    pub(crate) const fn confirmed(sender: ConfirmedSender<SpentListFetch>) -> Self {
-        Self(sender)
+    /// The sender of a message whose standing the profile confirmed, and why
+    /// the message has no row in the chat history (`None`: it has one).
+    pub(crate) const fn confirmed(
+        sender: ConfirmedSender<SpentListFetch>,
+        history: Option<HistoryWriteError>,
+    ) -> Self {
+        Self { sender, history }
+    }
+
+    /// Why this message is not in the local chat history; `None` when it is
+    /// stored, and also `None` for a message of one of the own devices, which
+    /// is never stored. The message itself is handed out whatever the write
+    /// did, so a front end that shows it from here still has it.
+    #[must_use]
+    pub const fn history_error(&self) -> Option<HistoryWriteError> {
+        self.history
     }
 
     /// The account that sent the message.
     #[must_use]
     pub(crate) fn account_id_crypto(&self) -> &AccountId {
-        self.0.as_ref().account_id()
+        self.sender.as_ref().account_id()
     }
 
     /// The account that sent the message.
@@ -88,7 +108,7 @@ impl MessageSender {
     /// The device of that account that sent the message.
     #[must_use]
     pub fn device_id(&self) -> DeviceId {
-        DeviceId::from_crypto(self.0.as_ref().device_id())
+        DeviceId::from_crypto(self.sender.as_ref().device_id())
     }
 }
 

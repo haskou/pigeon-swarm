@@ -23,6 +23,7 @@ use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
 use zeroize::{Zeroize as _, Zeroizing};
 
+pub mod message_id;
 pub mod padding_fresh;
 pub(crate) mod process_context;
 pub mod uniform;

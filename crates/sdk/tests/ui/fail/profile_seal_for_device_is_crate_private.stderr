@@ -11,6 +11,6 @@ error[E0624]: method `seal_for_device` is private
   | |         account: &DeviceAccount,
   | |         directory: &mut DirectoryClient<N>,
 ... |
-  | |         clock: Arc<dyn Clock>,
+  | |         queue: Option<&QueueCopy>,
   | |     ) -> Result<Vec<u8>, SdkError> {
   | |__________________________________- private method defined here

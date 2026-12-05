@@ -18,7 +18,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::ListsFetched};
+use pigeon_core::{
+    inbox::intro_answers::IntroAnswers, outbox::settings::OutboxSettings,
+    send::fetched_lists::ListsFetched,
+};
 use pigeon_crypto::{account::AccountId, clock::Timer, device::DeviceId, kdf::cost::KdfCost};
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
@@ -45,15 +48,16 @@ pub use self::devices::{
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
+pub use self::history::HistoryWriteError;
 pub use self::key_protection::{
     FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyProtection, KeyStoreClass,
     SetUpRefusal, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
-pub(crate) use self::sessions::device_send::SpentListFetch;
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
+pub(crate) use self::sessions::device_send::{CopyRoute, QueueCopy, SpentListFetch};
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub use self::sibling_grant_send::SiblingReport;
@@ -102,6 +106,9 @@ pub struct Profile {
     /// The delay before a rotation that new draws use: the default at every
     /// open, changed by [`Profile::set_rotation_delay`] (spec section 4.5.7).
     rotation_delay: Mutex<CoreRotationDelay>,
+    /// The values of the durable outbox (ADR 0021 section 2.6.2):
+    /// the defaults of `OutboxSettings`, fixed at every open.
+    outbox_settings: Mutex<OutboxSettings>,
     database: Database,
     /// The device addresses whose `DeviceList` this open already fetched (spec
     /// section 3.11.4, rule R4); in memory only, so a restart fetches again.
@@ -193,6 +200,7 @@ pub(crate) mod environment;
 mod error;
 mod exists;
 mod held_lock;
+pub(crate) mod history;
 pub(crate) mod kept_public_profiles;
 pub(crate) mod key_protection;
 mod key_unlock;

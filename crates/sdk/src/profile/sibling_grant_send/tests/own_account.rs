@@ -33,6 +33,7 @@ async fn a_grant_only_message_to_the_own_account_is_refused_before_any_directory
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::IntroQueue,
             clock(),
+            None,
         )
         .await;
 

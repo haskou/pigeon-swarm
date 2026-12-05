@@ -22,8 +22,10 @@ use crate::{
     profile::Profile,
 };
 
+mod history_ops;
 mod linking_ops;
 mod messenger_ops;
+mod outbox_ops;
 mod receiver_ops;
 mod trust_ops;
 
@@ -104,6 +106,10 @@ where
     }
 
     /// Runs one command and gives its answer.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per command and no wildcard, so a command added to the closed set is not served until it is listed here"
+    )]
     async fn execute(&mut self, command: Command) {
         let mode = command.care();
         match command {
@@ -195,6 +201,31 @@ where
             }
             Command::LastIntroError { receiver, reply } => self.last_intro_error(receiver, reply),
             Command::CloseReceiver { receiver, reply } => self.close_receiver(receiver, reply),
+            Command::HistoryPage {
+                account,
+                cursor,
+                size,
+                reply,
+            } => self.history_page(account, cursor, size, reply),
+            Command::DeleteConversation { account, reply } => {
+                self.delete_conversation(account, reply);
+            }
+            Command::OutboxState {
+                account,
+                device,
+                id,
+                reply,
+            } => self.outbox_state(account, device, id, reply),
+            Command::ResendQueued {
+                receiver,
+                account,
+                card,
+                network,
+                reply,
+            } => {
+                self.resend_queued(mode, receiver, account, card, network, reply)
+                    .await;
+            }
         }
     }
 }

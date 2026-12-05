@@ -9,6 +9,7 @@ mod care;
 mod classes;
 mod delivery;
 mod fixture;
+mod history;
 mod lifecycle;
 mod link_scene;
 mod linking_caller;

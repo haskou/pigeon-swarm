@@ -13,7 +13,10 @@ use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
-use crate::{contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError};
+use crate::{
+    contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
+    messenger::OutboxCap,
+};
 
 mod cause;
 
@@ -159,6 +162,10 @@ pub enum SdkError {
     /// of its own mailbox (rule A1 of ADR 0025 section 2.8.4).
     #[error("the receiver belongs to another profile than the messenger")]
     ReceiverOfAnotherProfile,
+    /// A queued copy was past its age limit when it was to be sent (or its age cannot be proven:
+    /// the clock moved back), so it ended as failed and was not sent.
+    #[error("the queued copy was past its age limit")]
+    CopyExpired,
     /// The clock reads a time before 1970 or one that does not fit 64 bits of
     /// milliseconds, so no write timestamp can be made.
     #[error("the clock cannot give a write timestamp")]
@@ -207,6 +214,10 @@ pub enum SdkError {
     /// 2.6), so nothing was sealed.
     #[error("the profile has not published its own records")]
     OwnRecordsNotPublished,
+    /// A cap of the outbox is reached: nothing was sealed, no ratchet moved and
+    /// no copy was queued, so the message was not sent (ADR 0021 section 2.6).
+    #[error("the outbox is full: {0:?} cap reached")]
+    OutboxFull(OutboxCap),
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),

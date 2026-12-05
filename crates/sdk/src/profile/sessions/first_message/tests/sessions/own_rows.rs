@@ -7,8 +7,10 @@
 
 use pigeon_crypto::work_count;
 
+use pigeon_core::outbox::state::{DeliveryState, DropReason};
+
 use super::{own_support::*, revoked_support::*, *};
-use crate::profile::test_mailboxes::add_own_mailbox;
+use crate::profile::{CopyRoute, QueueCopy, test_mailboxes::add_own_mailbox};
 
 /// What `one` holds after a sibling's first message was opened and the
 /// sibling's key gave a grant: the sibling's session row, the grants of its key
@@ -136,6 +138,112 @@ async fn a_failing_step_of_the_observation_rolls_the_deletion_back_with_the_revo
         "neither the revocation nor the deletion"
     );
     assert!(holds_the_rows_of_two(&held));
+}
+
+/// Queues a copy for the device of `to` in the store of `owner`, the way a seal leaves it.
+fn plant_copy(owner: &Party, to: &Party) -> QueueCopy {
+    let queue = QueueCopy::fresh(CopyRoute::Mailbox {
+        network: b"public".to_vec(),
+    });
+    let now = owner.profile.outbox_now().unwrap();
+    owner
+        .profile
+        .database
+        .transaction(|transaction| {
+            owner
+                .profile
+                .enqueue_in(transaction, &to.remote(), &queue, &[9; 64], now)
+        })
+        .unwrap();
+    queue
+}
+
+fn copy_state(owner: &Party, to: &Party, queue: &QueueCopy) -> Option<DeliveryState> {
+    let address = SessionRecordAddress::of(&to.remote()).unwrap();
+    owner.profile.queue_state(&address, &queue.id).unwrap()
+}
+
+#[tokio::test]
+async fn a_kept_revocation_of_a_sibling_drops_the_copies_queued_for_its_key() {
+    let held = one_holding_what_device_two_gave().await;
+    let Siblings { one, two } = &held.siblings;
+    let copy = plant_copy(one, two);
+    assert_eq!(copy_state(one, two, &copy), Some(DeliveryState::Queued));
+
+    keep_revoking(
+        one,
+        3,
+        &revoking(both(one, two), 2, &key_of(two)),
+        &key_of(two),
+    );
+
+    assert!(one.row_for(two).is_none(), "the session row is gone");
+    assert_eq!(
+        copy_state(one, two, &copy),
+        Some(DeliveryState::Dropped(DropReason::Revoked))
+    );
+}
+
+#[tokio::test]
+async fn a_learned_revocation_of_a_sibling_drops_the_copies_queued_for_its_key() {
+    let held = one_holding_what_device_two_gave().await;
+    let Siblings { one, two } = &held.siblings;
+    let copy = plant_copy(one, two);
+
+    learn_own(
+        one,
+        &list_of(one, 3, &revoking(both(one, two), 2, &key_of(two))),
+    );
+
+    assert_eq!(
+        copy_state(one, two, &copy),
+        Some(DeliveryState::Dropped(DropReason::Revoked))
+    );
+}
+
+#[tokio::test]
+async fn a_failing_observation_keeps_the_copies_queued_with_the_rows() {
+    let held = one_holding_what_device_two_gave().await;
+    let Siblings { one, two } = &held.siblings;
+    let copy = plant_copy(one, two);
+    add_own_mailbox(&one.profile, b"public");
+    one.profile
+        .database
+        .put("own.rotation_mark.v1", b"not a mark")
+        .unwrap();
+    let revoked = list_of(one, 3, &revoking(both(one, two), 2, &key_of(two)));
+
+    let refused = one.profile.observe_received_own_list(
+        &one.account_id(),
+        one.account.keys().unwrap(),
+        &revoked,
+    );
+
+    assert!(refused.is_err(), "the step failed");
+    assert_eq!(copy_state(one, two, &copy), Some(DeliveryState::Queued));
+}
+
+#[tokio::test]
+async fn start_up_drops_the_copies_of_a_key_the_own_lists_revoke() {
+    let held = one_holding_what_device_two_gave().await;
+    let Held {
+        siblings: Siblings { mut one, two },
+        row,
+        ..
+    } = held;
+    learn_own(
+        &one,
+        &list_of(&one, 3, &revoking(both(&one, &two), 2, &key_of(&two))),
+    );
+    plant_row_back(&one, &two, &row);
+    let copy = plant_copy(&one, &two);
+
+    one.restart();
+
+    assert_eq!(
+        copy_state(&one, &two, &copy),
+        Some(DeliveryState::Dropped(DropReason::Revoked))
+    );
 }
 
 // The start-up sweep (case F6).

@@ -2,7 +2,7 @@
 //! The conformance suite of the record backend (ADR 0028 section 2.1) and the
 //! in-memory test backend it also runs against.
 //!
-//! The suite drives a backend through [`Database`] and through its twelve
+//! The suite drives a backend through [`Database`] and through its thirteen
 //! operations: the operations themselves (range bounds, compare-and-swap
 //! inside `begin`, all-or-nothing commits of rows and head, reads that see
 //! their own transaction), rule 1 (the reserved names, refused above any

@@ -6,7 +6,7 @@
 
 use rusqlite::params;
 
-use super::super::Database;
+use super::super::{Database, RawRecords};
 use crate::error::StoreError;
 use crate::test_fixture::real_keys;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
@@ -125,7 +125,7 @@ const TAMPERS: [(&str, Tamper); 5] = [
 /// An operation on the row `name`, as the error it returns.
 type Operation = fn(&Database, &str) -> Option<StoreError>;
 
-const OPERATIONS: [(&str, Operation); 8] = [
+const OPERATIONS: [(&str, Operation); 9] = [
     ("get", |database, name| database.get(name).err()),
     ("put", |database, name| database.put(name, b"new").err()),
     ("put_if_absent", |database, name| {
@@ -152,6 +152,9 @@ const OPERATIONS: [(&str, Operation); 8] = [
         database
             .transaction(|transaction| transaction.delete_name_range(name, &format!("{name}~")))
             .err()
+    }),
+    ("read_name_range over the row", |database, name| {
+        RawRecords::read_name_range(database, name, &format!("{name}~")).err()
     }),
 ];
 
@@ -247,4 +250,35 @@ fn a_put_if_absent_hit_and_a_lost_compare_and_swap_change_nothing() {
     assert_eq!(database.replace_if("missing", CURRENT, b"new"), Ok(false));
     assert_eq!(raw_row(database, TARGET), row);
     assert_eq!(raw_head(database), head);
+}
+
+/// The range read returns the rows from the first name up to, not including,
+/// the end name, in name order, each with its value.
+#[test]
+fn a_range_read_returns_the_rows_between_its_bounds_in_name_order() {
+    let (_, key, _) = real_keys("record tag unit test password");
+    let fixture = fixture(&key);
+    let database = &fixture.database;
+    for name in ["r-a", "r-b", "r-c", "r-d"] {
+        database.put(name, name.as_bytes()).expect("put");
+    }
+
+    let rows = RawRecords::read_name_range(database, "r-b", "r-d").expect("range");
+
+    let names: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["r-b", "r-c"]);
+    assert_eq!(rows[1].1.as_slice(), b"r-c");
+    let reversed = RawRecords::read_name_range(database, "r-d", "r-b").expect("reversed");
+    assert_eq!(reversed.len(), 0, "a reversed range holds no row");
+    let inside = database
+        .transaction(|transaction| {
+            transaction.put_if_absent("r-bb", b"inside")?;
+            RawRecords::read_name_range(transaction, "r-b", "r-c")
+        })
+        .expect("range inside a transaction");
+    assert_eq!(
+        inside.len(),
+        2,
+        "a read in a transaction sees its own writes"
+    );
 }

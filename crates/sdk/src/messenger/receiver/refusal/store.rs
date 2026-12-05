@@ -9,11 +9,13 @@
 //! that cannot be written for this blob. Everything else is local: a database or
 //! I/O fault, the protection of the file, malformed own records, a lost
 //! compare-and-swap (which the profile already turns into `Contended`), and
-//! every variant the receive path cannot reach.
+//! every variant the receive path cannot reach: the chat history is written
+//! after the open and never fails it, and the outbox is written by sends only.
 
 use pigeon_store::error::{
-    BatchSequenceError, ContactError, IdentityError, KeyFileError, MailboxError, OwnDeviceError,
-    OwnRecordError, PrekeyError, ProfileFormatError, SessionError, StoreError,
+    BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
+    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SessionError,
+    StoreError,
 };
 
 use super::Refusal;
@@ -123,6 +125,24 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | BatchSequenceError::BatchSequenceMalformed
             | BatchSequenceError::BatchSequenceNotHigher
             | BatchSequenceError::BatchSequenceChanged,
+        )
+        | StoreError::History(
+            HistoryError::HistoryDamaged
+            | HistoryError::HistoryMalformed
+            | HistoryError::CursorOutOfRange
+            | HistoryError::HistoryCounterOverflow
+            | HistoryError::ReservedRecordName
+            | HistoryError::PageSizeOutOfRange,
+        )
+        | StoreError::Outbox(
+            OutboxError::ReservedRecordName
+            | OutboxError::OutboxFull(_)
+            | OutboxError::CopyInvalid
+            | OutboxError::AddressInvalid
+            | OutboxError::RecordMalformed
+            | OutboxError::Transition(_)
+            | OutboxError::NotAnEnding
+            | OutboxError::SequenceExhausted,
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)

@@ -30,6 +30,7 @@ use pigeon_proto::identity_records::NetworkId;
 
 use crate::profile::{
     Profile, devices::own_records::PublishedRecords, directory::stored_contacts::ReadContact,
+    sessions::device_send::QueueCopy,
 };
 use crate::{
     device_account::DeviceAccount,
@@ -115,6 +116,7 @@ impl Profile {
         network: &SdkNetworkId,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
+        queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
         let (device_id, network, class) =
             (device_id.to_crypto(), network.as_proto(), class.to_core());
@@ -127,6 +129,7 @@ impl Profile {
             PeerDevice { peer, device_id },
             &SendContent::grant_only(network, class),
             clock,
+            queue,
         )
         .await
     }

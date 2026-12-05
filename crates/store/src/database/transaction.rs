@@ -18,8 +18,8 @@
 use zeroize::Zeroizing;
 
 use super::backend::RecordBackend;
-use super::rows::Rows;
-use super::{Database, profile_format, refuse_reserved_writer_name};
+use super::rows::{NamedRows, Rows};
+use super::{Database, refuse_reserved_deleter_name, refuse_reserved_writer_name};
 use crate::error::StoreError;
 
 /// The record writes of one open transaction. It exists only inside the closure
@@ -47,6 +47,17 @@ pub(crate) trait RawRecords {
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError>;
     /// As [`Database::replace_if`], without the check of the name.
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError>;
+    /// As [`Transaction::delete`], without the check of the name.
+    fn delete(&self, name: &str) -> Result<bool, StoreError>;
+    /// The rows with `first <= name < end`, in byte order, as name and value,
+    /// each after its tag verified; the caller bounds the width of the range.
+    fn read_name_range(&self, first: &str, end: &str) -> Result<NamedRows, StoreError>;
+    /// The names that start with `prefix`, in byte order, with no tag
+    /// checked; the caller bounds the count.
+    fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
+    /// The sum of the stored value lengths of the rows with
+    /// `first <= name < end`, read by the backend, never tallied in memory.
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError>;
 }
 
 impl RawRecords for Database {
@@ -65,6 +76,22 @@ impl RawRecords for Database {
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError> {
         self.transaction(|transaction| transaction.rows.replace_if(name, expected, value))
     }
+
+    fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        self.transaction(|transaction| transaction.rows.delete(name))
+    }
+
+    fn read_name_range(&self, first: &str, end: &str) -> Result<NamedRows, StoreError> {
+        self.rows().read_name_range(first, end)
+    }
+
+    fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.rows().names_with_prefix(prefix)
+    }
+
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.rows().sum_value_lengths(first, end)
+    }
 }
 
 impl RawRecords for Transaction<'_> {
@@ -82,6 +109,22 @@ impl RawRecords for Transaction<'_> {
 
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError> {
         self.rows.replace_if(name, expected, value)
+    }
+
+    fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        self.rows.delete(name)
+    }
+
+    fn read_name_range(&self, first: &str, end: &str) -> Result<NamedRows, StoreError> {
+        self.rows.read_name_range(first, end)
+    }
+
+    fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.rows.names_with_prefix(prefix)
+    }
+
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
+        self.rows.sum_value_lengths(first, end)
     }
 }
 
@@ -103,7 +146,10 @@ impl Transaction<'_> {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written; a closure that returns the
+    /// the sessions table, or [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
+    /// in the namespace of the chat history,
+    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
+    /// in the namespace of the outbox (nothing is written; a closure that returns the
     /// error rolls the whole transaction back), [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
@@ -140,12 +186,18 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
+    /// [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
+    /// when `name` is in the namespace of the chat history (its rows go only
+    /// together, with the conversation),
+    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
+    /// in the namespace of the outbox (its rows end only by the table of the
+    /// outbox), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
-        profile_format::refuse_format_name(name)?;
-        self.rows.delete(name)
+        refuse_reserved_deleter_name(name)?;
+        <Self as RawRecords>::delete(self, name)
     }
 
     /// As [`Transaction::delete`], but only while the record `required` is
@@ -155,11 +207,14 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
+    /// [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
+    /// and [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
+    /// as for [`Transaction::delete`], [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row `name` or the row
     /// `required` does not match its tag (nothing is removed).
     pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
-        profile_format::refuse_format_name(name)?;
+        refuse_reserved_deleter_name(name)?;
         self.rows.delete_if_present(name, required)
     }
 
@@ -271,6 +326,7 @@ impl Drop for OpenTransaction<'_> {
 mod tests {
     use rusqlite::Connection;
 
+    use super::super::profile_format;
     use super::super::sqlcipher::{DELETE_NAME_RANGE, SCHEMA, open_memory_connection};
     use super::*;
     use crate::test_fixture::real_keys;

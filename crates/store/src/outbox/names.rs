@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The record names of the outbox, computed from typed parts and compared,
+//! never parsed into a send target.
+//!
+//! A queued copy is `outbox.q.v1.<session address>.<sequence>.<message id>` and
+//! a finished record `outbox.t.v1.<session address>.<message id>`: the address
+//! exactly as `SessionRecordAddress::as_str` writes it, the sequence as 16
+//! lower-case hex digits (so name order is number order) and the id as 32
+//! lower-case hex digits. The `.` after the address is part of every range:
+//! the address of device id 1 is a text prefix of the address of id 12. A range
+//! ends where its last `.` is replaced by `/`, the next byte, so it holds
+//! exactly the names that start with it.
+
+use pigeon_core::outbox::MessageId;
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::hex;
+use pigeon_crypto::session::record::{
+    SessionRecordAddress, SessionRecordKeyPrefix, StoredAddressKey,
+};
+use pigeon_proto::identity_records::MAX_DEVICE_ID;
+
+use crate::record_hex::unhex;
+
+/// Every name of the outbox starts with it; the generic writers refuse it.
+pub(super) const RESERVED_PREFIX: &str = "outbox.";
+
+/// The prefix of the name of a queued copy.
+pub(super) const QUEUED_PREFIX: &str = "outbox.q.v1.";
+
+/// The prefix of the name of a finished record.
+pub(super) const TERMINAL_PREFIX: &str = "outbox.t.v1.";
+
+/// The byte after `.`: the first name after every name that starts with a
+/// prefix ending in `.` has it in place of that `.`.
+const END_OF_RANGE: char = '/';
+
+/// The text of the id in a name.
+fn id_text(id: &MessageId) -> String {
+    hex::encode(id.as_bytes())
+}
+
+/// The name of the queued copy `id` of `address` at `sequence`.
+pub(super) fn queued_name(address: &SessionRecordAddress, sequence: u64, id: &MessageId) -> String {
+    format!(
+        "{QUEUED_PREFIX}{}.{sequence:016x}.{}",
+        address.as_str(),
+        id_text(id)
+    )
+}
+
+/// The name of the finished record `id` of `address`.
+pub(super) fn terminal_name(address: &SessionRecordAddress, id: &MessageId) -> String {
+    format!("{TERMINAL_PREFIX}{}.{}", address.as_str(), id_text(id))
+}
+
+/// Whether `name` ends with `.` and the text of `id`: the part of a finished
+/// record's name that its value can be compared with.
+pub(super) fn name_ends_with_id(name: &str, id: &MessageId) -> bool {
+    name.strip_suffix(id_text(id).as_str())
+        .is_some_and(|rest| rest.ends_with('.'))
+}
+
+/// The names that start with one prefix ending in `.`, as `first <= name <
+/// end`.
+pub(super) struct NameRange {
+    pub(super) first: String,
+    pub(super) end: String,
+}
+
+impl NameRange {
+    /// The range of every name that starts with `first`, which ends in `.`.
+    fn of_prefix(first: String) -> Self {
+        let mut end = first.clone();
+        end.pop();
+        end.push(END_OF_RANGE);
+        Self { first, end }
+    }
+
+    /// Every queued copy.
+    pub(super) fn all_queued() -> Self {
+        Self::of_prefix(QUEUED_PREFIX.to_owned())
+    }
+
+    /// Every finished record.
+    pub(super) fn all_terminal() -> Self {
+        Self::of_prefix(TERMINAL_PREFIX.to_owned())
+    }
+
+    /// The queued copies of exactly one device address.
+    pub(super) fn queued_address(address: &SessionRecordAddress) -> Self {
+        Self::of_prefix(format!("{QUEUED_PREFIX}{}.", address.as_str()))
+    }
+
+    /// The queued copies of one device key, under any device id.
+    pub(super) fn queued_key(prefix: &SessionRecordKeyPrefix) -> Self {
+        Self::of_prefix(format!("{QUEUED_PREFIX}{}", prefix.as_str()))
+    }
+
+    /// The queued copies of every device of one account.
+    pub(super) fn queued_account(account: &AccountId) -> Self {
+        Self::of_prefix(format!(
+            "{QUEUED_PREFIX}{}.",
+            StoredAddressKey::account_part_of(account)
+        ))
+    }
+}
+
+/// The account part of the address inside a queued name, when the name has the
+/// canonical start: two 64-digit lower-case hex parts and their separators.
+pub(super) fn queued_account_part(name: &str) -> Option<&str> {
+    let address = name.strip_prefix(QUEUED_PREFIX)?;
+    StoredAddressKey::parse(address).map(|key| key.account_part())
+}
+
+/// What a canonical queued name says about its copy: its sequence, its
+/// message id and the name of the finished record of the same identity.
+pub(super) struct QueuedIdentity {
+    pub(super) terminal_name: String,
+    pub(super) id: MessageId,
+    pub(super) sequence: u64,
+}
+
+/// The identity of the queued name `name`, or `None` when it is not exactly
+/// `outbox.q.v1.<canonical address>.<16 lower-case hex digits>.<32 lower-case
+/// hex digits>`.
+pub(super) fn queued_identity(name: &str) -> Option<QueuedIdentity> {
+    let rest = name.strip_prefix(QUEUED_PREFIX)?;
+    let (before_id, id_hex) = rest.rsplit_once('.')?;
+    let (address, sequence_hex) = before_id.rsplit_once('.')?;
+    let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
+    let sequence_bytes: [u8; 8] = unhex(sequence_hex)?.try_into().ok()?;
+    let key = StoredAddressKey::parse(address)?;
+    let device_id = address.get(key.key_prefix().len()..)?;
+    is_canonical_device_id(device_id).then(|| QueuedIdentity {
+        terminal_name: format!("{TERMINAL_PREFIX}{address}.{id_hex}"),
+        id,
+        sequence: u64::from_be_bytes(sequence_bytes),
+    })
+}
+
+/// A device id as `SessionRecordAddress` writes it: a decimal number from 1 to
+/// the largest device id, with no sign and no leading zero.
+fn is_canonical_device_id(text: &str) -> bool {
+    text.parse::<u8>()
+        .is_ok_and(|number| (1..=MAX_DEVICE_ID).contains(&number) && number.to_string() == text)
+}
+
+#[cfg(test)]
+mod tests;

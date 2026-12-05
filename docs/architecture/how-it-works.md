@@ -277,8 +277,8 @@ sequenceDiagram
     D->>N: Publish bundle and one-time prekeys
 ```
 
-Not built yet: message history. Recovery brings back the identity only
-([section 8](#8-what-is-not-built-yet)).
+A linked or recovered device starts with an empty chat history: linking and recovery bring back
+the identity only, never past messages ([section 5.7](#57-local-chat-history)).
 
 Source: see section 7.2.
 
@@ -356,8 +356,9 @@ sequenceDiagram
     S->>N: Next message: Put into the recipient's mailbox
 ```
 
-Not built yet: retrying a failed delivery, a lookup other than a card file, and any history or
-conversation. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)).
+Not built yet: a resend from the CLI, a lookup other than a card file, and a conversation
+view in the CLI. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)); the
+SDK keeps the text of each 1:1 chat ([section 5.7](#57-local-chat-history)).
 
 Source: see sections 5.1, 5.3 and 5.4.
 
@@ -866,7 +867,7 @@ log), temporary data in memory, `synchronous = EXTRA` and `fullfsync` on.
 older copy could put one old page back. The store therefore tags every record row with an
 HMAC-SHA256 under a key derived from the database key, and keeps a keyed sum over the tags of
 all rows in a head row. The tags and the sum are made above the storage backend, which is a port
-of twelve row operations; `SQLCipher` is its only implementation, and the set of backends is
+of thirteen row operations; `SQLCipher` is its only implementation, and the set of backends is
 closed. Every read checks the tag; every open runs `PRAGMA quick_check` and
 compares the sum. At open, a set of rows that is not the whole set of one committed state is
 refused. An older overflow page passes the open and is refused at the read of its record, which
@@ -1126,11 +1127,16 @@ carries no grant, because a grant in a first message is dropped. The receiver re
 queue and opens the message, and a reply to it carries a grant of the replier's mailbox. From
 then on the first sender holds a grant and the next message is a `Put`. The end-to-end test of
 the two CLIs (`e2e/flows/skeleton_two_cli_roundtrip`) asserts both routes on the CLI log, and
-that the stored blob holds no plaintext. The messages are one per run: there is no history, no
-conversation and no group, and `send` does not retry a device it could not reach.
+that the stored blob holds no plaintext. The messages are one per run: the CLI shows no
+conversation and there is no group. The SDK stores every sealed copy in a durable outbox in the
+same transaction that moves the ratchet; a copy that no node took stays queued, is sent again by
+`Handle::resend_queued` (also after a restart), and ends when a node took it, when it is
+older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path
+and the CLI does not call the resend yet. A message that could not be sealed is not queued. The
+SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
-`messenger::receiver`; `e2e/flows/skeleton_two_cli_roundtrip`;
+`messenger::send::outbox`, `messenger::receiver`; `pigeon-store` `outbox`; `e2e/flows/skeleton_two_cli_roundtrip`;
 [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1 and 2.7.1.
 
 A contact card says who to write to. It holds the account id (a claim, not a proof) and one to
@@ -1346,6 +1352,29 @@ Source: `pigeon-cli` `commands::contacts`; `pigeon-sdk` `contacts`, `contact_car
 `pigeon-crypto` `safety_number`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md)
 section 2.11.
 
+### 5.7 Local chat history
+
+The SDK keeps the text of every 1:1 conversation on the device, inside the encrypted profile
+database and nowhere else. A conversation is the account of the contact, and its messages are
+numbered in the order this device stored them (the wire carries no sender time, so the time shown
+is the local clock at the moment of storing and is for display only). Two messages are stored: a
+text the user sent, once per send and only when the transaction that queues a copy for at least one device of the
+contact committed (a node may not have taken the copy yet), and a
+text the contact sent, once per message and only after the sender is confirmed by a fetched device
+list. A message that fails any check, a message of an unconfirmed sender, a control message and a
+message of a sibling device are never stored. A history that cannot be written does not lose the
+message: the text is still handed out, with a typed error beside it, and a send is never reported as
+failed because of it.
+
+A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
+and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in
+one transaction. There is no automatic limit on the size of a history, no search and no sync to
+another device. Storing and layout: [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section
+2.10.
+
+Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::history`,
+`messenger::send`; [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.9 and 2.10.
+
 ## 6. Nodes
 
 ### 6.1 Transport
@@ -1538,7 +1567,7 @@ that another list was published meanwhile, it joins that list and signs again ab
 A recovery that stops after its list may have reached a node keeps its profile, marked
 **unconfirmed**, because its key may already be listed. `--finish`, `--give-up` (which
 publishes a list that revokes the key) and `--resume` settle it. Recovery brings back the
-identity only: there is no history to recover yet.
+identity only: the local chat history is not carried over ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-sdk` `recovery`, `recovery::activate`, `recovery::finish`,
 `recovery::resume`; `pigeon-core` `own_list`, `device_id`, `recovery`.
@@ -1598,7 +1627,8 @@ Each item is one line; the guides list the details of what the binaries cannot d
 ([client](../guide/cli.md#what-is-not-implemented-yet),
 [node](../guide/node.md#not-implemented-yet)).
 
-- Retrying a failed delivery: `send` reports each device and does not keep an outbox.
+- Delivery receipts: a message that a node took and its device then lost is not recovered, because
+  the sender has no encrypted acknowledgement to tell it.
 - Looking up a contact other than by a contact card file, and usernames.
 - The write grants that do not fit the linking provisioning: they are held and not sent, and the
   new device reaches each of those contacts by a first message.
@@ -1608,7 +1638,8 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - Locked memory (`mlock`) and the exclusion of secret pages from dumps (`MADV_DONTDUMP`).
 - Replacing the root key: no command does it or re-encrypts the database (section 3.5).
 - The own-list re-check and the rotation run in the CLI `receive` command only.
-- The encrypted history: `pigeon-crypto` seals and opens history objects, nothing stores them.
+- The synced history: `pigeon-crypto` seals and opens history objects for swarms, nothing stores them
+  there; the local chat history of a device is built ([section 5.7](#57-local-chat-history)).
 - A `Profile` command in the CLI and the full-size avatar and banner (their references stay in
   the record; the bytes need the swarm storage). The SDK signs, publishes and reads the profile.
 - The hybrid post-quantum key exchange for the `libp2p` connection: decided, not built

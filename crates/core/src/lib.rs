@@ -45,6 +45,7 @@ pub mod held_record;
 pub mod inbox;
 pub mod linking;
 pub mod outbound;
+pub mod outbox;
 pub mod own_list;
 pub mod padding;
 pub mod payload;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The port of the store: the record backend, twelve operations over rows
+//! The port of the store: the record backend, thirteen operations over rows
 //! `(name, seq, tag, value)` and one head row (ADR 0028 section 2.1).
 //!
 //! A backend stores what [`super::Database`] hands it and interprets none of
@@ -89,6 +89,16 @@ pub trait RecordBackend: Send + Any {
     ///
     /// The backend's own classes.
     fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
+
+    /// The sum of the value lengths, in bytes, of the rows with
+    /// `first <= name < end`: a range on the key, read from the stored length
+    /// of each value and never from a tally kept in memory, so two handles on
+    /// one store agree. The empty range sums to 0.
+    ///
+    /// # Errors
+    ///
+    /// The backend's own classes.
+    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError>;
 
     /// The head and the `(name, tag)` of every row, from one snapshot that a
     /// commit of another handle cannot split, plus the backend's own check of

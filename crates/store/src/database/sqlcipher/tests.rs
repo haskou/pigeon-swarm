@@ -442,6 +442,63 @@ impl FailedPage {
     }
 }
 
+/// The sum of the value lengths walks the primary key between both bounds
+/// (a scan of every row would grow with the profile), and it counts bytes.
+#[test]
+fn the_sum_of_value_lengths_is_a_range_on_the_primary_key() {
+    let connection = open_memory_connection().expect("in-memory");
+    connection.execute_batch(SCHEMA).expect("schema");
+    let plan: String = connection
+        .query_row(
+            &format!("EXPLAIN QUERY PLAN {SUM_VALUE_LENGTHS}"),
+            ["a", "b"],
+            |row| row.get(3),
+        )
+        .expect("plan");
+    assert!(
+        plan.contains("SEARCH records USING PRIMARY KEY (name>? AND name<?)"),
+        "{plan}"
+    );
+}
+
+/// The names under a prefix walk the primary key between the prefix and its end
+/// (a scan of every row would grow with the profile).
+#[test]
+fn the_names_under_a_prefix_are_a_range_on_the_primary_key() {
+    let connection = open_memory_connection().expect("in-memory");
+    connection.execute_batch(SCHEMA).expect("schema");
+    let plan_of = |sql: &str, parameters: &[&str]| -> String {
+        connection
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {sql}"),
+                rusqlite::params_from_iter(parameters),
+                |row| row.get(3),
+            )
+            .expect("plan")
+    };
+    let bounded = plan_of(NAMES_IN_PREFIX_RANGE, &["a", "b"]);
+    assert!(
+        bounded.contains("SEARCH records USING PRIMARY KEY (name>? AND name<?)"),
+        "{bounded}"
+    );
+    let open = plan_of(NAMES_FROM, &["a"]);
+    assert!(
+        open.contains("SEARCH records USING PRIMARY KEY (name>?)"),
+        "{open}"
+    );
+}
+
+/// The end of a prefix is the first string after every string under it.
+#[test]
+fn the_end_of_a_prefix_is_its_last_character_one_higher() {
+    assert_eq!(prefix_end("outbox.q.v1.").as_deref(), Some("outbox.q.v1/"));
+    assert_eq!(prefix_end("a").as_deref(), Some("b"));
+    assert_eq!(prefix_end("ab\u{10FFFF}").as_deref(), Some("ac"));
+    assert_eq!(prefix_end("\u{D7FF}").as_deref(), Some("\u{E000}"));
+    assert_eq!(prefix_end("\u{10FFFF}"), None);
+    assert_eq!(prefix_end(""), None);
+}
+
 /// One call of the backend, with whether it needs an open transaction; `Ok`
 /// carries nothing, so a value it returned is never compared.
 type Operation = (
@@ -450,9 +507,9 @@ type Operation = (
     fn(&SqlCipherBackend) -> Result<(), StoreError>,
 );
 
-/// The twelve operations of the port and `pragma`, each through the one
+/// The thirteen operations of the port and `pragma`, each through the one
 /// check of `checked.rs`.
-const OPERATIONS: [Operation; 13] = [
+const OPERATIONS: [Operation; 14] = [
     ("read_row", false, |backend| {
         backend.read_row("row-1000-00").map(drop)
     }),
@@ -461,6 +518,9 @@ const OPERATIONS: [Operation; 13] = [
     }),
     ("names_with_prefix", false, |backend| {
         backend.names_with_prefix("row-").map(drop)
+    }),
+    ("sum_value_lengths", false, |backend| {
+        backend.sum_value_lengths("row-", "row.").map(drop)
     }),
     ("scan_set", false, |backend| backend.scan_set().map(drop)),
     ("read_head", false, |backend| backend.read_head().map(drop)),

@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::kdf::cost::{KdfCost, test_cost};
 use pigeon_crypto::local_protection::database_key::{
@@ -30,6 +34,7 @@ use pigeon_crypto::local_protection::{
     PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
 };
 use pigeon_crypto::password::Password;
+use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock};
 use pigeon_store::database::Database;
@@ -163,4 +168,20 @@ fn real_password_only_root(password_text: &str, cost: KdfCost) -> (RootKey, Wrap
         cost,
         |environment| create_password_only(&password, environment).unwrap(),
     )
+}
+
+/// Device `id` holding `key` in the account of `seed`, as a contact reads it
+/// from a verified `DeviceList`: the one builder of a device in the tests.
+pub(crate) fn remote_device(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> RemoteDevice {
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let device_id = DeviceId::new(id).unwrap();
+    let mut devices = DeviceSet::new();
+    devices.add(device_id, key).unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let list = signer.device_list(1, &devices, &[]).unwrap();
+    VerifiedDeviceList::verify(&list, signer.keys(), None)
+        .unwrap()
+        .active_device(device_id)
+        .unwrap()
 }

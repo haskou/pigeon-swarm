@@ -18,6 +18,17 @@ pub const MIN_QUEUE_DEPTH: usize = 1;
 /// plaintext each hold about 66 MB.
 pub const MAX_QUEUE_DEPTH: usize = 256;
 
+/// The page size of a [`HistoryPageSize::default`]: 50 messages (ADR 0028 section 2.9, "Values").
+pub const DEFAULT_HISTORY_PAGE_SIZE: usize = 50;
+
+/// The smallest page size a [`HistoryPageSize`] accepts: one message.
+pub const MIN_HISTORY_PAGE_SIZE: usize = 1;
+
+/// The largest page size a [`HistoryPageSize`] accepts: the page maximum of the store, 100
+/// messages, which is also the width of one delete chunk. A page then holds at most 100 times the
+/// largest text, about 25.8 MB.
+pub const MAX_HISTORY_PAGE_SIZE: usize = pigeon_store::history::MAX_PAGE_ROWS;
+
 /// Why a [`HandleLimits`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -53,6 +64,46 @@ impl HandleLimits {
     }
 }
 
+/// Why a [`HistoryPageSize`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum HistoryPageSizeError {
+    /// The page size is outside [`MIN_HISTORY_PAGE_SIZE`] to [`MAX_HISTORY_PAGE_SIZE`].
+    #[error("the history page size is outside 1 to 100")]
+    OutOfRange,
+}
+
+/// How many messages one page of a conversation holds, checked when it is made, so a call of
+/// [`Handle::history_page`](super::Handle::history_page) can never carry a size the store
+/// refuses. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryPageSize(usize);
+
+impl HistoryPageSize {
+    /// A page of `rows` messages.
+    ///
+    /// # Errors
+    /// [`HistoryPageSizeError::OutOfRange`] outside `1..=100`.
+    pub const fn new(rows: usize) -> Result<Self, HistoryPageSizeError> {
+        if rows < MIN_HISTORY_PAGE_SIZE || rows > MAX_HISTORY_PAGE_SIZE {
+            return Err(HistoryPageSizeError::OutOfRange);
+        }
+        Ok(Self(rows))
+    }
+
+    /// The number of messages of a page, at most.
+    #[must_use]
+    pub const fn rows(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for HistoryPageSize {
+    fn default() -> Self {
+        Self(DEFAULT_HISTORY_PAGE_SIZE)
+    }
+}
+
 impl Default for HandleLimits {
     fn default() -> Self {
         Self {
@@ -81,6 +132,33 @@ mod tests {
         let largest_text = pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
         assert_eq!(largest_text, 258_025);
         assert_eq!(MAX_QUEUE_DEPTH * largest_text, 66_054_400);
+    }
+
+    #[test]
+    fn the_default_history_page_is_50_messages_and_the_largest_is_the_store_maximum() {
+        assert_eq!(HistoryPageSize::default().rows(), 50);
+        assert_eq!(DEFAULT_HISTORY_PAGE_SIZE, 50);
+        assert_eq!(MAX_HISTORY_PAGE_SIZE, 100);
+        assert_eq!(MIN_HISTORY_PAGE_SIZE, 1);
+    }
+
+    #[test]
+    fn a_history_page_size_of_1_and_of_100_is_accepted() {
+        assert_eq!(HistoryPageSize::new(1).unwrap().rows(), 1);
+        assert_eq!(HistoryPageSize::new(100).unwrap().rows(), 100);
+        assert_eq!(HistoryPageSize::new(50), Ok(HistoryPageSize::default()));
+    }
+
+    #[test]
+    fn a_history_page_size_of_0_and_of_101_is_refused_and_its_text_names_the_range() {
+        let refused = Err(HistoryPageSizeError::OutOfRange);
+        assert_eq!(HistoryPageSize::new(0), refused);
+        assert_eq!(HistoryPageSize::new(101), refused);
+        assert_eq!(HistoryPageSize::new(usize::MAX), refused);
+        let text = HistoryPageSizeError::OutOfRange.to_string();
+        assert!(text.contains(&format!(
+            "{MIN_HISTORY_PAGE_SIZE} to {MAX_HISTORY_PAGE_SIZE}"
+        )));
     }
 
     #[test]

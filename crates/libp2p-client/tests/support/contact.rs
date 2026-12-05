@@ -4,7 +4,7 @@
 //! section 2.3, the records, the bundle and the one-time prekeys published to the
 //! node), reopened with the password alone, with a mailbox in `public`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{identity_records::AccountKeys, registration_id::RegistrationId};
@@ -24,6 +24,9 @@ pub struct Contact {
     /// The public keys of the account in the form the lower crates take.
     pub keys: AccountKeys,
     pub device: pigeon_sdk::DeviceId,
+    /// The account with its private keys, for the lists a test signs for it.
+    pub account: Account,
+    path: PathBuf,
     _directory: tempfile::TempDir,
 }
 
@@ -32,11 +35,10 @@ impl Contact {
     /// then reopened with its password alone, with a mailbox in `public`.
     pub async fn published_at(address: &str) -> Self {
         let (confirmed, seed) = confirm_new_identity();
-        let keys = Account::from_seed_bytes(seed.canonical.as_bytes(), RegistrationId::generate())
-            .unwrap()
-            .keys()
-            .unwrap()
-            .clone();
+        let account =
+            Account::from_seed_bytes(seed.canonical.as_bytes(), RegistrationId::generate())
+                .unwrap();
+        let keys = account.keys().unwrap().clone();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let identity = confirmed
@@ -55,10 +57,15 @@ impl Contact {
             .await
             .unwrap();
         drop(identity);
-        Self::reopened(&path, directory, keys)
+        Self::reopened(&path, directory, keys, account)
     }
 
-    fn reopened(path: &Path, directory: tempfile::TempDir, keys: AccountKeys) -> Self {
+    fn reopened(
+        path: &Path,
+        directory: tempfile::TempDir,
+        keys: AccountKeys,
+        account: Account,
+    ) -> Self {
         let profile =
             Profile::open_existing_in(path, PASSWORD.as_bytes(), &test_cost_environment()).unwrap();
         let account_id = profile.device_account().unwrap().account_id().unwrap();
@@ -71,6 +78,36 @@ impl Contact {
             account_id,
             keys,
             device,
+            account,
+            path: path.to_owned(),
+            _directory: directory,
+        }
+    }
+
+    /// Opens the profile file again, the way the next run does: nothing but the file survives.
+    /// The old profile is dropped first, so the file is free to open; the caller drops what
+    /// borrows it before.
+    pub fn reopen(self) -> Self {
+        let Self {
+            profile,
+            account_id,
+            keys,
+            device,
+            account,
+            path,
+            _directory: directory,
+        } = self;
+        drop(profile);
+        let profile =
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &test_cost_environment())
+                .unwrap();
+        Self {
+            profile,
+            account_id,
+            keys,
+            device,
+            account,
+            path,
             _directory: directory,
         }
     }

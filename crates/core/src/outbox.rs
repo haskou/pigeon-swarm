@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The rules of the durable outbox of sealed copies, as pure values: the
+//! validated settings ([`settings`]), the delivery state table ([`state`]) and
+//! the two time rules of a queued copy, the wait between attempts and the
+//! age limit ([`timing`]). No store, clock, network or randomness of its own:
+//! the caller injects the time and the draw, and the rows live in
+//! `pigeon-store`.
+//!
+//! A copy is queued in the transaction that seals it, leaves the queue once, as
+//! one terminal state, and never returns. Delivery is at least once: a crash
+//! after a node took the copy and before the state is stored sends it again
+//! after the restart, and the receiver drops the replay.
+
+use pigeon_crypto::random::message_id::message_id_bytes;
+use pigeon_proto::{challenge::MAX_NODE_PEER_ID_BYTES, mailbox_v1::limits::MAX_BLOB_BYTES};
+
+pub mod settings;
+pub mod state;
+pub mod timing;
+
+pub use pigeon_crypto::random::message_id::MESSAGE_ID_LEN;
+
+/// The fixed part of a stored queued copy, in bytes, with the longest node
+/// peer id: format byte, message id, sequence, enqueue time, route byte,
+/// the length byte and up to 255 bytes of custodian peer id (intro) or network id (`Put`), blob
+/// length.
+pub const MAX_QUEUED_HEADER_BYTES: usize =
+    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 4;
+
+/// The longest stored queued copy: the fixed part and the largest blob a node
+/// takes. A value above it is refused before any field is read.
+pub const MAX_QUEUED_VALUE_BYTES: usize = MAX_QUEUED_HEADER_BYTES + MAX_BLOB_BYTES;
+
+/// The identity of one queued copy among the copies of its device: 16 random
+/// bytes, never derived from the content, so two equal messages differ.
+///
+/// Public data: a delivery report carries it. It names no key or address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MessageId([u8; MESSAGE_ID_LEN]);
+
+impl MessageId {
+    /// A new id of 16 bytes from the operating-system generator of
+    /// `pigeon-crypto` (ADR 0013 row 35), never derived from the content. The
+    /// one caller is the seal path of the sdk, once per queued copy.
+    #[must_use]
+    pub fn fresh() -> Self {
+        Self(message_id_bytes())
+    }
+
+    /// The id made of `bytes`, which the caller drew from `pigeon-crypto`.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; MESSAGE_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The bytes of the id.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; MESSAGE_ID_LEN] {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1 format byte, 16 id, 8 sequence, 8 time, route byte, custodian length
+    /// byte, up to 255 custodian bytes and the 4 byte blob length: written out
+    /// as a number.
+    #[test]
+    fn the_largest_stored_header_is_294_bytes() {
+        assert_eq!(MAX_QUEUED_HEADER_BYTES, 294);
+    }
+
+    #[test]
+    fn the_largest_stored_copy_is_the_header_and_the_largest_blob() {
+        assert_eq!(MAX_QUEUED_VALUE_BYTES, 262_438);
+    }
+
+    #[test]
+    fn a_fresh_message_id_is_drawn_each_time() {
+        let first = MessageId::fresh();
+        let second = MessageId::fresh();
+        assert_ne!(first, second);
+        assert_ne!(first.as_bytes(), &[0; MESSAGE_ID_LEN]);
+    }
+
+    #[test]
+    fn a_message_id_is_its_16_bytes() {
+        let id = MessageId::from_bytes([7; MESSAGE_ID_LEN]);
+        assert_eq!(id.as_bytes(), &[7; 16]);
+        assert_eq!(MESSAGE_ID_LEN, 16);
+    }
+}

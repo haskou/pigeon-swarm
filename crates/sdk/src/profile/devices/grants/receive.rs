@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{Profile, SpentListFetch, pending_publication::Attempt},
+    profile::{HistoryWriteError, Profile, SpentListFetch, pending_publication::Attempt},
 };
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
@@ -29,8 +29,14 @@ use crate::{
 pub(crate) enum Received {
     /// A message whose sender a `DeviceList` served in this open confirmed
     /// (`pigeon_core::send::fetched_lists`, the receive side): its text, wiped on
-    /// drop, and the confirmed device.
-    Message(Zeroizing<Vec<u8>>, ConfirmedSender<SpentListFetch>),
+    /// drop, the confirmed device, and why its history row was not written
+    /// (`None`: it was, or this is a message that is no conversation's, a
+    /// sibling's).
+    Message(
+        Zeroizing<Vec<u8>>,
+        ConfirmedSender<SpentListFetch>,
+        Option<HistoryWriteError>,
+    ),
     /// A message whose sender no list served in this open confirmed: its text,
     /// wiped on drop, and no sender. It is shown with no sender name (ADR 0002
     /// section 2.10, R7 receive side).
@@ -56,7 +62,7 @@ impl Received {
     /// The text of a message, confirmed or not, for the tests that expect one.
     pub(crate) fn as_slice(&self) -> &[u8] {
         match self {
-            Self::Message(text, _) | Self::Unconfirmed(text) => text,
+            Self::Message(text, ..) | Self::Unconfirmed(text) => text,
             Self::Control => panic!("a message was expected, a control message arrived"),
         }
     }
@@ -67,7 +73,7 @@ impl Received {
         &self,
     ) -> Option<&pigeon_crypto::identity_records::device_list::RemoteDevice> {
         match self {
-            Self::Message(_, sender) => Some(sender.as_ref()),
+            Self::Message(_, sender, _) => Some(sender.as_ref()),
             Self::Unconfirmed(_) | Self::Control => None,
         }
     }
@@ -146,7 +152,10 @@ impl Profile {
     /// returns what is left to hand out: the sender only with `standing`
     /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
     /// the answer token for an intro-queue message (`from`), minted for the
-    /// device the open bound.
+    /// device the open bound. A message with a confirmed sender is also written
+    /// to the history of its conversation, here and nowhere else: the one place
+    /// every contact message passes after the ratchet step was stored, and no
+    /// message of the own account does.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,
@@ -158,7 +167,20 @@ impl Profile {
             .take_write_grant()
             .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
         let answer = IntroAnswer::minted(self, source.sender, from);
-        (Received::of(opened, standing), held, answer)
+        (self.recorded(Received::of(opened, standing)), held, answer)
+    }
+
+    /// `received` with its history row written when it is a message of a
+    /// confirmed sender: the text is kept whatever the write did, and a failed
+    /// write rides beside it.
+    fn recorded(&self, received: Received) -> Received {
+        match received {
+            Received::Message(text, sender, _) => {
+                let history = self.record_received_text(&sender, &text);
+                Received::Message(text, sender, history)
+            }
+            kept @ (Received::Unconfirmed(_) | Received::Control) => kept,
+        }
     }
 }
 
@@ -180,7 +202,7 @@ impl Received {
     fn of(opened: OpenOutcome, standing: Option<ConfirmedSender<SpentListFetch>>) -> Self {
         match (opened.is_control(), standing) {
             (true, _) => Self::Control,
-            (false, Some(sender)) => Self::Message(opened.plaintext, sender),
+            (false, Some(sender)) => Self::Message(opened.plaintext, sender, None),
             (false, None) => Self::Unconfirmed(opened.plaintext),
         }
     }

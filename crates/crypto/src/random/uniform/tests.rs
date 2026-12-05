@@ -29,7 +29,12 @@ const VECTORS: &str = include_str!("../../../tests/vectors/uniform_below.txt");
 /// The start time of every vector context (`uniform_below_oracle.py`).
 const START_MILLIS: u64 = 1_700_000_000_000;
 /// The rows of each use in the vector file, in the order of [`UniformUse::ALL`].
-const VECTOR_NAMES: [&str; 3] = ["rotation-delay", "recheck-interval", "recheck-node"];
+const VECTOR_NAMES: [&str; 4] = [
+    "rotation-delay",
+    "recheck-interval",
+    "recheck-node",
+    "outbox-retry-jitter",
+];
 /// How long a test waits for a draw before it fails. A draw whose loop never
 /// accepts (a context repeated under a constant `R`, or a broken zone or
 /// rejection test) would otherwise hang the test run; the slowest draw test
@@ -39,10 +44,11 @@ const DRAW_DEADLINE: Duration = Duration::from_secs(5);
 impl UniformUse {
     /// Every use, in the order of the ADR 0013 rows. Checked against the enum
     /// by [`UniformUse::position`] and T9.
-    const ALL: [Self; 3] = [
+    const ALL: [Self; 4] = [
         Self::RotationDelay,
         Self::RecheckInterval,
         Self::RecheckNode,
+        Self::OutboxRetryJitter,
     ];
 
     /// The index of this use in [`UniformUse::ALL`]. The `match` has no
@@ -53,6 +59,7 @@ impl UniformUse {
             Self::RotationDelay => 0,
             Self::RecheckInterval => 1,
             Self::RecheckNode => 2,
+            Self::OutboxRetryJitter => 3,
         }
     }
 }

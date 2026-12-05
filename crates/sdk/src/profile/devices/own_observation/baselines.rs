@@ -3,6 +3,7 @@
 //! set, anchor and transition of a profile that a recovery or a linking made,
 //! each committed with its rotation mark in one transaction.
 
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -81,6 +82,7 @@ pub(crate) fn write_activation_baseline(
         database,
         clock,
         delay: CoreRotationDelay::default(),
+        outbox: OutboxSettings::default(),
     };
     write_activation_baseline_with(database, lists, own_key, &schedule, draw)
 }

@@ -33,7 +33,11 @@ use pigeon_crypto::error::DirectoryError;
 mod confirmation;
 mod first_send_after_open;
 mod grants;
+mod history;
 mod identity_change;
+mod outbox;
+mod outbox_paths;
+mod outbox_resend;
 mod own_account;
 mod own_adoption;
 mod own_adoption_receive;
@@ -252,6 +256,7 @@ async fn send_at(
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             at,
+            None,
         )
         .await
 }

@@ -457,7 +457,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let address = SessionRecordAddress::of(device)?;
         let state = self.profile.queue_state(&address, &queue.id)?;
         Ok(match state {
-            Some(CoreState::Sent) => {
+            // A node took it: a text awaits its acknowledgement from there.
+            Some(CoreState::Sent | CoreState::AwaitingAck | CoreState::Acknowledged) => {
                 trail.queued = false;
                 if route_is_put {
                     Delivery::Put
@@ -467,7 +468,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
             // A copy of this route is superseded only by a later route of the same send, which
             // this flush never makes: the message is still held by a live copy.
-            Some(CoreState::Queued | CoreState::Failed(FailureReason::Superseded)) | None => {
+            Some(CoreState::Queued(_) | CoreState::Failed(FailureReason::Superseded)) | None => {
                 Delivery::Queued
             }
             // The copy ended in the flush above, by its real reason.
@@ -496,7 +497,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The state of the copy `id` of a message, as the outbox holds it now
-    /// ([`DeliveryState`](super::DeliveryState)): queued, or the state of its finished record;
+    /// ([`DeliveryState`](super::DeliveryState)): queued, sent and awaiting its acknowledgement,
+    /// or the state of its finished record;
     /// `None` for a copy that never existed or whose finished record was pruned. The id is 16
     /// random bytes drawn once per copy, so it names the copy by itself, also after the key that
     /// held the device id was revoked or replaced.

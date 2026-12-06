@@ -7,10 +7,14 @@
 //! - A seal queues its copy inside the transaction that stores the session row
 //!   ([`Profile::enqueue_in`], called by `commit.rs`), so a ratchet step never leaves a copy
 //!   unstored and a refusal by a cap rolls both back.
+//! - A copy of a text carries the index its history row takes, read in the same transaction, so
+//!   a later seal of that copy can read the text back; a control copy (a grant-only answer, an
+//!   acknowledgement) carries none and ends when a node takes it.
 //! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an age limit, a
 //!   custodian that refused for good, a holder that changed, the copy of the next route that
 //!   replaced it; and [`QueueDrop`] for the revocation of its key and the seal of its account,
-//!   inside the transaction that deletes the session rows.
+//!   inside the transaction that deletes the session rows. A copy of a text a node took awaits
+//!   its acknowledgement, which [`Profile::acknowledge_copy`] reads.
 //! - Every address is computed from the active holder of a device id in the stored contact, never
 //!   read from a row (`SessionRecordAddress::of`).
 
@@ -22,8 +26,9 @@ use crate::{
 };
 use pigeon_core::outbox::{
     MessageId,
+    attempt::Attempt,
     settings::OutboxSettings,
-    state::{DeliveryState, DropReason, Trigger},
+    state::{Admission, DeliveryState, DropReason, Trigger},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -35,6 +40,7 @@ use pigeon_crypto::{
 use pigeon_store::{
     database::Transaction,
     error::{OutboxError, StoreError},
+    history,
     outbox::{self, QueuedCopy, Route},
 };
 
@@ -194,33 +200,81 @@ impl Profile {
         outbox::drop_queued_for_account(transaction, &drop.settings, account, reason, drop.now)
     }
 
-    /// Refuses a send to `device` while one more copy would pass a count cap:
-    /// the cheap check before the seal, which reads names only, so a refusal
-    /// spends no ratchet step, bundle fetch or network work (the byte cap is
-    /// checked in the commit, where the size of the copy is known). Errors:
+    /// Refuses a send of a copy admitted as `admission` to `device` while one
+    /// more copy would pass a count cap (for a text the awaiting caps too, for
+    /// an acknowledgement the acknowledgement share of the total cap): the
+    /// cheap check before the seal, which reads names only, so a refusal spends
+    /// no ratchet step, bundle fetch or network work (the byte cap is checked
+    /// in the commit, where the size of the copy is known). Errors:
     /// `OutboxFull`.
-    pub(crate) fn check_outbox_room(&self, device: &RemoteDevice) -> Result<(), SdkError> {
+    pub(crate) fn check_outbox_room(
+        &self,
+        device: &RemoteDevice,
+        admission: Admission,
+    ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
-        outbox::check_room(&self.database, &self.outbox_settings(), &address)
+        outbox::check_room(&self.database, &self.outbox_settings(), &address, admission)
             .map_err(outbox_refusal)
     }
 
-    /// Queues `blob`, the seal of `queue.id`, for `device` inside the
-    /// transaction `transaction` that stores the session row it belongs to
-    /// (`commit.rs`). The caps are checked again there against the rows of the
+    /// Queues `blob`, the seal of `queue.id` admitted as `admission`, for
+    /// `device` inside the transaction `transaction` that stores the session
+    /// row it belongs to (`commit.rs`). A copy of a text carries the index the
+    /// next history row of the device's account takes, read in this
+    /// transaction. The caps are checked again there against the rows of the
     /// transaction; a refusal rolls the transaction back, so the ratchet does
     /// not move and no copy exists.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(in crate::profile) fn enqueue_in(
         &self,
         transaction: &Transaction<'_>,
         device: &RemoteDevice,
         queue: &QueueCopy,
+        admission: Admission,
         blob: &[u8],
         enqueued_at: u64,
     ) -> Result<(), StoreError> {
         let address = SessionRecordAddress::of(device).map_err(|_| OutboxError::AddressInvalid)?;
-        let copy = QueuedCopy::new(queue.id, enqueued_at, queue.store_route(), blob.to_vec())?;
-        outbox::enqueue_in(transaction, &self.outbox_settings(), &address, &copy)
+        let attempt = match admission {
+            Admission::Control | Admission::Acknowledgement => Attempt::Control,
+            Admission::Message => Attempt::First {
+                history_index: history::next_index(transaction, device.account_id())?,
+            },
+        };
+        let copy = QueuedCopy::new(
+            queue.id,
+            enqueued_at,
+            queue.store_route(),
+            attempt,
+            blob.to_vec(),
+        )?;
+        let settings = self.outbox_settings();
+        match admission {
+            Admission::Acknowledgement => {
+                outbox::enqueue_acknowledgement_in(transaction, &settings, &address, &copy)
+            }
+            Admission::Control | Admission::Message => {
+                outbox::enqueue_in(transaction, &settings, &address, &copy)
+            }
+        }
+    }
+
+    /// Reads an acknowledgement of copy `id` that `sender` sent on its session,
+    /// in a transaction of its own: the copy ends as `Acknowledged` only when
+    /// it awaits its acknowledgement under the address of `sender`. Anything
+    /// else (an unknown, queued or finished copy, a copy of another address)
+    /// changes nothing. Returns whether it moved.
+    pub(crate) fn acknowledge_copy(
+        &self,
+        sender: &RemoteDevice,
+        id: &MessageId,
+    ) -> Result<bool, SdkError> {
+        let address = SessionRecordAddress::of(sender)?;
+        let settings = self.outbox_settings();
+        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        Ok(self.database.transaction(|transaction| {
+            outbox::acknowledge_in(transaction, &settings, &address, id, now)
+        })?)
     }
 
     /// Ends the queued copy `id` of `device` with `trigger`, in a transaction of
@@ -301,9 +355,9 @@ impl Profile {
         })?)
     }
 
-    /// The state of copy `id` of the device at `address`: queued, or the state
-    /// of its finished record; `None` when it never existed or its record was
-    /// pruned.
+    /// The state of copy `id` of the device at `address`: queued, awaiting its
+    /// acknowledgement, or the state of its finished record; `None` when it
+    /// never existed or its record was pruned.
     pub(crate) fn queue_state(
         &self,
         address: &SessionRecordAddress,
@@ -313,15 +367,15 @@ impl Profile {
     }
 
     /// The state of copy `id` whichever device key held its device id when it
-    /// was sealed: queued, or the state of its finished record; `None` when it
-    /// never existed or its record was pruned.
+    /// was sealed: queued, awaiting its acknowledgement, or the state of its
+    /// finished record; `None` when it never existed or its record was pruned.
     pub(crate) fn copy_state(&self, id: &MessageId) -> Result<Option<DeliveryState>, SdkError> {
         Ok(outbox::state_of_copy(&self.database, id)?)
     }
 
-    /// Queues `blob` for `device` at `queued_at` in a transaction of its own,
-    /// as a seal does, so the tests of the layers above need no seal to have a
-    /// copy.
+    /// Queues `blob` as a control copy for `device` at `queued_at` in a
+    /// transaction of its own, as a seal does, so the tests of the layers
+    /// above need no seal to have a copy.
     #[cfg(test)]
     pub(crate) fn queue_copy_for_test(
         &self,
@@ -330,8 +384,21 @@ impl Profile {
         blob: &[u8],
         queued_at: u64,
     ) -> Result<(), SdkError> {
+        self.queue_admitted_for_test(device, queue, Admission::Control, blob, queued_at)
+    }
+
+    /// [`Profile::queue_copy_for_test`] for a copy admitted as `admission`.
+    #[cfg(test)]
+    pub(crate) fn queue_admitted_for_test(
+        &self,
+        device: &RemoteDevice,
+        queue: &QueueCopy,
+        admission: Admission,
+        blob: &[u8],
+        queued_at: u64,
+    ) -> Result<(), SdkError> {
         Ok(self.database.transaction(|transaction| {
-            self.enqueue_in(transaction, device, queue, blob, queued_at)
+            self.enqueue_in(transaction, device, queue, admission, blob, queued_at)
         })?)
     }
 

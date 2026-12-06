@@ -83,6 +83,8 @@ pub struct Outcome {
     pub stream_limit: usize,
     /// The inbound streams the connection accepted (all of them held to the end).
     pub accepted_streams: usize,
+    /// The outbound streams the connection opened (`0` for [`drive`], whose driver opens none).
+    pub outbound_streams: usize,
     /// Whether the connection ended (an error or its end) before the input did.
     pub ended_before_eof: bool,
     /// The bytes the connection wrote: its pings, pongs, window updates and go-aways.
@@ -246,6 +248,8 @@ pub fn check_new_streams(accepted: usize, wire_bytes: usize) {
 struct Driver {
     connection: Connection<Socket>,
     held: Vec<Stream>,
+    /// The outbound streams the client opened, held like the inbound ones.
+    outbound: Vec<Stream>,
     stream_limit: usize,
     wire_bytes: usize,
 }
@@ -258,12 +262,25 @@ impl Driver {
             match self.connection.poll_next_inbound(context) {
                 Poll::Ready(Some(Ok(stream))) => {
                     self.held.push(stream);
-                    check_stream_limit(self.held.len(), self.stream_limit);
+                    // `yamux` counts both directions in one table, so the held streams of the
+                    // client count too (none in a fuzz input).
+                    check_stream_limit(self.held.len() + self.outbound.len(), self.stream_limit);
                     check_new_streams(self.held.len(), self.wire_bytes);
                 }
                 Poll::Ready(Some(Err(_)) | None) => return true,
                 Poll::Pending => return false,
             }
+        }
+    }
+
+    /// Opens up to `count` outbound streams and holds them; stops at the first refusal, which ends
+    /// the connection (`yamux` turns `TooManyStreams` into its clean-up).
+    fn open_outbound(&mut self, count: usize, context: &mut Context<'_>) {
+        for _ in 0..count {
+            let Poll::Ready(Ok(stream)) = self.connection.poll_new_outbound(context) else {
+                return;
+            };
+            self.outbound.push(stream);
         }
     }
 
@@ -297,12 +314,47 @@ impl Driver {
 /// Drives one connection through the input; `None` for an empty input.
 #[must_use]
 pub fn drive(bytes: &[u8]) -> Option<Outcome> {
+    Some(drive_script(script(bytes)?, 0))
+}
+
+/// Drives a client connection (`Mode::Client`: the node opens even stream ids, the client odd
+/// ones) of `stream_limit` streams: the `before` bytes arrive, the client opens `requests`
+/// outbound streams, the `after` bytes arrive. This is the harness of the client connection of
+/// ADR 0021 section 2.14, "The client connection", where the limit is `Vc` and the node's streams
+/// share it with the client's requests; the fuzz input format has no such side and is unchanged.
+#[must_use]
+pub fn drive_client(stream_limit: usize, before: &[u8], requests: usize, after: &[u8]) -> Outcome {
+    let wire = [before, after].concat();
+    let segments = vec![
+        Segment {
+            end: before.len(),
+            read_mask: 0,
+        },
+        Segment {
+            end: wire.len(),
+            read_mask: 0,
+        },
+    ];
+    drive_script(
+        Script {
+            stream_limit,
+            mode: Mode::Client,
+            wire,
+            segments,
+        },
+        requests,
+    )
+}
+
+/// Drives the connection through the script; the client opens `requests` outbound streams after
+/// the first segment.
+fn drive_script(script: Script, requests: usize) -> Outcome {
     let Script {
         stream_limit,
         mode,
         wire,
         segments,
-    } = script(bytes)?;
+    } = script;
     let feed = Rc::new(Feed::default());
     let wire_bytes = wire.len();
     let socket = Socket {
@@ -313,26 +365,31 @@ pub fn drive(bytes: &[u8]) -> Option<Outcome> {
     let mut driver = Driver {
         connection: Connection::new(socket, harness_config(stream_limit), mode),
         held: Vec::new(),
+        outbound: Vec::new(),
         stream_limit,
         wire_bytes,
     };
     let mut context = Context::from_waker(Waker::noop());
     let mut ended_before_eof = false;
-    for segment in &segments {
+    for (index, segment) in segments.iter().enumerate() {
         feed.released.set(segment.end);
         ended_before_eof |= driver.drain_inbound(&mut context);
         driver.read_marked(segment.read_mask, &mut context);
+        if index == 0 {
+            driver.open_outbound(requests, &mut context);
+        }
     }
     let largest_hold = driver.drain_chunks(&mut context);
     feed.ended.set(true);
     driver.drain_inbound(&mut context);
-    Some(Outcome {
+    Outcome {
         stream_limit,
         accepted_streams: driver.held.len(),
+        outbound_streams: driver.outbound.len(),
         ended_before_eof,
         written_bytes: feed.written.get(),
         largest_hold,
-    })
+    }
 }
 
 /// Drives the input with every oracle armed; the input is accepted when the connection accepted

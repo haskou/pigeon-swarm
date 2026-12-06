@@ -5,7 +5,7 @@
 use pigeon_core::outbox::{
     MessageId as CoreMessageId,
     settings::CapKind,
-    state::{DeliveryState as CoreState, DropReason, FailureReason},
+    state::{CopyKind, DeliveryState as CoreState, DropReason, FailureReason},
 };
 
 use super::{DeliveryState, DroppedReason, FailedReason, MessageId, OutboxCap};
@@ -22,8 +22,11 @@ fn an_id_keeps_its_sixteen_bytes_through_the_core_type() {
 #[test]
 fn every_state_of_the_core_has_one_public_name() {
     let table = [
-        (CoreState::Queued, DeliveryState::Queued),
+        (CoreState::Queued(CopyKind::Control), DeliveryState::Queued),
+        (CoreState::Queued(CopyKind::Message), DeliveryState::Queued),
         (CoreState::Sent, DeliveryState::Sent),
+        (CoreState::AwaitingAck, DeliveryState::Sent),
+        (CoreState::Acknowledged, DeliveryState::Acknowledged),
         (
             CoreState::Failed(FailureReason::Expired),
             DeliveryState::Failed(FailedReason::Expired),
@@ -65,4 +68,16 @@ fn every_cap_of_the_core_has_one_public_name() {
     assert_eq!(OutboxCap::from(CapKind::Account), OutboxCap::Account);
     assert_eq!(OutboxCap::from(CapKind::Total), OutboxCap::Total);
     assert_eq!(OutboxCap::from(CapKind::Bytes), OutboxCap::Bytes);
+    assert_eq!(
+        OutboxCap::from(CapKind::AwaitingAccount),
+        OutboxCap::AwaitingAccount
+    );
+    assert_eq!(
+        OutboxCap::from(CapKind::AwaitingTotal),
+        OutboxCap::AwaitingTotal
+    );
+    assert_eq!(
+        OutboxCap::from(CapKind::AcknowledgementShare),
+        OutboxCap::AcknowledgementShare
+    );
 }

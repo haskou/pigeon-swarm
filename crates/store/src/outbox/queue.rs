@@ -3,8 +3,11 @@
 //!
 //! [`enqueue_in`] runs inside the transaction that seals the copy, so the
 //! ratchet step and the copy commit together or not at all; it checks the caps
-//! again there, and a refusal rolls the transaction back. [`check_room`] is the
-//! cheap check before the seal: it reads names only. [`enqueue_in`] gives each
+//! again there, and a refusal rolls the transaction back; an acknowledgement
+//! copy goes through [`enqueue_acknowledgement_in`], which takes only the
+//! acknowledgement share of the total cap. [`check_room`] is the cheap check
+//! before the seal: it reads names only, for a message copy the awaiting caps
+//! as well. [`enqueue_in`] gives each
 //! copy the next sequence of its address, and [`head_of_line`] reads the one
 //! copy with the lowest sequence, never the target from a name. A row that is
 //! not the canonical copy of its name is never returned; it is deleted, in a
@@ -14,7 +17,7 @@ use std::collections::BTreeSet;
 
 use pigeon_core::outbox::{
     settings::OutboxSettings,
-    state::{Trigger, transition},
+    state::{Admission, CopyKind, Trigger, transition},
 };
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::SessionRecordAddress;
@@ -23,15 +26,17 @@ use pigeon_crypto::session::record::StoredAddressKey;
 use super::address_rows::read_address_rows;
 use super::copy::QueuedCopy;
 use super::ending::state_of;
-use super::names::{NameRange, QUEUED_PREFIX, queued_account_part, queued_name};
-use super::room::{check_bytes, check_counts};
+use super::names::{AWAITING_PREFIX, NameRange, QUEUED_PREFIX, queued_account_part, queued_name};
+use super::room::{check_acknowledgement_share, check_awaiting, check_bytes, check_counts};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
 
-/// Refuses when one more copy for `address` would pass a count cap. The check
-/// before the seal: names only, so a refusal spends no ratchet step, bundle
-/// fetch or network work. The byte cap is checked inside [`enqueue_in`], where
-/// the size of the sealed copy is known.
+/// Refuses when one more copy admitted as `admission` for `address` would pass
+/// a count cap: the queued caps, for a message copy the awaiting caps, and for
+/// an acknowledgement copy the acknowledgement share of the total cap. The
+/// check before the seal: names only, so a refusal spends no ratchet step,
+/// bundle fetch or network work. The byte cap is checked inside
+/// [`enqueue_in`], where the size of the sealed copy is known.
 ///
 /// # Errors
 /// [`OutboxError::OutboxFull`]; [`StoreError::BackendFault`] and the
@@ -40,37 +45,103 @@ pub fn check_room(
     database: &Database,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
+    admission: Admission,
 ) -> Result<(), StoreError> {
     let names = RawRecords::names_with_prefix(database, QUEUED_PREFIX)?;
-    check_counts(&names, address, settings)
+    check_admission(database, &names, settings, address, admission)
 }
 
-/// Queues `copy` for `address` inside the transaction of the seal, at the next
-/// sequence of the address: one above the largest queued one, or 0. The message
-/// id must be free of a queued copy (at any sequence) and of a finished record:
-/// a dropped or sent copy never returns to the queue.
+/// The count caps of a copy admitted as `admission`, on `names`, every name of
+/// the queued range read by `reader`.
+#[deny(clippy::wildcard_enum_match_arm)]
+fn check_admission(
+    reader: &impl RawRecords,
+    names: &[String],
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    admission: Admission,
+) -> Result<(), StoreError> {
+    check_counts(names, address, settings)?;
+    match admission {
+        Admission::Control => Ok(()),
+        Admission::Acknowledgement => check_acknowledgement_share(names, settings),
+        Admission::Message => {
+            let awaiting = reader.names_with_prefix(AWAITING_PREFIX)?;
+            check_awaiting(&awaiting, address, settings)
+        }
+    }
+}
+
+/// Queues `copy`, a copy of the user's own send (a text or a grant-only
+/// answer, by its attempt), for `address` inside the transaction of the seal,
+/// at the next sequence of the address: one above the largest queued one, or
+/// 0. The message id must be free of a queued copy (at any sequence), of an
+/// awaiting record and of a finished record: a copy never returns to the
+/// queue.
 ///
-/// The caps are checked again here, against the rows of this transaction; a
-/// refusal returns an error the caller propagates, which rolls the
-/// transaction back (no copy, no moved ratchet).
+/// The caps are checked again here, against the rows of this transaction (the
+/// awaiting caps for a message copy); a refusal returns an error the caller
+/// propagates, which rolls the transaction back (no copy, no moved ratchet).
 ///
 /// # Errors
-/// [`OutboxError::Transition`] when a queued copy or a finished record has the
-/// id; [`OutboxError::OutboxFull`]; [`OutboxError::SequenceExhausted`] when the
-/// address already holds a copy at `u64::MAX`; [`OutboxError::RecordMalformed`]
-/// for a finished record of that id that does not read;
+/// [`OutboxError::Transition`] when a queued copy, an awaiting record or a
+/// finished record has the id; [`OutboxError::OutboxFull`];
+/// [`OutboxError::SequenceExhausted`] when the address already holds a copy at
+/// `u64::MAX`; [`OutboxError::RecordMalformed`] for a queued value, an awaiting
+/// record or a finished record of that id that does not read;
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn enqueue_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
     copy: &QueuedCopy,
 ) -> Result<(), StoreError> {
+    let admission = match copy.attempt().kind() {
+        CopyKind::Control => Admission::Control,
+        CopyKind::Message => Admission::Message,
+    };
+    enqueue_admitted(transaction, settings, address, copy, admission)
+}
+
+/// [`enqueue_in`] for an acknowledgement copy, which takes only the
+/// acknowledgement share of the total cap ([`check_room`]).
+///
+/// # Errors
+/// As [`enqueue_in`]; [`OutboxError::CopyInvalid`] for a copy that is not a
+/// control copy.
+pub fn enqueue_acknowledgement_in(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    copy: &QueuedCopy,
+) -> Result<(), StoreError> {
+    if copy.attempt().kind() != CopyKind::Control {
+        return Err(OutboxError::CopyInvalid.into());
+    }
+    enqueue_admitted(
+        transaction,
+        settings,
+        address,
+        copy,
+        Admission::Acknowledgement,
+    )
+}
+
+/// The one write of a queued copy, under the caps of `admission`, whose kind is
+/// the kind of `copy`.
+fn enqueue_admitted(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    copy: &QueuedCopy,
+    admission: Admission,
+) -> Result<(), StoreError> {
     let rows = read_address_rows(transaction, address)?;
     let existing = state_of(transaction, &rows, address, copy.id())?;
-    transition(existing, Trigger::Sealed).map_err(OutboxError::from)?;
+    transition(existing, Trigger::Sealed(admission.kind())).map_err(OutboxError::from)?;
     let names = RawRecords::names_with_prefix(transaction, QUEUED_PREFIX)?;
-    check_counts(&names, address, settings)?;
+    check_admission(transaction, &names, settings, address, admission)?;
     let sequence = rows.next_sequence()?;
     let value = copy.encode_at(sequence);
     let range = NameRange::all_queued();

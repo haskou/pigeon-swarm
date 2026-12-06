@@ -394,6 +394,7 @@ fn receiver_of<'p>(
         },
         mailbox,
         Some(directory),
+        Arc::new(crate::messenger::OutboxPacing::new()),
     )
 }
 

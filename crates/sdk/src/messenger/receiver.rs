@@ -24,6 +24,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
+use super::OutboxPacing;
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
@@ -32,6 +33,7 @@ use crate::{
     profile::{Profile, devices::grants::receive::ReceiverDirectory},
 };
 
+mod ack;
 mod answer;
 mod confirm;
 mod cursor;
@@ -103,6 +105,9 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     last_errors: LastErrors,
     /// The prekey step ran (`prekeys`): it runs once per receiver.
     prekeys_kept: bool,
+    /// The waits of the outbox of the messenger that made this receiver: an
+    /// acknowledgement this receiver queues holds its address back (`ack`).
+    pacing: Arc<OutboxPacing>,
 }
 
 /// An outcome that waits for the next [`Receiver::poll`], with the source and
@@ -142,6 +147,10 @@ enum Read {
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The receiver of `profile`: its inbox opens the blobs and its one linking
     /// state is asked first.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the profile, account and clock, the two connections, the mailbox, the directory connection and the waits of the outbox the messenger shares"
+    )]
     pub(super) fn over(
         profile: &'profile Profile,
         account: Arc<DeviceAccount>,
@@ -150,6 +159,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         intro_node: I,
         mailbox: OwnMailbox,
         directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+        pacing: Arc<OutboxPacing>,
     ) -> Self
     where
         I: OutboundNode,
@@ -170,6 +180,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
             prekeys_kept: false,
+            pacing,
         }
     }
 
@@ -202,6 +213,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
             prekeys_kept: false,
+            pacing: Arc::new(OutboxPacing::new()),
         }
     }
 

@@ -653,11 +653,7 @@ impl Flow {
         );
         assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
         // On a 0x01 record: kept after one fetch of the contact's list.
-        assert_eq!(
-            grant_count(new_device),
-            carried + 1,
-            "the first grant is kept"
-        );
+        assert_eq!(grant_count(new_device), carried + 1, "the grant is kept");
 
         // 2. The new device accepts the contact: the grant goes to it.
         let accepted = new_messenger
@@ -669,6 +665,10 @@ impl Flow {
             &[(sdk_id(1), Delivery::Put)],
             "the device holds the grant the contact's first message carried, so it writes by Put"
         );
+        // The provisioning carried the contact as an accepted correspondent, so
+        // the new device's acknowledgement of the first message goes out ahead
+        // of its grant.
+        control_of(&mut contact_inbox).await;
         control_of(&mut contact_inbox).await;
         assert_eq!(contact.profile.received_grants_for_test().unwrap().len(), 1);
 

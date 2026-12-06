@@ -39,6 +39,7 @@ pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub(crate) use self::devices::grants::receive::Received;
+pub(crate) use self::devices::grants::send::ContentKind;
 pub use self::devices::removal_preview::RemovalPreview;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
 pub use self::devices::{
@@ -56,10 +57,12 @@ pub use self::key_protection::{
 };
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
+pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
 pub(crate) use self::sessions::device_send::{CopyRoute, QueueCopy, SpentListFetch};
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
+pub(crate) use self::sessions::first_message::Replies;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub use self::sibling_grant_send::SiblingReport;
 use self::{

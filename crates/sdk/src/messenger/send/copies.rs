@@ -90,20 +90,24 @@ pub enum DroppedReason {
     ContactGone,
 }
 
-/// Where a queued copy is in its life. A copy leaves `Queued` once, for one of
-/// the other three, and never returns: a message sent again is a new copy with
-/// a new id. `Sent` means a node took the copy, not that the recipient read it.
+/// Where a queued copy is in its life. A copy leaves `Queued` once and never
+/// returns: a message sent again is a new copy with a new id. `Sent` means a
+/// node took the copy, not that the recipient read it; `Acknowledged` means
+/// the recipient's device opened it and said so, inside the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the four states of a copy (queued, sent, failed, dropped), which a chat screen words one by one"
+    reason = "the five states of a copy (queued, sent, acknowledged, failed, dropped), which a chat screen words one by one"
 )]
 pub enum DeliveryState {
     /// Sealed and stored, not yet taken by a node: it is sent again, also after
     /// a restart.
     Queued,
-    /// A node took the copy.
+    /// A node took the copy. A copy of a text stays here until the recipient's
+    /// device acknowledges it.
     Sent,
+    /// The recipient's device opened the copy of a text and acknowledged it.
+    Acknowledged,
     /// The copy will never be sent.
     Failed(FailedReason),
     /// The copy was removed before a node took it.
@@ -113,8 +117,9 @@ pub enum DeliveryState {
 impl DeliveryState {
     pub(crate) const fn from_core(state: CoreState) -> Self {
         match state {
-            CoreState::Queued => Self::Queued,
-            CoreState::Sent => Self::Sent,
+            CoreState::Queued(_) => Self::Queued,
+            CoreState::Sent | CoreState::AwaitingAck => Self::Sent,
+            CoreState::Acknowledged => Self::Acknowledged,
             CoreState::Failed(FailureReason::Expired) => Self::Failed(FailedReason::Expired),
             CoreState::Failed(FailureReason::Unreachable) => {
                 Self::Failed(FailedReason::Unreachable)
@@ -138,7 +143,7 @@ impl DeliveryState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the closed set of the four caps of the outbox, which a client words one by one"
+    reason = "the closed set of the seven caps of the outbox, which a client words one by one"
 )]
 pub enum OutboxCap {
     /// Copies queued for one device.
@@ -149,6 +154,14 @@ pub enum OutboxCap {
     Total,
     /// Bytes queued in total.
     Bytes,
+    /// Texts of one account sent and awaiting their acknowledgement.
+    AwaitingAccount,
+    /// Texts sent and awaiting their acknowledgement, in total.
+    AwaitingTotal,
+    /// The share of the total cap the acknowledgements of received texts may
+    /// take. An acknowledgement it refuses is dropped, so only that path meets
+    /// it; a send of the user never does.
+    AcknowledgementShare,
 }
 
 impl From<CapKind> for OutboxCap {
@@ -158,6 +171,9 @@ impl From<CapKind> for OutboxCap {
             CapKind::Account => Self::Account,
             CapKind::Total => Self::Total,
             CapKind::Bytes => Self::Bytes,
+            CapKind::AwaitingAccount => Self::AwaitingAccount,
+            CapKind::AwaitingTotal => Self::AwaitingTotal,
+            CapKind::AcknowledgementShare => Self::AcknowledgementShare,
         }
     }
 }

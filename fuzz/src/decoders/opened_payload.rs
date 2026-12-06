@@ -10,8 +10,8 @@
 //! the receiver's own account; the kind rule makes them read different kinds. An input is the
 //! unpadded payload. The oracles:
 //! - C1: an accepted payload is rebuilt from what the open handed out (the text, the write grant,
-//!   the batch entries) with the envelope's own header writer (`entry_header`), and the rebuilt
-//!   bytes are the input. A write key has no exit from `pigeon-crypto`, so its 32 bytes are taken
+//!   the batch entries, the message id and the delivery acknowledgement) with the envelope's own
+//!   header writer (`entry_header`), and the rebuilt bytes are the input. A write key has no exit from `pigeon-crypto`, so its 32 bytes are taken
 //!   from the input at the offset the rebuilt bytes give it, as in [`super::grants_and_proofs`];
 //! - C4: the two decoders keep the kind rule between them: an own device's payload is exactly one
 //!   batch, another account's payload holds none;
@@ -138,8 +138,9 @@ pub fn check_re_encode(decoder: &'static str, opened: &Opened, payload: &[u8]) {
     same_bytes(decoder, &rebuilt(decoder, opened, payload), payload);
 }
 
-/// The payload of `opened` in the writer's order (text, write grant, batch); the key bytes of each
-/// grant record come from `payload` at the offset the rebuilt bytes reach.
+/// The payload of `opened` in the writer's order (text, write grant, batch, message id,
+/// acknowledgement); the key bytes of each grant record come from `payload` at the offset the
+/// rebuilt bytes reach.
 fn rebuilt(decoder: &'static str, opened: &Opened, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![ENVELOPE_VERSION];
     if let Some(text) = opened.text() {
@@ -180,6 +181,15 @@ fn rebuilt(decoder: &'static str, opened: &Opened, payload: &[u8]) -> Vec<u8> {
             bytes.extend_from_slice(entry.account_id());
             bytes.extend_from_slice(entry.device_key_hash());
             push_grant(decoder, &mut bytes, entry.grant(), payload);
+        }
+    }
+    for (kind, id) in [
+        (PayloadKind::MessageId, opened.outcome.message_id()),
+        (PayloadKind::DeliveryAck, opened.outcome.delivery_ack()),
+    ] {
+        if let Some(id) = id {
+            push_header(decoder, &mut bytes, kind, id.as_bytes().len());
+            bytes.extend_from_slice(id.as_bytes());
         }
     }
     bytes
@@ -238,19 +248,30 @@ fn batch_body(entries: &[(u8, &[u8])]) -> Vec<u8> {
     body
 }
 
+/// The id a seed text carries, and the id a seed acknowledgement names.
+const SEED_ID: [u8; 16] = [0x6D; 16];
+const SEED_ACK: [u8; 16] = [0x6E; 16];
+
 /// The seeds: a text, a grant, both from another account; one and two batch entries from an own
-/// device.
+/// device; an acknowledgement alone and beside a text, from another account.
 #[must_use]
 pub fn seeds() -> Vec<Vec<u8>> {
     let record = grant_record(b"public");
     vec![
-        seed(0, &envelope(&[(PayloadKind::Text, b"\x01hello")])),
+        seed(
+            0,
+            &envelope(&[
+                (PayloadKind::Text, b"\x01hello"),
+                (PayloadKind::MessageId, &SEED_ID),
+            ]),
+        ),
         seed(0, &envelope(&[(PayloadKind::WriteGrant, &record)])),
         seed(
             0,
             &envelope(&[
                 (PayloadKind::Text, b"\x01hello"),
                 (PayloadKind::WriteGrant, &record),
+                (PayloadKind::MessageId, &SEED_ID),
             ]),
         ),
         seed(
@@ -266,6 +287,15 @@ pub fn seeds() -> Vec<Vec<u8>> {
                 PayloadKind::OwnGrantBatch,
                 &batch_body(&[(0x21, b"private"), (0x22, b"public")]),
             )]),
+        ),
+        seed(0, &envelope(&[(PayloadKind::DeliveryAck, &SEED_ACK)])),
+        seed(
+            0,
+            &envelope(&[
+                (PayloadKind::Text, b"\x01hello"),
+                (PayloadKind::MessageId, &SEED_ID),
+                (PayloadKind::DeliveryAck, &SEED_ACK),
+            ]),
         ),
         // The largest payload of a plain ratchet message, which the padding refuses before any seal.
         over_cap_seed(0, MAX_RATCHET_PAYLOAD_BYTES),

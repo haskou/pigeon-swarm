@@ -53,4 +53,16 @@ impl OutboxPacing {
     pub(super) fn cleared(&self, address: &str) {
         self.waits().remove(address);
     }
+
+    /// Holds `address` back until `due_ms` at least, with its count of
+    /// failures kept: the first try of a copy that must not go at once (an
+    /// acknowledgement). A later due time already set stays.
+    pub(in crate::messenger) fn hold_until(&self, address: &str, due_ms: u64) {
+        let mut waits = self.waits();
+        let wait = waits.entry(address.to_owned()).or_insert(Backoff {
+            failures: 0,
+            due_ms,
+        });
+        wait.due_ms = wait.due_ms.max(due_ms);
+    }
 }

@@ -3,6 +3,7 @@
 //! back; nothing queued is dropped to make room, and a drop is never blocked.
 
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
+use pigeon_core::outbox::state::Admission;
 use pigeon_core::outbox::state::DropReason;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_store::database::Database;
@@ -50,7 +51,7 @@ fn the_per_device_cap_refuses_the_next_copy_and_keeps_the_queued_ones() {
         .unwrap();
     }
     assert_eq!(
-        check_room(&profile.database, &small(), &device),
+        check_room(&profile.database, &small(), &device, Admission::Control),
         Err(full(CapKind::Device))
     );
     assert_eq!(
@@ -76,7 +77,12 @@ fn the_per_account_cap_refuses_a_copy_for_another_device_of_the_account() {
     fill(&profile.database, SEED_A, shared_key, 16);
     let other_device = address(SEED_A, 100, shared_key);
     assert_eq!(
-        check_room(&profile.database, &small(), &other_device),
+        check_room(
+            &profile.database,
+            &small(),
+            &other_device,
+            Admission::Control
+        ),
         Err(full(CapKind::Account))
     );
     assert_eq!(
@@ -105,7 +111,7 @@ fn the_total_cap_refuses_a_copy_for_an_account_below_its_own_cap() {
     fill(&profile.database, SEED_B, key(), 16);
     let third = address(SEED_C, 1, key());
     assert_eq!(
-        check_room(&profile.database, &small(), &third),
+        check_room(&profile.database, &small(), &third, Admission::Control),
         Err(full(CapKind::Total))
     );
     assert_eq!(
@@ -137,9 +143,15 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
     }
     let seventeenth = address(SEED_A, 17, shared_key);
     // The check before the seal counts names only; the size is checked inside.
-    check_room(&profile.database, &bytes_for_sixteen, &seventeenth).unwrap();
+    check_room(
+        &profile.database,
+        &bytes_for_sixteen,
+        &seventeenth,
+        Admission::Control,
+    )
+    .unwrap();
     // 16 largest mailbox copies leave 16 x 254 = 4064 bytes under the cap; a
-    // mailbox value is its blob and 40 bytes of header (a one-byte network id).
+    // mailbox value is its blob and 49 bytes of header (a one-byte network id).
     let enqueue_blob = |len: usize, low: u8| {
         enqueue(
             &profile.database,
@@ -151,7 +163,7 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
     let largest_blob = pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
     assert_eq!(enqueue_blob(largest_blob, 99), Err(full(CapKind::Bytes)));
     assert_eq!(
-        enqueue_blob(4025, 98),
+        enqueue_blob(4016, 98),
         Err(full(CapKind::Bytes)),
         "one byte over the cap"
     );
@@ -162,13 +174,13 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
             transaction,
             &bytes_for_sixteen,
             &seventeenth,
-            &copy_of_len(id(1, 95), NOW, 4025),
+            &copy_of_len(id(1, 95), NOW, 4016),
         )
     });
     assert_eq!(refused, Err(full(CapKind::Bytes)));
     assert_eq!(profile.database.get("beside.the.copy").unwrap(), None);
     assert_eq!(queued_rows(&profile.database), 16);
-    enqueue_blob(4024, 97).unwrap();
+    enqueue_blob(4015, 97).unwrap();
     assert_eq!(
         enqueue_blob(1, 96),
         Err(full(CapKind::Bytes)),
@@ -200,7 +212,7 @@ fn a_copy_passed_by_the_check_before_the_seal_is_refused_when_another_enqueue_fi
     for low in 0..15 {
         enqueue(&profile.database, &small(), &device, &copy(id(1, low), NOW)).unwrap();
     }
-    check_room(&profile.database, &small(), &device).unwrap();
+    check_room(&profile.database, &small(), &device, Admission::Control).unwrap();
     // A parallel send takes the last place between the check and the commit.
     enqueue(&profile.database, &small(), &device, &copy(id(1, 50), NOW)).unwrap();
     assert_eq!(

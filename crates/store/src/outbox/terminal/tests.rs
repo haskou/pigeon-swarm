@@ -3,11 +3,13 @@
 //! reasons.
 
 use super::*;
+use pigeon_core::outbox::state::CopyKind;
 
 const ID: MessageId = MessageId::from_bytes([0x22; 16]);
 
-const STATES: [(DeliveryState, u8, u8); 8] = [
+const STATES: [(DeliveryState, u8, u8); 9] = [
     (DeliveryState::Sent, 0x02, 0),
+    (DeliveryState::Acknowledged, 0x05, 0),
     (DeliveryState::Failed(FailureReason::Expired), 0x03, 1),
     (DeliveryState::Failed(FailureReason::Unreachable), 0x03, 2),
     (DeliveryState::Failed(FailureReason::Superseded), 0x03, 3),
@@ -38,11 +40,18 @@ fn a_finished_record_is_27_bytes_in_format_one() {
 }
 
 #[test]
-fn a_queued_state_is_never_a_finished_record() {
-    assert_eq!(
-        TerminalRecord::new(ID, DeliveryState::Queued, 1).encode(),
-        None
-    );
+fn a_queued_or_awaiting_state_is_never_a_finished_record() {
+    for state in [
+        DeliveryState::Queued(CopyKind::Control),
+        DeliveryState::Queued(CopyKind::Message),
+        DeliveryState::AwaitingAck,
+    ] {
+        assert_eq!(
+            TerminalRecord::new(ID, state, 1).encode(),
+            None,
+            "{state:?}"
+        );
+    }
 }
 
 #[test]
@@ -59,13 +68,18 @@ fn every_value_that_is_not_exactly_a_record_reads_as_none() {
     format[0] = 2;
     forms.push(("another format".into(), format));
     // The state byte 0x01 (queued) never appears in a finished record.
-    for state in [0x00_u8, 0x01, 0x05, 0xFF] {
+    for state in [0x00_u8, 0x01, 0x06, 0xFF] {
         let mut value = good.clone();
         value[17] = state;
         forms.push((format!("state {state:#04x}"), value));
     }
     // Every reason outside the closed set of its state.
-    for (state, reasons) in [(0x02_u8, 1..=255_u8), (0x03, 4..=255), (0x04, 5..=255)] {
+    for (state, reasons) in [
+        (0x02_u8, 1..=255_u8),
+        (0x03, 4..=255),
+        (0x04, 5..=255),
+        (0x05, 1..=255),
+    ] {
         for reason in reasons.step_by(37).chain([255]) {
             let mut value = good.clone();
             value[17] = state;
@@ -101,7 +115,8 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
         (0x04, 0),
         (0x04, 5),
         (0x01, 0),
-        (0x05, 0),
+        (0x05, 1),
+        (0x06, 0),
     ] {
         assert!(read(state, reason).is_none(), "{state:#04x} {reason}");
     }
@@ -110,4 +125,5 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
     assert!(read(0x03, 2).is_some());
     assert!(read(0x03, 3).is_some());
     assert!(read(0x04, 4).is_some());
+    assert!(read(0x05, 0).is_some());
 }

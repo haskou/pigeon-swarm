@@ -16,7 +16,9 @@
 
 use std::sync::Arc;
 
-use pigeon_core::{account::Account, error::CoreError, outbound::OutboundConversation};
+use pigeon_core::{
+    account::Account, error::CoreError, outbound::OutboundConversation, outbox::MessageId,
+};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -130,6 +132,10 @@ impl Profile {
         clock: Arc<dyn Clock>,
         queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
+        // The text carries the id of its queued copy, the one an
+        // acknowledgement names; a text sealed with no copy to keep gets an id
+        // of its own.
+        let id = queue.map_or_else(MessageId::fresh, |queue| queue.id);
         self.seal_content_for_device(
             account,
             directory,
@@ -137,7 +143,7 @@ impl Profile {
                 peer,
                 device_id: device_id.to_crypto(),
             },
-            &SendContent::text(plaintext, network.as_proto(), class.to_core()),
+            &SendContent::text(plaintext, id, network.as_proto(), class.to_core()),
             clock,
             queue,
         )

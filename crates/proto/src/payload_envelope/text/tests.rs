@@ -18,7 +18,7 @@ fn body(version: u8, text: &[u8]) -> Vec<u8> {
 
 #[test]
 fn the_text_room_is_the_body_room_minus_the_version_byte() {
-    assert_eq!(MAX_TEXT_BYTES, 258_025);
+    assert_eq!(MAX_TEXT_BYTES, 258_004);
     assert_eq!(MAX_TEXT_BYTES + 1, MAX_TEXT_BODY_BYTES);
     assert_eq!(TEXT_BODY_VERSION, 0x01);
 }
@@ -170,22 +170,31 @@ fn the_error_of_a_text_names_the_error_of_the_envelope() {
 }
 
 /// Frozen vector (ADR 0012 row V21): the text `hi` as one envelope: the
-/// envelope version, the text kind, the length 3, the text version, `hi`.
+/// envelope version, the text kind, the length 3, the text version, `hi`, then
+/// its message id entry (kind `0x0E`, length 16, sixteen bytes of `0xAB`).
 /// Changing a byte of it is a new envelope or text version.
-const HI_VECTOR: [u8; 9] = [0x01, 0x01, 0x00, 0x00, 0x00, 0x03, 0x01, 0x68, 0x69];
+const HI_VECTOR: [u8; 30] = [
+    0x01, 0x01, 0x00, 0x00, 0x00, 0x03, 0x01, 0x68, 0x69, 0x0E, 0x00, 0x00, 0x00, 0x10, 0xAB, 0xAB,
+    0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB,
+];
 
 #[test]
 fn the_frozen_text_vector_round_trips() {
     let wire = &HI_VECTOR[..];
     let body_length = text_body_length(b"hi").unwrap();
     assert_eq!(
-        check_plan(&[(PayloadKind::Text, body_length)]),
+        check_plan(&[
+            (PayloadKind::Text, body_length),
+            (PayloadKind::MessageId, 16)
+        ]),
         Ok(wire.len())
     );
     let mut written = vec![ENVELOPE_VERSION];
     written.extend_from_slice(&entry_header(PayloadKind::Text, body_length).unwrap());
     written.push(TEXT_BODY_VERSION);
     written.extend_from_slice(b"hi");
+    written.extend_from_slice(&entry_header(PayloadKind::MessageId, 16).unwrap());
+    written.extend_from_slice(&[0xAB; 16]);
     assert_eq!(written, wire);
 
     let layout = EnvelopeLayout::locate(wire).unwrap();

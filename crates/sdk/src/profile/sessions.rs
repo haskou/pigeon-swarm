@@ -11,12 +11,14 @@
 //! the rows of a revoked key (`directory/revoked_rows.rs`,
 //! `devices/own_revoked_rows.rs`), the seen base keys (step 6 of
 //! decrypt-then-bind, spec section 3.11.3) and the `0x01` to `0x02`
-//! confirmation (`device_send/confirmation.rs`).
+//! confirmation (`device_send/confirmation.rs`). The acknowledgement of a
+//! delivered text rides both paths (`delivery_ack`).
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::session::record::SessionRecordError;
 use pigeon_store::error::{SessionError, StoreError};
 
+pub(in crate::profile) mod delivery_ack;
 pub(in crate::profile) mod device_send;
 pub(in crate::profile) mod first_message;
 pub(in crate::profile) mod intro_answer;

@@ -28,6 +28,7 @@ use crate::support::{
     message, networks::network, node_process::NodeProcess, recording_connector::Recording,
 };
 
+mod delivery_ack;
 mod identity_change;
 pub(crate) mod nodes;
 
@@ -48,7 +49,17 @@ where
 {
     /// Publishes the inbox of `contact` at `roles` and writes its card.
     pub(crate) async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
-        let messenger = Messenger::new(connector, &contact.profile, Arc::new(SystemClock)).unwrap();
+        Self::start_with_clock(contact, connector, roles, Arc::new(SystemClock)).await
+    }
+
+    /// As [`Device::start`], with a messenger that reads the time from `clock`.
+    pub(crate) async fn start_with_clock(
+        contact: &'profile Contact,
+        connector: C,
+        roles: &NodeRoles,
+        clock: Arc<dyn pigeon_crypto::clock::Clock>,
+    ) -> Self {
+        let messenger = Messenger::new(connector, &contact.profile, clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
         Self {

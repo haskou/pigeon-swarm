@@ -101,7 +101,14 @@ impl Profile {
                 .commit(&mut SessionRows::new(transaction))
                 .map_err(session_commit_error)?;
             match queue {
-                Some(queue) => self.enqueue_in(transaction, device, queue, &blob, enqueued_at),
+                Some(queue) => self.enqueue_in(
+                    transaction,
+                    device,
+                    queue,
+                    content.admission(),
+                    &blob,
+                    enqueued_at,
+                ),
                 None => Ok(()),
             }
         })

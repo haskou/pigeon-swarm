@@ -13,7 +13,7 @@
 use pigeon_core::{account::Account, payload::BlobSource};
 
 use crate::profile::{
-    ProfileInbox, ReceiveError, Received,
+    AckDue, ProfileInbox, ReceiveError, Received, Replies,
     devices::grants::gate::{Held, IntroAnswer},
 };
 
@@ -44,6 +44,13 @@ pub(crate) trait Opens {
     fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
         None
     }
+
+    /// The acknowledgement the last [`Opens::open`] of an accepted
+    /// correspondent's text handed the receiver, taken out: `None` when it
+    /// handed none, and for a handler that never hands one.
+    fn take_ack_due(&mut self) -> Option<AckDue> {
+        None
+    }
 }
 
 /// The production handler: the inbox of the profile.
@@ -54,6 +61,8 @@ pub(crate) struct ProfileOpens<'profile> {
     held: Option<Held>,
     /// The answer token the last open minted, assigned the same way.
     answer: Option<IntroAnswer>,
+    /// The acknowledgement the last open minted, assigned the same way.
+    ack: Option<AckDue>,
 }
 
 impl<'profile> ProfileOpens<'profile> {
@@ -63,6 +72,7 @@ impl<'profile> ProfileOpens<'profile> {
             inbox,
             held: None,
             answer: None,
+            ack: None,
         }
     }
 }
@@ -75,12 +85,13 @@ impl Opens for ProfileOpens<'_> {
         source: BlobSource,
     ) -> Result<Received, ReceiveError> {
         let opened = self.inbox.open_handing(account, blob, source);
-        let (received, held, answer) = match opened {
-            Ok((received, held, answer)) => (Ok(received), held, answer),
-            Err(error) => (Err(error), None, None),
+        let (received, held, replies) = match opened {
+            Ok((received, held, replies)) => (Ok(received), held, replies),
+            Err(error) => (Err(error), None, Replies::default()),
         };
         self.held = held;
-        self.answer = answer;
+        self.answer = replies.answer;
+        self.ack = replies.ack;
         received
     }
 
@@ -90,5 +101,9 @@ impl Opens for ProfileOpens<'_> {
 
     fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
         self.answer.take()
+    }
+
+    fn take_ack_due(&mut self) -> Option<AckDue> {
+        self.ack.take()
     }
 }

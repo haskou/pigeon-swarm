@@ -37,6 +37,7 @@ use crate::{
     account::Account,
     envelope::Envelope,
     error::CoreError,
+    outbox::MessageId,
     padding,
     payload::{BlobSource, OpenedPayload, OwnGrantBatch, PayloadOrigin},
 };
@@ -103,6 +104,11 @@ pub struct OpenOutcome {
 struct BoundPayload {
     /// The message had no text entry: a control message.
     control: bool,
+    /// The message id of the text; a text never comes without one.
+    message_id: Option<MessageId>,
+    /// The id of the copy the message acknowledges, if it carried an
+    /// acknowledgement.
+    delivery_ack: Option<MessageId>,
     /// The write grant the envelope carried, not yet taken.
     grant: Option<ReceivedWriteGrant>,
     /// The own-device grant batch the envelope carried, not yet taken.
@@ -140,6 +146,8 @@ impl OpenOutcome {
             spent_one_time_prekey,
             bound: BoundPayload {
                 control,
+                message_id: parts.message_id,
+                delivery_ack: parts.delivery_ack,
                 grant: parts.grant,
                 own_batch: parts.own_batch,
                 provenance,
@@ -159,6 +167,21 @@ impl OpenOutcome {
     #[must_use]
     pub const fn provenance(&self) -> SessionProvenance {
         self.bound.provenance
+    }
+
+    /// The message id of the text (ADR 0021 section 2.6.2): `Some` exactly
+    /// when the message has a text, which the envelope rule ties to one id.
+    #[must_use]
+    pub const fn message_id(&self) -> Option<&MessageId> {
+        self.bound.message_id.as_ref()
+    }
+
+    /// The id of the copy this message acknowledges, if it carried an
+    /// acknowledgement. Session data of the sender: the caller decides which
+    /// copy, if any, it may end.
+    #[must_use]
+    pub const fn delivery_ack(&self) -> Option<&MessageId> {
+        self.bound.delivery_ack.as_ref()
     }
 
     /// Takes the write grant the message carried, once. Whether it may be

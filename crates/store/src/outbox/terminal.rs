@@ -2,10 +2,11 @@
 //! The finished record: what became of a copy, with no blob, ever.
 //!
 //! Format 1, exactly 27 bytes: the format byte, the message id (16), the
-//! state byte (`0x02` sent, `0x03` failed, `0x04` dropped), the reason byte and
-//! the finish time (`u64` big-endian, unix seconds). The reason byte is 0 for
-//! a sent copy; for the other two states it is one of the closed set below,
-//! numbered in the order of the design. Anything else is not a record.
+//! state byte (`0x02` sent, `0x03` failed, `0x04` dropped, `0x05`
+//! acknowledged), the reason byte and the finish time (`u64` big-endian, unix
+//! seconds). The reason byte is 0 for a sent and an acknowledged copy; for
+//! failed and dropped it is one of the closed set below, numbered in the order
+//! of the design (ADR 0021 section 2.6.2). Anything else is not a record.
 
 use pigeon_core::outbox::{
     MESSAGE_ID_LEN, MessageId,
@@ -22,6 +23,7 @@ const LENGTH: usize = 1 + MESSAGE_ID_LEN + 1 + 1 + 8;
 const STATE_SENT: u8 = 0x02;
 const STATE_FAILED: u8 = 0x03;
 const STATE_DROPPED: u8 = 0x04;
+const STATE_ACKNOWLEDGED: u8 = 0x05;
 
 /// What became of one copy, as stored. Public data: no key, no address, no
 /// blob.
@@ -86,10 +88,12 @@ impl TerminalRecord {
 }
 
 /// The state byte and the reason byte of a terminal state.
+#[deny(clippy::wildcard_enum_match_arm)]
 const fn state_bytes(state: DeliveryState) -> Option<(u8, u8)> {
     match state {
-        DeliveryState::Queued => None,
+        DeliveryState::Queued(_) | DeliveryState::AwaitingAck => None,
         DeliveryState::Sent => Some((STATE_SENT, 0)),
+        DeliveryState::Acknowledged => Some((STATE_ACKNOWLEDGED, 0)),
         DeliveryState::Failed(FailureReason::Expired) => Some((STATE_FAILED, 1)),
         DeliveryState::Failed(FailureReason::Unreachable) => Some((STATE_FAILED, 2)),
         DeliveryState::Failed(FailureReason::Superseded) => Some((STATE_FAILED, 3)),
@@ -105,6 +109,7 @@ const fn state_bytes(state: DeliveryState) -> Option<(u8, u8)> {
 const fn state_of_bytes(state: u8, reason: u8) -> Option<DeliveryState> {
     match (state, reason) {
         (STATE_SENT, 0) => Some(DeliveryState::Sent),
+        (STATE_ACKNOWLEDGED, 0) => Some(DeliveryState::Acknowledged),
         (STATE_FAILED, 1) => Some(DeliveryState::Failed(FailureReason::Expired)),
         (STATE_FAILED, 2) => Some(DeliveryState::Failed(FailureReason::Unreachable)),
         (STATE_FAILED, 3) => Some(DeliveryState::Failed(FailureReason::Superseded)),

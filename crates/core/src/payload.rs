@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a device-bound message carries: the payload envelope of `pigeon_proto::payload_envelope`
-//! (ADR 0012 section 10.2 row V21) with a text entry, a write-grant entry (ADR 0021
-//! section 2.5, kind `0x0C`) or both, or the one own-device grant batch entry (spec section 3.8.11,
+//! (ADR 0012 section 10.2 row V21) with a text entry and its message id (kind `0x0E`), a
+//! write-grant entry (ADR 0021 section 2.5, kind `0x0C`) or both, a delivery acknowledgement (kind
+//! `0x0F`, ADR 0021 section 2.6.2), or the one own-device grant batch entry (spec section 3.8.11,
 //! kind `0x0D`, `grant_batch`), written into a `SecretPayload` with its padding and read back.
 //!
 //! Writing: a write grant holds the private write key, so every device-bound plaintext is built
@@ -11,8 +12,9 @@
 //! Reading: `OpenedPayload::read` locates the envelope once and reads every body from that slice;
 //! a payload that is not one canonical envelope, or whose text body is not one valid text (version
 //! byte, strict UTF-8) or whose grant body is not one exact record, is refused whole with a typed
-//! error that carries no byte, with no raw fallback. The kind rule (spec section 3.8.11, "Kind") is
-//! checked before any body is read. Whether a grant may be stored is the SDK's decision. The caller
+//! error that carries no byte, with no raw fallback. The kind rule (spec section 3.8.11, "Kind") and
+//! the envelope rule (`check_entry_rule`) are checked before any body is read. Whether a grant may
+//! be stored is the SDK's decision. The caller
 //! names the [`SizeClass`]; a session-starting message keeps the 16 KiB floor. Notes: ADR 0021
 //! section 2.5.3, `payload.rs`.
 
@@ -22,12 +24,18 @@ use pigeon_crypto::{
     write_grant::{MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_proto::payload_envelope::{
-    ENVELOPE_VERSION, EnvelopeLayout, MAX_WRITE_GRANT_BODY_BYTES, PayloadEnvelopeError,
-    PayloadKind, TEXT_BODY_VERSION, check_plan, entry_header, read_text_body, text_body_length,
+    DELIVERY_ACK_BODY_BYTES, ENVELOPE_VERSION, EnvelopeLayout, MAX_WRITE_GRANT_BODY_BYTES,
+    MESSAGE_ID_BODY_BYTES, PayloadEnvelopeError, PayloadKind, TEXT_BODY_VERSION, check_plan,
+    entry_header, read_text_body, text_body_length,
 };
 use zeroize::Zeroizing;
 
-use crate::{error::CoreError, frame, padding};
+use crate::{
+    error::CoreError,
+    frame,
+    outbox::{MESSAGE_ID_LEN, MessageId},
+    padding,
+};
 
 mod grant_batch;
 
@@ -36,6 +44,48 @@ pub use self::grant_batch::{BATCH_VERSION, OutgoingOwnGrant, OwnGrantBatch, OwnG
 
 // The envelope caps a grant body at one record of the crypto writer.
 const _: () = assert!(MAX_WRITE_GRANT_BODY_BYTES == MAX_WRITE_GRANT_LEN);
+// The id entry and the acknowledgement carry one outbox message id each.
+const _: () = assert!(MESSAGE_ID_BODY_BYTES == MESSAGE_ID_LEN);
+const _: () = assert!(DELIVERY_ACK_BODY_BYTES == MESSAGE_ID_LEN);
+
+/// The envelope rule of ADR 0021 section 2.6.2, for every origin: a text entry
+/// comes with exactly one message id entry and an id entry with a text; a
+/// delivery acknowledgement is alone or beside a text and its id. Kinds never
+/// repeat (the layout refuses it), so a present entry is exactly one.
+///
+/// # Errors
+/// [`PayloadEnvelopeError::TextWithoutMessageId`],
+/// [`PayloadEnvelopeError::MessageIdWithoutText`] and
+/// [`PayloadEnvelopeError::AckBesideControl`].
+pub(crate) fn check_entry_rule(layout: &EnvelopeLayout) -> Result<(), PayloadEnvelopeError> {
+    let has = |kind| layout.range(kind).is_some();
+    let text = has(PayloadKind::Text);
+    let message_id = has(PayloadKind::MessageId);
+    if text && !message_id {
+        return Err(PayloadEnvelopeError::TextWithoutMessageId);
+    }
+    if message_id && !text {
+        return Err(PayloadEnvelopeError::MessageIdWithoutText);
+    }
+    if has(PayloadKind::DeliveryAck)
+        && PayloadKind::ALL
+            .into_iter()
+            .any(|kind| has(kind) && !goes_beside_an_ack(kind))
+    {
+        return Err(PayloadEnvelopeError::AckBesideControl);
+    }
+    Ok(())
+}
+
+/// Whether an entry of `kind` may share an envelope with an acknowledgement:
+/// only a text and its id, never a grant or the own-device grant batch.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn goes_beside_an_ack(kind: PayloadKind) -> bool {
+    match kind {
+        PayloadKind::Text | PayloadKind::MessageId | PayloadKind::DeliveryAck => true,
+        PayloadKind::WriteGrant | PayloadKind::OwnGrantBatch => false,
+    }
+}
 
 /// The size class a device-bound blob is sealed for, chosen by the caller of
 /// the seal. Each class sets the
@@ -74,26 +124,31 @@ impl SizeClass {
     }
 }
 
-/// What a device-bound message carries on its way out: a text, a write grant of
-/// this device's own mailbox, or both. Borrows both; holds no copy of the key.
+/// What a device-bound message carries on its way out: a text with its message
+/// id, a write grant of this device's own mailbox, or both; a delivery
+/// acknowledgement; or an own-device grant batch. Borrows every part; holds no
+/// copy of the key. A text never leaves without its id: no constructor takes
+/// one without the other (the envelope rule, `check_entry_rule`).
 ///
 /// No `Debug`, `Clone` or `Serialize`: it borrows a secret.
 pub struct OutgoingPayload<'a> {
-    text: Option<&'a [u8]>,
+    text: Option<(&'a [u8], &'a MessageId)>,
     grant: Option<&'a WriteGrant>,
     own_grants: Option<&'a [OutgoingOwnGrant<'a>]>,
+    delivery_ack: Option<&'a MessageId>,
 }
 
 impl<'a> OutgoingPayload<'a> {
-    /// A message of `text` alone: strict UTF-8 of 1 to
+    /// A message of `text` alone, the copy `id`: strict UTF-8 of 1 to
     /// [`pigeon_proto::payload_envelope::MAX_TEXT_BYTES`] bytes; the plan
     /// refuses anything else before a byte is written.
     #[must_use]
-    pub const fn text(text: &'a [u8]) -> Self {
+    pub const fn text(text: &'a [u8], id: &'a MessageId) -> Self {
         Self {
-            text: Some(text),
+            text: Some((text, id)),
             grant: None,
             own_grants: None,
+            delivery_ack: None,
         }
     }
 
@@ -105,6 +160,20 @@ impl<'a> OutgoingPayload<'a> {
             text: None,
             grant: Some(grant),
             own_grants: None,
+            delivery_ack: None,
+        }
+    }
+
+    /// The acknowledgement of the received copy `acked` and nothing else (ADR
+    /// 0021 section 2.6.2): a control message that no history or user
+    /// interface shows.
+    #[must_use]
+    pub const fn delivery_ack(acked: &'a MessageId) -> Self {
+        Self {
+            text: None,
+            grant: None,
+            own_grants: None,
+            delivery_ack: Some(acked),
         }
     }
 
@@ -118,6 +187,7 @@ impl<'a> OutgoingPayload<'a> {
             text: None,
             grant: None,
             own_grants: Some(entries),
+            delivery_ack: None,
         }
     }
 
@@ -129,6 +199,7 @@ impl<'a> OutgoingPayload<'a> {
             text: self.text,
             grant: Some(grant),
             own_grants: self.own_grants,
+            delivery_ack: self.delivery_ack,
         }
     }
 
@@ -141,7 +212,7 @@ impl<'a> OutgoingPayload<'a> {
     /// or a body over the cap of its kind.
     pub fn envelope_length(&self) -> Result<usize, CoreError> {
         let mut plan = Vec::with_capacity(PayloadKind::ALL.len());
-        if let Some(text) = self.text {
+        if let Some((text, _)) = self.text {
             let body_length = text_body_length(text).map_err(PayloadEnvelopeError::from)?;
             plan.push((PayloadKind::Text, body_length));
         }
@@ -153,6 +224,12 @@ impl<'a> OutgoingPayload<'a> {
                 PayloadKind::OwnGrantBatch,
                 grant_batch::planned_length(entries)?,
             ));
+        }
+        if self.text.is_some() {
+            plan.push((PayloadKind::MessageId, MESSAGE_ID_LEN));
+        }
+        if self.delivery_ack.is_some() {
+            plan.push((PayloadKind::DeliveryAck, MESSAGE_ID_LEN));
         }
         Ok(check_plan(&plan)?)
     }
@@ -205,11 +282,12 @@ impl<'a> OutgoingPayload<'a> {
     }
 
     /// Writes the envelope: the version byte, the text entry, the grant entry,
-    /// then the batch entry, in the ascending kind order the reader requires.
-    /// The plan has checked every body, the text included.
+    /// the batch entry, the message id entry, then the acknowledgement entry,
+    /// in the ascending kind order the reader requires. The plan has checked
+    /// every body, the text included.
     fn write_envelope(&self, out: &mut SecretPayload) -> Result<(), CoreError> {
         out.extend_from_slice(&[ENVELOPE_VERSION])?;
-        if let Some(text) = self.text {
+        if let Some((text, _)) = self.text {
             let body_length = text_body_length(text).map_err(PayloadEnvelopeError::from)?;
             out.extend_from_slice(&entry_header(PayloadKind::Text, body_length)?)?;
             out.extend_from_slice(&[TEXT_BODY_VERSION])?;
@@ -224,47 +302,61 @@ impl<'a> OutgoingPayload<'a> {
             out.extend_from_slice(&entry_header(PayloadKind::OwnGrantBatch, length)?)?;
             grant_batch::write(entries, out)?;
         }
+        if let Some((_, id)) = self.text {
+            out.extend_from_slice(&entry_header(PayloadKind::MessageId, MESSAGE_ID_LEN)?)?;
+            out.extend_from_slice(id.as_bytes())?;
+        }
+        if let Some(acked) = self.delivery_ack {
+            out.extend_from_slice(&entry_header(PayloadKind::DeliveryAck, MESSAGE_ID_LEN)?)?;
+            out.extend_from_slice(acked.as_bytes())?;
+        }
         Ok(())
     }
 }
 
 /// What a device-bound message carried, read from its decrypted and unpadded
-/// payload: the text, if any, the write grant, if any, and the own-device
-/// grant batch, if any.
+/// payload: the text with its message id, if any, the write grant, if any, the
+/// own-device grant batch, if any, and the acknowledgement, if any.
 ///
 /// No `Debug`, `Clone` or `Serialize`: it holds message content and may hold a
 /// write key.
 pub(crate) struct OpenedPayload {
     text: Option<Zeroizing<Vec<u8>>>,
+    message_id: Option<MessageId>,
     grant: Option<ReceivedWriteGrant>,
     own_batch: Option<OwnGrantBatch>,
+    delivery_ack: Option<MessageId>,
 }
 
 /// The parts of an [`OpenedPayload`], for the caller that decides what may be
 /// kept of each. No `Debug`, `Clone` or `Serialize`.
 pub(crate) struct PayloadParts {
     pub(crate) text: Option<Zeroizing<Vec<u8>>>,
+    pub(crate) message_id: Option<MessageId>,
     pub(crate) grant: Option<ReceivedWriteGrant>,
     pub(crate) own_batch: Option<OwnGrantBatch>,
+    pub(crate) delivery_ack: Option<MessageId>,
 }
 
 impl OpenedPayload {
     /// Reads `payload`, the unpadded payload of a device-bound message from
-    /// `origin`, as one canonical envelope. The kind rule is checked on the
-    /// located envelope before any body is read; every body is then taken from
-    /// this one slice.
+    /// `origin`, as one canonical envelope. The kind rule and the envelope rule
+    /// are checked on the located envelope before any body is read; every body
+    /// is then taken from this one slice. Every 16-byte id body is canonical.
     ///
     /// # Errors
     /// [`CoreError::PayloadEnvelope`] for bytes that are not one canonical
     /// envelope (no raw payload is accepted), for a text body that is not a
     /// version byte and strict UTF-8 text, for a payload that breaks the kind
-    /// rule of `origin`, or for a batch that is not canonical;
+    /// rule of `origin` or the envelope rule, or for a batch that is not
+    /// canonical;
     /// [`CoreError::WriteGrant`] for a grant body that is not exactly one
     /// record or a batch entry with a bad record. None carries a byte of the
     /// payload.
     pub(crate) fn read(payload: &[u8], origin: PayloadOrigin) -> Result<Self, CoreError> {
         let layout = EnvelopeLayout::locate(payload)?;
         origin.check(&layout)?;
+        check_entry_rule(&layout)?;
         let text = layout
             .body(PayloadKind::Text, payload)
             .map(read_text_body)
@@ -280,8 +372,10 @@ impl OpenedPayload {
             .transpose()?;
         Ok(Self {
             text,
+            message_id: read_id(&layout, PayloadKind::MessageId, payload)?,
             grant,
             own_batch,
+            delivery_ack: read_id(&layout, PayloadKind::DeliveryAck, payload)?,
         })
     }
 
@@ -297,15 +391,46 @@ impl OpenedPayload {
         self.grant.is_some()
     }
 
-    /// The text, the write grant and the batch, for the caller that decides
-    /// what may be kept of each.
+    /// The message id of the text, or `None` for a control message.
+    #[cfg(test)]
+    const fn message_id(&self) -> Option<&MessageId> {
+        self.message_id.as_ref()
+    }
+
+    /// The id the acknowledgement names, or `None` for a message with none.
+    #[cfg(test)]
+    const fn delivery_ack(&self) -> Option<&MessageId> {
+        self.delivery_ack.as_ref()
+    }
+
+    /// The text, its id, the write grant, the batch and the acknowledgement,
+    /// for the caller that decides what may be kept of each.
     pub(crate) fn into_parts(self) -> PayloadParts {
         PayloadParts {
             text: self.text,
+            message_id: self.message_id,
             grant: self.grant,
             own_batch: self.own_batch,
+            delivery_ack: self.delivery_ack,
         }
     }
+}
+
+/// The 16-byte id body of `kind` in `payload`, located by `layout`; the layout
+/// refused every other length, so a body that is not 16 bytes is never here.
+fn read_id(
+    layout: &EnvelopeLayout,
+    kind: PayloadKind,
+    payload: &[u8],
+) -> Result<Option<MessageId>, PayloadEnvelopeError> {
+    layout
+        .body(kind, payload)
+        .map(|body| {
+            <[u8; MESSAGE_ID_LEN]>::try_from(body)
+                .map(MessageId::from_bytes)
+                .map_err(|_| PayloadEnvelopeError::BodyLengthNotFixed)
+        })
+        .transpose()
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use std::{cell::Cell, rc::Rc};
 use pigeon_core::outbox::{
     MessageId,
     settings::{OutboxSettings, OutboxValues},
-    state::{DeliveryState, DropReason, Trigger},
+    state::{Admission, CopyKind, DeliveryState, DropReason, Trigger},
 };
 use pigeon_store::error::{OutboxError, StoreError};
 
@@ -114,7 +114,7 @@ async fn a_sealed_copy_is_stored_with_the_session_row_and_is_the_blob_the_seal_r
     assert_eq!(head.blob(), sealed_bytes.as_slice());
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Message))
     );
     assert_eq!(alice.row_for(&bob).unwrap()[0], SEND_READY);
 }
@@ -153,7 +153,10 @@ async fn copies_of_one_device_come_out_in_the_order_they_were_queued() {
 
     let head = alice.profile.queue_head(&address).unwrap().unwrap();
     assert_eq!(head.id(), &second.id);
-    assert_eq!(state_of(&alice, &bob, &first.id), Some(DeliveryState::Sent));
+    assert_eq!(
+        state_of(&alice, &bob, &first.id),
+        Some(DeliveryState::AwaitingAck)
+    );
 }
 
 #[tokio::test]
@@ -226,12 +229,17 @@ async fn the_room_check_before_the_seal_refuses_at_the_device_cap_and_names_the_
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     alice.profile.set_outbox_settings(smallest_device_cap());
-    alice.profile.check_outbox_room(&bob.remote()).unwrap();
+    alice
+        .profile
+        .check_outbox_room(&bob.remote(), Admission::Message)
+        .unwrap();
     for _ in 0..16 {
         send_queued(&alice, &mut bob, b"fill").await.0.unwrap();
     }
 
-    let refused = alice.profile.check_outbox_room(&bob.remote());
+    let refused = alice
+        .profile
+        .check_outbox_room(&bob.remote(), Admission::Message);
 
     assert_eq!(
         refused,
@@ -289,7 +297,7 @@ async fn a_failed_write_beside_the_revocation_keeps_the_copy_with_the_row() {
     assert!(alice.row_for(&bob).is_some(), "the deletion rolled back");
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Message))
     );
 }
 
@@ -349,7 +357,7 @@ async fn the_seal_of_an_account_drops_every_copy_of_it_and_only_its_copies() {
     );
     assert_eq!(
         state_of(&alice, &carol, &for_carol.id),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Message))
     );
 }
 
@@ -369,7 +377,7 @@ async fn a_drop_in_a_transaction_that_rolls_back_keeps_the_copies() {
     assert!(refused.is_err());
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Message))
     );
 }
 
@@ -383,7 +391,8 @@ async fn a_copy_that_left_queued_never_returns_to_queued() {
         .end_queued_copy(&bob.remote(), &queue.id, Trigger::NodeAccepted)
         .unwrap();
 
-    // A second end, of any kind, changes nothing: the first end is the end.
+    // A second end, of any kind, changes nothing: a text a node took awaits
+    // its acknowledgement, and nothing but that acknowledgement moves it.
     for trigger in [
         Trigger::AgeLimit,
         Trigger::CustodianRefused,
@@ -393,12 +402,15 @@ async fn a_copy_that_left_queued_never_returns_to_queued() {
             .profile
             .end_queued_copy(&bob.remote(), &queue.id, trigger)
             .unwrap();
-        assert_eq!(state_of(&alice, &bob, &queue.id), Some(DeliveryState::Sent));
+        assert_eq!(
+            state_of(&alice, &bob, &queue.id),
+            Some(DeliveryState::AwaitingAck)
+        );
     }
     learn(&alice, &bob, &revoking_list(&bob, FIRST_VERSION + 1)).unwrap();
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Sent),
+        Some(DeliveryState::AwaitingAck),
         "a revocation does not end a copy a node took"
     );
 }

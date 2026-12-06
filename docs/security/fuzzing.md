@@ -272,7 +272,8 @@ oracle (C6) compares the product's own rewrite with that layout on every accepte
 
 The `yamux_frames` target drives one `yamux::Connection` with the configuration of a node connection:
 `harness_config` repeats the steps of `pigeon_net::transport::yamux_config`, the one builder of the node,
-and a test compares their `Debug` output for every cap 0 to 255 (`fuzz/tests/yamux_frames.rs`); the raw
+and a test compares their `Debug` output for every cap 0 to 255 (`fuzz/tests/yamux_frames.rs`), and the same for the client's
+`TransportWindows::CLIENT.yamux()` at `Vc` = 4; the raw
 connection, not the `libp2p` muxer around it, keeps the chunks of a stream visible one by one. Byte 0 is the
 stream cap, 0 to 255, a strict superset of the validated 1 to 99, so the stream limit `V` runs from 4 to
 514 and crosses the 256 streams of the ack backlog of `yamux`; bit 0 of byte 1 picks the side (the node
@@ -309,7 +310,7 @@ product encoders; there is no binary corpus in the repository.
 | C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps, the handle record check and its decoder (the check refuses by the encoding exactly what the decoder refuses, for the same reason, and passes only the decoded entry), and the two origins of the payload reader keep the kind rule (an own device's payload is exactly one grant batch, another account's holds none). |
 | C5 | No input opens a provisioning: the temporary identity has no session with any sender, so an open would be a message nobody made. |
 | C6 | A read of the profile files writes nothing: after `read_for_unlock` the folder holds the same files with the same bytes, whether the read accepted or refused. A refused attempt list is kept byte for byte by the clean-up; a clean-up of an accepted list leaves exactly the layout of the entries it was not asked to drop, in order, or no file when none is left, and no temporary file; when it was asked to drop no listed entry, the list file is the one placed (same device and inode), not a rewrite. |
-| C7 | `yamux_frames`: the connection accepts at most `V` inbound streams; the driver holds every stream, so the count is exact. |
+| C7 | `yamux_frames`: the connection holds at most `V` streams, inbound and outbound together; the driver holds every stream, so the count is exact. The client connection runs at `Vc` = 4 (`drive_client`, `Mode::Client`, the node's streams on even ids and the client's requests): a fifth stream is refused at its header with a go-away, and two requests beside two node streams succeed (tests of `fuzz/tests/yamux_frames.rs`, ADR 0021 §2.14, "The client connection"); the fuzz input format has no client side at `Vc`. |
 | C8 | `yamux_frames`: after the last segment a held stream holds at most `W` = 262 144 unread bytes in at most `2W / C + 2` = 34 chunks (`C` = 16 KiB), the premises of the bound `H` of `vendor/yamux/PIGEON-PATCH.md`. `H` itself, in bytes, needs a counting allocator; the resident-set tests of `crates/node/tests/yamux_buffer.rs` keep it. |
 | C9 | `yamux_frames`: at most one new stream per 12-byte frame header of the input, plus one, so no input makes the connection hand out streams without end. |
 

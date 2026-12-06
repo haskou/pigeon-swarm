@@ -17,12 +17,12 @@
 
 use std::sync::Arc;
 
-use crate::profile::Profile;
 use crate::profile::devices::grants::{
     gate::{Held, IntroAnswer},
     receive::Received,
 };
 use crate::profile::transaction::SWAP_ROUNDS;
+use crate::profile::{AckDue, Profile};
 use pigeon_core::{
     account::Account,
     inbox::{
@@ -45,10 +45,22 @@ pub use error::ReceiveError;
 use error::contention;
 
 /// What an open hands out: the text or control message, the grant held for the
-/// receiver's gate, and the token of the answer to an accepted correspondent's
-/// message from the intro queue (`devices/grants/gate/answer.rs`; the answer itself
-/// is `sessions/intro_answer.rs`).
-pub(crate) type Opened = (Received, Option<Held>, Option<IntroAnswer>);
+/// receiver's gate, and the replies due to the sender.
+pub(crate) type Opened = (Received, Option<Held>, Replies);
+
+/// What an open hands the receiver to send back to the device it bound, each
+/// taken out once: the token of the answer to an accepted correspondent's
+/// message from the intro queue (`devices/grants/gate/answer.rs`; the answer
+/// itself is `sessions/intro_answer.rs`), and the acknowledgement due for an
+/// accepted correspondent's text (`sessions/delivery_ack.rs`). A message of
+/// the own account hands neither.
+#[derive(Default)]
+pub(crate) struct Replies {
+    /// The token of the answer to an intro-queue message.
+    pub(crate) answer: Option<IntroAnswer>,
+    /// The acknowledgement of a text.
+    pub(crate) ack: Option<AckDue>,
+}
 
 /// The receiving side of a profile: the sessions of the senders that wrote to
 /// this device, and the profile's held prekeys behind them.
@@ -127,11 +139,11 @@ impl ProfileInbox<'_> {
         source: BlobSource,
     ) -> Result<(Received, Option<Held>), ReceiveError> {
         self.open_handing(account, blob, source)
-            .map(|(received, held, _answer)| (received, held))
+            .map(|(received, held, _replies)| (received, held))
     }
 
-    /// [`ProfileInbox::open_from`] with the token of the answer the open
-    /// minted, for the receiver ([`Opened`]).
+    /// [`ProfileInbox::open_from`] with the replies the open minted, for the
+    /// receiver ([`Opened`]).
     pub(crate) fn open_handing(
         &mut self,
         account: &Account,
@@ -169,8 +181,8 @@ impl ProfileInbox<'_> {
             Some(inbox) if !starts_session => inbox,
             Some(_) | None => self.build_inbox()?,
         };
-        // A message of the own account hands no answer token.
-        let unanswered = |(received, held)| (received, held, None);
+        // A message of the own account hands no reply.
+        let unanswered = |(received, held)| (received, held, Replies::default());
         let opened = match (branch, starts_session) {
             (Route::Own, true) => self
                 .open_own_first_message(&mut inbox, account, blob, &claimed)

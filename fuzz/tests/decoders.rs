@@ -656,11 +656,14 @@ fn opened_seed(origin: Origin, index: usize) -> opened_payload::Opened {
         .unwrap_or_else(|_| panic!("seed {index} was refused"))
 }
 
-/// Seed 0 of `opened_payload` is a text from another account, seed 1 a write grant from another
-/// account, seed 3 a one-entry batch from an own device.
+/// Seed 0 of `opened_payload` is a text and its id from another account, seed 1 a write grant from
+/// another account, seed 3 a one-entry batch from an own device, seed 5 an acknowledgement alone
+/// and seed 6 a text, its id and an acknowledgement, both from another account.
 const TEXT_SEED: usize = 0;
 const GRANT_SEED: usize = 1;
 const BATCH_SEED: usize = 3;
+const ACK_SEED: usize = 5;
+const TEXT_AND_ACK_SEED: usize = 6;
 
 #[test]
 fn the_payload_readers_refuse_a_batch_from_another_account_by_the_kind_rule() {
@@ -711,6 +714,26 @@ fn the_payload_readers_refuse_a_payload_padded_past_the_largest_size_before_any_
 fn the_opened_payload_re_encode_raises_on_a_text_byte_the_open_did_not_hand_out() {
     let opened = opened_seed(Origin::OtherAccount, TEXT_SEED);
     let mut payload = seed_body("opened_payload", TEXT_SEED);
+    // The first text byte: version, entry header, text body version.
+    payload[1 + 5 + 1] ^= 0x01;
+    opened_payload::check_re_encode("control", &opened, &payload);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C1 breached")]
+fn the_opened_payload_re_encode_raises_on_a_message_id_byte_the_open_did_not_hand_out() {
+    let opened = opened_seed(Origin::OtherAccount, TEXT_SEED);
+    let mut payload = seed_body("opened_payload", TEXT_SEED);
+    let last = payload.len() - 1;
+    payload[last] ^= 0x01;
+    opened_payload::check_re_encode("control", &opened, &payload);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C1 breached")]
+fn the_opened_payload_re_encode_raises_on_an_acknowledgement_byte_the_open_did_not_hand_out() {
+    let opened = opened_seed(Origin::OtherAccount, ACK_SEED);
+    let mut payload = seed_body("opened_payload", ACK_SEED);
     let last = payload.len() - 1;
     payload[last] ^= 0x01;
     opened_payload::check_re_encode("control", &opened, &payload);
@@ -742,6 +765,8 @@ fn the_opened_payload_re_encode_passes_the_payload_it_opened() {
         (Origin::OtherAccount, TEXT_SEED),
         (Origin::OtherAccount, GRANT_SEED),
         (Origin::OwnDevice, BATCH_SEED),
+        (Origin::OtherAccount, ACK_SEED),
+        (Origin::OtherAccount, TEXT_AND_ACK_SEED),
     ] {
         let opened = opened_seed(origin, index);
         opened_payload::check_re_encode("control", &opened, &seed_body("opened_payload", index));

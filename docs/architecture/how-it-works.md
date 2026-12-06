@@ -1144,13 +1144,19 @@ conversation and there is no group. The SDK stores every sealed copy in a durabl
 same transaction that moves the ratchet; a copy that no node took stays queued, is sent again by
 `Handle::resend_queued` (also after a restart), and ends when a node took it, when it is
 older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
+Every text carries the id of its copy inside the session. The receiving device acknowledges each
+text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
+sent into the sender's mailbox after a jittered delay; a copy of a text a node took shows as sent
+until that acknowledgement arrives, then as acknowledged. A message request is acknowledged by
+nothing before the user accepts it.
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A message
 that could not be sealed is not queued. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
-`messenger::send::outbox`, `messenger::receiver`; `pigeon-store` `outbox`; `e2e/flows/skeleton_two_cli_roundtrip`;
-[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1 and 2.7.1.
+`messenger::send::outbox`, `messenger::receiver`, `profile::sessions::delivery_ack`; `pigeon-store` `outbox`;
+`e2e/flows/skeleton_two_cli_roundtrip`; [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1, 2.6.2
+and 2.7.1.
 
 A contact card says who to write to. It holds the account id (a claim, not a proof) and one to
 four node addresses. The first node holds the mailbox the device registered; the nodes after it
@@ -1678,8 +1684,8 @@ Each item is one line; the guides list the details of what the binaries cannot d
 ([client](../guide/cli.md#what-is-not-implemented-yet),
 [node](../guide/node.md#not-implemented-yet)).
 
-- Delivery receipts: a message that a node took and its device then lost is not recovered, because
-  the sender has no encrypted acknowledgement to tell it.
+- Recovery of a lost message: a text that a node took and its device then lost stays shown as sent
+  without an acknowledgement; it is not sealed again yet.
 - Looking up a contact other than by a contact card file in the command line, and usernames there:
   the CLI cannot look up or publish a username; the node and the SDK have them ([section 6.5](#65-usernames),
   [ADR 0030](../adr/0030-usernames.md)).

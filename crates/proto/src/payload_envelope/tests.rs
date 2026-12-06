@@ -4,14 +4,17 @@
 //! involved.
 
 use super::{
-    ENTRY_HEADER_BYTES, ENVELOPE_VERSION, EnvelopeLayout, MAX_ENVELOPE_BYTES,
-    MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_TEXT_BODY_BYTES, MAX_WRITE_GRANT_BODY_BYTES,
-    PayloadEnvelopeError, PayloadKind, RESERVED_PAYLOAD_KINDS, check_plan, entry_header,
+    DELIVERY_ACK_BODY_BYTES, ENTRY_HEADER_BYTES, ENVELOPE_VERSION, EnvelopeLayout,
+    MAX_ENVELOPE_BYTES, MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_TEXT_BODY_BYTES,
+    MAX_WRITE_GRANT_BODY_BYTES, MESSAGE_ID_BODY_BYTES, PayloadEnvelopeError, PayloadKind,
+    RESERVED_PAYLOAD_KINDS, check_plan, entry_header,
 };
 
 const TEXT: u8 = 0x01;
 const GRANT: u8 = 0x0C;
 const BATCH: u8 = 0x0D;
+const ID: u8 = 0x0E;
+const ACK: u8 = 0x0F;
 
 /// An envelope written by hand: the version byte, then each entry as its raw
 /// kind byte, a 4-byte length and the body, with no check of any rule.
@@ -85,6 +88,23 @@ const ONE_ENTRY_BATCH_VECTOR: &str = concat!(
     "0000000000000001",
 );
 
+/// Frozen vector (ADR 0012 row V21, ADR 0021 section 2.6.2): the version, a
+/// text entry with the body `hello`, the message id entry (16 bytes of
+/// `0x33`) and a delivery acknowledgement entry (16 bytes of `0x44`). Changing
+/// a byte of it is a new envelope version.
+const TEXT_ID_ACK_VECTOR: &str = concat!(
+    "01",
+    "01",
+    "00000005",
+    "68656c6c6f",
+    "0e",
+    "00000010",
+    "33333333333333333333333333333333",
+    "0f",
+    "00000010",
+    "44444444444444444444444444444444",
+);
+
 #[test]
 fn a_text_entry_round_trips() {
     let bytes = envelope(&[(TEXT, b"hello")]);
@@ -156,7 +176,7 @@ fn kind_0x0d_decodes_and_is_no_longer_reserved() {
         PayloadKind::OwnGrantBatch.max_body_bytes(),
         MAX_OWN_GRANT_BATCH_BODY_BYTES
     );
-    // The cap is the whole room of the envelope, as for a text.
+    // The cap is the whole room of the envelope after one entry header.
     assert_eq!(MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_ENVELOPE_BYTES - 1 - 5);
 }
 
@@ -224,7 +244,7 @@ fn a_version_below_the_floor_is_refused() {
 #[test]
 fn an_unknown_kind_is_refused_before_its_length_is_read() {
     // The length 0xFFFFFFFF would be Truncated or BodyTooLarge if it were read.
-    for kind in [0x0E, 0x05, 0xFF] {
+    for kind in [0x10, 0x05, 0xFF] {
         let bytes = [ENVELOPE_VERSION, kind, 0xFF, 0xFF, 0xFF, 0xFF];
         assert_eq!(refusal(&bytes), PayloadEnvelopeError::UnknownKind, "{kind}");
     }
@@ -274,12 +294,28 @@ fn an_oversize_envelope_is_refused_before_its_version_is_read() {
 #[test]
 fn an_envelope_at_the_size_limit_is_accepted() {
     let body = body_of(MAX_TEXT_BODY_BYTES);
-    let bytes = envelope(&[(TEXT, &body)]);
+    let bytes = envelope(&[(TEXT, &body), (ID, &[0x01; 16])]);
     assert_eq!(bytes.len(), 258_032);
     let layout = locate(&bytes).unwrap();
     assert_eq!(
         layout.body(PayloadKind::Text, &bytes).map(<[u8]>::len),
-        Some(258_026)
+        Some(258_005)
+    );
+}
+
+#[test]
+fn the_text_body_room_leaves_room_for_the_message_id_entry() {
+    assert_eq!(MAX_TEXT_BODY_BYTES, MAX_ENVELOPE_BYTES - 1 - 5 - 5 - 16);
+    assert_eq!(
+        check_plan(&[
+            (PayloadKind::Text, MAX_TEXT_BODY_BYTES),
+            (PayloadKind::MessageId, 16),
+        ]),
+        Ok(MAX_ENVELOPE_BYTES)
+    );
+    assert_eq!(
+        entry_header(PayloadKind::Text, MAX_TEXT_BODY_BYTES + 1),
+        Err(PayloadEnvelopeError::BodyTooLarge)
     );
 }
 
@@ -368,13 +404,14 @@ fn the_plan_refuses_an_envelope_over_the_limit_and_out_of_order() {
     );
     assert_eq!(check_plan(&[]), Err(PayloadEnvelopeError::Empty));
     assert_eq!(
-        check_plan(&[(PayloadKind::Text, MAX_TEXT_BODY_BYTES)]),
+        check_plan(&[(PayloadKind::OwnGrantBatch, MAX_OWN_GRANT_BATCH_BODY_BYTES)]),
         Ok(MAX_ENVELOPE_BYTES)
     );
     assert_eq!(
         check_plan(&[
             (PayloadKind::Text, MAX_TEXT_BODY_BYTES - 5),
             (PayloadKind::WriteGrant, 100),
+            (PayloadKind::MessageId, 16),
         ]),
         Err(PayloadEnvelopeError::TooLarge)
     );
@@ -434,7 +471,166 @@ fn only_the_implemented_kind_bytes_have_a_kind() {
     let with_a_kind: Vec<u8> = (0..=u8::MAX)
         .filter(|byte| PayloadKind::from_byte(*byte).is_some())
         .collect();
-    assert_eq!(with_a_kind, vec![TEXT, GRANT, BATCH]);
+    assert_eq!(with_a_kind, vec![TEXT, GRANT, BATCH, ID, ACK]);
+}
+
+#[test]
+fn the_frozen_text_id_ack_vector_decodes_to_its_entries() {
+    let bytes = from_hex(TEXT_ID_ACK_VECTOR);
+    assert_eq!(bytes.len(), 53);
+    let layout = locate(&bytes).unwrap();
+    assert_eq!(layout.range(PayloadKind::Text), Some(&(6..11)));
+    assert_eq!(layout.range(PayloadKind::MessageId), Some(&(16..32)));
+    assert_eq!(layout.range(PayloadKind::DeliveryAck), Some(&(37..53)));
+    assert_eq!(
+        layout.body(PayloadKind::MessageId, &bytes),
+        Some(&[0x33; 16][..])
+    );
+    assert_eq!(
+        layout.body(PayloadKind::DeliveryAck, &bytes),
+        Some(&[0x44; 16][..])
+    );
+}
+
+#[test]
+fn the_message_id_kind_is_0x0e_and_refuses_any_other_value() {
+    assert_eq!(PayloadKind::MessageId.as_byte(), 0x0E);
+    assert_eq!(PayloadKind::from_byte(0x0E), Some(PayloadKind::MessageId));
+    assert!(!RESERVED_PAYLOAD_KINDS.contains(&0x0E));
+    let with_the_kind: Vec<u8> = (0..=u8::MAX)
+        .filter(|byte| PayloadKind::from_byte(*byte) == Some(PayloadKind::MessageId))
+        .collect();
+    assert_eq!(with_the_kind, vec![0x0E]);
+}
+
+#[test]
+fn the_delivery_ack_kind_is_0x0f_and_refuses_any_other_value() {
+    assert_eq!(PayloadKind::DeliveryAck.as_byte(), 0x0F);
+    assert_eq!(PayloadKind::from_byte(0x0F), Some(PayloadKind::DeliveryAck));
+    assert!(!RESERVED_PAYLOAD_KINDS.contains(&0x0F));
+    let with_the_kind: Vec<u8> = (0..=u8::MAX)
+        .filter(|byte| PayloadKind::from_byte(*byte) == Some(PayloadKind::DeliveryAck))
+        .collect();
+    assert_eq!(with_the_kind, vec![0x0F]);
+}
+
+#[test]
+fn a_message_id_body_is_exactly_16_bytes() {
+    assert_eq!(MESSAGE_ID_BODY_BYTES, 16);
+    assert_eq!(PayloadKind::MessageId.fixed_body_bytes(), Some(16));
+    assert_eq!(PayloadKind::MessageId.max_body_bytes(), 16);
+    let bytes = envelope(&[(TEXT, b"hello"), (ID, &[0x00; 16])]);
+    let layout = locate(&bytes).unwrap();
+    assert_eq!(
+        layout.body(PayloadKind::MessageId, &bytes),
+        Some(&[0x00; 16][..])
+    );
+}
+
+#[test]
+fn a_delivery_ack_body_is_exactly_16_bytes() {
+    assert_eq!(DELIVERY_ACK_BODY_BYTES, 16);
+    assert_eq!(PayloadKind::DeliveryAck.fixed_body_bytes(), Some(16));
+    assert_eq!(PayloadKind::DeliveryAck.max_body_bytes(), 16);
+    let bytes = envelope(&[(ACK, &[0xFF; 16])]);
+    let layout = locate(&bytes).unwrap();
+    assert!(layout.is_only(PayloadKind::DeliveryAck));
+    assert_eq!(
+        layout.body(PayloadKind::DeliveryAck, &bytes),
+        Some(&[0xFF; 16][..])
+    );
+}
+
+/// An envelope whose one entry of `kind` declares `declared` body bytes and
+/// carries only two: the length rule must decide before the bytes are read.
+fn declared_entry(kind: u8, declared: u32) -> Vec<u8> {
+    let mut bytes = vec![ENVELOPE_VERSION, kind];
+    bytes.extend_from_slice(&declared.to_be_bytes());
+    bytes.extend_from_slice(&[0x01, 0x02]);
+    bytes
+}
+
+#[test]
+fn a_message_id_body_of_any_other_length_is_refused_before_it_is_read() {
+    for declared in [0_u32, 1, 15, 17, 32, u32::MAX] {
+        assert_eq!(
+            refusal(&declared_entry(ID, declared)),
+            PayloadEnvelopeError::BodyLengthNotFixed,
+            "{declared}"
+        );
+    }
+    for length in [1_usize, 15, 17] {
+        assert_eq!(
+            refusal(&envelope(&[(ID, &body_of(length))])),
+            PayloadEnvelopeError::BodyLengthNotFixed,
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn a_delivery_ack_body_of_any_other_length_is_refused_before_it_is_read() {
+    for declared in [0_u32, 1, 15, 17, 32, u32::MAX] {
+        assert_eq!(
+            refusal(&declared_entry(ACK, declared)),
+            PayloadEnvelopeError::BodyLengthNotFixed,
+            "{declared}"
+        );
+    }
+    for length in [1_usize, 15, 17] {
+        assert_eq!(
+            refusal(&envelope(&[(ACK, &body_of(length))])),
+            PayloadEnvelopeError::BodyLengthNotFixed,
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn a_header_of_a_fixed_kind_is_written_only_for_its_length() {
+    for kind in [PayloadKind::MessageId, PayloadKind::DeliveryAck] {
+        assert_eq!(entry_header(kind, 16), Ok([kind.as_byte(), 0, 0, 0, 0x10]));
+        for length in [0, 1, 15, 17] {
+            assert_eq!(
+                entry_header(kind, length),
+                Err(PayloadEnvelopeError::BodyLengthNotFixed),
+                "{length}"
+            );
+        }
+    }
+    assert_eq!(
+        check_plan(&[(PayloadKind::Text, 6), (PayloadKind::MessageId, 15)]),
+        Err(PayloadEnvelopeError::BodyLengthNotFixed)
+    );
+    assert_eq!(
+        check_plan(&[
+            (PayloadKind::Text, 6),
+            (PayloadKind::MessageId, 16),
+            (PayloadKind::DeliveryAck, 16),
+        ]),
+        Ok(1 + 5 + 6 + 5 + 16 + 5 + 16)
+    );
+}
+
+#[test]
+fn the_id_and_ack_kinds_sort_after_the_batch_kind() {
+    let id = [0x07; 16];
+    assert_eq!(
+        refusal(&envelope(&[(ID, &id), (TEXT, b"hello")])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        refusal(&envelope(&[(ACK, &id), (ID, &id)])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        refusal(&envelope(&[(ID, &id), (ID, &id)])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        refusal(&envelope(&[(ACK, &id), (ACK, &id)])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
 }
 
 /// A small deterministic generator, so the property test needs no dependency
@@ -476,6 +672,7 @@ fn rebuilt(bytes: &[u8], layout: &EnvelopeLayout) -> Vec<u8> {
 fn any_input_either_is_refused_or_re_encodes_to_the_same_bytes() {
     let grant = body_of(77);
     let seeds = [
+        from_hex(TEXT_ID_ACK_VECTOR),
         from_hex(ONE_ENTRY_BATCH_VECTOR),
         envelope(&[(TEXT, b"hello")]),
         envelope(&[(GRANT, &grant)]),

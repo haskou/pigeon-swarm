@@ -971,3 +971,98 @@ async fn a_verified_correspondent_marked_changed_between_the_open_and_the_answer
         "a changed contact gets nothing"
     );
 }
+
+// The acknowledgement of a text: queued by the receiver through its directory
+// connection
+
+/// Bob's receiver over the production handler and a directory connection,
+/// polled once: Alice wrote with a grant of her mailbox, Bob accepted her and
+/// keeps that grant, so her text is acknowledged.
+#[tokio::test]
+async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_text() {
+    let mut scene = Scene::new().await;
+    let alice_device = scene.alice.remote();
+    scene
+        .alice
+        .profile
+        .create(&SdkNetworkId::from_proto(public()), &SystemClock)
+        .unwrap();
+    scene
+        .alice
+        .profile
+        .add_correspondent_crypto(&scene.bob.id())
+        .unwrap();
+    let handle = scene.alice.profile.device_account().unwrap();
+    let (peer, device_id) = (scene.bob.id(), scene.bob.account.device_id());
+    let text = scene
+        .alice
+        .profile
+        .seal_for_device(
+            &handle,
+            &mut scene.bob.served,
+            &peer,
+            SdkDeviceId::from_crypto(device_id),
+            b"hello bob, with my grant",
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
+            clock(),
+            None,
+        )
+        .await
+        .unwrap();
+    let node = Node::default();
+    node.put(BlobSource::Mailbox, text);
+    let mailbox = scene
+        .bob
+        .profile
+        .load(&SdkNetworkId::from_proto(public()))
+        .unwrap()
+        .unwrap();
+    let served = std::mem::replace(
+        &mut scene.alice.served,
+        DirectoryClient::new(MemoryDirectory::default()),
+    );
+    let mut receiver = Receiver::from_parts(
+        &scene.bob.profile,
+        Arc::new(scene.bob.profile.device_account().unwrap()),
+        OwnConnection(node.clone()),
+        Outbound {
+            named: NamedConnection(node.clone()),
+            sent: Arc::clone(&scene.sent),
+        },
+        Box::new(ProfileOpens::new(scene.bob.profile.inbox(clock()))),
+        mailbox,
+        scene.bob.profile.linking().clone(),
+    )
+    .with_clock(clock())
+    .with_directory(Box::new(served));
+
+    receiver.poll().await.unwrap();
+
+    assert!(
+        scene
+            .bob
+            .profile
+            .held_grant(&alice_device, &public())
+            .unwrap()
+            .is_some(),
+        "the control: Bob keeps Alice's grant, so a Put may reach her"
+    );
+    let address = pigeon_crypto::session::record::SessionRecordAddress::of(&alice_device).unwrap();
+    let copy = scene
+        .bob
+        .profile
+        .queue_head(&address)
+        .unwrap()
+        .expect("the acknowledgement is queued for Alice's device");
+    assert_eq!(
+        copy.attempt().kind(),
+        pigeon_core::outbox::state::CopyKind::Control
+    );
+    assert!(
+        copy.route()
+            == &pigeon_store::outbox::Route::Mailbox {
+                network: b"public".to_vec()
+            }
+    );
+}

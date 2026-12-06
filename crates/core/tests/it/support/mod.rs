@@ -21,6 +21,7 @@ use pigeon_core::{
     error::CoreError,
     inbox::{Inbox, OpenOutcome, ReceivingDevice},
     outbound::{OutboundConversation, SendingDevice},
+    outbox::MessageId,
     payload::{BlobSource, OutgoingPayload, SizeClass},
     registration::{
         FIRST_VERSION, PublicationRoom, first_records, network_ids, one_time_prekey_batch,
@@ -333,7 +334,7 @@ impl Peer {
     pub fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(text),
+                &OutgoingPayload::text(text, &TEST_MESSAGE_ID),
                 SizeClass::MailboxPut,
                 &self.sending(),
             )
@@ -360,8 +361,13 @@ pub fn text_envelope(text: &[u8]) -> Vec<u8> {
 }
 
 /// What a text adds to its own length in a payload envelope: the envelope
-/// version byte, the header of the text entry and the text version byte.
-pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5 + 1;
+/// version byte, the header of the text entry, the text version byte and the
+/// message id entry every text carries (its header and 16 bytes).
+pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5 + 1 + 5 + 16;
+
+/// The message id of every test text: the id is session data the tests here do
+/// not decide on.
+pub const TEST_MESSAGE_ID: MessageId = MessageId::from_bytes([0x4D; 16]);
 
 /// Why the honest receiver refused a blob.
 #[derive(Debug)]

@@ -2,7 +2,9 @@
 //! The `yamux_frames` family (`docs/security/fuzzing.md`, "Decoder targets", family F12): the
 //! harness drives the `yamux` configuration of a node connection for every cap, each of its oracles
 //! C7 to C9 stops the run on a breach and passes what it must, and the facts of the vendored `yamux`
-//! that the bounds of ADR 0021 section 2.14 count hold under the driver.
+//! that the bounds of ADR 0021 section 2.14 count hold under the driver. The harness also drives
+//! the configuration of a client connection (`Mode::Client` at `Vc` streams), where the streams the
+//! node opens and the requests of the client share one limit.
 #![expect(
     clippy::expect_used,
     reason = "the helpers of a test stop it at the first broken expectation, like its asserts"
@@ -10,9 +12,11 @@
 
 use pigeon_fuzz::decoders::yamux_frames::{
     CHUNK_COUNT_BOUND, Outcome, STREAM_CREDIT, check_held_stream, check_new_streams,
-    check_stream_limit, data, drive, frame, harness_config, input, segment_length,
+    check_stream_limit, data, drive, drive_client, frame, harness_config, input, segment_length,
 };
-use pigeon_net::transport::{transport_stream_limit, yamux_config};
+use pigeon_net::transport::{
+    CLIENT_STREAM_LIMIT, TransportWindows, transport_stream_limit, yamux_config,
+};
 use yamux::Mode;
 
 /// Segments as long as the length byte names.
@@ -47,6 +51,27 @@ fn the_harness_drives_the_yamux_configuration_of_a_node_connection_for_every_cap
     }
 }
 
+/// Whether the client's configuration prints as the harness configuration for `harness_limit`.
+fn client_and_harness_agree(harness_limit: usize) -> bool {
+    format!("{:?}", TransportWindows::CLIENT.yamux())
+        == format!("Config({:?})", harness_config(harness_limit))
+}
+
+/// `count` streams the node opens to a client, SYN frames of the even ids 2, 4, ... (the client
+/// opens the odd ones).
+fn node_streams(count: u32) -> Vec<u8> {
+    (1..=count)
+        .flat_map(|index| data(SYN, 2 * index, b"s"))
+        .collect()
+}
+
+#[test]
+fn the_harness_drives_the_yamux_configuration_of_a_client_connection() {
+    assert!(client_and_harness_agree(CLIENT_STREAM_LIMIT));
+    // The compare tells one stream more apart: it would not pass a harness at another limit.
+    assert!(!client_and_harness_agree(CLIENT_STREAM_LIMIT + 1));
+}
+
 #[test]
 fn the_configuration_compare_tells_one_stream_more_apart() {
     let limit = transport_stream_limit(4);
@@ -78,6 +103,51 @@ fn the_connection_accepts_the_stream_limit_and_refuses_one_stream_more() {
     // is the refusal, and a peer that ignores the go-away keeps its 12 streams.
     assert!(!over.ended_before_eof);
     assert!(over.written_bytes > at_limit.written_bytes);
+}
+
+#[test]
+fn a_client_connection_accepts_four_node_streams_and_refuses_a_fifth() {
+    let at_limit = drive_client(CLIENT_STREAM_LIMIT, &node_streams(4), 0, &[]);
+    assert_eq!(at_limit.accepted_streams, 4);
+    assert!(!at_limit.ended_before_eof);
+    // Stream five is refused at its header, before a stream exists, with a go-away that the
+    // connection writes (as on the node side: an honest peer closes, one that ignores it keeps
+    // its four streams).
+    let over = drive_client(CLIENT_STREAM_LIMIT, &node_streams(5), 0, &[]);
+    assert_eq!(over.accepted_streams, 4);
+    assert!(over.written_bytes > at_limit.written_bytes);
+}
+
+#[test]
+fn a_client_opens_two_requests_beside_two_node_streams_and_the_next_node_stream_is_refused() {
+    // Two node streams and two requests are the four streams of the limit, and the connection
+    // lives: a request succeeds at the limit.
+    let at_limit = drive_client(CLIENT_STREAM_LIMIT, &node_streams(2), 2, &[]);
+    assert_eq!(
+        (at_limit.accepted_streams, at_limit.outbound_streams),
+        (2, 2)
+    );
+    assert!(!at_limit.ended_before_eof);
+    // A third node stream is the fifth stream of the table: refused at its header.
+    let after = data(SYN, 6, b"s");
+    let over = drive_client(CLIENT_STREAM_LIMIT, &node_streams(2), 2, &after);
+    assert_eq!((over.accepted_streams, over.outbound_streams), (2, 2));
+    assert!(over.written_bytes > at_limit.written_bytes);
+}
+
+#[test]
+fn a_client_opens_no_more_streams_than_the_limit() {
+    let four = drive_client(CLIENT_STREAM_LIMIT, &[], 4, &[]);
+    assert_eq!(four.outbound_streams, 4);
+    let five = drive_client(CLIENT_STREAM_LIMIT, &[], 5, &[]);
+    assert_eq!(five.outbound_streams, 4);
+}
+
+#[test]
+fn a_node_that_holds_the_whole_limit_leaves_the_client_no_request() {
+    // Availability against a node the client chose, which can refuse the request anyway.
+    let held = drive_client(CLIENT_STREAM_LIMIT, &node_streams(4), 1, &[]);
+    assert_eq!((held.accepted_streams, held.outbound_streams), (4, 0));
 }
 
 #[test]

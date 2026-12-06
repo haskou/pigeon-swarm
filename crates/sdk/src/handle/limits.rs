@@ -17,7 +17,7 @@ pub const MAX_RECEIVE_WAIT: Duration = Duration::from_secs(60);
 /// The smallest queue depth a [`HandleLimits`] accepts: `tokio`'s bounded channel panics at 0.
 pub const MIN_QUEUE_DEPTH: usize = 1;
 
-/// The largest queue depth a [`HandleLimits`] accepts: 256 commands of at most 258 025 bytes of
+/// The largest queue depth a [`HandleLimits`] accepts: 256 commands of at most 258 004 bytes of
 /// plaintext each hold about 66 MB.
 pub const MAX_QUEUE_DEPTH: usize = 256;
 
@@ -165,8 +165,8 @@ mod tests {
     #[test]
     fn the_queue_of_the_largest_depth_holds_the_stated_amount_of_plaintext() {
         let largest_text = pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
-        assert_eq!(largest_text, 258_025);
-        assert_eq!(MAX_QUEUE_DEPTH * largest_text, 66_054_400);
+        assert_eq!(largest_text, 258_004);
+        assert_eq!(MAX_QUEUE_DEPTH * largest_text, 66_049_024);
     }
 
     #[test]

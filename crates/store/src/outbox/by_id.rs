@@ -6,33 +6,51 @@
 //! rotation changes that holder, so a reader that must compute the address from
 //! the holder of today finds nothing. The id is 16 random bytes that the seal
 //! draws once per copy, so it names the copy by itself: this read scans the
-//! names of both families and never computes an address.
+//! names of the three families and never computes an address.
 
 use pigeon_core::outbox::{MessageId, state::DeliveryState};
 
-use super::ending::read_terminal_value;
-use super::names::{QUEUED_PREFIX, TERMINAL_PREFIX, queued_identity, terminal_identity};
+use super::copy::QueuedCopy;
+use super::ending::{read_awaiting_value, read_terminal_value};
+use super::names::{
+    AWAITING_PREFIX, QUEUED_PREFIX, TERMINAL_PREFIX, awaiting_identity, queued_identity,
+    terminal_identity,
+};
 use crate::database::{Database, RawRecords};
-use crate::error::StoreError;
+use crate::error::{OutboxError, StoreError};
 
-/// Where copy `id` is in its life: queued while a canonical queued row has its
-/// id, else the state of the canonical finished record that has it, else
-/// `None` (never queued, or the finished record was pruned). It is public data
-/// only: no key, address or blob leaves this function.
+/// Where copy `id` is in its life: queued, with its kind, while a canonical
+/// queued name has its id; else awaiting its acknowledgement while an awaiting
+/// name has it; else the state of the finished record that has it; else `None`
+/// (never queued, or the finished record was pruned). It is public data only:
+/// no key, address or blob leaves this function.
 ///
 /// # Errors
 /// [`OutboxError::RecordMalformed`](crate::error::OutboxError::RecordMalformed)
-/// for a finished record of that id that is not canonical;
-/// [`StoreError::BackendFault`] and the authentication errors of the store.
+/// for a queued value that is not the copy of its name (its id and its
+/// sequence), and for an awaiting or a finished record of that id that is not
+/// canonical; [`StoreError::BackendFault`] and the authentication errors of the
+/// store.
 pub fn state_of_copy(
     database: &Database,
     id: &MessageId,
 ) -> Result<Option<DeliveryState>, StoreError> {
-    let queued = RawRecords::names_with_prefix(database, QUEUED_PREFIX)?
-        .iter()
-        .any(|name| queued_identity(name).is_some_and(|identity| identity.id == *id));
-    if queued {
-        return Ok(Some(DeliveryState::Queued));
+    for name in RawRecords::names_with_prefix(database, QUEUED_PREFIX)? {
+        let Some(identity) = queued_identity(&name).filter(|identity| identity.id == *id) else {
+            continue;
+        };
+        let copy = RawRecords::get(database, &name)?
+            .and_then(|value| QueuedCopy::decode(&value))
+            .filter(|copy| copy.id() == id && copy.sequence() == identity.sequence)
+            .ok_or(OutboxError::RecordMalformed)?;
+        return Ok(Some(DeliveryState::Queued(copy.attempt().kind())));
+    }
+    for name in RawRecords::names_with_prefix(database, AWAITING_PREFIX)? {
+        if awaiting_identity(&name).as_ref() == Some(id) {
+            return Ok(
+                read_awaiting_value(database, &name, id)?.map(|_| DeliveryState::AwaitingAck)
+            );
+        }
     }
     for name in RawRecords::names_with_prefix(database, TERMINAL_PREFIX)? {
         if terminal_identity(&name).as_ref() == Some(id) {

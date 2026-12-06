@@ -722,7 +722,7 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     assert_eq!(session.provenance(), SessionProvenance::BoundNotConfirmed);
     let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
 
-    let plain = conversation.seal(b"a reply");
+    let plain = conversation.seal(b"a reply", &support::TEST_MESSAGE_ID);
     let grant = WriteGrant::new(
         NetworkId::new(b"public".to_vec()).unwrap(),
         MailboxId::new([7; 32]),
@@ -743,11 +743,14 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     // the payload envelope would refuse with its own error, is refused for the
     // session first. A refusal deleted from either call shows here as another
     // error.
-    assert_eq!(conversation.seal(b"").err(), refused);
+    assert_eq!(
+        conversation.seal(b"", &support::TEST_MESSAGE_ID).err(),
+        refused
+    );
     assert_eq!(
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(b""),
+                &OutgoingPayload::text(b"", &support::TEST_MESSAGE_ID),
                 SizeClass::MailboxPut,
                 &bob.sending(),
             )
@@ -776,13 +779,19 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
         conversation.provenance(),
         SessionProvenance::BoundNotConfirmed
     );
-    assert!(conversation.seal(b"too early").is_err());
+    assert!(
+        conversation
+            .seal(b"too early", &support::TEST_MESSAGE_ID)
+            .is_err()
+    );
 
     conversation
         .confirm_send_ready(&alice.remote_with_keys)
         .unwrap();
     assert_eq!(conversation.provenance(), SessionProvenance::SendReady);
-    conversation.seal(b"a reply").unwrap();
+    conversation
+        .seal(b"a reply", &support::TEST_MESSAGE_ID)
+        .unwrap();
     conversation.commit(&mut inbox.sessions).unwrap();
     let reread = stored_session(&bob, &inbox, &alice.remote_with_keys);
     assert_eq!(reread.provenance(), SessionProvenance::SendReady);

@@ -5,6 +5,7 @@
 //! of a queued copy with the recovery of a `DENIED`, and the route of a copy queued behind
 //! another. The node is the mesh double; the keys, sessions and records are real.
 
+use pigeon_core::outbox::state::CopyKind;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -739,7 +740,7 @@ async fn a_failed_list_fetch_ends_the_over_age_copies_and_keeps_the_others_queue
     );
     assert_eq!(
         alice.profile.queue_state(&address, &fresh.id).unwrap(),
-        Some(CoreState::Queued)
+        Some(CoreState::Queued(CopyKind::Control))
     );
 }
 
@@ -792,7 +793,7 @@ async fn a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits
     let address = SessionRecordAddress::of(&bob.remote()).unwrap();
     assert_eq!(
         alice.profile.queue_state(&address, &private.id).unwrap(),
-        Some(CoreState::Queued)
+        Some(CoreState::Queued(CopyKind::Control))
     );
 }
 
@@ -881,11 +882,16 @@ async fn an_intro_copy_the_next_node_replaces_ends_as_superseded_not_as_unreacha
     finished.sort_by_key(|state| format!("{state:?}"));
     assert_eq!(
         finished,
-        [
-            CoreState::Failed(FailureReason::Superseded),
-            CoreState::Sent
-        ],
-        "one copy was taken, the copy it replaced ended as superseded"
+        [CoreState::Failed(FailureReason::Superseded)],
+        "the copy the taken one replaced ended as superseded"
+    );
+    assert_eq!(
+        alice
+            .profile
+            .copy_state(&sent.copies()[0].id.to_core())
+            .unwrap(),
+        Some(CoreState::AwaitingAck),
+        "one copy was taken and awaits its acknowledgement"
     );
 }
 

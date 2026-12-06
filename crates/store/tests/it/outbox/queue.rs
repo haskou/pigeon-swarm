@@ -3,7 +3,8 @@
 //! and never by another address.
 
 use pigeon_core::outbox::MessageId;
-use pigeon_core::outbox::state::{DeliveryState, Trigger};
+use pigeon_core::outbox::state::CopyKind;
+use pigeon_core::outbox::state::{Admission, DeliveryState, Trigger};
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{check_room, delivery_state, finish_in, head_of_line, queued_accounts};
@@ -25,7 +26,7 @@ fn an_enqueued_copy_is_read_back_whole_by_its_address() {
     assert_eq!(head.malformed_deleted, 0);
     assert_eq!(
         delivery_state(&profile.database, &device, queued.id()).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
 }
 
@@ -288,5 +289,5 @@ fn the_check_before_the_seal_counts_names_and_passes_below_the_cap() {
     for low in 0..15 {
         enqueue(&profile.database, &small, &device, &copy(id(1, low), NOW)).unwrap();
     }
-    check_room(&profile.database, &small, &device).unwrap();
+    check_room(&profile.database, &small, &device, Admission::Control).unwrap();
 }

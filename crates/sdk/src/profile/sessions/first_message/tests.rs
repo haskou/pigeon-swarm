@@ -242,7 +242,10 @@ impl Sender {
     fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(text),
+                &OutgoingPayload::text(
+                    text,
+                    &pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
+                ),
                 SizeClass::MailboxPut,
                 &self.sending(),
             )

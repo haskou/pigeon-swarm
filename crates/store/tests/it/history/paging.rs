@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The page read over real rows: empty, one page, a page that does not move when
 //! a message is written, a reopened profile, a conversation larger than a page
-//! and a conversation that never shows another's messages. The cursor and size
+//! and a conversation that never shows another's messages, and the index the
+//! next message takes. The cursor and size
 //! rules are cases of the pure unit tests in `history/window.rs`.
 
-use pigeon_store::history::{Direction, MAX_PAGE_ROWS};
+use pigeon_store::history::{self, Direction, MAX_PAGE_ROWS};
 
 use super::support::{account_a, account_b, read, send_all, texts};
 use crate::shared::Profile;
@@ -100,4 +101,23 @@ fn a_conversation_larger_than_a_page_is_read_whole_in_pages_of_the_maximum() {
 
     let expected: Vec<String> = texts_of.iter().rev().cloned().collect();
     assert_eq!(seen, expected);
+}
+
+#[test]
+fn the_next_index_is_the_row_the_next_message_of_that_conversation_takes() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let (a, b) = (account_a(), account_b());
+    let next = |account| {
+        database
+            .transaction(|transaction| history::next_index(transaction, account))
+            .unwrap()
+    };
+    assert_eq!(next(&a), 0);
+
+    send_all(database, &a, &["a0", "a1"]);
+    send_all(database, &b, &["b0"]);
+
+    assert_eq!(next(&a), 2);
+    assert_eq!(next(&b), 1);
 }

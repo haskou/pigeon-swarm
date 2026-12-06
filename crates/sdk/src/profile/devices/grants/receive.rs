@@ -19,7 +19,10 @@ use zeroize::Zeroizing;
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{HistoryWriteError, Profile, SpentListFetch, pending_publication::Attempt},
+    profile::{
+        AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch,
+        pending_publication::Attempt,
+    },
 };
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
@@ -80,12 +83,13 @@ impl Received {
 }
 
 /// The class N directory connection of a receiver, behind an object-safe seam so
-/// that the receiver keeps its type parameters. It does three duties, each a
+/// that the receiver keeps its type parameters. It does four duties, each a
 /// trait reached by an accessor that answers `None` for a connection that does
 /// not do it: keeping a held grant ([`GrantKeeper`]), answering an intro
-/// ([`IntroAnswerer`]) and keeping the prekeys ([`PrekeyUpkeep`]). A new duty
-/// adds one trait and one accessor with that default, so no existing
-/// implementer changes.
+/// ([`IntroAnswerer`]), keeping the prekeys ([`PrekeyUpkeep`]) and queueing
+/// the acknowledgement of a delivered text ([`AckQueuer`]). A new duty adds one
+/// trait and one accessor with that default, so no existing implementer
+/// changes.
 pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
     /// The connection as the keeper of held grants, `None` when it keeps none.
     fn grants(&mut self) -> Option<&mut dyn GrantKeeper> {
@@ -100,6 +104,13 @@ pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
 
     /// The connection as the keeper of the prekeys, `None` when it keeps none.
     fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        None
+    }
+
+    /// The connection as the queuer of acknowledgements, `None` when it queues
+    /// none: a connection that cannot seal acknowledges nothing and the token
+    /// is dropped.
+    fn acks(&mut self) -> Option<&mut dyn AckQueuer> {
         None
     }
 }
@@ -151,23 +162,35 @@ impl Profile {
     /// Takes the grant out of `opened`, gives it to the gate (rows G1, G2) and
     /// returns what is left to hand out: the sender only with `standing`
     /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
-    /// the answer token for an intro-queue message (`from`), minted for the
-    /// device the open bound. A message with a confirmed sender is also written
-    /// to the history of its conversation, here and nowhere else: the one place
-    /// every contact message passes after the ratchet step was stored, and no
-    /// message of the own account does.
+    /// the replies minted for the device the open bound: the answer token for
+    /// an intro-queue message (`from`) and the acknowledgement due for a text.
+    /// A message with a confirmed sender is also written to the history of its
+    /// conversation, here and nowhere else: the one place every contact message
+    /// passes after the ratchet step was stored, and no message of the own
+    /// account does.
+    ///
+    /// An acknowledgement the message carries ends the copy it names only when
+    /// that copy awaits it under the address of the device the open bound
+    /// (`Profile::acknowledge_copy`); it is never shown or written to the
+    /// history. A store that cannot write the move leaves the copy awaiting.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,
         source: &GrantSource<'_>,
         from: BlobSource,
         standing: Option<ConfirmedSender<SpentListFetch>>,
-    ) -> (Received, Option<HeldGrant>, Option<IntroAnswer>) {
+    ) -> (Received, Option<HeldGrant>, Replies) {
         let held = opened
             .take_write_grant()
             .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
-        let answer = IntroAnswer::minted(self, source.sender, from);
-        (self.recorded(Received::of(opened, standing)), held, answer)
+        if let Some(acked) = opened.delivery_ack() {
+            let _ = self.acknowledge_copy(source.sender, acked);
+        }
+        let replies = Replies {
+            answer: IntroAnswer::minted(self, source.sender, from),
+            ack: AckDue::minted(self, source.sender, opened.message_id()),
+        };
+        (self.recorded(Received::of(opened, standing)), held, replies)
     }
 
     /// `received` with its history row written when it is a message of a

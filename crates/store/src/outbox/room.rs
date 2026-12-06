@@ -4,9 +4,12 @@
 //! older one, because the ratchet step of every queued copy is committed and
 //! a drop would lose a message the user believes is on its way.
 //!
-//! The counts are of queued names only. The bytes are a sum of stored value
-//! lengths over the queued range, asked of the backend inside the commit
-//! transaction, so two opens of one profile cannot drift past the cap.
+//! The counts are of names only: the queued names, for a message copy the
+//! names of the copies awaiting their acknowledgement, and for an
+//! acknowledgement copy the queued names against half the total cap (ADR 0021
+//! section 2.6.2). The bytes are a sum of stored value lengths over the queued range,
+//! asked of the backend inside the commit transaction, so two opens of one
+//! profile cannot drift past the cap.
 
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
 use pigeon_crypto::session::record::{SessionRecordAddress, StoredAddressKey};
@@ -43,6 +46,50 @@ pub(super) fn check_counts(
     }
     if queued_names.len() >= settings.total() as usize {
         return Err(OutboxError::OutboxFull(CapKind::Total).into());
+    }
+    Ok(())
+}
+
+/// Refuses a new message copy for `address` while the copies awaiting their
+/// acknowledgement fill the per-account or the total awaiting cap, in that
+/// order. `awaiting_names` is every name of the awaiting range.
+///
+/// # Errors
+/// [`OutboxError::OutboxFull`]; [`OutboxError::AddressInvalid`] for an address
+/// that is not canonical.
+pub(super) fn check_awaiting(
+    awaiting_names: &[String],
+    address: &SessionRecordAddress,
+    settings: &OutboxSettings,
+) -> Result<(), StoreError> {
+    let key = StoredAddressKey::parse(address.as_str()).ok_or(OutboxError::AddressInvalid)?;
+    let account_prefix = NameRange::awaiting_account(key.account_part()).first;
+    let of_account = awaiting_names
+        .iter()
+        .filter(|name| name.starts_with(&account_prefix))
+        .count();
+    if of_account >= settings.awaiting_per_account() as usize {
+        return Err(OutboxError::OutboxFull(CapKind::AwaitingAccount).into());
+    }
+    if awaiting_names.len() >= settings.awaiting_total() as usize {
+        return Err(OutboxError::OutboxFull(CapKind::AwaitingTotal).into());
+    }
+    Ok(())
+}
+
+/// Refuses an acknowledgement copy once the queued copies reach the
+/// acknowledgement share of the total cap, so the acknowledgements that
+/// received texts make due never take the room of the user's own sends.
+/// `queued_names` is every name of the queued range.
+///
+/// # Errors
+/// [`OutboxError::OutboxFull`] with [`CapKind::AcknowledgementShare`].
+pub(super) fn check_acknowledgement_share(
+    queued_names: &[String],
+    settings: &OutboxSettings,
+) -> Result<(), StoreError> {
+    if queued_names.len() >= settings.acknowledgement_share() as usize {
+        return Err(OutboxError::OutboxFull(CapKind::AcknowledgementShare).into());
     }
     Ok(())
 }

@@ -31,6 +31,7 @@ use crate::{
 use pigeon_crypto::error::DirectoryError;
 
 mod confirmation;
+mod delivery_ack;
 mod first_send_after_open;
 mod grants;
 mod history;

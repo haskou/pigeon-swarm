@@ -111,7 +111,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ) -> Result<Delivery, SdkError> {
         let device = self.active_holder(target)?;
         // Before the seal: a refusal by a cap spends no ratchet step, bundle fetch or network work.
-        self.profile.check_outbox_room(&device)?;
+        self.profile
+            .check_outbox_room(&device, target.content.kind().admission())?;
         let address = SessionRecordAddress::of(&device)?;
         if let Some(ahead) = self.profile.queue_head(&address)? {
             return self

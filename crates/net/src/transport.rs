@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `yamux` stream limit of a node connection (ADR 0021 section 2.14,
-//! "transport windows"): the one builder of the `yamux` configuration that the
-//! node runs and that the fuzz harness of the vendored `yamux` drives.
+//! The stream limit and the receive windows of a connection (ADR 0021 section
+//! 2.14, "transport windows"): one builder per side, [`TransportWindows::node`]
+//! for the node and [`TransportWindows::CLIENT`] for the client, each giving the
+//! `yamux` configuration and the QUIC configuration of its side. The fuzz harness
+//! of the vendored `yamux` drives the same `yamux` configurations.
 //!
 //! `yamux` credits 256 KiB (`DEFAULT_CREDIT`) to every inbound stream it
 //! accepts before `libp2p` has negotiated a protocol on it, so the memory a
@@ -11,7 +13,34 @@
 //! with a go-away: an honest peer then closes the connection, and one that
 //! ignores the go-away keeps at most `V` streams.
 
-use libp2p::yamux;
+use libp2p::{quic, yamux};
+
+/// The bytes `yamux` credits to every stream it accepts: 256 KiB, the initial
+/// window of the `yamux` specification (`yamux::DEFAULT_CREDIT`), which the
+/// vendored `yamux` also keeps as the most a stream window can reach
+/// (`vendor/yamux/PIGEON-PATCH.md`, rule Y-W). QUIC gets the same figure for a
+/// stream and for each stream of its connection window.
+pub const STREAM_CREDIT_BYTES: u32 = 256 * 1024;
+
+/// `Oc`: the request streams a client connection holds. One request is in flight
+/// per connection (`Connection::request` of `pigeon-libp2p-client` takes
+/// `&mut self`), and a request that timed out lingers until the stream of the
+/// library ends, so a second one can be open beside it and no third (ADR 0021
+/// section 2.14, "The client connection"). It enters [`CLIENT_STREAM_LIMIT`]
+/// through the test that pins the sum.
+#[cfg(test)]
+const CLIENT_REQUEST_STREAMS: usize = 2;
+
+/// `Ic`: the streams a node opens to a client connection. The only behaviour of
+/// the node that opens streams is `identify`, which asks (at connect, then every
+/// five minutes) and, on a change, pushes: two kinds of stream, the per-direction
+/// half of [`IDENTIFY_STREAMS`].
+const CLIENT_NODE_STREAMS: usize = 2;
+
+/// `Vc`: the most streams one client connection holds, `Oc + Ic` = 4. It is a
+/// literal, not the sum: at 2 and 2 the sum and the product are the same number,
+/// so no test could tell a changed operator apart. A test pins the sum.
+pub const CLIENT_STREAM_LIMIT: usize = 4;
 
 /// Streams of one connection that are not request streams of the two protocols:
 /// the request `identify` sends the peer, the push it sends, and the same two
@@ -42,9 +71,65 @@ pub fn yamux_config(stream_limit: usize) -> yamux::Config {
     config
 }
 
+/// The stream limit and the QUIC windows of one side of a connection: the one
+/// value from which both [`TransportWindows::yamux`] and
+/// [`TransportWindows::quic`] are built, so that TCP and QUIC carry the same
+/// bound on a side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportWindows {
+    /// The streams of both directions together (`yamux` counts them in one map,
+    /// and the QUIC connection window is this many stream credits).
+    streams: usize,
+    /// The streams the peer may open (QUIC counts the two directions apart).
+    inbound_streams: usize,
+}
+
+impl TransportWindows {
+    /// The windows of a client connection: [`CLIENT_STREAM_LIMIT`] streams, of
+    /// which the node opens two. Every transport of the
+    /// client takes this value (ADR 0021 section 2.14, "The client connection").
+    pub const CLIENT: Self = Self {
+        streams: CLIENT_STREAM_LIMIT,
+        inbound_streams: CLIENT_NODE_STREAMS,
+    };
+
+    /// The windows of a node connection under `--max-streams-per-connection`:
+    /// [`transport_stream_limit`] streams, all of them the peer's (the node opens
+    /// none on a request path).
+    #[must_use]
+    pub const fn node(max_streams_per_connection: usize) -> Self {
+        let streams = transport_stream_limit(max_streams_per_connection);
+        Self {
+            streams,
+            inbound_streams: streams,
+        }
+    }
+
+    /// The `yamux` configuration of this side.
+    #[must_use]
+    pub fn yamux(self) -> yamux::Config {
+        yamux_config(self.streams)
+    }
+
+    /// `config` with the QUIC windows of this side: the streams the peer may
+    /// open, the credit of `yamux` for each stream and for the connection one
+    /// credit per stream of the side.
+    #[must_use]
+    pub fn quic(self, mut config: quic::Config) -> quic::Config {
+        config.max_concurrent_stream_limit =
+            u32::try_from(self.inbound_streams).unwrap_or(u32::MAX);
+        config.max_stream_data = STREAM_CREDIT_BYTES;
+        config.max_connection_data = u32::try_from(self.streams)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(STREAM_CREDIT_BYTES);
+        config
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libp2p::identity::Keypair;
 
     #[test]
     fn the_stream_limit_follows_the_stream_cap() {
@@ -76,5 +161,74 @@ mod tests {
             "Config(Config { max_connection_receive_window: Some(3145728), \
              max_num_streams: 12, read_after_close: true, split_send_size: 16384 })"
         );
+    }
+
+    #[test]
+    fn the_node_quic_windows_follow_the_stream_limit() {
+        let keypair = Keypair::ed25519_from_bytes([7; 32]).unwrap();
+        for cap in [1, 16, 99] {
+            let limit = transport_stream_limit(cap);
+            let config = TransportWindows::node(cap).quic(quic::Config::new(&keypair));
+            let limit = u32::try_from(limit).unwrap();
+            assert_eq!(config.max_concurrent_stream_limit, limit, "cap {cap}");
+            assert_eq!(config.max_stream_data, 256 * 1024, "cap {cap}");
+            assert_eq!(
+                config.max_connection_data,
+                limit * 256 * 1024,
+                "cap {cap}: the connection window is the stream limit times the credit"
+            );
+        }
+        // At the largest cap the connection window is 202 x 256 KiB, 50.5 MiB,
+        // against the 15 MB and 256 streams of the library default.
+        let largest = TransportWindows::node(99).quic(quic::Config::new(&keypair));
+        assert_eq!(largest.max_connection_data, 202 * 256 * 1024);
+    }
+
+    #[test]
+    fn the_node_yamux_configuration_is_the_one_of_its_stream_limit() {
+        for cap in [1, 4, 99] {
+            assert_eq!(
+                format!("{:?}", TransportWindows::node(cap).yamux()),
+                format!("{:?}", yamux_config(transport_stream_limit(cap))),
+                "cap {cap}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_client_stream_limit_is_its_requests_and_the_identify_streams_of_the_node() {
+        // Two request streams (one in flight, one lingering after a timeout) and
+        // the two kinds of stream `identify` of the node opens, half of the four
+        // of `IDENTIFY_STREAMS`.
+        assert_eq!(CLIENT_REQUEST_STREAMS, 2);
+        assert_eq!(CLIENT_NODE_STREAMS, 2);
+        assert_eq!(CLIENT_NODE_STREAMS * 2, IDENTIFY_STREAMS);
+        assert_eq!(
+            CLIENT_STREAM_LIMIT,
+            CLIENT_REQUEST_STREAMS + CLIENT_NODE_STREAMS
+        );
+        assert_eq!(CLIENT_STREAM_LIMIT, 4);
+    }
+
+    #[test]
+    fn the_client_yamux_configuration_holds_four_streams_and_one_mebibyte() {
+        // Four streams and a connection window of 4 x 256 KiB = 1 MiB (rule
+        // Y-W); the other two fields are the library defaults.
+        assert_eq!(
+            format!("{:?}", TransportWindows::CLIENT.yamux()),
+            "Config(Config { max_connection_receive_window: Some(1048576), \
+             max_num_streams: 4, read_after_close: true, split_send_size: 16384 })"
+        );
+    }
+
+    #[test]
+    fn the_client_quic_configuration_holds_two_inbound_streams_and_one_mebibyte() {
+        let keypair = Keypair::ed25519_from_bytes([7; 32]).unwrap();
+        let config = TransportWindows::CLIENT.quic(quic::Config::new(&keypair));
+        // Two streams the node may open (QUIC counts the peer's streams only), a
+        // stream window of 256 KiB, a connection window of 4 x 256 KiB.
+        assert_eq!(config.max_concurrent_stream_limit, 2);
+        assert_eq!(config.max_stream_data, 262_144);
+        assert_eq!(config.max_connection_data, 1_048_576);
     }
 }

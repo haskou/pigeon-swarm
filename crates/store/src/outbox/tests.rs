@@ -6,6 +6,7 @@
 //! the finished records that are not canonical, and a queue whose largest
 //! sequence is planted, which no sequence of calls can reach.
 
+use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::outbox::state::{DeliveryState, DropReason, Trigger};
 use pigeon_crypto::mothers;
@@ -30,6 +31,7 @@ fn enqueue(
         id(byte),
         NOW,
         Route::Mailbox { network: vec![1] },
+        Attempt::Control,
         vec![1, 2, 3],
     )
     .unwrap();
@@ -54,9 +56,14 @@ fn finished_rows(database: &Database) -> usize {
 
 type Damage = fn(Vec<u8>) -> Vec<u8>;
 
-const DAMAGES: [(&str, Damage); 8] = [
-    ("another format byte", |mut value| {
-        value[0] = 2;
+const DAMAGES: [(&str, Damage); 9] = [
+    ("the format byte of the layout before", |mut value| {
+        value[0] = 1;
+        value
+    }),
+    ("an attempt byte no copy has", |mut value| {
+        // Format, id, sequence, enqueue time, route, the length 1, the network id.
+        value[1 + 16 + 8 + 8 + 1 + 1 + 1] = 0x03;
         value
     }),
     ("a trailing byte", |mut value| {
@@ -161,9 +168,9 @@ fn an_over_age_copy_under_the_name_of_another_id_is_not_ended_and_the_honest_one
     assert_eq!(profile.database.get(&honest).unwrap(), None);
     assert!(profile.database.get(&other).unwrap().is_some());
     assert_eq!(
-        delivery_state(&profile.database, &device, &id(0)).unwrap(),
-        Some(DeliveryState::Queued),
-        "the row of the name is still queued: no finished record under the id the value contradicts"
+        delivery_state(&profile.database, &device, &id(0)),
+        Err(OutboxError::RecordMalformed.into()),
+        "the row of the name is not its copy: no finished record under the id the value contradicts"
     );
     assert_eq!(finished_rows(&profile.database), 1);
 }
@@ -316,6 +323,7 @@ fn plant_copy(
         id(byte),
         NOW,
         Route::Mailbox { network: vec![1] },
+        Attempt::Control,
         vec![1, 2, 3],
     )
     .unwrap();
@@ -331,7 +339,14 @@ fn the_largest_sequence_refuses_the_next_copy_with_a_rollback_and_heals_when_it_
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     plant_copy(&profile.database, &device, u64::MAX, 1);
-    let next = QueuedCopy::new(id(2), NOW, Route::Mailbox { network: vec![1] }, vec![1]).unwrap();
+    let next = QueuedCopy::new(
+        id(2),
+        NOW,
+        Route::Mailbox { network: vec![1] },
+        Attempt::Control,
+        vec![1],
+    )
+    .unwrap();
 
     let refused: Result<(), StoreError> = profile.database.transaction(|transaction| {
         transaction.put_if_absent("beside.the.copy", b"seal")?;
@@ -371,8 +386,14 @@ fn the_sequence_one_below_the_largest_is_still_taken_and_the_one_after_is_refuse
     enqueue(&profile.database, &device, 2);
 
     let refused = profile.database.transaction(|transaction| {
-        let third =
-            QueuedCopy::new(id(3), NOW, Route::Mailbox { network: vec![1] }, vec![1]).unwrap();
+        let third = QueuedCopy::new(
+            id(3),
+            NOW,
+            Route::Mailbox { network: vec![1] },
+            Attempt::Control,
+            vec![1],
+        )
+        .unwrap();
         enqueue_in(transaction, &OutboxSettings::default(), &device, &third)
     });
     assert_eq!(

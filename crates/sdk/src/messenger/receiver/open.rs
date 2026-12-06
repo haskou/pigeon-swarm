@@ -22,7 +22,7 @@ use crate::{
     linking::{InboxOutcome, answer_is_full},
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
     profile::{
-        InboxError, ProfileInbox, ReceiveError,
+        AckDue, InboxError, ProfileInbox, ReceiveError,
         devices::grants::gate::{Held, HeldOwnGrant, IntroAnswer},
     },
 };
@@ -37,6 +37,7 @@ struct Served {
 struct Handed {
     held: Option<Held>,
     answer: Option<IntroAnswer>,
+    ack: Option<AckDue>,
 }
 
 /// What one read of a source returned.
@@ -265,18 +266,24 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         Handed {
             held: self.opens.take_held(),
             answer: self.opens.take_intro_answer(),
+            ack: self.opens.take_ack_due(),
         }
     }
 
     /// After an open that succeeded: the receive-side R3 first (it may confirm
-    /// the record the answer is sealed on), then the answer: only for a blob of
-    /// the intro queue, never for one a send read from the own mailbox.
+    /// the record the answer and the acknowledgement are sealed on), then the
+    /// answer: only for a blob of the intro queue, never for one a send read
+    /// from the own mailbox; then the acknowledgement of a text.
     async fn finish_open(&mut self, handed: Handed, source: BlobSource) {
         self.confirm_held(handed.held).await;
         if let (BlobSource::IntroQueue, Some(answer)) = (source, handed.answer) {
             // Boxed: the answer holds a seal of the send path, which would grow
             // the future of every poll and every send.
             Box::pin(self.answer_intro(answer)).await;
+        }
+        if let Some(due) = handed.ack {
+            // Boxed for the same reason as the answer.
+            Box::pin(self.queue_ack(due)).await;
         }
     }
 

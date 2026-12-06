@@ -1,18 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The delivery state table of a queued copy, pure: [`transition`] is the one
 //! place that says which move a trigger makes from which state, and the store
-//! enforces the same moves on its rows.
+//! enforces the same moves on its rows (ADR 0021 section 2.6.2).
 //!
-//! A copy is born `Queued` by the seal that commits it; the only moves out of
-//! `Queued` are one terminal state, once, or a retry that changes nothing. No
-//! terminal state moves to another state and nothing returns to `Queued`: a
-//! manual resend is a new copy with a new seal and a new id. `Sent` means a
-//! node accepted the copy; no end-to-end acknowledgement is a state. A terminal
-//! record leaves only by pruning. Every other pair of state and trigger is
-//! refused. The functions that match a state or a trigger list every variant
-//! (`wildcard_enum_match_arm` is denied on each, and each new function here
-//! carries the same attribute), so a new variant is a compile error here and not
-//! a silent refusal.
+//! A copy is born `Queued` by the seal that commits it, as a control copy (an
+//! acknowledgement or a grant-only answer, no message id) or a message copy (a
+//! text and its id). A node that takes a control copy ends it as `Sent`; a node
+//! that takes a message copy moves it to `AwaitingAck`, which only its
+//! end-to-end acknowledgement ends, as `Acknowledged`. No terminal state moves
+//! and nothing returns to `Queued`; a terminal record leaves only by pruning,
+//! and a copy awaiting its acknowledgement is never pruned. Every other pair of
+//! state and trigger is refused. The functions that match a state or a trigger
+//! list every variant (`wildcard_enum_match_arm` is denied on each, and each new
+//! function here carries the same attribute), so a new variant is a compile
+//! error here and not a silent refusal.
+
+/// What a queued copy carries, which decides how a node's acceptance ends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    /// No message id: a delivery acknowledgement or a grant-only answer. It is
+    /// never acknowledged, so a node's acceptance ends it.
+    Control,
+    /// A text and its message id: it waits for the acknowledgement of the
+    /// receiver once a node took it.
+    Message,
+}
+
+/// Which caps let a new copy into the queue (ADR 0021 section 2.6.2): those
+/// of every copy, for a text also the awaiting caps, and for an
+/// acknowledgement, which a received text makes due, the acknowledgement share
+/// of the total cap instead of the whole of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// A text and its id.
+    Message,
+    /// A control copy the user's own action queues: a grant-only answer.
+    Control,
+    /// An acknowledgement-only control copy.
+    Acknowledgement,
+}
+
+impl Admission {
+    /// The kind of the copy this admission queues.
+    #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub const fn kind(self) -> CopyKind {
+        match self {
+            Self::Message => CopyKind::Message,
+            Self::Control | Self::Acknowledgement => CopyKind::Control,
+        }
+    }
+}
 
 /// Why a copy ended as [`DeliveryState::Failed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +81,13 @@ pub enum DropReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryState {
     /// Sealed and stored, not yet taken by a node; the only state with a blob.
-    Queued,
-    /// A node accepted the copy.
+    Queued(CopyKind),
+    /// A node accepted a control copy: final.
     Sent,
+    /// A node accepted a message copy, whose acknowledgement has not arrived.
+    AwaitingAck,
+    /// The receiver acknowledged the message copy: final.
+    Acknowledged,
     /// The copy will never be sent.
     Failed(FailureReason),
     /// The copy was removed before a node took it.
@@ -58,8 +100,8 @@ impl DeliveryState {
     #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn is_terminal(self) -> bool {
         match self {
-            Self::Queued => false,
-            Self::Sent | Self::Failed(_) | Self::Dropped(_) => true,
+            Self::Queued(_) | Self::AwaitingAck => false,
+            Self::Sent | Self::Acknowledged | Self::Failed(_) | Self::Dropped(_) => true,
         }
     }
 }
@@ -67,12 +109,15 @@ impl DeliveryState {
 /// What happens to a copy; each variant is one row of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
-    /// The seal commits: the copy is queued with its session row.
-    Sealed,
+    /// The seal commits: the copy of this kind is queued with its session row.
+    Sealed(CopyKind),
     /// A retryable outcome: nothing moves but the in-memory backoff.
     RetryableOutcome,
     /// A node accepted the copy.
     NodeAccepted,
+    /// The acknowledgement of the copy arrived on the session address it was
+    /// queued for.
+    Acknowledged,
     /// The age limit was reached.
     AgeLimit,
     /// The bound custodian of an intro copy refused it for good.
@@ -87,18 +132,33 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    /// The terminal state this trigger ends a queued copy in, or `None` for a
-    /// trigger that does not end one. The one map from a trigger to a state.
+    /// The terminal state this trigger ends a queued copy of either kind in,
+    /// or `None` for a trigger whose move depends on the kind or that does not
+    /// end a queued copy. The one map from such a trigger to a state; a range
+    /// drop, which reads names only, asks it.
+    #[must_use]
     #[deny(clippy::wildcard_enum_match_arm)]
-    const fn ends_in(self) -> Option<DeliveryState> {
+    pub const fn ends_any_queued(self) -> Option<DeliveryState> {
         match self {
-            Self::NodeAccepted => Some(DeliveryState::Sent),
             Self::AgeLimit => Some(DeliveryState::Failed(FailureReason::Expired)),
             Self::CustodianRefused => Some(DeliveryState::Failed(FailureReason::Unreachable)),
             Self::Superseded => Some(DeliveryState::Failed(FailureReason::Superseded)),
             Self::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
-            Self::Sealed | Self::RetryableOutcome | Self::Pruned => None,
+            Self::Sealed(_)
+            | Self::RetryableOutcome
+            | Self::NodeAccepted
+            | Self::Acknowledged
+            | Self::Pruned => None,
         }
+    }
+}
+
+/// The state a node's acceptance moves a queued copy of `kind` to.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn taken_by_a_node(kind: CopyKind) -> DeliveryState {
+    match kind {
+        CopyKind::Control => DeliveryState::Sent,
+        CopyKind::Message => DeliveryState::AwaitingAck,
     }
 }
 
@@ -119,7 +179,8 @@ pub struct TransitionRefused {
 /// # Errors
 /// [`TransitionRefused`] for every pair the table has no row for: a seal over
 /// an existing copy, a trigger with no copy, a move out of a terminal state,
-/// a prune of a queued copy.
+/// an acknowledgement of a copy that does not await one, a prune of a queued
+/// copy or of one awaiting its acknowledgement.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn transition(
     from: Option<DeliveryState>,
@@ -127,8 +188,29 @@ pub fn transition(
 ) -> Result<Option<DeliveryState>, TransitionRefused> {
     let moved = match from {
         None => match trigger {
-            Trigger::Sealed => Some(Some(DeliveryState::Queued)),
+            Trigger::Sealed(kind) => Some(Some(DeliveryState::Queued(kind))),
             Trigger::RetryableOutcome
+            | Trigger::NodeAccepted
+            | Trigger::Acknowledged
+            | Trigger::AgeLimit
+            | Trigger::CustodianRefused
+            | Trigger::Superseded
+            | Trigger::Dropped(_)
+            | Trigger::Pruned => None,
+        },
+        Some(DeliveryState::Queued(kind)) => match trigger {
+            Trigger::RetryableOutcome => Some(Some(DeliveryState::Queued(kind))),
+            Trigger::NodeAccepted => Some(Some(taken_by_a_node(kind))),
+            Trigger::AgeLimit
+            | Trigger::CustodianRefused
+            | Trigger::Superseded
+            | Trigger::Dropped(_) => trigger.ends_any_queued().map(Some),
+            Trigger::Sealed(_) | Trigger::Acknowledged | Trigger::Pruned => None,
+        },
+        Some(DeliveryState::AwaitingAck) => match trigger {
+            Trigger::Acknowledged => Some(Some(DeliveryState::Acknowledged)),
+            Trigger::Sealed(_)
+            | Trigger::RetryableOutcome
             | Trigger::NodeAccepted
             | Trigger::AgeLimit
             | Trigger::CustodianRefused
@@ -136,27 +218,22 @@ pub fn transition(
             | Trigger::Dropped(_)
             | Trigger::Pruned => None,
         },
-        Some(DeliveryState::Queued) => match trigger {
-            Trigger::RetryableOutcome => Some(Some(DeliveryState::Queued)),
-            Trigger::NodeAccepted
+        Some(
+            DeliveryState::Sent
+            | DeliveryState::Acknowledged
+            | DeliveryState::Failed(_)
+            | DeliveryState::Dropped(_),
+        ) => match trigger {
+            Trigger::Pruned => Some(None),
+            Trigger::Sealed(_)
+            | Trigger::RetryableOutcome
+            | Trigger::NodeAccepted
+            | Trigger::Acknowledged
             | Trigger::AgeLimit
             | Trigger::CustodianRefused
             | Trigger::Superseded
-            | Trigger::Dropped(_) => trigger.ends_in().map(Some),
-            Trigger::Sealed | Trigger::Pruned => None,
+            | Trigger::Dropped(_) => None,
         },
-        Some(DeliveryState::Sent | DeliveryState::Failed(_) | DeliveryState::Dropped(_)) => {
-            match trigger {
-                Trigger::Pruned => Some(None),
-                Trigger::Sealed
-                | Trigger::RetryableOutcome
-                | Trigger::NodeAccepted
-                | Trigger::AgeLimit
-                | Trigger::CustodianRefused
-                | Trigger::Superseded
-                | Trigger::Dropped(_) => None,
-            }
-        }
     };
     match moved {
         Some(next) => Ok(next),

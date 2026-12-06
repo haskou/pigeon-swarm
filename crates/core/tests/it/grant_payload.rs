@@ -118,7 +118,7 @@ fn a_grant_in_a_first_message_is_held_apart_with_the_provenance_0x01() {
     let mut conversation = start(&alice.account, &bob);
     let first = conversation
         .seal_from_device(
-            &OutgoingPayload::text(b"hello").with_grant(&grant),
+            &OutgoingPayload::text(b"hello", &support::TEST_MESSAGE_ID).with_grant(&grant),
             SizeClass::MailboxPut,
             &alice.sending(),
         )
@@ -142,7 +142,7 @@ fn a_grant_beside_a_text_on_a_send_ready_session_leaves_the_plaintext_the_text_a
 
     let sealed = conversation
         .seal_from_device(
-            &OutgoingPayload::text(b"with a grant").with_grant(&grant),
+            &OutgoingPayload::text(b"with a grant", &support::TEST_MESSAGE_ID).with_grant(&grant),
             SizeClass::MailboxPut,
             &alice.sending(),
         )
@@ -192,9 +192,15 @@ fn a_grant_only_payload_pads_to_the_1024_byte_size() {
     let largest = PADDED_PLAINTEXT_BYTES[0] - RATCHET_HEADER_BYTES - TEXT_ENVELOPE_OVERHEAD;
 
     let grant_only = seal(&OutgoingPayload::grant_only(&grant));
-    let short_text = seal(&OutgoingPayload::text(b"x"));
-    let at_the_edge = seal(&OutgoingPayload::text(&vec![b'x'; largest]));
-    let one_more = seal(&OutgoingPayload::text(&vec![b'x'; largest + 1]));
+    let short_text = seal(&OutgoingPayload::text(b"x", &support::TEST_MESSAGE_ID));
+    let at_the_edge = seal(&OutgoingPayload::text(
+        &vec![b'x'; largest],
+        &support::TEST_MESSAGE_ID,
+    ));
+    let one_more = seal(&OutgoingPayload::text(
+        &vec![b'x'; largest + 1],
+        &support::TEST_MESSAGE_ID,
+    ));
 
     // A blob's length is set by its padded size alone: the grant-only message
     // weighs what any message of the 1024-byte size weighs, and the control
@@ -215,14 +221,14 @@ fn one_intro_and_one_mailbox_message() -> (Peer, support::TestInbox, Peer, Vec<u
     let sending = alice.sending();
     let intro = conversation
         .seal_from_device(
-            &OutgoingPayload::text(b"fallback"),
+            &OutgoingPayload::text(b"fallback", &support::TEST_MESSAGE_ID),
             SizeClass::IntroQueue,
             &sending,
         )
         .unwrap();
     let mailbox = conversation
         .seal_from_device(
-            &OutgoingPayload::text(b"plain"),
+            &OutgoingPayload::text(b"plain", &support::TEST_MESSAGE_ID),
             SizeClass::MailboxPut,
             &sending,
         )

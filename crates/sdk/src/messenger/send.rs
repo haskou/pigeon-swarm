@@ -44,7 +44,7 @@ use crate::{
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::HistoryWriteError,
+    profile::{ContentKind, HistoryWriteError},
 };
 
 /// What a send carries to each device.
@@ -56,6 +56,16 @@ enum Content<'a> {
     /// A grant-only message: the answer to a message request (ADR 0021 section
     /// 2.5).
     GrantOnly,
+}
+
+impl Content<'_> {
+    /// What this content is, for the caps of the copy a seal of it queues.
+    const fn kind(self) -> ContentKind {
+        match self {
+            Self::Text(_) => ContentKind::Text,
+            Self::GrantOnly => ContentKind::GrantOnly,
+        }
+    }
 }
 
 /// One device of the recipient and what is sent to it.

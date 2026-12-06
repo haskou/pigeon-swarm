@@ -20,6 +20,7 @@ use std::sync::Arc;
 use pigeon_core::{
     grants::gate::GrantRefusal as CoreGrantRefusal,
     outbound::OutboundConversation,
+    outbox::{MessageId, state::Admission},
     payload::{OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
@@ -42,25 +43,37 @@ use crate::{
     size_class::SizeClass as SdkSizeClass,
 };
 
-/// What one send puts in its payload envelope, as the caller asked: a text or
-/// nothing (a grant-only message), the network whose mailbox grant may go
-/// with it, and the size class of the blob.
+/// What one send puts in its payload envelope, as the caller asked: a text
+/// with the id of its copy, nothing (a grant-only message) or the
+/// acknowledgement of a received copy, the network whose mailbox grant may go
+/// with a text or a grant-only message, and the size class of the blob.
 pub(in crate::profile) struct SendContent<'a> {
-    text: Option<&'a [u8]>,
+    body: Body<'a>,
     network: &'a NetworkId,
     class: SizeClass,
 }
 
+/// The body of a [`SendContent`].
+enum Body<'a> {
+    /// A text and the id of the copy that carries it.
+    Text(&'a [u8], MessageId),
+    /// A grant-only message.
+    GrantOnly,
+    /// An acknowledgement of the received copy of this id, alone.
+    Ack(MessageId),
+}
+
 impl<'a> SendContent<'a> {
-    /// A message of `text`, with a grant of the mailbox in `network` when the
-    /// send gate lets one go.
+    /// A message of `text` in the copy `id`, with a grant of the mailbox in
+    /// `network` when the send gate lets one go.
     pub(in crate::profile) const fn text(
         text: &'a [u8],
+        id: MessageId,
         network: &'a NetworkId,
         class: SizeClass,
     ) -> Self {
         Self {
-            text: Some(text),
+            body: Body::Text(text, id),
             network,
             class,
         }
@@ -69,9 +82,61 @@ impl<'a> SendContent<'a> {
     /// A grant-only control message for the mailbox in `network`.
     pub(in crate::profile) const fn grant_only(network: &'a NetworkId, class: SizeClass) -> Self {
         Self {
-            text: None,
+            body: Body::GrantOnly,
             network,
             class,
+        }
+    }
+
+    /// An acknowledgement-only control message of the received copy `acked`,
+    /// sent into the mailbox in `network`; no grant goes with it.
+    pub(in crate::profile) const fn ack(
+        acked: MessageId,
+        network: &'a NetworkId,
+        class: SizeClass,
+    ) -> Self {
+        Self {
+            body: Body::Ack(acked),
+            network,
+            class,
+        }
+    }
+
+    /// The admission of the copy this content is queued as
+    /// ([`ContentKind::admission`]).
+    pub(in crate::profile) const fn admission(&self) -> Admission {
+        let kind = match self.body {
+            Body::Text(..) => ContentKind::Text,
+            Body::GrantOnly => ContentKind::GrantOnly,
+            Body::Ack(_) => ContentKind::Ack,
+        };
+        kind.admission()
+    }
+}
+
+/// What a send carries, without its bytes: the one input of the caps a copy
+/// is queued under.
+#[derive(Clone, Copy)]
+pub(crate) enum ContentKind {
+    /// A text and its id.
+    Text,
+    /// A grant-only message.
+    GrantOnly,
+    /// An acknowledgement-only message.
+    Ack,
+}
+
+impl ContentKind {
+    /// The caps a copy of this content is queued under (ADR 0021 section
+    /// 2.6.2): a text awaits its acknowledgement, a grant-only message ends
+    /// when a node takes it, and an acknowledgement, made due by a received
+    /// text, ends the same way and takes only the acknowledgement share.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub(crate) const fn admission(self) -> Admission {
+        match self {
+            Self::Text => Admission::Message,
+            Self::GrantOnly => Admission::Control,
+            Self::Ack => Admission::Acknowledgement,
         }
     }
 }
@@ -136,8 +201,10 @@ impl Profile {
 
     /// Seals `content` on `conversation` for the device of `target`; its
     /// holder rule was asked first by `seal_and_commit`, the only caller. The
-    /// payload carries a grant of the own mailbox when the send gate lets one
-    /// go. Errors: `GrantNotSent` (nothing sealed), `Store`, `Core`.
+    /// payload of a text or a grant-only message carries a grant of the own
+    /// mailbox when the send gate lets one go; an acknowledgement carries
+    /// none, and no key is opened for it. Errors: `GrantNotSent` (nothing
+    /// sealed), `Store`, `Core`.
     pub(in crate::profile) fn seal_content(
         &self,
         conversation: &mut OutboundConversation,
@@ -146,21 +213,29 @@ impl Profile {
         target: DeviceAndBasis<'_>,
     ) -> Result<Vec<u8>, SdkError> {
         let DeviceAndBasis { basis, device } = target;
-        let offer = self.grant_offer(device.account_id(), basis, content.network)?;
-        let payload = match (content.text, &offer) {
-            (Some(text), Ok(grant)) => OutgoingPayload::text(text).with_grant(grant),
-            (Some(text), Err(_)) => OutgoingPayload::text(text),
-            (None, Ok(grant)) => OutgoingPayload::grant_only(grant),
-            (None, Err(refusal)) => {
-                return Err(SdkError::GrantNotSent(GrantRefusal::from_core(*refusal)));
-            }
+        let mut seal = |payload: &OutgoingPayload<'_>| {
+            self.permitted_signer()?.seal_from_device(
+                conversation,
+                payload,
+                content.class,
+                own_records,
+            )
         };
-        self.permitted_signer()?.seal_from_device(
-            conversation,
-            &payload,
-            content.class,
-            own_records,
-        )
+        match &content.body {
+            Body::Text(text, id) => {
+                match self.grant_offer(device.account_id(), basis, content.network)? {
+                    Ok(grant) => seal(&OutgoingPayload::text(text, id).with_grant(&grant)),
+                    Err(_) => seal(&OutgoingPayload::text(text, id)),
+                }
+            }
+            Body::GrantOnly => {
+                match self.grant_offer(device.account_id(), basis, content.network)? {
+                    Ok(grant) => seal(&OutgoingPayload::grant_only(&grant)),
+                    Err(refusal) => Err(SdkError::GrantNotSent(GrantRefusal::from_core(refusal))),
+                }
+            }
+            Body::Ack(acked) => seal(&OutgoingPayload::delivery_ack(acked)),
+        }
     }
 
     /// The grant of this device's mailbox in `network` for `peer`, whose

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The wait of an address between two failed sends, and the custodian a card address names. The
+//! The wait of an address between two failed sends or before the first try of an
+//! acknowledgement, and the custodian a card address names. The
 //! resend itself, with real nodes and real profiles, is under
 //! `crates/libp2p-client/tests/it/outbox/`.
 
@@ -23,6 +24,30 @@ fn an_address_waits_until_its_due_time_and_not_longer() {
     assert!(!pacing.is_due("a", 60_999, LONGEST));
     assert!(pacing.is_due("a", 61_000, LONGEST));
     assert_eq!(pacing.failures("a"), 2);
+}
+
+#[test]
+fn a_hold_delays_an_address_with_no_failure_and_keeps_its_count() {
+    let pacing = OutboxPacing::new();
+    pacing.hold_until("a", 31_000);
+
+    assert!(!pacing.is_due("a", 30_999, LONGEST));
+    assert!(pacing.is_due("a", 31_000, LONGEST));
+    assert_eq!(pacing.failures("a"), 0);
+}
+
+#[test]
+fn a_hold_never_shortens_a_later_wait_and_keeps_the_failures() {
+    let pacing = OutboxPacing::new();
+    pacing.failed("a", 3, 90_000);
+    pacing.hold_until("a", 31_000);
+
+    assert!(!pacing.is_due("a", 89_999, LONGEST));
+    assert_eq!(pacing.failures("a"), 3);
+
+    pacing.hold_until("a", 120_000);
+    assert!(!pacing.is_due("a", 119_999, LONGEST));
+    assert!(pacing.is_due("a", 120_000, LONGEST));
 }
 
 #[test]

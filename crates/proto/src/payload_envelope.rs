@@ -8,7 +8,8 @@
 //! lengths; nothing is signed here. Only the kinds in [`PayloadKind`] decode; a
 //! reserved ([`RESERVED_PAYLOAD_KINDS`]) or unassigned value is
 //! [`PayloadEnvelopeError::UnknownKind`], refused before its length is read
-//! (ADR 0011 section 2.1, rule 2), and `0x00` is never a kind.
+//! (ADR 0011 section 2.1, rule 2), and `0x00` is never a kind. A kind with a
+//! fixed body length refuses any other length before its body is read.
 //! [`EnvelopeLayout::locate`] checks [`MAX_ENVELOPE_BYTES`] first, never
 //! allocates by input length, returns ranges, and decides for both carriers;
 //! senders use [`check_plan`], [`entry_header`]. The text body (`text.rs`) is
@@ -48,14 +49,31 @@ pub const ENTRY_HEADER_BYTES: usize = 5;
 pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 329;
 
 /// The most bytes of a text body: what is left of [`MAX_ENVELOPE_BYTES`] after
-/// the version byte and one entry header. The text itself has one byte less
+/// the version byte, the text entry header and the message id entry every text
+/// carries (ADR 0021 section 2.6.2). The text itself has one byte less
 /// ([`MAX_TEXT_BYTES`]); its rule is [`read_text_body`].
-pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES - VERSION_BYTES - ENTRY_HEADER_BYTES;
+pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES
+    - VERSION_BYTES
+    - ENTRY_HEADER_BYTES
+    - ENTRY_HEADER_BYTES
+    - MESSAGE_ID_BODY_BYTES;
 
 /// The most bytes of an own-device grant batch body: the whole room of the
-/// envelope, as for a text (spec §3.8.11). The layout of the batch, and its
-/// own limits, are checked where the batch is read, in `pigeon-core`.
-pub const MAX_OWN_GRANT_BATCH_BODY_BYTES: usize = MAX_TEXT_BODY_BYTES;
+/// envelope after the version byte and one entry header (spec §3.8.11). The
+/// layout of the batch, and its own limits, are checked where the batch is
+/// read, in `pigeon-core`.
+pub const MAX_OWN_GRANT_BATCH_BODY_BYTES: usize =
+    MAX_ENVELOPE_BYTES - VERSION_BYTES - ENTRY_HEADER_BYTES;
+
+/// The exact bytes of a message id body, kind `0x0E`: the 16-byte id of the
+/// copy (ADR 0013 row 35, ADR 0021 section 2.6.2). No version byte: a new
+/// layout is a new kind. Every 16-byte value is canonical.
+pub const MESSAGE_ID_BODY_BYTES: usize = 16;
+
+/// The exact bytes of a delivery acknowledgement body, kind `0x0F`: the
+/// message id of the copy it acknowledges (ADR 0021 section 2.6.2). No version
+/// byte: a new layout is a new kind. Every 16-byte value is canonical.
+pub const DELIVERY_ACK_BODY_BYTES: usize = 16;
 
 /// Bytes of the version at the start of an envelope.
 const VERSION_BYTES: usize = 1;
@@ -65,9 +83,10 @@ const VERSION_BYTES: usize = 1;
 /// for another meaning: `0x02` reply, `0x03` edit, `0x04` delete, `0x05`
 /// reaction, `0x06` receipt, `0x07` typing, `0x08` attachment descriptor,
 /// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll. `0x00` is never a
-/// kind and `0x0E` to `0xFF` are unassigned. A kind that decodes has left this
-/// list and is never reused for another meaning (row V21): `0x0D`, held here
-/// for the own-device grant batch, is now [`PayloadKind::OwnGrantBatch`].
+/// kind and `0x10` to `0xFF` are unassigned. A kind that decodes has left this
+/// list and is never reused for another meaning (row V21): `0x0D`, `0x0E` and
+/// `0x0F`, held here first, are now [`PayloadKind::OwnGrantBatch`],
+/// [`PayloadKind::MessageId`] and [`PayloadKind::DeliveryAck`].
 pub const RESERVED_PAYLOAD_KINDS: [u8; 10] =
     [0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B];
 
@@ -85,11 +104,24 @@ pub enum PayloadKind {
     /// the same account (spec §3.8.11, "Kind"). Only the own-device rule of
     /// `pigeon-core` lets a payload carry it.
     OwnGrantBatch = 0x0D,
+    /// The 16-byte id of the copy that carries a text
+    /// ([`MESSAGE_ID_BODY_BYTES`]); the envelope rule of `pigeon-core` ties it
+    /// to the text entry (ADR 0021 section 2.6.2).
+    MessageId = 0x0E,
+    /// The acknowledgement of one received copy: its 16-byte message id
+    /// ([`DELIVERY_ACK_BODY_BYTES`], ADR 0021 section 2.6.2).
+    DeliveryAck = 0x0F,
 }
 
 impl PayloadKind {
     /// Every kind that decodes, in ascending wire order.
-    pub const ALL: [Self; 3] = [Self::Text, Self::WriteGrant, Self::OwnGrantBatch];
+    pub const ALL: [Self; 5] = [
+        Self::Text,
+        Self::WriteGrant,
+        Self::OwnGrantBatch,
+        Self::MessageId,
+        Self::DeliveryAck,
+    ];
 
     /// The kind with this wire byte, or `None` for a reserved, unassigned or
     /// zero byte.
@@ -99,6 +131,8 @@ impl PayloadKind {
             0x01 => Some(Self::Text),
             0x0C => Some(Self::WriteGrant),
             0x0D => Some(Self::OwnGrantBatch),
+            0x0E => Some(Self::MessageId),
+            0x0F => Some(Self::DeliveryAck),
             _ => None,
         }
     }
@@ -116,6 +150,19 @@ impl PayloadKind {
             Self::Text => MAX_TEXT_BODY_BYTES,
             Self::WriteGrant => MAX_WRITE_GRANT_BODY_BYTES,
             Self::OwnGrantBatch => MAX_OWN_GRANT_BATCH_BODY_BYTES,
+            Self::MessageId => MESSAGE_ID_BODY_BYTES,
+            Self::DeliveryAck => DELIVERY_ACK_BODY_BYTES,
+        }
+    }
+
+    /// The one body length an entry of this kind has, or `None` for a kind
+    /// whose body length varies up to [`PayloadKind::max_body_bytes`].
+    #[must_use]
+    pub const fn fixed_body_bytes(self) -> Option<usize> {
+        match self {
+            Self::Text | Self::WriteGrant | Self::OwnGrantBatch => None,
+            Self::MessageId => Some(MESSAGE_ID_BODY_BYTES),
+            Self::DeliveryAck => Some(DELIVERY_ACK_BODY_BYTES),
         }
     }
 }
@@ -149,6 +196,10 @@ pub enum PayloadEnvelopeError {
     /// A body longer than the cap of its kind.
     #[error("the payload envelope has an entry body over the cap of its kind")]
     BodyTooLarge,
+    /// A body of a kind with one fixed length ([`PayloadKind::fixed_body_bytes`])
+    /// that has another length; refused before the body is read.
+    #[error("the payload envelope has an entry body that is not the fixed length of its kind")]
+    BodyLengthNotFixed,
     /// A text body whose version byte is not [`TEXT_BODY_VERSION`].
     #[error("the text body version is not supported")]
     UnknownTextVersion,
@@ -186,6 +237,17 @@ pub enum PayloadEnvelopeError {
     /// strictly ascending order.
     #[error("the own-device grant batch entries are not strictly ascending")]
     GrantBatchNotAscending,
+    /// A text entry with no message id entry beside it (ADR 0021 section
+    /// 2.6.2, the envelope rule).
+    #[error("a text entry has no message id entry")]
+    TextWithoutMessageId,
+    /// A message id entry with no text entry beside it (the envelope rule).
+    #[error("a message id entry has no text entry")]
+    MessageIdWithoutText,
+    /// A delivery acknowledgement that is neither alone nor beside a text and
+    /// its message id (the envelope rule).
+    #[error("a delivery acknowledgement is neither alone nor beside a text")]
+    AckBesideControl,
 }
 
 /// Where the bodies of one checked envelope are, as ranges into the bytes it
@@ -195,6 +257,8 @@ pub struct EnvelopeLayout {
     text: Option<Range<usize>>,
     write_grant: Option<Range<usize>>,
     own_grant_batch: Option<Range<usize>>,
+    message_id: Option<Range<usize>>,
+    delivery_ack: Option<Range<usize>>,
 }
 
 impl EnvelopeLayout {
@@ -210,6 +274,7 @@ impl EnvelopeLayout {
     /// [`PayloadEnvelopeError::Empty`] for a version byte alone;
     /// [`PayloadEnvelopeError::UnknownKind`] (before the length is read);
     /// [`PayloadEnvelopeError::KindOutOfOrder`];
+    /// [`PayloadEnvelopeError::BodyLengthNotFixed`] and
     /// [`PayloadEnvelopeError::EmptyBody`];
     /// [`PayloadEnvelopeError::BodyTooLarge`] (before the bytes are checked).
     pub fn locate(bytes: &[u8]) -> Result<Self, PayloadEnvelopeError> {
@@ -243,6 +308,8 @@ impl EnvelopeLayout {
             PayloadKind::Text => self.text.as_ref(),
             PayloadKind::WriteGrant => self.write_grant.as_ref(),
             PayloadKind::OwnGrantBatch => self.own_grant_batch.as_ref(),
+            PayloadKind::MessageId => self.message_id.as_ref(),
+            PayloadKind::DeliveryAck => self.delivery_ack.as_ref(),
         }
     }
 
@@ -268,13 +335,15 @@ impl EnvelopeLayout {
             PayloadKind::Text => self.text = Some(body),
             PayloadKind::WriteGrant => self.write_grant = Some(body),
             PayloadKind::OwnGrantBatch => self.own_grant_batch = Some(body),
+            PayloadKind::MessageId => self.message_id = Some(body),
+            PayloadKind::DeliveryAck => self.delivery_ack = Some(body),
         }
     }
 }
 
 /// Reads the entry that starts at `at`: its kind, then its body range. The
-/// kind is checked before the length is read, and the cap of the kind before
-/// the bytes the body would need.
+/// kind is checked before the length is read, and the length rule of the kind
+/// before the bytes the body would need.
 fn read_entry(
     bytes: &[u8],
     at: usize,
@@ -292,18 +361,30 @@ fn read_entry(
         return Err(PayloadEnvelopeError::KindOutOfOrder);
     }
     let length = body_length(length_bytes)?;
-    if length == 0 {
-        return Err(PayloadEnvelopeError::EmptyBody);
-    }
-    if length > kind.max_body_bytes() {
-        return Err(PayloadEnvelopeError::BodyTooLarge);
-    }
+    check_body_length(kind, length)?;
     let start = at + ENTRY_HEADER_BYTES;
     let end = start
         .checked_add(length)
         .filter(|end| *end <= bytes.len())
         .ok_or(PayloadEnvelopeError::Truncated)?;
     Ok((kind, start..end))
+}
+
+/// The one length rule of an entry body, for the reader and the sender: a
+/// fixed length first, then no empty body, then the cap of the kind.
+const fn check_body_length(kind: PayloadKind, length: usize) -> Result<(), PayloadEnvelopeError> {
+    if let Some(fixed) = kind.fixed_body_bytes()
+        && length != fixed
+    {
+        return Err(PayloadEnvelopeError::BodyLengthNotFixed);
+    }
+    if length == 0 {
+        return Err(PayloadEnvelopeError::EmptyBody);
+    }
+    if length > kind.max_body_bytes() {
+        return Err(PayloadEnvelopeError::BodyTooLarge);
+    }
+    Ok(())
 }
 
 /// The body length of the 4 big-endian bytes of an entry header.
@@ -319,7 +400,8 @@ fn body_length(length_bytes: &[u8]) -> Result<usize, PayloadEnvelopeError> {
 /// # Errors
 /// [`PayloadEnvelopeError::Empty`] for no entry;
 /// [`PayloadEnvelopeError::KindOutOfOrder`] for a repeated or descending
-/// kind; [`PayloadEnvelopeError::EmptyBody`] and
+/// kind; [`PayloadEnvelopeError::BodyLengthNotFixed`],
+/// [`PayloadEnvelopeError::EmptyBody`] and
 /// [`PayloadEnvelopeError::BodyTooLarge`] as [`entry_header`];
 /// [`PayloadEnvelopeError::TooLarge`] when the total passes
 /// [`MAX_ENVELOPE_BYTES`], so the caller never builds what [`EnvelopeLayout::locate`]
@@ -349,18 +431,14 @@ pub fn check_plan(entries: &[(PayloadKind, usize)]) -> Result<usize, PayloadEnve
 /// kind byte and the length, 4 bytes big-endian.
 ///
 /// # Errors
-/// [`PayloadEnvelopeError::EmptyBody`] for a length of zero;
-/// [`PayloadEnvelopeError::BodyTooLarge`] over the cap of the kind.
+/// [`PayloadEnvelopeError::BodyLengthNotFixed`] for a kind of one fixed length
+/// and any other length; [`PayloadEnvelopeError::EmptyBody`] for a length of
+/// zero; [`PayloadEnvelopeError::BodyTooLarge`] over the cap of the kind.
 pub fn entry_header(
     kind: PayloadKind,
     body_length: usize,
 ) -> Result<[u8; ENTRY_HEADER_BYTES], PayloadEnvelopeError> {
-    if body_length == 0 {
-        return Err(PayloadEnvelopeError::EmptyBody);
-    }
-    if body_length > kind.max_body_bytes() {
-        return Err(PayloadEnvelopeError::BodyTooLarge);
-    }
+    check_body_length(kind, body_length)?;
     let length = u32::try_from(body_length).map_err(|_| PayloadEnvelopeError::BodyTooLarge)?;
     let [first, second, third, fourth] = length.to_be_bytes();
     Ok([kind.as_byte(), first, second, third, fourth])

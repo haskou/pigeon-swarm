@@ -396,7 +396,10 @@ pub(super) async fn sealed_for(scene: &Scene, text: &[u8]) -> Vec<u8> {
     .unwrap();
     conversation
         .seal_from_device(
-            &OutgoingPayload::text(text),
+            &OutgoingPayload::text(
+                text,
+                &pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
+            ),
             SizeClass::MailboxPut,
             &sending,
         )

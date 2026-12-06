@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How a queued copy ends, and how the finished records are kept: the state
-//! of a copy, its finish, the range drops of a revocation and of a seal, and
-//! the pruning of the finished records.
+//! of a copy, its moves, the acknowledgement of a copy awaiting it, the range
+//! drops of a revocation and of a seal, and the pruning of the finished
+//! records.
 //!
 //! Every move is the one the table of `pigeon_core::outbox::state` allows:
 //! [`finish_in`] and the drops delete the queued row and write the finished
-//! record in the caller's transaction, and nothing writes a queued row from a
-//! finished one. A drop lists the queued names of its range, deletes the range
+//! record (or, for a message copy a node took, the awaiting record) in the
+//! caller's transaction, and nothing writes a queued row from a finished or an
+//! awaiting one. A drop lists the queued names of its range, deletes the range
 //! and writes one finished record per canonical name; a name that is not
 //! canonical is deleted with no record. A drop removes the blob in the same
 //! transaction, so the ciphertext of a revoked device is not kept at rest, and
@@ -21,8 +23,12 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
 
 use super::address_rows::{AddressRows, read_address_rows};
+use super::awaiting::AwaitingRecord;
 use super::copy::QueuedCopy;
-use super::names::{NameRange, TERMINAL_PREFIX, name_ends_with_id, queued_identity, terminal_name};
+use super::names::{
+    NameRange, TERMINAL_PREFIX, awaiting_name, name_ends_with_id, queued_identity, queued_name,
+    terminal_name,
+};
 use super::terminal::TerminalRecord;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
@@ -52,19 +58,93 @@ pub(super) fn read_terminal_value(
         .ok_or_else(|| OutboxError::RecordMalformed.into())
 }
 
-/// The state of copy `id` of `address` as `reader` sees it: queued while a
-/// row of `rows` (the queued names of `address`) has its id, at any sequence,
-/// else the state of its finished record, else `None`.
+/// The awaiting record stored under `name`, which must be the canonical one of
+/// copy `id`: `None` for no row, an error for a row that is not that record.
+pub(super) fn read_awaiting_value(
+    reader: &impl RawRecords,
+    name: &str,
+    id: &MessageId,
+) -> Result<Option<AwaitingRecord>, StoreError> {
+    let Some(value) = reader.get(name)? else {
+        return Ok(None);
+    };
+    AwaitingRecord::decode(&value)
+        .filter(|record| record.id() == id)
+        .map(Some)
+        .ok_or_else(|| OutboxError::RecordMalformed.into())
+}
+
+/// The queued copy stored under the canonical queued name `name`, which must
+/// say what the name says; an error for a value that does not.
+pub(super) fn read_queued_value(
+    reader: &impl RawRecords,
+    address: &SessionRecordAddress,
+    name: &str,
+) -> Result<QueuedCopy, StoreError> {
+    reader
+        .get(name)?
+        .and_then(|value| QueuedCopy::decode(&value))
+        .filter(|copy| queued_name(address, copy.sequence(), copy.id()) == name)
+        .ok_or_else(|| OutboxError::RecordMalformed.into())
+}
+
+/// What the store holds for one copy of one address: at most one of the three.
+pub(super) enum Held {
+    /// The canonical queued row: its name and its copy.
+    Queued { name: String, copy: QueuedCopy },
+    /// The record of a message copy a node took, awaiting its acknowledgement;
+    /// read and checked canonical, its fields are not needed by a move.
+    Awaiting,
+    /// The finished record.
+    Finished(TerminalRecord),
+}
+
+impl Held {
+    /// The state of the table this row stands for.
+    fn state(&self) -> DeliveryState {
+        match self {
+            Self::Queued { copy, .. } => DeliveryState::Queued(copy.attempt().kind()),
+            Self::Awaiting => DeliveryState::AwaitingAck,
+            Self::Finished(record) => record.state(),
+        }
+    }
+}
+
+/// What `reader` holds for copy `id` of `address`: the queued row while a row
+/// of `rows` (the queued names of `address`) has its id, at any sequence, else
+/// its awaiting record, else its finished record, else `None`.
+///
+/// # Errors
+/// [`OutboxError::RecordMalformed`] for a row of the copy that is not its
+/// canonical value; [`StoreError::BackendFault`] and the authentication errors
+/// of the store.
+pub(super) fn held_copy(
+    reader: &impl RawRecords,
+    rows: &AddressRows,
+    address: &SessionRecordAddress,
+    id: &MessageId,
+) -> Result<Option<Held>, StoreError> {
+    if let Some(name) = rows.name_of(id) {
+        let copy = read_queued_value(reader, address, name)?;
+        return Ok(Some(Held::Queued {
+            name: name.to_owned(),
+            copy,
+        }));
+    }
+    if read_awaiting_value(reader, &awaiting_name(address, id), id)?.is_some() {
+        return Ok(Some(Held::Awaiting));
+    }
+    Ok(read_terminal(reader, address, id)?.map(Held::Finished))
+}
+
+/// The state of copy `id` of `address` as `reader` sees it ([`held_copy`]).
 pub(super) fn state_of(
     reader: &impl RawRecords,
     rows: &AddressRows,
     address: &SessionRecordAddress,
     id: &MessageId,
 ) -> Result<Option<DeliveryState>, StoreError> {
-    if rows.name_of(id).is_some() {
-        return Ok(Some(DeliveryState::Queued));
-    }
-    Ok(read_terminal(reader, address, id)?.map(|record| record.state()))
+    Ok(held_copy(reader, rows, address, id)?.map(|held| held.state()))
 }
 
 /// The finished record of copy `id` of `address`, or `None`.
@@ -81,24 +161,42 @@ pub fn terminal_record(
     read_terminal(database, address, id)
 }
 
-/// The terminal state `trigger` ends a queued copy in, per the table.
+/// The awaiting record of copy `id` of `address`, or `None`.
+///
+/// # Errors
+/// [`OutboxError::RecordMalformed`] for a row of that name that is not the
+/// canonical awaiting record of it; [`StoreError::BackendFault`] and the
+/// authentication errors of the store.
+pub fn awaiting_record(
+    database: &Database,
+    address: &SessionRecordAddress,
+    id: &MessageId,
+) -> Result<Option<AwaitingRecord>, StoreError> {
+    read_awaiting_value(database, &awaiting_name(address, id), id)
+}
+
+/// The terminal state `trigger` ends a queued copy of either kind in, per the
+/// table: a range drop reads names only, never the kind of a copy.
 fn ending_of(trigger: Trigger) -> Result<DeliveryState, StoreError> {
-    transition(Some(DeliveryState::Queued), trigger)
-        .map_err(OutboxError::from)?
-        .filter(|next| next.is_terminal())
+    trigger
+        .ends_any_queued()
         .ok_or_else(|| OutboxError::NotAnEnding.into())
 }
 
-/// Ends the queued copy `id` of `address` with `trigger` at `now`: one
-/// transaction step that deletes the queued row and writes the finished
-/// record, then prunes the finished records when they are over their cap (the
-/// retention is applied only by [`prune_terminal_in`]).
+/// Moves copy `id` of `address` by `trigger` at `now`, in one transaction step.
+/// A move to a terminal state deletes the queued or awaiting row and writes the
+/// finished record, then prunes the finished records when they are over their
+/// cap (the retention is applied only by [`prune_terminal_in`]); a node that
+/// took a message copy replaces its queued row by its awaiting record.
 ///
 /// # Errors
-/// [`OutboxError::Transition`] when the copy is not queued (never queued, or
-/// already finished); [`OutboxError::NotAnEnding`] for a trigger that does not
-/// end a copy; [`StoreError::BackendFault`] and the authentication errors of
+/// [`OutboxError::Transition`] when the table has no such move for the copy
+/// (never queued, already finished, not awaiting an acknowledgement);
+/// [`OutboxError::NotAnEnding`] for a trigger that moves nothing;
+/// [`OutboxError::RecordMalformed`] for a row of the copy that is not
+/// canonical; [`StoreError::BackendFault`] and the authentication errors of
 /// the store.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn finish_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
@@ -108,17 +206,72 @@ pub fn finish_in(
     now: u64,
 ) -> Result<(), StoreError> {
     let rows = read_address_rows(transaction, address)?;
-    let held = state_of(transaction, &rows, address, id)?;
-    let next = transition(held, trigger).map_err(OutboxError::from)?;
-    let ending = next
-        .filter(|state| state.is_terminal())
-        .ok_or(OutboxError::NotAnEnding)?;
-    // The table only ends a queued copy, so its name is in `rows`.
-    if let Some(name) = rows.name_of(id) {
-        RawRecords::delete(transaction, name)?;
+    let held = held_copy(transaction, &rows, address, id)?;
+    let next = transition(held.as_ref().map(Held::state), trigger).map_err(OutboxError::from)?;
+    // A seal (no copy yet) and a prune (no state after) are not this move.
+    let (Some(held), Some(next)) = (held, next) else {
+        return Err(OutboxError::NotAnEnding.into());
+    };
+    match next {
+        // A retry keeps the copy queued: nothing to write.
+        DeliveryState::Queued(_) => Err(OutboxError::NotAnEnding.into()),
+        DeliveryState::AwaitingAck => match held {
+            Held::Queued { name, copy } => {
+                let record = AwaitingRecord::new(*id, copy.attempt(), copy.route().byte(), now)
+                    .ok_or(OutboxError::NotAnEnding)?;
+                RawRecords::delete(transaction, &name)?;
+                RawRecords::put(transaction, &awaiting_name(address, id), &record.encode())
+            }
+            // Only a queued message copy moves to await its acknowledgement.
+            Held::Awaiting | Held::Finished(_) => Err(OutboxError::NotAnEnding.into()),
+        },
+        DeliveryState::Sent
+        | DeliveryState::Acknowledged
+        | DeliveryState::Failed(_)
+        | DeliveryState::Dropped(_) => {
+            let held_row = match held {
+                Held::Queued { name, .. } => name,
+                Held::Awaiting => awaiting_name(address, id),
+                // The table never moves a finished record but by a prune.
+                Held::Finished(_) => return Err(OutboxError::NotAnEnding.into()),
+            };
+            RawRecords::delete(transaction, &held_row)?;
+            write_terminal(transaction, &terminal_name(address, id), id, next, now)?;
+            prune_over_cap(transaction, settings, now)
+        }
     }
-    write_terminal(transaction, &terminal_name(address, id), id, ending, now)?;
-    prune_over_cap(transaction, settings, now)
+}
+
+/// Ends copy `id` of `address` as `Acknowledged` at `now`, in the caller's
+/// transaction, when it awaits its acknowledgement under exactly that address:
+/// the one move an acknowledgement makes ([`finish_in`] with
+/// [`Trigger::Acknowledged`]). Returns whether it moved; an acknowledgement of a
+/// copy that is unknown, queued, finished or of another address changes
+/// nothing and is no error.
+///
+/// # Errors
+/// [`OutboxError::RecordMalformed`] for a row of the copy that is not
+/// canonical; [`StoreError::BackendFault`] and the authentication errors of
+/// the store.
+pub fn acknowledge_in(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    id: &MessageId,
+    now: u64,
+) -> Result<bool, StoreError> {
+    match finish_in(
+        transaction,
+        settings,
+        address,
+        id,
+        Trigger::Acknowledged,
+        now,
+    ) {
+        Ok(()) => Ok(true),
+        Err(StoreError::Outbox(OutboxError::Transition(_))) => Ok(false),
+        Err(other) => Err(other),
+    }
 }
 
 /// Drops every queued copy of exactly `address`, for `reason`, in the caller's
@@ -334,10 +487,14 @@ fn is_past_retention(record: &TerminalRecord, settings: &OutboxSettings, now: u6
 }
 
 /// The state of copy `id` of `address` as the database holds it now: queued,
-/// the state of its finished record, or `None` for no copy.
+/// awaiting its acknowledgement, the state of its finished record, or `None`
+/// for no copy.
 ///
 /// # Errors
-/// As [`terminal_record`].
+/// [`OutboxError::RecordMalformed`] for a queued value that is not the copy of
+/// its name, and for an awaiting or a finished record of that id that is not
+/// canonical; [`StoreError::BackendFault`] and the authentication errors of
+/// the store.
 pub fn delivery_state(
     database: &Database,
     address: &SessionRecordAddress,

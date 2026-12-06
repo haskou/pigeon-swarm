@@ -178,6 +178,19 @@ pub fn record_received<P>(
     append(transaction, account, Direction::Received, time_ms, text)
 }
 
+/// The index the next message of the conversation with `account` takes, read in
+/// the caller's transaction: the counter, or 0 for a conversation with no
+/// message yet. A queued copy of a text carries it, so the text can be read
+/// back for a new seal of that copy.
+///
+/// # Errors
+///
+/// [`HistoryError::HistoryMalformed`] for a counter that is not 8 bytes;
+/// [`StoreError::BackendFault`] and the authentication errors of a row read.
+pub fn next_index(transaction: &Transaction<'_>, account: &AccountId) -> Result<u64, StoreError> {
+    counter(transaction, account)
+}
+
 /// The one write path: the value is checked and built first, then the counter is
 /// read, the row is inserted at that index and the counter moves up, all in the
 /// transaction (its write lock keeps any other writer out between the read and

@@ -29,7 +29,7 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     port::DirectoryNode,
     profile::{
-        Profile,
+        AckQueuer, Profile,
         devices::grants::{
             gate::{AnswerNode, HeldGrant, IntroAnswer},
             receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep, ReceiverDirectory},
@@ -48,6 +48,10 @@ impl<N: DirectoryNode> ReceiverDirectory for DirectoryClient<N> {
     }
 
     fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        Some(self)
+    }
+
+    fn acks(&mut self) -> Option<&mut dyn AckQueuer> {
         Some(self)
     }
 }

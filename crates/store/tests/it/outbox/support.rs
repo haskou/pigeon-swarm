@@ -3,6 +3,7 @@
 //! device lists, their session addresses and a builder of queued copies.
 
 use pigeon_core::outbox::MessageId;
+use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::{OutboxSettings, OutboxValues};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
@@ -60,12 +61,26 @@ pub(crate) const fn id(high: u8, low: u8) -> MessageId {
 
 /// A mailbox copy of `id`, queued at `at`, with a blob of three bytes.
 pub(crate) fn copy(id: MessageId, at: u64) -> QueuedCopy {
-    QueuedCopy::new(id, at, Route::Mailbox { network: vec![1] }, vec![1, 2, 3]).unwrap()
+    QueuedCopy::new(
+        id,
+        at,
+        Route::Mailbox { network: vec![1] },
+        Attempt::Control,
+        vec![1, 2, 3],
+    )
+    .unwrap()
 }
 
 /// A mailbox copy of `id` with a blob of `len` bytes.
 pub(crate) fn copy_of_len(id: MessageId, at: u64, len: usize) -> QueuedCopy {
-    QueuedCopy::new(id, at, Route::Mailbox { network: vec![1] }, vec![0x5A; len]).unwrap()
+    QueuedCopy::new(
+        id,
+        at,
+        Route::Mailbox { network: vec![1] },
+        Attempt::Control,
+        vec![0x5A; len],
+    )
+    .unwrap()
 }
 
 /// The settings of the defaults with `change` applied.

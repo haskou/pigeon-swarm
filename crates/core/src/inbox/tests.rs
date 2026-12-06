@@ -139,14 +139,17 @@ fn device(seed: &[u8; 64]) -> Device {
     }
 }
 
-/// `text` as the one text entry of a payload envelope of version 1, the
-/// payload every device-bound message carries (`crate::payload`): the text
-/// body is the text version byte, then the text.
+/// `text` as the text entry of a payload envelope of version 1, with the
+/// message id entry every text carries, the payload every device-bound message
+/// carries (`crate::payload`): the text body is the text version byte, then
+/// the text; the id is 16 bytes of `0x1D`.
 fn text_envelope(text: &[u8]) -> Vec<u8> {
     let mut envelope = vec![1, 0x01];
     envelope.extend_from_slice(&u32::try_from(1 + text.len()).unwrap().to_be_bytes());
     envelope.push(0x01);
     envelope.extend_from_slice(text);
+    envelope.extend_from_slice(&[0x0E, 0, 0, 0, 16]);
+    envelope.extend_from_slice(&[0x1D; 16]);
     envelope
 }
 
@@ -294,6 +297,40 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     assert_eq!(opened.spent_one_time_prekey, None);
     assert!(!opened.is_control());
     assert_eq!(opened.provenance(), SessionProvenance::BoundNotConfirmed);
+    assert_eq!(
+        opened.message_id(),
+        Some(&crate::outbox::MessageId::from_bytes([0x1D; 16]))
+    );
+    assert_eq!(opened.delivery_ack(), None);
+}
+
+#[test]
+fn an_acknowledgement_only_message_hands_out_the_id_it_acknowledges_and_no_text() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let mut payload = vec![1, 0x0F, 0, 0, 0, 16];
+    payload.extend_from_slice(&[0x2E; 16]);
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(&payload).unwrap())
+        .unwrap();
+    let sealed = envelope_of(&alice, ciphertext);
+
+    let opened = inbox
+        .open_established(
+            &bob.account,
+            &sealed,
+            &alice.peer,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
+        .unwrap();
+
+    assert!(opened.is_control());
+    assert!(opened.plaintext.is_empty());
+    assert_eq!(opened.message_id(), None);
+    assert_eq!(
+        opened.delivery_ack(),
+        Some(&crate::outbox::MessageId::from_bytes([0x2E; 16]))
+    );
 }
 
 #[test]

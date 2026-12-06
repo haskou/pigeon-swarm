@@ -143,7 +143,14 @@ impl Profile {
         clock: &Arc<dyn Clock>,
     ) -> Option<Vec<u8>> {
         let sealed = self
-            .seal_on_stored_session(account, directory, holder, &content, Arc::clone(clock))
+            .seal_on_stored_session(
+                account,
+                directory,
+                holder,
+                &content,
+                Arc::clone(clock),
+                None,
+            )
             .await;
         match sealed {
             Ok(Sealed::Blob(blob)) => Some(blob),

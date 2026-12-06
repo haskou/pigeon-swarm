@@ -68,8 +68,9 @@ pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
     /// What the rotation remembers between its runs: one open of the profile.
     rotation: RotationPacing,
     /// The wait after a failed send of each address of the outbox: in memory,
-    /// one open of the profile.
-    outbox: OutboxPacing,
+    /// one open of the profile. Shared with the receivers it makes, which hold
+    /// back the first try of an acknowledgement.
+    outbox: Arc<OutboxPacing>,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -94,7 +95,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             ),
             clock,
             rotation: RotationPacing::new(),
-            outbox: OutboxPacing::new(),
+            outbox: Arc::new(OutboxPacing::new()),
         })
     }
 
@@ -248,6 +249,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             intro,
             mailbox,
             directory,
+            Arc::clone(&self.outbox),
         );
         // A linked device sends its one grant-only message to each carried
         // correspondent device now that this mailbox is open (spec section

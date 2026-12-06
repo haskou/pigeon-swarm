@@ -2,8 +2,10 @@
 //! The record names of the outbox, computed from typed parts and compared,
 //! never parsed into a send target.
 //!
-//! A queued copy is `outbox.q.v1.<session address>.<sequence>.<message id>` and
-//! a finished record `outbox.t.v1.<session address>.<message id>`: the address
+//! A queued copy is `outbox.q.v1.<session address>.<sequence>.<message id>`, a
+//! copy awaiting its acknowledgement `outbox.s.v1.<session address>.<message
+//! id>` and a finished record `outbox.t.v1.<session address>.<message id>`: the
+//! address
 //! exactly as `SessionRecordAddress::as_str` writes it, the sequence as 16
 //! lower-case hex digits (so name order is number order) and the id as 32
 //! lower-case hex digits. The `.` after the address is part of every range:
@@ -37,6 +39,9 @@ pub(super) const QUEUED_PREFIX: &str = "outbox.q.v1.";
 /// The prefix of the name of a finished record.
 pub(super) const TERMINAL_PREFIX: &str = "outbox.t.v1.";
 
+/// The prefix of the name of a message copy awaiting its acknowledgement.
+pub(super) const AWAITING_PREFIX: &str = "outbox.s.v1.";
+
 /// The text of the id in a name.
 fn id_text(id: &MessageId) -> String {
     hex::encode(id.as_bytes())
@@ -54,6 +59,11 @@ pub(super) fn queued_name(address: &SessionRecordAddress, sequence: u64, id: &Me
 /// The name of the finished record `id` of `address`.
 pub(super) fn terminal_name(address: &SessionRecordAddress, id: &MessageId) -> String {
     format!("{TERMINAL_PREFIX}{}.{}", address.as_str(), id_text(id))
+}
+
+/// The name of the copy `id` of `address` that awaits its acknowledgement.
+pub(super) fn awaiting_name(address: &SessionRecordAddress, id: &MessageId) -> String {
+    format!("{AWAITING_PREFIX}{}.{}", address.as_str(), id_text(id))
 }
 
 /// Whether `name` ends with `.` and the text of `id`: the part of a finished
@@ -85,6 +95,12 @@ impl NameRange {
     /// Every finished record.
     pub(super) fn all_terminal() -> Self {
         Self::of_prefix(TERMINAL_PREFIX)
+    }
+
+    /// The copies of every device of one account that await their
+    /// acknowledgement.
+    pub(super) fn awaiting_account(account_part: &str) -> Self {
+        Self::of_prefix(&format!("{AWAITING_PREFIX}{account_part}."))
     }
 
     /// The queued copies of exactly one device address.
@@ -140,7 +156,19 @@ pub(super) fn queued_identity(name: &str) -> Option<QueuedIdentity> {
 /// The message id of the finished record name `name`, or `None` when it is not
 /// exactly `outbox.t.v1.<canonical address>.<32 lower-case hex digits>`.
 pub(super) fn terminal_identity(name: &str) -> Option<MessageId> {
-    let rest = name.strip_prefix(TERMINAL_PREFIX)?;
+    address_and_id(name, TERMINAL_PREFIX)
+}
+
+/// The message id of the awaiting name `name`, or `None` when it is not exactly
+/// `outbox.s.v1.<canonical address>.<32 lower-case hex digits>`.
+pub(super) fn awaiting_identity(name: &str) -> Option<MessageId> {
+    address_and_id(name, AWAITING_PREFIX)
+}
+
+/// The message id of a name `<prefix><canonical address>.<32 lower-case hex
+/// digits>`, or `None` for any other name.
+fn address_and_id(name: &str, prefix: &str) -> Option<MessageId> {
+    let rest = name.strip_prefix(prefix)?;
     let (address, id_hex) = rest.rsplit_once('.')?;
     let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
     is_canonical_address(address).then_some(id)

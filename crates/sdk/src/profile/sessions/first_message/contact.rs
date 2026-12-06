@@ -51,10 +51,10 @@ impl ProfileInbox<'_> {
         let (opened, standing) =
             self.open_established_with(inbox, account, blob, source, &sender, || Ok(()))?;
         let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
-        let (message, held, answer) = self
+        let (message, held, replies) = self
             .profile
             .received_holding(opened, &bound, source, standing);
-        Ok((message, held.map(Held::Correspondent), answer))
+        Ok((message, held.map(Held::Correspondent), replies))
     }
 
     /// A session-starting message: steps 1 to 6 of the decrypt-then-bind list
@@ -99,9 +99,9 @@ impl ProfileInbox<'_> {
             &sender,
             &acceptance.acceptance.contact,
         );
-        let (message, held, answer) = self
+        let (message, held, replies) = self
             .profile
             .received_holding(outcome, &bound, source, standing);
-        Ok((message, held.map(Held::Correspondent), answer))
+        Ok((message, held.map(Held::Correspondent), replies))
     }
 }

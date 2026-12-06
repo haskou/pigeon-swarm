@@ -133,9 +133,9 @@ impl DirectoryConnector for Wiring {
     }
 }
 
-/// The scene after the fan-out: the first device of the correspondent has the
-/// blob of the new device for its mailbox, and the node serves the new device's
-/// records, as it does once the device published them.
+/// The scene after the fan-out: the intro queue of the first device of the
+/// correspondent took the blob of the new device, and the node serves the new
+/// device's records, as it does once the device published them.
 struct Fanned {
     scene: Scene,
     blob: Vec<u8>,
@@ -148,7 +148,16 @@ impl Fanned {
         let scene = Scene::new(&[(SEED_B, 1)]);
         run(&scene).await;
         let correspondent = &scene.correspondents[0];
-        let blob = scene.mesh.stored_in(correspondent.mailbox(1)).remove(0);
+        // The fan-out leaves the message in the intro queue of the device, never in its mailbox.
+        assert_eq!(
+            scene.mesh.all_put_attempts(),
+            0,
+            "the carried grant was not put"
+        );
+        let blob = scene
+            .mesh
+            .intro_blob_for(correspondent.bytes(), 1)
+            .expect("the intro queue of the device took the message");
         let account = scene.account.account_id().unwrap();
         if accepted {
             correspondent

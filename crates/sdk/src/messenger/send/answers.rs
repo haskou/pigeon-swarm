@@ -54,8 +54,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// `blob` put into the mailbox `grant` names, with the recovery of a `DENIED` (ADR 0021
     /// section 2.15): read the own mailbox once through `inbox`, and put again only when the
     /// grant `device` holds for `network` is another mailbox or another registration version.
-    /// With no `inbox` (the rotation and the fan-out have no receiver) a `DENIED` is the outcome
-    /// at once.
+    /// The rotation and the fan-out, which have no receiver, never come here: they never `Put`
+    /// (ADR 0021 section 2.16).
     ///
     /// # Errors
     /// The read of the own mailbox and of the held grants fail as they do elsewhere
@@ -63,7 +63,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`PutOutcome::Failed`].
     pub(super) async fn put_with_recovery(
         &self,
-        inbox: Option<&mut Receiver<'profile, C::Own, C::Outbound>>,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         address: &str,
         device: &RemoteDevice,
         network: &NetworkId,
@@ -76,9 +76,6 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
         // The node refused the grant: the contact may have rotated its mailbox and written the
         // new grant to ours.
-        let Some(inbox) = inbox else {
-            return Ok(PutOutcome::Denied);
-        };
         inbox.take_grants_from_mailbox().await?;
         let Some(fresh) = self.profile.held_grant(device, network)? else {
             return Ok(PutOutcome::Denied);

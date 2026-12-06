@@ -9,7 +9,7 @@
 //! 1. the new write key (W5): version + 1 and the link of the round, in one transaction;
 //! 2. the registration (W5) on a class U connection of its own to `roles.own()`;
 //! 3. the grant-only messages (W8, W10) on a class N connection to `roles.named()`, never the class
-//!    U one;
+//!    U one, into the intro queue of each device and never by `Put` (ADR 0021 section 2.16);
 //! 4. the queue ([`GrantQueue`]), all or none; 5. the siblings (W9); 6. the completion. A removed
 //!    device runs nothing (W11, D16): the run refuses before any node is asked, and every send
 //!    takes its own permit. No log line or error carries an account, a device, a grant or a blob.

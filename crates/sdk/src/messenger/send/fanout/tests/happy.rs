@@ -15,24 +15,42 @@ use super::{
 use crate::error::SdkError;
 
 #[tokio::test]
-async fn every_carried_correspondent_device_gets_exactly_one_grant_only_put() {
+async fn every_carried_correspondent_device_gets_exactly_one_grant_only_intro_and_no_put() {
     let scene = Scene::new(&[(SEED_B, 2), (SEED_C, 1)]);
 
     let report = run(&scene).await;
 
+    let recipients = scene.mesh.intro_recipients();
     for correspondent in &scene.correspondents {
         for (device_id, _) in &correspondent.devices {
-            let stored = scene.mesh.stored_in(correspondent.mailbox(device_id.get()));
-            assert_eq!(stored.len(), 1, "one message per device");
-            assert!(in_16_kib_bucket(&stored[0]));
+            let device = (correspondent.bytes(), device_id.get());
             assert_eq!(
+                recipients
+                    .iter()
+                    .filter(|stored| **stored == device)
+                    .count(),
+                1,
+                "one message per device, in its intro queue"
+            );
+            let blob = scene
+                .mesh
+                .intro_blob_for(correspondent.bytes(), device_id.get())
+                .unwrap();
+            assert!(in_16_kib_bucket(&blob));
+            assert!(
                 scene
                     .mesh
-                    .put_attempts(correspondent.mailbox(device_id.get())),
-                1
+                    .stored_in(correspondent.mailbox(device_id.get()))
+                    .is_empty(),
+                "nothing in the mailbox of the carried grant"
             );
         }
     }
+    assert_eq!(
+        scene.mesh.all_put_attempts(),
+        0,
+        "no carried grant is put: no node is shown a mailbox id"
+    );
     assert_eq!(report.sent(), 3);
     assert_eq!(report.completed(), 2);
     assert_eq!(report.pending(), 0);
@@ -45,7 +63,7 @@ async fn the_correspondent_device_opens_the_message_as_a_control_message() {
     run(&scene).await;
     let correspondent = &scene.correspondents[0];
 
-    let blob = scene.mesh.stored_in(correspondent.mailbox(1)).remove(0);
+    let blob = scene.mesh.intro_blob_for(correspondent.bytes(), 1).unwrap();
 
     assert!(opens_as_control(correspondent, &blob).await);
 }
@@ -89,12 +107,11 @@ async fn a_contact_that_is_not_a_carried_correspondent_gets_nothing() {
     );
     assert_eq!(scene.mesh.put_attempts(stranger.mailbox(1)), 0);
     assert_eq!(
-        scene
-            .mesh
-            .stored_in(scene.correspondents[0].mailbox(1))
-            .len(),
-        1
+        scene.mesh.intro_recipients(),
+        [(scene.correspondents[0].bytes(), 1)],
+        "only the carried correspondent's device got the message"
     );
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
 }
 
 #[tokio::test]
@@ -130,10 +147,11 @@ async fn with_two_nodes_no_request_goes_to_the_class_u_node() {
             .iter()
             .all(|(address, _)| address == NAMED_NODE)
     );
+    assert!(scene.mesh.put_addresses().is_empty(), "no Put at any node");
     assert!(
         scene
             .mesh
-            .put_addresses()
+            .intro_addresses()
             .iter()
             .all(|address| address == NAMED_NODE)
     );
@@ -188,21 +206,17 @@ async fn publishing_the_inbox_runs_the_fan_out_once_the_mailbox_is_open() {
 
     assert!(receiver.is_ok());
     assert_eq!(
-        scene
-            .mesh
-            .stored_in(scene.correspondents[0].mailbox(1))
-            .len(),
-        1
+        scene.mesh.intro_recipients(),
+        [(scene.correspondents[0].bytes(), 1)]
     );
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 0);
 }
 
 #[tokio::test]
 async fn publishing_the_inbox_returns_its_receiver_when_the_fan_out_fails() {
     let scene = Scene::new(&[(SEED_B, 1)]);
-    scene
-        .mesh
-        .answer_puts_into(scene.correspondents[0].mailbox(1), [Answer::Dropped]);
+    scene.mesh.answer_intros([Answer::Dropped]);
     let messenger = scene.messenger();
 
     let receiver = messenger
@@ -213,10 +227,8 @@ async fn publishing_the_inbox_returns_its_receiver_when_the_fan_out_fails() {
         .await;
 
     assert!(receiver.is_ok(), "the fan-out never fails the publish");
-    assert_eq!(
-        scene.mesh.put_attempts(scene.correspondents[0].mailbox(1)),
-        1
-    );
+    assert_eq!(scene.mesh.intro_attempts(), 1, "the one intro was tried");
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 1);
 }
 

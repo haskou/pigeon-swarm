@@ -55,6 +55,7 @@ mod revoked_sweep;
 mod rolled_back_profile;
 mod send_conflict;
 mod sender;
+mod synthesized_target;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
 const SEND_READY: u8 = 0x02;

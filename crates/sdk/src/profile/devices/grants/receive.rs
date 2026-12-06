@@ -152,10 +152,12 @@ impl Profile {
     /// returns what is left to hand out: the sender only with `standing`
     /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
     /// the answer token for an intro-queue message (`from`), minted for the
-    /// device the open bound. A message with a confirmed sender is also written
-    /// to the history of its conversation, here and nowhere else: the one place
-    /// every contact message passes after the ratchet step was stored, and no
-    /// message of the own account does.
+    /// device the open bound and not for a control message whose grant this
+    /// device already held at its version ([`IntroAnswer::minted`]). A message
+    /// with a confirmed sender is also written to the history of its
+    /// conversation, here and nowhere else: the one place every contact message
+    /// passes after the ratchet step was stored, and no message of the own
+    /// account does.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,
@@ -163,10 +165,11 @@ impl Profile {
         from: BlobSource,
         standing: Option<ConfirmedSender<SpentListFetch>>,
     ) -> (Received, Option<HeldGrant>, Option<IntroAnswer>) {
-        let held = opened
-            .take_write_grant()
-            .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
-        let answer = IntroAnswer::minted(self, source.sender, from);
+        let grant = opened.take_write_grant();
+        // Read before the gate stores the grant: whether it brought anything new.
+        let repeat = opened.is_control() && self.holds_grant_of(source.sender, grant.as_ref());
+        let held = grant.and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
+        let answer = IntroAnswer::minted(self, source.sender, from, repeat);
         (self.recorded(Received::of(opened, standing)), held, answer)
     }
 

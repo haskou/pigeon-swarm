@@ -17,9 +17,9 @@
 //! - `answers` (HS6): `QUOTA_EXCEEDED`, `REGISTRATION_CLOSED` and a node that
 //!   does not answer leave the round waiting for its registration and make no
 //!   further version; a `DENIED` makes one, and only one per run.
-//! - `delivery` (HS5): the product queue sends to the intro queue when no grant
-//!   is held or the `Put` is `DENIED`, passes over a device a node refuses, and
-//!   holds the round when no node answered.
+//! - `delivery` (HS5): the product queue sends to the intro queue, also when a
+//!   grant is held (never a `Put`, ADR 0021 section 2.16), passes over a device
+//!   a node refuses, and holds the round when no node answered.
 //! - `receipt` (HS7, bind B2 to the receive-side R3): a session-starting
 //!   grant-only message of the rotation is kept by its receiver only after the
 //!   receiver's one `DeviceList` fetch confirms the sending device.

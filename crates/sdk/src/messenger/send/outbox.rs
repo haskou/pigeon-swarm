@@ -26,6 +26,7 @@ use crate::{
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     linking_code::check_node_address,
     mailbox_vault::MailboxVault as _,
+    messaging_target::AsMessagingTarget,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector},
     profile::{CopyRoute, QueueCopy},
@@ -82,7 +83,8 @@ impl ResendReport {
 enum Attempt {
     /// A node took the copy.
     Taken,
-    /// Nothing refused it for good: no node answered, no grant is held, or the node it is bound
+    /// Nothing refused it for good: no node answered, no grant is held, no node of the mailbox
+    /// is proven (a `Put` copy and a target the recipient did not issue), or the node it is bound
     /// to is not a node of this card. It stays queued.
     Retry,
     /// The node it is bound to refused it for good.
@@ -105,8 +107,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// were queued, for the devices whose wait is over (module documentation). A front end calls
     /// it at the open and on a tick while unlocked, as it calls
     /// [`Messenger::run_due_rotations`](crate::Messenger::run_due_rotations); `network` is the
-    /// network the copies were sent in, whose grants the `Put` copies go by. `card` names the nodes
-    /// to ask and must be the card of `account`.
+    /// network the copies were sent in, whose grants the `Put` copies go by. `target` names the
+    /// nodes to ask and must name `account`: a [`ContactCard`] the recipient issued, or a
+    /// [`MessagingTarget`](crate::MessagingTarget) this device made of the held contact, to which
+    /// a `Put` copy is never sent (it stays queued; ADR 0021 section 2.16).
     ///
     /// A copy that no node took stays queued and the report counts it; whatever a node does is in
     /// the report, never an error. The list of the contact is fetched first, so the copies of a
@@ -119,13 +123,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// stays queued and its address waits); [`SdkError::PeerRecord`], [`SdkError::PeerBundle`]
     /// and [`SdkError::PeerEquivocation`] for records a node served that do not verify;
     /// [`SdkError::Store`] when the profile cannot read or write its records.
-    pub async fn resend_queued(
+    pub async fn resend_queued<T: AsMessagingTarget + ?Sized>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         account: &crate::identifiers::AccountId,
-        card: &ContactCard,
+        target: &T,
         network: &SdkNetworkId,
     ) -> Result<ResendReport, SdkError> {
+        let target = target.messaging_target();
+        let card = target.card();
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
@@ -169,7 +175,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Ok(report);
         }
         let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
+        let nodes = target.nodes(&addresses)?;
         // A resend is a send (rule R4): the list is fetched first. A failure of the fetch keeps
         // every copy and makes every address wait, the way a failed send does.
         let fetched = self.refetch_contact(card, &nodes).await;
@@ -333,9 +339,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// A `Put` copy: into the mailbox of the grant this device holds for the contact's device,
-    /// with the recovery of a `DENIED` (read the own mailbox once, `Put` again when the grant
-    /// changed). A copy sealed at the size of a put cannot go through the intro queue: it stays
-    /// queued until a grant takes it.
+    /// at the node of the mailbox a card the recipient issued names, with the recovery of a
+    /// `DENIED` (read the own mailbox once, `Put` again when the grant changed). A copy sealed at
+    /// the size of a put cannot go through the intro queue: it stays queued until a grant and a
+    /// card the recipient issued take it (ADR 0021 section 2.16).
     async fn put_copy(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -344,18 +351,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &NetworkId,
         copy: &QueuedCopy,
     ) -> Result<Attempt, SdkError> {
+        let Some(mailbox) = nodes.mailbox else {
+            return Ok(Attempt::Retry);
+        };
         let Some(grant) = self.profile.held_grant(device, network)? else {
             return Ok(Attempt::Retry);
         };
         let outcome = self
-            .put_with_recovery(
-                Some(inbox),
-                nodes.mailbox,
-                device,
-                network,
-                &grant,
-                copy.blob(),
-            )
+            .put_with_recovery(inbox, mailbox, device, network, &grant, copy.blob())
             .await?;
         match outcome {
             PutOutcome::Taken => Ok(Attempt::Taken),
@@ -394,7 +397,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// A message for a device that has copies queued ahead of it: it is sealed and queued behind
     /// them, by the route of the copy ahead (the mailbox when the copy ahead is a `Put` of this
-    /// network and the device holds the grant of it, else the intro queue), and sent only after
+    /// network, the device holds the grant of it and `nodes` name the node of the mailbox, else
+    /// the intro queue), and sent only after
     /// them, by the same resend as the copies it waits for. Reports where that left the new copy.
     pub(super) async fn queue_behind<N: DirectoryNode>(
         &self,
@@ -409,7 +413,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             device,
             route: ahead,
         } = ahead;
-        let by_put = matches!(ahead, Route::Mailbox { network } if network.as_slice() == target.network.as_bytes())
+        let by_put = nodes.mailbox.is_some()
+            && matches!(ahead, Route::Mailbox { network } if network.as_slice() == target.network.as_bytes())
             && self.profile.held_grant(device, target.network)?.is_some();
         let (queue, route_is_put) = if by_put {
             let queue = QueueCopy::fresh(CopyRoute::Mailbox {

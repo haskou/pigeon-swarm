@@ -6,7 +6,7 @@ use std::future::Future;
 
 use super::{Handle, HandleError, ReceiverId, command::Command, wire::Slot};
 use crate::{
-    ContactCard, NetworkId,
+    AsMessagingTarget, NetworkId,
     identifiers::AccountId,
     messenger::{DeliveryState, MessageId, ResendReport},
 };
@@ -31,20 +31,21 @@ impl Handle {
 
     /// Sends again the copies for `account` that no node took, in the order they were
     /// queued: [`Messenger::resend_queued`]. A front end calls it after a send reported a copy as
-    /// queued, and again while the report still counts one.
+    /// queued, and again while the report still counts one. `target` is a
+    /// [`ContactCard`](crate::ContactCard) or a [`MessagingTarget`](crate::MessagingTarget).
     ///
     /// [`Messenger::resend_queued`]: crate::Messenger::resend_queued
-    pub fn resend_queued(
+    pub fn resend_queued<T: AsMessagingTarget + ?Sized>(
         &self,
         receiver: ReceiverId,
         account: &AccountId,
-        card: &ContactCard,
+        target: &T,
         network: &NetworkId,
-    ) -> impl Future<Output = Result<ResendReport, HandleError>> + Send + use<> {
+    ) -> impl Future<Output = Result<ResendReport, HandleError>> + Send + use<T> {
         self.call(|reply| Command::ResendQueued {
             receiver: Slot::new(receiver),
             account: Slot::new(*account),
-            card: Slot::new(card.clone()),
+            target: Slot::new(target.messaging_target()),
             network: Slot::new(network.clone()),
             reply,
         })

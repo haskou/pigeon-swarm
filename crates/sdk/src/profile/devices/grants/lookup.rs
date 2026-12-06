@@ -41,8 +41,24 @@ impl Profile {
         device: &RemoteDevice,
         network: &NetworkId,
     ) -> Result<bool, SdkError> {
+        Ok(self.held_grant_version(device, network)?.is_some())
+    }
+
+    /// The registration version of the grant this device holds of the mailbox
+    /// of `device` in `network`, read from the public header like
+    /// [`Profile::holds_grant`]. Errors: `SdkError::Store` for a malformed
+    /// record, never read as "no grant".
+    pub(crate) fn held_grant_version(
+        &self,
+        device: &RemoteDevice,
+        network: &NetworkId,
+    ) -> Result<Option<u64>, SdkError> {
         let address = sender_address(device.account_id(), device.key());
-        Ok(received_grants::held_version(&self.database, &address, network)?.is_some())
+        Ok(received_grants::held_version(
+            &self.database,
+            &address,
+            network,
+        )?)
     }
 
     /// Test only: runs `store`, which must store exactly one grant, and damages

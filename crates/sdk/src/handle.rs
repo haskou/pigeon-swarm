@@ -31,6 +31,7 @@ mod profile_calls;
 mod receivers;
 mod session;
 mod shared;
+mod target_calls;
 #[cfg(test)]
 mod tests;
 mod trust_calls;
@@ -72,7 +73,8 @@ use self::{
     wire::{Slot, Wire},
 };
 use crate::{
-    ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
+    AsMessagingTarget, ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation,
+    RecheckSettings,
     error::TransportError,
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -288,53 +290,54 @@ impl Handle {
         })
     }
 
-    /// Sends `text` to the account of `card` from the mailbox `receiver` names:
-    /// [`Messenger::send`].
+    /// Sends `text` to the account of `target` from the mailbox `receiver` names:
+    /// [`Messenger::send`]. `target` is a [`ContactCard`] the recipient issued or a
+    /// [`MessagingTarget`](crate::MessagingTarget) ([`Handle::target_of_contact`]).
     ///
     /// [`Messenger::send`]: crate::Messenger::send
-    pub fn send(
+    pub fn send<T: AsMessagingTarget + ?Sized>(
         &self,
         receiver: ReceiverId,
-        card: &ContactCard,
+        target: &T,
         network: &NetworkId,
         text: OutgoingText,
-    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<> {
+    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<T> {
         self.call(|reply| Command::Send {
             receiver: Slot::new(receiver),
-            card: Slot::new(card.clone()),
+            target: Slot::new(target.messaging_target()),
             network: Slot::new(network.clone()),
             text: Slot::new(text),
             reply,
         })
     }
 
-    /// Accepts the message request of `card`: [`Messenger::accept`].
+    /// Accepts the message request of the account of `target`: [`Messenger::accept`].
     ///
     /// [`Messenger::accept`]: crate::Messenger::accept
-    pub fn accept(
+    pub fn accept<T: AsMessagingTarget + ?Sized>(
         &self,
         receiver: ReceiverId,
-        card: &ContactCard,
+        target: &T,
         network: &NetworkId,
-    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<> {
+    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<T> {
         self.call(|reply| Command::Accept {
             receiver: Slot::new(receiver),
-            card: Slot::new(card.clone()),
+            target: Slot::new(target.messaging_target()),
             network: Slot::new(network.clone()),
             reply,
         })
     }
 
-    /// Fetches the device list of the account of `card` and sends nothing:
+    /// Fetches the device list of the account of `target` and sends nothing:
     /// [`Messenger::confirm_senders`].
     ///
     /// [`Messenger::confirm_senders`]: crate::Messenger::confirm_senders
-    pub fn confirm_senders(
+    pub fn confirm_senders<T: AsMessagingTarget + ?Sized>(
         &self,
-        card: &ContactCard,
-    ) -> impl Future<Output = Result<AccountId, HandleError>> + Send + use<> {
+        target: &T,
+    ) -> impl Future<Output = Result<AccountId, HandleError>> + Send + use<T> {
         self.call(|reply| Command::ConfirmSenders {
-            card: Slot::new(card.clone()),
+            target: Slot::new(target.messaging_target()),
             reply,
         })
     }

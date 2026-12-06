@@ -6,7 +6,7 @@ use std::future::Future;
 
 use super::{Handle, HandleError, command::Command, wire::Slot};
 use crate::{
-    ContactCard, ContactProfileFetch, NodeRoles, OwnProfile, ProfileEdit, PublicProfile,
+    AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnProfile, ProfileEdit, PublicProfile,
     identifiers::AccountId,
 };
 
@@ -36,16 +36,17 @@ impl Handle {
         })
     }
 
-    /// Fetches the profile of the contact `card` names and holds it when it verifies:
-    /// [`Messenger::fetch_contact_profile`].
+    /// Fetches the profile of the contact `target` names and holds it when it verifies:
+    /// [`Messenger::fetch_contact_profile`]. `target` is a [`ContactCard`](crate::ContactCard) or
+    /// a [`MessagingTarget`](crate::MessagingTarget).
     ///
     /// [`Messenger::fetch_contact_profile`]: crate::Messenger::fetch_contact_profile
-    pub fn fetch_contact_profile(
+    pub fn fetch_contact_profile<T: AsMessagingTarget + ?Sized>(
         &self,
-        card: &ContactCard,
-    ) -> impl Future<Output = Result<ContactProfileFetch, HandleError>> + Send + use<> {
+        target: &T,
+    ) -> impl Future<Output = Result<ContactProfileFetch, HandleError>> + Send + use<T> {
         self.call(|reply| Command::FetchContactProfile {
-            card: Slot::new(card.clone()),
+            target: Slot::new(target.messaging_target()),
             reply,
         })
     }

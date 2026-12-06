@@ -67,7 +67,7 @@ fn plant_put_copy(owner: &Party, peer: &Party, network: &[u8]) -> QueueCopy {
 }
 
 /// A copy that waits for a `Put` by the grant of `public`, queued now.
-fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
+pub(super) fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
     plant_put_copy(owner, peer, b"public")
 }
 
@@ -463,7 +463,7 @@ fn grant() -> ReceivedWriteGrant {
 }
 
 /// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public`.
-fn keep_grant_of(alice: &Party, bob: &Party) {
+pub(super) fn keep_grant_of(alice: &Party, bob: &Party) {
     let sender = bob.remote();
     let networks = [public()];
     alice.profile.keep_received_grant(

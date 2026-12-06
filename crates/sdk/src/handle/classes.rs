@@ -21,8 +21,9 @@ use super::{
     wire::{wire_public, wire_secret},
 };
 use crate::{
-    ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, NetworkId, NodeRoles, OwnProfile,
-    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, MessagingTarget, NetworkId,
+    NodeRoles, OwnProfile, PendingRotation, ProfileEdit, PublicProfile, RecheckSettings,
+    SafetyNumber,
     error::TransportError,
     identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -55,6 +56,7 @@ wire_public!(HistoryPageSize);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
 wire_public!(MessageId);
+wire_public!(MessagingTarget);
 wire_public!(NetworkId);
 wire_public!(NetworkNodes);
 wire_public!(NodeRoles);

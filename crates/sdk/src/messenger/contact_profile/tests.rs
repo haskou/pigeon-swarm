@@ -17,6 +17,7 @@ use pigeon_proto::directory::RecordKind;
 
 use super::*;
 use crate::{
+    ContactCard,
     profile::own_observation::tests::Scene,
     public_profile::{PictureView, ProfilePicture},
     test_profile_net::{Peer, ProfileNet, Served, address, content, webp, webp_with_exif},

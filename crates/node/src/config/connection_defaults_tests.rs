@@ -7,13 +7,13 @@
 use std::time::Duration;
 
 use clap::Parser as _;
-use pigeon_net::transport::transport_stream_limit;
+use pigeon_net::transport::{STREAM_CREDIT_BYTES, transport_stream_limit};
 
 use super::Config;
 
 /// The most bytes one stream of the vendored `yamux` holds, `H = 3W + 14 880`
 /// with `W` the 256 KiB stream credit (`vendor/yamux/PIGEON-PATCH.md`).
-const HELD_PER_STREAM_AT_MOST: u64 = 3 * 256 * 1024 + 14_880;
+const HELD_PER_STREAM_AT_MOST: u64 = 3 * STREAM_CREDIT_BYTES as u64 + 14_880;
 
 /// The longest data frame body the vendored `yamux` reads into one buffer
 /// before it checks the stream window, one per connection

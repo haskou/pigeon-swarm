@@ -105,6 +105,14 @@ impl TransportWindows {
         }
     }
 
+    /// The streams of both directions together that a connection of this side
+    /// holds: the limit that [`TransportWindows::yamux`] gives `yamux` and that
+    /// the QUIC connection window counts in stream credits.
+    #[must_use]
+    pub const fn streams(self) -> usize {
+        self.streams
+    }
+
     /// The `yamux` configuration of this side.
     #[must_use]
     pub fn yamux(self) -> yamux::Config {
@@ -154,13 +162,30 @@ mod tests {
     #[test]
     fn the_yamux_configuration_holds_the_stream_limit_and_its_window() {
         // Twelve streams, the default cap of 4, and a connection window of
-        // 12 x 256 KiB (`vendor/yamux`, rule Y-W); the other two fields are the
-        // library defaults.
+        // 12 x `STREAM_CREDIT_BYTES` (`vendor/yamux`, rule Y-W); the other two
+        // fields are the library defaults. The window is built from the `yamux`
+        // `DEFAULT_CREDIT`, which has no accessor, so this printed window is the
+        // pin that `STREAM_CREDIT_BYTES` is the credit `yamux` gives a stream.
+        let window = 12 * STREAM_CREDIT_BYTES;
         assert_eq!(
             format!("{:?}", yamux_config(12)),
-            "Config(Config { max_connection_receive_window: Some(3145728), \
-             max_num_streams: 12, read_after_close: true, split_send_size: 16384 })"
+            format!(
+                "Config(Config {{ max_connection_receive_window: Some({window}), \
+                 max_num_streams: 12, read_after_close: true, split_send_size: 16384 }})"
+            )
         );
+    }
+
+    #[test]
+    fn the_streams_of_a_side_are_its_stream_limit() {
+        for cap in [1, 4, 99] {
+            assert_eq!(
+                TransportWindows::node(cap).streams(),
+                transport_stream_limit(cap),
+                "cap {cap}"
+            );
+        }
+        assert_eq!(TransportWindows::CLIENT.streams(), CLIENT_STREAM_LIMIT);
     }
 
     #[test]

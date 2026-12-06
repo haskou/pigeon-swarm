@@ -22,7 +22,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use libp2p::futures::{AsyncRead, AsyncWrite, Stream as _};
-use pigeon_net::transport::transport_stream_limit;
+use pigeon_net::transport::{STREAM_CREDIT_BYTES, transport_stream_limit};
 use yamux::{Config, Connection, Mode, Stream};
 
 use super::{Verdict, breach, pick};
@@ -31,7 +31,7 @@ use super::{Verdict, breach, pick};
 pub const DECODERS: [&str; 1] = ["yamux::Connection (frame header and body, streams, windows)"];
 
 /// `W`: the credit of a stream, which rule Y-W keeps as the most its window reaches.
-pub const STREAM_CREDIT: usize = yamux::DEFAULT_CREDIT as usize;
+pub const STREAM_CREDIT: usize = STREAM_CREDIT_BYTES as usize;
 /// `C`: a body joins the tail chunk while the chunk stays within this size (rule Y-C); it is
 /// `DEFAULT_SPLIT_SEND_SIZE` of `yamux`, which is private.
 pub const COALESCE_LIMIT: usize = 16 * 1024;
@@ -57,10 +57,11 @@ const FLAG_RST: u16 = 8;
 const SIDE_DIALED: u8 = 1;
 
 /// The `yamux` configuration the harness drives: the library default with `stream_limit` streams,
-/// the steps of `pigeon_net::transport::yamux_config`; `fuzz/tests/yamux_frames.rs` holds the two
-/// equal for every cap.
+/// the steps of `pigeon_net::transport::yamux_config`. `yamux::Config` has no accessor, so
+/// `fuzz/tests/yamux_frames.rs` compares what feeds it, the stream limit of `TransportWindows`, by
+/// value for every cap, and the credit is `STREAM_CREDIT_BYTES`.
 #[must_use]
-pub fn harness_config(stream_limit: usize) -> Config {
+fn harness_config(stream_limit: usize) -> Config {
     let mut config = Config::default();
     config.set_max_num_streams(stream_limit);
     config

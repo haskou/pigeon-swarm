@@ -19,7 +19,7 @@ use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
 use super::seal::seed::{SEALED_SEED_LEN, SEED_AAD_LEN, open_seed, seal_seed, seed_aad};
-use crate::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash};
+use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::seed::{SEED_LEN, Seed};
@@ -91,7 +91,9 @@ impl SealedSeed {
     /// identity derivation or a write check that fails). A generator failure
     /// aborts the process instead (ADR 0013 section 3.6).
     pub fn seal(seed: &Seed, root_key: &RootKey) -> Result<Self, LocalProtectionError> {
-        let account_id = account_of(seed)?;
+        let account_id = seed
+            .account_id()
+            .map_err(|_| LocalProtectionError::Internal)?;
         let sealed = seed.seal_for_store(SeedSealing {
             root_key,
             account_id,
@@ -129,7 +131,10 @@ impl SealedSeed {
         let plaintext = self.decrypt(root_key, account_id)?;
         let seed =
             Seed::from_provisioning(&*plaintext).map_err(|_| LocalProtectionError::Malformed)?;
-        if account_of(&seed)?.as_bytes() == account_id {
+        let derived = seed
+            .account_id()
+            .map_err(|_| LocalProtectionError::Internal)?;
+        if derived.as_bytes() == account_id {
             Ok(seed)
         } else {
             Err(LocalProtectionError::Malformed)
@@ -199,24 +204,6 @@ fn seal_bytes(
     Ok(SealedSeed(record))
 }
 
-/// The account id of `seed`, from the identity key and the ML-DSA-87 key the
-/// seed derives (spec section 3.13.7). The one derivation of an account from a
-/// seed in this crate: the paper-copy check (`seed::paper_check`) calls it too.
-pub(crate) fn account_of(seed: &Seed) -> Result<AccountId, LocalProtectionError> {
-    let identity = seed
-        .identity()
-        .and_then(|private| private.public_key())
-        .map_err(|_| LocalProtectionError::Internal)?;
-    let identity_pq = seed
-        .identity_pq()
-        .and_then(|private| private.public_key())
-        .map_err(|_| LocalProtectionError::Internal)?;
-    Ok(AccountId::of(
-        &identity,
-        &IdentityPqKeyHash::of(&identity_pq),
-    ))
-}
-
 /// The nonce of ADR 0013 row 29: `S = HK` of `root_key`, `X` = the 64 seed
 /// bytes, context `u16 BE len(AAD) ‖ AAD`, from a fresh `R`.
 fn hedged_nonce(
@@ -262,7 +249,7 @@ mod v1_account_id_tests {
         let mut v1_input = b"pigeon.account-id.v1".to_vec();
         v1_input.extend_from_slice(&identity.serialize());
         let v1_id: [u8; ACCOUNT_ID_LEN] = Sha256::digest(&v1_input).into();
-        let v2_id = account_of(&seed).expect("account");
+        let v2_id = seed.account_id().expect("account");
         assert_ne!(&v1_id, v2_id.as_bytes());
         let root_key = RootKey::generate(None);
         let v1_record = seal_bytes(&root_key, &v1_id, mothers::provisioning_a()).expect("sealed");

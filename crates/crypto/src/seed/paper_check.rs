@@ -17,7 +17,6 @@ use zeroize::Zeroizing;
 use super::Seed;
 use crate::account::AccountId;
 use crate::error::SeedError;
-use crate::local_protection::seed_wrap::account_of;
 
 /// The answer of the paper-copy check about the comparison with the account.
 /// It carries nothing of the typed text.
@@ -50,7 +49,7 @@ pub fn check_paper_seed(
     let parsed = Seed::parse_typed(&typed);
     drop(typed);
     let seed = parsed?;
-    let derived = account_of(&seed);
+    let derived = seed.account_id();
     drop(seed);
     let matches =
         derived.is_ok_and(|derived| bool::from(derived.as_bytes().ct_eq(account.as_bytes())));

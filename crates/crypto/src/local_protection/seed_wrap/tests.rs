@@ -21,7 +21,7 @@ fn seed(text: &[u8; SEED_LEN]) -> Seed {
 }
 
 fn account(text: &[u8; SEED_LEN]) -> AccountId {
-    account_of(&seed(text)).expect("identity")
+    seed(text).account_id().expect("identity")
 }
 
 fn sealed_under(root_key: &RootKey) -> SealedSeed {
@@ -36,7 +36,7 @@ fn a_sealed_seed_reopens_to_a_seed_of_the_same_account() {
     let opened = reread
         .open(&root_key, account(SEED_TEXT).as_bytes())
         .expect("open");
-    assert_eq!(account_of(&opened).expect("identity"), account(SEED_TEXT));
+    assert_eq!(opened.account_id().expect("identity"), account(SEED_TEXT));
     assert_eq!(
         opened.identity().expect("identity").public_key().ok(),
         seed(SEED_TEXT)

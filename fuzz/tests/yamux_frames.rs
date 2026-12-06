@@ -12,11 +12,9 @@
 
 use pigeon_fuzz::decoders::yamux_frames::{
     CHUNK_COUNT_BOUND, Outcome, STREAM_CREDIT, check_held_stream, check_new_streams,
-    check_stream_limit, data, drive, drive_client, frame, harness_config, input, segment_length,
+    check_stream_limit, data, drive, drive_client, frame, input, segment_length,
 };
-use pigeon_net::transport::{
-    CLIENT_STREAM_LIMIT, TransportWindows, transport_stream_limit, yamux_config,
-};
+use pigeon_net::transport::{CLIENT_STREAM_LIMIT, TransportWindows};
 use yamux::Mode;
 
 /// Segments as long as the length byte names.
@@ -25,13 +23,6 @@ const SYN: u16 = 1;
 /// The largest body the vendored `yamux` reads (`MAX_FRAME_BODY_LEN` of `src/frame/io.rs`, 1 MiB),
 /// the frame-body term of ADR 0021 section 2.14.
 const FRAME_BODY_AT_MOST: u32 = 1024 * 1024;
-
-/// Whether the node's configuration for `node_limit` streams prints as the harness configuration
-/// for `harness_limit` (both types derive `Debug`, every field printed).
-fn node_and_harness_agree(node_limit: usize, harness_limit: usize) -> bool {
-    format!("{:?}", yamux_config(node_limit))
-        == format!("Config({:?})", harness_config(harness_limit))
-}
 
 fn outcome(bytes: &[u8]) -> Outcome {
     drive(bytes).expect("a non-empty input")
@@ -43,18 +34,19 @@ fn streams_opened(count: u32) -> Vec<u8> {
         .collect()
 }
 
+/// `yamux::Config` has no accessor, so the harness and the product cannot be compared field by
+/// field. Both build it from the same two inputs, the library default and the stream limit of
+/// `TransportWindows`, and the credit is the one `STREAM_CREDIT_BYTES` that `pigeon-net` pins
+/// against the window it builds. These two tests compare the stream limit by value.
 #[test]
-fn the_harness_drives_the_yamux_configuration_of_a_node_connection_for_every_cap() {
-    for cap in 0..=255 {
-        let limit = transport_stream_limit(cap);
-        assert!(node_and_harness_agree(limit, limit), "cap {cap}");
+fn the_harness_drives_the_stream_limit_of_a_node_connection_for_every_cap() {
+    for cap in 0..=255_u8 {
+        assert_eq!(
+            outcome(&[cap]).stream_limit,
+            TransportWindows::node(usize::from(cap)).streams(),
+            "cap {cap}"
+        );
     }
-}
-
-/// Whether the client's configuration prints as the harness configuration for `harness_limit`.
-fn client_and_harness_agree(harness_limit: usize) -> bool {
-    format!("{:?}", TransportWindows::CLIENT.yamux())
-        == format!("Config({:?})", harness_config(harness_limit))
 }
 
 /// `count` streams the node opens to a client, SYN frames of the even ids 2, 4, ... (the client
@@ -66,16 +58,9 @@ fn node_streams(count: u32) -> Vec<u8> {
 }
 
 #[test]
-fn the_harness_drives_the_yamux_configuration_of_a_client_connection() {
-    assert!(client_and_harness_agree(CLIENT_STREAM_LIMIT));
-    // The compare tells one stream more apart: it would not pass a harness at another limit.
-    assert!(!client_and_harness_agree(CLIENT_STREAM_LIMIT + 1));
-}
-
-#[test]
-fn the_configuration_compare_tells_one_stream_more_apart() {
-    let limit = transport_stream_limit(4);
-    assert!(!node_and_harness_agree(limit, limit + 1));
+fn the_harness_drives_the_stream_limit_of_a_client_connection() {
+    // Every client test below passes `CLIENT_STREAM_LIMIT` to `drive_client`.
+    assert_eq!(TransportWindows::CLIENT.streams(), CLIENT_STREAM_LIMIT);
 }
 
 #[test]

@@ -300,12 +300,4 @@ mod tests {
             "the cap on request streams per connection must be 1 to 99, not 100"
         );
     }
-
-    #[test]
-    fn the_stream_credit_is_the_yamux_default() {
-        assert_eq!(
-            u64::from(pigeon_net::transport::STREAM_CREDIT_BYTES),
-            u64::from(::yamux::DEFAULT_CREDIT)
-        );
-    }
 }

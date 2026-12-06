@@ -7,6 +7,7 @@ mod generation;
 pub mod paper_check;
 pub(crate) mod typed;
 
+use crate::account::{AccountId, IdentityPqKeyHash};
 use crate::creation::Token;
 use crate::error::{CryptoError, LocalProtectionError, SeedError};
 use crate::history::error::HistoryError;
@@ -141,6 +142,26 @@ impl Seed {
     /// [`CryptoError::Internal`] if HKDF fails, which it does not for 32 bytes.
     pub fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
         self.0.identity_pq()
+    }
+
+    /// The account id of the seed (spec section 3.13.7): [`AccountId::of`] the
+    /// identity public key and the hash of the ML-DSA-87 public key that the
+    /// seed derives. The one derivation of an account from a seed in this
+    /// crate: the sealed seed (`local_protection::seed_wrap`) and the paper-copy
+    /// check ([`paper_check`]) both call it. Re-derived on each call, never
+    /// cached.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if a key derivation fails, which it does not for
+    /// a canonical seed.
+    pub(crate) fn account_id(&self) -> Result<AccountId, CryptoError> {
+        let identity = self.identity()?.public_key()?;
+        let identity_pq = self.identity_pq()?.public_key()?;
+        Ok(AccountId::of(
+            &identity,
+            &IdentityPqKeyHash::of(&identity_pq),
+        ))
     }
 
     /// The history root key of `key_version` (ADR 0019 section 2.3):

@@ -1,95 +1,51 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sessions table: one row per device address (ADR 0011 section 2.6, rules
-//! R1 and R2; PS-484).
+//! The sessions table: one row per device address (ADR 0011 section 2.6, rules R1 and R2).
 //!
-//! A row is named `session.v1.<address>`, where the address is the
-//! [`SessionRecordAddress`] of the device (account, device key hash and device
-//! id), and its value is the opaque export of `pigeon-crypto`
-//! ([`pigeon_crypto::session::record::ExportedSessionRecord`]): the provenance
-//! byte, the address the record belongs to and the libsignal record, **in one
-//! value**. The byte has no row or column of its own, so a write that changes
-//! the record changes the byte in the same statement, and no code path can
-//! update one without the other (R2).
-//!
-//! The store keeps bytes and checks none of them: `Session::import_record`
-//! refuses a value with a missing or unknown byte, another device's address, a
-//! cut or non-canonical record, and such a row counts as no record. The row name
-//! is derived from the address and nothing else; a record copied into the row of
-//! another device is refused by the address field it carries.
-//!
-//! Two views, because the commit of a session is a compare-and-swap that must
-//! read and write in one transaction (`Session::commit_record`):
-//!
-//! - [`SessionTable`] reads through a [`Database`]; it is the lookup the open of
-//!   a first message uses (`StoredSessions`), and it **refuses every write**, so
-//!   an open can never store a session;
-//! - [`SessionRows`] reads and writes through the [`Transaction`] of the caller,
-//!   so the commit shares the transaction with the contact and the prekey record
-//!   (step 6 of the decrypt-then-bind order).
-//!
-//! `read_record` answers `Ok(None)` only for a missing row; any failure to read
-//! is an error and never an empty answer (a stored record that is only
-//! unreadable must not make the next send start a new session). Nothing here
-//! logs, formats or returns a row: [`SessionStoreFailure`] says only that the
-//! store failed.
-//!
-//! The rows live in the `SQLCipher` database and nowhere else, and a deleted
-//! row is overwritten by `secure_delete`. The deletion of the rows of a revoked
-//! key belongs to the card that learns the revocation (PS-348), which calls
-//! [`delete_key_rows_in`]: one key can hold rows under two device ids, because
-//! the join of two lists keeps the lowest id per key, and ADR 0011 section 2.6
-//! point 6.5 says every record of the key goes (PS-920).
+//! A row `session.v1.<address>` holds the opaque export of `pigeon-crypto`
+//! ([`pigeon_crypto::session::record::ExportedSessionRecord`]): the provenance byte, the address
+//! and the libsignal record in one value, so no write changes one without the other (R2). The
+//! store keeps bytes and checks none; `Session::import_record` refuses a bad one and such a row
+//! counts as no record.
+//! Views: [`SessionTable`] (read only, so an open can never store a session), [`SessionRows`]
+//! (reads and writes in the caller's [`Transaction`], step 6 of decrypt-then-bind) and
+//! [`HeldSessionKeys`] (the accounts and keys that have rows, from the names alone).
+//! `read_record` answers `Ok(None)` only for a missing row; a read failure is an error, never an
+//! empty answer. Nothing here logs, formats or returns a row. The rows live only in `SQLCipher`.
+//! [`delete_key_rows_in`] removes every row of a revoked key (one key can hold rows under two
+//! ids; merge list, point 6.5). The address format is `pigeon-crypto`'s. Notes: ADR 0011
+//! section 2.6.7, `sessions.rs`.
 
+use std::collections::BTreeSet;
+
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore,
-    SessionStoreFailure,
+    SessionStoreFailure, StoredAddressKey,
 };
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
 
 /// The prefix of a row name; the address of the device follows. Every name that
-/// starts with it is reserved for this table (see [`refuse_reserved_name`]).
+/// starts with it is closed to the generic writers.
+///
+/// The first byte of a stored session value says how far the session was
+/// verified, and `Session::import_record` takes the byte as it finds it. A
+/// generic writer that could store `session.v1.<address>` could plant a row that
+/// imports as send-ready without the device-list fetch that rule R3 demands
+/// (ADR 0011 section 2.6). Only [`SessionRows`] (through
+/// `Session::commit_record`) and [`plant_row_for_a_test`] write these names. The
+/// comparison is byte-exact: `SESSION.V1.x` is another name, which
+/// [`SessionTable`] never reads (R1).
 pub(crate) const NAME_PREFIX: &str = "session.v1.";
-
-/// The byte right after the `.` that ends a [`SessionRecordKeyPrefix`]: the first
-/// name after every name that starts with the prefix has it in place of the `.`.
-const END_OF_KEY_RANGE: char = '/';
 
 /// The name of the row of `address`. Names are not secret; a test that inspects
 /// a row through [`Database::get`] uses it. [`Database::put`] and the other
-/// generic writers refuse this name (PS-952): a test plants a row with
+/// generic writers refuse this name: a test plants a row with
 /// [`plant_row_for_a_test`].
 #[must_use]
 pub fn row_name(address: &SessionRecordAddress) -> String {
     format!("{NAME_PREFIX}{}", address.as_str())
-}
-
-/// Refuses a record name in the namespace of this table (PS-952).
-///
-/// The first byte of a stored session value says how far the session was
-/// verified, and `Session::import_record` takes the byte as it finds it. A
-/// generic writer that could store `session.v1.<address>` could therefore plant
-/// a row that imports as send-ready without the device-list fetch that rule R3
-/// demands (ADR 0011 section 2.6, SL-PS881 F2). Rows share the table of every
-/// record and names are text, so the compiler cannot forbid this value: the
-/// public writers of `Database` and `Transaction` call this first, before any
-/// SQL. The crate-private `RecordWriter` does not, and only [`SessionRows`]
-/// (through `Session::commit_record`) and [`plant_row_for_a_test`] use it for
-/// these names.
-///
-/// The comparison is byte-exact: `SESSION.V1.x` is another name, which
-/// [`SessionTable`] never reads (R1).
-///
-/// # Errors
-///
-/// [`StoreError::ReservedRecordName`].
-pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
-    if name.starts_with(NAME_PREFIX) {
-        Err(StoreError::ReservedRecordName)
-    } else {
-        Ok(())
-    }
 }
 
 /// Stores `value` under `name` in `database` without the check of
@@ -100,23 +56,23 @@ pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
 /// too and the store has no test-support feature. The crate clippy files of
 /// `pigeon-sdk` and `pigeon-store` ban it and allow it at reviewed sites only.
 /// No other crate has an allowed edge to the store (`tools/guards` rules, ADR
-/// 0004), so none needs the entry; a card that adds such an edge adds the
-/// clippy entry too (PS-952).
+/// 0004), so none needs the entry; a new edge to the store adds the clippy
+/// entry too.
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn plant_row_for_a_test(
     database: &Database,
     name: &str,
     value: &[u8],
 ) -> Result<(), StoreError> {
-    RecordWriter::put(database, name, value)
+    RawRecords::put(database, name, value)
 }
 
 /// The record of `address` as the table reads it, `None` for a missing row.
 fn read_from(
-    reader: &impl RecordWriter,
+    reader: &impl RawRecords,
     address: &SessionRecordAddress,
 ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
     let stored = reader
@@ -124,7 +80,7 @@ fn read_from(
         .map_err(|_| SessionStoreFailure)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-881): the one place a stored session row becomes an exported record; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+        reason = "reviewed site (ADR 0011 section 2.6): the one place a stored session row becomes an exported record; it hands back the bytes Session::commit_record wrote, unchanged"
     )]
     let record = stored.map(ExportedSessionRecord::from_stored_bytes);
     Ok(record)
@@ -197,13 +153,12 @@ impl SessionRecordStore for SessionRows<'_, '_> {
         // The transaction holds the write lock from its start, so nothing can
         // change the row between the read and the swap; a swap that still
         // reports a change is a failure, never a silent success.
-        let swapped = match RecordWriter::get(self.transaction, &name)
-            .map_err(|_| SessionStoreFailure)?
-        {
-            None => RecordWriter::put_if_absent(self.transaction, &name, record),
-            Some(current) => RecordWriter::replace_if(self.transaction, &name, &current, record),
-        }
-        .map_err(|_| SessionStoreFailure)?;
+        let swapped =
+            match RawRecords::get(self.transaction, &name).map_err(|_| SessionStoreFailure)? {
+                None => RawRecords::put_if_absent(self.transaction, &name, record),
+                Some(current) => RawRecords::replace_if(self.transaction, &name, &current, record),
+            }
+            .map_err(|_| SessionStoreFailure)?;
         if swapped {
             Ok(())
         } else {
@@ -218,7 +173,7 @@ impl SessionRecordStore for SessionRows<'_, '_> {
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn delete_in(
     transaction: &Transaction<'_>,
     address: &SessionRecordAddress,
@@ -227,9 +182,9 @@ pub fn delete_in(
 }
 
 /// Removes every row of one device key inside `transaction`, under any device
-/// id, and returns how many were there (ADR 0011 section 2.6 point 6.5, PS-920).
-/// For the card that learns a revocation (PS-348), in the transaction that stores
-/// the list.
+/// id, and returns how many were there (ADR 0011 section 2.6, merge list, point 6.5).
+/// Called by the caller that learns a revocation, in the transaction that
+/// stores the list.
 ///
 /// A range on the primary key, so its cost does not grow with the table. A row
 /// name is `session.v1.`, the prefix and the id. The prefix ends with its `.`,
@@ -239,14 +194,68 @@ pub fn delete_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn delete_key_rows_in(
     transaction: &Transaction<'_>,
     prefix: &SessionRecordKeyPrefix,
 ) -> Result<usize, StoreError> {
-    let first = format!("{NAME_PREFIX}{}", prefix.as_str());
-    let mut end = first.clone();
-    end.pop();
-    end.push(END_OF_KEY_RANGE);
+    let (first, end) = range_of_prefix(&format!("{NAME_PREFIX}{}", prefix.as_str()));
     transaction.delete_name_range(&first, &end)
+}
+
+/// Which accounts and which device keys hold at least one session row, read from
+/// the row names in one pass ([`held_session_keys`]). It is a view of names: no
+/// row value is read, and it names a contact's devices, so it has no `Debug`. The
+/// names are read only through `pigeon-crypto` (`StoredAddressKey`).
+pub struct HeldSessionKeys {
+    /// `<account>` of every row.
+    accounts: BTreeSet<String>,
+    /// `<account>.<device key hash>.` of every row: the text of a
+    /// [`SessionRecordKeyPrefix`].
+    keys: BTreeSet<String>,
+}
+
+/// Reads which accounts and device keys hold session rows (ADR 0011 section
+/// 2.6, merge list, point 6.5): the start-up sweep asks it before it
+/// deletes, so a contact whose account has no session row costs no delete (one
+/// pass over the names instead of one range delete per revoked key).
+///
+/// A name under the table prefix that [`StoredAddressKey::parse`] refuses holds
+/// no key and is skipped: no range delete of [`delete_key_rows_in`] can reach
+/// it, because every such range is a canonical key prefix of two 64-digit
+/// parts.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn held_session_keys(database: &Database) -> Result<HeldSessionKeys, StoreError> {
+    let mut held = HeldSessionKeys {
+        accounts: BTreeSet::new(),
+        keys: BTreeSet::new(),
+    };
+    for name in database.names_with_prefix(NAME_PREFIX)? {
+        let address = name.strip_prefix(NAME_PREFIX).unwrap_or_default();
+        let Some(key) = StoredAddressKey::parse(address) else {
+            continue;
+        };
+        held.accounts.insert(key.account_part().to_owned());
+        held.keys.insert(key.key_prefix().to_owned());
+    }
+    Ok(held)
+}
+
+impl HeldSessionKeys {
+    /// Whether any session row belongs to `account`.
+    #[must_use]
+    pub fn holds_account(&self, account: &AccountId) -> bool {
+        self.accounts
+            .contains(&StoredAddressKey::account_part_of(account))
+    }
+
+    /// Whether any session row, under any device id, belongs to the key `prefix`
+    /// names.
+    #[must_use]
+    pub fn holds_key(&self, prefix: &SessionRecordKeyPrefix) -> bool {
+        self.keys.contains(prefix.as_str())
+    }
 }

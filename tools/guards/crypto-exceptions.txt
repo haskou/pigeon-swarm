@@ -1,34 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The cryptographic toolkits that may be in the dependency closure of a crate
 # other than pigeon-crypto (ADR 0004 section 6, ADR 0006 section 2.3, spec
-# section 1 decision log; PS-237). Read by tools/guards (src/exceptions.rs
-# documents the format, src/transitive.rs the rule). An entry that does not
-# match the workspace and Cargo.lock makes the guard fail, so it cannot go
-# stale. Two groups, nothing else:
+# section 1 decision log). Read by tools/guards/metadata_check.py
+# (its `read_exceptions` documents the format and its transitive-crypto
+# check the rule). An entry that does not match the workspace and Cargo.lock
+# makes the guard fail, so it cannot go stale. Two groups, nothing else:
 #
-# 1. OpenSSL under pigeon-store. SQLCipher encrypts the database pages (ADR
-#    0006 section 2.3). pigeon-store enables rusqlite's
-#    `bundled-sqlcipher-vendored-openssl` feature, which builds OpenSSL from
-#    source (openssl-src) and links it through openssl-sys into
-#    libsqlite3-sys. Store code never calls OpenSSL itself: the direct
-#    dependency rule refuses a crate named openssl* in any crate but
-#    pigeon-crypto, and the workspace lint `unsafe_code = "forbid"` blocks
-#    FFI to libcrypto.
-#
-# 2. The libp2p transport toolkits, accepted below the libp2p facade (ADR
-#    0004 section 6; the same facade rule that lets node and sdk use
-#    libp2p's Noise and TLS without naming them): `ring` (libp2p-noise via
-#    snow, libp2p-quic) and `aws-lc-rs` / `aws-lc-sys` (libp2p-quic through
-#    quinn-proto and rustls). They reach pigeon-node, pigeon-sdk and
-#    pigeon-net only; pigeon-cli gets them through pigeon-sdk, which the walk
-#    does not enter.
-#    ring is not pure Rust (it has a C and assembly core), and aws-lc is a
-#    native C library: both are listed, not waved through. Removing aws-lc is
-#    the follow-up PS-281.
+# 1. OpenSSL under pigeon-store: rusqlite's `bundled-sqlcipher-vendored-openssl`
+#    feature builds it for the page encryption of SQLCipher (ADR 0006 section 2.3).
+# 2. The libp2p transport toolkits below the libp2p facade (ADR 0004 section 6):
+#    `ring` (libp2p-noise via snow, libp2p-quic) and `aws-lc-rs` / `aws-lc-sys`
+#    (libp2p-quic through quinn-proto and rustls). They reach pigeon-node,
+#    pigeon-libp2p-client and pigeon-net only; pigeon-cli gets them through
+#    pigeon-libp2p-client, which the walk does not enter.
 allow member=pigeon-store dependency=rusqlite feature=bundled-sqlcipher-vendored-openssl packages=openssl-src,openssl-sys
 allow member=pigeon-node dependency=libp2p feature=noise packages=ring
 allow member=pigeon-node dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys
-allow member=pigeon-sdk dependency=libp2p feature=noise packages=ring
-allow member=pigeon-sdk dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys
+allow member=pigeon-libp2p-client dependency=libp2p feature=noise packages=ring
+allow member=pigeon-libp2p-client dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys
 allow member=pigeon-net dependency=libp2p feature=noise packages=ring
 allow member=pigeon-net dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys

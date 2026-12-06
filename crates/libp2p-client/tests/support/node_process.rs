@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The real `pigeon-node` binary as a child process, for the tests that put the
+//! adapters of this crate on the real wire. This crate cannot depend on the
+//! node crate (ADR 0004: `sdk` and `node` never see each other), so the tests
+//! run the binary, the way an operator does, and talk to it over TCP on the
+//! loopback address. The tests of `pigeon-cli`, which cannot depend on the node
+//! crate either, include this file with `#[path]`.
+//!
+//! The binary is built before the run, by a separate build the recipes make, and
+//! its path is read from `PIGEON_NODE_BIN`: a test never starts a build.
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions.
+#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+
+use std::{
+    io::{BufRead as _, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, OnceLock, mpsc},
+    time::Duration,
+};
+
+use pigeon_platform::clock::{Clock as _, SystemClock};
+
+// The resolution of the binary path has its own file: its tests run once, in
+// `tests/node_binary_path.rs`, and not in every test binary that starts a node.
+#[path = "node_binary_path.rs"]
+mod binary_path;
+use binary_path::{NODE_BINARY_VARIABLE, TARGET_DIRECTORY_VARIABLE, resolve_node_binary};
+
+/// How long to wait for a node to say where it listens.
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The flags of a node that takes new mailboxes, up to 16.
+const MAILBOX_FLAGS: [&str; 3] = ["--allow-new-mailboxes", "--max-mailboxes", "16"];
+
+/// The flags of a node that takes the records of new identities, up to 10, of
+/// the network `public` (`7075626c6963` is `public` in the hexadecimal the
+/// `--served-network` flag takes).
+const IDENTITY_FLAGS: [&str; 5] = [
+    "--allow-new-identities",
+    "--max-identities",
+    "10",
+    "--served-network",
+    "7075626c6963",
+];
+
+/// The request rate and burst of the busy presets.
+const BUSY_REQUESTS_PER_SECOND: usize = 200;
+
+/// Path of the prebuilt `pigeon-node` (`PIGEON_NODE_BIN`). Panics, naming the
+/// reason, when it is unset, missing or not `<CARGO_TARGET_DIR>/prebuilt/pigeon-node`.
+pub fn node_binary() -> &'static Path {
+    static BINARY: OnceLock<PathBuf> = OnceLock::new();
+    BINARY.get_or_init(|| {
+        resolve_node_binary(
+            std::env::var_os(NODE_BINARY_VARIABLE),
+            std::env::var_os(TARGET_DIRECTORY_VARIABLE),
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
+    })
+}
+
+/// A `pigeon-node` child process with its own data directory. Killed when
+/// dropped.
+pub struct NodeProcess {
+    child: Child,
+    stdout: mpsc::Receiver<String>,
+    stderr_lines: mpsc::Receiver<String>,
+    /// Every line of both streams, kept for the scans that read the logs.
+    log: Arc<Mutex<Vec<u8>>>,
+    data: tempfile::TempDir,
+}
+
+fn pump(
+    reader: impl std::io::Read + Send + 'static,
+    log: Arc<Mutex<Vec<u8>>>,
+) -> mpsc::Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            {
+                let mut kept = log.lock().unwrap();
+                kept.extend_from_slice(line.as_bytes());
+                kept.push(b'\n');
+            }
+            // The receiver may be gone: the log keeps the line all the same.
+            let _ = sender.send(line);
+        }
+    });
+    receiver
+}
+
+impl NodeProcess {
+    /// Starts a node that takes new mailboxes (up to 16) on a loopback TCP
+    /// port of its choosing.
+    pub fn spawn() -> Self {
+        Self::spawn_with(&MAILBOX_FLAGS)
+    }
+
+    /// Starts a node with `extra` flags on a loopback TCP port of its choosing.
+    pub fn spawn_with(extra: &[&str]) -> Self {
+        // The node refuses a data directory that others can reach, and
+        // `tempdir()` makes `0777 & !umask`.
+        let data = pigeon_platform::data_dir::private_tempdir().unwrap();
+        let mut child = Command::new(node_binary())
+            .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
+            .args(extra)
+            .arg("--data-dir")
+            .arg(data.path())
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "warn")
+            // The node refuses to start with a TLS key log.
+            .env_remove("SSLKEYLOGFILE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("cannot start pigeon-node");
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stdout = pump(child.stdout.take().unwrap(), Arc::clone(&log));
+        let stderr_lines = pump(child.stderr.take().unwrap(), Arc::clone(&log));
+        Self {
+            child,
+            stdout,
+            stderr_lines,
+            log,
+            data,
+        }
+    }
+
+    /// A node that takes new mailboxes, and its address.
+    pub fn mailboxes() -> (Self, String) {
+        Self::serving(&[&MAILBOX_FLAGS], None)
+    }
+
+    /// A node that takes the records of new identities of the network
+    /// `public`, and its address.
+    pub fn identities() -> (Self, String) {
+        Self::serving(&[&IDENTITY_FLAGS], None)
+    }
+
+    /// A node that takes new mailboxes and the records of new identities of
+    /// the network `public`, and its address.
+    pub fn identities_and_mailboxes() -> (Self, String) {
+        Self::serving(&[&MAILBOX_FLAGS, &IDENTITY_FLAGS], None)
+    }
+
+    /// [`NodeProcess::identities`] at the busy request rate of
+    /// [`NodeProcess::busy_identities_and_mailboxes_at`].
+    pub fn busy_identities() -> (Self, String) {
+        Self::serving(&[&IDENTITY_FLAGS], Some(BUSY_REQUESTS_PER_SECOND))
+    }
+
+    /// [`NodeProcess::identities_and_mailboxes`] at the busy request rate of
+    /// [`NodeProcess::busy_identities_and_mailboxes_at`].
+    pub fn busy_identities_and_mailboxes() -> (Self, String) {
+        Self::busy_identities_and_mailboxes_at(BUSY_REQUESTS_PER_SECOND)
+    }
+
+    /// [`NodeProcess::identities_and_mailboxes`] that serves `requests` requests
+    /// a second to one connection, with a burst of as many
+    /// (`--requests-per-second`, `--request-burst`, spec section 4.5). The node
+    /// drops, unanswered, every request of a connection over its bucket (default
+    /// 10 a second, burst 20), and a connection of a source prefix takes over the
+    /// bucket that an earlier connection of the same prefix left parked, spent as
+    /// it was; every connection of a test comes from the one loopback prefix. A
+    /// test that sends its requests faster than the default bucket refills raises
+    /// the limit, so the node answers every request whatever the speed of its
+    /// disk.
+    pub fn busy_identities_and_mailboxes_at(requests: usize) -> (Self, String) {
+        Self::serving(&[&MAILBOX_FLAGS, &IDENTITY_FLAGS], Some(requests))
+    }
+
+    /// [`NodeProcess::busy_identities_and_mailboxes`] with the flags `extra`
+    /// besides, for the test that is about one of them.
+    pub fn busy_identities_and_mailboxes_with(extra: &[&str]) -> (Self, String) {
+        Self::serving(
+            &[&MAILBOX_FLAGS, &IDENTITY_FLAGS, extra],
+            Some(BUSY_REQUESTS_PER_SECOND),
+        )
+    }
+
+    /// Starts a node with `flag_groups` and, when `requests` is set, that request
+    /// rate and burst, and waits for its address.
+    fn serving(flag_groups: &[&[&str]], requests: Option<usize>) -> (Self, String) {
+        let requests = requests.map(|requests| requests.to_string());
+        let mut flags: Vec<&str> = flag_groups.iter().copied().flatten().copied().collect();
+        if let Some(requests) = &requests {
+            flags.extend([
+                "--requests-per-second",
+                requests,
+                "--request-burst",
+                requests,
+            ]);
+        }
+        let node = Self::spawn_with(&flags);
+        let address = node.address();
+        (node, address)
+    }
+
+    /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`.
+    pub fn address(&self) -> String {
+        let deadline = SystemClock.now() + START_TIMEOUT;
+        while let Ok(left) = deadline.duration_since(SystemClock.now()) {
+            let Ok(line) = self.stdout.recv_timeout(left) else {
+                break;
+            };
+            if let Some(address) = line.strip_prefix("LISTEN ")
+                && address.contains("127.0.0.1")
+                && address.contains("/tcp/")
+            {
+                return address.to_owned();
+            }
+        }
+        panic!("the node did not report a loopback TCP address");
+    }
+
+    /// The data directory of the node: its databases are files in it.
+    pub fn data_dir(&self) -> &Path {
+        self.data.path()
+    }
+
+    /// Everything the node has written to both streams so far, as bytes.
+    pub fn log_bytes(&self) -> Vec<u8> {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// Everything the node has written to its error stream so far.
+    pub fn error_output(&self) -> String {
+        let mut text = String::new();
+        while let Ok(line) = self.stderr_lines.try_recv() {
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text
+    }
+}
+
+impl Drop for NodeProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

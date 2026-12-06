@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Checks every workspace member ALONE, with only its own normal features
-# (card PS-782, findings SL-PS743 finding 3 and SL-PS747 spike G1, "unify-run" row 10).
+# Checks every workspace member ALONE, with only its own normal features.
 #
 # Why: cargo unifies the features of every package one invocation selects, so
 # `cargo check -p a -p b` (and `cargo clippy --workspace --all-targets`) compiles
@@ -28,7 +27,7 @@
 #        workspace member is a usage error (exit 2): a typo must not skip a check.
 # Run through the toolchain container: `./dev bash tools/dev/product-member-check.sh`.
 # Wired into `just product` (the release tier) and into the card tier
-# (`tools/dev/ci-crate.sh`, stage `members`, for the closure of the changed crates).
+# (`just ci-crate`, stage `members`, for the closure of the changed crates).
 # Self-test with a stub cargo, docker-free:
 #   `bash tools/dev/product-member-check-selftest.sh`.
 #

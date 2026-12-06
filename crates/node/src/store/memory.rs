@@ -4,14 +4,19 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
-use super::{MailboxStore, ProvenBlob, PutOutcome, StoreError, StoreLimits, lock, within_budget};
+use super::{
+    MailboxStore, Occupancy, ProvenBlob, PutOutcome, StoreError, StoreLimits, lock,
+    mailbox_byte_cap, within_budget,
+};
 
 /// In-memory store, for tests.
 #[derive(Debug)]
 pub struct MemoryMailboxStore {
     limits: StoreLimits,
+    /// Bytes one mailbox may hold ([`mailbox_byte_cap`] with no mailbox held).
+    mailbox_byte_cap: u64,
     inner: Mutex<MemoryInner>,
 }
 
@@ -33,11 +38,17 @@ struct Held {
 }
 
 impl MemoryMailboxStore {
-    /// An empty store with the given quota.
+    /// An empty store with the given quota. It has no floor on the share of a
+    /// mailbox (tests use tiny totals); the node never uses this store.
     #[must_use]
     pub fn new(limits: StoreLimits) -> Self {
+        // A floor of zero never refuses; a refusal would leave a cap of zero,
+        // which refuses every write (fail closed).
+        let mailbox_byte_cap =
+            mailbox_byte_cap(limits.max_total_bytes, 0, limits.mailbox_slots, 0).unwrap_or(0);
         Self {
             limits,
+            mailbox_byte_cap,
             inner: Mutex::new(MemoryInner::default()),
         }
     }
@@ -71,9 +82,12 @@ impl MailboxStore for MemoryMailboxStore {
         if held.iter().any(|stored| stored.digest == *write.digest()) {
             return Ok(PutOutcome::Duplicate);
         }
-        if held.len() >= self.limits.max_blobs_per_mailbox as usize
-            || inner.total_bytes.saturating_add(len) > self.limits.max_total_bytes
-        {
+        let occupancy = Occupancy {
+            mailbox_blobs: held.len() as u64,
+            mailbox_bytes: held.iter().map(|stored| stored.blob.len() as u64).sum(),
+            node_bytes: inner.total_bytes,
+        };
+        if !self.limits.admits(self.mailbox_byte_cap, occupancy, len) {
             return Ok(PutOutcome::QuotaExceeded);
         }
         inner.mailboxes.entry(*mailbox_id).or_default().push(Held {
@@ -117,8 +131,9 @@ impl MailboxStore for MemoryMailboxStore {
 mod tests {
     use super::*;
     use crate::store::tests::{
-        LIMITS, contract, duplicates, id, proof_for, quota,
-        write_probe_leaves_mailboxes_and_quota_alone,
+        LIMITS, TWO_SLOT_LIMITS, a_retry_is_recognised_at_the_byte_cap,
+        a_writer_at_the_byte_cap_is_refused_and_another_mailbox_still_accepts, contract,
+        duplicates, id, proof_for, quota, write_probe_leaves_mailboxes_and_quota_alone,
     };
 
     #[test]
@@ -134,6 +149,18 @@ mod tests {
     #[test]
     fn memory_store_duplicates() {
         duplicates(&MemoryMailboxStore::new(LIMITS));
+    }
+
+    #[test]
+    fn memory_store_refuses_a_writer_at_the_byte_cap_and_another_mailbox_still_accepts() {
+        a_writer_at_the_byte_cap_is_refused_and_another_mailbox_still_accepts(
+            &MemoryMailboxStore::new(TWO_SLOT_LIMITS),
+        );
+    }
+
+    #[test]
+    fn memory_store_recognises_a_retry_at_the_byte_cap() {
+        a_retry_is_recognised_at_the_byte_cap(&MemoryMailboxStore::new(TWO_SLOT_LIMITS));
     }
 
     #[test]

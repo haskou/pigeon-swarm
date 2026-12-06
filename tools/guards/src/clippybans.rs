@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::ClippyBans`] (PS-748, ADR 0004 "Adding a crate", ADR 0012 section
-//! 2.8 condition 10): one shared list of clippy `disallowed-methods` and
+//! [`Rule::ClippyBans`] (ADR 0004 "Adding a crate", ADR 0012 section 2.8
+//! condition 10): one shared list of clippy `disallowed-methods` and
 //! `disallowed-types` entries (`tools/guards/clippy-bans.toml`) reaches every
 //! workspace member through that member's own `clippy.toml`.
 //!

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Oracle of ADR 0013 rule 3.8.2 (card PS-235): OpenSSL (3.0 or later, `openssl
+# Oracle of ADR 0013 rule 3.8.2: OpenSSL (3.0 or later, `openssl
 # kdf HKDF`) computes every hedged-derivation row of hedge_kat.txt, outside the
 # `hkdf` crate.
 #   hedge_kat_openssl.sh                   print the rows (`key = value`)
@@ -8,26 +8,26 @@
 # Runs on the host (macOS has OpenSSL 3.6) or in any image with OpenSSL 3.
 #
 # Rows root-key (ADR 0013 row 3, S = the seed) and device-auth-key (row 9, S = HK) carry
-# the process context start time || counter (PS-746, audit finding AUD-CRY L5).
+# the process context start time || counter, never an empty context.
 # Inputs (test values, not keys of any profile): R = a0 a1 .. bf; the hedge key
 # HK = 60 61 .. 7f; the root key = 20 21 .. 3f; the database key = 80 81 .. 9f;
 # the seed = the 64 ASCII bytes below; the KDF header of the nonce AAD = alg 1,
 # version 0x13, m = 262144, t = 3, p = 4, salt 00 01 .. 0f. The two mailbox-key nonce rows
-# (PS-510) take the scalar (X), the mailbox id and the public half of the AAD from
+# take the scalar (X), the mailbox id and the public half of the AAD from
 # mailbox_key_wrap.txt, which mailbox_key_wrap_oracle.mjs makes without this crate.
-# The three PS-238 rows: the device auth key (ADR 0013 row 9, no X, the process context of
-# PS-746 as context);
+# The device-auth-key, device-auth-key-nonce and private-prekeys-nonce rows: the device auth
+# key (ADR 0013 row 9, no X, the process context as context);
 # the nonce of its wrap (row 23) with the device key = c0 c1 .. df as X and the AAD
 # label || version 1 || registration id 4242 (u32 BE); the nonce of the sealed private
 # prekeys (row 24) with X = u32 BE length || plaintext, the plaintext = 00 01 .. (4956
 # bytes, counting mod 256: the length of a record with no one-time prekey), and the AAD
 # label || version 1 || registration id 4242 (u32 BE) || device id 2.
-# The PS-826 row: the nonce of the sealed seed (row 29) with the seed above as X and the AAD
+# The seed-nonce row: the nonce of the sealed seed (row 29) with the seed above as X and the AAD
 # label || version 1 || account id e0 e1 .. ff.
-# The PS-211 row: the T1 `os-keychain` value (ADR 0013 row 20, ADR 0008 section 2.8 row 0x10)
-# with S = HK and no X; since PS-973 its context is the process context of rows 3 and 9
+# The os-keychain-value row: the T1 `os-keychain` value (ADR 0013 row 20, ADR 0008 section 2.8 row 0x10)
+# with S = HK and no X; its context is the process context of rows 3 and 9
 # (start time || counter): info = domain || 0x00 || PROCESS_CONTEXT.
-# The PS-864 row: the nonce of the sealed received write key (row 30, ADR 0001 [A30]) with the WK
+# The received-write-key-nonce row: the nonce of the sealed received write key (row 30, ADR 0001 [A30]) with the WK
 # scalar of mailbox_key_wrap.txt as X and the AAD label || version 1 || mailbox id || WK public half.
 set -euo pipefail
 
@@ -49,7 +49,7 @@ plain() { # <length> <ikm hex> <info hex>: HKDF with no salt (32 zero bytes)
 }
 
 R=$(counting 160 32)
-# The process context of rows 3, 9 and 20 (PS-746 and PS-973, as rows 26 and 27): u64 BE start time
+# The process context of rows 3, 9 and 20 (as rows 26 and 27): u64 BE start time
 # 1792800000123 ms (0x000001a16b35087b) then u64 BE counter 5.
 PROCESS_CONTEXT=000001a16b35087b0000000000000005
 HK=$(counting 96 32)

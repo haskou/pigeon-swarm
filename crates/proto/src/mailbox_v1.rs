@@ -1,42 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Wire types of the mailbox protocol `/pigeon/mailbox/1` (ADR 0021 §2.12;
-//! ADR 0012 V10). It replaced `/pigeon/mailbox/0`, which is retired and
-//! removed (PS-585): no node serves it and no code of this crate speaks it.
+//! Wire types of `/pigeon/mailbox/1` (ADR 0021 section 2.12; ADR 0012 V10), the
+//! only mailbox protocol (`/0` is retired). The message set: ADR 0021 section
+//! 2.5.3, `mailbox_v1.rs`. Guaranteed before any other code sees a message:
+//! size first (`decode` refuses more than the overall cap, and more than the
+//! variant's cap of [`limits`] before it builds the typed value); exact lengths
+//! by array types, keys with the `0x05` type byte; a `device_id` outside 1 to
+//! 127 refused as the `uint32` it arrived as; one value, one encoding (a
+//! message must re-encode to exactly the received bytes); no requestable intro
+//! ticket ([`MailboxV1Error::TicketPurposeNotRequestable`]).
 //!
-//! What it adds to the retired `/0`: the registration record of §2.3
-//! ([`RegistrationRecord`]), the write proof of a `Put` ([`WriteProof`], §2.5),
-//! challenges with a purpose ([`ChallengePurpose`], [`ChallengeRequest`], §2.4), the intro
-//! requests [`ReserveIntro`], [`PutIntro`] and [`ReadIntro`] (§2.7) and the
-//! timestamp refusal that names the node's time
-//! ([`Response::TimestampRefused`], §2.5 step 4). `KEY_CONFLICT` is gone.
-//! ADR 0025 §2.5 adds the device-linking messages (`PublishLinkingBundle`,
-//! `FetchLinkingBundle`, `CloseLinking`, and the `LinkingClose` challenge
-//! purpose), additive inside version 1 (ADR 0012 V10). ADR 0025 §2.8.3 adds
-//! the blob names of `ReadIntroResponse` ([`IntroBlobName`]) and
-//! `ConfirmLinkingIntro`, which deletes named blobs of the temporary queue.
-//!
-//! What this module guarantees, before any other code sees a message:
-//!
-//! - **Size first.** `decode` refuses more than the overall cap, and after
-//!   parsing more than the cap of the variant ([`limits`]), before it builds
-//!   the typed value.
-//! - **Exact lengths.** Ids, nonces, tickets, keys and signatures have fixed
-//!   lengths, enforced by array types; keys also carry the `0x05` type byte.
-//! - **Device id as received.** A `device_id` outside 1 to 127 is refused as
-//!   the `uint32` it arrived as, before any narrowing to `u8`.
-//! - **One value, one encoding.** A message is accepted only if it re-encodes
-//!   to exactly the received bytes (unknown fields, written-out defaults and
-//!   non-minimal varints are refused), so no hash or signature input is built
-//!   from a non-canonical message.
-//! - **No requestable intro ticket.** A `Challenge` for the intro ticket
-//!   purpose does not decode ([`MailboxV1Error::TicketPurposeNotRequestable`]).
-//!
-//! What it does not check (no cryptography here, ADR 0004): that keys are
-//! canonical curve points, the signatures, the mailbox id derivation, the
-//! replay window and the replica treatment. The signing bytes are built by
-//! `pigeon-crypto`.
+//! Not checked here (no cryptography, ADR 0004): canonical curve points,
+//! signatures, the mailbox id derivation, the replay window and the replica
+//! treatment.
 
 mod blob_names;
+mod confirm_kinds;
 mod confirm_statement;
 mod domains;
 mod error;
@@ -51,11 +29,16 @@ mod response_entries;
 #[cfg(test)]
 mod tests;
 
-pub use blob_names::{IntroBlobName, IntroBlobNames};
-pub use confirm_statement::{ConfirmStatementError, linking_confirm_signed_bytes};
+pub use blob_names::{IntroBlobName, IntroBlobNames, MailboxBlobDigest, MailboxBlobDigests};
+pub use confirm_kinds::{ConfirmIntro, ConfirmMailbox};
+pub use confirm_statement::{
+    ConfirmStatementError, intro_confirm_signed_bytes, linking_confirm_signed_bytes,
+    mailbox_confirm_signed_bytes,
+};
 pub use domains::{
-    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
-    MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
+    LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
+    MAILBOX_READ_DOMAIN,
 };
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};

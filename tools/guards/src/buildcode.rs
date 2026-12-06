@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::GeneratedCode`] (PS-376, ADR 0013 section 3.8 rule 8): a workspace
+//! [`Rule::GeneratedCode`] (ADR 0013 section 3.8 rule 8): a workspace
 //! member may have a build script only if [`APPROVED_BUILD_SCRIPTS`] lists it,
 //! and what it generates is pinned.
 //!
@@ -32,11 +32,13 @@
 //!   when the member has no build script at all;
 //! - the `OUT_DIR` form of `include!` is the only one the guard can place
 //!   (`include!(concat!(env!("OUT_DIR"), "/file.rs"))`, see
-//!   [`crate::srcscan`]); every other shape that is not a literal path inside
-//!   the crate is a [`Rule::SourceScope`] violation already (an absolute path,
-//!   an `env!` of another variable, a file outside the crate directory, a
-//!   file written into `src/` that is not in the tree, a `concat!` of more
-//!   parts, an `include!` inside a `macro_rules!` body);
+//!   [`crate::srcscan`]); a reference the guard cannot resolve is a
+//!   [`Rule::SourceScope`] violation already (an `env!` of another variable, a
+//!   `concat!` of more parts, an `include!` inside a `macro_rules!` body). The
+//!   shapes the scan no longer follows (an absolute path, a file outside the
+//!   crate directory, a file a build script writes into `src/`) are row 6 of
+//!   ADR 0029, bounded by the reviewed digest of every build
+//!   script;
 //! - the other way (a row, or a file of a row, the workspace no longer uses)
 //!   is found by `tests/approved_lists.rs` on the real workspace, through
 //!   [`Report::approvals_used`], so the list cannot go stale.
@@ -59,7 +61,7 @@
 use crate::error::Error;
 use crate::metadata::{Member, array_field, string_array_field, string_field};
 use crate::report::{Report, Rule};
-use crate::scope::resolve;
+use crate::tracked::resolve;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -82,8 +84,8 @@ pub struct ApprovedBuildScript {
 }
 
 /// Every build script of the real workspace.
-/// Starts with what the workspace holds today (PS-376); an addition is
-/// reviewed by the technical director and the security lead.
+/// Starts with what the workspace holds; an addition needs a security
+/// review, because a build script runs arbitrary code at build time.
 pub const APPROVED_BUILD_SCRIPTS: &[ApprovedBuildScript] = &[ApprovedBuildScript {
     member: "pigeon-proto",
     build_script: "build.rs",
@@ -172,7 +174,7 @@ pub(crate) fn check(
             Rule::GeneratedCode,
             member.name,
             format!(
-                "build script {}: {}; a build script runs arbitrary code at build time and can write Rust that no source scan reads, which the crate then includes from OUT_DIR, directly or through a macro of a dependency (ADR 0013 section 3.8 rule 8, PS-376): review the script, then list it in APPROVED_BUILD_SCRIPTS (tools/guards/src/buildcode.rs) with a reason and a source",
+                "build script {}: {}; a build script runs arbitrary code at build time and can write Rust that no source scan reads, which the crate then includes from OUT_DIR, directly or through a macro of a dependency (ADR 0013 section 3.8 rule 8): review the script, then list it in APPROVED_BUILD_SCRIPTS (tools/guards/src/buildcode.rs) with a reason and a source",
                 shown_scripts(&scripts),
                 row.map_or_else(
                     || "the member has no row".to_owned(),
@@ -200,7 +202,7 @@ pub(crate) fn check(
             Rule::GeneratedCode,
             member.name,
             format!(
-                "{}:{}: include! of \"{}\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; {reason} (ADR 0013 section 3.8 rule 8, PS-376)",
+                "{}:{}: include! of \"{}\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; {reason} (ADR 0013 section 3.8 rule 8)",
                 out_dir_include.file, out_dir_include.line, out_dir_include.generated
             ),
         );

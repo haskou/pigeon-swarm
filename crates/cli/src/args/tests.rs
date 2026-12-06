@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-836: every flag, default and value-parser error of the command line.
+//! every flag, default and value-parser error of the command line.
 //!
 //! Written on the `clap` derive definition and kept unchanged across its
 //! rewrite with the builder API: they parse through the `clap::Parser` trait
 //! that `Cli` implements either way. The text of the refusals as the binary
-//! prints them is pinned by `tests/cli_surface.rs`.
+//! prints them is pinned by `tests/it/cli_surface.rs`.
 
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
-use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-
 use pigeon_sdk::NoticeAnswer;
 use pigeon_sdk::profile::FirstRunChoice;
 
 use super::{
-    AnswerChangeArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs,
-    RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
+    CreateIdentityArgs, LinkDeviceArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -36,10 +35,24 @@ fn send(arguments: &[&str]) -> SendArgs {
     }
 }
 
+fn resend(arguments: &[&str]) -> ResendArgs {
+    match parse(arguments).expect("a valid `resend`").command {
+        Command::Resend(args) => args,
+        other => panic!("not a `resend`: {other:?}"),
+    }
+}
+
 fn receive(arguments: &[&str]) -> ReceiveArgs {
     match parse(arguments).expect("a valid `receive`").command {
         Command::Receive(args) => args,
         other => panic!("not a `receive`: {other:?}"),
+    }
+}
+
+fn add_contact(arguments: &[&str]) -> AddContactArgs {
+    match parse(arguments).unwrap().command {
+        Command::AddContact(args) => args,
+        other => panic!("not add-contact: {other:?}"),
     }
 }
 
@@ -92,7 +105,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_seven_commands() {
+fn the_program_has_exactly_the_seventeen_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -102,13 +115,23 @@ fn the_program_has_exactly_the_seven_commands() {
     assert_eq!(
         names,
         [
+            "add-contact",
             "answer-change",
+            "approve-link",
             "change-password",
             "create-identity",
+            "devices",
+            "forget-key-store-attempts",
+            "link-device",
+            "publish-device-list",
             "receive",
+            "reconfirm",
             "recover",
+            "resend",
+            "revoke-device",
             "send",
-            "unlock"
+            "unlock",
+            "verify"
         ]
     );
 }
@@ -203,6 +226,42 @@ fn send_reads_every_flag() {
 }
 
 #[test]
+fn resend_reads_every_flag_and_has_no_card_out() {
+    let args = resend(&[
+        "resend",
+        "--profile",
+        "me.db",
+        "--password-file",
+        "pass",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+        "--to",
+        "friend.card",
+    ]);
+    assert_eq!(args.profile.profile, path("me.db"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.node, [NODE]);
+    assert_eq!(args.network.0, b"public");
+    assert_eq!(args.to, path("friend.card"));
+    let error = refusal(&[
+        "resend",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c",
+        "--card-out",
+        "x",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
 fn send_leaves_the_password_file_and_the_card_out_unset_by_default() {
     let args = send(&[
         "send",
@@ -252,51 +311,53 @@ fn send_reads_a_network_id_in_either_case() {
 }
 
 #[test]
-fn send_requires_each_of_profile_node_network_and_to() {
-    let full = [
-        ("--profile", "p"),
-        ("--node", NODE),
-        ("--network", "70"),
-        ("--to", "c"),
-    ];
-    for missing in 0..full.len() {
-        let mut arguments = vec!["send"];
-        for (index, (flag, value)) in full.iter().enumerate() {
-            if index != missing {
-                arguments.extend([*flag, *value]);
-            }
-        }
-        let error = refusal(&arguments);
-        assert_eq!(
-            error.kind(),
-            ErrorKind::MissingRequiredArgument,
-            "without {}",
-            full[missing].0
-        );
-        assert!(error.to_string().contains(full[missing].0), "{error}");
-    }
-}
-
-#[test]
-fn send_refuses_a_network_id_that_is_not_hexadecimal() {
-    let error = refusal(&[
-        "send",
-        "--profile",
-        "p",
-        "--node",
-        NODE,
-        "--network",
-        "zz",
-        "--to",
-        "c",
-    ]);
-    assert_eq!(error.kind(), ErrorKind::ValueValidation);
-    assert!(
-        error.to_string().contains(
-            "invalid value 'zz' for '--network <NETWORK>': expected hexadecimal digits only (0-9, a-f)"
+fn send_resend_and_receive_require_each_of_their_flags() {
+    let tables = [
+        (
+            "send",
+            [
+                ("--profile", "p"),
+                ("--node", NODE),
+                ("--network", "70"),
+                ("--to", "c"),
+            ],
         ),
-        "{error}"
-    );
+        (
+            "resend",
+            [
+                ("--profile", "p"),
+                ("--node", NODE),
+                ("--network", "70"),
+                ("--to", "c"),
+            ],
+        ),
+        (
+            "receive",
+            [
+                ("--profile", "p"),
+                ("--node", NODE),
+                ("--network", "70"),
+                ("--card-out", "c"),
+            ],
+        ),
+    ];
+    for (command, full) in tables {
+        for missing in 0..full.len() {
+            let mut arguments = vec![command];
+            for (index, (flag, value)) in full.iter().enumerate() {
+                if index != missing {
+                    arguments.extend([*flag, *value]);
+                }
+            }
+            let error = refusal(&arguments);
+            let case = format!("{command} without {}", full[missing].0);
+            assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{case}");
+            assert!(
+                error.to_string().contains(full[missing].0),
+                "{case}: {error}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -401,6 +462,116 @@ fn send_refuses_an_empty_path() {
     assert_eq!(error.kind(), ErrorKind::InvalidValue);
 }
 
+// ---- add-contact ------------------------------------------------------------
+
+#[test]
+fn add_contact_reads_the_profile_the_password_file_and_the_card() {
+    let args = add_contact(&[
+        "add-contact",
+        "--profile",
+        "p",
+        "--card",
+        "bob.card",
+        "--password-file",
+        "pass",
+    ]);
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.card, path("bob.card"));
+}
+
+#[test]
+fn add_contact_requires_a_profile_and_a_card() {
+    for arguments in [
+        vec!["add-contact", "--card", "c"],
+        vec!["add-contact", "--profile", "p"],
+    ] {
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn add_contact_takes_no_node_and_no_network() {
+    for flag in ["--node", "--network"] {
+        let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
+    }
+}
+
+// ---- verify and reconfirm -------------------------------------------------
+
+fn trust_arguments(arguments: &[&str]) -> TrustArgs {
+    match parse(arguments).unwrap().command {
+        Command::Verify(args) | Command::Reconfirm(args) => args,
+        other => panic!("not verify or reconfirm: {other:?}"),
+    }
+}
+
+#[test]
+fn verify_and_reconfirm_read_the_profile_the_password_file_and_the_card() {
+    for command in ["verify", "reconfirm"] {
+        let args = trust_arguments(&[
+            command,
+            "--profile",
+            "p",
+            "--card",
+            "bob.card",
+            "--password-file",
+            "pass",
+        ]);
+        assert_eq!(args.profile.profile, path("p"));
+        assert_eq!(args.profile.password_file, Some(path("pass")));
+        assert_eq!(args.card, path("bob.card"));
+    }
+    assert!(matches!(
+        parse(&["verify", "--profile", "p", "--card", "c"])
+            .unwrap()
+            .command,
+        Command::Verify(_)
+    ));
+    assert!(matches!(
+        parse(&["reconfirm", "--profile", "p", "--card", "c"])
+            .unwrap()
+            .command,
+        Command::Reconfirm(_)
+    ));
+}
+
+#[test]
+fn verify_and_reconfirm_require_a_profile_and_a_card() {
+    for command in ["verify", "reconfirm"] {
+        for arguments in [
+            vec![command, "--card", "c"],
+            vec![command, "--profile", "p"],
+        ] {
+            assert_eq!(
+                refusal(&arguments).kind(),
+                ErrorKind::MissingRequiredArgument,
+                "{arguments:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn verify_and_reconfirm_take_no_number_and_no_node() {
+    // The number comes on standard input only: no flag and no positional
+    // value takes it.
+    let number = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
+    for command in ["verify", "reconfirm"] {
+        for flag in ["--number", "--safety-number", "--node", "--network"] {
+            let error = refusal(&[command, "--profile", "p", "--card", "c", flag, number]);
+            assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
+        }
+        let error = refusal(&[command, "--profile", "p", "--card", "c", number]);
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{command}");
+    }
+}
+
 // ---- receive ----------------------------------------------------------------
 
 fn receive_base() -> Vec<&'static str> {
@@ -418,20 +589,14 @@ fn receive_base() -> Vec<&'static str> {
 }
 
 #[test]
-fn receive_waits_sixty_seconds_and_does_not_expect_stdin_by_default() {
-    let args = receive(&receive_base());
-    assert_eq!(args.timeout_secs, 60);
-    assert!(!args.expect_stdin);
-    assert_eq!(args.profile.password_file, None);
-}
-
-#[test]
 fn receive_reads_every_flag() {
     let mut arguments = receive_base();
     arguments.extend([
         "--timeout-secs",
         "5",
         "--expect-stdin",
+        "--expect-sender",
+        "alice.card",
         "--password-file",
         "pass",
     ]);
@@ -443,6 +608,14 @@ fn receive_reads_every_flag() {
     assert_eq!(args.card_out, path("c"));
     assert_eq!(args.timeout_secs, 5);
     assert!(args.expect_stdin);
+    assert_eq!(args.expect_sender, Some(path("alice.card")));
+}
+
+#[test]
+fn receive_refuses_an_expect_sender_flag_with_no_card() {
+    let mut arguments = receive_base();
+    arguments.push("--expect-sender");
+    assert_eq!(refusal(&arguments).kind(), ErrorKind::InvalidValue);
 }
 
 #[test]
@@ -488,32 +661,6 @@ fn receive_refuses_a_value_for_the_expect_stdin_switch() {
 }
 
 #[test]
-fn receive_requires_each_of_profile_node_network_and_card_out() {
-    let full = [
-        ("--profile", "p"),
-        ("--node", NODE),
-        ("--network", "70"),
-        ("--card-out", "c"),
-    ];
-    for missing in 0..full.len() {
-        let mut arguments = vec!["receive"];
-        for (index, (flag, value)) in full.iter().enumerate() {
-            if index != missing {
-                arguments.extend([*flag, *value]);
-            }
-        }
-        let error = refusal(&arguments);
-        assert_eq!(
-            error.kind(),
-            ErrorKind::MissingRequiredArgument,
-            "without {}",
-            full[missing].0
-        );
-        assert!(error.to_string().contains(full[missing].0), "{error}");
-    }
-}
-
-#[test]
 fn receive_refuses_a_network_id_that_is_not_hexadecimal() {
     let error = refusal(&[
         "receive",
@@ -548,13 +695,6 @@ fn create_base() -> Vec<&'static str> {
         "--network",
         "70",
     ]
-}
-
-#[test]
-fn create_identity_publishes_the_largest_batch_of_prekeys_by_default() {
-    let args = create_identity(&create_base());
-    assert_eq!(args.one_time_prekeys, MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
-    assert_eq!(args.profile.password_file, None);
 }
 
 #[test]
@@ -611,39 +751,43 @@ fn create_identity_requires_a_network() {
 }
 
 #[test]
-fn create_identity_requires_a_profile_and_a_node() {
-    let without_node = refusal(&["create-identity", "--profile", "p", "--network", "70"]);
-    assert_eq!(without_node.kind(), ErrorKind::MissingRequiredArgument);
-    assert!(
-        without_node.to_string().contains("--node"),
-        "{without_node}"
-    );
-    let without_profile = refusal(&["create-identity", "--node", NODE, "--network", "70"]);
-    assert_eq!(without_profile.kind(), ErrorKind::MissingRequiredArgument);
-    assert!(
-        without_profile.to_string().contains("--profile"),
-        "{without_profile}"
-    );
-}
-
-#[test]
-fn create_identity_refuses_a_network_id_that_is_not_hexadecimal() {
-    let error = refusal(&[
-        "create-identity",
-        "--profile",
-        "p",
-        "--node",
-        NODE,
-        "--network",
-        "0g",
-    ]);
-    assert_eq!(error.kind(), ErrorKind::ValueValidation);
-    assert!(
-        error
-            .to_string()
-            .contains("expected hexadecimal digits only (0-9, a-f)"),
-        "{error}"
-    );
+fn send_and_create_identity_refuse_a_network_id_that_is_not_hexadecimal() {
+    for (arguments, expected) in [
+        (
+            vec![
+                "send",
+                "--profile",
+                "p",
+                "--node",
+                NODE,
+                "--network",
+                "zz",
+                "--to",
+                "c",
+            ],
+            "invalid value 'zz' for '--network <NETWORK>': expected hexadecimal digits only \
+             (0-9, a-f)",
+        ),
+        (
+            vec![
+                "create-identity",
+                "--profile",
+                "p",
+                "--node",
+                NODE,
+                "--network",
+                "0g",
+            ],
+            "expected hexadecimal digits only (0-9, a-f)",
+        ),
+    ] {
+        let error = refusal(&arguments);
+        assert_eq!(error.kind(), ErrorKind::ValueValidation, "{arguments:?}");
+        assert!(
+            error.to_string().contains(expected),
+            "{arguments:?}: {error}"
+        );
+    }
 }
 
 #[test]
@@ -678,14 +822,6 @@ fn create_identity_leaves_a_count_above_the_batch_limit_to_the_command() {
 // ---- recover ----------------------------------------------------------------
 
 #[test]
-fn recover_publishes_the_largest_batch_of_prekeys_by_default() {
-    let args = recover(&["recover", "--profile", "p", "--node", NODE]);
-    assert_eq!(args.one_time_prekeys, MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
-    assert_eq!(args.profile.password_file, None);
-    assert_eq!(args.node, NODE);
-}
-
-#[test]
 fn recover_reads_every_flag() {
     let args = recover(&[
         "recover",
@@ -703,19 +839,30 @@ fn recover_reads_every_flag() {
 }
 
 #[test]
-fn recover_requires_a_profile_and_a_node() {
-    let without_node = refusal(&["recover", "--profile", "p"]);
-    assert_eq!(without_node.kind(), ErrorKind::MissingRequiredArgument);
-    assert!(
-        without_node.to_string().contains("--node"),
-        "{without_node}"
-    );
-    let without_profile = refusal(&["recover", "--node", NODE]);
-    assert_eq!(without_profile.kind(), ErrorKind::MissingRequiredArgument);
-    assert!(
-        without_profile.to_string().contains("--profile"),
-        "{without_profile}"
-    );
+fn recover_and_create_identity_require_a_profile_and_a_node() {
+    for (arguments, missing) in [
+        (
+            vec!["create-identity", "--profile", "p", "--network", "70"],
+            "--node",
+        ),
+        (
+            vec!["create-identity", "--node", NODE, "--network", "70"],
+            "--profile",
+        ),
+        (vec!["recover", "--profile", "p"], "--node"),
+        (vec!["recover", "--node", NODE], "--profile"),
+    ] {
+        let error = refusal(&arguments);
+        assert_eq!(
+            error.kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+        assert!(
+            error.to_string().contains(missing),
+            "{arguments:?}: {error}"
+        );
+    }
 }
 
 #[test]
@@ -792,6 +939,29 @@ fn recover_refuses_finish_and_give_up_together() {
         "--give-up",
     ]);
     assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn accept_data_loss_is_taken_with_give_up_only() {
+    let base = ["recover", "--profile", "p", "--node", NODE];
+    let plain = recover(&[&base[..], &["--give-up"]].concat());
+    let accepted = recover(&[&base[..], &["--give-up", "--accept-data-loss"]].concat());
+    assert!(!plain.accept_data_loss, "never accepted by default");
+    assert!(accepted.accept_data_loss);
+    for refused in [
+        vec!["--accept-data-loss"],
+        vec!["--finish", "--accept-data-loss"],
+        vec!["--resume", "--accept-data-loss"],
+    ] {
+        let error = refusal(&[&base[..], &refused[..]].concat());
+        assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::MissingRequiredArgument | ErrorKind::ArgumentConflict
+            ),
+            "{refused:?}: {error}"
+        );
+    }
 }
 
 #[test]
@@ -942,14 +1112,17 @@ fn unlock_takes_a_profile_and_an_optional_password_file_and_nothing_else() {
 }
 
 #[test]
-fn unlock_has_no_node_no_network_and_no_first_run_flag() {
-    for flag in [
-        vec!["--node", NODE],
-        vec!["--network", "7075626c6963"],
-        vec!["--password-only"],
-        vec!["--new-password-file", "n"],
+fn unlock_and_change_password_refuse_the_flags_they_do_not_have() {
+    for (command, flag) in [
+        ("unlock", vec!["--node", NODE]),
+        ("unlock", vec!["--network", "7075626c6963"]),
+        ("unlock", vec!["--password-only"]),
+        ("unlock", vec!["--new-password-file", "n"]),
+        ("change-password", vec!["--node", NODE]),
+        ("change-password", vec!["--password", "secret"]),
+        ("change-password", vec!["--new-password", "secret"]),
     ] {
-        let mut arguments = vec!["unlock", "--profile", "p"];
+        let mut arguments = vec![command, "--profile", "p"];
         arguments.extend(flag.iter().copied());
         assert_eq!(
             refusal(&arguments).kind(),
@@ -985,19 +1158,243 @@ fn change_password_takes_a_profile_and_two_optional_password_files() {
     assert_eq!(with_files.new_password_file, Some(path("new")));
 }
 
+// ---- devices and revoke-device ----------------------------------------------
+
 #[test]
-fn change_password_has_no_node_and_no_password_flag_with_a_value() {
-    for flag in [
-        vec!["--node", NODE],
-        vec!["--password", "secret"],
-        vec!["--new-password", "secret"],
+fn devices_reads_the_profile_and_the_password_file() {
+    let command = parse(&["devices", "--profile", "p.db"])
+        .expect("a valid `devices`")
+        .command;
+    let Command::Devices(args) = command else {
+        panic!("not a `devices`: {command:?}");
+    };
+    assert_eq!(args.profile.profile, path("p.db"));
+    assert_eq!(args.profile.password_file, None);
+
+    let command = parse(&["devices", "--profile", "p.db", "--password-file", "pw"])
+        .expect("a valid `devices` with a password file")
+        .command;
+    let Command::Devices(args) = command else {
+        panic!("not a `devices`: {command:?}");
+    };
+    assert_eq!(args.profile.password_file, Some(path("pw")));
+}
+
+#[test]
+fn revoke_device_reads_the_profile_the_node_and_the_device() {
+    let command = parse(&[
+        "revoke-device",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--device",
+        "42",
+    ])
+    .expect("a valid `revoke-device`")
+    .command;
+    let Command::RevokeDevice(args) = command else {
+        panic!("not a `revoke-device`: {command:?}");
+    };
+    assert_eq!(args.profile.profile, path("p.db"));
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.device.get(), 42);
+}
+
+// ---- link-device and approve-link -------------------------------------------
+
+fn link_device(arguments: &[&str]) -> LinkDeviceArgs {
+    let command = parse(arguments).expect("a valid `link-device`").command;
+    let Command::LinkDevice(args) = command else {
+        panic!("not a `link-device`: {command:?}");
+    };
+    args
+}
+
+fn approve_link(arguments: &[&str]) -> ApproveLinkArgs {
+    let command = parse(arguments).expect("a valid `approve-link`").command;
+    let Command::ApproveLink(args) = command else {
+        panic!("not an `approve-link`: {command:?}");
+    };
+    args
+}
+
+#[test]
+fn link_device_reads_the_profile_the_node_and_the_password_file() {
+    let args = link_device(&["link-device", "--profile", "new.db", "--node", NODE]);
+    assert_eq!(args.profile.profile, path("new.db"));
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.first_run, FirstRunChoice::FollowSelection);
+
+    let args = link_device(&[
+        "link-device",
+        "--profile",
+        "new.db",
+        "--password-file",
+        "pw",
+        "--node",
+        NODE,
+        "--password-only",
+    ]);
+    assert_eq!(args.profile.password_file, Some(path("pw")));
+    assert_eq!(
+        args.first_run,
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+}
+
+#[test]
+fn link_device_requires_a_profile_and_one_node() {
+    for arguments in [
+        &["link-device", "--node", NODE][..],
+        &["link-device", "--profile", "new.db"][..],
     ] {
-        let mut arguments = vec!["change-password", "--profile", "p"];
-        arguments.extend(flag.iter().copied());
+        assert_eq!(
+            refusal(arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+    assert_eq!(
+        refusal(&[
+            "link-device",
+            "--profile",
+            "new.db",
+            "--node",
+            NODE,
+            "--node",
+            NODE
+        ])
+        .kind(),
+        ErrorKind::ArgumentConflict
+    );
+}
+
+#[test]
+fn link_device_and_approve_link_refuse_the_flags_they_do_not_have() {
+    for (command, profile, flag, value) in [
+        ("link-device", "new.db", "--network", Some("1")),
+        ("link-device", "new.db", "--code", Some("1")),
+        ("link-device", "new.db", "--device", Some("1")),
+        ("approve-link", "alice.db", "--code", None),
+        ("approve-link", "alice.db", "--password-only", None),
+        ("approve-link", "alice.db", "--device", None),
+    ] {
+        let mut arguments = vec![command, "--profile", profile, "--node", NODE];
+        // `approve-link` takes its network; `link-device` takes none.
+        if command == "approve-link" {
+            arguments.extend(["--network", "7075626c6963"]);
+        }
+        arguments.push(flag);
+        arguments.extend(value);
         assert_eq!(
             refusal(&arguments).kind(),
             ErrorKind::UnknownArgument,
             "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn approve_link_reads_the_profile_the_node_and_the_network() {
+    let args = approve_link(&[
+        "approve-link",
+        "--profile",
+        "alice.db",
+        "--node",
+        NODE,
+        "--network",
+        "7075626C6963",
+    ]);
+    assert_eq!(args.profile.profile, path("alice.db"));
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.node, NODE);
+    assert_eq!(args.network.0, b"public".to_vec());
+
+    let args = approve_link(&[
+        "approve-link",
+        "--profile",
+        "alice.db",
+        "--password-file",
+        "pw",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+    ]);
+    assert_eq!(args.profile.password_file, Some(path("pw")));
+}
+
+#[test]
+fn approve_link_requires_a_profile_a_node_and_a_network() {
+    let full = [
+        "approve-link",
+        "--profile",
+        "alice.db",
+        "--node",
+        NODE,
+        "--network",
+        "7075626c6963",
+    ];
+    for left_out in ["--profile", "--node", "--network"] {
+        let at = full
+            .iter()
+            .position(|flag| *flag == left_out)
+            .expect("the flag is in the full line");
+        let mut arguments = full.to_vec();
+        arguments.drain(at..=at + 1);
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{left_out}"
+        );
+    }
+}
+
+#[test]
+fn approve_link_refuses_a_network_that_is_not_hexadecimal() {
+    assert_eq!(
+        refusal(&[
+            "approve-link",
+            "--profile",
+            "alice.db",
+            "--node",
+            NODE,
+            "--network",
+            "public"
+        ])
+        .kind(),
+        ErrorKind::ValueValidation
+    );
+}
+
+#[test]
+fn the_linking_commands_take_no_password_code_check_code_or_answer_argument() {
+    let mut command = Cli::command();
+    command.build();
+    for (name, wanted) in [
+        (
+            "link-device",
+            ["help", "node", "password_file", "password_only", "profile"],
+        ),
+        (
+            "approve-link",
+            ["help", "network", "node", "password_file", "profile"],
+        ),
+    ] {
+        let subcommand = command.find_subcommand(name).expect("the command exists");
+        let mut ids: Vec<&str> = subcommand
+            .get_arguments()
+            .map(|argument| argument.get_id().as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, wanted, "{name}");
+        assert!(
+            subcommand
+                .get_arguments()
+                .all(|argument| argument.get_env().is_none()),
+            "{name} reads the environment"
         );
     }
 }

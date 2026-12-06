@@ -1,79 +1,93 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The platform side of opening a profile: memory reading, a monotonic clock,
 //! the one raise attempt of this process (ADR 0002 section 2.5), the T1 store
-//! of this target and the first-run choice of the caller (ADR 0008 section 2.3
-//! rules 3 and 5, card PS-959). Kept out of `profile.rs` (PS-685) to keep that
-//! file under the size limit.
+//! of this target and the first-run choice of the caller (ADR 0008 section
+//! 2.3).
 //!
-//! The T1 store is a field no caller fills (holder SL-HOLD-PS959 H2 and
-//! SL-HOLD-PS959-r3 A2): every constructor takes it from
-//! [`os_keychain_source`], which takes no argument, so neither a product caller
-//! nor an integration test can hand a profile another store. This one field is
-//! the source of every set-up, every T1 unlock and every clean-up of the
-//! attempt list. The unit tests of this crate get a store that answers
-//! `Absent` and refuses every call instead (`UnitKeyStore`), so no unit test
-//! reaches a session bus, also on a machine that has one; a test that needs a
-//! counting store installs one on its own thread (`test_environment::with_key_store`),
-//! and every environment made on that thread while it runs takes it.
-//! [`DraftEnvironment`], the public name under which a new device's draft takes
-//! the same environment (PS-711, review SL-PS711 F9), lives here too.
-//!
-//! The monotonic clock is `pigeon_platform::monotonic::SuspendCountingClock`,
-//! which counts the time the device is suspended (card PS-233); the `Instant`
-//! of `std` does not on Linux, Android, macOS and iOS. Its `start` is banned in
-//! `clippy.toml` and called at exactly three reviewed statements of this crate:
-//! the two below and `ExistingDevice::with_platform_clock` (PS-765).
+//! The T1 store is a field no caller fills (ADR 0008 section 2.13 rule (a)):
+//! every constructor takes it from [`os_keychain_source`], which takes no
+//! argument, so no caller or integration test can hand a profile another store.
+//! Unit tests get `UnitKeyStore`, which answers `Absent` and refuses every
+//! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
+//! its public name for every entry of a profile. The clock is
+//! `pigeon_platform::monotonic::SuspendCountingClock`, which counts suspended
+//! time (ADR 0025 section 2.8.4; `Instant` does not on every target); its
+//! `start` is banned in `clippy.toml` and called at three reviewed statements
+//! of this crate.
+
+mod profile_environment;
+mod unlock_budget;
+
+use std::sync::Arc;
 
 use pigeon_crypto::{
-    kdf::UnlockBudget,
+    clock::Timer,
+    kdf::{UnlockBudget as CryptoUnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
 #[cfg(not(test))]
 use pigeon_platform::keystore::os_keychain_source;
 use pigeon_platform::{
-    clock::{Clock, SystemClock},
+    clock::{Clock, SystemClock, WallClock},
     keystore::FactorSource,
     memory::MemoryProbe,
     monotonic::SuspendCountingClock,
+    timer::TokioTimer,
 };
 
+pub use self::{profile_environment::ProfileEnvironment, unlock_budget::UnlockBudget};
 use super::key_protection::FirstRunChoice;
+use crate::linking::OwnLinking;
 
-/// The platform side of the unlock chain: memory reading, a monotonic clock
-/// and the one raise attempt of this process (ADR 0002 section 2.5).
-///
-/// The password rule is [`PasswordRule::Mandatory`]: every wrap this client
-/// writes or reads has a password (tier T2 password only, tier T1 password and
-/// factor), so a no-password wrap is refused (ADR 0008 section 2.9 rule 1)
-/// instead of being read.
+/// The platform side of the unlock chain: memory reading, a monotonic clock and
+/// the one raise attempt of this process (ADR 0002 section 2.5). The password
+/// rule is [`PasswordRule::Mandatory`]: every wrap this client writes or reads
+/// has a password, so a no-password wrap is refused (ADR 0008 section 2.9 rule
+/// 1).
 pub(crate) struct Environment {
     memory: Box<dyn MemoryProbe>,
     clock: Box<dyn MonotonicClock>,
-    /// The wall clock the seed hedge of a new root key reads its process start
-    /// time from (ADR 0013 section 3.2, rows 3 and 26).
-    wall_clock: Box<dyn Clock>,
-    gate: UpgradeGate,
+    /// The wall clock of the seed hedge of a new root key (ADR 0013 section
+    /// 3.2) and of the rotation schedule (ADR 0021 section 2.6).
+    wall_clock: Arc<dyn Clock>,
+    /// The timer of every pause and bound on a wait of a profile opened here:
+    /// the native adapter, which holds no state. It is liveness only; a deadline
+    /// is a read of the monotonic clock (ADR 0004 section 4).
+    timer: Arc<dyn Timer>,
+    /// The one raise attempt of this process ([`gate_of_this_build`]).
+    gate: &'static UpgradeGate,
     /// The T1 store of this target (see the module documentation): never a
     /// parameter of a constructor.
     os_keychain: Box<dyn FactorSource>,
     /// What a first run does when the T1 store cannot answer (ADR 0008 section
-    /// 2.3 rule 3): [`FirstRunChoice::FollowSelection`] unless the caller of a
-    /// `_with_choice` entry asked for the password-only tier.
+    /// 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
     first_run_choice: FirstRunChoice,
+    /// The unlock time budget of the raise (ADR 0002 section 2.5 step 3),
+    /// range-checked by [`CryptoUnlockBudget::new`], never a raw number.
+    budget: CryptoUnlockBudget,
+    /// The clocks of the linking state (`None` is the platform clocks), chosen
+    /// before the profile exists (rule A1 of ADR 0025 section 2.8.4).
+    linking_clocks: Option<LinkingClocks>,
+    /// The Argon2id cost policy of this environment and of every key file read
+    /// beside it (ADR 0002 section 2.3): [`kdf_cost_of_this_build`] in every
+    /// constructor; only [`Environment::with_kdf_cost`] sets another, and no
+    /// caller outside the crate has a setter in a product build. A profile
+    /// keeps the cost for its whole life.
+    kdf_cost: KdfCost,
 }
 
+/// The wall clock and the monotonic clock a linking state is timed by.
+type LinkingClocks = (Arc<dyn Clock>, Arc<dyn MonotonicClock>);
+
 impl Environment {
-    /// The real memory reading and clock of this process. Unit tests of this
-    /// crate that open a profile use [`Environment::for_open`] instead; the
-    /// new device's draft takes this one through [`DraftEnvironment::system`],
-    /// and its tests pass their own ports.
+    /// The real memory reading and clock of this process; unit tests that open
+    /// a profile use [`Environment::for_open`] instead.
     pub(crate) fn system() -> Self {
-        // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
-        // pins the statement (owner, node kind and digest, PS-765). It also proves `clippy.toml` still
-        // bans `SuspendCountingClock::start` for every other call in this crate.
+        // The `expect` sits on this one statement, not on the function, so
+        // `clippy.toml` still bans `SuspendCountingClock::start` elsewhere here.
         #[expect(
             clippy::disallowed_methods,
-            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5, PS-765)"
+            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5)"
         )]
         let clock = SuspendCountingClock::start();
         Self::with_ports(
@@ -82,20 +96,17 @@ impl Environment {
         )
     }
 
-    /// The environment of [`Profile::open_or_create`] in a product build: the
-    /// real memory reading and clock.
+    /// The environment of the default entries of a profile, in a product build.
     #[cfg(not(test))]
     pub(super) fn for_open() -> Self {
         Self::system()
     }
 
-    /// The environment of [`Profile::open_or_create`] in the unit tests of
-    /// this crate: the memory reading is unknown, so the raise of ADR 0002
-    /// section 2.5 is never tried. On a development machine the raise made
-    /// every second open of a test derive a key at 576 MiB or more after the
-    /// one at 256 MiB, and stored the raised wrap (PS-650). The Argon2id is
-    /// still the real one at the production cost; the raise has its own tests,
-    /// which pass a raising environment to `open_in`.
+    /// The environment of
+    /// [`Profile::open_or_create`](super::Profile::open_or_create) in this
+    /// crate's unit tests: the memory reading is unknown, so the raise of ADR
+    /// 0002 section 2.5 is never tried. The Argon2id is still the real one, at
+    /// the test cost ([`kdf_cost_of_this_build`]); the raise has its own tests.
     #[cfg(test)]
     pub(super) fn for_open() -> Self {
         Self::with_ports(
@@ -105,60 +116,106 @@ impl Environment {
     }
 
     /// The environment of a confirmation by password on an open profile
-    /// ([`super::Profile::authorize`]): the memory reading is unknown, so the
-    /// raise of ADR 0002 section 2.5 is never tried and no wrap is rewritten by
-    /// a confirmation. The advisory memory check of section 2.4 is skipped too:
-    /// the profile is open, so the machine has derived the same key already.
+    /// ([`super::Profile::authorize`]): no raise is tried and no wrap is
+    /// rewritten, and the advisory memory check is skipped (the key was derived).
     pub(crate) fn without_raise() -> Self {
-        // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
-        // pins the statement (owner, node kind and digest, PS-765). It also proves `clippy.toml` still
-        // bans `SuspendCountingClock::start` for every other call in this crate.
+        // The `expect` sits on this one statement, not on the function, so
+        // `clippy.toml` still bans `SuspendCountingClock::start` elsewhere here.
         #[expect(
             clippy::disallowed_methods,
-            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5, PS-765)"
+            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5)"
         )]
         let clock = SuspendCountingClock::start();
         Self::with_ports(Box::new(UnreadMemory), Box::new(clock))
     }
 
-    /// An environment over the given ports, with a raise attempt not yet taken,
-    /// the T1 store of this build and a first run that follows the selection.
+    /// An environment over the given ports, sharing the one raise attempt of
+    /// this process (ADR 0002 section 2.5 step 1), so a process that opens its
+    /// profile again does not raise again.
     pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self {
             memory,
             clock,
-            wall_clock: Box::new(SystemClock),
-            gate: UpgradeGate::new(),
+            wall_clock: Arc::new(SystemClock),
+            timer: Arc::new(TokioTimer),
+            gate: gate_of_this_build(),
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
+            budget: CryptoUnlockBudget::DEFAULT,
+            linking_clocks: None,
+            kdf_cost: kdf_cost_of_this_build(),
         }
     }
 
-    /// This environment with `choice` as the first-run choice: the explicit
-    /// input of the `_with_choice` entries, never derived from an error (ADR
-    /// 0008 section 2.3 rules 1 and 3, holder SL-HOLD-PS959-r3 A3).
+    /// This environment with `budget` as the unlock time budget of the raise
+    /// (ADR 0002 section 2.5 step 3): the only way to leave the default.
+    pub(crate) const fn with_unlock_budget(mut self, budget: CryptoUnlockBudget) -> Self {
+        self.budget = budget;
+        self
+    }
+
+    /// This environment with `choice` as the caller's explicit first-run choice
+    /// (ADR 0008 section 2.3 rules 1 and 3).
     pub(crate) const fn with_first_run_choice(mut self, choice: FirstRunChoice) -> Self {
         self.first_run_choice = choice;
         self
     }
 
-    /// The first-run choice of this call.
+    /// This environment with `clock` and `monotonic` as the linking-state clocks.
+    pub(crate) fn with_linking_clocks(
+        mut self,
+        clock: Arc<dyn Clock>,
+        monotonic: Arc<dyn MonotonicClock>,
+    ) -> Self {
+        self.linking_clocks = Some((clock, monotonic));
+        self
+    }
+
+    /// The one linking state of a profile opened in this environment.
+    pub(crate) fn linking(&self) -> OwnLinking {
+        match &self.linking_clocks {
+            Some((clock, monotonic)) => OwnLinking::new(Arc::clone(clock), Arc::clone(monotonic)),
+            None => OwnLinking::with_platform_clock(Arc::new(SystemClock)),
+        }
+    }
+
+    /// This environment at the production Argon2id cost, whatever the build
+    /// picks, for the unit tests of the production set (the raise, the floors).
+    #[cfg(test)]
+    pub(crate) const fn with_production_cost(mut self) -> Self {
+        self.kdf_cost = KdfCost::PRODUCTION;
+        self
+    }
+
+    /// This environment at the Argon2id cost `cost`, nothing else changed: the
+    /// one setter of the cost. The password change and the authorization use it
+    /// to keep the cost of the profile they work on; a caller outside the crate
+    /// has no setter ([`ProfileEnvironment::test_cost`] exists only in tests).
+    pub(crate) const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
+        self.kdf_cost = cost;
+        self
+    }
+
+    /// The Argon2id cost policy of this environment: the one the key files of
+    /// the profile are read and written under (`KeyFiles::with_kdf_cost`).
+    pub(crate) const fn kdf_cost(&self) -> KdfCost {
+        self.kdf_cost
+    }
+
+    /// The first-run choice.
     pub(crate) const fn first_run_choice(&self) -> FirstRunChoice {
         self.first_run_choice
     }
 
-    /// The T1 store of this environment: the one source of the set-up, the T1
-    /// unlock and the clean-up of a profile (holder SL-HOLD-PS959-r3 A2). Only
-    /// `key_protection` calls its methods (the bans of `clippy.toml`).
+    /// The T1 store of this environment, the one source of the set-up, unlock and
+    /// clean-up (ADR 0008 section 2.13 rule (a)); only `key_protection` calls it.
     pub(crate) fn os_keychain(&self) -> &dyn FactorSource {
         self.os_keychain.as_ref()
     }
 
-    /// This environment with `wall_clock` as the clock of the root key hedge
-    /// (a test passes a clock that shows whether the hedge was asked for).
-    #[cfg(test)]
-    pub(crate) fn with_wall_clock(mut self, wall_clock: Box<dyn Clock>) -> Self {
-        self.wall_clock = wall_clock;
+    /// This environment with `wall_clock` as its wall clock: the one setter.
+    pub(crate) fn with_wall_clock(mut self, wall_clock: WallClock) -> Self {
+        self.wall_clock = Arc::new(wall_clock);
         self
     }
 
@@ -167,20 +224,67 @@ impl Environment {
         self.wall_clock.as_ref()
     }
 
+    /// A handle of the wall clock that a [`Profile`](super::Profile) keeps.
+    pub(crate) fn wall_clock_handle(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.wall_clock)
+    }
+
+    /// A handle of the timer that a [`Profile`](super::Profile) keeps.
+    pub(crate) fn timer_handle(&self) -> Arc<dyn Timer> {
+        Arc::clone(&self.timer)
+    }
+
     /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the
-    /// mandatory password rule, the memory reading and the clock it holds, the
-    /// default Argon2id budget and its one raise attempt. The environment lives
-    /// only for the call, so the key derivation inside it cannot keep a borrow
-    /// of the ports.
+    /// mandatory password rule, the memory and clock ports, the unlock budget
+    /// and the one raise attempt of this process. It lives only for the call,
+    /// so the key derivation cannot keep a borrow of the ports.
     pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         operation(&UnlockEnvironment {
             password_rule: PasswordRule::Mandatory,
             memory: self.memory.as_ref(),
             clock: self.clock.as_ref(),
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &self.gate,
+            budget: self.budget,
+            upgrade_gate: self.gate,
+            kdf_cost: self.kdf_cost,
         })
     }
+}
+
+/// The one raise attempt of a product process (ADR 0002 section 2.5 step 1: at
+/// most one per process start); every [`Environment`] hands this gate to the
+/// unlock, so opening profiles again or several raises at most once.
+#[cfg(not(test))]
+fn gate_of_this_build() -> &'static UpgradeGate {
+    static PROCESS_UPGRADE_GATE: UpgradeGate = UpgradeGate::new();
+    &PROCESS_UPGRADE_GATE
+}
+
+/// The raise attempt of the unit tests: one gate per test thread, kept for the
+/// life of the process, so the first test that raises cannot spend the attempt
+/// of every other test of a one-process `cargo test`.
+#[cfg(test)]
+fn gate_of_this_build() -> &'static UpgradeGate {
+    thread_local! {
+        static THREAD_UPGRADE_GATE: &'static UpgradeGate = Box::leak(Box::new(UpgradeGate::new()));
+    }
+    THREAD_UPGRADE_GATE.with(|gate| *gate)
+}
+
+/// The Argon2id cost policy of a product build: [`KdfCost::PRODUCTION`], the
+/// only value that exists there; the test twin below is not compiled, so no
+/// product code can name the test cost (ADR 0002 section 2.3; ADR 0004 section
+/// 9). Private: the constructors of [`Environment`] are its only callers.
+#[cfg(not(test))]
+const fn kdf_cost_of_this_build() -> KdfCost {
+    KdfCost::PRODUCTION
+}
+
+/// The Argon2id cost policy of this crate's unit tests: the test cost (`m` = 16
+/// MiB, `t` = 1, no raise). A unit test of the production set takes
+/// [`Environment::with_production_cost`] instead.
+#[cfg(test)]
+pub(crate) fn kdf_cost_of_this_build() -> KdfCost {
+    pigeon_crypto::kdf::cost::test_cost::policy()
 }
 
 /// The T1 store of a product build: the adapter of this target, from the one
@@ -190,24 +294,35 @@ fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
     Box::new(os_keychain_source())
 }
 
-/// The T1 store of the unit tests of this crate: absent, and every call refused
-/// as temporary, so no unit test reaches a session bus (holder SL-HOLD-PS959-r3
-/// A2), unless the test installed a counting store on its thread
-/// (`test_environment::with_key_store`).
+/// The T1 store of the unit tests: absent, every call refused as temporary, so no
+/// test reaches a session bus (ADR 0008 section 2.13 rule (a)) unless it
+/// installed a counting store (`test_environment::with_key_store`).
 #[cfg(test)]
 fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
     super::test_environment::key_store_of_this_thread()
 }
 
-/// Pins of the constructors (holder SL-HOLD-PS959-r3 6/8): none takes a T1
-/// store, so no caller can pass one.
+/// Pins: no constructor takes a T1 store (ADR 0008 section 2.13 rule (a)).
 const _: fn() -> Environment = Environment::system;
 const _: fn() -> Environment = Environment::for_open;
+const _: fn(Environment, CryptoUnlockBudget) -> Environment = Environment::with_unlock_budget;
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
-const _: fn() -> DraftEnvironment = DraftEnvironment::system;
-const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
-    DraftEnvironment::with_ports;
+const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
+const _: fn(Environment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> Environment =
+    Environment::with_linking_clocks;
+const _: fn() -> ProfileEnvironment = ProfileEnvironment::system;
+const _: fn() -> ProfileEnvironment = ProfileEnvironment::for_open;
+const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> ProfileEnvironment =
+    ProfileEnvironment::with_ports;
+const _: fn(ProfileEnvironment, WallClock) -> ProfileEnvironment =
+    ProfileEnvironment::with_wall_clock;
+const _: fn(ProfileEnvironment, FirstRunChoice) -> ProfileEnvironment =
+    ProfileEnvironment::with_first_run_choice;
+const _: fn(ProfileEnvironment, UnlockBudget) -> ProfileEnvironment =
+    ProfileEnvironment::with_unlock_budget;
+const _: fn(ProfileEnvironment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> ProfileEnvironment =
+    ProfileEnvironment::with_linking_clocks;
 
 /// A memory reading that reports nothing: no advisory check and no raise.
 struct UnreadMemory;
@@ -218,38 +333,5 @@ impl MemoryProbe for UnreadMemory {
     }
 }
 
-/// The platform side of the key derivation of a new device's draft
-/// (`new_device_draft`, ADR 0025 section 2.8.5): the one `Environment` of the
-/// profile, offered under a public name so the unlock chain of a draft and the
-/// one of a profile cannot drift apart (review SL-PS711 F9). It times Argon2id
-/// on the suspend-counting clock and refuses a wrap of another password mode,
-/// exactly as the profile does.
-pub struct DraftEnvironment(Environment);
-
-impl DraftEnvironment {
-    /// The real memory reading and the suspend-counting clock of this process.
-    #[must_use]
-    pub fn system() -> Self {
-        Self(Environment::system())
-    }
-
-    /// An environment over the given ports, with a raise attempt not yet taken
-    /// (a test passes a memory reading that never allows a raise).
-    #[must_use]
-    pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
-        Self(Environment::with_ports(memory, clock))
-    }
-
-    /// This environment with `wall_clock` as the clock of the root key hedge
-    /// (a test passes a clock that shows whether the hedge was asked for).
-    #[cfg(test)]
-    pub(crate) fn with_wall_clock(self, wall_clock: Box<dyn Clock>) -> Self {
-        Self(self.0.with_wall_clock(wall_clock))
-    }
-
-    /// The shared environment the draft runs its key derivation in, and its
-    /// activation its set-up, its clean-up and its first open.
-    pub(crate) const fn environment(&self) -> &Environment {
-        &self.0
-    }
-}
+#[cfg(test)]
+mod tests;

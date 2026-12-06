@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Protobuf encoding and decoding of the signed records.
 //!
-//! Decoding: size cap, then the entry counts of the repeated fields, then
-//! protobuf, then exact field lengths and the structural rules, then the
-//! canonical check (the decoded values must re-encode to exactly the input).
+//! Decoding, in the order of spec §3.10.1: size cap, then the entry counts of
+//! the repeated fields, then protobuf, then the canonical check (the decoded
+//! message must re-encode to exactly the input), then the format, then exact
+//! field lengths, the structural rules, the extras rules and the critical rule.
 //! Encoding validates first, so a sender can never produce a record its peer
 //! would refuse.
 
 use prost::Message as _;
 
+use super::RECORD_FORMAT;
 use super::device_fields::{DeviceEntry, DeviceList, DeviceState};
 use super::entry_count::{EntryCounted, check_entry_counts};
 use super::error::{RecordEncodingError, RecordField};
-use super::fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed, exact};
+use super::extensions::{Extension, RecordExtras};
+use super::field_checks::exact;
+use super::fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed};
 use super::limits::{
     ACCOUNT_ID_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
     IDENTITY_PUBLIC_KEY_BYTES, IMAGE_SHA256_BYTES, MAX_DEVICE_ID, MAX_RECORD_BYTES,
@@ -37,9 +41,7 @@ impl Signed<IdentityDoc> {
     ///
     /// The first check that fails.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordEncodingError> {
-        decode_canonical(bytes, identity_doc_from_wire, |signed| {
-            identity_doc_to_wire(signed).encode_to_vec()
-        })
+        decode_canonical(bytes, identity_doc_from_wire, identity_doc_to_wire)
     }
 }
 
@@ -60,9 +62,7 @@ impl Signed<DeviceList> {
     ///
     /// The first check that fails.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordEncodingError> {
-        decode_canonical(bytes, device_list_from_wire, |signed| {
-            device_list_to_wire(signed).encode_to_vec()
-        })
+        decode_canonical(bytes, device_list_from_wire, device_list_to_wire)
     }
 }
 
@@ -83,17 +83,44 @@ impl Signed<Profile> {
     ///
     /// The first check that fails.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordEncodingError> {
-        decode_canonical(bytes, profile_from_wire, |signed| {
-            profile_to_wire(signed).encode_to_vec()
-        })
+        decode_canonical(bytes, profile_from_wire, profile_to_wire)
     }
 }
 
-/// The decoding steps shared by the three records.
-fn decode_canonical<F: IdentityRecordFields + EntryCounted>(
+/// The generated message of a record, with the one field the decoder reads
+/// before the values are converted.
+trait WireRecord: prost::Message + Default {
+    /// The received `format`.
+    fn format(&self) -> u32;
+}
+
+impl WireRecord for wire::IdentityDoc {
+    fn format(&self) -> u32 {
+        self.format
+    }
+}
+
+impl WireRecord for wire::DeviceList {
+    fn format(&self) -> u32 {
+        self.format
+    }
+}
+
+impl WireRecord for wire::Profile {
+    fn format(&self) -> u32 {
+        self.format
+    }
+}
+
+/// The decoding steps shared by the three records (spec §3.10.1 steps 1 to
+/// 3): the format is refused right after the canonical check, before any
+/// structural rule. Last, the decoded values must encode back to exactly
+/// `bytes`, so no conversion from the message can give one value two
+/// encodings.
+fn decode_canonical<F: IdentityRecordFields + EntryCounted, W: WireRecord>(
     bytes: &[u8],
-    from_wire: fn(&[u8]) -> Result<Signed<F>, RecordEncodingError>,
-    to_wire: fn(&Signed<F>) -> Vec<u8>,
+    from_wire: fn(W) -> Result<Signed<F>, RecordEncodingError>,
+    to_wire: fn(&Signed<F>) -> W,
 ) -> Result<Signed<F>, RecordEncodingError> {
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(RecordEncodingError::TooLarge {
@@ -101,19 +128,52 @@ fn decode_canonical<F: IdentityRecordFields + EntryCounted>(
             max: MAX_RECORD_BYTES,
         });
     }
-    if let Some(list) = F::COUNTED {
-        check_entry_counts(list, bytes)?;
+    check_entry_counts(F::FIELDS, bytes)?;
+    let message = W::decode(bytes).map_err(|_| RecordEncodingError::Malformed)?;
+    if message.encode_to_vec() != bytes {
+        return Err(RecordEncodingError::NotCanonical);
     }
-    let signed = from_wire(bytes)?;
+    if message.format() != RECORD_FORMAT {
+        return Err(RecordEncodingError::UnknownFormat(message.format()));
+    }
+    let signed = from_wire(message)?;
     signed.fields.validate()?;
-    if to_wire(&signed) != bytes {
+    if to_wire(&signed).encode_to_vec() != bytes {
         return Err(RecordEncodingError::NotCanonical);
     }
     Ok(signed)
 }
 
+/// The extras of a record as the generated messages carry them.
+fn extras_to_wire(extras: &RecordExtras) -> (Vec<u32>, Vec<wire::Extension>) {
+    let extensions = extras
+        .extensions()
+        .iter()
+        .map(|extension| wire::Extension {
+            r#type: extension.extension_type(),
+            critical: extension.is_critical(),
+            value: extension.value().to_vec(),
+        })
+        .collect();
+    (extras.capabilities().to_vec(), extensions)
+}
+
+/// The extras of a received record, through the same two constructors a
+/// writer uses (kind-free rules; the critical rule is `validate`'s).
+fn extras_from_wire(
+    capabilities: Vec<u32>,
+    extensions: Vec<wire::Extension>,
+) -> Result<RecordExtras, RecordEncodingError> {
+    let extensions = extensions
+        .into_iter()
+        .map(|extension| Extension::new(extension.r#type, extension.critical, extension.value))
+        .collect::<Result<Vec<_>, _>>()?;
+    RecordExtras::new(capabilities, extensions)
+}
+
 fn identity_doc_to_wire(signed: &Signed<IdentityDoc>) -> wire::IdentityDoc {
     let record = &signed.fields;
+    let (capabilities, extensions) = extras_to_wire(&record.extras);
     wire::IdentityDoc {
         account_id: record.account_id.to_vec(),
         version: record.version,
@@ -126,11 +186,15 @@ fn identity_doc_to_wire(signed: &Signed<IdentityDoc>) -> wire::IdentityDoc {
             .collect(),
         classical_signature: signed.signature.classical().to_vec(),
         post_quantum_signature: signed.signature.post_quantum().to_vec(),
+        format: RECORD_FORMAT,
+        capabilities,
+        extensions,
     }
 }
 
-fn identity_doc_from_wire(bytes: &[u8]) -> Result<Signed<IdentityDoc>, RecordEncodingError> {
-    let message = wire::IdentityDoc::decode(bytes).map_err(|_| RecordEncodingError::Malformed)?;
+fn identity_doc_from_wire(
+    message: wire::IdentityDoc,
+) -> Result<Signed<IdentityDoc>, RecordEncodingError> {
     let network_ids = message
         .network_ids
         .into_iter()
@@ -148,6 +212,7 @@ fn identity_doc_from_wire(bytes: &[u8]) -> Result<Signed<IdentityDoc>, RecordEnc
             RecordField::IdentityPqPublicKey,
         )?),
         network_ids,
+        extras: extras_from_wire(message.capabilities, message.extensions)?,
     };
     let signature = RecordSignature::from_slices(
         &message.classical_signature,
@@ -158,12 +223,18 @@ fn identity_doc_from_wire(bytes: &[u8]) -> Result<Signed<IdentityDoc>, RecordEnc
 
 fn device_list_to_wire(signed: &Signed<DeviceList>) -> wire::DeviceList {
     let record = &signed.fields;
+    let (capabilities, extensions) = extras_to_wire(&record.extras);
     wire::DeviceList {
         account_id: record.account_id.to_vec(),
         version: record.version,
         devices: record.devices.iter().map(device_entry_to_wire).collect(),
         classical_signature: signed.signature.classical().to_vec(),
         post_quantum_signature: signed.signature.post_quantum().to_vec(),
+        format: RECORD_FORMAT,
+        capabilities,
+        extensions,
+        floor: record.floor,
+        compacted_count: record.compacted_count,
     }
 }
 
@@ -172,11 +243,13 @@ fn device_entry_to_wire(entry: &DeviceEntry) -> wire::DeviceEntry {
         auth_public_key: entry.auth_public_key.to_vec(),
         device_id: u32::from(entry.device_id),
         revoked: entry.state == DeviceState::Revoked,
+        added_at: entry.added_at,
     }
 }
 
-fn device_list_from_wire(bytes: &[u8]) -> Result<Signed<DeviceList>, RecordEncodingError> {
-    let message = wire::DeviceList::decode(bytes).map_err(|_| RecordEncodingError::Malformed)?;
+fn device_list_from_wire(
+    message: wire::DeviceList,
+) -> Result<Signed<DeviceList>, RecordEncodingError> {
     let devices = message
         .devices
         .iter()
@@ -185,7 +258,10 @@ fn device_list_from_wire(bytes: &[u8]) -> Result<Signed<DeviceList>, RecordEncod
     let fields = DeviceList {
         account_id: account_id(&message.account_id)?,
         version: message.version,
+        floor: message.floor,
+        compacted_count: message.compacted_count,
         devices,
+        extras: extras_from_wire(message.capabilities, message.extensions)?,
     };
     let signature = RecordSignature::from_slices(
         &message.classical_signature,
@@ -210,21 +286,27 @@ fn device_entry_from_wire(entry: &wire::DeviceEntry) -> Result<DeviceEntry, Reco
         } else {
             DeviceState::Listed
         },
+        added_at: entry.added_at,
     })
 }
 
 fn profile_to_wire(signed: &Signed<Profile>) -> wire::Profile {
     let record = &signed.fields;
+    let (capabilities, extensions) = extras_to_wire(&record.extras);
     wire::Profile {
         account_id: record.account_id.to_vec(),
         version: record.version,
         display_name: record.display_name.clone(),
+        bio: record.bio.clone(),
         avatar_thumbnail: record.avatar_thumbnail.as_ref().map(thumbnail_to_wire),
         banner_thumbnail: record.banner_thumbnail.as_ref().map(thumbnail_to_wire),
         avatar_original: record.avatar_original.as_ref().map(reference_to_wire),
         banner_original: record.banner_original.as_ref().map(reference_to_wire),
         classical_signature: signed.signature.classical().to_vec(),
         post_quantum_signature: signed.signature.post_quantum().to_vec(),
+        format: RECORD_FORMAT,
+        capabilities,
+        extensions,
     }
 }
 
@@ -247,12 +329,12 @@ fn reference_to_wire(reference: &ImageReference) -> wire::ImageReference {
     }
 }
 
-fn profile_from_wire(bytes: &[u8]) -> Result<Signed<Profile>, RecordEncodingError> {
-    let message = wire::Profile::decode(bytes).map_err(|_| RecordEncodingError::Malformed)?;
+fn profile_from_wire(message: wire::Profile) -> Result<Signed<Profile>, RecordEncodingError> {
     let fields = Profile {
         account_id: account_id(&message.account_id)?,
         version: message.version,
         display_name: message.display_name,
+        bio: message.bio,
         avatar_thumbnail: message
             .avatar_thumbnail
             .map(|thumbnail| thumbnail_from_wire(thumbnail, RecordField::AvatarThumbnail))
@@ -269,6 +351,7 @@ fn profile_from_wire(bytes: &[u8]) -> Result<Signed<Profile>, RecordEncodingErro
             .banner_original
             .map(|reference| reference_from_wire(&reference, RecordField::BannerOriginal))
             .transpose()?,
+        extras: extras_from_wire(message.capabilities, message.extensions)?,
     };
     let signature = RecordSignature::from_slices(
         &message.classical_signature,
@@ -323,14 +406,14 @@ fn dimensions(
 
 const fn image_format_to_wire(format: ImageFormat) -> wire::ImageFormat {
     match format {
-        ImageFormat::Png => wire::ImageFormat::Png,
-        ImageFormat::Jpeg => wire::ImageFormat::Jpeg,
         ImageFormat::Webp => wire::ImageFormat::Webp,
     }
 }
 
-/// A format inside a present image: one of the closed list, never
-/// `UNSPECIFIED`.
+/// The one format rule of every image slot, both thumbnails and both
+/// originals: WebP, the only value of the closed list. `UNSPECIFIED`, the
+/// reserved values 1 and 2 (PNG and JPEG are never decoded from the network,
+/// ADR 0017 IC1) and any unknown value are refused with the slot named.
 fn image_format_from_wire(
     value: i32,
     field: RecordField,
@@ -341,8 +424,6 @@ fn image_format_from_wire(
     };
     match wire::ImageFormat::try_from(value).map_err(|_| invalid)? {
         wire::ImageFormat::Unspecified => Err(invalid),
-        wire::ImageFormat::Png => Ok(ImageFormat::Png),
-        wire::ImageFormat::Jpeg => Ok(ImageFormat::Jpeg),
         wire::ImageFormat::Webp => Ok(ImageFormat::Webp),
     }
 }

@@ -1,71 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The records the profile published about itself: the exact signed
-//! `IdentityDoc` and `DeviceList` bytes (spec section 3.1, ADR 0014 section
-//! 2.4, PS-478).
+//! The records the profile published about itself: the exact signed `IdentityDoc` and
+//! `DeviceList` bytes (spec section 3.1, ADR 0014 section 2.4, ADR 0025 section 2.8.4).
 //!
-//! **Why the bytes are kept.** `XEdDSA` and ML-DSA signatures are randomized,
-//! so signing a record again at the same version yields different bytes, and
-//! every receiver that holds the first copy reports the second as an
-//! equivocation (a fork of the account). The profile therefore stores the
-//! bytes it published, before the first request leaves, and hands those exact
-//! bytes out afterwards; it never signs a version twice. A newer version
-//! replaces them through [`replace`].
-//!
-//! The store keeps the bytes and the two versions; it verifies no signature.
-//! The caller derives the versions from the **verified** bytes and verifies
-//! the bytes it reads back, so an edited record is caught where the keys are
-//! known. Both records are public data.
-//!
-//! One record, `own.records.v1`, holds the two so they are written together
-//! or not at all. Layout, all integers big endian:
-//!
-//! ```text
-//! format (1)                = 1 (listing confirmed) or 2 (listing unconfirmed)
-//! identity_doc_version (8)
-//! device_list_version (8)
-//! identity_doc_len (4)      1..=MAX_SIGNED_RECORD_BYTES
-//! device_list_len (4)       1..=MAX_SIGNED_RECORD_BYTES
-//! identity_doc bytes, device_list bytes
-//! ```
-//!
-//! The value is canonical: [`load`] refuses anything [`OwnRecords`]' encoder
-//! would not have written (format byte, lengths, trailing bytes), checking
-//! every length against the cap before it reads with it.
-//!
-//! **The unconfirmed mark** (ADR 0025 section 2.8.4, the recovery paragraph,
-//! point 1; card PS-733). A recovery from the seed makes a profile whose
-//! `DeviceList` may have reached a node without the device knowing. The mark
-//! says so: it is set in the very write that first stores the list, so it is
-//! stored with the list and read with it, and a kill of the application at any
-//! point leaves both or neither. The format byte carries it, one value for
-//! each state (`1` confirmed, which is byte for byte what every record written
-//! before the mark holds, `2` unconfirmed), and any other value is local
-//! corruption: nothing is rewritten over it. [`replace`] sets the mark only
-//! as the first write of the records (`expected` is `None`); it clears it only
-//! with the very same bytes, so the mark never moves with a version.
-//!
-//! **Replacing is a compare-and-swap**, as for contacts ([`crate::contacts`]):
-//! [`replace`] writes only if the stored value is still exactly `expected`, in
-//! one statement, and refuses on its own a new value whose versions go down or
-//! whose bytes differ at an equal version (which would be a fork).
+//! The bytes are kept because `XEdDSA` and ML-DSA signatures are randomized: signing a version
+//! again gives other bytes, which every holder of the first copy reports as a fork. The profile
+//! stores the bytes before the first request leaves, hands out those exact bytes and never signs
+//! a version twice. The store verifies no signature; the caller derives the versions from verified
+//! bytes and verifies what it reads back.
+//! One record, `own.records.v1` (format 1 listing confirmed, 2 unconfirmed). [`load`] refuses
+//! anything the encoder would not write and checks every length against `MAX_SIGNED_RECORD_BYTES`
+//! before it reads with it. The unconfirmed mark is set only in the first write of the records and
+//! cleared only with the same bytes; any other format byte is local corruption.
+//! [`replace`] is a compare-and-swap on `expected` and refuses lower versions and other bytes at
+//! an equal version. Layout and the mark: ADR 0025 section 2.8.7, `own_records.rs`.
+
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
-use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::database::{Database, RawRecords, Transaction};
+use crate::error::{OwnRecordError, StoreError};
 use crate::own_device_notices;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "own.records.v1";
-/// The format byte of records whose listing is confirmed (the only one written
-/// before PS-733).
+/// The format byte of records whose listing is confirmed.
 const FORMAT_CONFIRMED: u8 = 1;
 /// The format byte of records whose listing is unconfirmed (the mark).
 const FORMAT_UNCONFIRMED: u8 = 2;
-/// Width of a stored version.
-const VERSION_LEN: usize = 8;
-/// Width of a stored length.
-const LENGTH_LEN: usize = 4;
 
 /// The two records the profile published, exactly as signed. Public data.
 #[derive(Clone, PartialEq, Eq)]
@@ -148,39 +110,39 @@ impl OwnRecords {
 
     fn encode(&self) -> Vec<u8> {
         let (doc, list) = (&self.identity_doc, &self.device_list);
-        let mut out = Vec::with_capacity(
-            1 + 2 * VERSION_LEN + 2 * LENGTH_LEN + doc.bytes().len() + list.bytes().len(),
-        );
-        out.push(if self.listing_unconfirmed {
+        let mut out = RecordWriter::new(if self.listing_unconfirmed {
             FORMAT_UNCONFIRMED
         } else {
             FORMAT_CONFIRMED
         });
-        out.extend_from_slice(&doc.version().to_be_bytes());
-        out.extend_from_slice(&list.version().to_be_bytes());
+        out.put_u64(doc.version());
+        out.put_u64(list.version());
         // Both lengths are at most `MAX_SIGNED_RECORD_BYTES` (checked by
         // `SignedRecord::new`), which fits a `u32`.
-        out.extend_from_slice(&u32_length(doc.bytes()).to_be_bytes());
-        out.extend_from_slice(&u32_length(list.bytes()).to_be_bytes());
-        out.extend_from_slice(doc.bytes());
-        out.extend_from_slice(list.bytes());
-        out
+        out.put_u32(u32_length(doc.bytes()));
+        out.put_u32(u32_length(list.bytes()));
+        out.put(doc.bytes());
+        out.put(list.bytes());
+        out.finish()
     }
 
     fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let mut reader = Reader(record);
-        let listing_unconfirmed = match reader.take_byte()? {
-            FORMAT_CONFIRMED => false,
-            FORMAT_UNCONFIRMED => true,
-            _ => return Err(StoreError::OwnRecordsMalformed),
+        // The first byte is the format and the mark at once: the kit opens one
+        // format, so it is picked here first.
+        let (format, listing_unconfirmed) = match record.first() {
+            Some(&FORMAT_CONFIRMED) => (FORMAT_CONFIRMED, false),
+            Some(&FORMAT_UNCONFIRMED) => (FORMAT_UNCONFIRMED, true),
+            _ => return Err(malformed()),
         };
-        let doc_version = reader.take_u64()?;
-        let list_version = reader.take_u64()?;
-        let doc_len = reader.take_length()?;
-        let list_len = reader.take_length()?;
-        let doc = signed(doc_version, reader.take(doc_len)?)?;
-        let list = signed(list_version, reader.take(list_len)?)?;
-        reader.finish()?;
+        let mut reader = RecordReader::open(record, format).map_err(layout)?;
+        let doc_version = reader.u64().map_err(layout)?;
+        let list_version = reader.u64().map_err(layout)?;
+        // Both lengths come before both bodies, so no prefixed read fits.
+        let doc_len = take_length(&mut reader)?;
+        let list_len = take_length(&mut reader)?;
+        let doc = signed(doc_version, reader.take(doc_len).map_err(layout)?)?;
+        let list = signed(list_version, reader.take(list_len).map_err(layout)?)?;
+        reader.finish().map_err(layout)?;
         let records = Self::new(doc, list);
         Ok(if listing_unconfirmed {
             records.with_unconfirmed_listing()
@@ -193,7 +155,7 @@ impl OwnRecords {
 /// A signed record, with the contact error of its constructor made the error
 /// of this module.
 fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, StoreError> {
-    SignedRecord::new(version, bytes.to_vec()).map_err(|_| StoreError::OwnRecordsMalformed)
+    SignedRecord::new(version, bytes.to_vec()).map_err(|_| malformed())
 }
 
 /// A length that is at most [`MAX_SIGNED_RECORD_BYTES`].
@@ -201,62 +163,33 @@ fn u32_length(bytes: &[u8]) -> u32 {
     u32::try_from(bytes.len()).unwrap_or(u32::MAX)
 }
 
-/// Reads the fields of a record front to back; every shortfall is the same
-/// error.
-struct Reader<'record>(&'record [u8]);
-
-impl<'record> Reader<'record> {
-    fn take(&mut self, len: usize) -> Result<&'record [u8], StoreError> {
-        let (taken, rest) = self
-            .0
-            .split_at_checked(len)
-            .ok_or(StoreError::OwnRecordsMalformed)?;
-        self.0 = rest;
-        Ok(taken)
+/// A stored length, checked against the cap before anything is read with it.
+fn take_length(reader: &mut RecordReader<'_>) -> Result<usize, StoreError> {
+    let len = usize::try_from(reader.u32().map_err(layout)?).map_err(|_| malformed())?;
+    if len > MAX_SIGNED_RECORD_BYTES {
+        return Err(malformed());
     }
+    Ok(len)
+}
 
-    fn take_byte(&mut self) -> Result<u8, StoreError> {
-        self.take(1)?
-            .first()
-            .copied()
-            .ok_or(StoreError::OwnRecordsMalformed)
-    }
+/// The error of a stored own record that is not exactly what its module writes. Public so that
+/// a caller that finds a kept record inconsistent with what it verified reports the same error.
+#[must_use]
+pub const fn malformed() -> StoreError {
+    StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)
+}
 
-    fn take_u64(&mut self) -> Result<u64, StoreError> {
-        let bytes = <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?)
-            .map_err(|_| StoreError::OwnRecordsMalformed)?;
-        Ok(u64::from_be_bytes(bytes))
-    }
-
-    /// A stored length, checked against the cap before anything is read with
-    /// it.
-    fn take_length(&mut self) -> Result<usize, StoreError> {
-        let bytes = <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?)
-            .map_err(|_| StoreError::OwnRecordsMalformed)?;
-        let len = usize::try_from(u32::from_be_bytes(bytes))
-            .map_err(|_| StoreError::OwnRecordsMalformed)?;
-        if len > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::OwnRecordsMalformed);
-        }
-        Ok(len)
-    }
-
-    /// Nothing may follow the last field.
-    fn finish(self) -> Result<(), StoreError> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(StoreError::OwnRecordsMalformed)
-        }
-    }
+/// Every layout refusal of the record is the one malformed error.
+pub(crate) const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }
 
 /// The records the profile published, or `None` when it published none.
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnRecordsMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// [`OwnRecordError::OwnRecordsMalformed`] for a record that is not exactly what
+/// this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn load(database: &Database) -> Result<Option<OwnRecords>, StoreError> {
     database
         .get(RECORD_NAME)?
@@ -276,7 +209,7 @@ pub enum Observed<'a> {
     /// committed in the same transaction ([`crate::own_device_notices::commit_in`]):
     /// the stored observed set and anchor must be the transition's, and the
     /// transition must be of a list at the version of the list written, so a
-    /// transition of another list proves nothing (review SL-PS804 L1).
+    /// transition of another list proves nothing.
     List(&'a ObservedTransition),
     /// The profile has no baseline yet (an unconfirmed recovery signs rounds
     /// before its baseline exists, ADR 0027 section 2.6): no anchor may be
@@ -294,13 +227,13 @@ pub enum Observed<'a> {
 ///
 /// # Errors
 ///
-/// [`StoreError::OwnRecordsNotNewer`] when a version of `new` is below the one
+/// [`OwnRecordError::OwnRecordsNotNewer`] when a version of `new` is below the one
 /// in `expected`, or equal with other bytes (a second signature of one
 /// version, which receivers report as a fork);
-/// [`StoreError::OwnRecordsChanged`] when the stored value is no longer
+/// [`OwnRecordError::OwnRecordsChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
-/// [`StoreError::OwnRecordsUnobserved`] when the stored observation does not
-/// match `observed`; [`StoreError::Sqlite`].
+/// [`OwnRecordError::OwnRecordsUnobserved`] when the stored observation does not
+/// match `observed`; [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     expected: Option<&OwnRecords>,
@@ -311,9 +244,9 @@ pub fn replace(
 }
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
-/// writes of the transaction or not at all (PS-710: the keys a `DeviceList`
+/// writes of the transaction or not at all (the keys a `DeviceList`
 /// offers are recorded in the same transaction that keeps the list). A lost
-/// compare-and-swap is the same [`StoreError::OwnRecordsChanged`], which the
+/// compare-and-swap is the same [`OwnRecordError::OwnRecordsChanged`], which the
 /// caller returns from its closure to roll the transaction back.
 ///
 /// # Errors
@@ -329,7 +262,7 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     expected: Option<&OwnRecords>,
     new: &OwnRecords,
     observed: Observed<'_>,
@@ -345,13 +278,13 @@ fn replace_with(
         Observed::SameList => same_list,
     };
     if !proven {
-        return Err(StoreError::OwnRecordsUnobserved);
+        return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsUnobserved));
     }
     let written = match expected {
         None => writer.put_if_absent(RECORD_NAME, &new.encode())?,
         Some(expected) => {
             if !expected.is_followed_by(new) {
-                return Err(StoreError::OwnRecordsNotNewer);
+                return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer));
             }
             writer.replace_if(RECORD_NAME, &expected.encode(), &new.encode())?
         }
@@ -359,6 +292,6 @@ fn replace_with(
     if written {
         Ok(())
     } else {
-        Err(StoreError::OwnRecordsChanged)
+        Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged))
     }
 }

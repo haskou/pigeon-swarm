@@ -1,122 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Activation: the draft is written to the store and becomes a [`Profile`]
-//! (ADR 0025 section 2.8.5, "Success is activation"; ADR 0014 section 2.4,
-//! linking order). Until this runs nothing of the draft is on disk.
+//! Activation: the draft is stored and becomes a [`Profile`] (ADR 0025 section
+//! 2.8.5).
 //!
-//! # The one entry
+//! [`MemoryDrafter::activate`] is the one entry: it takes the [`Linked`] of
+//! `NewDeviceLinking::wait` and nothing else about the account (seed and device
+//! id come from it, never the caller, so no activation precedes the verified
+//! listing or picks the id) and refuses, draft intact, unless the live draft is
+//! the one `Linked` holds, the verified `DeviceList` lists its key as active at
+//! that id, every carried grant names a network of the account, and the own
+//! records verify and are the listing that listed the device.
 //!
-//! [`MemoryDrafter::activate`] takes the [`Linked`] that
-//! `NewDeviceLinking::wait` returned, and nothing else about the account: the
-//! seed and the device id come from it, never from the caller. So a draft
-//! cannot be activated after `ReplyOutcome::Sent` and before the verified
-//! listing (there is no `Linked` yet), nor under a device id the caller chose.
-//! Before anything is read or written it also refuses, with nothing changed
-//! and the draft intact, unless the live draft is the one `Linked` holds
-//! ([`ActivationError::NotTheLinkedDraft`]) and the verified `DeviceList` lists
-//! that draft's device key as active at that id ([`ActivationError::NotListed`]),
-//! and unless every grant the provisioning carried names a network of the
-//! account ([`ActivationError::GrantNetworkNotListed`]).
-//! It is the single entry that PS-699 (N8) hooks into. The device publishes its
-//! bundle and one-time prekeys afterwards, with
-//! [`publish_new_device_keys`](super::publish_new_device_keys): listing first,
-//! bundle after (ADR 0025 section 2.8.5).
-//!
-//! # Order, and what a failure leaves
-//!
-//! 1. A path that holds anything (a database file, a directory, a link, and any entry whose state
-//!    cannot be read) is refused, with [`ActivationError::AlreadyExists`] when it is there and
-//!    [`ActivationError::Step`] when the stat failed; nothing is read, written or removed. An entry
-//!    that cannot be inspected is never taken for a path that is free, because step 1 then removes
-//!    the key file next to it. Otherwise the profile lock of the path is taken (cards PS-865,
-//!    PS-866: the key file and the staging database are created, renamed and removed only under
-//!    it), the path is looked at again under the lock, and the leftovers of an earlier activation
-//!    that did not finish are removed: a key file without a database, a staging database, and the
-//!    locators; the name of a T1 locator is listed before its file goes, and one that cannot be
-//!    listed is kept with a warning (card PS-963). A creator in flight in another process holds the
-//!    same lock, so its key file is never taken for a leftover. Before step 5 no profile exists, so
-//!    none of those can be a profile. The lock is held from here to the end: the open of step 5 is
-//!    handed it and the profile keeps it, so no other handle takes it in between (holder decision
-//!    SL-HOLD865, finding E7). Right after the clearing the attempt list of the path is cleaned up
-//!    (card PS-959, P3), then the tier is selected (ADR 0008 section 2.3 rule 3): on T1 the draft's
-//!    root key is re-wrapped onto the OS credential store under a recorded attempt, which holds the
-//!    lock through steps 2 and 3 (`stage`).
-//! 2. The database is built **under a staging name** (`<database>.creating`):
-//!    the device id, the account binding with the seed sealed under the root
-//!    key in one transaction (PS-826), the device state (`store_new`, the
-//!    same device key the reply offered), then for each mailbox `create`,
-//!    `load` and, for each node that accepted the version, `mark_registered`
-//!    with the **loaded** value (an in-memory mailbox is refused by the
-//!    store, `OwnMailboxNotStored`); last, in one transaction, the two records
-//!    of the linking (the version of the listing that listed the device, and,
-//!    when the provisioning announced more grants than it carried, the count
-//!    of the overflow, ADR 0025 section 2.8.6) and the grants the
-//!    provisioning carried under the store rules of ADR 0021 section 2.5 (the
-//!    `carried` module and `profile::activation_records`). `store_new` and
-//!    `create` have no transaction form, so the staging database is the unit
-//!    of atomicity: a failure in any of these steps leaves a staging file and
-//!    nothing else.
-//! 3. The key file is created exclusively (on T1 from the re-wrap only, never the draft's
-//!    password-only wrap). A failure leaves the staging file;
-//!    losing the race to another creator is [`ActivationError::AlreadyExists`]
-//!    and leaves that creator's key file alone.
-//! 4. One rename moves the staging database to the database path, never onto
-//!    a database file, and is synced before it counts (`KeyFiles::promote_staging`,
-//!    card PS-880). A failure before the rename leaves the key file and the
-//!    staging file; a failed sync after it leaves the database and its key file.
-//! 5. The draft is erased (every key is on disk now), the password the drafter
-//!    held is dropped, and the profile is opened like on any start, with the
-//!    password alone (as [`Profile::open`], the sealed seed of step 2, with
-//!    the lock of step 1), never created: a database that is gone between the
-//!    rename and the open is an error, not a fresh profile as the first device.
-//!    After a crash between step 4 and this open the profile reopens the same
-//!    way.
-//!
-//! On a failure of steps 2 to 4 the files this call made are removed, the draft is intact, and the
-//! same call can be made again. If a removal fails too the error is [`ActivationError::Leftover`]:
-//! the next activation at the path removes the same leftovers in step 1. After a failed sync of
-//! step 4 the database is there, so its key file is kept: `Leftover`, and the profile opens with
-//! the password.
-//!
-//! # Residual
-//!
-//! When both removals fail, and after a crash between steps 3 and 4, the key file and the staging
-//! database stay on disk. Together they are the whole profile (the root key, the device key `K`,
-//! the mailbox keys and the account binding) under the password, until the next activation at that
-//! path removes them. A wipe of the draft in memory cannot remove them: after such a failure a wipe
-//! leaves a profile at rest that no listing admitted. The attacker needs the files and the
-//! password; the files are owner-only and the password is Argon2id-protected (ADR 0002). It is a
-//! residual for ADR 0025 section 2.8.5, not a fixed property.
+//! Order: 1 lock the path, clear leftovers; 2 staging database; 3 key file,
+//! exclusively; 4 one synced rename (steps 1 to 4: `stage`); 5 erase the draft,
+//! open with the password alone. A failure of steps 2 to 4 removes what the
+//! call made; if a removal fails too the error is [`ActivationError::Leftover`]
+//! and the next activation at the path removes the same leftovers. After a
+//! failed sync of step 4 the database is there, so its key file is kept:
+//! `Leftover`, and the profile opens with the password. What a failed
+//! activation leaves at rest after a wipe: ADR 0025 R19.
 
 use std::{fs, io, path::Path};
 
-use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
-    identity_records::device_list::VerifiedDeviceList,
-    seed::Seed,
-};
-use pigeon_platform::profile_lock::ProfileLock;
-use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{
-    error::StoreError,
-    key_files::{FileSystem, PlatformFiles},
-};
+use pigeon_core::account::seed_account_keys;
+use pigeon_crypto::{account::AccountId, seed::Seed};
+use pigeon_platform::{profile_lock::ProfileLock, target_gate::TargetRefused};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
+// The facts live in their own module; the tests of the draft reach them here.
+pub(crate) use super::linked_facts::LinkedFacts;
 use super::{
     carried,
     drafter::MemoryDrafter,
+    kept_records,
     secrets::{Secrets, locked},
     stage::{ProfileContent, write_profile},
 };
+use crate::error::{RecordCause, StoreCause};
 use crate::{
-    linking::{Linked, ReceivedCarriedGrant},
-    profile::{FirstRunChoice, Profile, ProfileError, activation_records::ActivationRecords},
+    linking::Linked,
+    profile::{
+        Profile, ProfileError, devices::own_observation::ActivationLists, environment::Environment,
+    },
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
 /// the seed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ActivationError {
     /// The draft was erased (or never made): there is nothing to activate.
     #[error("the draft holds nothing to activate")]
@@ -127,8 +57,10 @@ pub enum ActivationError {
     #[error("the live draft is not the draft of the linking")]
     NotTheLinkedDraft,
     /// The verified `DeviceList` does not list the draft's device key as
-    /// active at the device id of the linking. Nothing was written and the
-    /// draft is intact.
+    /// active at the device id of the linking, or the signed bytes the linking
+    /// holds for it are not that list (they verify to another list, with another
+    /// version or other entries, or to one that does not list the key as active
+    /// at the id). Nothing was written and the draft is intact.
     #[error("the verified listing does not list the key of the draft at this device id")]
     NotListed,
     /// The seed is not the one of the account the draft was made for.
@@ -140,97 +72,73 @@ pub enum ActivationError {
     /// intact.
     #[error("a carried grant names a network the account does not list")]
     GrantNetworkNotListed,
+    /// The `IdentityDoc` of the provisioning, or the `DeviceList` that listed
+    /// the device, does not verify as the account's own record (the document
+    /// for the account of the seed, the list under the document's keys). The
+    /// device keeps these bytes as its own records, so it keeps none that do
+    /// not verify. Nothing was written and the draft is intact.
+    #[error("the records of the linking do not verify as the account's own records")]
+    OwnRecordsInvalid(#[source] RecordCause),
     /// Something is already at this path (or another creator took it first).
     /// Nothing of it was changed.
     #[error("a profile already exists at this path")]
     AlreadyExists,
+    /// This build runs on a native target the platform does not admit yet
+    /// (`pigeon_platform::target_gate`): the profile lock refused before the
+    /// path was looked at again, nothing was written and the draft is intact.
+    /// Prints the one line of the refusal, no path.
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
     /// A step failed. The files this call made are removed and the draft is
     /// intact.
     #[error("the profile could not be written")]
-    Step(#[source] StoreError),
+    Step(#[source] StoreCause),
     /// A step failed and the files it made could not all be removed. The
     /// draft is intact; the next activation at this path removes the
     /// leftovers first.
     #[error("the profile could not be written and a leftover could not be removed")]
-    Leftover(#[source] StoreError),
+    Leftover(#[source] StoreCause),
     /// The key protection of the new profile could not be set up (ADR 0008
-    /// section 2.3 rule 3, card PS-959): the OS credential store cannot answer
+    /// section 2.3 rule 3): the OS credential store cannot answer
     /// now or refused the set-up before anything was written but the record of
     /// its attempt, or the re-wrap of the draft failed. Nothing of the profile
-    /// was written and the draft is intact: retry, or activate with the
-    /// password-only choice. `ProfileError::key_store_class` tells retry from
-    /// restore.
+    /// was written and the draft is intact: retry, or link again with a drafter
+    /// whose environment carries the password-only choice.
+    /// `ProfileError::key_store_class` tells retry from restore.
     #[error("the key protection of the profile could not be set up")]
     KeyProtection(#[source] ProfileError),
     /// The profile is written and the draft is erased, but opening it failed
     /// (or it holds another device id than the listing gave). Open it with
-    /// `Profile::open_or_create_as_device`.
+    /// `Profile::open_or_create_as_device_in`.
     #[error("the profile is written but could not be opened")]
     NotOpened(#[source] ProfileError),
+    /// The profile is renamed into place but the sync of its directory failed: it is the
+    /// profile of a listed device, and the draft is erased. Open it with
+    /// `Profile::open_or_create_as_device_in`.
+    #[error("the profile is written but its directory could not be synced")]
+    WrittenUnsynced(#[source] StoreCause),
 }
 
-/// What the verified linking states about the activation. Built from a
-/// [`Linked`] only (outside the tests of this module).
-pub(crate) struct LinkedFacts<'a> {
-    pub(crate) seed: &'a Seed,
-    pub(crate) device_id: DeviceId,
-    /// The device key of the draft the linking holds.
-    pub(crate) offered_key: DeviceAuthPublicKey,
-    /// The key the verified listing has active at `device_id`, if any.
-    pub(crate) listed_key: Option<DeviceAuthPublicKey>,
-    /// The grants the provisioning carried.
-    pub(crate) grants: &'a [ReceivedCarriedGrant],
-    /// The networks of the account's `IdentityDoc` of the provisioning.
-    pub(crate) networks: &'a [NetworkId],
-    /// The version of the `DeviceList` that listed the device.
-    pub(crate) listed_version: u64,
-    /// The `DeviceList` of the provisioning frame, verified at N2: the first
-    /// observed set of the profile (ADR 0027 section 2.6).
-    pub(crate) provisioning_list: &'a VerifiedDeviceList,
-    /// The `DeviceList` that lists the device, observed at activation with the
-    /// device's own key as the exempt listing.
-    pub(crate) activation_list: &'a VerifiedDeviceList,
-    /// The sender device key hash of the device that sent the provisioning
-    /// (ADR 0025 section 2.8.2): the only device whose overflow batches count.
-    pub(crate) initiator: [u8; DEVICE_ADDRESS_HASH_LEN],
-    /// Every grant the account held when the provisioning was sent
-    /// (`total_grant_count`); more than `grants` means an overflow follows.
-    pub(crate) total_grants: u32,
-}
-
-impl<'a> LinkedFacts<'a> {
-    fn of(linked: &'a Linked) -> Self {
-        let device_id = linked.device_id();
-        Self {
-            seed: linked.provisioning().seed(),
-            device_id,
-            offered_key: *linked.draft().device_key(),
-            listed_key: linked
-                .device_list()
-                .active_device(device_id)
-                .map(|device| *device.key()),
-            grants: linked.provisioning().grants(),
-            networks: linked.provisioning().identity_doc().network_ids(),
-            listed_version: linked.device_list().version(),
-            provisioning_list: linked.provisioning().device_list(),
-            activation_list: linked.device_list(),
-            initiator: linked
-                .provisioning()
-                .initiator()
-                .key()
-                .device_address_hash(),
-            total_grants: linked.provisioning().total_grants(),
+impl ActivationError {
+    /// Whether the profile is written when this error is returned: it is the profile of a listed
+    /// device, so a caller tells its user to open it again and never to revoke the device (ADR
+    /// 0025 R19). Every other error ends before the write or removes what the call made.
+    #[must_use]
+    pub const fn profile_written(&self) -> bool {
+        match self {
+            Self::NotOpened(_) | Self::WrittenUnsynced(_) => true,
+            Self::Erased
+            | Self::NotTheLinkedDraft
+            | Self::NotListed
+            | Self::SeedMismatch
+            | Self::GrantNetworkNotListed
+            | Self::OwnRecordsInvalid(_)
+            | Self::AlreadyExists
+            | Self::TargetRefused(_)
+            | Self::Step(_)
+            | Self::Leftover(_)
+            | Self::KeyProtection(_) => false,
         }
-    }
-
-    /// The records the activation writes next to the grants.
-    fn records(&self) -> ActivationRecords {
-        ActivationRecords::of(
-            self.listed_version,
-            self.initiator,
-            self.total_grants,
-            self.grants.len(),
-        )
     }
 }
 
@@ -252,43 +160,28 @@ impl MemoryDrafter {
     /// and what a failure leaves). The seed and the device id are those of
     /// `linked`, the result of `NewDeviceLinking::wait`.
     ///
+    /// The first-run choice for the new profile is the one of the environment
+    /// the drafter was made in (`ProfileEnvironment::with_first_run_choice`, ADR
+    /// 0008 section 2.3 rule 3): with
+    /// `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
+    /// OS credential store cannot serve now, and that wrote nothing but the
+    /// record of its attempt, writes the draft's password-only profile instead.
+    ///
     /// Argon2id runs once more for about a second, to open the profile like on
     /// any start, so call it on a blocking thread.
     ///
     /// # Errors
     ///
     /// [`ActivationError`]; with `NotTheLinkedDraft`, `NotListed`, `Erased`,
-    /// `SeedMismatch` and `AlreadyExists` nothing was written.
+    /// `SeedMismatch` and `AlreadyExists` nothing was written; with
+    /// `FirstRunChoice::FollowSelection` also [`ActivationError::KeyProtection`]
+    /// for a store that cannot answer.
     pub fn activate(
         &self,
         linked: &Linked,
         database_path: &Path,
     ) -> Result<Profile, ActivationError> {
         self.activate_in(&LinkedFacts::of(linked), database_path, &platform_ports())
-    }
-
-    /// As [`MemoryDrafter::activate`], with the caller's first-run choice for
-    /// the new profile (ADR 0008 section 2.3 rule 3, card PS-959): with
-    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, writes the draft's password-only profile instead.
-    ///
-    /// # Errors
-    ///
-    /// As [`MemoryDrafter::activate`]; with [`FirstRunChoice::FollowSelection`]
-    /// also [`ActivationError::KeyProtection`] for a store that cannot answer.
-    pub fn activate_with_choice(
-        &self,
-        linked: &Linked,
-        database_path: &Path,
-        choice: FirstRunChoice,
-    ) -> Result<Profile, ActivationError> {
-        self.activate_in_with_choice(
-            &LinkedFacts::of(linked),
-            database_path,
-            &platform_ports(),
-            choice,
-        )
     }
 
     /// As [`MemoryDrafter::activate`] over the given facts and ports, so a test
@@ -299,39 +192,52 @@ impl MemoryDrafter {
         database_path: &Path,
         ports: &Ports<'_>,
     ) -> Result<Profile, ActivationError> {
-        self.activate_in_with_choice(facts, database_path, ports, FirstRunChoice::FollowSelection)
-    }
-
-    /// As [`MemoryDrafter::activate_in`], with the first-run choice.
-    pub(crate) fn activate_in_with_choice(
-        &self,
-        facts: &LinkedFacts<'_>,
-        database_path: &Path,
-        ports: &Ports<'_>,
-        choice: FirstRunChoice,
-    ) -> Result<Profile, ActivationError> {
         let shared = self.live_items().ok_or(ActivationError::Erased)?;
-        let (password, lock) = {
+        let written = {
             let mut secrets = locked(&shared);
             let password = secrets.password.clone().ok_or(ActivationError::Erased)?;
             check_listing(&secrets, facts)?;
             check_seed(&secrets, facts.seed)?;
             carried::check_networks(facts.grants, facts.networks)?;
+            let own_records = kept_records::verify(&secrets.account_id, facts)?;
             let content = ProfileContent {
                 secrets: &secrets,
                 device_id: facts.device_id,
                 seed: facts.seed,
                 grants: facts.grants,
+                correspondents: facts.correspondents,
                 records: &facts.records(),
-                lists: (facts.provisioning_list, facts.activation_list),
+                lists: ActivationLists {
+                    provisioning: facts.provisioning_list,
+                    activation: facts.activation_list,
+                },
+                own_records: &own_records,
             };
-            let lock = write_profile(&content, database_path, ports, (self.environment(), choice))?;
-            // Every key is on disk: the memory copies go.
-            secrets.erase();
-            (password, lock)
+            let written = write_profile(
+                &content,
+                database_path,
+                ports,
+                self.environment(),
+                &self.slots().leftovers,
+            );
+            match written {
+                Ok(lock) => {
+                    // Every key is on disk: the memory copies go.
+                    secrets.erase();
+                    Ok((password, lock))
+                }
+                // The profile is renamed into place: it is a listed device's, so the draft goes
+                // as after a success and no retry is offered.
+                Err(error @ ActivationError::WrittenUnsynced(_)) => {
+                    secrets.erase();
+                    Err(error)
+                }
+                Err(error) => return Err(error),
+            }
         };
         self.slots().release(&shared);
-        open_activated(database_path, &password, facts, lock)
+        let (password, lock) = written?;
+        open_activated_in(database_path, &password, facts, lock, self.environment())
     }
 }
 
@@ -344,22 +250,45 @@ fn platform_ports() -> Ports<'static> {
     }
 }
 
-/// Step 5, the open: never creates, and checks the id the profile holds.
-/// `lock` is the profile lock of `database_path` that steps 1 to 4 held; the
-/// profile keeps it (card PS-866: no other handle takes it in between).
+/// Step 5 in the default environment of an open, for the unit tests of this
+/// crate (see [`open_activated_in`]).
+#[cfg(test)]
 pub(super) fn open_activated(
     database_path: &Path,
     password: &str,
     facts: &LinkedFacts<'_>,
     lock: ProfileLock,
 ) -> Result<Profile, ActivationError> {
-    let profile = Profile::open_with_lock(database_path, password.as_bytes(), lock)
+    open_activated_in(
+        database_path,
+        password,
+        facts,
+        lock,
+        crate::profile::environment::ProfileEnvironment::for_open().environment(),
+    )
+}
+
+/// Step 5, the open: never creates (a database gone between the rename and the open is an error,
+/// not a fresh profile as the first device), opens with the password alone like on any start, and
+/// checks the id the profile holds; after a crash between step 4 and this open the profile reopens
+/// the same way. `lock` is the profile lock of `database_path` that steps 1 to 4 held; the profile
+/// keeps it, so no other handle takes it in between.
+/// `environment` is the one of the draft, which wrote the key file: the
+/// profile keeps its Argon2id cost.
+pub(super) fn open_activated_in(
+    database_path: &Path,
+    password: &str,
+    facts: &LinkedFacts<'_>,
+    lock: ProfileLock,
+    environment: &Environment,
+) -> Result<Profile, ActivationError> {
+    let profile = Profile::open_with_lock_in(database_path, password.as_bytes(), lock, environment)
         .map_err(ActivationError::NotOpened)?;
     let account_id = account_of(facts.seed)?;
     profile
         .check_account(&account_id)
         .map_err(ActivationError::NotOpened)?;
-    if profile.device_id() == facts.device_id {
+    if profile.crypto_device_id() == facts.device_id {
         Ok(profile)
     } else {
         Err(ActivationError::NotOpened(ProfileError::DeviceIdMismatch))
@@ -393,12 +322,9 @@ fn check_seed(secrets: &Secrets, seed: &Seed) -> Result<(), ActivationError> {
     }
 }
 
-/// The account id of `seed`; a seed whose identity cannot be derived is a
-/// seed mismatch.
+/// The account id of `seed`, the one of both its keys; a seed whose keys
+/// cannot be derived is a seed mismatch.
 fn account_of(seed: &Seed) -> Result<AccountId, ActivationError> {
-    let identity = seed.identity().map_err(|_| ActivationError::SeedMismatch)?;
-    let public = identity
-        .public_key()
-        .map_err(|_| ActivationError::SeedMismatch)?;
-    Ok(AccountId::of(&public))
+    let keys = seed_account_keys(seed).map_err(|_| ActivationError::SeedMismatch)?;
+    Ok(*keys.account_id())
 }

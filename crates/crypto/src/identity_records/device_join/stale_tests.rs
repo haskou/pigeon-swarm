@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `DeviceListJoin::learn_from_stale` (ADR 0014 section 2.4, "Revocations that
-//! arrive below the floor", amendment PS-318), with real dual-signed lists
+//! arrive below the floor"), with real dual-signed lists
 //! and real device keys. The tests are the join's part of the list of section
 //! 2.13 "Revival"; the node's part (transactions, purge, `FetchBundle`) is
-//! PS-309's. "No signature work" is shown the way a caller sees it: a list
+//! not tested here. "No signature work" is shown the way a caller sees it: a list
 //! with a corrupted signature gets the answer it would get if no signature
 //! were looked at.
 
 use pigeon_proto::identity_records::{
-    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, IdentityRecordFields, RecordSignature,
-    Signed,
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, IdentityRecordFields,
+    RETIRED_DEVICE_LIST_DOMAIN, RecordSignature, Signed,
 };
 
 use super::tests::{Fixture, accepted};
@@ -18,6 +18,7 @@ use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::dual_sign;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::seed::Seed;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 
@@ -48,29 +49,6 @@ fn encode(signed: &Signed<DeviceList>) -> Vec<u8> {
     <DeviceList as RecordCodec>::encode(signed).expect("encodes")
 }
 
-/// The same list with one bit of its `XEdDSA` signature flipped.
-pub(super) fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
-    let signed = decode(bytes);
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    let post_quantum = Box::new(*signed.signature.post_quantum());
-    encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, post_quantum),
-    })
-}
-
-/// The same list with one bit of its ML-DSA-65 signature flipped.
-pub(super) fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
-    let signed = decode(bytes);
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    })
-}
-
 /// The list's own fields signed by the real account under another signing
 /// domain, as a list in a later or foreign format would be.
 fn signed_under_another_domain(bytes: &[u8]) -> Vec<u8> {
@@ -80,15 +58,14 @@ fn signed_under_another_domain(bytes: &[u8]) -> Vec<u8> {
         seed.identity().expect("identity"),
         seed.identity_pq().expect("pq identity"),
     );
-    // The next version of the real domain, built at run time: the registered
-    // `.v2` string is designed but not yet in the code (ADR 0001 [A4]).
-    let mut other_domain = DeviceList::DOMAIN.to_vec();
-    *other_domain.last_mut().expect("domain has a version") = b'2';
+    // The retired `.v1` string: the same layout under the domain of another
+    // format (ADR 0001 [A34]).
+    let other_domain = RETIRED_DEVICE_LIST_DOMAIN;
     let message = signed.fields.signed_message().expect("message");
     let layout = message
         .strip_prefix(DeviceList::DOMAIN)
         .expect("domain prefix");
-    let signature = dual_sign(&identity, &identity_pq, &other_domain, layout).expect("signed");
+    let signature = dual_sign(&identity, &identity_pq, other_domain, layout).expect("signed");
     encode(&Signed {
         fields: signed.fields,
         signature: RecordSignature::new(
@@ -171,17 +148,17 @@ fn a_revocation_that_arrives_after_a_higher_list_is_learned_without_moving_the_f
 
 #[test]
 fn planted_bug_a_node_that_answers_stale_before_the_tombstone_test_fails_the_v6_first_scenario() {
-    // The behaviour before PS-318: a list at or below the floor teaches nothing.
-    let before_ps_318: Learner = |_, _, _| Ok(StaleOutcome::NothingNew);
+    // A node whose list at or below the floor teaches nothing.
+    let forgetful_stale: Learner = |_, _, _| Ok(StaleOutcome::NothingNew);
     assert_eq!(
-        v6_first(before_ps_318),
+        v6_first(forgetful_stale),
         Err("v4 teaches the node K's tombstone")
     );
 }
 
 #[test]
 fn when_the_revocation_comes_first_the_later_list_that_lists_the_key_is_a_conflict() {
-    // The "v4 first" order is accept's (PS-310); the stale step is not asked.
+    // The "v4 first" order is accept's; the stale step is not asked.
     let fixture = Fixture::new();
     let v4 = fixture
         .accept(4, &fixture.second_revoked(), None)
@@ -304,8 +281,8 @@ fn a_stale_list_that_lists_a_revoked_key_as_active_and_revokes_nothing_new_is_no
     let stale = fixture.alice.device_list(4, &fixture.both());
     for bytes in [
         stale.clone(),
-        corrupt_classical(&stale),
-        corrupt_post_quantum(&stale),
+        flipped_device_list(&stale, SignatureHalf::Classical),
+        flipped_device_list(&stale, SignatureHalf::PostQuantum),
     ] {
         assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NothingNew));
     }
@@ -320,8 +297,8 @@ fn a_stale_list_with_no_new_tombstone_is_nothing_new_whatever_its_signatures() {
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     for bytes in [
         stale.clone(),
-        corrupt_classical(&stale),
-        corrupt_post_quantum(&stale),
+        flipped_device_list(&stale, SignatureHalf::Classical),
+        flipped_device_list(&stale, SignatureHalf::PostQuantum),
         signed_under_another_domain(&stale),
     ] {
         assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NothingNew));
@@ -334,8 +311,14 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_is_invalid_and_teaches_
     let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     for (name, bytes) in [
-        ("XEdDSA", corrupt_classical(&stale)),
-        ("ML-DSA-65", corrupt_post_quantum(&stale)),
+        (
+            "XEdDSA",
+            flipped_device_list(&stale, SignatureHalf::Classical),
+        ),
+        (
+            "ML-DSA-87",
+            flipped_device_list(&stale, SignatureHalf::PostQuantum),
+        ),
     ] {
         assert_eq!(
             learn(&fixture, &bytes, &v6),
@@ -349,8 +332,8 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_is_invalid_and_teaches_
 
 #[test]
 fn a_stale_list_signed_under_another_signing_domain_teaches_nothing() {
-    // The format ratchet (ADR 0014 section 2.9, PS-261) is the node's floor
-    // row; here the only domain is `.v1`, so the same fields signed by the
+    // The format ratchet (ADR 0014 section 2.9) is the node's floor
+    // row; here the only domain is `.v2`, so the same fields signed by the
     // same account under another domain do not verify.
     let fixture = Fixture::new();
     let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
@@ -366,7 +349,10 @@ fn a_list_newer_than_the_floor_is_not_stale_and_is_not_looked_at() {
     let fixture = Fixture::new();
     let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
     let newer = fixture.alice.device_list(7, &fixture.second_revoked());
-    for bytes in [newer.clone(), corrupt_classical(&newer)] {
+    for bytes in [
+        newer.clone(),
+        flipped_device_list(&newer, SignatureHalf::Classical),
+    ] {
         assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NotStale));
     }
 }
@@ -422,7 +408,8 @@ fn a_stale_list_with_a_non_canonical_key_is_refused_before_the_tombstone_test_an
         .expect("v6");
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     assert_eq!(learn(&fixture, &stale, &v6), Ok(StaleOutcome::NothingNew));
-    let malformed = with_non_canonical_listed_key(&corrupt_classical(&stale));
+    let malformed =
+        with_non_canonical_listed_key(&flipped_device_list(&stale, SignatureHalf::Classical));
     assert_eq!(
         learn(&fixture, &malformed, &v6),
         Err(RecordError::InvalidKey)
@@ -443,7 +430,10 @@ fn a_replay_of_a_learned_list_is_nothing_new_and_survives_a_restart() {
     assert_eq!(restarted, after);
     for join in [&after, &restarted] {
         // The corrupted copy proves the replay costs no signature check.
-        for bytes in [stale.clone(), corrupt_post_quantum(&stale)] {
+        for bytes in [
+            stale.clone(),
+            flipped_device_list(&stale, SignatureHalf::PostQuantum),
+        ] {
             assert_eq!(learn(&fixture, &bytes, join), Ok(StaleOutcome::NothingNew));
         }
         assert_eq!(join.devices().revoked(), vec![public(&fixture.second)]);
@@ -472,7 +462,7 @@ fn two_stale_lists_with_the_same_tombstone_apply_it_once() {
     assert_eq!(by_first.devices().revoked().len(), 1);
 }
 
-// The 1 024-entry cap (ADR 0014 section 2.4 point 6, ADR 0011 section 2.6 point 5).
+// The 1 024-entry cap (ADR 0014 section 2.4 point 6, ADR 0011 section 2.6, merge list, point 5).
 
 /// A join of `entries` entries: revoked keys under id 1, then devices 1 and 2
 /// listed. Returns the join and the listed keys.
@@ -506,7 +496,10 @@ fn at_the_cap_an_unknown_key_tombstone_is_nothing_new_and_a_known_key_tombstone_
     let (join, listed, _) = join_with(&fixture, MAX_DEVICE_ENTRIES);
     let unknown = third();
     let stale = fixture.alice.device_list(4, &revoked_only(&[&unknown]));
-    for bytes in [stale.clone(), corrupt_classical(&stale)] {
+    for bytes in [
+        stale.clone(),
+        flipped_device_list(&stale, SignatureHalf::Classical),
+    ] {
         assert_eq!(learn(&fixture, &bytes, &join), Ok(StaleOutcome::NothingNew));
     }
     // A known listed key still gets its tombstone: it changes an entry.
@@ -543,7 +536,11 @@ fn with_room_for_one_key_only_the_first_unknown_tombstone_in_key_order_is_added(
     assert_eq!(after.devices().status(&public(&pair[1])), None);
     // The dropped tombstone is not new: the replay is signature-free.
     assert_eq!(
-        learn(&fixture, &corrupt_classical(&stale), &after),
+        learn(
+            &fixture,
+            &flipped_device_list(&stale, SignatureHalf::Classical),
+            &after
+        ),
         Ok(StaleOutcome::NothingNew)
     );
 }
@@ -594,7 +591,11 @@ fn a_stale_list_that_would_teach_stops_at_the_classical_check_when_it_fails() {
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     verification_count::take();
     assert_eq!(
-        learn(&fixture, &corrupt_classical(&stale), &v6),
+        learn(
+            &fixture,
+            &flipped_device_list(&stale, SignatureHalf::Classical),
+            &v6
+        ),
         Err(RecordError::InvalidSignature)
     );
     let counts = verification_count::take();

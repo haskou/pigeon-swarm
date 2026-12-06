@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Plants one use of every row of the file-ban block of the member configuration of `pigeon-store`
+# (the `durability barrier file bans` block of `crates/store`, the durability barrier of spec section 3.15.7); see
+# `every_store_file_row_fires_exactly_once_on_its_planted_use` in tests/clippy_bans.rs. The `rusqlite`
+# rows are planted against the stub `deps/rusqlite`, whose library name is the real one.
+[package]
+name = "store-file-bans"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+store-file-bans-rusqlite = { path = "../../deps/rusqlite" }

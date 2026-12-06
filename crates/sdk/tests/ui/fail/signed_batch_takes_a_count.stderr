@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/signed_batch_takes_a_count.rs:8:53
+  |
+8 |     let _ = signed_batch(signer, b"a node", 1, &[], 7, &|_| false);
+  |             ------------                            ^ expected `PublicationRoom`, found integer
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: function defined here
+ --> $WORKSPACE/crates/core/src/registration.rs
+  |
+  | pub fn signed_batch(
+  |        ^^^^^^^^^^^^

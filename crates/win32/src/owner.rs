@@ -1,41 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Owner-only access on Windows: what counts as owner-only, and the functions that create,
-//! restrict and read it (ADR 0008 section 2.10).
+//! Owner-only access on Windows, the counterpart of the Unix mode bits `0o077` clear (ADR 0008
+//! section 2.10). An object is owner-only when all of this holds of its access-control list (DACL),
+//! and a missing piece is a [`Refusal`], never a pass:
+//! 1. its owner is the user of the process token;
+//! 2. it has a DACL (a null DACL grants everyone);
+//! 3. the DACL is protected: inheritance is blocked, so a change of the folder cannot widen the
+//!    file;
+//! 4. it holds only entries the judgement knows (an object, callback or compound entry is refused);
+//! 5. every "access allowed" entry names the owner, and at least one does (a denying entry never
+//!    widens access).
 //!
-//! # What owner-only means
-//!
-//! On Unix the mode bits `0o077` clear say that nobody but the owner has access. The
-//! Windows counterpart is the discretionary access-control list (DACL) of the object. A
-//! file or directory is **owner-only** when all of this holds, and a missing piece is a
-//! [`Refusal`], never a pass:
-//!
-//! 1. its owner is the user of the current process token;
-//! 2. it has a DACL (a missing DACL, the "null DACL", grants everyone full access);
-//! 3. the DACL is *protected*: inheritance from the parent folder is blocked, so a later
-//!    change of the folder cannot widen the file;
-//! 4. the DACL holds only entries the judgement knows: an entry that is neither an
-//!    "access allowed" nor an "access denied" entry (an object, callback or compound entry)
-//!    is refused, because its effect is not read here;
-//! 5. every "access allowed" entry names the owner, and at least one does. A denying
-//!    entry never widens access and is not judged.
-//!
-//! The judgement itself ([`judge`]) works on typed values and is portable, so its table of
-//! planted widenings (an `Everyone` entry, a second user, an unprotected DACL, a null
-//! DACL, a foreign owner) runs on every target in CI. The Windows half only reads those
-//! values out of a security descriptor and writes the owner-only list back.
-//!
-//! # Creating and restricting
-//!
-//! `create_owner_only_file` and `create_owner_only_directory` hand the owner-only
-//! descriptor to the system at creation (`SECURITY_ATTRIBUTES`), so there is no moment at
-//! which the new object carries the folder's inherited, wider list. `restrict_to_owner`
-//! rewrites the list of an object that already exists.
-//!
-//! A directory's list is inheritable ([`ObjectKind::Directory`]): the access check follows
-//! the traverse right, so the list of a directory alone does not protect a file inside it,
-//! and a file made there by the standard library or SQLite must start with the owner-only
-//! list too. [`judge`] reads the owner, the protection and the trustees of one object; it does
-//! not read inheritance flags, so the children of a directory are not judged by it.
+//! [`judge`] is portable, on typed values, so its planted widenings run on every target in CI. The
+//! create functions pass the descriptor at creation, so a new object never carries the folder's
+//! inherited list; a directory's list is inheritable and [`judge`] reads no inheritance flags, so
+//! children are not judged by it.
 
 use std::fmt;
 

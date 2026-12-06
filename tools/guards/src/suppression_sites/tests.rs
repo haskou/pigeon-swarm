@@ -3,23 +3,10 @@
 
 use super::*;
 
-/// The files with a row, as `(package, file)`: PS-833 migrates 16 rows (17 sites), PS-863 adds
-/// the banned AEAD, cipher, MAC, KDF and raw-output sites of `pigeon-crypto`: 31 rows, 38 sites;
-/// PS-491 adds the two promotion sites of `confirm_send_ready` (core and sdk): 33 rows, 40 sites;
-/// PS-881 adds the three reads of `from_stored_bytes` (the store table and the two core test
-/// stores): 36 rows, 43 sites; PS-952 adds the two test sites of `plant_row_for_a_test` (sdk and
-/// store): 38 rows, 45 sites; PS-816 removes 9 and adds 2: 31 rows, 38 sites; PS-868 adds the
-/// file-mutator helpers of the cli and sdk test files (one per form, `test_files`) and the sdk
-/// support helpers: 34 rows, 60 sites; PS-839 adds the two reviewed zbus sites of the Secret
-/// Service adapter in one row: 35 rows, 62 sites; PS-765 adds the three starts of the suspend-counting clock
-/// (`with_platform_clock`, `Environment::system` and `Environment::without_raise`, two rows): 37 rows, 65 sites;
-/// PS-960 adds the four sites of the `first_records` and `with_trusted_revocations` bans (the product
-/// call of each, the `test_signing` and `tests/support` calls of `first_records`; two new rows): 39 rows,
-/// 69 sites; PS-397 adds the one start of the record verification gate in `DirectoryStores::open_for`
-/// (one new row): 40 rows, 70 sites; the key-protection slice (PS-959 on) adds the set-up, unlock, plan and
-/// clean-up sites of the sdk and their test sites, and PS-978 re-pins the table from a keylint run:
-/// 49 rows, 91 sites; PS-023 adds the two re-wrap sites of the password change (`change.rs`, one new
-/// row): 50 rows, 93 sites.
+/// The files with a row, as `(package, file)`. The row, site and gated counts of the table are
+/// pinned only by the asserts of `the_checked_in_table_parses_and_has_the_migrated_rows`: a change
+/// that adds or removes a row or a site in `tools/guards/keylint/suppression-sites.txt` updates those
+/// asserts in the same change.
 fn rows() -> Vec<(String, String)> {
     table()
         .expect("the checked-in table parses")
@@ -32,10 +19,10 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 50);
+    assert_eq!(table.rows.len(), 97);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        93
+        174
     );
     assert_eq!(table.gated.len(), 2);
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-750: the temporary device key is a secret type like `DeviceAuthKey`: no
+// The temporary device key is a secret type like `DeviceAuthKey`: no
 // `Debug`, `Display`, `Clone`, `PartialEq`, `Default` or `Serialize`.
 use pigeon_crypto::identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey;
 

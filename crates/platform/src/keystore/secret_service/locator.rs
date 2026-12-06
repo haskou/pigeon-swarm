@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 locator, the item name and the store tag (ADR 0008 section 2.10; holders
-//! SL-HOLD-PS839-r2 H6 and H7, SL-HOLD-PS966 H4 and H6).
+//! The T1 locator, the item name and the store tag (ADR 0008 section 2.10): the
+//! fixed ASCII prefix [`LOCATOR_PREFIX`] and the name of [`NAME_LENGTH`]
+//! lowercase hex digits, so one value has one encoding, checked before any bus
+//! call. The name is the item's `account` attribute and holds no profile data.
 //!
-//! The locator bytes are the fixed ASCII prefix [`LOCATOR_PREFIX`] followed by the
-//! name, [`NAME_LENGTH`] lowercase hex digits: one value has exactly one encoding,
-//! checked before any bus call. The name is the `account` attribute of the item,
-//! next to the constant `service` attribute; it holds no profile data. Its layout:
-//!
-//! ```text
-//! boot tag (32) ‖ store tag (72) ‖ clock (16) ‖ process id (8) ‖ counter (16)
-//! ```
-//!
-//! - the boot tag is the boot the name was prepared in (module `boot`): a
-//!   `CreateItem` can land only in the boot it was sent in (holder F3), so a name of
-//!   another boot that the store proves absent can no longer appear;
-//! - the store tag is the id of a store mark (module `store_mark`): the boot tag of
-//!   the boot that made the mark, then its own clock, process id and counter;
-//! - the clock, the process id and a process counter, in fixed-width lowercase hex,
-//!   keep two names of one boot apart.
-//!
-//! Names are unique by construction and need no randomness (no new ADR 0013 row);
-//! they are not secret. The service-wide search before every create holds the
-//! uniqueness against anything already in the store.
+//! The name is a boot tag (a `CreateItem` lands only in its own boot, so a
+//! proven-absent name of another boot can no longer appear), a store tag
+//! (module `store_mark`), then the clock, process id and a counter, which keep
+//! two names of one boot apart. Names are unique by construction, need no
+//! randomness (no ADR 0013 row) and are not secret; the service-wide search
+//! before every create holds the uniqueness. Layout: ADR 0008 section 2.10.2,
+//! `secret_service/locator.rs`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};

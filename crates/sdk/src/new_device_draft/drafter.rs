@@ -1,30 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! [`MemoryDrafter`] makes the draft of a new device; [`MemoryDraft`] is the
-//! draft the linking holds (the ports of `linking::new_device::draft`).
+//! draft the linking holds (the ports of `linking::new_device_side::new_device::draft`).
 
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, PoisonError},
 };
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
-    account::AccountId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    local_protection::database_key::create_database_key,
-    password::Password,
-    registration_id::RegistrationId,
-    seed::Seed,
+    device_auth::DeviceAuthKey, local_protection::database_key::create_database_key,
+    password::Password, registration_id::RegistrationId, seed::Seed,
 };
 use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
 
+use super::leftovers::{LeftoverRecord, LeftoverReport, clear_recorded, log_not_cleared};
 use super::secrets::{Secrets, Shared, locked};
 use super::vault::MemoryVault;
 use crate::{
-    linking::{DeviceDraft, DeviceDrafter, DraftError},
+    identifiers::DeviceAuthPublicKey,
+    linking::{DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, ProvisionedSeed},
     mailbox_vault::SharedVault,
     profile::{
-        environment::{DraftEnvironment, Environment},
+        environment::{Environment, ProfileEnvironment},
         key_protection::draft_root_key,
     },
 };
@@ -36,7 +35,6 @@ use crate::{
 /// so a password that cannot be set fails before a linking starts). One draft
 /// is live at a time: a second [`DeviceDrafter::draft`] erases the first.
 pub struct MemoryDrafter {
-    environment: DraftEnvironment,
     slots: Arc<Slots>,
 }
 
@@ -51,9 +49,18 @@ pub(super) struct Slots {
     /// The items of the live draft, shared with it. Emptied by the draft's
     /// erase, so this reference never keeps a secret alive.
     live: Mutex<Option<Shared>>,
+    /// The environment of the activations, shared with the drafts so every wipe clears in the
+    /// environment (and the one T1 store) that the activation used.
+    environment: ProfileEnvironment,
+    /// The paths of the activations that did not finish, cleared at every wipe (ADR 0025 R19).
+    pub(super) leftovers: LeftoverRecord,
 }
 
 impl Slots {
+    pub(super) const fn environment(&self) -> &Environment {
+        self.environment.environment()
+    }
+
     fn live_items(&self) -> Option<Shared> {
         self.live
             .lock()
@@ -78,6 +85,12 @@ impl Slots {
             *self.password.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
     }
+
+    /// Clears the recorded leftovers and logs, by class, what could not be cleared: the exits
+    /// of a wipe that return nothing (the memory wipe has run before and never waits on this).
+    fn clear_after_a_wipe(&self) {
+        log_not_cleared(&clear_recorded(self));
+    }
 }
 
 impl MemoryDrafter {
@@ -87,15 +100,28 @@ impl MemoryDrafter {
     ///
     /// [`DraftError`] when the password cannot be set (empty, too long, or a
     /// code point that is not assigned).
-    pub fn new(password: &str, environment: DraftEnvironment) -> Result<Self, DraftError> {
+    pub fn new(password: &str, environment: ProfileEnvironment) -> Result<Self, DraftError> {
         Password::for_set(password).map_err(|_| DraftError)?;
         Ok(Self {
-            environment,
             slots: Arc::new(Slots {
                 password: Mutex::new(Some(Zeroizing::new(password.to_owned()))),
                 live: Mutex::new(None),
+                environment,
+                leftovers: LeftoverRecord::default(),
             }),
         })
+    }
+
+    /// Erases `draft`, then clears the files that the activations of this drafter could not
+    /// remove at the paths they recorded (ADR 0025 R19), under the profile lock of each path.
+    /// Returns, by class, what is still there.
+    ///
+    /// **Blocking.** It may remove files and call the key store, so a caller on an async
+    /// runtime does not call it on a worker that other tasks need.
+    #[must_use]
+    pub fn wipe(&self, draft: Box<dyn DeviceDraft>) -> LeftoverReport {
+        drop(draft);
+        clear_recorded(&self.slots)
     }
 
     /// The items of the live draft, or `None` when there is none.
@@ -115,10 +141,9 @@ impl MemoryDrafter {
     }
 
     /// The environment of this drafter: its activation runs the set-up, the
-    /// clean-up and the first open of the profile in it (one T1 store, holder
-    /// SL-HOLD-PS959-r3 A2).
-    pub(super) const fn environment(&self) -> &Environment {
-        self.environment.environment()
+    /// clean-up and the first open of the profile in it (one T1 store).
+    pub(super) fn environment(&self) -> &Environment {
+        self.slots.environment()
     }
 
     fn make(&self, seed: &Seed) -> Result<Secrets, DraftError> {
@@ -126,13 +151,12 @@ impl MemoryDrafter {
         let password = Password::for_set(&typed).map_err(|_| DraftError)?;
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
         // Password only: a draft holds no item of the credential store; a link
-        // on T1 re-wraps this root key at its activation (card PS-959, holder
-        // SL-HOLD-PS959-r3 A5).
+        // on T1 re-wraps this root key at its activation.
         #[expect(
             clippy::disallowed_methods,
-            reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers (card PS-959, holder SL-HOLD-PS959-r3 A5)"
+            reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers"
         )]
-        let made = draft_root_key(&password, seed, self.environment.environment());
+        let made = draft_root_key(&password, seed, self.environment());
         let (root_key, wrapped_root_key) = made.map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =
             create_database_key(&root_key).map_err(|_| DraftError)?;
@@ -141,11 +165,12 @@ impl MemoryDrafter {
         // one's under the same seed (ADR 0013 row 9, AUD-CRY L5).
         // The system clock, not the environment's: the environment's clock is
         // the one the root key hedge reads, and a test that makes it fail must
-        // see the root key's refusal, not this key's (card PS-284).
+        // see the root key's refusal, not this key's.
         let device_key =
             DeviceAuthKey::generate_hedged(&root_key, &SystemClock).map_err(|_| DraftError)?;
-        let identity = seed.identity().map_err(|_| DraftError)?;
-        let account_id = AccountId::of(&identity.public_key().map_err(|_| DraftError)?);
+        let account_id = *seed_account_keys(seed)
+            .map_err(|_| DraftError)?
+            .account_id();
         Ok(Secrets {
             password: Some(typed),
             root_key: Some(root_key),
@@ -168,14 +193,21 @@ impl DeviceDrafter for MemoryDrafter {
     /// The linking calls it through `draft_off_the_worker` (a multi-thread
     /// runtime keeps its other tasks running); any other caller on an async
     /// runtime does the same or calls it from a blocking task.
-    fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
-        let secrets = self.make(seed)?;
-        let device_key = secrets
-            .device_key
-            .as_ref()
-            .ok_or(DraftError)?
-            .public_key()
-            .map_err(|_| DraftError)?;
+    fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one read of the provisioned seed, for the derivation of the device keys"
+        )]
+        let held = seed.seed();
+        let secrets = self.make(held)?;
+        let device_key = DeviceAuthPublicKey::from_crypto(
+            secrets
+                .device_key
+                .as_ref()
+                .ok_or(DraftError)?
+                .public_key()
+                .map_err(|_| DraftError)?,
+        );
         let shared: Shared = Arc::new(Mutex::new(secrets));
         let previous = self
             .slots
@@ -185,13 +217,16 @@ impl DeviceDrafter for MemoryDrafter {
             .replace(Arc::clone(&shared));
         if let Some(previous) = previous {
             locked(&previous).erase();
+            self.slots.clear_after_a_wipe();
         }
-        let vault = SharedVault::new(MemoryVault::new(Arc::clone(&shared)));
+        let mailboxes =
+            DraftMailboxes::new(SharedVault::new(MemoryVault::new(Arc::clone(&shared))));
         Ok(Box::new(MemoryDraft {
             shared,
             slots: Arc::clone(&self.slots),
             device_key,
-            vault,
+            mailboxes,
+            erased: false,
         }))
     }
 }
@@ -202,26 +237,44 @@ pub struct MemoryDraft {
     shared: Shared,
     slots: Arc<Slots>,
     device_key: DeviceAuthPublicKey,
-    vault: SharedVault,
+    mailboxes: DraftMailboxes,
+    /// Whether `erase` ran: the drop then clears nothing again, so no second clearing runs on
+    /// the thread that drops the draft after the wipe handed the erase off the runtime worker.
+    erased: bool,
 }
 
 impl DeviceDraft for MemoryDraft {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
-        &self.device_key
+    fn device_key(&self) -> DeviceAuthPublicKey {
+        self.device_key
     }
 
-    fn mailboxes(&self) -> &SharedVault {
-        &self.vault
+    fn mailboxes(&self) -> &DraftMailboxes {
+        &self.mailboxes
     }
 
+    /// Erases the memory of the draft, then clears the recorded leftovers: it may remove files
+    /// (blocking, as [`DeviceDraft::erase`]).
     fn erase(&mut self) {
         locked(&self.shared).erase();
         self.slots.release(&self.shared);
+        self.slots.clear_after_a_wipe();
+        self.erased = true;
     }
 }
 
 impl Drop for MemoryDraft {
+    /// The safety net: a draft that was not erased erases itself. A path that an erase could not
+    /// clear stays recorded for the next exit.
     fn drop(&mut self) {
-        self.erase();
+        if !self.erased {
+            self.erase();
+        }
+    }
+}
+
+impl Drop for Slots {
+    /// The backstop exit: the drafter and every draft are gone.
+    fn drop(&mut self) {
+        self.clear_after_a_wipe();
     }
 }

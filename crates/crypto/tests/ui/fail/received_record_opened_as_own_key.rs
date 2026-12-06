@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (SL-HOLD863): the two sealed kinds are two types, so a stored received key cannot
+// The two sealed kinds are two types, so a stored received key cannot
 // be handed to the opener of an own key, nor the other way round. The labels hold the same
 // separation at run time (`mailbox_key_wrap::tests`).
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{WrappedMailboxWriteKey, received::WrappedReceivedWriteKey};
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn main() {
     fn received_record_as_own(

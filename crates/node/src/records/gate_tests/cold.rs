@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A request whose account has no keys in memory holds one permit for the cold
-//! lookup of the keys and the verification of its record together (holder note
-//! E9; SL review of PS-397, F5). The gate has one permit and one place: a
-//! second slot under the first would wait for its own request, so the request
-//! would never finish, and the hang guard fails the test.
+//! lookup of the keys and the verification of its record together. The gate
+//! has one permit and one place: a second slot under the first would wait for
+//! its own request, so the request would never finish, and the hang guard
+//! fails the test.
 
 use super::support::{cold_stores, publish_within_the_guard, tiny_node};
 use crate::records::RecordPublishOutcome;
@@ -72,7 +72,7 @@ fn a_device_list_with_a_cold_key_cache_holds_one_permit_for_the_lookup_and_the_v
     let node = tiny_node();
     let device = Device::new(1);
     node.alice_list(1, &set_of(&[&device]));
-    let update = node.alice.list(2, &set_of(&[&device]));
+    let update = node.alice.device_list(2, &set_of(&[&device]));
     let cold = cold_stores(&node);
 
     let (outcome, permits_out) =

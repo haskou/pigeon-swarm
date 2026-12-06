@@ -11,18 +11,31 @@ members = [
     "crates/store",
     "crates/net",
     "crates/core",
+    "crates/new-device",
     "crates/platform",
     "crates/win32",
     "crates/image",
     "crates/sdk",
     "crates/sdk-node",
+    "crates/libp2p-client",
     "crates/cli",
     "crates/node",
     "apps/client",
 ]
 # Spikes are throwaway and never part of the product; the dev self-test crate
-# is the toolchain's own cache check.
-exclude = ["spikes", "tools"]
+# is the toolchain's own cache check. `vendor` holds third-party crates patched
+# through `[patch.crates-io]` below: without the exclude cargo would make the
+# path dependency a workspace member and run clippy pedantic, fmt, the
+# `pigeon-<dir>` naming rule and the guards on upstream code.
+exclude = ["spikes", "tools", "vendor"]
+
+# `yamux` 0.14.1 is vendored with two changes (chunk coalescing and a connection
+# receive window tied to the stream limit): see `vendor/yamux/PIGEON-PATCH.md`
+# for the reasons, the bound and the condition under which this patch goes away.
+# `libp2p-yamux` reaches the crate through this entry, so every transport shares
+# the one patched copy.
+[patch.crates-io]
+yamux = { path = "vendor/yamux" }
 
 [workspace.package]
 version = "0.0.0"
@@ -41,33 +54,44 @@ pigeon-net = { path = "crates/net" }
 pigeon-core = { path = "crates/core" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
-pigeon-image = { path = "crates/image" }
+pigeon-new-device = { path = "crates/new-device" }
 pigeon-sdk = { path = "crates/sdk" }
+pigeon-libp2p-client = { path = "crates/libp2p-client" }
+pigeon-image = { path = "crates/image" }
 
-# External dependencies shared by several members (PS-015: node and proto;
-# PS-017: zeroize and rustix, plus serde, serde_json and trybuild as
-# dev-dependencies of crypto only).
-# libp2p is pinned to the version evaluated in spike S3.
+# External dependencies shared by several members (node and proto; zeroize
+# and rustix, plus serde, serde_json and trybuild as dev-dependencies of
+# crypto only). libp2p is pinned to the version evaluated in spike S3.
 clap = { version = "4.6.7", features = ["env"] }
-# `js-sys` reads the browser clock in `pigeon-platform` on wasm32 only
-# (PS-115, ADR 0004 section 4); 0.3.85 is the version already in the lockfile.
+# `js-sys` reads the browser clock in `pigeon-platform` on wasm32 only (ADR
+# 0004 section 4); 0.3.85 is the version already in the lockfile.
 js-sys = "0.3.85"
 libp2p = { version = "=0.57.1", default-features = false, features = [
     "tokio", "tcp", "quic", "noise", "yamux", "request-response", "identify",
     "ping", "macros", "ed25519",
 ] }
+# `PeerId` and `Multiaddr` for the domain code of `pigeon-sdk`, which names no `libp2p` facade (ADR
+# 0028 section 2.4). Same packages and versions that `libp2p` 0.57.1 resolves; `peerid` is the only
+# identity feature (no key types) and `multiaddr` keeps its default `url` feature off.
+libp2p-identity = { version = "=0.3.0", default-features = false, features = ["peerid"] }
+multiaddr = { version = "=0.19.1", default-features = false }
 prost = "0.14.4"
 prost-build = "0.14.4"
-rand = "0.10.3"
-# `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform` (PS-982, ruling
-# SL-ASK-PS023): `UnixCredentials` holds a plain `pid_t`, so a peer in another pid namespace (pid 0) is a
-# valid value, where `rustix` 1.1.5 `socket_peercred` builds a non-zero `Pid` from it (rustix issue 1698).
-# 0.30.1 is the version already in the lockfile (through `rtnetlink`); `socket` is the only feature used.
+# `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform`:
+# `UnixCredentials` holds a plain `pid_t`, so a peer in another pid namespace (pid 0) is a valid
+# value, where `rustix` 1.1.6 `socket_peercred` builds a non-zero `Pid` from it (rustix issue 1698).
+# 0.30.1 is the version already in the lockfile (through `rtnetlink`); `socket` is the only feature
+# used.
 nix = { version = "=0.30.1", default-features = false, features = ["socket"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.42.0", features = ["bundled"] }
+# `seccompiler` builds and installs the seccomp filter of the one test-support function that
+# makes the core-limit call fail for the `hardening_refused` test of `pigeon-cli` (Linux only,
+# behind the `test-support` feature of `pigeon-platform`, never in a product build). Exact pin; no
+# `json` feature, so the filter is built from typed rules and no `serde_json` reader is compiled in.
+seccompiler = { version = "=0.5.0", default-features = false }
 # `rustix` is the safe wrapper over `setrlimit` and `prctl` (platform crate,
 # process hardening); `process` is the only feature used.
-rustix = { version = "1.1.5", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
@@ -77,25 +101,25 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 trybuild = "1.0.122"
 zeroize = "1.9.1"
-# The Secret Service adapter of `pigeon-platform`, on Linux only (PS-839, ADR 0008 section 2.6, holder
-# SL-HOLD-PS839-r2): exact pin, no default features, `default-rt` alone. No `tracing`, `proxy`, `tokio`,
-# `p2p`, `unixexec` or `ibus`. A bump goes through the pin row of `zbus` and `zruntime` in
+# The Secret Service adapter of `pigeon-platform`, on Linux only (ADR 0008 section 2.6): exact pin,
+# no default features, `default-rt` alone. No `tracing`, `proxy`, `tokio`, `p2p`, `unixexec` or
+# `ibus`. A bump goes through the pin row of `zbus` and `zruntime` in
 # tools/guards/src/lockfile/pins.rs and a new read of the reachable paths.
 zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
 
-# Cryptographic dependencies of `pigeon-crypto` only (PS-014; the architecture
+# Cryptographic dependencies of `pigeon-crypto` only (the architecture
 # guard rejects them in any other crate). ADR 0001 section 2.8 pins libsignal by
 # commit (tag v0.105.4, not by the tag, which can be moved) and rule 9 fixes
 # `hkdf`, `sha2` and `rand` 0.9 (the version libsignal's signatures use). The
 # `rand09` key renames the same `rand` package so it does not collide with the
-# `rand` 0.10 entry above, which crypto must never name (ADR 0001 rule 9).
+# `rand` 0.10 package libp2p requires, which no member names (ADR 0001 rule 9).
 # `hmac` is a direct dependency only to switch on its `zeroize` feature for
 # `hkdf`'s inner state (rule 10); `async-trait` implements libsignal's
 # `#[async_trait(?Send)]` store traits.
 # ADR 0002 section 2.1: RustCrypto `argon2`, exact version, `zeroize` only. A
-# normal dependency of `pigeon-crypto` since PS-021 (the `kdf` module); its
+# normal dependency of `pigeon-crypto` (the `kdf` module); its
 # `alloc` and `simple` features are switched on only by the crate's
-# `lint-negative-controls` feature (PS-098).
+# `lint-negative-controls` feature.
 argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] }
 async-trait = "0.1.92"
 hkdf = "0.13.0"
@@ -103,19 +127,22 @@ hmac = { version = "0.13.0", features = ["zeroize"] }
 # ADR 0001 sections 2.6 and 2.8: `AccountEntropyPool::generate` makes new seeds
 # (wrap for generation); same pinned commit as `libsignal-protocol`.
 libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
-libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
+# Feature `mlkem1024` (ADR 0012 section 4 row PQ-15, ADR 0001 section 2.8 [A6]):
+# the Kyber prekey is ML-KEM-1024 of FIPS 203, key type `0x0A`; libsignal always
+# builds and reads the round-3 `Kyber1024` (`0x08`), which the key adapter refuses.
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d", features = ["mlkem1024"] }
 rand09 = { package = "rand", version = "0.9.4" }
-# ADR 0012 section 2.8, decision D-SIG (PS-264) and condition 1 (PS-265):
-# ML-DSA-65 identity signatures, RustCrypto `ml-dsa` pinned exactly, without
-# `getrandom` (an OS draw outside ADR 0013 section 3.6) and without `pkcs8`;
-# `deny.toml` bans both features and the second implementation.
+# ADR 0012 section 2.8, decision D-SIG and condition 1: ML-DSA-87 identity
+# signatures, RustCrypto `ml-dsa` pinned exactly, without `getrandom` (an OS
+# draw outside ADR 0013 section 3.6) and without `pkcs8`; `deny.toml` bans
+# both features and the second implementation.
 ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 # Only to switch on the wiping of the SHAKE state inside `ml-dsa` (feature
 # unification, as `hmac` is used for `hkdf`); never called directly.
 shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }
 # Spec section 3.3: AES-256-GCM of the root-key wrap, through libsignal's own
 # implementation (same pinned commit as `libsignal-protocol`, which already
-# depends on it), so no new AEAD crate enters the graph (PS-021).
+# depends on it), so no new AEAD crate enters the graph.
 signal-crypto = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 sha2 = { version = "0.11.1", features = ["zeroize"] }
 # ADR 0001 section 2.7 rules 4 and 9: `ConstantTimeEq` for the seed confirmation
@@ -129,38 +156,61 @@ unicode-normalization = { version = "=0.1.25", default-features = false, feature
 # other member inherits this table, and `rustc` refuses `allow(unsafe_code)` under `forbid`
 # (E0453), so no member but the leaf can hold an `unsafe` block.
 unsafe_code = "forbid"
-# Handbook "Readability": every public item has a doc comment (PS-111). Private
-# items and test code are not checked by this lint.
+# Handbook "Readability": every public item has a doc comment. Private items
+# and test code are not checked by this lint.
 missing_docs = "deny"
-# `pigeon_keys_audit` is the switch of the audit clippy pass (PS-796): `crates/crypto/src/keys/mod.rs`
-# lifts its `disallowed_*` allow when the cfg is set, and `just guards` runs the second pass with
-# `--cfg pigeon_keys_audit`. A cfg and not a Cargo feature, because `--all-features` runs would switch
-# it on in the main pass and drop the allow there.
+# `pigeon_keys_audit` is the switch of the audit clippy pass: `crates/crypto/src/keys/mod.rs` lifts
+# its `disallowed_*` allow when the cfg is set, and `just guards` runs the second pass with `--cfg
+# pigeon_keys_audit`. A cfg and not a Cargo feature, because `--all-features` runs would switch it
+# on in the main pass and drop the allow there.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-# No panics on the production path (handbook "Engineering rules", PS-111):
-# errors are typed and returned. Test code is exempt through `clippy.toml`
+# No panics on the production path (handbook "Engineering rules"): errors
+# are typed and returned. Test code is exempt through `clippy.toml`
 # (`allow-unwrap-in-tests`, `allow-expect-in-tests`); crates with their own
 # `clippy.toml` repeat those two keys because clippy reads one file only.
 unwrap_used = "deny"
 expect_used = "deny"
 
+# Small functions (.studio/guides/code-style.md, the bullet "One level of abstraction per
+# function"). Each lint below is `deny` at the clippy default threshold; no `clippy.toml` key
+# changes a threshold, because clippy reads only the nearest `clippy.toml` and every member has
+# its own. A message prints the measure and the limit, for example "(8/7)"; the lint name keys
+# the comment. What to do: split the function or group the arguments in a type. The only
+# exception is `#[expect(clippy::<lint>, reason = "...")]` on the item, which gets a security
+# review (an `allow` never reports when it goes stale, so these lints use `expect`);
+# a `#[clippy::<lint> = "N"]` tool attribute gets one too.
+# too_many_arguments: a function takes at most 7 arguments (clippy default 7).
+too_many_arguments = "deny"
+# too_many_lines: a function body has at most 100 lines, blank and comment lines not counted.
+too_many_lines = "deny"
+# cognitive_complexity: a function scores at most 25 (clippy default 25).
+cognitive_complexity = "deny"
+
 # Why: smaller target volume + faster link; workspace crates keep their own debug setting.
-# opt-level 2 (PS-639): the crypto dependencies (libsignal, RustCrypto, OpenMLS)
-# run unoptimized in the dev profile and dominate test time; optimizing them keeps
-# behaviour and only changes speed. The workspace crates stay unoptimized, and the
-# overrides below (`argon2`, `blake2`) are more specific, so they win over this table.
+# opt-level 2: the crypto dependencies (libsignal, RustCrypto, OpenMLS) run unoptimized in
+# the dev profile and dominate test time; optimizing them keeps behaviour and only changes
+# speed. The workspace crates stay unoptimized, and the overrides below (`argon2`,
+# `blake2`) are more specific, so they win over this table.
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
 
 # Argon2 at 256 MiB to 1 GiB takes minutes unoptimized; the KDF tests (ADR 0002
-# section 2.9 vectors, PS-021) run it in the dev profile, so the two crates of
-# the hash are optimized there too. Behaviour is identical; only speed changes.
+# section 2.9 vectors) run it in the dev profile, so the two crates of the hash
+# are optimized there too. Behaviour is identical; only speed changes.
 [profile.dev.package.argon2]
 opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# ML-DSA-87 key generation, signing and verification are generic code of `ml-dsa`
+# that is monomorphized inside `pigeon-crypto`, so the `"*"` table above does not
+# reach it. Unoptimized, its frames copy the 56 KiB expanded matrix and overflow
+# the default 1 MiB wasm32 linker stack (G-M13-10b). One optimization level keeps
+# debug assertions and fits the stack; only speed changes.
+[profile.dev.package.pigeon-crypto]
+opt-level = 1

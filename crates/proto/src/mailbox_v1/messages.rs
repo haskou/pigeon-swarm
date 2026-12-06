@@ -10,8 +10,9 @@
 use std::fmt;
 
 use super::{
-    ChallengePurpose, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, IntroBlobName,
-    IntroQueueKey, IntroTicket, LinkingBundleBytes, RegistrationRecord,
+    ChallengePurpose, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
+    FetchLinkingBundle, IntroBlobName, IntroQueueKey, IntroTicket, LinkingBundleBytes,
+    RegistrationRecord,
     limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     wire::ErrorCode,
 };
@@ -205,6 +206,12 @@ pub enum Request {
     /// `ConfirmLinkingIntroRequest`: the new device deletes blobs of its
     /// temporary intro queue that it has processed (§2.8.3).
     ConfirmLinkingIntro(ConfirmLinkingIntro),
+    /// `ConfirmMailboxRequest`: the reader of a mailbox confirms blobs it has
+    /// processed, proven by the mailbox key (ADR 0021 §2.8, §2.11).
+    ConfirmMailbox(ConfirmMailbox),
+    /// `ConfirmIntroRequest`: a device confirms blobs of its intro queue,
+    /// proven by its device authentication key (ADR 0021 §2.7).
+    ConfirmIntro(ConfirmIntro),
 }
 
 /// A validated response.
@@ -254,6 +261,12 @@ pub enum Response {
     /// `ConfirmLinkingIntroResponse`: the named blobs that were still stored
     /// are gone. It does not say how many there were.
     ConfirmLinkingIntro,
+    /// `ConfirmMailboxResponse`: the confirm is taken. It does not say whether
+    /// any named blob was stored.
+    ConfirmMailbox,
+    /// `ConfirmIntroResponse`: the confirm is taken. It does not say whether
+    /// any named blob was stored.
+    ConfirmIntro,
     /// `TimestampRefusedResponse`: the `Put` timestamp is outside the replay
     /// window. Carries the node's clock so the client can correct its offset
     /// (ADR 0021 §2.5 step 4).
@@ -280,6 +293,8 @@ impl fmt::Debug for Response {
             Self::PublishLinkingBundle => f.write_str("PublishLinkingBundle"),
             Self::CloseLinking => f.write_str("CloseLinking"),
             Self::ConfirmLinkingIntro => f.write_str("ConfirmLinkingIntro"),
+            Self::ConfirmMailbox => f.write_str("ConfirmMailbox"),
+            Self::ConfirmIntro => f.write_str("ConfirmIntro"),
             Self::FetchLinkingBundle { bundle } => f
                 .debug_struct("FetchLinkingBundle")
                 .field("bundle", bundle)

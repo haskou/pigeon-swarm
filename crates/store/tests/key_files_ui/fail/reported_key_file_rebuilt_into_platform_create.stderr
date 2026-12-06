@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/key_files_ui/fail/reported_key_file_rebuilt_into_platform_create.rs:11:67
+   |
+11 |         let _ = pigeon_platform::key_files::create_new_atomically(&rebuilt, b"garbage");
+   |                 ------------------------------------------------- ^^^^^^^^ expected `KeyFileTarget<'_>`, found `&PathBuf`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+note: function defined here
+  --> $WORKSPACE/crates/platform/src/key_files.rs
+   |
+   | pub fn create_new_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+   |        ^^^^^^^^^^^^^^^^^^^^^

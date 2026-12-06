@@ -4,18 +4,21 @@
 #![allow(dead_code, reason = "each integration test uses a different subset")]
 
 use std::fmt::Write as _;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::claim::ClaimedPqKeyHash;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::error::{CryptoError, DirectoryError};
-use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
 use pigeon_crypto::prekeys::{
     PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id,
@@ -27,27 +30,50 @@ use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::peer::SessionPeer;
+use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
+use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
-/// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
-pub const SEED_V1: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-/// ADR 0001 section 2.4 vector 2 seed.
-pub const SEED_V2: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-/// ADR 0001 section 2.4 vector 3 seed (all `0`).
-pub const SEED_V3: &[u8; 64] = b"0000000000000000000000000000000000000000000000000000000000000000";
-
-/// A clock that always reports the same instant.
-pub struct FixedClock(pub SystemTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> SystemTime {
-        self.0
+/// A set with each `(id, key)` added as a listed device.
+pub fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
+    let mut set = DeviceSet::new();
+    for (number, key) in entries {
+        set.add(DeviceId::new(*number).expect("valid id"), *key)
+            .expect("free id");
     }
+    set
 }
 
-/// A shared clock at a fixed, arbitrary instant in 2023.
+/// A set built by the owner's own operations: each `(id, key, revoked)` is
+/// added and, if revoked, revoked at once (an id whose holder was revoked can
+/// be given again).
+pub fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
+    let mut set = DeviceSet::new();
+    for (number, key, revoked) in entries {
+        set.add(DeviceId::new(*number).expect("valid id"), *key)
+            .expect("free id");
+        if *revoked {
+            set.revoke(key).expect("listed");
+        }
+    }
+    set
+}
+
+/// ADR 0001 section 2.4 vector 1 seed, the test mother of account A. A test
+/// string, not an account.
+pub const SEED_V1: &[u8; 64] = mothers::provisioning_a();
+/// ADR 0001 section 2.4 vector 2 seed, the test mother of account B.
+pub const SEED_V2: &[u8; 64] = mothers::provisioning_b();
+/// ADR 0001 section 2.4 vector 3 seed (all `0`), the test mother of account C.
+pub const SEED_V3: &[u8; 64] = mothers::provisioning_c();
+
+/// A shared clock at a fixed, arbitrary instant in 2023: the platform test
+/// double, the one fixed clock of every crate.
 pub fn clock() -> Arc<dyn Clock> {
-    Arc::new(FixedClock(UNIX_EPOCH + Duration::from_secs(1_700_000_000)))
+    Arc::new(FixedClock::at(
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+    ))
 }
 
 /// The identity private key of a canonical test seed.
@@ -80,7 +106,7 @@ pub fn from_hex(text: &str) -> Vec<u8> {
 }
 
 /// Bundle version the fixture signs (the node's floor is not under test here).
-const BUNDLE_VERSION: u64 = 1;
+pub const BUNDLE_VERSION: u64 = 1;
 
 /// One device of an account, as the device-bound session constructors need it
 /// (decision S2, ADR 0011 section 2.6): the identity of a canonical test seed,
@@ -98,6 +124,41 @@ pub struct Peer {
     /// The account's own held device list (version 1), as `session_binding`
     /// checks the sending device against it.
     pub list: VerifiedDeviceList,
+    /// The base keys this device committed as a receiver; empty until a test
+    /// commits one.
+    pub seen: SeenSet,
+}
+
+/// A seen-base-key port over a list the test fills with what a caller
+/// committed, as the sdk's store answers after its commits. It counts the
+/// lookups it answers.
+#[derive(Default)]
+pub struct SeenSet {
+    committed: Mutex<Vec<SeenBaseKey>>,
+    asks: AtomicUsize,
+}
+
+impl SeenSet {
+    /// What a commit of `base_key` leaves behind.
+    pub fn commit(&self, base_key: SeenBaseKey) {
+        self.committed.lock().expect("not poisoned").push(base_key);
+    }
+
+    /// How many lookups this port answered.
+    pub fn asks(&self) -> usize {
+        self.asks.load(Ordering::SeqCst)
+    }
+}
+
+impl SeenBaseKeys for SeenSet {
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        self.asks.fetch_add(1, Ordering::SeqCst);
+        Ok(self
+            .committed
+            .lock()
+            .expect("not poisoned")
+            .contains(base_key))
+    }
 }
 
 /// What a peer's device publishes and keeps.
@@ -127,7 +188,7 @@ impl Peer {
             .add(device_id, device_key.public_key().expect("public key"))
             .expect("free id");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let list = signer.device_list(1, &devices).expect("signed list");
+        let list = signer.device_list(1, &devices, &[]).expect("signed list");
         let keys = signer.keys().clone();
         let list = VerifiedDeviceList::verify(&list, &keys, None).expect("verifies");
         let contact = list.active_device(device_id).expect("active");
@@ -138,12 +199,34 @@ impl Peer {
             keys,
             contact,
             list,
+            seen: SeenSet::default(),
         }
     }
 
-    /// The account id of the identity key.
+    /// The account id of the seed's two identity keys (spec section 3.13.7).
     pub fn account_id(&self) -> AccountId {
-        AccountId::of(&self.identity.public_key().expect("public key"))
+        *self.keys.account_id()
+    }
+
+    /// The classical identity key of the account.
+    pub fn public(&self) -> IdentityPublicKey {
+        *self.keys.identity_public_key()
+    }
+
+    /// This device with its account's classical key, as a verified peer.
+    pub fn peer(&self) -> SessionPeer {
+        SessionPeer::new(&self.keys, &self.contact).expect("same account")
+    }
+
+    /// The `pq_key_hash` claim an honest envelope of this account carries.
+    pub fn claim(&self) -> ClaimedPqKeyHash {
+        claim_of(&self.keys)
+    }
+
+    /// The provisional sender an envelope of this device names when the
+    /// receiver holds it as the holder of its id.
+    pub fn held_sender(&self) -> ProvisionalSender {
+        held_sender_of(&self.keys, &self.contact)
     }
 
     /// Fresh static prekeys of this device (the signed and the Kyber prekey),
@@ -168,7 +251,8 @@ impl Peer {
 
     /// `public` as the wire bundle this device signs with its device key.
     pub fn sign(&self, public: &PublicBundle) -> DeviceBundle {
-        sign_device_bundle(&self.device_key, BUNDLE_VERSION, public).expect("signed bundle")
+        sign_device_bundle(&self.device_key, &self.keys, BUNDLE_VERSION, public)
+            .expect("signed bundle")
     }
 
     /// What a sender does with a fetched bundle of this device: encode and
@@ -184,7 +268,7 @@ impl Peer {
         let (public, mut private) = self.static_prekeys_with(registration_id);
         let one_time = if with_one_time_prekey {
             let (published, secrets) = generate_one_time_prekeys(1, &|_| false).expect("one-time");
-            private.add_one_time_prekeys(secrets);
+            private.add_one_time_prekeys(secrets).expect("merged");
             published.first().copied()
         } else {
             None
@@ -206,6 +290,7 @@ impl Peer {
     ) -> Result<Session, CryptoError> {
         Session::initiate_to_device_with_registration_id(
             &self.identity,
+            &self.keys,
             self.device_id,
             RegistrationId::generate(),
             &responder.contact,
@@ -213,16 +298,6 @@ impl Peer {
             published.one_time.as_ref(),
             clock(),
         )
-    }
-
-    /// This device prepares to receive the first message of `initiator`, with
-    /// the prekeys it holds.
-    pub fn accept_from(
-        &self,
-        initiator: &Self,
-        prekeys: &PrivatePrekeys,
-    ) -> Result<Session, CryptoError> {
-        Session::accept_from_device(&self.identity, prekeys, &initiator.contact, clock())
     }
 
     /// The first message of `session`, which this peer started: the CB1
@@ -235,7 +310,7 @@ impl Peer {
 
     /// This peer, holding `held` sessions and `prekeys`, opens a session-starting
     /// message from `initiator` and binds it (the honest receiver of ADR 0011
-    /// section 2.6, steps 3 and 5). The plaintext of the result starts with the
+    /// section 2.6, decrypt-then-bind list, steps 3 and 5). The plaintext of the result starts with the
     /// 64 binding bytes; [`payload_of`] cuts them.
     pub fn open_first(
         &self,
@@ -244,10 +319,15 @@ impl Peer {
         held: &Vec<Session>,
         ciphertext: &[u8],
     ) -> Result<BoundFirstMessage, BindingError> {
-        open_first_with(
-            &self.identity,
-            self.device_key.public_key().expect("public key"),
-            prekeys,
+        open_first_seeing(
+            ReceiverDevice::new(
+                &self.identity,
+                &self.keys,
+                self.device_key.public_key().expect("public key"),
+                prekeys,
+                &self.seen,
+            )?,
+            &initiator.keys,
             &initiator.contact,
             held,
             ciphertext,
@@ -296,22 +376,62 @@ pub fn seal_first_with(
     pending.seal(&frame).expect("seal")
 }
 
-/// As [`Peer::open_first`], for a caller that holds the pieces itself.
+/// As [`Peer::open_first`], for a caller that holds the pieces itself and has
+/// committed no base key. `own_keys` are the receiver's account keys and
+/// `initiator_keys` the verified keys of the initiator's account.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pieces of both ends, which this helper exists to take apart"
+)]
 pub fn open_first_with(
     identity: &IdentityPrivateKey,
+    own_keys: &AccountKeys,
     device_key: DeviceAuthPublicKey,
     prekeys: &PrivatePrekeys,
+    initiator_keys: &AccountKeys,
+    initiator: &RemoteDevice,
+    held: &Vec<Session>,
+    ciphertext: &[u8],
+) -> Result<BoundFirstMessage, BindingError> {
+    let nothing_committed = SeenSet::default();
+    open_first_seeing(
+        ReceiverDevice::new(identity, own_keys, device_key, prekeys, &nothing_committed)?,
+        initiator_keys,
+        initiator,
+        held,
+        ciphertext,
+    )
+}
+
+/// The `pq_key_hash` claim an honest envelope of the account of `keys` carries.
+pub fn claim_of(keys: &AccountKeys) -> ClaimedPqKeyHash {
+    ClaimedPqKeyHash::from_bytes(*IdentityPqKeyHash::of(keys.identity_pq_public_key()).as_bytes())
+}
+
+/// The provisional sender of an honest envelope from `holder`, a device of the
+/// account of `keys`, that the receiver holds as the holder of its id.
+pub fn held_sender_of(keys: &AccountKeys, holder: &RemoteDevice) -> ProvisionalSender {
+    ProvisionalSender::held(holder, keys.identity_public_key(), &claim_of(keys))
+        .expect("the claim names the holder's account")
+}
+
+/// `receiver` opens a session-starting message from `initiator`, a device of
+/// the account of `initiator_keys`, on `held` and binds it with the binding of
+/// its frame.
+fn open_first_seeing(
+    receiver: ReceiverDevice<'_>,
+    initiator_keys: &AccountKeys,
     initiator: &RemoteDevice,
     held: &Vec<Session>,
     ciphertext: &[u8],
 ) -> Result<BoundFirstMessage, BindingError> {
     let unbound = UnboundFirstMessage::open(
-        ReceiverDevice::new(identity, device_key, prekeys),
-        &ProvisionalSender::held(initiator),
+        receiver,
+        &held_sender_of(initiator_keys, initiator),
         held as &dyn HeldSessions,
         ciphertext,
         clock(),
     )?;
     let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
-    unbound.bind(initiator, &binding)
+    unbound.bind(&SessionPeer::new(initiator_keys, initiator)?, &binding)
 }

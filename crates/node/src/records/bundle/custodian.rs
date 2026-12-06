@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which devices this node is the intro custodian of (ADR 0021 section 2.7,
-//! "Where"; PS-515): the node that holds the device's one-time prekey pool, that
-//! is, a node to which the **active** device key has published a prekey batch
-//! (ADR 0014 section 2.6 rule 1).
+//! "Where"): the node that holds the device's one-time prekey pool, that is, a
+//! node to which the **active** device key has published a prekey batch (ADR
+//! 0014 section 2.6 rule 1).
 //!
 //! **Reads only, through the read connections.** The answer is asked for every
 //! `ReserveIntro`, `PutIntro` and `ReadIntro`, inside the intro service's lock,

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # SPDX-License-Identifier: AGPL-3.0-only
-# Pigeon Swarm CLI image for the e2e skeleton flow (PS-016). Same pinned bases
+# Pigeon Swarm CLI image for the e2e skeleton flow. Same pinned bases
 # and build recipe as the node image (Dockerfile at the repo root); the build
 # context is the repo root, so run it from there:
 #
@@ -15,11 +15,16 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7d
 FROM ${RUST_IMAGE} AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
+# Same packages as the node image builder: protoc for the prost builds. The C
+# dependencies (aws-lc-sys, libsqlite3-sys, openssl-src, ring) build with the gcc
+# of the base image through the cc crate; cmake is only the fallback builder of
+# aws-lc-sys. perl runs the Configure of openssl-src (vendored OpenSSL of SQLCipher,
+# through pigeon-store). clang and lld stay to equal tools/dev/Dockerfile.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       protobuf-compiler \
-      clang libclang-dev lld cmake pkg-config \
-      golang-go perl \
+      clang lld cmake pkg-config \
+      perl \
  && rm -rf /var/lib/apt/lists/*
 
 ARG CARGO_BUILD_JOBS=4
@@ -32,17 +37,23 @@ WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY apps ./apps
-# The build check of the next step (PS-614).
+# The vendored `yamux` of the `[patch.crates-io]` entry: cargo refuses the
+# manifest without it.
+COPY vendor ./vendor
+# The build check of the next step.
 COPY tools/dev/product-artifact-check.sh ./tools/dev/product-artifact-check.sh
 
-# Own cache ids: the node image build and this one never share a target dir
-# lock, and each keeps its own warm dependency build. The build is
+# Own cache ids for the registry and git downloads (content-keyed: the node image
+# build and this one never share a download lock). There is no target cache mount
+# on purpose: a mount shared by every checkout lets cargo reuse a crate
+# another tree compiled (mtime fingerprint), so the image could ship binaries its
+# tree did not build; the build compiles the whole dependency closure each time
+# the sources layer changes. The build is
 # `cargo build --locked --release -p pigeon-cli` run by the checker, which fails
-# the image build if a `test-support` feature reached it (PS-614; same step as
+# the image build if a `test-support` feature reached it (same step as
 # the node image).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-cli-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-cli-git \
-    --mount=type=cache,target=/build/target,id=pigeon-cli-target \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli \
  && install -D -m 0755 target/release/pigeon-cli /out/pigeon-cli
 
@@ -52,11 +63,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-cli-registry \
 # a fresh named volume mounted on /share inherits the ownership.
 RUN install -d -m 0700 -o 65532 -g 65532 /out/share
 
-# /profile is where the CLI keeps its profile (PS-392): the SQLCipher database
+# /profile is where the CLI keeps its profile: the SQLCipher database
 # and its `<name>.rootkey` file. Same trick as /share: created owned by the
 # runtime uid, so a fresh named volume mounted on /profile is writable by uid
 # 65532 with the root filesystem read-only. The e2e harness mounts one named
-# volume per CLI here and scans its files for the canaries (PS-415).
+# volume per CLI here and scans its files for the canaries.
 RUN install -d -m 0700 -o 65532 -g 65532 /out/profile
 
 FROM ${RUNTIME_IMAGE} AS runtime
@@ -66,8 +77,13 @@ LABEL org.opencontainers.image.title="pigeon-cli-e2e" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /out/pigeon-cli /usr/local/bin/pigeon-cli
-COPY --from=builder --chown=65532:65532 /out/share /share
-COPY --from=builder --chown=65532:65532 /out/profile /profile
+# The third-party notices of the binary (about.toml, `just notices`), the same file the product ships
+# beside the CLI; it holds the Zetetic text of SQLCipher and the OpenSSL text. The build fails when the
+# file is missing.
+COPY notices/pigeon-cli.txt /usr/share/doc/pigeon-cli/third-party-notices.txt
+# --chmod: Docker 29 BuildKit drops the builder's 0700 on a COPY --chown.
+COPY --from=builder --chown=65532:65532 --chmod=0700 /out/share /share
+COPY --from=builder --chown=65532:65532 --chmod=0700 /out/profile /profile
 
 USER 65532:65532
 WORKDIR /share

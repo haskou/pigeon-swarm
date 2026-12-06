@@ -2,11 +2,10 @@
 //! The identity of the compiled unit, read from the rustc command line cargo builds, and its report.
 
 use crate::config::Settings;
+use crate::keys::Outcome;
 use pigeon_keylint_support::doctest::DOCTEST_ENTRY;
 use pigeon_keylint_support::location;
-use pigeon_keylint_support::macro_origin::MacroSection;
-use pigeon_keylint_support::report::{AdapterSites, UnitReport};
-use pigeon_keylint_support::suppressions::SuppressionSection;
+use pigeon_keylint_support::report::UnitReport;
 use rustc_middle::ty::TyCtxt;
 use std::path::{Path, PathBuf};
 
@@ -109,25 +108,16 @@ impl Unit {
     }
 
     /// Files the report of this unit; a report that cannot be written is an error of the compilation.
-    pub fn file_report(
-        &self,
-        tcx: TyCtxt<'_>,
-        settings: &Settings,
-        violations: u32,
-        adapter: Option<AdapterSites>,
-        suppressions: SuppressionSection,
-        macros: MacroSection,
-    ) {
+    pub fn file_report(&self, tcx: TyCtxt<'_>, settings: &Settings, outcome: Outcome) {
         let report = UnitReport {
             package: self.package.clone(),
             entry: self.entry.clone(),
             test: self.test,
             crate_name: self.crate_name.clone(),
             features: self.features.clone(),
-            violations,
-            adapter,
-            suppressions,
-            macros,
+            violations: outcome.violations,
+            adapter: outcome.adapter,
+            suppressions: outcome.suppressions,
         };
         if let Err(error) = report.write(&settings.report_dir) {
             tcx.dcx()

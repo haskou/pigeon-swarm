@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ADR 0012 PQ-13 criteria 3 and 4: both signatures are required, and each
 //! way past that is refused (missing, malformed, wrong context, swapped, wrong
-//! pinned key). Real `XEdDSA` (libsignal) and ML-DSA-65 (`ml-dsa`), no doubles.
+//! pinned key). Real `XEdDSA` (libsignal) and ML-DSA-87 (`ml-dsa`), no doubles.
 
 use super::*;
-use crate::seed::Seed;
+use crate::mothers::{self, Account};
 
 /// Two record domains, read from the vector file (the registered domain
 /// strings are defined by the record card, not in this crate).
 fn domains() -> (Vec<u8>, Vec<u8>) {
-    let file = include_str!("../../tests/vectors/ml_dsa_65/openssl_frozen.txt");
+    let file = include_str!("../../tests/vectors/ml_dsa_87/openssl_frozen.txt");
     let mut found = file
         .lines()
         .filter_map(|line| line.strip_prefix("sig."))
@@ -17,37 +17,16 @@ fn domains() -> (Vec<u8>, Vec<u8>) {
     (found.next().expect("first"), found.next().expect("second"))
 }
 
-struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
-    public: IdentityPublicKey,
-    public_pq: IdentityPqPublicKey,
-}
-
-fn account(seed: &[u8; 64]) -> Account {
-    let seed = Seed::from_provisioning(seed).expect("canonical");
-    let identity = seed.identity().expect("identity");
-    let identity_pq = seed.identity_pq().expect("pq");
-    let public = identity.public_key().expect("public");
-    let public_pq = identity_pq.public_key().expect("public pq");
-    Account {
-        identity,
-        identity_pq,
-        public,
-        public_pq,
-    }
-}
-
 fn alice() -> Account {
-    account(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    Account::of(mothers::provisioning_a())
 }
 
 fn mallory() -> Account {
-    account(b"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm")
+    Account::of(mothers::provisioning_d())
 }
 
 fn sign(account: &Account, domain: &[u8], fields: &[u8]) -> DualSignature {
-    dual_sign(&account.identity, &account.identity_pq, domain, fields).expect("sign")
+    dual_sign(account.identity(), account.identity_pq(), domain, fields).expect("sign")
 }
 
 fn verify(
@@ -57,8 +36,8 @@ fn verify(
     signature: &DualSignature,
 ) -> Result<(), CryptoError> {
     dual_verify(
-        &account.public,
-        &account.public_pq,
+        account.identity_public_key(),
+        account.identity_pq_public_key(),
         None,
         domain,
         fields,
@@ -77,9 +56,9 @@ fn a_dual_signature_verifies_with_both_keys() {
     assert_eq!(reread, signature);
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &alice.public_pq,
-            Some(&alice.public_pq),
+            alice.identity_public_key(),
+            alice.identity_pq_public_key(),
+            Some(alice.identity_pq_public_key()),
             &domain,
             b"fields",
             &reread
@@ -141,7 +120,7 @@ fn either_signature_alone_is_not_enough() {
     );
 }
 
-/// How many ML-DSA-65 verifications `run` made on this thread.
+/// How many ML-DSA-87 verifications `run` made on this thread.
 fn post_quantum_verifications(run: impl FnOnce()) -> usize {
     let before = identity_pq::tests::VERIFY_CALLS.with(std::cell::Cell::get);
     run();
@@ -162,7 +141,7 @@ fn the_post_quantum_signature_is_checked_only_after_the_classical_one_passed() {
     assert_eq!(
         post_quantum_verifications(|| result = verify(&alice, &domain, b"fields", &bad_classical)),
         0,
-        "ML-DSA-65 ran on a record whose classical signature failed"
+        "ML-DSA-87 ran on a record whose classical signature failed"
     );
     assert_eq!(result, Err(CryptoError::InvalidSignature));
     // Controls: both checks run when the classical one passes, whatever the PQ result.
@@ -233,8 +212,8 @@ fn a_pq_key_taken_from_outside_the_signed_fields_proves_nothing() {
         DualSignature::from_parts(genuine.classical(), foreign.post_quantum()).expect("lengths");
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &mallory.public_pq,
+            alice.identity_public_key(),
+            mallory.identity_pq_public_key(),
             None,
             &domain,
             b"fields",
@@ -245,9 +224,9 @@ fn a_pq_key_taken_from_outside_the_signed_fields_proves_nothing() {
     );
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &mallory.public_pq,
-            Some(&alice.public_pq),
+            alice.identity_public_key(),
+            mallory.identity_pq_public_key(),
+            Some(alice.identity_pq_public_key()),
             &domain,
             b"fields",
             &hybrid
@@ -256,8 +235,8 @@ fn a_pq_key_taken_from_outside_the_signed_fields_proves_nothing() {
     );
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &alice.public_pq,
+            alice.identity_public_key(),
+            alice.identity_pq_public_key(),
             None,
             &domain,
             b"fields",
@@ -277,9 +256,9 @@ fn a_different_pq_key_for_a_pinned_account_is_refused_before_any_signature_work(
     let signature = sign(&alice, &domain, b"fields");
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &mallory.public_pq,
-            Some(&alice.public_pq),
+            alice.identity_public_key(),
+            mallory.identity_pq_public_key(),
+            Some(alice.identity_pq_public_key()),
             &domain,
             b"fields",
             &signature
@@ -289,9 +268,9 @@ fn a_different_pq_key_for_a_pinned_account_is_refused_before_any_signature_work(
     // Even a malformed domain reports the pin first: the key decides.
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &mallory.public_pq,
-            Some(&alice.public_pq),
+            alice.identity_public_key(),
+            mallory.identity_pq_public_key(),
+            Some(alice.identity_pq_public_key()),
             b"",
             b"",
             &signature
@@ -315,7 +294,7 @@ fn malformed_domains_are_refused_on_both_sides() {
         "naïve".as_bytes(),
     ] {
         assert_eq!(
-            dual_sign(&alice.identity, &alice.identity_pq, bad, b"f").err(),
+            dual_sign(alice.identity(), alice.identity_pq(), bad, b"f").err(),
             Some(CryptoError::InvalidDomain),
             "{bad:?}"
         );
@@ -328,11 +307,17 @@ fn malformed_domains_are_refused_on_both_sides() {
 
 #[test]
 fn the_same_seed_gives_the_same_pq_key_and_two_seeds_differ() {
-    assert_eq!(alice().public_pq, alice().public_pq);
-    assert_ne!(alice().public_pq, mallory().public_pq);
+    assert_eq!(
+        alice().identity_pq_public_key(),
+        alice().identity_pq_public_key()
+    );
+    assert_ne!(
+        alice().identity_pq_public_key(),
+        mallory().identity_pq_public_key()
+    );
 }
 
-/// PS-020 criterion 7: the printout names the two lengths and carries no
+/// The printout names the two lengths and carries no
 /// signature byte, not even in hex.
 #[test]
 fn debug_shows_only_the_two_lengths() {
@@ -341,7 +326,7 @@ fn debug_shows_only_the_two_lengths() {
     let printed = format!("{signature:?}");
     assert_eq!(
         printed,
-        "DualSignature { classical_len: 64, post_quantum_len: 3309 }"
+        "DualSignature { classical_len: 64, post_quantum_len: 4627 }"
     );
     let classical_hex = signature.classical()[..8]
         .iter()
@@ -349,7 +334,7 @@ fn debug_shows_only_the_two_lengths() {
     assert!(!printed.contains(&classical_hex));
 }
 
-/// Security-lead finding on PS-020 (LOW): libsignal alone accepts `s + L` for
+/// libsignal alone accepts `s + L` for
 /// a valid `s`. The frozen `IdentityDoc` vector, with `s + L` in its classical
 /// signature: libsignal verifies it, `dual_verify` refuses it.
 #[test]
@@ -368,7 +353,7 @@ fn a_classical_signature_with_the_group_order_added_is_refused() {
     let record = Signed::<IdentityDoc>::decode(&bytes).expect("decodes");
     let message = record.fields.signed_message().expect("valid");
     let fields = message.strip_prefix(IdentityDoc::DOMAIN).expect("domain");
-    let signer = account(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01");
+    let signer = alice();
 
     let honest = DualSignature::from_parts(
         record.signature.classical(),
@@ -383,7 +368,7 @@ fn a_classical_signature_with_the_group_order_added_is_refused() {
     let malleated = crate::keys::test_support::with_group_order_added(record.signature.classical());
     assert!(
         crate::keys::test_support::libsignal_accepts(
-            &signer.public.serialize(),
+            &signer.identity_public_key().serialize(),
             &message,
             &malleated
         ),
@@ -446,9 +431,9 @@ fn the_counter_sees_no_check_for_a_refusal_before_any_signature_work() {
     verification_count::take();
     assert_eq!(
         dual_verify(
-            &alice.public,
-            &alice.public_pq,
-            Some(&mallory.public_pq),
+            alice.identity_public_key(),
+            alice.identity_pq_public_key(),
+            Some(mallory.identity_pq_public_key()),
             &domain,
             b"fields",
             &good
@@ -481,5 +466,68 @@ fn the_counter_is_per_thread() {
         verification_count::take(),
         verification_count::NONE,
         "another thread's checks are not counted here"
+    );
+}
+
+/// ADR 0012 section 2.8: `dual_sign` takes only the two
+/// keys of one seed. A PQ key of another seed is refused in both directions
+/// with no signature made, and the pair of one seed still signs.
+#[test]
+fn dual_sign_refuses_a_pq_key_of_another_seed() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let mallory = mallory();
+    assert_eq!(
+        dual_sign(alice.identity(), mallory.identity_pq(), &domain, b"fields").err(),
+        Some(CryptoError::UnpairedIdentityKeys)
+    );
+    assert_eq!(
+        dual_sign(mallory.identity(), alice.identity_pq(), &domain, b"fields").err(),
+        Some(CryptoError::UnpairedIdentityKeys)
+    );
+    let signature = dual_sign(alice.identity(), alice.identity_pq(), &domain, b"fields")
+        .expect("the pair of one seed");
+    assert_eq!(verify(&alice, &domain, b"fields", &signature), Ok(()));
+}
+
+/// The pairing is checked first: an unpaired pair with a
+/// malformed domain reports the pairing, not the domain.
+#[test]
+fn dual_sign_refuses_an_unpaired_pair_before_the_domain_check() {
+    let alice = alice();
+    let mallory = mallory();
+    assert_eq!(
+        dual_sign(alice.identity(), mallory.identity_pq(), b"", b"fields").err(),
+        Some(CryptoError::UnpairedIdentityKeys)
+    );
+    assert_eq!(
+        dual_sign(alice.identity(), alice.identity_pq(), b"", b"fields").err(),
+        Some(CryptoError::InvalidDomain)
+    );
+}
+
+/// The test-only body signs an unpaired pair: the classical signature is the
+/// identity key's and the ML-DSA-87 one the foreign key's.
+#[test]
+fn dual_sign_unpaired_signs_with_a_pq_key_of_another_seed() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let mallory = mallory();
+    let signature = dual_sign_unpaired(alice.identity(), mallory.identity_pq(), &domain, b"fields")
+        .expect("signed");
+    assert_eq!(
+        dual_verify(
+            alice.identity_public_key(),
+            mallory.identity_pq_public_key(),
+            None,
+            &domain,
+            b"fields",
+            &signature
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        verify(&alice, &domain, b"fields", &signature),
+        Err(CryptoError::InvalidSignature)
     );
 }

@@ -4,15 +4,16 @@
 //! are handled.
 
 mod fixture;
+mod fold_order;
 mod refusals;
 mod rollback;
 
-use pigeon_core::registration::one_time_prekey_batch;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
-use self::fixture::{ALICE_SEED, Person, device};
+use self::fixture::{ALICE_SEED, Person, device, reader};
 use super::*;
-use crate::{error::TransportError, scripted::MemoryDirectory};
+use crate::{error::TransportError, mailbox_vault::SendPermit, scripted::MemoryDirectory};
 
 /// Alice's records, bundle and `count` one-time prekeys published to a
 /// directory that works like a node, and the directory.
@@ -20,28 +21,38 @@ async fn published_by_alice(alice: &Person, count: usize) -> DirectoryClient<Mem
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let mut records = alice.first_records();
     let batch = one_time_prekey_batch(
-        &alice.account,
-        &alice.device_key,
+        &alice.account.batch_signer(&alice.device_key).unwrap(),
         &mut records.private_prekeys,
         &directory.node_peer_id(),
         1,
-        count,
+        PublicationRoom::check(0, count).unwrap(),
         &|_| false,
     )
     .unwrap();
     directory
-        .publish_record(RecordKind::IdentityDoc, records.identity_doc)
+        .publish_record_proto(
+            RecordKind::IdentityDoc,
+            records.identity_doc,
+            SendPermit::for_test(),
+        )
         .await
         .unwrap();
     directory
-        .publish_record(RecordKind::DeviceList, records.device_list)
+        .publish_record_proto(
+            RecordKind::DeviceList,
+            records.device_list,
+            SendPermit::for_test(),
+        )
         .await
         .unwrap();
     directory
-        .publish_bundle(records.device_bundle)
+        .publish_bundle(records.device_bundle, SendPermit::for_test())
         .await
         .unwrap();
-    directory.publish_prekeys(batch).await.unwrap();
+    directory
+        .publish_prekeys(batch, SendPermit::for_test())
+        .await
+        .unwrap();
     directory
 }
 
@@ -54,6 +65,7 @@ async fn a_published_device_resolves_to_a_verified_device_and_bundle() {
         &alice.account_id(),
         alice.account.device_id(),
         &PeerPins::default(),
+        &reader(),
     )
     .await
     .unwrap();
@@ -103,6 +115,7 @@ async fn each_resolution_gets_the_next_one_time_prekey_and_then_none() {
             &alice.account_id(),
             device(1),
             &PeerPins::default(),
+            &reader(),
         )
         .await
         .unwrap();
@@ -150,7 +163,6 @@ async fn the_pq_key_of_the_account_is_the_one_to_pin_and_the_pin_is_honoured() {
 
     let pins = PeerPins {
         identity_pq: Some(&pinned),
-        ..PeerPins::default()
     };
     let again = served
         .resolve_with(&alice.account_id(), 1, &pins)
@@ -170,6 +182,7 @@ async fn the_node_refusing_a_record_is_a_transport_error_and_asks_for_nothing_mo
         &alice.account_id(),
         device(1),
         &PeerPins::default(),
+        &reader(),
     )
     .await;
     assert_eq!(
@@ -200,6 +213,7 @@ async fn an_answer_of_the_wrong_kind_to_the_bundle_request_is_unexpected() {
         &alice.account_id(),
         device(1),
         &PeerPins::default(),
+        &reader(),
     )
     .await;
     assert_eq!(

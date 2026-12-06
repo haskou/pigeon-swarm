@@ -4,7 +4,7 @@ error[E0624]: associated function `new` is private
 10 |     let _ = OwnLinking::new(clock, monotonic);
    |                         ^^^ private associated function
    |
-  ::: src/linking/own.rs
+  ::: src/linking/existing_side/own.rs
    |
    |     pub(crate) fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
    |     ------------------------------------------------------------------------------------ private associated function defined here

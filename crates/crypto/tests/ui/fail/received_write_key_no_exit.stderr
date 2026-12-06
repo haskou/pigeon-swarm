@@ -9,16 +9,11 @@ error[E0624]: method `scalar` is private
    |     pub(crate) fn scalar(&self) -> &CurveScalar {
    |     ------------------------------------------- private method defined here
 
-error[E0624]: method `duplicate` is private
+error[E0599]: no method named `duplicate` found for struct `ReceivedWriteKey` in the current scope
   --> tests/ui/fail/received_write_key_no_exit.rs:11:21
    |
 11 |         let _ = key.duplicate();
-   |                     ^^^^^^^^^ private method
-   |
-  ::: src/received_write_key.rs
-   |
-   |     pub(crate) fn duplicate(&self) -> Self {
-   |     -------------------------------------- private method defined here
+   |                     ^^^^^^^^^ method not found in `ReceivedWriteKey`
 
 error[E0616]: field `0` of struct `ReceivedWriteKey` is private
   --> tests/ui/fail/received_write_key_no_exit.rs:12:22

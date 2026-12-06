@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The validation of `--max-parked-request-buckets` (PS-222, holder
-//! SL-HOLD-PS222): the floor is the incoming total, the ceiling is 262144, and
-//! each refusal names its flag.
+//! The validation of `--max-parked-request-buckets`: the floor is the incoming
+//! total, the ceiling is 262144, and each refusal names its flag.
 
-use clap::Parser as _;
-
-use super::{Config, MAX_PARKED_REQUEST_BUCKETS_CAP};
-
-fn parse(extra: &[&str]) -> Config {
-    let mut arguments = vec!["pigeon-node"];
-    arguments.extend_from_slice(extra);
-    Config::try_parse_from(arguments).unwrap()
-}
+use super::MAX_PARKED_REQUEST_BUCKETS_CAP;
+use super::test_support::parse;
 
 #[test]
 fn a_parked_total_equal_to_the_incoming_total_is_accepted() {

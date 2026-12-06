@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What one device keeps about itself inside the database (spec §3.2): its
-//! `registration_id`, created once and reused by every bundle and session, and
-//! its device authentication key.
+//! What one device keeps about itself inside the database (spec §3.2): its `registration_id`,
+//! created once and reused by every bundle and session, and its device authentication key.
 //!
-//! One record, `device.state.v1`, holds both, so they are written together or
-//! not at all (a single statement is atomic):
-//!
-//! ```text
-//! wrapped device authentication key (61)   see `DeviceAuthKey::wrap`
-//! registration_id (4, big endian)           in 1..=0x3FFC
-//! ```
-//!
-//! The key goes in sealed under the root key, on top of the page encryption of
-//! `SQLCipher`, and it is the only form in which it leaves the crypto type: there
-//! is no plaintext exit. The registration id is public (it travels in every
-//! bundle), so it is stored as is, and it is also part of the key's AAD: an
-//! edited id makes the key fail to open instead of changing the device's
-//! identity silently.
-//!
-//! [`DeviceState::load_or_create`] never replaces a record it cannot read: a
-//! malformed or foreign record is an error, not a reason to draw a new
-//! identity. The record is created with [`Database::put_if_absent`] and then
-//! read back, so two processes or handles that both find the device without a
-//! state still end with one identity: the first insert wins and the other
-//! caller returns that stored state, not the one it drew (PS-389).
-//!
-//! [`DeviceState::store_new`] writes the same record for a key made elsewhere
-//! (the permanent device key a new device offered in its linking reply,
-//! PS-719), through the same sealing and insert path, and refuses to return a
-//! stored state that is not the one it was given.
+//! One record, `device.state.v1`, holds both so they are written together or not at all: the
+//! wrapped device key (61 bytes, `DeviceAuthKey::wrap`) and the `registration_id` (4 bytes big
+//! endian, in `1..=0x3FFC`). The key goes in sealed under the root key and that is the only form in
+//! which it leaves the crypto type. The registration id is public, so it is stored as is, and it is
+//! part of the key's AAD: an edited id makes the key fail to open.
+//! [`DeviceState::load_or_create`] never replaces a record it cannot read: a malformed or foreign
+//! record is an error, not a reason to draw a new identity. The record is created with
+//! [`Database::put_if_absent`] and read back, so two handles that race end with one identity: the
+//! first insert wins. [`DeviceState::store_new`] writes the same record for a key made elsewhere
+//! and refuses to return a stored state that is not the one it was given. Notes: ADR 0001 section
+//! 2.7.3, `device_state.rs`.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::local_protection::RootKey;
@@ -37,7 +22,7 @@ use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::SystemClock;
 
 use crate::database::Database;
-use crate::error::StoreError;
+use crate::error::{IdentityError, StoreError};
 
 /// The name of the record in the database.
 const RECORD_NAME: &str = "device.state.v1";
@@ -59,12 +44,12 @@ impl DeviceState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DeviceStateMalformed`] for a record that does not parse,
-    /// [`StoreError::DeviceStateVanished`] when a record inserted by a
+    /// [`IdentityError::DeviceStateMalformed`] for a record that does not parse,
+    /// [`IdentityError::DeviceStateVanished`] when a record inserted by a
     /// concurrent creator is gone again at the read-back,
     /// [`StoreError::Protection`] when the key does not open under
     /// `root_key` (another profile's root key, an edited record, a format
-    /// version this build does not read), and [`StoreError::Sqlite`].
+    /// version this build does not read), and [`StoreError::BackendFault`].
     pub fn load_or_create(database: &Database, root_key: &RootKey) -> Result<Self, StoreError> {
         match Self::load(database, root_key)? {
             Some(state) => Ok(state),
@@ -88,9 +73,9 @@ impl DeviceState {
             .unwrap_or((record.as_slice(), &[]));
         let wrapped = WrappedDeviceAuthKey::from_bytes(wrapped)?;
         let registration_id = <[u8; REGISTRATION_ID_LEN]>::try_from(registration_id)
-            .map_err(|_| StoreError::DeviceStateMalformed)?;
+            .map_err(|_| StoreError::Identity(IdentityError::DeviceStateMalformed))?;
         let registration_id = RegistrationId::new(u32::from_be_bytes(registration_id))
-            .map_err(|_| StoreError::DeviceStateMalformed)?;
+            .map_err(|_| StoreError::Identity(IdentityError::DeviceStateMalformed))?;
         let auth_key = DeviceAuthKey::open_sealed(root_key, &wrapped, registration_id)?;
         Ok(Some(Self {
             registration_id,
@@ -100,7 +85,7 @@ impl DeviceState {
 
     /// Stores the state of a device whose key was made before the profile
     /// existed: the permanent device authentication key that the linking reply
-    /// of a new device offered (ADR 0025 section 2.8.5, PS-711), with its
+    /// of a new device offered (ADR 0025 section 2.8.5), with its
     /// `registration_id`. Returns the state read back from the database.
     ///
     /// The record has the layout of the one [`DeviceState::load_or_create`]
@@ -114,7 +99,7 @@ impl DeviceState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DeviceStateMismatch`] when the device already has a state
+    /// [`IdentityError::DeviceStateMismatch`] when the device already has a state
     /// with another key or another registration id (nothing is written), and
     /// the errors of [`DeviceState::load_or_create`].
     pub fn store_new(
@@ -127,7 +112,7 @@ impl DeviceState {
         let stored = Self::insert_and_load(database, root_key, auth_key, registration_id)?;
         if stored.registration_id != registration_id || stored.auth_key.public_key()? != offered_key
         {
-            return Err(StoreError::DeviceStateMismatch);
+            return Err(StoreError::Identity(IdentityError::DeviceStateMismatch));
         }
         Ok(stored)
     }
@@ -158,7 +143,8 @@ impl DeviceState {
         record.extend_from_slice(&wrapped.to_bytes());
         record.extend_from_slice(&registration_id.get().to_be_bytes());
         database.put_if_absent(RECORD_NAME, &record)?;
-        Self::load(database, root_key)?.ok_or(StoreError::DeviceStateVanished)
+        Self::load(database, root_key)?
+            .ok_or(StoreError::Identity(IdentityError::DeviceStateVanished))
     }
 
     /// The registration id of this device: the same value for every bundle
@@ -177,65 +163,28 @@ impl DeviceState {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::OpenOptions;
-    use std::time::Duration;
-
-    use pigeon_crypto::kdf::UnlockBudget;
-    use pigeon_crypto::local_protection::database_key::{create_database_key, open_database_key};
-    use pigeon_crypto::local_protection::{
-        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-    };
-    use pigeon_crypto::password::Password;
-    use pigeon_platform::memory::{MemInfo, MemoryProbe};
-    use pigeon_platform::monotonic::ManualMonotonicClock;
+    use pigeon_crypto::local_protection::database_key::open_database_key;
 
     use super::*;
+    use crate::test_fixture::real_keys;
 
-    struct UnknownMemory;
-
-    impl MemoryProbe for UnknownMemory {
-        fn read(&self) -> Option<MemInfo> {
-            None
-        }
-    }
-
-    /// A real Argon2id root key (256 MiB), serialized across test processes
-    /// with the lock file `pigeon-crypto`'s tests use (handbook "Toolchain").
-    fn real_root_key() -> RootKey {
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-            .expect("lock file");
-        lock.lock().expect("lock");
-        let password = Password::for_set("device state unit test password").expect("password");
-        let (memory, clock, gate) = (
-            UnknownMemory,
-            ManualMonotonicClock::stepping(Duration::from_millis(1)),
-            UpgradeGate::new(),
-        );
-        let environment = UnlockEnvironment {
-            password_rule: PasswordRule::Optional,
-            memory: &memory,
-            clock: &clock,
-            budget: UnlockBudget::DEFAULT,
-            upgrade_gate: &gate,
-        };
-        create_password_only(&password, &environment)
-            .expect("root key")
-            .0
-    }
+    /// The two fields of the state are the registration id and the key: a
+    /// field added, or another type for the key, fails to build here (holder
+    /// H2 of ADR 0028 section 2.5.5).
+    const _: fn(DeviceState) -> (RegistrationId, DeviceAuthKey) =
+        |DeviceState {
+             registration_id,
+             auth_key,
+         }| (registration_id, auth_key);
 
     /// The lost-insert branch of `create`: another handle inserted the record
     /// after this caller found none. `create` must return the stored state
     /// and leave the record untouched, never the state it drew itself. The
     /// public tests cannot reach this branch, because their first `load`
-    /// already finds the record (PS-389, PS-403).
+    /// already finds the record.
     #[test]
     fn create_returns_the_stored_state_when_another_handle_inserted_first() {
-        let root_key = real_root_key();
-        let (database_key, wrapped) = create_database_key(&root_key).expect("database key");
+        let (root_key, database_key, wrapped) = real_keys("device state unit test password");
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db");
         let first = Database::create(&path, &database_key).expect("create database");

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture crate (PS-236): pigeon-crypto is scanned like every other
+//! Guard fixture crate: pigeon-crypto is scanned like every other
 //! crate. First every forbidden form, then the must-pass corpus.
 
 use rand09::rngs::ThreadRng;

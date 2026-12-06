@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `resend`, and the resend that `send` makes before a new message, against real `pigeon-node`s:
+//! a copy queued while the recipient's mailbox node did not answer is delivered once a card names
+//! a live one. Two real accounts on two nodes. The recipient accepted the sender first, so the
+//! sender holds the grant of the recipient's mailbox and its copies go by `Put`; a card whose
+//! mailbox node nobody listens on leaves the copy queued, as the real-node tests of
+//! `pigeon-libp2p-client` do. The grant and the reads of the recipient go through the `sdk`; the
+//! commands under test are `send` and `resend`.
+
+use std::{path::Path, sync::Arc, time::Duration};
+
+use pigeon_libp2p_client::Libp2pConnector;
+use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::{
+    ContactCard, DeviceAccount, InboxOutcome, Messenger, NetworkId, NodeRoles, RegistrationId,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
+};
+
+use super::{
+    super::{CommandError, resend, send},
+    *,
+};
+use crate::{
+    args::{NetworkIdBytes, ResendArgs, SendArgs},
+    input::read_input,
+    notice_support::{OneDevice, PASSWORD, account_with_one_device, reopen},
+};
+use send_to_a_card::card_of;
+
+/// The network of the fixture's nodes.
+const NETWORK: &[u8] = b"public";
+
+/// How long a read of a mailbox waits for a message that was sent already.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A plaintext above `pigeon_crypto::session::MAX_PLAINTEXT_BYTES` (252 KiB; the `cli` has no
+/// crypto dependency, so the number is a copy) that the input limit (300 KiB) still reads.
+const TOO_LARGE_FOR_A_MESSAGE: usize = 280 * 1024;
+
+/// A node address that nobody listens on.
+const DEAD_NODE: &str =
+    "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+fn network() -> NetworkId {
+    NetworkId::new(NETWORK.to_vec()).unwrap()
+}
+
+/// The card of `account` whose mailbox node is dead and whose intro node is its real node.
+fn card_with_a_dead_mailbox(account: &OneDevice) -> ContactCard {
+    let account_id =
+        DeviceAccount::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate())
+            .unwrap()
+            .account_id()
+            .unwrap();
+    ContactCard::new(
+        &account_id,
+        &[DEAD_NODE.to_owned(), account.address.clone()],
+    )
+    .unwrap()
+}
+
+fn card_file(folder: &Path, name: &str, card: &ContactCard) -> std::path::PathBuf {
+    let path = folder.join(name);
+    crate::test_files::write(&path, card.encode()).unwrap();
+    path
+}
+
+fn profile_args(account: &OneDevice) -> crate::args::ProfileArgs {
+    crate::args::ProfileArgs {
+        profile: account.first_profile.clone(),
+        password_file: None,
+    }
+}
+
+/// `send` of `message` from `sender` to the card in `card`.
+fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), CommandError> {
+    let args = SendArgs {
+        profile: profile_args(sender),
+        node: vec![sender.address.clone()],
+        network: NetworkIdBytes(NETWORK.to_vec()),
+        to: card.to_owned(),
+        card_out: None,
+    };
+    let input = read_input(message, false).unwrap();
+    let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
+    block_on(send(&args, &input, profile))
+}
+
+/// `resend` from `sender` to the card in `card`.
+fn resend_to(sender: &OneDevice, card: &Path) -> Result<(), CommandError> {
+    let args = ResendArgs {
+        profile: profile_args(sender),
+        node: vec![sender.address.clone()],
+        network: NetworkIdBytes(NETWORK.to_vec()),
+        to: card.to_owned(),
+    };
+    let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
+    block_on(resend(&args, &profile))
+}
+
+/// The next message of `inbox`, past the control messages.
+async fn next_message<N, I>(inbox: &mut pigeon_sdk::Receiver<'_, N, I>) -> Vec<u8>
+where
+    N: pigeon_sdk::port::OwnMailboxNode,
+    I: pigeon_sdk::port::IntroNode,
+{
+    loop {
+        match inbox
+            .receive(WAIT, MIN_RECEIVE_POLL_INTERVAL)
+            .await
+            .unwrap()
+        {
+            InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
+                return text.to_vec();
+            }
+            InboxOutcome::Control => {}
+            InboxOutcome::Linking(_) => panic!("no linking was started"),
+        }
+    }
+}
+
+/// The recipient reads the first message of `sender` and accepts it, so `sender` holds the grant
+/// of the recipient's mailbox: the recipient's side of the setup, through the `sdk`.
+fn recipient_accepts(recipient: &OneDevice, sender: &OneDevice) {
+    let roles = NodeRoles::choose(std::slice::from_ref(&recipient.address)).unwrap();
+    let profile = reopen(&recipient.first_profile, PASSWORD.as_bytes());
+    block_on(async {
+        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
+        assert_eq!(next_message(&mut inbox).await, b"first");
+        let accepted = messenger
+            .accept(&mut inbox, &card_of(sender), &network())
+            .await
+            .unwrap();
+        assert!(accepted.delivered_to_all());
+    });
+}
+
+/// The sender reads the grant the recipient sent, so its next copy goes by `Put`.
+fn sender_takes_the_grant(sender: &OneDevice) {
+    let roles = NodeRoles::choose(std::slice::from_ref(&sender.address)).unwrap();
+    let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
+    block_on(async {
+        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
+        let outcome = inbox
+            .receive(WAIT, MIN_RECEIVE_POLL_INTERVAL)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, InboxOutcome::Control),
+            "only the grant was sent"
+        );
+    });
+}
+
+/// Two accounts where the sender holds the recipient's grant: the sender sent "first" through the
+/// intro queue, the recipient read it and accepted.
+fn a_sender_that_holds_the_grant() -> (OneDevice, OneDevice, tempfile::TempDir) {
+    let (sender, recipient) = (account_with_one_device(), account_with_one_device());
+    let folder = tempfile::tempdir().unwrap();
+    let live = card_file(folder.path(), "recipient.card", &card_of(&recipient));
+    send_message(&sender, &live, b"first").unwrap();
+    recipient_accepts(&recipient, &sender);
+    sender_takes_the_grant(&sender);
+    (sender, recipient, folder)
+}
+
+/// The messages that the recipient finds in its mailbox, in order, `count` of them.
+fn recipient_reads(recipient: &OneDevice, count: usize) -> Vec<Vec<u8>> {
+    let roles = NodeRoles::choose(std::slice::from_ref(&recipient.address)).unwrap();
+    let profile = reopen(&recipient.first_profile, PASSWORD.as_bytes());
+    block_on(async {
+        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
+        let mut read = Vec::new();
+        while read.len() < count {
+            read.push(next_message(&mut inbox).await);
+        }
+        read
+    })
+}
+
+#[test]
+fn a_resend_to_a_live_card_delivers_the_copy_that_a_dead_mailbox_node_left_queued() {
+    let (sender, recipient, folder) = a_sender_that_holds_the_grant();
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_a_dead_mailbox(&recipient),
+    );
+    let live = card_file(folder.path(), "live.card", &card_of(&recipient));
+    let queued = send_message(&sender, &dead, b"while the node was down");
+    assert!(
+        matches!(queued, Err(CommandError::NotDelivered)),
+        "{queued:?}"
+    );
+    let still = resend_to(&sender, &dead);
+    assert!(matches!(still, Err(CommandError::StillQueued)), "{still:?}");
+
+    let outcome = resend_to(&sender, &live);
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(
+        recipient_reads(&recipient, 1),
+        [b"while the node was down".to_vec()]
+    );
+    assert!(
+        resend_to(&sender, &live).is_ok(),
+        "a copy that left is not sent again, and nothing queued is a success"
+    );
+}
+
+#[test]
+fn a_send_resends_the_queued_copies_of_its_card_before_the_new_message() {
+    let (sender, recipient, folder) = a_sender_that_holds_the_grant();
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_a_dead_mailbox(&recipient),
+    );
+    let live = card_file(folder.path(), "live.card", &card_of(&recipient));
+    let queued = send_message(&sender, &dead, b"queued one");
+    assert!(
+        matches!(queued, Err(CommandError::NotDelivered)),
+        "{queued:?}"
+    );
+
+    let outcome = send_message(&sender, &live, b"the new one");
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(
+        recipient_reads(&recipient, 2),
+        [b"queued one".to_vec(), b"the new one".to_vec()],
+        "the queued copy leaves first"
+    );
+}
+
+#[test]
+fn a_resend_for_a_card_of_an_account_with_nothing_queued_succeeds_and_asks_no_node() {
+    let (sender, recipient) = (account_with_one_device(), account_with_one_device());
+    let folder = tempfile::tempdir().unwrap();
+    // The card names a mailbox node that is dead: with nothing queued no node is asked, so the
+    // command cannot fail on it.
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_a_dead_mailbox(&recipient),
+    );
+
+    let outcome = resend_to(&sender, &dead);
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+#[test]
+fn a_send_that_fails_still_sends_the_queued_copies_of_its_card_first() {
+    let (sender, recipient, folder) = a_sender_that_holds_the_grant();
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_a_dead_mailbox(&recipient),
+    );
+    let live = card_file(folder.path(), "live.card", &card_of(&recipient));
+    let queued = send_message(&sender, &dead, b"queued one");
+    assert!(
+        matches!(queued, Err(CommandError::NotDelivered)),
+        "{queued:?}"
+    );
+    // Above the largest plaintext of a message and under the input limit: no device is sealed for.
+    let too_large = vec![b'x'; TOO_LARGE_FOR_A_MESSAGE];
+
+    let outcome = send_message(&sender, &live, &too_large);
+
+    assert!(
+        matches!(outcome, Err(CommandError::NotDelivered)),
+        "the message is too large to send: {outcome:?}"
+    );
+    assert_eq!(recipient_reads(&recipient, 1), [b"queued one".to_vec()]);
+}

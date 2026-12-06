@@ -188,7 +188,7 @@ impl Walker {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one match arm per item kind")]
+    #[expect(clippy::too_many_lines, reason = "one match arm per item kind")]
     fn item(&mut self, item: &Item, path: &str, public: bool, dir: &Path) -> Result<(), String> {
         match item {
             Item::Mod(module) => {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The executions per operation of a `secret_service_reply` run (holder SL-HOLD-PS958-r2, note 6/6:
-//! `docs/security/fuzzing.md` reports the rate per operation). libFuzzer prints one rate for the whole
-//! target, so the target counts the execs and the time of each operation itself and prints one line on
-//! stderr (the run log) at most once a minute:
+//! The executions per operation of a `secret_service_reply` run (`docs/security/fuzzing.md` reports
+//! the rate per operation). libFuzzer prints one rate for the whole target, so the target counts the
+//! execs and the time of each operation itself and prints one line on stderr (the run log) at most
+//! once a minute:
 //!
 //! `pigeon-fuzz: operations after <s> s: Available <execs>/<ms> ms, Prepare …, Create …, RawOutput …, Remove …`
 //!

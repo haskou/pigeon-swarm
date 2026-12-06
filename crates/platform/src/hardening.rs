@@ -1,66 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Process hardening at start-up: no core dumps (spec §3.4.4).
+//! Process hardening at start-up: no core dumps (ADR 0001 section 2.7.2 item 4).
 //!
-//! A core dump writes the whole address space of a crashed process to disk
-//! (or streams it to a helper program), and the secret types (`Seed`,
-//! `IdentityPrivateKey`, `Password`) live in that address space. Spec §3.4.4
-//! therefore requires core dumps to be off for every process that holds
-//! secrets.
-//!
-//! # What each platform does
+//! That item requires core dumps to be off for every process that holds
+//! secrets. First, the target must be admitted ([`crate::target_gate`]): every
+//! native target but Linux gets [`HardenError::TargetRefused`] before any system
+//! call. What the hardening does on each platform once its target is admitted:
 //!
 //! | Platform | Behaviour |
 //! |---|---|
 //! | Linux, Android | Two steps. (1) `setrlimit(RLIMIT_CORE, 0, 0)`: soft **and hard** limit zero, so the process cannot raise it again and children inherit it. (2) `prctl(PR_SET_DUMPABLE, 0)`: the kernel refuses to produce a core dump for a non-dumpable process, whatever `RLIMIT_CORE` and `core_pattern` say. Result: [`Hardening::CoreDumpsDisabled`]. |
 //! | macOS, iOS, the BSDs | `setrlimit(RLIMIT_CORE, 0, 0)` as above. There is no `prctl`; the limit is honoured because these systems write core files directly. Result: [`Hardening::CoreDumpsDisabled`]. |
-//! | Windows | **No-op**, [`Hardening::Unsupported`]. Windows has no `RLIMIT_CORE`; crash dumps come from Windows Error Reporting, controlled by machine or user registry policy (`LocalDumps`), not by the process. Closing that needs a Win32 call (`SetErrorMode`, `unsafe`) through a safe wrapper crate; tracked as a follow-up. |
+//! | Windows | **No-op**, [`Hardening::Unsupported`]. Windows has no `RLIMIT_CORE`; crash dumps come from Windows Error Reporting, controlled by machine or user registry policy (`LocalDumps`), not by the process. Closing that needs a Win32 call (`SetErrorMode`, `unsafe`) through a safe wrapper crate. |
 //! | `wasm32` (web client) | **No-op**, [`Hardening::Unsupported`]. The browser sandbox owns the address space; there is no core dump of the page's memory that the code could control. |
 //!
-//! # Why `RLIMIT_CORE = 0` is not enough on Linux
-//!
-//! When `/proc/sys/kernel/core_pattern` starts with `|` (systemd-coredump,
-//! apport and most desktop distributions), the kernel pipes the dump to a
-//! helper program. For a pipe the kernel **ignores `RLIMIT_CORE`**, with one
-//! exception: the value 1 is a recursion guard that makes the kernel refuse
-//! (a limit of 0 does *not* stop the dump). The full memory image is then
-//! streamed to the handler, which stores it (often readable by the admin or
-//! by the user through `coredumpctl`). The limit is kept as defence in depth
-//! (it is the control that works for a plain file pattern, on macOS and the
-//! BSDs, and it is inherited by children); the control that closes the pipe
-//! case is the `dumpable` attribute.
-//!
-//! `PR_SET_DUMPABLE = 0` marks the process non-dumpable. The kernel produces
-//! no core dump for it (file pattern or pipe) and also refuses `ptrace` attach
-//! and `/proc/<pid>/mem` access from other processes of the same uid, which
-//! protects the secrets from a same-uid attacker as a side effect.
-//!
-//! Known limits, none of which this function can fix:
-//!
-//! - **The process can still read its own `/proc/self`** (the kernel lets a
-//!   process act on its own thread group), so self-introspection and
-//!   `/proc/self/status` keep working. An unprivileged process of the same uid
-//!   cannot attach with `ptrace` or read `/proc/<pid>/mem`, which is the point
-//!   (it also means a debugger cannot attach to a hardened release build).
-//! - **`dumpable` is not inherited across `execve`.** A child that runs a new
-//!   program is dumpable again (the kernel resets it); only the
-//!   `RLIMIT_CORE` zero reaches it. A process that spawns helpers which hold
-//!   secrets must call [`harden_process`] in them too.
-//! - **Credential changes and setuid programs reset it.** `setuid`/`setgid`
-//!   family calls and executing a set-user-ID program reset `dumpable` to the
-//!   value of `/proc/sys/fs/suid_dumpable`. With `suid_dumpable = 2`
-//!   ("suidsafe") the kernel then dumps the process, readable by root only,
-//!   even though it was non-dumpable before; with `0` (the default) it stays
-//!   off. So call [`harden_process`] *after* any credential change. A host
-//!   with `suid_dumpable = 2` is an administrator's choice and is outside
-//!   this function; the call is idempotent so it can be repeated.
-//! - A process killed by `SIGKILL` (for example the OOM killer) never dumps
-//!   core anyway, and swap or hibernation images are not core dumps (they are
-//!   covered by locked allocation, ADR 0001 §2.7 rule 11).
-//!
-//! This crate keeps `unsafe_code = "forbid"`: both system calls go through
-//! `rustix`, whose `setrlimit` and `prctl` wrappers are safe functions.
+//! Why `RLIMIT_CORE = 0` is not enough on Linux, and its limits: ADR 0001 section 2.12.
 
-use std::fmt;
+use std::io;
+
+use crate::target_gate::{self, ClearedTarget, TargetRefused};
 
 /// What [`harden_process`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,27 +30,21 @@ pub enum Hardening {
     Unsupported,
 }
 
-/// The operating system refused one of the hardening calls.
-#[derive(Debug)]
-pub struct HardenError {
-    step: &'static str,
-    source: std::io::Error,
-}
-
-impl fmt::Display for HardenError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "cannot disable core dumps: {}: {}",
-            self.step, self.source
-        )
-    }
-}
-
-impl std::error::Error for HardenError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
-    }
+/// Why [`harden_process`] refused; the process must exit.
+#[derive(Debug, thiserror::Error)]
+pub enum HardenError {
+    /// This native target is not admitted ([`crate::target_gate`]): nothing
+    /// was changed. Prints the one line of [`TargetRefused`] and nothing else.
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
+    /// The operating system refused one of the hardening calls.
+    #[error("cannot disable core dumps: {step}")]
+    SystemCall {
+        /// The call that failed.
+        step: &'static str,
+        /// What the operating system answered.
+        source: io::Error,
+    },
 }
 
 /// Disables core dumps for the current process. Call it first thing in
@@ -105,8 +56,18 @@ impl std::error::Error for HardenError {
 ///
 /// # Errors
 ///
-/// [`HardenError`] when `setrlimit` or `prctl(PR_SET_DUMPABLE)` fails.
+/// [`HardenError::TargetRefused`] on a native target the rule does not admit
+/// ([`crate::target_gate`]), before any system call;
+/// [`HardenError::SystemCall`] when `setrlimit` or `prctl(PR_SET_DUMPABLE)`
+/// fails.
 pub fn harden_process() -> Result<Hardening, HardenError> {
+    harden_after(target_gate::clear_this_build())
+}
+
+/// [`harden_process`] with the clearance of the target given: the refusal is
+/// the first statement, before any system call.
+fn harden_after(clearance: Result<ClearedTarget, TargetRefused>) -> Result<Hardening, HardenError> {
+    let _cleared = clearance.map_err(HardenError::TargetRefused)?;
     disable_core_dumps()
 }
 
@@ -121,14 +82,14 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
             maximum: Some(0),
         },
     )
-    .map_err(|errno| HardenError {
+    .map_err(|errno| HardenError::SystemCall {
         step: "setrlimit(RLIMIT_CORE)",
         source: errno.into(),
     })?;
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
-        .map_err(|errno| HardenError {
+        .map_err(|errno| HardenError::SystemCall {
             step: "prctl(PR_SET_DUMPABLE)",
             source: errno.into(),
         })?;
@@ -144,6 +105,12 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
 fn disable_core_dumps() -> Result<Hardening, HardenError> {
     Ok(Hardening::Unsupported)
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod denying;
+
+#[cfg(test)]
+mod target_tests;
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -255,5 +222,23 @@ mod tests {
             .expect("and lists its own descriptors")
             .count();
         assert!(own_fds > 0);
+    }
+
+    #[test]
+    fn a_failed_system_call_names_its_step_and_leaves_its_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let error = HardenError::SystemCall {
+            step: "setrlimit(RLIMIT_CORE)",
+            source: io::Error::other("refused by the test"),
+        };
+        assert_eq!(
+            error.to_string(),
+            "cannot disable core dumps: setrlimit(RLIMIT_CORE)"
+        );
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some("refused by the test".to_owned())
+        );
     }
 }

@@ -1,27 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Prekey bundles: what a device publishes so others can start a session with
-//! it, and the private halves it keeps (spec §3.2, ADR 0001).
+//! it, and the private halves it keeps (spec section 3.2, ADR 0001).
 //!
-//! [`generate_static_prekeys_with_registration_id`] makes the static part of a bundle: one signed
-//! prekey and one Kyber1024 prekey (PQXDH), both signed with the identity
-//! key; the device publishes it as a `DeviceBundle` signed by its device key
-//! (ADR 0014 section 2.6, `crate::device_bundle`). The one-time prekeys are
-//! made in batches by `crate::prekey_batch::generate_one_time_prekeys` and
-//! added to the private halves with [`PrivatePrekeys::add_one_time_prekeys`].
-//! [`generate_prekeys_with_registration_id`] is the skeleton's form: the static part and one
-//! one-time prekey in one bundle.
-//!
-//! **The registration id is the device's, drawn once** (spec §3.2,
-//! [`RegistrationId`]): the generators take it, so every bundle a device makes
-//! carries the same value. There is no generator that draws a fresh one per
-//! call.
-//!
-//! A [`PublicBundle`] may carry no one-time prekey: libsignal accepts that
-//! (`process_prekey_bundle` at `b2a5c30`), and a node serves one without when
-//! the pool is empty or the requester is over its limit (ADR 0014 sections
-//! 2.6, 2.7).
+//! [`generate_static_prekeys_with_registration_id`] makes the static part: one
+//! signed prekey and one Kyber prekey (ML-KEM-1024), signed with the identity
+//! key, published as a `DeviceBundle` (`crate::device_bundle`). One-time
+//! prekeys come from `crate::prekey_batch`.
+//! [`PrivatePrekeys::rotate_static_prekeys`] keeps the old pair as the retired
+//! pair for [`RETIRED_STATIC_PREKEY_GRACE`] (ADR 0014 section 2.6.1). The
+//! registration id is the device's, drawn once ([`RegistrationId`]): no
+//! generator draws a fresh one per call. A [`PublicBundle`] may carry no
+//! one-time prekey (ADR 0014 sections 2.6, 2.7). Notes: ADR 0014 section 2.6.3,
+//! `prekeys.rs`.
+
+use std::time::Duration;
 
 use libsignal_protocol::{KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId, Timestamp};
+use pigeon_proto::directory::OneTimePrekey;
 use rand09::Rng;
 
 use crate::bundle_wire;
@@ -30,17 +25,18 @@ use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
-use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, OneTimePart, SignedPart};
+use crate::keys::bundle::{self as bundle_keys, BundleParts, OneTimePart};
 use crate::keys::{generate_kem_pair, generate_pair};
 use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
 
 mod plaintext;
+pub mod retired;
 mod secrets;
+pub mod window;
 
-pub(crate) use plaintext::{
-    FIXED_PLAINTEXT_LEN, MAX_PLAINTEXT_LEN, NotEncodable, one_time_count_for_len,
-};
+pub(crate) use plaintext::{FIXED_PLAINTEXT_LEN, MAX_PLAINTEXT_LEN, NotEncodable, plaintext_shape};
+use retired::RetiredPrekeys;
 pub(crate) use secrets::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
 
 /// Largest prekey id: `0xFF_FFFF`, the 24-bit range of ADR 0014 section 2.6
@@ -55,27 +51,53 @@ pub const MAX_PREKEY_ID: u32 = 0x00FF_FFFF;
 /// Most one-time prekeys one device holds the private halves of: 100, the
 /// per-device cap of spec section 4.5 and ADR 0014 section 2.8
 /// (`max_one_time_prekeys_per_device`, default and maximum 100), the same value
-/// as one published batch. [`PrivatePrekeys::seal`] refuses more.
+/// as one published batch. [`PrivatePrekeys::add_one_time_prekeys`] and
+/// [`PrivatePrekeys::seal`] refuse more.
 pub const MAX_HELD_ONE_TIME_PREKEYS: usize =
     pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
-/// Generates the static prekeys of one device (a signed prekey and a Kyber
-/// prekey, both signed with `identity`) and no one-time prekey, for the
-/// device's own `registration_id` (spec §3.2): the value the device drew once
-/// and keeps with its state, so that every bundle and session of the device
-/// carries the same one.
-///
-/// Returns the [`PublicBundle`] to publish (as a `DeviceBundle`, ADR 0014
-/// section 2.6) and the [`PrivatePrekeys`] to keep. The creation time stored
-/// in the signed and Kyber prekey records comes from `clock`; the system clock
-/// is never read here, because libsignal's own `KyberPreKeyRecord::generate`
-/// would call it (it panics on `wasm32-unknown-unknown`) and `clippy.toml`
-/// forbids that call.
-///
+/// How long the retired signed and Kyber prekey pair keeps opening first
+/// messages after its stamp: 30 days of 24 hours (2 592 000 s), ADR 0014
+/// section 2.6.1.
+/// It is libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE` (spec section 3.11.4), so
+/// a sender of the old bundle has fetched the new one by the time the pair goes.
+pub const RETIRED_STATIC_PREKEY_GRACE: Duration = Duration::from_hours(30 * 24);
+
+/// How old the current signed and Kyber prekey pair is when the app open
+/// rotates it: 30 days of 24 hours (2 592 000 s), spec section 3.2 "Prekey
+/// refresh" and ADR 0014 section 2.6.1. A protocol value, not a setting.
+/// A set rotates only while it holds no retired pair, so rotations are at
+/// least [`RETIRED_STATIC_PREKEY_GRACE`] apart whatever this value is; a longer
+/// one would only widen the forward-secrecy window.
+pub const STATIC_PREKEY_ROTATION_PERIOD: Duration = Duration::from_hours(30 * 24);
+
+/// The ids of one signed and Kyber prekey pair. Public data: both ids are in
+/// the published bundle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StaticPrekeyIds {
+    signed_prekey_id: u32,
+    kyber_prekey_id: u32,
+}
+
+impl StaticPrekeyIds {
+    /// The id of the signed prekey.
+    #[must_use]
+    pub const fn signed_prekey_id(&self) -> u32 {
+        self.signed_prekey_id
+    }
+
+    /// The id of the Kyber prekey.
+    #[must_use]
+    pub const fn kyber_prekey_id(&self) -> u32 {
+        self.kyber_prekey_id
+    }
+}
+
+/// Generates the static prekeys of one device for its own `registration_id`.
+/// A signed and a Kyber prekey signed with `identity`, no one-time prekey;
+/// times come from `clock`, never the system clock (ADR 0014 section 2.6.3).
 /// # Errors
-///
-/// [`CryptoError::ClockBeforeEpoch`] if `clock` is before 1970;
-/// [`CryptoError::Internal`] if libsignal refuses to sign.
+/// [`CryptoError::ClockBeforeEpoch`] or [`CryptoError::Internal`] (signing).
 pub fn generate_static_prekeys_with_registration_id(
     identity: &IdentityPrivateKey,
     device_id: DeviceId,
@@ -85,9 +107,8 @@ pub fn generate_static_prekeys_with_registration_id(
     generate(identity, device_id, registration_id, clock, false)
 }
 
-/// Generates the prekeys of one device with one one-time prekey, the form the
-/// skeleton's contact card carries (`pigeon-core`), for the device's own
-/// `registration_id`; otherwise as
+/// Generates the prekeys of one device with one one-time prekey in one bundle,
+/// for the device's own `registration_id`; otherwise as
 /// [`generate_static_prekeys_with_registration_id`].
 ///
 /// # Errors
@@ -112,43 +133,24 @@ fn generate(
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
     let created = Timestamp::from_epoch_millis(epoch_millis(clock)?);
     let mut rng = AbortingRng;
-    let signing_key = identity.curve_key();
-
-    let (signed_public, signed_private) = generate_pair()?;
-    let (kyber_public, kyber_private) = generate_kem_pair()?;
-    let signed_signature = signing_key.sign(signed_public.as_bytes())?;
-    let kyber_signature = signing_key.sign(kyber_public.as_bytes())?;
-
     let one_time = with_one_time
         .then(|| {
             let id = PreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
             generate_pair().map(|(public, private)| (id, public, private))
         })
         .transpose()?;
-    let signed_id = SignedPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
-    let kyber_id = KyberPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
-
-    let identity_public = identity.public_key()?;
-    let bundle = bundle_keys::build(&BundleParts {
-        registration_id: registration_id.get(),
+    let (signed, kyber) = new_static_pair(identity, created, None)?;
+    let public = static_bundle(
+        identity,
+        registration_id.get(),
         device_id,
-        one_time: one_time.as_ref().map(|(id, public, _)| OneTimePart {
+        &signed,
+        &kyber,
+        one_time.as_ref().map(|(id, public, _)| OneTimePart {
             id: u32::from(*id),
             key: *public,
         }),
-        signed: SignedPart {
-            id: u32::from(signed_id),
-            key: signed_public,
-            signature: signed_signature,
-        },
-        kyber: KyberPart {
-            id: u32::from(kyber_id),
-            key: kyber_public.clone(),
-            signature: kyber_signature,
-        },
-        identity: identity_public,
-    })?;
-    let public = PublicBundle::new(bundle, identity_public, device_id, None);
+    )?;
     let private = PrivatePrekeys {
         registration_id: registration_id.get(),
         device_id,
@@ -156,26 +158,87 @@ fn generate(
             .into_iter()
             .map(|(id, public, private)| OneTimePrekeySecret::new(id, public, private))
             .collect(),
-        signed: SignedPrekeySecret::new(
-            signed_id,
-            created,
-            signed_public,
-            signed_private,
-            signed_signature,
-        ),
-        kyber: KyberPrekeySecret::new(
-            kyber_id,
-            created,
-            kyber_public,
-            kyber_private,
-            kyber_signature,
-        ),
+        signed,
+        kyber,
+        retired: None,
     };
     Ok((public, private))
 }
 
+/// A new signed prekey and Kyber prekey, both signed with `identity` and
+/// created at `created`, with random ids in `1..=MAX_PREKEY_ID`. When
+/// `replaced` names the pair a rotation replaces, each new id differs from
+/// the replaced id of its kind (ADR 0014 section 2.6.1).
+fn new_static_pair(
+    identity: &IdentityPrivateKey,
+    created: Timestamp,
+    replaced: Option<StaticPrekeyIds>,
+) -> Result<(SignedPrekeySecret, KyberPrekeySecret), CryptoError> {
+    let mut rng = AbortingRng;
+    let signing_key = identity.curve_key();
+    let (signed_public, signed_private) = generate_pair()?;
+    let (kyber_public, kyber_private) = generate_kem_pair()?;
+    let signed_signature = signing_key.sign(signed_public.as_bytes())?;
+    let kyber_signature = signing_key.sign(kyber_public.as_bytes())?;
+    let signed_id = draw_prekey_id(&mut rng, replaced.map(|ids| ids.signed_prekey_id));
+    let kyber_id = draw_prekey_id(&mut rng, replaced.map(|ids| ids.kyber_prekey_id));
+    let signed = SignedPrekeySecret::new(
+        SignedPreKeyId::from(signed_id),
+        created,
+        signed_public,
+        signed_private,
+        signed_signature,
+    );
+    let kyber = KyberPrekeySecret::new(
+        KyberPreKeyId::from(kyber_id),
+        created,
+        kyber_public,
+        kyber_private,
+        kyber_signature,
+    );
+    Ok((signed, kyber))
+}
+
+/// A random prekey id in `1..=MAX_PREKEY_ID`, uniform over the ids other
+/// than `avoided` when one is given.
+fn draw_prekey_id(rng: &mut AbortingRng, avoided: Option<u32>) -> u32 {
+    match avoided {
+        None => rng.random_range(1..=MAX_PREKEY_ID),
+        Some(avoided) => id_other_than(rng.random_range(1..MAX_PREKEY_ID), avoided),
+    }
+}
+
+/// Maps `drawn`, from `1..MAX_PREKEY_ID`, one to one onto the ids of
+/// `1..=MAX_PREKEY_ID` other than `avoided`: the ids from `avoided` up move
+/// one step, so no id is drawn twice as often and `avoided` never comes out.
+const fn id_other_than(drawn: u32, avoided: u32) -> u32 {
+    if drawn >= avoided { drawn + 1 } else { drawn }
+}
+
+/// The bundle that publishes the static pair `signed` and `kyber` of the device,
+/// signed by `identity`, with `one_time` as its one-time prekey (or none).
+fn static_bundle(
+    identity: &IdentityPrivateKey,
+    registration_id: u32,
+    device_id: DeviceId,
+    signed: &SignedPrekeySecret,
+    kyber: &KyberPrekeySecret,
+    one_time: Option<OneTimePart>,
+) -> Result<PublicBundle, CryptoError> {
+    let identity_public = identity.public_key()?;
+    let bundle = bundle_keys::build(&BundleParts {
+        registration_id,
+        device_id,
+        one_time,
+        signed: signed.bundle_part(),
+        kyber: kyber.bundle_part(),
+        identity: identity_public,
+    })?;
+    Ok(PublicBundle::new(bundle, identity_public, device_id, None))
+}
+
 /// The public part of a device's prekeys: safe to publish, and all a peer
-/// needs to start a session with [`crate::session::Session::initiate_with_registration_id`].
+/// needs to start a session with [`crate::session::Session::initiate_to_device_with_registration_id`].
 ///
 /// Carries the device's identity key in canonical form (ADR 0001 section 2.9),
 /// at most one one-time prekey, and, when it was assembled from a verified
@@ -281,33 +344,54 @@ impl PublicBundle {
 }
 
 /// The private halves of a bundle, kept on the device that generated it: the
-/// signed and Kyber prekeys and any number of one-time prekeys.
+/// signed and Kyber prekeys, at most one retired pair (ADR 0014 section 2.6.1),
+/// and at most [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys, no id twice
+/// (every constructor and the merge keep that).
 ///
 /// The one-time, signed and Kyber private keys stay in wiped heap blocks
 /// (`OneTimePrekeySecret`, `SignedPrekeySecret`, `KyberPrekeySecret`)
-/// until [`crate::session::Session::accept`] builds the libsignal records from
-/// them. The records libsignal holds from then on are not wiped on drop
-/// (residual risks in ADR 0001 section 3; process hardening is the backstop).
-/// No `Debug`, `Clone` or `Serialize`. Borrowed by
-/// [`crate::session::Session::accept`], which leaves the set whole whatever
-/// becomes of the first message. The store keeps them only sealed under
-/// the root key: `PrivatePrekeys::seal` and `PrivatePrekeys::open` in
-/// `crate::local_protection::prekey_wrap` (card PS-420), which hold at most
-/// [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.
+/// until the open of a first message
+/// ([`crate::session::first_message::UnboundFirstMessage::open`]) builds the
+/// libsignal records from them. The records libsignal holds from then on are
+/// not wiped on drop (residual risks in ADR 0001 section 3; process hardening
+/// is the backstop). No `Debug`, `Clone` or `Serialize`. Borrowed by that
+/// open, which leaves the set whole whatever becomes of the first message. The
+/// store keeps them only sealed under the root key: `PrivatePrekeys::seal` and
+/// `PrivatePrekeys::open` in `crate::local_protection::prekey_wrap`, which hold
+/// at most [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.
 pub struct PrivatePrekeys {
     pub(crate) registration_id: u32,
     pub(crate) device_id: DeviceId,
     pub(crate) one_time: Vec<OneTimePrekeySecret>,
     pub(crate) signed: SignedPrekeySecret,
     pub(crate) kyber: KyberPrekeySecret,
+    /// The pair the last rotation replaced, until it is wiped; boxed, so the
+    /// set stays small when none is held.
+    pub(crate) retired: Option<Box<RetiredPrekeys>>,
 }
 
 impl PrivatePrekeys {
-    /// Adds the private halves of one-time prekeys made by
-    /// `crate::prekey_batch::generate_one_time_prekeys`, so a first message
-    /// that names one of them can be accepted.
-    pub fn add_one_time_prekeys(&mut self, one_time: PrivateOneTimePrekeys) {
-        self.one_time.extend(one_time.0);
+    /// Merges the private halves of a batch made by
+    /// `crate::prekey_batch::generate_one_time_prekeys` after the held ones,
+    /// so a first message that names one of them can be accepted.
+    ///
+    /// The held keys stay, in their order. All or nothing: a refused batch
+    /// leaves the set as it was and is dropped here (each secret is wiped).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::TooManyOneTimePrekeys`] when the set would hold more
+    /// than [`MAX_HELD_ONE_TIME_PREKEYS`]; [`CryptoError::DuplicateOneTimePrekeyId`]
+    /// when the batch repeats a held id or one of its own.
+    pub fn add_one_time_prekeys(
+        &mut self,
+        one_time: PrivateOneTimePrekeys,
+    ) -> Result<(), CryptoError> {
+        let PrivateOneTimePrekeys(mut batch) = one_time;
+        plaintext::check_holdable(self.one_time.iter().chain(&batch))
+            .map_err(NotEncodable::crypto_error)?;
+        self.one_time.append(&mut batch);
+        Ok(())
     }
 
     /// Drops the private half of the one-time prekey `id` and returns whether
@@ -324,6 +408,36 @@ impl PrivatePrekeys {
         let held = self.one_time.len();
         self.one_time.retain(|secret| u32::from(secret.id()) != id);
         self.one_time.len() != held
+    }
+
+    /// The ids of the current signed and Kyber prekeys, the ones the latest
+    /// bundle publishes.
+    #[must_use]
+    pub fn static_prekey_ids(&self) -> StaticPrekeyIds {
+        StaticPrekeyIds {
+            signed_prekey_id: u32::from(self.signed.id()),
+            kyber_prekey_id: u32::from(self.kyber.id()),
+        }
+    }
+
+    /// The public halves of the held one-time prekeys `ids`, in the order of
+    /// `ids`, for a batch that offers keys this device already holds again
+    /// (ADR 0014 section 2.6.1). `None` when any id is not held; the private
+    /// halves are not read or moved.
+    #[must_use]
+    pub fn one_time_public_halves(&self, ids: &[u32]) -> Option<Vec<OneTimePrekey>> {
+        ids.iter()
+            .map(|id| {
+                let secret = self
+                    .one_time
+                    .iter()
+                    .find(|secret| u32::from(secret.id()) == *id)?;
+                Some(OneTimePrekey {
+                    id: *id,
+                    public_key: secret.public_key().serialize(),
+                })
+            })
+            .collect()
     }
 
     /// The ids of the one-time prekeys whose private halves are held, in the
@@ -345,7 +459,13 @@ impl PrivatePrekeys {
 pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 
 #[cfg(test)]
+mod merge_tests;
+#[cfg(test)]
+mod public_halves_tests;
+#[cfg(test)]
 mod removal_tests;
+#[cfg(test)]
+mod rotation_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

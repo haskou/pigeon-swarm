@@ -1,51 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removal of a whole profile from the disk (card PS-865, holder decision
-//! SL-HOLD865, findings E5 and E6): the database, its `SQLite` sidecars, the
-//! key file, every locator and the T1 item, under the profile lock of that
-//! database.
+//! The removal of a whole profile from the disk: the database, its `SQLite` sidecars, the key
+//! file, every locator and the T1 item, under the profile lock of that database (ADR 0008
+//! sections 2.10 and 3).
 //!
-//! Why the order and the lock:
-//!
-//! - the lock is taken as `&mut ProfileLock` and the lock of another database
-//!   is refused before any file operation, as in every rewrite (`rewrite`
-//!   module). The caller hands over the lock of the profile it closed, so no
-//!   other process can open or create the profile between the close and the
-//!   removal and lose its files under it (finding E5);
-//! - the database and its sidecars go first, each tried even when another
-//!   fails; the key file goes only when every one of them went, because while
-//!   it is there the profile can still be opened, so a removal that stops half
-//!   way never leaves a database that nothing can unlock next to a path that
-//!   looks free (review SL-PS804 L3);
-//! - the locators of every kind go only after the key file: a locator removed
-//!   while its key file stays is key loss for tiers T0 and T1, a locator left
-//!   after the key file is harmless and holds no secret (finding E6);
-//! - each key file and locator goes with its temporaries (`<file>.tmp`,
-//!   `<file>.tmp-<n>`), which hold sealed wraps: the target of the removal
-//!   sweeps them first (`pigeon_platform::key_files`, card PS-871), so a file
-//!   that is gone has none left, and one that cannot go keeps its file;
-//! - a profile whose T1 attempt list still holds an entry that is not retired is
-//!   not removed ([`StoreError::KeyStoreNotReady`], card PS-967, user decision
-//!   2026-11-05): an item may still land under that name, and the list is the
-//!   only record of it. The check only reads; the entry the live locator holds is
-//!   dropped once the store answered, so a profile whose only entry is live goes;
-//! - **the T1 item goes with the profile** (card PS-963, holder SL-HOLD-PS963-r2
-//!   3/7, ADR 0008 section 2.3 rule 7 (d)). Before anything is written, a locator
-//!   of kind `0x10` that decodes makes the removal ask the store whether it is
-//!   there: a store that answers `Temporary` refuses with nothing written or
-//!   removed. After the key file, the name of that locator is listed with origin
-//!   `0x02` (the file goes only after the listing returned), and the one clean-up
-//!   of the list removes the item and retires the name. The key file is the
-//!   commit: from there on the removal answers a [`ProfileRemoved`], never an
-//!   error, and a name it could not finish stays on the disk for the next
-//!   clean-up at this path (ADR 0008 section 3, the residual of card PS-963);
-//! - a clearing lists the name the same way once its key file went and asks the
-//!   store nothing: the item goes at the clean-up of the next creation (card
-//!   PS-959 P3). Removing the item first was rejected: a file removal that fails
-//!   after the item went would leave a database nothing can unlock, with no retry;
-//! - the lock sidecar `<db>.lock` is never removed: no target can name it
-//!   (`pigeon_platform::key_files::SiblingFile` has no form for it), and
-//!   removing it would let
-//!   two openers lock two different files of one name.
+//! The order keeps the profile openable until nothing can be lost: the lock of another database is
+//! refused before any file operation; the database and its sidecars go first, the key file only
+//! when all of them went, the locators only after the key file; each file goes with its
+//! temporaries, which hold sealed wraps. A profile whose T1 attempt list holds an entry that is not
+//! retired is not removed ([`KeyFileError::KeyStoreNotReady`]). The T1 item goes with the profile
+//! (ADR 0008 section 2.3 rule 7 (d)): after the key file (the commit) its name is listed with
+//! origin `0x02` before the file goes, and the one clean-up of the list removes the item. A
+//! clearing removes only what the files prove to be a creation's leftover (module
+//! `incomplete_creation`). `<db>.lock` is never removed. Reasons: ADR 0008 section 2.10.
 
 use pigeon_platform::key_files::SiblingFile;
 use pigeon_platform::keystore::{Availability, FactorKind, FactorSource};
@@ -53,23 +19,26 @@ use pigeon_platform::profile_lock::ProfileLock;
 
 use super::KeyFiles;
 use super::attempts::T1_KIND;
+use super::locator::kinds_with_a_locator;
 use super::superseded::StrayT1;
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
 /// The files `SQLite` may leave next to a database.
 const DATABASE_SIDECARS: [SiblingFile; 3] =
     [SiblingFile::Wal, SiblingFile::Shm, SiblingFile::Journal];
 
-/// The hardware kinds that have a locator (ADR 0008 section 2.8, tier T0),
-/// removed plainly, each tried. The locator of kind `0x10` is never in this
-/// loop: it goes only after its name is listed (holder SL-HOLD-PS963-r2 3/7 H3r).
-const HARDWARE_KINDS: [u8; 4] = [0x01, 0x02, 0x03, 0x04];
+/// The hardware kinds that have a locator (ADR 0008 section 2.8, tier T0):
+/// every kind with a locator but `0x10`, removed plainly, each tried. The
+/// locator of kind `0x10` is never in this loop: it goes only after its name is
+/// listed.
+fn hardware_kinds() -> impl Iterator<Item = u8> {
+    kinds_with_a_locator().filter(|kind| *kind != T1_KIND)
+}
 
-/// How a profile removal ended once its key file was gone (holder
-/// SL-HOLD-PS963-r2 3/7 H3r). Data-free: it names no file and no item. Ranked
-/// from the worst: [`Self::T1ItemKept`], [`Self::UnusableT1LocatorKept`],
-/// [`Self::LocatorKept`], [`Self::Complete`]; the worst one that applies is
-/// answered.
+/// How a profile removal ended once its key file was gone. Data-free: it names
+/// no file and no item. Ranked from the worst: [`Self::T1ItemKept`],
+/// [`Self::UnusableT1LocatorKept`], [`Self::LocatorKept`], [`Self::Complete`];
+/// the worst one that applies is answered.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileRemoved {
@@ -89,8 +58,7 @@ pub enum ProfileRemoved {
     LocatorKept,
 }
 
-/// What became of the locator of kind `0x10` once no key file names it (holder
-/// SL-HOLD-PS963-r2 2/7 W2).
+/// What became of the locator of kind `0x10` once no key file names it.
 enum T1Settled {
     /// There was none; the sweep of the temporaries a crashed write of it left
     /// answered this.
@@ -102,37 +70,34 @@ enum T1Settled {
 }
 
 impl KeyFiles<'_> {
-    /// Removes the profile of this database and its T1 item: the database and
-    /// its sidecars, then the key file, then the locators, then the item through
-    /// `source` (see the module documentation for why in that order). A missing
-    /// file is not a failure. The product passes
-    /// `pigeon_platform::keystore::os_keychain_source()`.
+    /// Removes the profile of this database and its T1 item, in the order of the
+    /// module documentation. A missing file is not a failure. The product passes
+    /// `pigeon_platform::keystore::os_keychain_source()` as `source`.
     ///
-    /// `lock` must be the lock of this database, and the database must be
-    /// closed (an open database cannot be removed on every platform); the
-    /// caller releases the lock only after this returns.
+    /// `lock` must be the lock of this database, and the database must be closed
+    /// (an open database cannot be removed on every platform); the caller releases
+    /// the lock only after this returns.
     ///
-    /// The order under the lock (holder SL-HOLD-PS963-r2 3/7 H2r): (1) the lock;
-    /// (2) the kind of `source`; (3) the pending check of the attempt list, which
-    /// only reads; (4) the locator of kind `0x10`, read with its cap: only when it
-    /// decodes is `source` asked, once, whether the store is there; (5) the live
-    /// entry dropped, or the temporaries of the list swept; (6) the database and
-    /// its sidecars; (7) the key file, the commit; (8) the hardware locators, each
-    /// tried; (9) the name of the locator of kind `0x10` listed, then its file
-    /// removed; (10) when a name was listed, one [`KeyFiles::clean_up_attempts`]
-    /// with `source`, which removes at most that item (the pending check left no
-    /// other entry). Nothing is written or removed before step 5.
+    /// Steps: (1) the lock; (2) the kind of `source`; (3) the pending check of the
+    /// attempt list, read only; (4) the `0x10` locator, read with its cap: only when
+    /// it decodes is `source` asked, once, whether the store is there; (5) the live
+    /// entry dropped, or the list's temporaries swept; (6) the database and its
+    /// sidecars; (7) the key file, the commit; (8) the hardware locators, each tried;
+    /// (9) the `0x10` name listed, then its file removed; (10) one
+    /// [`KeyFiles::clean_up_attempts`] when a name was listed, which removes at most
+    /// that item (the pending check left no other entry). Nothing is written or
+    /// removed before step 5.
     ///
     /// # Errors
     ///
     /// Only before the key file went, with the key file and every locator kept:
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation;
-    /// [`StoreError::KindMismatch`] before any read when `source` is not of kind
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation;
+    /// [`KeyFileError::KindMismatch`] before any read when `source` is not of kind
     /// `os-keychain`; with nothing written or removed,
-    /// [`StoreError::KeyStoreNotReady`] while an attempt entry is not retired or
-    /// when the store answers `Temporary`, [`StoreError::AttemptListMalformed`] or
+    /// [`KeyFileError::KeyStoreNotReady`] while an attempt entry is not retired or
+    /// when the store answers `Temporary`, [`KeyFileError::AttemptListMalformed`] or
     /// the error of an unreadable key file or T1 locator while the list exists (an
-    /// unknown live state, card PS-967), and [`StoreError::Io`] when the locator
+    /// unknown live state), and [`StoreError::Io`] when the locator
     /// of kind `0x10` cannot be read; [`StoreError::Io`] when the list cannot be
     /// written, a database file cannot go (every other one was still tried) or the
     /// key file cannot go.
@@ -143,7 +108,7 @@ impl KeyFiles<'_> {
     ) -> Result<ProfileRemoved, StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
         if source.kind() != FactorKind::OsKeychain {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         let pending = self.pending_attempts_of_a_removal()?;
         self.refuse_a_store_that_is_not_ready(source)?;
@@ -160,58 +125,60 @@ impl KeyFiles<'_> {
         })
     }
 
-    /// Removes what a creation that did not finish left behind: the staging
-    /// database and its journal, the key file, then the locator of every kind,
-    /// only when no database file (a regular file at the database path, read
-    /// through [`FileSystem::is_regular_file`](super::FileSystem::is_regular_file))
-    /// is there, checked under `lock` (cards PS-865 and PS-866: the leftovers
-    /// of a new device's activation that failed or crashed, `new_device_draft`).
-    /// With the database there, the key file is the one that opens it and
-    /// nothing is removed; anything else at the path (a directory an
-    /// activation could not rename onto) is no database.
+    /// Removes what a creation that did not finish left behind, only when the
+    /// files at the path prove it ([`KeyFiles::find_incomplete_creation`], read
+    /// under `lock`): no database file, and no key file or a key file beside its
+    /// staging database `<db>.creating`. With the database there, the key file is
+    /// the one that opens it; with a key file and no staging database, the
+    /// database was moved away and the key file is its only wrap; either way
+    /// nothing is removed. Anything else at the database path (a directory an
+    /// activation could not rename onto) is no database. Callers: the creation of
+    /// a profile and the activation of a new device (`pigeon-sdk`).
+    ///
+    /// The order once the proof holds: the key file first (its target sweeps its
+    /// temporaries), then the locators, then the staging database and its journal
+    /// last, so a clearing stopped half way never leaves a key file without the
+    /// staging database that proves it is a leftover. A key file that cannot go
+    /// keeps every locator and the staging files.
     ///
     /// Held from before the check until after the last removal, `lock` keeps
-    /// every other creator of this profile out: a creation in flight in
-    /// another process holds it, so its key file is never taken for a
-    /// leftover (holder decision SL-HOLD865, finding E7).
+    /// every other creator of this profile out: a creation in flight in another
+    /// process holds it, so its key file is never taken for a leftover.
     ///
-    /// Only once the key file went: the hardware locators, each tried, then the
-    /// locator of kind `0x10`, whose name is listed with origin `0x02` before its
-    /// file goes (card PS-963, holder SL-HOLD-PS963-r2 3/7 H4r). Clearing an
-    /// incomplete creation keeps the list: it refuses nothing for a pending list
-    /// and drops, rewrites or removes no entry (a name already listed, of either
-    /// origin, is left as it is with no write, 8/7 item 3); its one write lists
-    /// the name of the locator of kind `0x10` it
-    /// removes; a list it cannot write (full, malformed) keeps that locator. It
-    /// asks the credential store nothing: the next creation at this path inherits
-    /// the entries, and its clean-up removes their items (card PS-959 P3).
+    /// Once the key file went: the hardware locators, each tried, then the `0x10`
+    /// locator, listed with origin `0x02` (a `0x01` entry rewritten, spec section
+    /// 3.15.7) before its file goes; a list it cannot write (full, malformed) keeps
+    /// that locator. The clearing refuses nothing for a pending list, drops no entry
+    /// and asks the credential store nothing: the next creation at this path
+    /// inherits the entries, and its clean-up removes their items.
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
-    /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
-    /// with nothing removed when the database file is there;
-    /// [`StoreError::Io`] with nothing removed when the database path cannot
-    /// be read; otherwise the first failure of the staging files and the key
-    /// file, each tried, as [`StoreError::Io`] (every locator is kept after a
-    /// failure on the key file); then the listing of the locator of kind `0x10`
-    /// ([`StoreError::LocatorUnusable`], [`StoreError::AttemptListFull`],
-    /// [`StoreError::AttemptListMalformed`], the locator kept), which outranks a
+    /// With nothing read, written or removed:
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when
+    /// `lock` is not the lock of this database. With nothing removed or written:
+    /// the refusals of [`KeyFiles::find_incomplete_creation`]
+    /// ([`StoreError::StorageMissingOrPresent`], [`KeyFileError::KeyFileWithoutDatabase`],
+    /// [`StoreError::Io`] of a name that cannot be read). Then [`StoreError::Io`]
+    /// when the key file cannot go, with every locator and the staging files kept;
+    /// then the first failure of the staging files, each tried, as
+    /// [`StoreError::Io`]; then the listing of the locator of kind `0x10`
+    /// ([`KeyFileError::LocatorUnusable`], [`KeyFileError::AttemptListFull`],
+    /// [`KeyFileError::AttemptListMalformed`], the locator kept), which outranks a
     /// failed hardware locator; then [`StoreError::Io`] of a hardware locator, of
     /// the listing or of the removal of the listed locator.
     pub fn clear_incomplete_creation(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
-        self.refuse_a_database_file()?;
+        self.find_incomplete_creation()?;
+        self.files.remove(Self::key_file_target(lock))?;
+        let locators = self.clear_the_locators(lock);
+        // Last: the staging database is the proof of a leftover while a key file
+        // is there (module `incomplete_creation`).
         let staging = self.remove_staging_files(lock);
-        let key_file = self
-            .files
-            .remove(Self::key_file_target(lock))
-            .map_err(StoreError::from);
-        let locators = key_file.and_then(|()| self.clear_the_locators(lock));
         staging.and(locators)
     }
 
-    /// Step 4 of [`KeyFiles::remove_profile`]: [`StoreError::KeyStoreNotReady`]
+    /// Step 4 of [`KeyFiles::remove_profile`]: [`KeyFileError::KeyStoreNotReady`]
     /// when the locator of kind `0x10` decodes and the store answers `Temporary`.
     /// No locator, or an unusable one, asks the store nothing.
     fn refuse_a_store_that_is_not_ready(
@@ -219,9 +186,11 @@ impl KeyFiles<'_> {
         source: &dyn FactorSource,
     ) -> Result<(), StoreError> {
         match self.read_the_t1_locator() {
-            Ok(None) | Err(StoreError::LocatorUnusable) => Ok(()),
+            Ok(None) | Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)) => Ok(()),
             Ok(Some(_)) => match source.available() {
-                Availability::Temporary(_) => Err(StoreError::KeyStoreNotReady),
+                Availability::Temporary(_) => {
+                    Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
+                }
                 Availability::Present | Availability::Absent => Ok(()),
             },
             Err(error) => Err(error),
@@ -240,7 +209,9 @@ impl KeyFiles<'_> {
             Ok(T1Settled::Absent(Err(_))) => return ProfileRemoved::LocatorKept,
             Ok(T1Settled::Removed) => false,
             Ok(T1Settled::FileKept(_)) => true,
-            Err(StoreError::LocatorUnusable) => return ProfileRemoved::UnusableT1LocatorKept,
+            Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)) => {
+                return ProfileRemoved::UnusableT1LocatorKept;
+            }
             // Not listed: the name stays in its locator file.
             Err(_) => return ProfileRemoved::T1ItemKept,
         };
@@ -263,9 +234,11 @@ impl KeyFiles<'_> {
         match (t1, hardware) {
             (
                 Err(
-                    error @ (StoreError::LocatorUnusable
-                    | StoreError::AttemptListFull
-                    | StoreError::AttemptListMalformed),
+                    error @ StoreError::KeyFile(
+                        KeyFileError::LocatorUnusable
+                        | KeyFileError::AttemptListFull
+                        | KeyFileError::AttemptListMalformed,
+                    ),
                 ),
                 _,
             )
@@ -274,16 +247,15 @@ impl KeyFiles<'_> {
         }
     }
 
-    /// The locator of kind `0x10` with no key file (holder SL-HOLD-PS963-r2 2/7
-    /// W2): its name listed through the entry without a key file, then its file
-    /// removed, only on [`StrayT1::Listed`]. On an error the file is kept. Used by
-    /// the removal and the clearing only: a record never removes it.
+    /// The locator of kind `0x10` with no key file: its name listed through the
+    /// entry without a key file, then its file removed, only on
+    /// [`StrayT1::Listed`]; kept on an error. Used by the removal and the clearing
+    /// only: a record never removes it.
     ///
-    /// With no file, its target is still removed: that sweeps only the
-    /// temporaries a crashed write of it left (card PS-871, every locator goes with
-    /// its temporaries). Each of them names an item that is listed (its writers
-    /// write only the name of a listed attempt, and the entry goes only after the
-    /// rename) or already removed, so no name is lost.
+    /// With no file, its target is still removed, which sweeps the temporaries of
+    /// a crashed write. Each names an item that is listed (its writers write only a
+    /// listed attempt's name, the entry goes only after the rename) or removed, so
+    /// no name is lost.
     fn settle_a_t1_locator_without_a_key_file(
         &self,
         lock: &mut ProfileLock,
@@ -317,7 +289,7 @@ impl KeyFiles<'_> {
     /// returned after the last attempt.
     fn remove_the_hardware_locators(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         let mut first_failure = None;
-        for kind in HARDWARE_KINDS {
+        for kind in hardware_kinds() {
             if let Err(failure) = self.files.remove(Self::locator_target(lock, kind)) {
                 first_failure.get_or_insert(failure);
             }

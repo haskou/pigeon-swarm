@@ -51,7 +51,7 @@ const LIBSIGNAL_SIGNING_CONTEXTS: &[LibsignalSigningContext] = &[
         parts: &[&[0x05]],
     },
     LibsignalSigningContext {
-        name: "Kyber prekey: serialized `KeyType::Kyber1024` public key (rust/protocol/src/kem.rs)",
+        name: "Kyber prekey, round 3 (always built, refused by Pigeon): `KeyType::Kyber1024` (rust/protocol/src/kem.rs)",
         parts: &[&[0x08]],
     },
     LibsignalSigningContext {
@@ -59,7 +59,7 @@ const LIBSIGNAL_SIGNING_CONTEXTS: &[LibsignalSigningContext] = &[
         parts: &[&[0x07]],
     },
     LibsignalSigningContext {
-        name: "Kyber prekey, cargo feature `mlkem1024` (off): `KeyType::MLKEM1024`",
+        name: "Kyber prekey, cargo feature `mlkem1024` (Pigeon's prekeys): serialized `KeyType::MLKEM1024` public key",
         parts: &[&[0x0A]],
     },
     LibsignalSigningContext {
@@ -144,7 +144,7 @@ mod tests {
                 "`{}`",
                 domain.escape_ascii()
             );
-            // PS-020: the identity records travel as protobuf too.
+            // the identity records travel as protobuf too.
             assert!(<IdentityDoc as prost::Message>::decode(domain).is_err());
             assert!(<DeviceList as prost::Message>::decode(domain).is_err());
             assert!(<Profile as prost::Message>::decode(domain).is_err());

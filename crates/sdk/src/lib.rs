@@ -1,133 +1,153 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Stable public API and event stream.
 //!
-//! Skeleton slice (PS-016): [`Messenger`] publishes an inbox on a node and
-//! sends an end-to-end encrypted message to a contact card; [`Receiver`] reads
-//! the inbox. The domain rules live in `pigeon-core`; this crate adds the
-//! network:
+//! The use cases of a device over the ports of [`port`], on the rules of `pigeon-core`. Map:
+//! account and device lists: [`identity`], [`recovery`], [`linking_code`], [`linking`],
+//! [`new_device_draft`], [`revocation`], [`own_devices`], `own_list`, [`own_recheck`],
+//! `device_account`; messages and contacts: [`messenger`], [`contacts`], [`contact_card`],
+//! `registration` (ADR 0021 section 2.3), `peer`; the owned `'static` handle for a binding or a
+//! client, which runs a profile on a thread of its own: [`handle`] (ADR 0028 section 2.9); storage:
+//! [`profile`] (spec section 3.3), `mailbox_vault` (ADR 0021 section 2.1); network: [`port`],
+//! [`error`], [`directory`], [`node_roles`] (ADR 0021 section 2.13). The adapters of the node ports
+//! are a crate of their own (ADR 0028 section 2.4).
 //!
-//! - [`contacts`]: a contact with the signed records the profile last accepted,
-//!   verified again on load and handed to [`peer`] as its pins (PS-446);
-//! - [`mailbox_vault`]: where the mailbox keys of the device live, sealed in the
-//!   store, one mailbox key and write key per network (ADR 0021 section 2.1); the
-//!   device authentication key is no mailbox key any more, so a messenger can
-//!   register only a fresh mailbox key (PS-501; the rule of PS-392 reversed);
-//! - [`node_roles`]: which reachable node takes the own-mailbox connections
-//!   (class U) and which the outbound ones (class N), different nodes whenever
-//!   two are reachable (ADR 0021 section 2.13);
-//! - `registration`: registering a mailbox on its class U node and rotating to
-//!   the next version when the node refuses the record (ADR 0021 section 2.3);
-//! - [`profile`]: the profile of a device on disk, opened with the local password
-//!   (spec §3.3), which yields its `DeviceState`;
-//!   `Profile::inbox` yields a `ProfileInbox`, whose `open_or_link` and
-//!   [`Receiver::poll`] (which ask the one linking state of the profile, PS-725
-//!   and PS-730) are the only public ways to read the own mailbox: they ask the
-//!   linking handler first (PS-697) and then the crate-private `open` (PS-482, replacing
-//!   `open_from_device`; crate-private since PS-716). A first message carries
-//!   the sender's signed records and its session binding, `open` verifies them
-//!   with no node lookup, stores the sender as a contact and spends the
-//!   one-time prekey in one database transaction, and only then returns the
-//!   plaintext (ADR 0011 section 2.6). `ReceiveError` gained `Records` and
-//!   `NoActiveHolder` for that;
-//! - [`port`]: the traits the use cases need from a node connection (the two
-//!   mailbox classes and the directory);
-//! - `transport`: one authenticated `libp2p` connection, shared by the adapters;
-//! - [`libp2p_node`]: the adapter that speaks `/pigeon/mailbox/1` over libp2p,
-//!   and only that version;
-//! - `pigeon_net::mailbox_v1`: the request-response framing used by that adapter;
-//! - [`directory_node`]: the same for
-//!   `/pigeon/directory/0` (ADR 0014), on the wire layer of `pigeon-net`;
-//! - [`directory`]: typed calls of that protocol;
-//! - [`identity`]: create an identity, show its seed once, publish its records
-//!   and prekeys (flow F01), and, as an owner device, publish the merged `DeviceList` v+1 when a
-//!   received list carries a tombstone the served one lacks, or the node
-//!   answered `STALE` or `CONFLICT` (`DeviceIdentity::reconcile_device_list`,
-//!   ADR 0014 follow-up F6, card PS-593);
-//! - [`linking_code`]: the `psw1` text code of a device-linking invitation, one
-//!   writer and one parser (ADR 0025 section 2.4);
-//! - [`linking`]: the invitation of the new device: publish first, show the code,
-//!   poll the intro queue, restart on `DENIED`, close on success, cancel and
-//!   expiry (ADR 0025, flow F06 part 1);
-//! - [`recovery`]: recover the identity on a new device with the seed: fetch and
-//!   verify the `IdentityDoc` and `DeviceList`, refuse a seed no node knows,
-//!   list the device under the lowest free id and publish its bundle, or go on
-//!   from the kept profile when the recovery stopped after the node took the
-//!   list (flow F08, cards PS-026 and PS-693);
-//! - [`peer`]: fetch the records and the bundle of a peer device and verify
-//!   them, the first step of a session with it.
-//!
-//! Module graph, without cycles: [`error`] ← [`port`] ← `registration` ←
-//! [`messenger`] (which also uses [`mailbox_vault`] and [`node_roles`]);
-//! `pigeon_net` codecs ← {[`libp2p_node`], [`directory_node`]} (which
-//! implement [`port`]) ← `transport`;
-//! [`port`] ← [`directory`] ← {[`identity`], [`peer`]};
-//! [`linking_code`] ← [`linking`] (which uses [`port`] and is implemented by
-//! [`libp2p_node`]).
+//! The own mailbox is read only through `ProfileInbox::open_or_link` and [`Receiver::poll`], which
+//! ask the linking state first (ADR 0025 section 2.8.4, rule A1). The witnesses of the port methods
+//! ([`port::SendPermit`], [`port::PreActivationPermit`], [`port::ViaClient`]; ADR 0027 sections 2.2
+//! and 2.4) are defined beside their only makers and re-exported by [`port`].
 
-#![deny(missing_docs)]
+#![deny(missing_docs, clippy::exhaustive_enums, clippy::exhaustive_structs)]
 
+// `faulty.rs` is also included by the integration tests, where this crate is `pigeon_sdk`; the
+// alias lets the one file name its imports the same way in both.
+#[cfg(test)]
+extern crate self as pigeon_sdk;
+
+pub mod contact_card;
 pub mod contacts;
+mod device_account;
 pub mod directory;
-pub mod directory_node;
 pub mod error;
 #[cfg(test)]
-mod hedge_probe;
-pub mod identity;
+pub mod faulty;
 #[cfg(test)]
-mod kdf_slots;
-pub mod libp2p_node;
+#[path = "faulty/mailbox/tests.rs"]
+mod faulty_mailbox_tests;
+#[cfg(test)]
+#[path = "faulty/tests.rs"]
+mod faulty_tests;
+pub mod handle;
+#[cfg(test)]
+mod hedge_probe;
+#[cfg(test)]
+mod hook_slot;
+mod identifiers;
+pub mod identity;
 pub mod linking;
 pub mod linking_code;
-pub mod mailbox_vault;
+pub(crate) mod mailbox_vault;
 pub mod messenger;
 pub mod new_device_draft;
 pub mod node_roles;
+pub mod own_devices;
 pub(crate) mod own_list;
 pub mod own_recheck;
-pub mod peer;
+mod peer;
 pub mod port;
 pub mod profile;
+mod public_profile;
 pub mod recovery;
 pub(crate) mod registration;
 pub mod revocation;
 #[cfg(test)]
 mod scripted;
+mod size_class;
+#[cfg(test)]
+mod test_broken_records;
+#[cfg(test)]
+mod test_file_system;
 #[cfg(test)]
 mod test_files;
 #[cfg(test)]
+mod test_mesh;
+#[cfg(test)]
+mod test_network;
+#[cfg(test)]
+mod test_open_files;
+#[cfg(test)]
+mod test_profile_net;
+#[cfg(test)]
+mod test_seed;
+#[cfg(test)]
 mod test_signing;
-pub(crate) mod transport;
+#[cfg(test)]
+mod test_type_probes;
+#[cfg(test)]
+mod test_wait;
+mod text_display;
+mod verified_own_list;
 
+/// The number of display groups the 64 seed characters are split into (ADR 0001 section 2.14,
+/// "Seed confirmation"): the value of the account creation of `pigeon-crypto`.
+pub const SEED_GROUP_COUNT: usize = pigeon_crypto::creation::GROUP_COUNT;
+/// The seed characters per display group, before the check letter of the group (spec section
+/// 3.13.1).
+pub const SEED_GROUP_LEN: usize = pigeon_crypto::creation::GROUP_LEN;
+/// The most one-time prekeys one publication carries (ADR 0014 section 2.8): the wire limit of
+/// `pigeon-proto`.
+pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize =
+    pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+
+pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
+pub use device_account::DeviceAccount;
+pub use handle::{
+    CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, Handle, HandleError,
+    HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
+    LinkingStatus, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
+    TypedSafetyNumber,
+};
+pub use identifiers::{
+    AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,
+    IdentityPqPublicKey, IdentityPublicKey, LinkingTemporaryId, NetworkId, RecordKind,
+    RegistrationId, RemoteDevice, SafetyNumber, VerifiedDeviceList, VerifiedIdentityDoc,
+};
 pub use identity::{
     AccountCreation, Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity,
     PublishRequest, Published, ReconcileError, Reconciled, begin_identity,
 };
-pub use libp2p_node::Libp2pConnector;
-pub use linking::{Invitation, LinkingError, PollOutcome, connect_to_node};
+pub use linking::{
+    Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
+};
 pub use linking_code::{LinkingCode, LinkingCodeError};
-pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
-pub use messenger::{Messenger, Receiver};
+pub use messenger::{
+    DeliveryState, DroppedReason, FailedReason, MessageId, Messenger, OutboxCap, QueuedCopyRef,
+    Receiver, ResendReport,
+};
 pub use node_roles::NodeRoles;
-pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};
-pub use pigeon_core::{account::Account, contact::ContactCard, own_list::VerifiedOwnList};
-pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
-pub use pigeon_crypto::identity_records::device_list::observation::notice::{
-    NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
-};
+pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
+pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_crypto::random::check_generator;
-pub use pigeon_crypto::{
-    device::DeviceId, device_fingerprint::DeviceFingerprint, registration_id::RegistrationId,
-};
-pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-pub use pigeon_proto::identity_records::NetworkId;
-pub use pigeon_store::device_state::DeviceState;
-pub use pigeon_store::own_device_notices::{ChangeId, NoticeId, StoredNotice};
 pub use profile::{
-    AuthorizationError, AuthorizationMethod, InboxError, InboxOutcome, Profile, ProfileError,
-    UserAuthorization,
+    AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome, MessageSender,
+    Profile, ProfileError, RotationDelay, RotationDelayError, UserAuthorization,
+    contact_device_notices::{
+        ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice, ContactDevicesRemoved,
+    },
+    environment::UnlockBudget,
     own_exit::OwnExitError,
-    own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
+    own_observation::{
+        AnswerError, ChangeId, NoticeAnswer, NoticeAnswerState, NoticeId, OwnDeviceEvent,
+        OwnDeviceEvents, OwnDeviceNotice, OwnDeviceNoticeKind, StoredNotice,
+    },
+    prekeys::PublicationStatus,
+};
+pub use public_profile::{
+    ContactProfileFetch, OwnProfile, PictureView, ProfileEdit, ProfilePicture, PublicProfile,
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
+pub use registration::{PendingRotation, RotationRetryCause};
 pub use revocation::{RevocationError, Revoked};
+pub use size_class::SizeClass;
+pub use text_display::{escape_for_terminal, lowercase_hex};
+pub use verified_own_list::VerifiedOwnList;

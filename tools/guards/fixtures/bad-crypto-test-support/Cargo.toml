@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-611): the `test-support` feature of pigeon-crypto is
+# Guard fixture: the `test-support` feature of pigeon-crypto is
 # enabled outside [dev-dependencies] by a normal dependency entry and by a
 # feature forward. The dev-dependency of pigeon-sdk enables it too and must
 # not be reported.

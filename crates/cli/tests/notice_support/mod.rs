@@ -1,33 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test-only: an account whose first device has a change to report (card
-//! PS-805). A real `pigeon-node` serves the account; its first device is made
-//! and published through the `sdk` (Argon2id at its production cost, real
-//! signatures); a second device recovers from the seed and lists itself, so the
-//! `DeviceList` the node serves differs from the one the first device knows. The
-//! first device then observes the served list through the public check of the
-//! `sdk`, which is how the core raises a notice. The `cli` is not involved in
-//! raising it.
+//! Test-only: an account whose first device has a change to report. A real `pigeon-node` serves the
+//! account; its first device is made and published through the `sdk` (real Argon2id, real
+//! signatures); a second device recovers from the seed and lists itself, so the `DeviceList` the
+//! node serves differs from the one the first device knows. The first device then observes the
+//! served list through the public check of the `sdk`, which is how the core raises a notice. The
+//! `cli` is not involved in raising it.
 //!
 //! One copy serves the integration tests (`tests/notices.rs`) and the unit
-//! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared).
+//! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared). Every
+//! profile here is made and opened in the environment the including crate root
+//! names (`notice_fixture_environment`): the unit tests, which run the commands
+//! in process, give the test cost of the commands; `tests/notices.rs`, which
+//! spawns the product binary, gives the product cost (ADR 0002 section 2.3).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
+// The node helper of `pigeon-libp2p-client`, shared with these tests (ADR 0028 section 2.4).
+#[path = "../../../libp2p-client/tests/support/node_process.rs"]
 pub mod node_process;
 
 use std::path::{Path, PathBuf};
 
-use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Account, Confirmation, DeviceFingerprint, Libp2pConnector, OwnDeviceEvents, Profile,
-    PublishRequest, RegistrationId, SEED_GROUP_LEN, begin_identity, begin_recovery,
+    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, OwnDeviceEvents, Profile,
+    PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
     own_recheck::{UniformDraw, check_own_device_list},
+    recovery::begin_recovery_in,
 };
 
 use self::node_process::NodeProcess;
+
+/// The device key of the SDK as the lower crates hold it, through its bytes: the SDK offers no
+/// conversion, and the records the tests read are built below it.
+pub fn lower_key(
+    key: &pigeon_sdk::DeviceAuthPublicKey,
+) -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
+    pigeon_crypto::device_auth::DeviceAuthPublicKey::from_serialized(&key.serialize()).unwrap()
+}
+
+/// The device key of the lower crates as the SDK names it, through its bytes.
+pub fn sdk_key(
+    key: &pigeon_crypto::device_auth::DeviceAuthPublicKey,
+) -> pigeon_sdk::DeviceAuthPublicKey {
+    pigeon_sdk::DeviceAuthPublicKey::from_serialized(&key.serialize()).unwrap()
+}
+
+/// The device id of the lower crates as the SDK names it.
+pub fn sdk_device(id: pigeon_crypto::device::DeviceId) -> pigeon_sdk::DeviceId {
+    pigeon_sdk::DeviceId::new(id.get()).unwrap()
+}
 
 /// The network the node serves and the first device enters.
 const NETWORK: &[u8] = b"public";
@@ -38,7 +63,7 @@ const PREKEYS: usize = 3;
 
 /// The password of every profile of the fixture. The marker lets a test prove
 /// that no output carries it.
-pub const PASSWORD: &str = "PS805-PASSWORD-MARKER notice fixture";
+pub const PASSWORD: &str = "PASSWORD-MARKER notice fixture";
 
 /// A node with an account of two devices, and the first device's profile on
 /// disk, closed. The first device has not observed the second one yet.
@@ -57,7 +82,9 @@ pub struct Fixture {
     pub directory: tempfile::TempDir,
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+/// A multi-thread runtime like the product binary's, for the test that drives
+/// the `sdk` against the node.
+pub fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -70,8 +97,11 @@ pub struct OneDevice {
     pub node: NodeProcess,
     /// The address of the node, ending in `/p2p/<peer-id>`.
     pub address: String,
-    /// The recovery seed text of the account.
+    /// The recovery seed text of the account: the 64 characters of the seed.
     pub seed: String,
+    /// The seed as `create-identity` showed it: 80 characters, each group of
+    /// four followed by its check letter.
+    pub checked_seed: String,
     /// The profile of the first device.
     pub first_profile: PathBuf,
     /// The directory of the profile.
@@ -80,7 +110,12 @@ pub struct OneDevice {
 
 /// Starts a node that takes new identities for the network `public`.
 fn identity_node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
+    identity_node_with(&[])
+}
+
+/// As [`identity_node`], with `extra` flags of the node.
+pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
+    let mut flags = vec![
         "--allow-new-mailboxes",
         "--max-mailboxes",
         "16",
@@ -89,7 +124,9 @@ fn identity_node() -> (NodeProcess, String) {
         "10",
         "--served-network",
         NETWORK_HEX,
-    ]);
+    ];
+    flags.extend_from_slice(extra);
+    let node = NodeProcess::spawn_with(&flags);
     let address = node.address();
     (node, address)
 }
@@ -100,11 +137,13 @@ pub fn account_with_one_device() -> OneDevice {
     let (node, address) = identity_node();
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
-    let seed = runtime().block_on(create_first_device(&address, &first_profile));
+    let SeedTexts { canonical, checked } =
+        runtime().block_on(create_first_device(&address, &first_profile));
     OneDevice {
         node,
         address,
-        seed,
+        seed: canonical,
+        checked_seed: checked,
         first_profile,
         directory,
     }
@@ -118,10 +157,10 @@ pub fn account_with_a_second_device() -> Fixture {
     let first_profile = directory.path().join("first.db");
     let second_profile = directory.path().join("second.db");
     let seed = runtime().block_on(async {
-        let seed = create_first_device(&address, &first_profile).await;
-        let candidate = begin_recovery(&Libp2pConnector, &address, &seed)
+        let seed = create_first_device(&address, &first_profile)
             .await
-            .unwrap();
+            .canonical;
+        let candidate = recovery_of(&address, &seed).await;
         candidate
             .activate(
                 &Libp2pConnector,
@@ -144,25 +183,58 @@ pub fn account_with_a_second_device() -> Fixture {
     }
 }
 
+/// Opens the profile at `path` with `password` in the environment of the
+/// fixture, as a command of the including crate would.
+pub fn reopen(path: &Path, password: &[u8]) -> Profile {
+    Profile::open_existing_in(path, password, &super::notice_fixture_environment()).unwrap()
+}
+
+/// The recovery candidate of `seed_text` on the node at `address`, in the
+/// environment of the fixture: every profile it makes is at that cost.
+pub async fn recovery_of(address: &str, seed_text: &str) -> RecoveryCandidate {
+    begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed_text,
+        super::notice_fixture_environment(),
+    )
+    .await
+    .unwrap()
+}
+
+/// The seed of a new account in the two spellings the CLI deals with (spec
+/// §3.13.3): the text `create-identity` shows, and the seed itself.
+pub struct SeedTexts {
+    /// The 80 characters shown: per group, its 4 characters and its check letter.
+    pub checked: String,
+    /// The 64 characters of the seed, without the letters.
+    pub canonical: String,
+}
+
+/// Characters of a group in the displayed text: its seed characters, then its
+/// check letter.
+const DISPLAYED_GROUP_LEN: usize = SEED_GROUP_LEN + 1;
+
+impl SeedTexts {
+    /// Splits the text the SDK displays into its two spellings.
+    pub fn of_displayed(checked: &str) -> Self {
+        let canonical = checked
+            .chars()
+            .enumerate()
+            .filter(|(index, _)| index % DISPLAYED_GROUP_LEN < SEED_GROUP_LEN)
+            .map(|(_, character)| character)
+            .collect();
+        Self {
+            checked: checked.to_owned(),
+            canonical,
+        }
+    }
+}
+
 /// Creates and publishes the first device the way `create-identity` does, and
-/// returns the seed text. The profile is closed when this returns.
-async fn create_first_device(address: &str, profile: &Path) -> String {
-    let mut pending = begin_identity().unwrap();
-    let group = pending.confirmation_group();
-    let (answer, seed) = pending
-        .expose_for_display(|text| {
-            (
-                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                text.to_owned(),
-            )
-        })
-        .unwrap();
-    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-        panic!("the asked group was refused");
-    };
-    let identity = confirmed
-        .open_profile(profile, PASSWORD.as_bytes())
-        .unwrap();
+/// returns the seed texts. The profile is closed when this returns.
+async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
+    let (identity, seed) = new_identity(profile);
     identity
         .publish(
             &Libp2pConnector,
@@ -178,6 +250,46 @@ async fn create_first_device(address: &str, profile: &Path) -> String {
     seed
 }
 
+/// Makes the first device of a new account the way `create-identity` does, up
+/// to the profile: the seed was shown and confirmed, the profile is on disk
+/// under [`PASSWORD`], and nothing was published.
+pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
+    let mut pending = begin_identity().unwrap();
+    let group = pending.confirmation_group();
+    let (answer, seed) = pending
+        .expose_for_display(|text| {
+            let start = group * DISPLAYED_GROUP_LEN;
+            (
+                text[start..start + SEED_GROUP_LEN].to_owned(),
+                SeedTexts::of_displayed(text),
+            )
+        })
+        .unwrap();
+    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
+        panic!("the asked group was refused");
+    };
+    let identity = confirmed
+        .open_profile_in(
+            profile,
+            PASSWORD.as_bytes(),
+            &super::notice_fixture_environment(),
+        )
+        .unwrap();
+    (identity, seed)
+}
+
+/// A profile that was made and never published, opened, with no node behind it
+/// (nothing here dials): for the tests of a command that must stop before it
+/// reaches the network. The directory holds the profile at `offline.db` and
+/// goes with the returned guard.
+pub fn unpublished_profile() -> (tempfile::TempDir, Profile) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("offline.db");
+    drop(new_identity(&path));
+    let profile = reopen(&path, PASSWORD.as_bytes());
+    (directory, profile)
+}
+
 /// The draw of the check: the first node, the only one there is.
 struct FirstNode;
 
@@ -190,7 +302,7 @@ impl UniformDraw for FirstNode {
 /// Opens the first device's profile and takes its event stream, which holds
 /// the report of the pending notices (the stream a front end reads at unlock).
 pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
-    let profile = Profile::open(&fixture.first_profile, PASSWORD.as_bytes()).unwrap();
+    let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
     let events = profile.own_device_events().unwrap();
     (profile, events)
 }
@@ -199,22 +311,25 @@ pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
 /// periodic check of the `sdk` does (ADR 0027 section 2.2). The notice the
 /// core raises is stored, and the event is queued on the stream of `profile`.
 pub fn check_own_list(profile: &Profile, fixture: &Fixture) {
+    observe_served_list(profile, &fixture.seed, &fixture.address);
+}
+
+/// Makes the device of `profile`, which belongs to the account of the seed
+/// text `seed_text`, fetch and observe the own `DeviceList` that the node at
+/// `address` serves, as [`check_own_list`] does.
+pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     let account =
-        Account::from_seed_bytes(fixture.seed.as_bytes(), RegistrationId::generate()).unwrap();
+        DeviceAccount::from_seed_bytes(seed_text.as_bytes(), RegistrationId::generate()).unwrap();
     let account_id = account.account_id().unwrap();
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
-    let keys = RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .keys()
-        .clone();
+    let records = profile.published_records(&account_id).unwrap().unwrap();
     runtime()
         .block_on(check_own_device_list(
             profile,
             &Libp2pConnector,
             &FirstNode,
-            std::slice::from_ref(&fixture.address),
-            (&account_id, &keys),
+            &[address.to_owned()],
+            &account_id,
+            records.identity_doc().keys(),
         ))
         .unwrap();
 }
@@ -230,15 +345,54 @@ pub fn observe_own_list(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
 /// The fingerprint text of the second device's key, as the device itself
 /// shows it: read from its own profile.
 pub fn second_device_fingerprint(fixture: &Fixture) -> String {
-    let profile = Profile::open(&fixture.second_profile, PASSWORD.as_bytes()).unwrap();
-    let key = profile.device().auth_key().public_key().unwrap();
+    let profile = reopen(&fixture.second_profile, PASSWORD.as_bytes());
+    let key = profile.device_public_key().unwrap();
     DeviceFingerprint::of(&key).to_string()
 }
 
 /// The device id the second device was listed under.
 pub fn second_device_id(fixture: &Fixture) -> u8 {
-    Profile::open(&fixture.second_profile, PASSWORD.as_bytes())
-        .unwrap()
+    reopen(&fixture.second_profile, PASSWORD.as_bytes())
         .device_id()
         .get()
+}
+
+/// One row as `devices` prints it: `device <id>  fingerprint <XXXX-XXXX-XXXX-XXXX>  <state>`
+/// and `  (this device)` after the state of the row of the running device.
+pub fn row(id: u8, fingerprint: &str, state: &str, this_device: bool) -> String {
+    let mark = if this_device { "  (this device)" } else { "" };
+    format!("device {id}  fingerprint {fingerprint}  {state}{mark}")
+}
+
+/// The lines of `stdout` that are rows.
+pub fn rows_of(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| line.starts_with("device "))
+        .collect()
+}
+
+/// The SDK id of the account whose keys are `keys`, built from the two public
+/// identity keys the way a client builds it.
+pub fn sdk_account_of(
+    keys: &pigeon_crypto::identity_records::AccountKeys,
+) -> pigeon_sdk::AccountId {
+    let identity =
+        pigeon_sdk::IdentityPublicKey::from_serialized(&keys.identity_public_key().serialize())
+            .unwrap();
+    let identity_pq =
+        pigeon_sdk::IdentityPqPublicKey::from_bytes(keys.identity_pq_public_key().as_bytes())
+            .unwrap();
+    pigeon_sdk::AccountId::of(&identity, &identity_pq)
+}
+
+/// The SDK id of the temporary identity of a new device, as its linking code
+/// carries it.
+pub fn sdk_temporary_id(
+    identity: &pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity,
+) -> pigeon_sdk::LinkingTemporaryId {
+    let key =
+        pigeon_sdk::IdentityPublicKey::from_serialized(&identity.identity_public_key().serialize())
+            .unwrap();
+    pigeon_sdk::LinkingTemporaryId::of(&key)
 }

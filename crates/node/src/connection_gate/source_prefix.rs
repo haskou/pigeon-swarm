@@ -9,7 +9,7 @@
 //! A prefix is only as good as the remote address: it is the address the
 //! transport saw, which a spoofing attacker controls on UDP before any
 //! handshake completes (ADR 0003 §3, ADR 0009 §2.5 f). This limit is for real
-//! sources; the QUIC Initial flood belongs to PS-182 and PS-190.
+//! sources; the QUIC Initial flood is a separate limit.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

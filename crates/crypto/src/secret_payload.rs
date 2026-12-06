@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The plaintext buffer that may hold a secret on its way into a session (ADR
-//! 0021 section 2.5, "Secret exits": spec section 1).
+//! 0021 section 2.2, "Secret exits"; ADR 0001 section 2.14, row of that name):
+//! a write grant carries the private write key, and leaves the device only
+//! inside a payload a libsignal session encrypts.
 //!
-//! A write grant carries the private write key. It may leave the device only
-//! inside a payload that a libsignal session then encrypts. [`SecretPayload`]
-//! is that payload: a zeroizing buffer of fixed capacity that a grant (and the
-//! envelope around it) is written into, with **no** way to read the bytes back
-//! and exactly two exits, both of which encrypt, and only on a send-ready
-//! session: [`SecretPayload::encrypt`] on a session and
-//! [`SecretPayload::seal_first_message`] on a pending session binding. There is
-//! no `Debug`, `Display`, `Clone`, `Serialize`, `Deref`,
-//! `AsRef` or bytes getter (compile-fail tests in
-//! `tests/ui/fail/secret_payload_*.rs`).
-//!
-//! The capacity is fixed when the buffer is made and never exceeded, so the
-//! buffer never reallocates and leaves no unwiped copy of a secret behind.
+//! [`SecretPayload`] is that payload: a zeroizing buffer of fixed capacity,
+//! with no way to read the bytes back and exactly two exits, both encrypting
+//! and only on a send-ready session: [`SecretPayload::encrypt`] and
+//! [`SecretPayload::seal_first_message`]. No `Debug`, `Display`, `Clone`,
+//! `Serialize`, `Deref`, `AsRef` or bytes getter (compile-fail tests
+//! `tests/ui/fail/secret_payload_*.rs`). The capacity is never exceeded, so the
+//! buffer never reallocates or leaves an unwiped copy behind. Notes: ADR 0011
+//! section 2.6.8, `secret_payload.rs`.
 
 use thiserror::Error;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -136,7 +133,7 @@ impl SecretPayload {
     /// A secret goes only on a bound and send-ready session (ADR 0021 section
     /// 2.5; ADR 0011 section 2.6, R4), so a session that is not `0x02` is refused
     /// before anything is encrypted and its state does not move. This holds
-    /// whatever the sdk does (defence in depth with PS-484).
+    /// whatever the sdk does (defence in depth).
     ///
     /// # Errors
     ///

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tests of the indexed store of parked buckets (PS-222, SL-HOLD-PS222). The
+//! Tests of the indexed store of parked buckets. The
 //! store is generic over the time, so these tests use plain integers and a key
 //! that counts its comparisons.
 

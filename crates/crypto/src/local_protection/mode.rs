@@ -5,7 +5,7 @@
 //! 2.6 `check_mode`, extended with the kind by ADR 0008 section 2.9 rule 1). It
 //! runs before any Argon2 work, adapter call, HKDF or AEAD.
 //!
-//! **[PS-307]** The no-password mode needs three things besides the pair
+//! The no-password mode needs three things besides the pair
 //! (ADR 0008 section 2.5 D3, section 2.9 rule 1): a platform where the
 //! password is optional, a platform capability that offers the mode
 //! ([`NoPasswordCapability`], which says it is unavailable on the web and on
@@ -13,13 +13,13 @@
 //! ([`Presence`]). `0x04` (`linux-tpm`) never goes without a password.
 
 use pigeon_platform::capability::{NoPasswordCapability, Presence};
+use pigeon_platform::keystore::FactorKind;
 
 use super::PasswordRule;
 use crate::error::LocalProtectionError;
 
-/// How the wrap key is made (ADR 0008 section 2.9). The byte values are this
-/// card's (ADR 0008 leaves the encoding to the wrap format); `0x00` is never
-/// valid.
+/// How the wrap key is made (ADR 0008 section 2.9). The byte values are the
+/// wrap format's (ADR 0008 leaves the encoding to it); `0x00` is never valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// `pigeon.unlock.v1`: password and factor.
@@ -59,29 +59,33 @@ impl Mode {
 ///
 /// Only the ids of the table exist; `0x00` and every other byte are refused
 /// on read. The named kinds themselves (`FactorKind`) belong to the factor
-/// port of `pigeon-platform` (card PS-210 and the binding cards); this type
-/// only carries the byte so the wrap can name and authenticate it.
+/// port of `pigeon-platform`, whose
+/// `FactorKind::from_id` is the one table of the ids; this type only carries
+/// the byte so the wrap can name and authenticate it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FactorKindId(u8);
 
 impl FactorKindId {
     /// `none` (0x20): tier T2, no factor.
-    pub(crate) const NONE: Self = Self(0x20);
+    pub(crate) const NONE: Self = Self(FactorKind::None.id());
 
     /// The T0 kinds that may go without a password when their key enforces
     /// presence: `macos-se` (0x01), `windows-tpm` (0x02) and `windows-tpm-rsa`
     /// (0x03, only with the Windows Hello presence policy). Not `linux-tpm`
     /// (0x04): it has no presence prompt, and a TPM PIN is a password (ADR
-    /// 0008 section 2.9 rule 1, [PS-226]).
-    const NO_PASSWORD_KINDS: [u8; 3] = [0x01, 0x02, 0x03];
-    /// The T1 kind `os-keychain`.
-    const OS_KEYCHAIN: u8 = 0x10;
+    /// 0008 section 2.9 rule 1).
+    const NO_PASSWORD_KINDS: [u8; 3] = [
+        FactorKind::MacosSe.id(),
+        FactorKind::WindowsTpm.id(),
+        FactorKind::WindowsTpmRsa.id(),
+    ];
 
+    /// The kind of `byte`, or `None` for every byte outside the table, read
+    /// from `FactorKind::from_id` so the ids exist once (ADR 0008 section 2.8).
     pub(crate) const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x01..=0x04 | Self::OS_KEYCHAIN => Some(Self(byte)),
-            0x20 => Some(Self::NONE),
-            _ => None,
+        match FactorKind::from_id(byte) {
+            Some(kind) => Some(Self(kind.id())),
+            None => None,
         }
     }
 
@@ -93,8 +97,15 @@ impl FactorKindId {
         Self::NO_PASSWORD_KINDS.contains(&self.0)
     }
 
-    fn is_none(self) -> bool {
+    /// Whether this is `none` (tier T2): no factor and no locator.
+    pub(crate) const fn is_none(self) -> bool {
         self.0 == Self::NONE.0
+    }
+
+    /// Whether this kind has a locator file (ADR 0008 section 2.10): the T0
+    /// kinds and T1, every kind but `none`.
+    pub(crate) const fn has_locator(self) -> bool {
+        !self.is_none()
     }
 }
 
@@ -158,6 +169,7 @@ mod tests {
     use pigeon_platform::capability::PlatformClass;
 
     use super::*;
+    use crate::local_protection::{factor_kind_has_locator, factor_kind_is_none};
 
     const ALL_KINDS: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x10, 0x20];
 
@@ -190,6 +202,29 @@ mod tests {
         }
     }
 
+    /// ADR 0008 sections 2.8 and 2.10: the T0 kinds and T1 have a locator.
+    #[test]
+    fn the_t0_and_t1_kinds_have_a_locator() {
+        for byte in [0x01, 0x02, 0x03, 0x04, 0x10] {
+            assert!(factor_kind_has_locator(byte), "{byte:#04x}");
+        }
+    }
+
+    #[test]
+    fn none_and_the_bytes_outside_the_table_have_no_locator() {
+        for byte in (0..=u8::MAX).filter(|b| ![0x01, 0x02, 0x03, 0x04, 0x10].contains(b)) {
+            assert!(!factor_kind_has_locator(byte), "{byte:#04x}");
+        }
+    }
+
+    #[test]
+    fn only_0x20_is_the_kind_none() {
+        assert!(factor_kind_is_none(0x20));
+        for byte in (0..=u8::MAX).filter(|b| *b != 0x20) {
+            assert!(!factor_kind_is_none(byte), "{byte:#04x}");
+        }
+    }
+
     #[test]
     fn mode_bytes_round_trip_and_zero_is_no_mode() {
         for mode in [
@@ -203,7 +238,7 @@ mod tests {
         assert_eq!(Mode::from_byte(4), None);
     }
 
-    /// ADR 0008 section 2.9 table as amended by PS-226, every allowed and
+    /// ADR 0008 section 2.9 table: every allowed and
     /// refused pair under the most permissive conditions.
     #[test]
     fn only_the_pairs_of_the_table_pass() {
@@ -232,14 +267,14 @@ mod tests {
         }
     }
 
-    /// ADR 0008 section 2.9 rule 1 [PS-226]: `linux-tpm` has no presence
+    /// ADR 0008 section 2.9 rule 1: `linux-tpm` has no presence
     /// prompt, so no adapter report can make it go without a password.
     #[test]
     fn no_password_is_refused_for_linux_tpm_even_with_presence_enforced() {
         assert!(refused(DESKTOP_WITH_PRESENCE, Mode::NoPassword, 0x04));
     }
 
-    /// ADR 0008 section 2.9 rule 1 [PS-226]: `windows-tpm-rsa` goes without a
+    /// ADR 0008 section 2.9 rule 1: `windows-tpm-rsa` goes without a
     /// password only when its key carries the Windows Hello presence policy,
     /// which the adapter reports as "presence enforced".
     #[test]
@@ -287,7 +322,7 @@ mod tests {
         );
     }
 
-    /// ADR 0008 section 2.9 rule 1 [PS-226]: mobile and the web have no
+    /// ADR 0008 section 2.9 rule 1: mobile and the web have no
     /// no-password mode (platform capability). The capability wins over a
     /// caller that says the password is optional.
     #[test]

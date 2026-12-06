@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A frame with its sender header replaced by any bytes, for the cases of O3 (holder SL-HOLD-PS958-r3,
-//! note 1/4): the builder of `zbus` refuses a sender that is not a unique name, so a near-miss name
-//! (`org.freedesktop.dbus`, `org.freedesktop.DBusX`) can only be written by hand.
+//! A frame with its sender header replaced by any bytes, for the cases of O3: the builder of `zbus`
+//! refuses a sender that is not a unique name, so a near-miss name (`org.freedesktop.dbus`,
+//! `org.freedesktop.DBusX`) can only be written by hand.
 //!
 //! The header fields of the frame are copied one by one (D-Bus specification, "Message Format": each
 //! field a struct `(yv)` aligned to 8, the array length at offset 12, the body aligned to 8 after the

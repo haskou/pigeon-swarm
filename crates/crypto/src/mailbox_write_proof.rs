@@ -1,29 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The write proof of a `Put` (ADR 0021 section 2.5).
+//! The write proof of a `Put` (ADR 0021 section 2.5): the write key `WK` signs
+//! with `XEdDSA` `pigeon.mailbox-put.v1 || mailbox_id || u64 timestamp_ms (BE)
+//! || SHA-256(blob)`, 93 bytes of fixed-length fields.
 //!
-//! The write key `WK` signs, with `XEdDSA`:
-//!
-//! ```text
-//! pigeon.mailbox-put.v1 || mailbox_id (32) || u64 timestamp_ms (BE) || SHA-256(blob) (32)
-//! ```
-//!
-//! 93 signed bytes, every field of fixed length. The proof is not bound to a
-//! node, so the node that first takes the blob and every replica verify the same
-//! proof. The timestamp is milliseconds since the Unix epoch on the sender's
-//! clock; its bounds (300 s, replica treatment, the confirm floor) belong to the
-//! node. This module is the cryptographic half of step 6 of the node's check
-//! order: the digest of the blob and the signature under the **current** write
-//! key of the registration (canonical scalar, `s < L`). The digest is computed
-//! here, because only `pigeon-crypto` names a hash (ADR 0004).
-//!
-//! Who signs is [`PutSigner`], a sealed trait of the two write key types: the
-//! key this device made and the key it read from a grant (card PS-864). The
-//! trait is not an `XEdDSA` oracle: its signing method takes a message that only
-//! [`MailboxWriteProof::sign`] builds, always with the write domain in front.
+//! The proof is bound to no node, so the first node and every replica verify
+//! the same proof; the timestamp bounds are the node's. This module is the
+//! cryptographic half of step 6 of the node's check order: the blob digest and
+//! the signature under the current write key of the registration (`s < L`). The
+//! digest is computed here, because only `pigeon-crypto` names a hash (ADR
+//! 0004). [`PutSigner`] is a sealed trait of the two write key types and no
+//! `XEdDSA` oracle: its message is built only by [`MailboxWriteProof::sign`],
+//! with the write domain in front. Notes: ADR 0021 section 2.5.3,
+//! `mailbox_write_proof.rs`.
 
 use std::fmt;
 
-use pigeon_proto::mailbox::{MAILBOX_ID_BYTES, MailboxId};
+use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 use pigeon_proto::mailbox_v1::MAILBOX_PUT_DOMAIN;
 use sha2::{Digest as _, Sha256};
 
@@ -61,7 +53,7 @@ const _: () = assert!(WRITE_PROOF_STORED_LEN == 72);
 #[expect(
     private_bounds,
     private_interfaces,
-    reason = "the sealed-trait pattern: another crate must not name, implement or call these (SL-ACCEPT864 A2)"
+    reason = "the sealed-trait pattern: another crate must not name, implement or call these"
 )]
 pub trait PutSigner: sealed::Sealed + Sync {
     /// The public half of the key.
@@ -73,8 +65,8 @@ pub trait PutSigner: sealed::Sealed + Sync {
 
     /// Signs a message that only [`MailboxWriteProof::sign`] builds, so no
     /// caller outside this crate reaches it with bytes of its choice, through a
-    /// generic, `dyn` or a concrete key (SL-ACCEPT864 A2,
-    /// `tests/ui/fail/put_signer_chosen_message.rs`).
+    /// generic, `dyn` or a concrete key
+    /// (`tests/ui/fail/put_signer_chosen_message.rs`).
     ///
     /// # Errors
     ///

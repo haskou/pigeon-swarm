@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the wasm stage's checks (card PS-068).
+# Docker-free self-test of the wasm stage's checks.
 # Run: bash tools/dev/wasm/selftest.sh   (exit 0 = every check holds)
 #
 # Every assertion runs against the real checks and against planted-bug copies
@@ -217,7 +217,7 @@ refused "two wasm-bindgen versions" wasm_bindgen_version "$work/lock"
 refused "no wasm-bindgen" wasm_bindgen_version "$work/lock"
 refused "no lock file" wasm_bindgen_version "$work/absent.lock"
 
-# The same base tag ("pigeon-ps796-nightly:<tag>") after a rebuild: same tag string,
+# The same base tag ("pigeon-keylint-nightly:<tag>") after a rebuild: same tag string,
 # another content id.
 base_before=sha256:1111111111111111111111111111111111111111111111111111111111111111
 base_after=sha256:2222222222222222222222222222222222222222222222222222222222222222
@@ -244,7 +244,7 @@ elif ! grep -q 'nightly-2026-10-01' "$work/no-target"; then
     fail "the missing-target message must name the toolchain: $(cat "$work/no-target")"
 fi
 
-# --- toolchain names (PS-870: an empty name reached `rustup +<name>`) -----------------
+# --- toolchain names (an empty name once reached `rustup +<name>`) -------------------
 # `rustup toolchain list` labels its default toolchain "(default)", "(active, default)" or
 # "(active)", and a plain ./dev command runs on a base with no nightly at all.
 stable="1.99.1-aarch64-unknown-linux-gnu"
@@ -260,10 +260,10 @@ names_rows() {
         [[ $got == "$2" ]] || fail "$1: expected '$2', got '$got'"
     }
     # Real output of `rustup toolchain list` in pigeon-dev (a plain ./dev command: no nightly)
-    # and in pigeon-ps796-nightly (just guards, ci, ci-crate), read 2026-11-01. The pre-fix
+    # and in pigeon-keylint-nightly (just guards, ci, ci-crate), read 2026-11-01. The pre-fix
     # logic printed an empty name on the first one.
     names_are "pigeon-dev: stable only, labelled active and default" "$stable" "$stable (active, default)"
-    names_are "pigeon-ps796-nightly: unlabelled nightly, then stable" "$nightly"$'\n'"$stable" "$nightly"$'\n'"$stable (active, default)"
+    names_are "pigeon-keylint-nightly: unlabelled nightly, then stable" "$nightly"$'\n'"$stable" "$nightly"$'\n'"$stable (active, default)"
     names_are "default label" "$stable" "$stable (default)"
     names_are "active label only" "$stable" "$stable (active)"
     names_are "no label" "$stable" "$stable"
@@ -275,7 +275,7 @@ names_rows() {
 }
 names_rows wasm_toolchain_names
 if ((failures > 0)); then echo "selftest: the real toolchain parser fails its own rows" >&2; exit 1; fi
-# The planted bug is the logic ./dev had before PS-870: the default toolchain is the line
+# The planted bug is the older logic of ./dev: the default toolchain is the line
 # with the literal label "(default)", a nightly line wins, and an empty name goes on.
 mutant_names_label_default_only() {
     local default nightly_name

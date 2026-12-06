@@ -13,7 +13,7 @@ pub fn argon2id(password: &[u8]) -> u32 {
     let hasher = Hasher(1);
     // A range inside a pinned node is the compiler's own struct literal, not foreign code.
     let spread: u32 = (0..3_u32).sum();
-    // `a..=b` is a call of the core constructor `RangeInclusive::new` (SL-PS833 Q2).
+    // `a..=b` is a call of the core constructor `RangeInclusive::new`.
     let inclusive: u32 = (0..=3_u32).sum();
     hasher.0 + spread + inclusive + u32::try_from(password.len()).unwrap_or(0)
 }

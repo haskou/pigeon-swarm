@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F08a, identity part (docs/flows.yaml, PS-026, PS-692): a new device recovers
+# Flow F08a, identity part (e2e/flows.yaml): a new device recovers
 # an existing account from its seed, driven through the real `pigeon-cli recover`
 # in a container against a real `pigeon-node` container.
 #
@@ -51,7 +51,7 @@
 #      output of no run but the creation (which shows it by design).
 #
 # Not covered here, and where it is: a node that holds the identity but no device
-# list (no command makes one; crates/sdk/tests/recovery.rs and
+# list (no command makes one; crates/libp2p-client/tests/it/recovery.rs and
 # crates/cli/src/commands.rs `a_node_that_holds_the_identity_but_no_device_list_...`),
 # and a terminal that cannot be read without echo (a Windows console; unit test
 # `profile::tests` of the CLI).
@@ -76,6 +76,8 @@ F08_TYPO_SEED=""
 
 # shellcheck source=assertions.sh
 . e2e/flows/f08a_recover_identity/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f08a_recover_identity/scan.sh
 
@@ -261,8 +263,8 @@ f08_make_unconfirmed() {
       return 0
     fi
     if [ "$F01_RC" -ne 0 ]; then
-      if grep -q -F 'is unconfirmed and is kept' "$F01_DIR/$fm8_run/stderr"; then
-        pass "F08: a recovery whose id another device took ends with its profile unconfirmed ($fm8_run)"
+      if ck_kept_profile_refusal_ok "$(cat "$F01_DIR/$fm8_run/stderr")"; then
+        pass "F08: a recovery whose id another device took ends with its profile kept and the refusal printed ($fm8_run)"
         F08_PROFILE="$fm8_run.db"
         F08_TRY_DIR="$F01_DIR/$fm8_run"
         return 0
@@ -308,6 +310,8 @@ f08_run() {
   if f08_collect disk/profile; then f08_check_profiles "$F01_DIR/disk/profile"; fi
   docker logs "$F01_NODE" >"$F01_DIR/node.stdout" 2>"$F01_DIR/node.stderr" \
     || { cat "$F01_DIR/node.stderr" >&2; fail "F08: docker logs of the node failed"; }
+  # After every step and before f01_cleanup removes the node.
+  check_node_listen "F08a node" "$F01_NODE" "$F01_DIR/listen" real
   docker cp "$F01_NODE:/data" "$F01_DIR/disk/node" >"$F01_DIR/cp-node.log" 2>&1 \
     || { cat "$F01_DIR/cp-node.log" >&2; fail "F08: cannot copy /data of the node"; }
 }

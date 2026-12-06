@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Counterexamples to the sibling step (row W9 of spec section 3.2.1; spec
+//! section 4.5.7, "The account's own remaining devices"; ADR 0025 options B3
+//! and C4): what a hostile class N node can answer that the acceptance tests
+//! do not try. The grant is a private write key, so each shape is one where a
+//! wrong step would seal it for a device the own list does not name:
+//! - the own list the node serves is signed by another account: a step that does
+//!   not verify it under the own keys sends to the devices that list names;
+//! - in a sibling's slot the node serves another account's bundle with that
+//!   account's records: a step that verifies it under the records fetched for the
+//!   bundle's account accepts it;
+//! - in a sibling's slot the node serves a bundle the own account signed for a key
+//!   the list does not name: a step that checks the account, not the key, accepts it.
+//!
+//! Each test keeps an honest sibling that still gets its blob.
+
+use pigeon_core::{
+    account::Account,
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+};
+use pigeon_crypto::{
+    device::DeviceId,
+    device_auth::DeviceAuthKey,
+    identity_records::{RecordSigner, device_list::DeviceSet},
+    mothers,
+    registration_id::RegistrationId,
+};
+
+use super::scene::stored_devices;
+use super::scene::{Household, clock, public};
+use crate::test_signing;
+
+/// The first records of device `id` of the account of `seed`, made for a fresh
+/// device key; the node serves the bundle and its one-time prekeys in the slot
+/// of device `id` of the own account.
+fn serve_a_bundle_made_by(
+    home: &Household,
+    seed: &[u8],
+    id: u8,
+) -> pigeon_core::registration::FirstRecords {
+    let account = Account::for_device(
+        crate::test_seed::from_provisioning(seed).unwrap(),
+        DeviceId::new(id).unwrap(),
+        RegistrationId::generate(),
+    );
+    let key = DeviceAuthKey::generate_for_tests().unwrap();
+    let mut records = test_signing::first_records(
+        &account,
+        &key,
+        network_ids(&[public().as_bytes().to_vec()]).unwrap(),
+        &*clock(),
+    )
+    .unwrap();
+    let batch = one_time_prekey_batch(
+        &account.batch_signer(&key).unwrap(),
+        &mut records.private_prekeys,
+        b"mesh node",
+        FIRST_VERSION,
+        PublicationRoom::check(0, 3).unwrap(),
+        &|_| false,
+    )
+    .unwrap();
+    home.mesh.serve_bundle(
+        home.account_bytes(),
+        id,
+        records.device_bundle.clone(),
+        batch.one_time_prekeys,
+    );
+    records
+}
+
+/// The node serves, as the own `DeviceList`, a list that names every device of
+/// the household but is signed by another account. No sibling is known from
+/// it: no bundle is fetched (no one-time prekey spent) and no blob is sent.
+#[tokio::test]
+async fn an_own_list_signed_by_another_account_gives_no_bundle_fetch_and_no_blob() {
+    let home = Household::new(3);
+    let other =
+        Account::from_seed_bytes(mothers::provisioning_b(), RegistrationId::generate()).unwrap();
+    let identity = other.identity().unwrap();
+    let identity_pq = other.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let devices: DeviceSet = home.listing();
+    home.serve(test_signing::device_list(&signer, 3, &devices).unwrap());
+
+    let result = home.run().await;
+
+    assert!(result.is_err(), "no sibling is known: {result:?}");
+    assert_eq!(home.mesh.bundle_fetches(), 0, "no one-time prekey spent");
+    assert!(home.mesh.intro_addresses().is_empty(), "no intro send");
+    assert!(stored_devices(&home).is_empty(), "no blob stored");
+}
+
+/// In the slot of sibling 2 the node serves the bundle of another account's
+/// device 2, and it also serves that account's own `IdentityDoc` and
+/// `DeviceList`, which list the bundle's key. The bundle verifies under those
+/// records, never under the own account and the key the own list names, so
+/// sibling 2 gets no blob and sibling 3 gets its own.
+#[tokio::test]
+async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
+    let home = Household::new(3);
+    let foreign = serve_a_bundle_made_by(&home, mothers::provisioning_b(), 2);
+    let foreign_id =
+        Account::from_seed_bytes(mothers::provisioning_b(), RegistrationId::generate())
+            .unwrap()
+            .account_id()
+            .unwrap();
+    home.mesh.serve_records(
+        *foreign_id.as_bytes(),
+        foreign.identity_doc.clone(),
+        foreign.device_list.clone(),
+    );
+
+    let report = home.run().await.unwrap();
+
+    assert_eq!(
+        stored_devices(&home),
+        [3],
+        "no session to the other account"
+    );
+    assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
+    assert_eq!((report.sent(), report.pending()), (1, 1));
+}
+
+/// In the slot of sibling 2 the node serves a bundle the own account signed for
+/// device 2 under a key the own list does not name: the bundle of an earlier
+/// holder of id 2, kept and replayed by the node. The account matches and the
+/// key does not, so sibling 2 gets no blob and sibling 3 gets its own.
+#[tokio::test]
+async fn an_own_account_bundle_for_a_key_the_list_does_not_name_gets_no_blob() {
+    let home = Household::new(3);
+    serve_a_bundle_made_by(&home, mothers::provisioning_a(), 2);
+
+    let report = home.run().await.unwrap();
+
+    assert_eq!(stored_devices(&home), [3], "no session to an unlisted key");
+    assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
+    assert_eq!((report.sent(), report.pending()), (1, 1));
+}

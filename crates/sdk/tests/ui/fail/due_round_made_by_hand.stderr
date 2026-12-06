@@ -1,0 +1,11 @@
+error[E0451]: fields `network`, `keys` and `rotated_version` of struct `DueRound` are private
+  --> tests/ui/fail/due_round_made_by_hand.rs:12:9
+   |
+11 |     DueRound {
+   |     -------- in this type
+12 |         network,
+   |         ^^^^^^^ private field
+13 |         keys: BTreeMap::new(),
+   |         ^^^^ private field
+14 |         rotated_version: None,
+   |         ^^^^^^^^^^^^^^^ private field

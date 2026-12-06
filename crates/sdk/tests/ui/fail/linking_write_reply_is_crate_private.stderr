@@ -1,0 +1,11 @@
+error[E0603]: function `write_reply` is private
+ --> tests/ui/fail/linking_write_reply_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::write_reply;
+  |                          ^^^^^^^^^^^ private function
+  |
+note: the function `write_reply` is defined here
+ --> src/linking.rs
+  |
+  |     CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
+  |                                                                            ^^^^^^^^^^^

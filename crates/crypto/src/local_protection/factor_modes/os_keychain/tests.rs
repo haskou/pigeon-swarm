@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-211 criteria 2 and 4: the T1 value is the ADR 0013 row 20 hedged
-//! derivation of the new root key's `HK` (with the process context of its
-//! domain since card PS-973), and every failure point leaves the
-//! counting store without an item: the points before and at the store call
-//! never store one, the points after it remove the one they stored. Card
-//! PS-966: the item gets the recorded name of the attempt, and an item left
-//! behind (a stalled `create`, a failed removal) is named by that record.
+//! The T1 value is the ADR 0013 row 20 hedged derivation of the new root key's
+//! `HK` with the process context of its domain, and every failure point leaves
+//! the counting store without an item: the points before and at the store call
+//! never store one, the points after it remove the one they stored. The item
+//! gets the recorded name of the attempt, and an item left behind (a stalled
+//! `create`, a failed removal) is named by that record.
 //!
 //! None of these tests runs Argon2 (the wrap failure point is refused by the
 //! advisory memory check before Argon2 allocates anything): real
@@ -89,6 +88,7 @@ fn environment<'a>(gate: &'a UpgradeGate, memory: &'a dyn MemoryProbe) -> Unlock
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     }
 }
 
@@ -139,7 +139,7 @@ fn new_password() -> Password {
 /// `os-keychain-value` row of `tests/vectors/hedge_kat.txt`.
 const START_MILLIS: u64 = 1_792_800_000_123;
 
-/// Card PS-973 C1 (ADR 0013 row 20 as amended by card PS-973): through the
+/// ADR 0013 row 20: through the
 /// shared draw, with `R` planted to the vector's `a0 a1 .. bf`, the root key
 /// `20 21 .. 3f` (whose `HK` is the `hedge-key` row) and a process state of
 /// the test's own at the start time and counter 5 of the known-answer row,
@@ -191,7 +191,7 @@ fn another_root_key_under_the_same_r_draws_another_value() {
     assert_ne!(one.bytes(), two.bytes());
 }
 
-/// Card PS-973 (holder SL-HOLD-PS973 H2 s4): one root key under a constant `R`
+/// Step s4 of the re-wrap: one root key under a constant `R`
 /// draws a new value for each context of one process (the counter) and of a
 /// later process (the start time), so a superseded T1 item never holds the
 /// value of a later wrap of the same root key.
@@ -212,7 +212,7 @@ fn one_root_key_under_a_constant_r_draws_a_new_value_per_context() {
     assert_ne!(first.bytes(), restarted.bytes(), "the start time");
 }
 
-/// Card PS-973 (holder SL-HOLD-PS973 H2 s4, C3 at the draw): a clock that
+/// Step s4 of the re-wrap, at the draw: a clock that
 /// cannot be read draws no value and consumes no counter.
 #[test]
 fn a_failed_clock_reading_draws_no_value_and_consumes_no_counter() {
@@ -332,7 +332,7 @@ fn a_store_that_refuses_create_keeps_no_item_and_is_not_read() {
     }
 }
 
-/// Holder SL-HOLD-PS967 5/6 (crypto): a `create` that fails returns its error
+/// A `create` that fails returns its error
 /// and hands back no attempt; the set-up removes nothing, and the record of
 /// the attempt stays for the next clean-up.
 #[test]
@@ -360,33 +360,6 @@ fn a_set_up_whose_create_fails_returns_the_error_and_no_attempt() {
     let _reused = RecordedAttempt::for_tests(&mut lock, T1TestStore::recorded_name());
 }
 
-/// Card PS-967: a store that answers a stored item as a hardware key hands back
-/// no attempt; the set-up fails as an adapter fault and removes the item under
-/// the recorded name.
-#[test]
-fn a_store_that_answers_a_hardware_key_is_an_adapter_fault_and_keeps_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::AnswerHardware);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 0);
-}
-
-/// Card PS-979: a store that answers a stored item with an attempt of another
-/// name breaks the port contract like a hardware answer; the set-up fails as an
-/// adapter fault before any read-back and removes the item under the recorded
-/// name, never under the answered one.
-#[test]
-fn a_store_that_answers_an_attempt_of_another_name_is_an_adapter_fault_and_keeps_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::AnswerAnotherName);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 0);
-}
-
 /// The set-up is the only T1 entry point (ADR 0008 section 2.7 rule 3):
 /// `create_with_factor` refuses an `os-keychain` adapter without asking it for
 /// anything, so no caller-made value reaches a wrap.
@@ -407,8 +380,7 @@ fn create_with_factor_refuses_an_os_keychain_adapter_without_asking_it() {
     assert_eq!((store.create_calls(), store.load_calls()), (0, 0));
 }
 
-/// Failure point 4b (card PS-966, retires cause 2 of the PS-211 residual): an
-/// attempt whose locator is empty names no item, so the store is never asked
+/// Failure point 4b: an attempt whose locator is empty names no item, so the store is never asked
 /// to create under it and nothing could be left unnamed.
 #[test]
 fn an_attempt_that_names_no_item_is_an_adapter_fault_and_the_store_is_not_asked() {
@@ -428,14 +400,13 @@ fn an_attempt_that_names_no_item_is_an_adapter_fault_and_the_store_is_not_asked(
     assert!(store.stored().is_none());
 }
 
-/// Card PS-966 (holder SL-HOLD-PS966 F1, H5, H8): a `create` whose reply came
-/// past the bound returns its temporary error, and the item the store ran
-/// anyway is not removed by the set-up (a removal now would race the landing).
+/// A `create` whose reply came past the bound returns its temporary error, and the item the
+/// store ran anyway is not removed by the set-up (a removal then would race the landing).
 /// It is named by the record of the attempt, which the set-up never retires:
 /// a removal of the recorded name deletes it.
 #[test]
 fn a_set_up_whose_create_stalls_keeps_the_record_and_returns_temporary() {
-    let stalled = FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
+    let stalled = FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
     let store = T1TestStore::new(StoreBehaviour::StallCreate(stalled));
     assert_eq!(
         set_up(&store, &new_password()).err(),
@@ -483,29 +454,41 @@ fn a_store_that_cannot_load_the_value_fails_the_set_up_and_keeps_no_item() {
     assert_the_stored_item_was_removed(&store, 1);
 }
 
-/// Failure point 6: a store that returns another value than it was given
-/// (the same one twice, so the determinism check passes) is an adapter fault:
-/// the read-back must be the factor of the value `crypto` drew.
+/// A store that breaks the port contract fails the set-up as an adapter fault
+/// and removes the item under the recorded name (`loads`: the read-backs made
+/// before the fault). An answer of a hardware key or of an attempt of another
+/// name hands back no attempt and fails before any read-back; failure point 6
+/// returns another value than it was given (twice, so the determinism check
+/// passes); failure point 7 gives two read-backs that differ (ADR 0008 section
+/// 2.8 rule 2, determinism at creation).
 #[test]
-fn a_store_that_returns_another_value_is_an_adapter_fault_and_keeps_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::ReturnAnother);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 2);
-}
-
-/// Failure point 7: two read-backs that differ (ADR 0008 section 2.8 rule 2,
-/// determinism at creation) abort with an adapter fault.
-#[test]
-fn two_different_read_backs_are_an_adapter_fault_and_keep_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::ChangeOnSecondLoad);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 2);
+fn a_store_that_breaks_the_port_contract_is_an_adapter_fault_and_keeps_no_item() {
+    for (case, behaviour, loads) in [
+        ("a hardware key answer", StoreBehaviour::AnswerHardware, 0),
+        (
+            "an attempt of another name",
+            StoreBehaviour::AnswerAnotherName,
+            0,
+        ),
+        (
+            "failure point 6: another value",
+            StoreBehaviour::ReturnAnother,
+            2,
+        ),
+        (
+            "failure point 7: two read-backs differ",
+            StoreBehaviour::ChangeOnSecondLoad,
+            2,
+        ),
+    ] {
+        let store = T1TestStore::new(behaviour);
+        assert_eq!(
+            set_up(&store, &new_password()).err(),
+            Some(ADAPTER_FAULT_ERROR),
+            "{case}"
+        );
+        assert_the_stored_item_was_removed(&store, loads);
+    }
 }
 
 /// Failure point 8: the wrap itself fails after a good read-back (here the
@@ -527,8 +510,7 @@ fn a_wrap_that_fails_after_the_read_back_keeps_no_item() {
 
 /// When the store cannot remove the item either, the set-up still returns
 /// its own error (why it failed), not the removal's. The item stays, named by
-/// the record of the attempt, for the next clean-up (card PS-966 retires cause
-/// 1 of the PS-211 residual).
+/// the record of the attempt, for the next clean-up.
 #[test]
 fn a_failed_removal_does_not_replace_the_set_ups_error() {
     let store = T1TestStore::new(StoreBehaviour::ReturnAnother).with_failing_remove();

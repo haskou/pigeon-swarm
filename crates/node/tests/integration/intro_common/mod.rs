@@ -6,7 +6,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -16,9 +19,9 @@ use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
     connection_gate::SourcePrefix,
     intro::{
-        IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore, PutOutcome, Requester,
-        ReserveOutcome,
-        adapters::CryptoLinkingConfirmVerifier,
+        ConfirmOutcome, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
+        PutOutcome, ReadOutcome, Requester, ReserveOutcome,
+        adapters::{CryptoIntroConfirmVerifier, CryptoLinkingConfirmVerifier},
         ports::{IntroDevices, IntroPortError, IntroQueueKeys, IntroReadVerifier},
     },
 };
@@ -26,7 +29,8 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengePurpose, IntroQueueKey, IntroTicket, PutIntro, ReadIntro, ReserveIntro,
+        ChallengePurpose, ConfirmIntro, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
+        PutIntro, ReadIntro, ReserveIntro, intro_confirm_signed_bytes,
         limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     },
 };
@@ -76,10 +80,10 @@ impl IntroDevices for Directory {
 /// The marker proof the double accepts.
 pub const GOOD_PROOF: [u8; SIGNATURE_BYTES] = [0x01; SIGNATURE_BYTES];
 
-/// A double of the `ReadIntro` authorization port (PS-494 implements the real
-/// one). It accepts a proof iff it is [`GOOD_PROOF`] and the key asked is the
-/// key the test declared as a signer. It makes no cryptographic claim: it
-/// lets the tests check which key the node asks and what the node answers.
+/// A double of the `ReadIntro` authorization port. It accepts a proof iff it
+/// is [`GOOD_PROOF`] and the key asked is the key the test declared as a
+/// signer. It makes no cryptographic claim: it lets the tests check which key
+/// the node asks and what the node answers.
 #[derive(Default)]
 pub struct VerifierDouble {
     signers: Mutex<Vec<DeviceAuthPublicKey>>,
@@ -144,7 +148,7 @@ pub fn settings(budget: usize, reserve: usize) -> IntroSettings {
     }
 }
 
-/// The default rates of the user decisions.
+/// The default rates of the intro limiter.
 pub fn default_rates(mut base: IntroSettings) -> IntroSettings {
     base.requester_per_hour = 10;
     base.requester_burst = 5;
@@ -160,6 +164,10 @@ pub struct Harness {
     pub directory: Arc<Directory>,
     pub service: IntroService,
     pub verifier: Arc<VerifierDouble>,
+    /// The node's peer id, which an intro confirm is bound to.
+    pub node_peer: PeerId,
+    /// The device keys of the custodian queues, which sign their confirms.
+    signing_keys: Mutex<HashMap<(u8, u8), DeviceAuthKey>>,
 }
 
 impl Harness {
@@ -183,6 +191,7 @@ impl Harness {
         );
         let directory = Arc::new(Directory::default());
         let verifier = Arc::new(VerifierDouble::default());
+        let node_peer = PeerId::random();
         let service = IntroService::new(
             IntroLimits::new(settings).unwrap(),
             store,
@@ -192,6 +201,7 @@ impl Harness {
                 queue_keys: Arc::new(NamedQueueKeys),
                 verifier: verifier.clone(),
                 confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&PeerId::random())),
+                intro_confirm_verifier: Arc::new(CryptoIntroConfirmVerifier::new(&node_peer)),
                 clock: clock.clone(),
             },
         )
@@ -202,19 +212,83 @@ impl Harness {
             directory,
             service,
             verifier,
+            node_peer,
+            signing_keys: Mutex::new(HashMap::new()),
         }
     }
 
     /// Makes the node the custodian of device `device` of account `account`;
-    /// the double accepts the marker proof for the key returned.
+    /// the double accepts the marker proof for the key returned, and the
+    /// harness keeps the private half to sign the queue's confirms.
     pub fn custodian(&self, account: u8, device: u8) -> DeviceAuthPublicKey {
-        let key = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let signing = DeviceAuthKey::generate_for_tests().unwrap();
+        let key = signing.public_key().unwrap();
         self.directory.set(account, device, key);
         self.verifier.set_signer(key);
+        self.signing_keys
+            .lock()
+            .unwrap()
+            .insert((account, device), signing);
         key
+    }
+
+    /// A `ConfirmIntro` of `names` in the queue of (`account`, `device`) on a
+    /// fresh intro read challenge issued to `reader`, signed by `key` with the
+    /// real `XEdDSA` signature over the bytes of `pigeon-proto` for this node.
+    pub fn confirm_signed_by(
+        &self,
+        reader: &PeerId,
+        account: u8,
+        device: u8,
+        key: &DeviceAuthKey,
+        names: &IntroBlobNames,
+    ) -> ConfirmIntro {
+        let nonce = self.read_challenge(reader, account, device);
+        let signed = intro_confirm_signed_bytes(
+            &self.node_peer.to_bytes(),
+            &queue_key(account, device),
+            &nonce,
+            names,
+        )
+        .unwrap();
+        ConfirmIntro {
+            account_id: [account; ACCOUNT_ID_BYTES],
+            device_id: device,
+            names: names.clone(),
+            auth_proof: *key.sign(&signed).unwrap().as_bytes(),
+            challenge_nonce: nonce,
+        }
+    }
+
+    /// The confirm of `names` by the custodian queue's own device key.
+    pub fn confirm_request(
+        &self,
+        reader: &PeerId,
+        account: u8,
+        device: u8,
+        names: &IntroBlobNames,
+    ) -> ConfirmIntro {
+        let keys = self.signing_keys.lock().unwrap();
+        let key = keys.get(&(account, device)).expect("not a custodian queue");
+        self.confirm_signed_by(reader, account, device, key, names)
+    }
+
+    /// Confirms `names` in the custodian queue of (`account`, `device`).
+    pub fn confirm(&self, account: u8, device: u8, names: &IntroBlobNames) -> ConfirmOutcome {
+        let reader = PeerId::random();
+        let request = self.confirm_request(&reader, account, device, names);
+        self.service.confirm_intro(&request, &reader).unwrap()
+    }
+
+    /// The names of the blobs a read of (`account`, `device`) returns, oldest
+    /// first.
+    pub fn read_names(&self, account: u8, device: u8) -> Vec<IntroBlobName> {
+        let reader = PeerId::random();
+        let request = self.read_request(&reader, account, device, GOOD_PROOF);
+        let ReadOutcome::Blobs(blobs) = self.service.read(&request, &reader).unwrap() else {
+            panic!("read denied");
+        };
+        blobs.iter().map(|blob| blob.name).collect()
     }
 
     pub fn reserve(&self, who: &Requester, account: u8, device: u8) -> ReserveOutcome {
@@ -249,7 +323,7 @@ impl Harness {
                     account_id: [account; ACCOUNT_ID_BYTES],
                     device_id: device,
                     ticket,
-                    blob: vec![0xA5; size],
+                    blob: distinct_blob(size),
                 },
                 who,
             )
@@ -301,4 +375,21 @@ pub fn same_peer(prefix: u32, peer: PeerId) -> Requester {
         prefix: SourcePrefix::V4(prefix),
         peer,
     }
+}
+
+/// The canonical list of `names`: sorted, as the type demands.
+pub fn names_of(mut names: Vec<IntroBlobName>) -> IntroBlobNames {
+    names.sort_unstable_by_key(|name| *name.as_bytes());
+    IntroBlobNames::new(names).unwrap()
+}
+
+/// A blob of `size` bytes that no other blob of the process has, so every
+/// stored blob has a name of its own and a confirm can name each one apart.
+pub fn distinct_blob(size: usize) -> Vec<u8> {
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let mut blob = vec![0xA5; size];
+    let stamp = WRITTEN.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+    let stamped = size.min(stamp.len());
+    blob[..stamped].copy_from_slice(&stamp[..stamped]);
+    blob
 }

@@ -18,8 +18,9 @@ use crate::records::RecordStoreError;
 use crate::records::identity_doc::{KeyCheck, check_keys};
 use crate::records::write_path::{Decided, Publication};
 
-/// A decision to store: the answer to give, the change that goes with it and
-/// the keys that stop being the active holder of their id by it.
+/// A decision to store: the answer to give, the change that goes with it, the
+/// keys that stop being the active holder of their id by it and the keys it
+/// drops from the join.
 #[derive(Debug)]
 pub(super) struct Pending {
     outcome: PublishOutcome,
@@ -28,6 +29,9 @@ pub(super) struct Pending {
     /// (`DevicePurge::purged`). Decided on the row the change replaces, so the
     /// two calls name the same keys.
     no_longer_active: Vec<(DeviceId, DeviceAuthPublicKey)>,
+    /// The keys the change drops from the join (a checkpoint floor, row
+    /// D22): their floor rows are deleted in the same transaction.
+    dropped: Vec<DeviceAuthPublicKey>,
 }
 
 /// One received list, for the account of `keys`.
@@ -76,10 +80,15 @@ impl Publication for DeviceListPublication<'_> {
                     .as_ref()
                     .map(|previous| change.join.no_longer_active(&previous.join))
                     .unwrap_or_default();
+                let dropped = row
+                    .as_ref()
+                    .map(|previous| change.join.dropped_since(&previous.join))
+                    .unwrap_or_default();
                 Decided::Write(Pending {
                     outcome: verdict.outcome,
                     change,
                     no_longer_active,
+                    dropped,
                 })
             }
         })
@@ -106,6 +115,7 @@ impl Publication for DeviceListPublication<'_> {
             self.keys.account_id(),
             &pending.change,
             &pending.no_longer_active,
+            &pending.dropped,
         )?;
         Ok(pending.outcome)
     }

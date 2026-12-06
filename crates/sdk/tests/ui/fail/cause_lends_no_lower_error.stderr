@@ -1,0 +1,5 @@
+error[E0616]: field `0` of struct `StoreCause` is private
+ --> tests/ui/fail/cause_lends_no_lower_error.rs:7:19
+  |
+7 |     let _ = cause.0;
+  |                   ^ private field

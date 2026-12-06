@@ -12,10 +12,12 @@ use super::anchor::OwnDeviceAnchor;
 use super::error::ObservationError;
 use super::notice::OwnDeviceNoticeKind::{SiblingRemoved, ThisDeviceDisplaced};
 use super::observed_set::ObservedSet;
-use super::tests::{Owner, about, corrupt_classical, key_ordered, new_key, raised};
+use super::tests::{Owner, about, key_ordered, raised};
 use super::transition::ObservedTransition;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
+use crate::mothers::device_auth_public_key;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::{SEED_V2, TestAccount, device};
 
 /// The keys of `keys`, in byte order.
@@ -32,7 +34,7 @@ fn sorted(keys: &[DeviceAuthPublicKey]) -> Vec<DeviceAuthPublicKey> {
 fn relinked() -> (Owner, DeviceAuthPublicKey, DeviceAuthPublicKey, ObservedSet) {
     let owner = Owner::new();
     let old = key_ordered(&owner.own, true);
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let activation = owner.activated(
         &[(1, old, true), (2, sibling, false)],
         &[(1, owner.own, false), (1, old, true), (2, sibling, false)],
@@ -47,7 +49,10 @@ fn relinked() -> (Owner, DeviceAuthPublicKey, DeviceAuthPublicKey, ObservedSet) 
 fn assert_no_evidence(owner: &Owner, bytes: &[u8], observed: &ObservedSet) {
     verification_count::take();
     let transition = owner
-        .try_observe(&corrupt_classical(bytes), observed)
+        .try_observe(
+            &flipped_device_list(bytes, SignatureHalf::Classical),
+            observed,
+        )
         .expect("no evidence, so no signature looked at");
     assert_eq!(verification_count::take(), NONE);
     assert!(transition.changes_nothing());
@@ -102,7 +107,7 @@ fn a_revocation_between_provisioning_and_linking_under_the_listing_id_is_in_the_
  {
     let owner = Owner::new();
     let old = key_ordered(&owner.own, true);
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     // Window 1: the provisioning list still lists the old key under 1; the
     // user revokes it during the linking, so A9 gives this device id 1.
     let activation = owner.activated(
@@ -119,7 +124,7 @@ fn a_revocation_between_provisioning_and_linking_under_the_listing_id_is_in_the_
 fn a_revocation_between_linking_and_activation_under_another_id_raises_no_notice_on_the_linking_list()
  {
     let owner = Owner::new();
-    let (existing, sibling) = (new_key(), key_ordered(&owner.own, true));
+    let (existing, sibling) = (device_auth_public_key(), key_ordered(&owner.own, true));
     // Window 2: A9 lists this device under 3; the sibling under 2 is revoked
     // before the activation.
     let activation = owner.activated(
@@ -206,7 +211,7 @@ fn the_baseline_tombstone_set_holds_only_revoked_keys_larger_than_the_own_key() 
 #[test]
 fn an_activation_that_does_not_list_the_own_key_or_mixes_accounts_is_refused() {
     let owner = Owner::new();
-    let existing = new_key();
+    let existing = device_auth_public_key();
     let provisioning = owner.verified(2, &[(1, existing, false)]);
     for activation in [
         vec![(1, existing, false)],
@@ -242,7 +247,9 @@ fn an_activation_that_does_not_list_the_own_key_or_mixes_accounts_is_refused() {
 #[test]
 fn an_activation_with_no_room_for_the_own_key_is_refused() {
     let owner = Owner::new();
-    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES).map(|_| new_key()).collect();
+    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES)
+        .map(|_| device_auth_public_key())
+        .collect();
     let provisioning: Vec<_> = filler.iter().map(|key| (2, *key, true)).collect();
     // The activation list must leave a key out to list this device.
     let mut activation: Vec<_> = filler.iter().skip(1).map(|key| (2, *key, true)).collect();
@@ -311,6 +318,19 @@ impl Stored {
         }
         bytes
     }
+}
+
+#[test]
+fn an_anchor_without_the_dropped_keys_keeps_every_other_key_of_t() {
+    let stored = Stored::new();
+    let anchor = stored.owner.anchor();
+    let [first, second] = [stored.tombstones[0], stored.tombstones[1]];
+
+    let without_first = anchor.without(|key_bytes| *key_bytes == first.serialize());
+
+    assert_eq!(without_first.baseline_tombstones(), vec![second]);
+    assert_eq!(without_first.listing_id(), anchor.listing_id());
+    assert_eq!(anchor.without(|_| false), anchor, "nothing dropped");
 }
 
 #[test]
@@ -450,7 +470,7 @@ fn a_stored_anchor_that_does_not_match_the_observed_set_marks_is_refused() {
             .position(|(_, held, _)| *held == key)
             .expect("held");
         let mut planted = set_bytes.clone();
-        planted[1 + 32 + 2 + index * 36 + 35] = 0x01;
+        planted[1 + 32 + 8 + 4 + 2 + index * 44 + 35] = 0x01;
         let set = ObservedSet::from_bytes(&planted, &account_id, None).expect("well formed");
         assert_eq!(
             OwnDeviceAnchor::from_bytes(&stored.bytes, &set),
@@ -463,5 +483,59 @@ fn a_stored_anchor_that_does_not_match_the_observed_set_marks_is_refused() {
     assert_eq!(
         stored.read(&other.anchor().to_bytes()),
         Err(ObservationError::InvalidAnchor)
+    );
+}
+
+#[test]
+fn a_stored_set_holding_a_revoked_key_below_its_floor_fails_the_anchor() {
+    let stored = Stored::new();
+    let account_id = *stored.observed.account_id();
+    let added_at = |key: &DeviceAuthPublicKey| {
+        stored
+            .observed
+            .entry(&key.serialize())
+            .expect("held")
+            .added_at
+    };
+    let under_a_floor = |floor: u64| {
+        let mut bytes = stored.observed.to_bytes();
+        bytes[1 + 32..1 + 32 + 8].copy_from_slice(&floor.to_be_bytes());
+        bytes[1 + 32 + 8..1 + 32 + 12].copy_from_slice(&1_u32.to_be_bytes());
+        ObservedSet::from_bytes(&bytes, &account_id, None).expect("well formed")
+    };
+    let revoked = added_at(&stored.revoked_smaller);
+    assert!(
+        OwnDeviceAnchor::from_bytes(&stored.bytes, &under_a_floor(revoked)).is_ok(),
+        "a revoked key at the floor stays"
+    );
+    assert_eq!(
+        OwnDeviceAnchor::from_bytes(&stored.bytes, &under_a_floor(revoked + 1)),
+        Err(ObservationError::InvalidAnchor),
+        "the step that raised the floor drops a revoked key below it"
+    );
+}
+
+#[test]
+fn a_listed_key_and_the_own_key_below_the_floor_keep_the_anchor() {
+    let owner = Owner::new();
+    let listed = device_auth_public_key();
+    let observed = owner.recovered(&[(1, owner.own, false), (2, listed, false)]);
+    let account_id = *observed.account_id();
+    let mut bytes = observed.to_bytes();
+    bytes[1 + 32..1 + 32 + 8].copy_from_slice(&5_u64.to_be_bytes());
+    bytes[1 + 32 + 8..1 + 32 + 12].copy_from_slice(&1_u32.to_be_bytes());
+    let under_the_floor = ObservedSet::from_bytes(&bytes, &account_id, None).expect("well formed");
+    assert!(
+        under_the_floor
+            .entry(&listed.serialize())
+            .is_some_and(|entry| entry.added_at < 5)
+    );
+
+    let anchor = OwnDeviceAnchor::from_bytes(&owner.anchor().to_bytes(), &under_the_floor);
+
+    assert_eq!(
+        anchor,
+        Ok(owner.anchor()),
+        "only a revoked key below the floor breaks it"
     );
 }

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04 (docs/flows.yaml, PS-023, spec 7.2): unlock a profile with the password
+# Flow F04 (e2e/flows.yaml, spec 7.2): unlock a profile with the password
 # and the factor, and a wrong factor fails, driven through the real `pigeon-cli`
 # in containers against a real `pigeon-node` container, with the factor in a REAL
 # Secret Service: `dbus-daemon` and `gnome-keyring-daemon` in a sidecar container
 # (e2e/secret-service), reached by the CLI through a unix socket on a named
 # volume. The distroless CLI image is the one every flow uses; no keyring is
-# faked anywhere (ADR 0008 section 2.3 rule 5 (d), holder SL-HOLD-PS959 S1 to S7).
+# faked anywhere (ADR 0008 section 2.3 rule 5 (d); checks S3 to S7 below).
 #
 # Sourced by run.sh of this directory; it needs `log`, `pass`, `fail`, `die`, `ART`,
 # `ROOT`, the functions of e2e/harness/canary.sh and of F01 (parse.sh, flow.sh) and
@@ -71,6 +71,8 @@ F04_ITEM_VALUE=""
 . e2e/flows/f04_unlock_with_factor/probe.sh
 # shellcheck source=assertions.sh
 . e2e/flows/f04_unlock_with_factor/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f04_unlock_with_factor/scan.sh
 

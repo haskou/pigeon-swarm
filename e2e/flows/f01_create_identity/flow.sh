@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F01 (docs/flows.yaml, PS-022): create an identity on a node that allows
+# Flow F01 (e2e/flows.yaml): create an identity on a node that allows
 # it. A real `pigeon-node` container that takes new identities, and the real
 # `pigeon-cli create-identity` in another container on the same network.
 #
-# Sourced by run.sh of this directory and by e2e/harness/run.sh (PS-407); it
+# Sourced by run.sh of this directory and by e2e/harness/run.sh; it
 # needs `log`, `pass`, `fail`, `die`, `ART`, `ROOT` and the functions of
 # e2e/harness/canary.sh. The pure parsers are in parse.sh (docker-free
 # selftest.sh). The flow owns its own network, volumes and containers, all
@@ -16,24 +16,27 @@
 #   1. A node starts that allows new identities for the network "public" and
 #      no other.
 #   2. The CLI runs create-identity for "public", with a profile on its own
-#      volume (PS-411). The flow plays the user: it types a random password
+#      volume. The flow plays the user: it types a random password
 #      (the first line of standard input), reads the seed grid and the
 #      question, types the asked group back, and the CLI creates the profile,
 #      then publishes the IdentityDoc, the DeviceList, the device bundle and
 #      100 one-time prekeys, and reads the two records back from the node.
-#      Pass: exit 0, one grid on standard output, an account id, 100 prekeys
-#      stored, the same account id in the log.
+#      Pass: exit 0, one grid on standard output (every group with its check
+#      letter), an account id, 100 prekeys stored, the same account id in the log.
 #   3. A second run asks for a network the node does not serve, with another
 #      profile. Pass: exit non-zero and the refusal names NetworkNotListed.
-#   4. The profile opens with the password alone (PS-698, PS-826): `send` on
+#   4. The profile opens with the password alone: `send` on
 #      the first profile with the password and no seed reaches the card; a
 #      wrong password is refused before the card; a second line that looks like
 #      the seed of another account is message bytes, not a seed; a path without
 #      a profile is refused and nothing is created.
 #   4b. `recover` brings the first account to a second profile from its seed
-#      (the one command that reads a seed): the account id is the first run's,
-#      the device id is 2, a second recovery on the same path is refused, and
-#      `send` on the recovered profile opens with the password alone.
+#      (the one command that reads a seed), typed with its check letters: the
+#      account id is the first run's, the device id is 2; the same seed with
+#      one wrong character is refused by its check letter, naming the group,
+#      before any node is asked, and leaves no profile file; a second recovery
+#      on the same path is refused, and `send` on the recovered profile opens
+#      with the password alone.
 #   5. The traffic: a tcpdump sidecar (the image of e2e/tcpdump, in the network
 #      namespace of the Docker VM, filtered to the subnet of the flow's network)
 #      records every packet of steps 1-4. It is stopped after the last run and
@@ -43,7 +46,11 @@
 #      files and the captured traffic (the seed is on the CLI's standard output
 #      by design), and the password is not on its standard output either, after
 #      a control that finds planted copies in the logs, the disk, a copy of the
-#      profile and a copy of the pcap.
+#      profile and a copy of the pcap. The seeds are scanned in every form a
+#      person or a log has them (f01_seed_forms): 80 characters with the check
+#      letters, the groups with their dashes, 64 characters, in groups of four,
+#      and each line of the grid as the CLI printed it; the mistyped seed of
+#      step 4b in its typed forms too. The control plants each form alone.
 
 # The names of the run. f01_preflight validates the prefix (f01_prefix_ok) and
 # refuses names that exist; nothing is created before that.
@@ -78,6 +85,10 @@ F01_CLI_MEMORY=768m
 F01_PASSWORD=""
 # The account id of the first run, for the recovery to be compared with.
 F01_ACCOUNT_ONE=""
+# The first seed with one wrong character, as step 4b types it (80 characters
+# with the check letters); a canary of the scan (scan.sh), because a refusal
+# that logged it would leak all but one character of the real seed.
+F01_SUBSTITUTED=""
 # A card path that does not exist: a `send` that reaches it has passed the
 # profile and the account check.
 F01_MISSING_CARD=/nonexistent/f01.card
@@ -93,6 +104,8 @@ F01_PCAP=""
 . e2e/flows/f01_create_identity/setup.sh
 # shellcheck source=capture.sh
 . e2e/flows/f01_create_identity/capture.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=scan.sh
 . e2e/flows/f01_create_identity/scan.sh
 # shellcheck source=assertions.sh
@@ -163,7 +176,7 @@ f01_asked() {
 
 # Every CLI container is removed with `rm -f -v`: the CLI image declares /share
 # as a volume that these runs do not mount, so each run would leave an anonymous
-# volume behind (found by the harness teardown check, PS-407).
+# volume behind (found by the harness teardown check).
 
 # f01_create <directory> <network hex> <profile file>: one run of
 # create-identity, driven like a user would. The profile is <profile file> on
@@ -175,7 +188,7 @@ f01_create() {
   : >"$fc_dir/stderr"
   mkfifo "$fc_dir/stdin" || die "F01: cannot make a fifo in $fc_dir (reason above)"
   # The flow reads the seed from standard output, which here is a file, so it
-  # passes the flag that create-identity needs for that (PS-409).
+  # passes the flag that create-identity needs for that.
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
@@ -245,10 +258,10 @@ f01_start_node() {
   docker network create --internal "$F01_NETWORK" >"$F01_DIR/network-create.log" 2>&1 \
     || { cat "$F01_DIR/network-create.log" >&2; die "F01: cannot create the network"; }
   f01_own "$F01_NETWORK"
-  docker volume create "$F01_VOLUME" >"$F01_DIR/volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F01_VOLUME" >"$F01_DIR/volume-create.log" 2>&1 \
     || { cat "$F01_DIR/volume-create.log" >&2; die "F01: cannot create the volume"; }
   f01_own "$F01_VOLUME"
-  docker volume create "$F01_PROFILE_VOLUME" >"$F01_DIR/profile-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F01_PROFILE_VOLUME" >"$F01_DIR/profile-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/profile-volume-create.log" >&2; die "F01: cannot create the profile volume"; }
   f01_own "$F01_PROFILE_VOLUME"
   # The capture starts before the node, so the first packet is in the pcap.
@@ -283,10 +296,12 @@ f01_run() {
   f01_create "$F01_DIR/run-public" "$F01_SERVED_HEX" public.db
   f01_check_created "$F01_DIR/run-public"
   F01_SEED_ONE=$F01_SEED
+  F01_CHECKED_ONE=$F01_CHECKED
 
   f01_create "$F01_DIR/run-other" "$F01_OTHER_HEX" other.db
   f01_check_refused "$F01_DIR/run-other"
   F01_SEED_TWO=$(f01_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_SEED_TWO=""
+  F01_CHECKED_TWO=$(f01_checked_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_CHECKED_TWO=""
 
   f01_check_password_only
   f01_check_recovered
@@ -297,6 +312,8 @@ f01_run() {
 
   docker logs "$F01_NODE" >"$F01_DIR/node.stdout" 2>"$F01_DIR/node.stderr" \
     || { cat "$F01_DIR/node.stderr" >&2; fail "F01: docker logs of the node failed"; }
+  # After every step and before f01_cleanup removes the node.
+  check_node_listen "F01 node" "$F01_NODE" "$F01_DIR/listen" real
   mkdir -p "$F01_DIR/disk"
   docker cp "$F01_NODE:/data" "$F01_DIR/disk/node" >"$F01_DIR/cp-node.log" 2>&1 \
     || { cat "$F01_DIR/cp-node.log" >&2; fail "F01: cannot copy /data of the node"; }

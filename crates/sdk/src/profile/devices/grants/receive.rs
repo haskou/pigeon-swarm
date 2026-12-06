@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a message that carried a write grant hands out (ADR 0021 section 2.5;
+//! spec section 4.5.5). The core inbox decrypts, binds, unpads and reads the
+//! payload envelope; a grant body that is not exactly one record refuses the
+//! whole message there. The grant goes to the gate (`gate.rs`, rows G1, G2),
+//! which keeps, holds or drops it: what leaves the inbox is [`Received`], never
+//! a grant. A failed check drops it, writes and logs nothing; the next message
+//! or the intro path carries it again. A received message never makes its
+//! sender an accepted correspondent.
+
+use std::{future::Future, pin::Pin, sync::Arc};
+
+use pigeon_core::send::fetched_lists::ConfirmedSender;
+use pigeon_core::{account::Account, inbox::OpenOutcome, payload::BlobSource};
+use pigeon_crypto::clock::Clock;
+use pigeon_proto::identity_records::NetworkId;
+use zeroize::Zeroizing;
+
+use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
+use crate::{
+    device_account::DeviceAccount,
+    profile::{HistoryWriteError, Profile, SpentListFetch, pending_publication::Attempt},
+};
+
+/// What one blob of the own mailbox came to once the normal handler opened it:
+/// the text of a message, with its sender only when this open confirmed it, or
+/// a control message, which no history, user interface, event or binding shows.
+/// A write grant never leaves in it.
+pub(crate) enum Received {
+    /// A message whose sender a `DeviceList` served in this open confirmed
+    /// (`pigeon_core::send::fetched_lists`, the receive side): its text, wiped on
+    /// drop, the confirmed device, and why its history row was not written
+    /// (`None`: it was, or this is a message that is no conversation's, a
+    /// sibling's).
+    Message(
+        Zeroizing<Vec<u8>>,
+        ConfirmedSender<SpentListFetch>,
+        Option<HistoryWriteError>,
+    ),
+    /// A message whose sender no list served in this open confirmed: its text,
+    /// wiped on drop, and no sender. It is shown with no sender name (ADR 0002
+    /// section 2.10, R7 receive side).
+    Unconfirmed(Zeroizing<Vec<u8>>),
+    /// A control message (grant-only): nothing to show.
+    Control,
+}
+
+/// No content in a test failure message: the text is message content.
+#[cfg(test)]
+impl std::fmt::Debug for Received {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Message(..) => "Message(..)",
+            Self::Unconfirmed(_) => "Unconfirmed(..)",
+            Self::Control => "Control",
+        })
+    }
+}
+
+#[cfg(test)]
+impl Received {
+    /// The text of a message, confirmed or not, for the tests that expect one.
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Message(text, ..) | Self::Unconfirmed(text) => text,
+            Self::Control => panic!("a message was expected, a control message arrived"),
+        }
+    }
+
+    /// The device that confirmed the sender, `None` for an unconfirmed message
+    /// or a control message.
+    pub(crate) fn confirmed_sender(
+        &self,
+    ) -> Option<&pigeon_crypto::identity_records::device_list::RemoteDevice> {
+        match self {
+            Self::Message(_, sender, _) => Some(sender.as_ref()),
+            Self::Unconfirmed(_) | Self::Control => None,
+        }
+    }
+}
+
+/// The class N directory connection of a receiver, behind an object-safe seam so
+/// that the receiver keeps its type parameters. It does three duties, each a
+/// trait reached by an accessor that answers `None` for a connection that does
+/// not do it: keeping a held grant ([`GrantKeeper`]), answering an intro
+/// ([`IntroAnswerer`]) and keeping the prekeys ([`PrekeyUpkeep`]). A new duty
+/// adds one trait and one accessor with that default, so no existing
+/// implementer changes.
+pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
+    /// The connection as the keeper of held grants, `None` when it keeps none.
+    fn grants(&mut self) -> Option<&mut dyn GrantKeeper> {
+        None
+    }
+
+    /// The connection as the answerer of intros, `None` when it answers none:
+    /// a connection that cannot seal answers nothing and the token is dropped.
+    fn intros(&mut self) -> Option<&mut dyn IntroAnswerer> {
+        None
+    }
+
+    /// The connection as the keeper of the prekeys, `None` when it keeps none.
+    fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        None
+    }
+}
+
+/// The duty of a [`HeldGrant`]: the one thing it is given to
+/// (`device_send/grant_confirm.rs`).
+pub(crate) trait GrantKeeper {
+    /// Keeps or drops `held` on this connection after the receive-side R3.
+    /// Nothing is returned and nothing fails: a grant that is not kept is gone.
+    fn confirm<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        account: &'call Account,
+        clock: &'call Arc<dyn Clock>,
+        held: HeldGrant,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
+}
+
+/// The duty of the directory of the answer an [`IntroAnswer`] stands for.
+pub(crate) trait IntroAnswerer {
+    /// Runs the grant-only answer of `answer` for `network` with this
+    /// connection as the directory of its seal and `node` as its class N
+    /// connection (`Profile::answer_intro`, `sessions/intro_answer.rs`). Nothing
+    /// is returned and nothing fails.
+    fn answer_intro<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        account: &'call DeviceAccount,
+        clock: &'call Arc<dyn Clock>,
+        answer: IntroAnswer,
+        network: &'call NetworkId,
+        node: &'call mut dyn AnswerNode,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
+}
+
+/// The duty of keeping the prekeys of this device at this connection's node.
+pub(crate) trait PrekeyUpkeep {
+    /// Keeps the prekeys for the open of `network` (`Profile::keep_prekeys`):
+    /// the static step, then the refill of the one-time prekeys. It says
+    /// whether a batch reached the node.
+    fn keep_prekeys<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        network: &'call NetworkId,
+    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>>;
+}
+
+impl Profile {
+    /// Takes the grant out of `opened`, gives it to the gate (rows G1, G2) and
+    /// returns what is left to hand out: the sender only with `standing`
+    /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
+    /// the answer token for an intro-queue message (`from`), minted for the
+    /// device the open bound. A message with a confirmed sender is also written
+    /// to the history of its conversation, here and nowhere else: the one place
+    /// every contact message passes after the ratchet step was stored, and no
+    /// message of the own account does.
+    pub(in crate::profile) fn received_holding(
+        &self,
+        mut opened: OpenOutcome,
+        source: &GrantSource<'_>,
+        from: BlobSource,
+        standing: Option<ConfirmedSender<SpentListFetch>>,
+    ) -> (Received, Option<HeldGrant>, Option<IntroAnswer>) {
+        let held = opened
+            .take_write_grant()
+            .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
+        let answer = IntroAnswer::minted(self, source.sender, from);
+        (self.recorded(Received::of(opened, standing)), held, answer)
+    }
+
+    /// `received` with its history row written when it is a message of a
+    /// confirmed sender: the text is kept whatever the write did, and a failed
+    /// write rides beside it.
+    fn recorded(&self, received: Received) -> Received {
+        match received {
+            Received::Message(text, sender, _) => {
+                let history = self.record_received_text(&sender, &text);
+                Received::Message(text, sender, history)
+            }
+            kept @ (Received::Unconfirmed(_) | Received::Control) => kept,
+        }
+    }
+}
+
+impl Received {
+    /// What a message of the own account's sibling comes to: the same outcome
+    /// as [`Profile::received_holding`] with no grant, because the grant of a
+    /// sibling is the batch of row G5 and a write grant beside it is discarded
+    /// here, not judged.
+    pub(in crate::profile) fn without_grant(
+        mut opened: OpenOutcome,
+        standing: Option<ConfirmedSender<SpentListFetch>>,
+    ) -> Self {
+        drop(opened.take_write_grant());
+        Self::of(opened, standing)
+    }
+
+    /// The outcome of the open `opened` once its grant was taken out: a control
+    /// message, a message with its confirmed sender, or one with none.
+    fn of(opened: OpenOutcome, standing: Option<ConfirmedSender<SpentListFetch>>) -> Self {
+        match (opened.is_control(), standing) {
+            (true, _) => Self::Control,
+            (false, Some(sender)) => Self::Message(opened.plaintext, sender, None),
+            (false, None) => Self::Unconfirmed(opened.plaintext),
+        }
+    }
+}

@@ -1,52 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The recovery seed, sealed under the root key for the `SQLCipher` store, so a
-//! profile reopens with the password alone (spec §3.4 invariant 2: the seed is
-//! on disk only inside `SQLCipher`; spec §3.3: everything local is encrypted
-//! under the root key). Card PS-826.
+//! profile reopens with the password alone (spec section 3.4 invariant 2; spec
+//! section 3.3): 93 bytes, AAD `pigeon.store.seed.v1`, version and account id.
 //!
-//! ```text
-//! sealed form     = version (1) ‖ nonce (12) ‖ sealed seed (64) ‖ GCM tag (16)   93 bytes
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.seed.v1" ‖ version ‖ account id (32)
-//! ```
-//!
-//! This is the **persist exit** of the seed (ADR 0001 section 2.5 \[A1\]: every
-//! exit of the secret encrypts): [`SealedSeed::seal`] for the store to write,
-//! [`SealedSeed::open`] to read the seed back. The 64 bytes reach the AEAD
-//! through `Seed::seal_for_store`, which reads the block inside `seed/block.rs`
-//! and hands it to a `SeedSealing`; only this module can build one, so no
-//! other code of the crate gets the bytes through that exit. The seal and the
-//! open are in `seal::seed`, behind a permission only this file can make (card
-//! PS-863); the layout is the one of the device key, the private prekeys and the
-//! mailbox keys with another purpose string, so a sealed seed opens as nothing
-//! else and nothing else opens as a seed.
-//!
-//! **The account id is in the AAD, and is checked again after the tag.** The
-//! profile stores its account binding (`account.id.v1`) next to this record;
-//! `open` takes that stored id, so a sealed seed of another account copied
-//! into the profile does not open. After the tag verifies, the plaintext must
-//! be one canonical seed (exactly 64 bytes of `[0-9a-z]`,
-//! `Seed::from_provisioning`) whose identity derives the same account id
-//! ([`LocalProtectionError::Malformed`] otherwise). The second
-//! check does not trust the sealer: a record sealed under the right root key
-//! with a wrong id in its AAD is still refused.
-//!
-//! **Another profile's record does not open.** The root key is drawn per
-//! profile (ADR 0013 row 3), so a record moved from another profile, even one
-//! of the same account, fails the tag.
-//!
-//! **The nonce is hedged** (ADR 0013 row 29, section 3.2; domain
-//! `pigeon.random.seed-nonce.v1`, ADR 0001 `[A27]`): `S` is the client hedge
-//! key `HK` of the root key, `X` the 64 seed bytes (a fixed length, so no
-//! length prefix), and the context `u16 BE len(AAD) ‖ AAD`. With a working
-//! generator the nonce is a fresh uniform 96-bit value; under a generator
-//! stuck on one `R` it is a function of (`HK`, seed, AAD), so two seals under
-//! one root key share a nonce only when they seal the same seed for the same
-//! account, and then the two records are identical and leak nothing.
-//!
-//! Residual risk, as for every secret in this crate: the AES key schedule and
-//! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
-//! 2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers.
+//! This is the persist exit of the seed (ADR 0001 section 2.5 \[A1\]):
+//! [`SealedSeed::seal`] and [`SealedSeed::open`]. The bytes reach the AEAD only
+//! through `Seed::seal_for_store` and a `SeedSealing` that only this module
+//! builds. The account id is in the AAD and is checked again after the tag: the
+//! plaintext must be one canonical seed whose identity derives that id
+//! ([`LocalProtectionError::Malformed`] otherwise). The root key is per profile
+//! (ADR 0013 row 3), so another profile's record fails the tag. The nonce is
+//! hedged (ADR 0013 row 29; ADR 0001 `[A27]`). Layout, reasons and the residual
+//! risk: ADR 0001 section 2.7.4, `local_protection/seed_wrap.rs`.
 
 use zeroize::Zeroizing;
 
@@ -54,10 +19,11 @@ use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
 use super::seal::seed::{SEALED_SEED_LEN, SEED_AAD_LEN, open_seed, seal_seed, seed_aad};
-use crate::account::{ACCOUNT_ID_LEN, AccountId};
+use crate::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::seed::{SEED_LEN, Seed};
+use crate::version_window::VersionWindow;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -65,14 +31,16 @@ const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 
 /// Bytes before the ciphertext: the version and the nonce.
 const HEADER_LEN: usize = 1 + NONCE_LEN;
 
 /// This file's permission to read the root-key bytes through the seed's sealer
 /// and opener in `seal::seed`. Its field is private here, so only this file seals
-/// or opens a seed (card PS-863).
+/// or opens a seed.
 pub(super) struct SeedUse(());
 
 /// A sealed seed: the stored form, 93 bytes. Not secret.
@@ -96,7 +64,7 @@ impl SealedSeed {
         let Some(&version) = bytes.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let bytes: [u8; Self::LEN] = bytes
             .try_into()
             .map_err(|_| LocalProtectionError::Malformed)?;
@@ -231,25 +199,21 @@ fn seal_bytes(
     Ok(SealedSeed(record))
 }
 
-/// The account id of `seed` (ADR 0001 section 2.9).
+/// The account id of `seed`, from the identity key and the ML-DSA-87 key the
+/// seed derives (spec section 3.13.7).
 fn account_of(seed: &Seed) -> Result<AccountId, LocalProtectionError> {
     let identity = seed
         .identity()
         .and_then(|private| private.public_key())
         .map_err(|_| LocalProtectionError::Internal)?;
-    Ok(AccountId::of(&identity))
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
+    let identity_pq = seed
+        .identity_pq()
+        .and_then(|private| private.public_key())
+        .map_err(|_| LocalProtectionError::Internal)?;
+    Ok(AccountId::of(
+        &identity,
+        &IdentityPqKeyHash::of(&identity_pq),
+    ))
 }
 
 /// The nonce of ADR 0013 row 29: `S = HK` of `root_key`, `X` = the 64 seed
@@ -275,3 +239,41 @@ fn hedged_nonce(
 
 #[cfg(test)]
 mod tests;
+
+/// No v1 code is kept, so a seed wrap sealed under the classical-only v1
+/// `AccountId` fails closed. The v1 id is built by hand
+/// here, `SHA-256("pigeon.account-id.v1" || identity public key)`, and only in
+/// this test.
+#[cfg(test)]
+mod v1_account_id_tests {
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+    use crate::mothers;
+
+    #[test]
+    fn a_seed_wrap_sealed_under_the_v1_account_id_does_not_open() {
+        let seed = mothers::seed_a().expect("canonical");
+        let identity = seed
+            .identity()
+            .and_then(|private| private.public_key())
+            .expect("identity");
+        let mut v1_input = b"pigeon.account-id.v1".to_vec();
+        v1_input.extend_from_slice(&identity.serialize());
+        let v1_id: [u8; ACCOUNT_ID_LEN] = Sha256::digest(&v1_input).into();
+        let v2_id = account_of(&seed).expect("account");
+        assert_ne!(&v1_id, v2_id.as_bytes());
+        let root_key = RootKey::generate(None);
+        let v1_record = seal_bytes(&root_key, &v1_id, mothers::provisioning_a()).expect("sealed");
+        assert_eq!(
+            v1_record.open(&root_key, &v1_id).err(),
+            Some(LocalProtectionError::Malformed),
+            "the seed derives the v2 account, not the v1 id of its AAD"
+        );
+        assert_eq!(
+            v1_record.open(&root_key, v2_id.as_bytes()).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor),
+            "the AAD names the v1 id, so the tag fails under the v2 account"
+        );
+    }
+}

@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The accepted correspondents of this account (ADR 0021 section 2.5, "Rules for sending and
+//! accepting a grant"): the accounts this device started a conversation with, replied to, or
+//! added as a contact. A write grant and the answer to an intro fallback go only to an active
+//! device of an account in this set, so a stranger whose first message was never answered learns
+//! no write key.
+//!
+//! Only a user action adds an account; no receive path writes here, so a message that merely
+//! arrived never makes its sender a correspondent. Nothing removes an account (blocking is not
+//! this record, ADR 0021 section 2.7). Record `correspondent.v1.<account id>`, one format byte
+//! `1`; anything else is refused whole ([`ContactError::CorrespondentMalformed`]), never read as
+//! "not a correspondent", so damage fails closed. The trust state is a record of its own
+//! ([`trust`]). A linked device starts with the carried set (ADR 0025 section 2.8.2), written by
+//! [`add_carried_in`] because an [`AccountId`] has no constructor from bytes. The record names an
+//! account, so it is not logged; it holds no secret. Notes: ADR 0021 section 2.5.3,
+//! `correspondents.rs`.
+
+pub mod trust;
+
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::hex;
+
+use crate::database::{Database, RawRecords, Transaction};
+use crate::error::{ContactError, StoreError};
+
+/// The prefix of a correspondent record name; the account id in lower-case
+/// hex follows.
+const NAME_PREFIX: &str = "correspondent.v1.";
+
+/// The format byte of an accepted correspondent, the only one this version
+/// writes and reads.
+const FORMAT_ACCEPTED: u8 = 1;
+
+/// The whole value of an accepted correspondent's record.
+const ACCEPTED_RECORD: [u8; 1] = [FORMAT_ACCEPTED];
+
+/// Adds `account_id` to the accepted correspondents. Adding an account that
+/// is already in the set changes nothing and succeeds.
+///
+/// # Errors
+///
+/// [`ContactError::CorrespondentMalformed`] when the stored record of the account
+/// is not the one this module writes (it is not overwritten);
+/// [`StoreError::BackendFault`].
+pub fn add(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
+    add_named(database, &record_name(account_id))
+}
+
+/// As [`add`], inside a [`Transaction`]: the account is added with the other
+/// writes of the transaction or not at all (a contact stored by a user action
+/// and its acceptance commit together).
+///
+/// # Errors
+///
+/// As [`add`].
+pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+    add_named(transaction, &record_name(account_id))
+}
+
+/// As [`add_in`], for an account that came as bytes in the set the linking
+/// provisioning carried (ADR 0025 section 2.8.2). Its one caller is the
+/// activation of a linked device in its transaction; no receive path and no user
+/// action calls it, because bytes that no verified key produced are only safe
+/// from the own device the provisioning proved (checks N1 to N6, the seed binding
+/// it to the account). It writes the record [`add_in`] writes.
+///
+/// # Errors
+///
+/// As [`add`].
+pub fn add_carried_in(
+    transaction: &Transaction<'_>,
+    account_id: &[u8; ACCOUNT_ID_LEN],
+) -> Result<(), StoreError> {
+    add_named(transaction, &record_name_of(account_id))
+}
+
+/// Whether `account_id` is an accepted correspondent.
+///
+/// # Errors
+///
+/// [`ContactError::CorrespondentMalformed`] for a stored record that is not the
+/// one this module writes: a damaged record is never read as "not a
+/// correspondent", so the caller refuses instead of guessing;
+/// [`StoreError::BackendFault`].
+pub fn contains(database: &Database, account_id: &AccountId) -> Result<bool, StoreError> {
+    database
+        .get(&record_name(account_id))?
+        .map(|stored| check_record(&stored))
+        .transpose()
+        .map(|accepted| accepted.is_some())
+}
+
+/// Writes the record `name` unless one is stored; a stored one must be the
+/// record of an accepted correspondent.
+fn add_named(writer: &impl RawRecords, name: &str) -> Result<(), StoreError> {
+    if let Some(stored) = writer.get(name)? {
+        return check_record(&stored);
+    }
+    if writer.put_if_absent(name, &ACCEPTED_RECORD)? {
+        return Ok(());
+    }
+    // Another handle added it between the read and the write: what it wrote
+    // must be the same record.
+    let stored = writer
+        .get(name)?
+        .ok_or(StoreError::Contact(ContactError::CorrespondentMalformed))?;
+    check_record(&stored)
+}
+
+/// Accepts exactly the value this module writes: one byte, format 1.
+fn check_record(stored: &[u8]) -> Result<(), StoreError> {
+    if stored == ACCEPTED_RECORD {
+        Ok(())
+    } else {
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
+    }
+}
+
+/// The name of the record of `account_id`. Public so that a test of a caller that
+/// plants or reads a record by name uses this layout and does not copy it.
+#[must_use]
+pub fn record_name(account_id: &AccountId) -> String {
+    record_name_of(account_id.as_bytes())
+}
+
+/// The name of the record of the account whose id is `bytes`: one name per
+/// account, the lower-case hex of exactly its 32 bytes.
+fn record_name_of(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
+    format!("{NAME_PREFIX}{}", hex::encode(bytes))
+}

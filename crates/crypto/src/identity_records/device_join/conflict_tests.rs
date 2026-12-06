@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `DeviceListJoin::accept` on a list refused as `CONFLICT` (ADR 0014 section
-//! 2.4, "Revocations carried by a list refused as `CONFLICT`", amendment
-//! PS-343), with real dual-signed lists and real device keys. The tests are the
-//! (crypto) ones of section 2.13 "Lists refused as `CONFLICT`"; the node's part
-//! (the answer, the purge, the transaction) is PS-309's.
+//! `DeviceListJoin::accept` on a list refused as `CONFLICT` (ADR 0014 section 2.4.1, "Revocations
+//! carried by a list refused as `CONFLICT`"), with real dual-signed lists and real device keys. The
+//! tests are the (crypto) ones of section 2.13 "Lists refused as `CONFLICT`"; the node's part (the
+//! answer, the purge, the transaction) is not tested here.
 //!
 //! The scenario is the one of the ADR: the node holds v4, which revokes K
 //! (device 2) and lists J (device 1); v6 never saw v4, so it lists K and
 //! revokes J.
 
-use super::stale_tests::{corrupt_classical, corrupt_post_quantum, third};
+use super::stale_tests::third;
 use super::tests::{Acceptor, Fixture};
 use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::verification_count::{self, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::{device, public, set_of};
 
 /// v6's devices: J revoked, K listed.
@@ -167,7 +167,10 @@ fn a_refused_list_with_a_bad_signature_is_invalid_and_teaches_nothing() {
     let keys = fixture.alice.keys();
     // Control: the genuine list teaches.
     learned_join(DeviceListJoin::accept(&v6, &keys, Some(&v4)));
-    for corrupted in [corrupt_classical(&v6), corrupt_post_quantum(&v6)] {
+    for corrupted in [
+        flipped_device_list(&v6, SignatureHalf::Classical),
+        flipped_device_list(&v6, SignatureHalf::PostQuantum),
+    ] {
         assert_eq!(
             DeviceListJoin::accept(&corrupted, &keys, Some(&v4)),
             Err(RecordError::InvalidSignature)
@@ -347,17 +350,20 @@ fn v4_then_v6(accept: Acceptor) -> Result<(), &'static str> {
 }
 
 #[test]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "planted shim: only `ConflictLearned` is changed and every other outcome passes through"
+)]
 fn planted_bug_a_node_that_refuses_the_revival_without_the_tombstones_fails_the_scenario() {
-    // The behaviour before PS-343: CONFLICT, and the list's revocation of J
-    // is dropped with it.
-    let before_ps_343: Acceptor = |bytes, keys, current| {
+    // A node that answers CONFLICT and drops the list's revocation of J with it.
+    let forgetful_conflict: Acceptor = |bytes, keys, current| {
         DeviceListJoin::accept(bytes, keys, current).map(|outcome| match outcome {
             AcceptOutcome::ConflictLearned(_) => AcceptOutcome::Conflict,
             other => other,
         })
     };
     assert_eq!(
-        v4_then_v6(before_ps_343),
+        v4_then_v6(forgetful_conflict),
         Err("v6 teaches the node J's tombstone")
     );
     assert_eq!(v4_then_v6(DeviceListJoin::accept), Ok(()));

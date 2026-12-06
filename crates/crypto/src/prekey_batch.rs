@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One-time prekeys and the batches that publish them to one node (ADR 0014
-//! section 2.6, card PS-310).
+//! section 2.6).
 //!
 //! - [`generate_one_time_prekeys`] draws every id at random from the 24-bit
-//!   range with the OS generator and never one the device marks as used (rule
-//!   4): sequential ids would show a node how many keys the device made and
-//!   used, and let an id come back after it was served.
-//! - [`sign_prekey_batch`] signs a batch with the device key for one node
-//!   (its peer id is in the signed bytes, not in the request) and one
-//!   sequence number (rule 3).
-//! - The node's check is two calls with its own floor test between them (ADR
-//!   0014 section 2.5, "Order for a prekey batch", PS-330), so an unsigned
-//!   batch cannot make it decompress 100 curve points:
-//!   1. [`VerifiedPrekeyBatch::verify_signature`]: the structural rules the
-//!      signed bytes depend on, the account, the writer (the active holder of
-//!      the device id in the node's `DeviceListJoin`), then the signature over
-//!      the bytes rebuilt with the node's own peer id. It returns a
-//!      [`SignedPrekeyBatch`] with the sequence and the body digest, and
-//!      without the keys.
-//!   2. The node's sequence floor and byte-identical retry test (sections
-//!      2.6, 2.9; not in this crate).
-//!   3. [`SignedPrekeyBatch::check_key_forms`], only for a batch that will be
-//!      stored: it returns the [`VerifiedPrekeyBatch`], the only holder of
-//!      the keys. The pool cap and the duplicate ids come after.
+//!   range, never one marked used (rule 4).
+//! - [`sign_prekey_batch`] signs for one node (its peer id is in the signed
+//!   bytes) and one sequence number (rule 3).
+//! - The node checks in two calls with its own floor test between them (ADR
+//!   0014 section 2.5), so an unsigned batch cannot make it decompress 100
+//!   curve points: [`VerifiedPrekeyBatch::verify_signature`] gives a
+//!   [`SignedPrekeyBatch`] without the keys; after the node's sequence floor
+//!   and retry test, [`SignedPrekeyBatch::check_key_forms`] gives the
+//!   [`VerifiedPrekeyBatch`], the only holder of the keys.
+//!
+//! Why random ids and the order: ADR 0014 section 2.6.3, `prekey_batch.rs`.
 
 use libsignal_protocol::PreKeyId;
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
@@ -179,7 +170,7 @@ impl VerifiedPrekeyBatch {
     /// the account, the writer, then the one `XEdDSA` signature over the
     /// bytes rebuilt with the node's own peer id. No key form is checked
     /// here: 100 point decompressions cost far more than the signature, and
-    /// anyone can send a batch (ADR 0014 section 2.5, PS-330).
+    /// anyone can send a batch (ADR 0014 section 2.5).
     ///
     /// The node then compares the sequence and the body digest of the result
     /// with its floor (a stale batch and a byte-identical retry end there)

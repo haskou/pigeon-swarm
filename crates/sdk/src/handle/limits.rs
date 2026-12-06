@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The validated limits of the owned handle (ADR 0028 section 2.9, "Values").
+
+use std::time::Duration;
+
+use super::HandleError;
+use crate::profile::username::UsernameConfig;
+
+/// The command queue depth of a [`HandleLimits::default`]: 32 commands.
+pub const DEFAULT_QUEUE_DEPTH: usize = 32;
+
+/// The longest wait a call of [`Handle::receive`](super::Handle::receive) may ask for: 60 s. A
+/// longer wait holds the one owner thread, and with it the write-key rotation and the close of the
+/// profile (a bot that wants more calls `receive` again, or `poll` on its own timer).
+pub const MAX_RECEIVE_WAIT: Duration = Duration::from_secs(60);
+
+/// The smallest queue depth a [`HandleLimits`] accepts: `tokio`'s bounded channel panics at 0.
+pub const MIN_QUEUE_DEPTH: usize = 1;
+
+/// The largest queue depth a [`HandleLimits`] accepts: 256 commands of at most 258 025 bytes of
+/// plaintext each hold about 66 MB.
+pub const MAX_QUEUE_DEPTH: usize = 256;
+
+/// The page size of a [`HistoryPageSize::default`]: 50 messages (ADR 0028 section 2.9, "Values").
+pub const DEFAULT_HISTORY_PAGE_SIZE: usize = 50;
+
+/// The smallest page size a [`HistoryPageSize`] accepts: one message.
+pub const MIN_HISTORY_PAGE_SIZE: usize = 1;
+
+/// The largest page size a [`HistoryPageSize`] accepts: the page maximum of the store, 100
+/// messages, which is also the width of one delete chunk. A page then holds at most 100 times the
+/// largest text, about 25.8 MB.
+pub const MAX_HISTORY_PAGE_SIZE: usize = pigeon_store::history::MAX_PAGE_ROWS;
+
+/// Why a [`HandleLimits`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum HandleLimitsError {
+    /// The queue depth is outside [`MIN_QUEUE_DEPTH`] to [`MAX_QUEUE_DEPTH`].
+    #[error("the queue depth is outside 1 to 256")]
+    QueueDepthOutOfRange,
+}
+
+/// The limits and settings of one handle, validated when they are made or, for the username
+/// configuration, once at spawn. Public data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandleLimits {
+    queue_depth: usize,
+    /// `None` is [`UsernameConfig::standard`], resolved once at spawn.
+    usernames: Option<UsernameConfig>,
+}
+
+impl HandleLimits {
+    /// Limits with a command queue of `queue_depth`.
+    ///
+    /// # Errors
+    /// [`HandleLimitsError::QueueDepthOutOfRange`] outside `1..=256`.
+    pub const fn new(queue_depth: usize) -> Result<Self, HandleLimitsError> {
+        if queue_depth < MIN_QUEUE_DEPTH || queue_depth > MAX_QUEUE_DEPTH {
+            return Err(HandleLimitsError::QueueDepthOutOfRange);
+        }
+        Ok(Self {
+            queue_depth,
+            usernames: None,
+        })
+    }
+
+    /// These limits with `usernames` as the username configuration of every username command of
+    /// the handle: the reserved names, the clock skew and the renewal age (spec 3.6.3 to 3.6.5);
+    /// without it the standard configuration of
+    /// the protocol applies.
+    #[must_use]
+    pub fn with_usernames(mut self, usernames: UsernameConfig) -> Self {
+        self.usernames = Some(usernames);
+        self
+    }
+
+    /// The username configuration the handle runs with: the one given to
+    /// [`HandleLimits::with_usernames`], or [`UsernameConfig::standard`]. Built once, at spawn.
+    ///
+    /// # Errors
+    /// [`HandleError::UsernameConfig`] only if the built-in standard configuration were
+    /// invalid. A configuration given to [`HandleLimits::with_usernames`] was validated when it
+    /// was made, and the built-in list is a protocol constant that a test builds, so no input
+    /// reaches this error.
+    pub(super) fn resolve_usernames(&self) -> Result<UsernameConfig, HandleError> {
+        match &self.usernames {
+            Some(usernames) => Ok(usernames.clone()),
+            None => UsernameConfig::standard().map_err(HandleError::UsernameConfig),
+        }
+    }
+
+    /// How many commands may wait for the owner thread; a call that finds the queue full gets
+    /// [`HandleError::Busy`](super::HandleError::Busy).
+    #[must_use]
+    pub const fn queue_depth(&self) -> usize {
+        self.queue_depth
+    }
+}
+
+/// Why a [`HistoryPageSize`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum HistoryPageSizeError {
+    /// The page size is outside [`MIN_HISTORY_PAGE_SIZE`] to [`MAX_HISTORY_PAGE_SIZE`].
+    #[error("the history page size is outside 1 to 100")]
+    OutOfRange,
+}
+
+/// How many messages one page of a conversation holds, checked when it is made, so a call of
+/// [`Handle::history_page`](super::Handle::history_page) can never carry a size the store
+/// refuses. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryPageSize(usize);
+
+impl HistoryPageSize {
+    /// A page of `rows` messages.
+    ///
+    /// # Errors
+    /// [`HistoryPageSizeError::OutOfRange`] outside `1..=100`.
+    pub const fn new(rows: usize) -> Result<Self, HistoryPageSizeError> {
+        if rows < MIN_HISTORY_PAGE_SIZE || rows > MAX_HISTORY_PAGE_SIZE {
+            return Err(HistoryPageSizeError::OutOfRange);
+        }
+        Ok(Self(rows))
+    }
+
+    /// The number of messages of a page, at most.
+    #[must_use]
+    pub const fn rows(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for HistoryPageSize {
+    fn default() -> Self {
+        Self(DEFAULT_HISTORY_PAGE_SIZE)
+    }
+}
+
+impl Default for HandleLimits {
+    fn default() -> Self {
+        Self {
+            queue_depth: DEFAULT_QUEUE_DEPTH,
+            usernames: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_queue_depth_is_32() {
+        assert_eq!(HandleLimits::default().queue_depth(), 32);
+        assert_eq!(DEFAULT_QUEUE_DEPTH, 32);
+    }
+
+    #[test]
+    fn the_receive_wait_is_capped_at_60_seconds() {
+        assert_eq!(MAX_RECEIVE_WAIT, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_queue_of_the_largest_depth_holds_the_stated_amount_of_plaintext() {
+        let largest_text = pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
+        assert_eq!(largest_text, 258_025);
+        assert_eq!(MAX_QUEUE_DEPTH * largest_text, 66_054_400);
+    }
+
+    #[test]
+    fn the_default_history_page_is_50_messages_and_the_largest_is_the_store_maximum() {
+        assert_eq!(HistoryPageSize::default().rows(), 50);
+        assert_eq!(DEFAULT_HISTORY_PAGE_SIZE, 50);
+        assert_eq!(MAX_HISTORY_PAGE_SIZE, 100);
+        assert_eq!(MIN_HISTORY_PAGE_SIZE, 1);
+    }
+
+    #[test]
+    fn a_history_page_size_of_1_and_of_100_is_accepted() {
+        assert_eq!(HistoryPageSize::new(1).unwrap().rows(), 1);
+        assert_eq!(HistoryPageSize::new(100).unwrap().rows(), 100);
+        assert_eq!(HistoryPageSize::new(50), Ok(HistoryPageSize::default()));
+    }
+
+    #[test]
+    fn a_history_page_size_of_0_and_of_101_is_refused_and_its_text_names_the_range() {
+        let refused = Err(HistoryPageSizeError::OutOfRange);
+        assert_eq!(HistoryPageSize::new(0), refused);
+        assert_eq!(HistoryPageSize::new(101), refused);
+        assert_eq!(HistoryPageSize::new(usize::MAX), refused);
+        let text = HistoryPageSizeError::OutOfRange.to_string();
+        assert!(text.contains(&format!(
+            "{MIN_HISTORY_PAGE_SIZE} to {MAX_HISTORY_PAGE_SIZE}"
+        )));
+    }
+
+    #[test]
+    fn the_usernames_are_the_standard_ones_unless_the_limits_carry_others() {
+        let standard = UsernameConfig::standard().unwrap();
+        let custom = UsernameConfig::new(["bobby"], 600).unwrap();
+
+        assert_eq!(
+            HandleLimits::default().resolve_usernames().unwrap(),
+            standard
+        );
+        assert_eq!(
+            HandleLimits::default()
+                .with_usernames(custom.clone())
+                .resolve_usernames()
+                .unwrap(),
+            custom
+        );
+    }
+
+    #[test]
+    fn a_queue_depth_of_1_and_of_256_is_accepted() {
+        assert_eq!(HandleLimits::new(1).unwrap().queue_depth(), 1);
+        assert_eq!(HandleLimits::new(256).unwrap().queue_depth(), 256);
+    }
+
+    #[test]
+    fn a_queue_depth_of_0_and_of_257_is_refused() {
+        assert_eq!(
+            HandleLimits::new(0),
+            Err(HandleLimitsError::QueueDepthOutOfRange)
+        );
+        assert_eq!(
+            HandleLimits::new(257),
+            Err(HandleLimitsError::QueueDepthOutOfRange)
+        );
+    }
+}

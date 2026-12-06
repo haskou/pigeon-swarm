@@ -23,8 +23,11 @@ use pigeon_crypto::{
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
     registration_id::RegistrationId,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
-use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_store::{
+    error::{KeyFileError, MailboxError, StoreError},
+    own_mailboxes::OwnMailbox,
+};
 use zeroize::Zeroizing;
 
 /// The one lock that the draft, its vault and its drafter share.
@@ -76,12 +79,11 @@ impl SealedMailbox {
     ) -> Result<Self, StoreError> {
         let write_public = write_key.public_key()?;
         if write_public == self.write_public {
-            return Err(StoreError::OwnMailboxWriteKeyNotNew);
+            return Err(StoreError::Mailbox(MailboxError::OwnMailboxWriteKeyNotNew));
         }
-        let version = self
-            .version
-            .checked_add(1)
-            .ok_or(StoreError::OwnMailboxVersionExhausted)?;
+        let version = self.version.checked_add(1).ok_or(StoreError::Mailbox(
+            MailboxError::OwnMailboxVersionExhausted,
+        ))?;
         Ok(Self {
             mailbox_public: self.mailbox_public,
             mailbox_key: self.mailbox_key.clone(),
@@ -99,14 +101,14 @@ impl SealedMailbox {
     ) -> Result<OwnMailbox, StoreError> {
         let mailbox_key =
             MailboxKey::open_sealed(root_key, &self.mailbox_key, &self.mailbox_public)
-                .map_err(|_| StoreError::MailboxKeyDoesNotOpen)?;
+                .map_err(|_| StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen))?;
         let write_key = MailboxWriteKey::open_sealed(
             root_key,
             &self.write_key,
             &self.mailbox_public.mailbox_id(),
             &self.write_public,
         )
-        .map_err(|_| StoreError::MailboxKeyDoesNotOpen)?;
+        .map_err(|_| StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen))?;
         OwnMailbox::in_memory(network.clone(), mailbox_key, write_key, self.version)
     }
 
@@ -158,7 +160,9 @@ pub(super) struct Secrets {
 impl Secrets {
     /// The root key, or `NoProfile` when the draft was erased.
     pub(super) fn root_key(&self) -> Result<&RootKey, StoreError> {
-        self.root_key.as_ref().ok_or(StoreError::NoProfile)
+        self.root_key
+            .as_ref()
+            .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))
     }
 
     /// Erases the profile items: the password, the database key and the

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lock on the records connections (PS-767): once a file is open, neither
+//! The lock on the records connections: once a file is open, neither
 //! the writer nor the reader runs a statement that would switch the delete
 //! guards off, and SQLite's defensive mode is on.
 
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode};
 
-use super::connection_lock::{COUNTER_TABLE, COUNTER_TRIGGERS};
+use super::connection_lock::{
+    COUNTER_TABLE, COUNTER_TRIGGERS, HANDLE_BYTES_TABLE, HANDLE_BYTES_TRIGGERS,
+};
 use super::database::RecordDatabase;
 use super::delete_guard::{self, DELETE_FLAG_TABLE, GUARD_ABORT_MESSAGE};
 
@@ -226,6 +228,55 @@ fn a_refused_counter_reset_leaves_the_count_of_admitted_rows() {
 
     assert!(is_refused(&error), "{error}");
     assert_eq!(counter(&writer), 1);
+}
+
+#[test]
+fn the_byte_count_triggers_named_by_the_lock_exist_in_the_file() {
+    let (_directory, database) = database();
+
+    let triggers = schema_triggers(&database.writer());
+
+    for trigger in HANDLE_BYTES_TRIGGERS {
+        assert!(triggers.iter().any(|name| name == trigger), "{trigger}");
+    }
+}
+
+#[test]
+fn a_handle_row_still_moves_the_byte_counter_through_the_count_triggers() {
+    let (_directory, database) = database();
+    let writer = database.writer();
+    let bytes = |connection: &Connection| -> i64 {
+        connection
+            .query_row(
+                &format!("SELECT bytes FROM {HANDLE_BYTES_TABLE} WHERE network_id = x'6e'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    writer
+        .execute(
+            "INSERT INTO handle_records
+                (network_id, index_kind, index_key, account_id, published_at, record)
+             VALUES (x'6e', 1, zeroblob(32), zeroblob(32), 5, zeroblob(10))",
+            [],
+        )
+        .unwrap();
+    assert_eq!(bytes(&writer), 10);
+}
+
+#[test]
+fn writing_the_byte_counter_of_the_handle_records_is_refused() {
+    for statement in [
+        format!("UPDATE {HANDLE_BYTES_TABLE} SET bytes = 0;"),
+        format!(
+            "INSERT OR REPLACE INTO {HANDLE_BYTES_TABLE} (network_id, bytes) VALUES (x'6e', 0);"
+        ),
+        format!("DELETE FROM {HANDLE_BYTES_TABLE};"),
+    ] {
+        assert_refused_on_both_connections(&statement);
+    }
 }
 
 #[test]

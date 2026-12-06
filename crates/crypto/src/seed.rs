@@ -2,6 +2,7 @@
 //! The recovery seed (spec §3.1, ADR 0001 sections 2.1, 2.2 and 2.5).
 
 mod block;
+pub(crate) mod check_letters;
 mod generation;
 pub(crate) mod typed;
 
@@ -28,14 +29,13 @@ pub(crate) const SEED_LEN: usize = 64;
 /// `Display`, `Clone`, `PartialEq` or `Serialize`. The seed is filled in place
 /// from the validated input, so moving a `Seed` moves a pointer.
 ///
-/// Implemented so far: strict reading ([`Seed::from_provisioning`]), the
-/// typed-input normalizer ([`Seed::parse_typed`]) and the identity derivation
-/// ([`Seed::identity`]); its exits are the provisioning
+/// Read strictly ([`Seed::from_provisioning`]) or typed ([`Seed::parse_typed`]),
+/// it derives the identity ([`Seed::identity`], [`Seed::identity_pq`]) and the
+/// history key (`Seed::history_key`); its exits are the provisioning
 /// ([`Seed::provision_into`]) and the sealed record of the store
-/// (`Seed::seal_for_store`, reached only through
-/// [`SealedSeed::seal`], PS-826). Both encrypt. A new seed comes only from the creation flow
-/// ([`crate::creation::begin`]); the history key belongs to a later card
-/// (ADR 0001 section 2.5).
+/// (`Seed::seal_for_store`, reached only through [`SealedSeed::seal`]). Both
+/// encrypt. A new seed comes only from the creation flow
+/// ([`crate::creation::begin`]; ADR 0001 section 2.5).
 pub struct Seed(SeedBlock);
 
 impl ZeroizeOnDrop for Seed {}
@@ -66,25 +66,31 @@ impl Seed {
         Ok(Self(block))
     }
 
-    /// Reads a seed that a human typed or pasted (recovery, ADR 0001 section 2.2).
+    /// Reads a seed that a human typed or pasted (recovery, spec §3.13.1,
+    /// ADR 0001 section 2.2).
     ///
     /// The input is read one Unicode scalar at a time: `0-9` and `a-z` are
     /// kept, `A-Z` is ASCII-lowercased and kept, the 12 separators of the
     /// section 2.2 table are skipped, anything else is refused. Exactly 64
-    /// characters must be kept. No Unicode case mapping, no NFKC, no
-    /// confusable folding, no truncation (the explicit non-rules of 2.2).
-    /// The kept characters are written in place into the zeroizing block, which
-    /// is wiped on every error path.
+    /// characters (the canonical seed) or exactly 80 (each group of 4
+    /// followed by its check letter, spec §3.13.1) must be kept; the
+    /// check letters are verified here, before a `Seed` exists, so before
+    /// any derivation. No Unicode case mapping, no NFKC, no confusable
+    /// folding, no truncation (the explicit non-rules of 2.2). Both forms of
+    /// one seed give the same 64 canonical bytes.
     ///
     /// # Errors
     ///
     /// [`SeedError::InvalidCharacter`] for the first refused scalar, with its
     /// 0-based **character** index in `input` (not its byte offset);
-    /// [`SeedError::TooLong`] as soon as a 65th character is kept;
-    /// [`SeedError::TooShort`] if fewer than 64 were kept at the end. The
-    /// error never contains a character of the input.
+    /// [`SeedError::TooLong`] as soon as an 81st character is kept;
+    /// [`SeedError::TooShort`] for fewer than 64 kept characters,
+    /// [`SeedError::BetweenForms`] for 65 to 79; [`SeedError::CheckMismatch`]
+    /// with every group whose letter fails, for 80. Input is read left to
+    /// right and reading stops at the first refused scalar or at the 81st
+    /// kept character. No error contains a character of the input or a letter.
     pub fn parse_typed(input: &str) -> Result<Self, SeedError> {
-        let block = SeedBlock::filled(|bytes| typed::normalize_typed(input, bytes))?;
+        let block = SeedBlock::filled(|bytes| typed::read_typed_seed(input, bytes))?;
         Ok(Self(block))
     }
 
@@ -124,8 +130,8 @@ impl Seed {
         self.0.identity()
     }
 
-    /// The ML-DSA-65 identity signing key of the account (ADR 0012 section
-    /// 2.8): its 32-byte seed ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`),
+    /// The ML-DSA-87 identity signing key of the account (ADR 0012 section
+    /// 2.8): its 32-byte seed ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v2`),
     /// so every device and a recovery derive the same key. Re-derived on each
     /// call, never cached.
     ///
@@ -167,13 +173,13 @@ impl Seed {
     /// `context` comes from `ProcessState::next_context` with the root-key
     /// domain: the same seed on two profiles of one account, or twice in one
     /// process, must not give the same root key when the generator repeats
-    /// `R` (audit finding AUD-CRY L5, card PS-746).
+    /// `R`.
     pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
         self.0.hedge_root_key_into(context, root_key);
     }
 
-    /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]; card
-    /// PS-826): the 64 bytes go straight from the block into the AEAD of
+    /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]): the
+    /// 64 bytes go straight from the block into the AEAD of
     /// `sealing`, which only `local_protection::seed_wrap` can build, and
     /// leave as a [`SealedSeed`] under the root key.
     pub(crate) fn seal_for_store(
@@ -207,21 +213,56 @@ pub(crate) fn is_seed_byte(byte: u8) -> bool {
     byte.is_ascii_digit() || byte.is_ascii_lowercase()
 }
 
+/// A set of the display groups of a seed (`0..16`, ADR 0001 section 2.14, row
+/// "Seed confirmation"), by index only, never a character: the groups that a
+/// [`SeedError::CheckMismatch`] names (spec §3.13.1). Bit `g` of the mask is
+/// group `g`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeedGroups(u16);
+
+impl SeedGroups {
+    /// The set with no group.
+    pub(crate) const EMPTY: Self = Self(0);
+
+    /// Adds group `group`; an index of 16 or more is not a group and is ignored.
+    pub(crate) fn insert(&mut self, group: u8) {
+        self.0 |= 1_u16.checked_shl(u32::from(group)).unwrap_or(0);
+    }
+
+    /// The 0-based indexes of the groups in the set, in ascending order.
+    pub fn indexes(self) -> impl Iterator<Item = usize> {
+        (0..16).filter(move |index: &usize| (self.0 >> *index) & 1 == 1)
+    }
+}
+
+impl core::fmt::Display for SeedGroups {
+    /// The groups counted from 1, as a person reads them: `1, 10`.
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for (position, index) in self.indexes().enumerate() {
+            let separator = if position == 0 { "" } else { ", " };
+            write!(formatter, "{separator}{}", index + 1)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     const VECTOR_ONE: &[u8; SEED_LEN] =
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    /// Vector 1 with its check letters (`tests/vectors/seed_check_letters.txt`).
+    const VECTOR_ONE_CHECKED: &[u8; 80] =
+        b"abcdpefghwijkl1mnopqqrstmuvwxzyz01v2345n6789labcdhefgh5ijklsmnopgqrstcuvwxayz012";
 
     /// The `ZeroizeOnDrop` marker on `Seed` is hand-written, so this test binds
     /// the field type: if the field stops being the wiping `SeedBlock` this does
     /// not compile (the block's own test binds its `Secret`).
     #[test]
     fn seed_is_zeroize_on_drop_heap_storage() {
-        const _: fn(Seed) -> SeedBlock = |seed| seed.0;
+        const _: fn(Seed) -> SeedBlock = |Seed(block)| block;
         assert_zeroize_on_drop::<SeedBlock>();
         assert_zeroize_on_drop::<Seed>();
         assert_eq!(SEED_LEN, 64);
@@ -326,18 +367,75 @@ mod tests {
     #[test]
     fn typed_input_fails_at_the_65th_kept_character_without_truncating() {
         let canonical = std::str::from_utf8(VECTOR_ONE).expect("ascii");
+        // 65 kept characters are between the two forms, never a truncated seed.
         assert_eq!(
             Seed::parse_typed(&format!("{canonical}a")).err(),
-            Some(SeedError::TooLong)
+            Some(SeedError::BetweenForms)
         );
-        // The 65th kept character wins over a later refused one: input is read
-        // left to right and stops at the first error.
+        // Reading goes on past 64, so a later refused scalar is found: input is
+        // read left to right and stops at the first error (index 66 here).
         assert_eq!(
             Seed::parse_typed(&format!("{canonical} a_")).err(),
-            Some(SeedError::TooLong)
+            Some(SeedError::InvalidCharacter { index: 66 })
         );
         // Trailing separators after exactly 64 characters are fine.
         assert!(Seed::parse_typed(&format!("{canonical} \n")).is_ok());
+    }
+
+    #[test]
+    fn typed_input_fails_at_the_81st_kept_character_without_truncating() {
+        let checked = std::str::from_utf8(VECTOR_ONE_CHECKED).expect("ascii");
+        assert_eq!(
+            Seed::parse_typed(&format!("{checked}a")).err(),
+            Some(SeedError::TooLong)
+        );
+        // The 81st kept character wins over a later refused one.
+        assert_eq!(
+            Seed::parse_typed(&format!("{checked} a_")).err(),
+            Some(SeedError::TooLong)
+        );
+        assert!(Seed::parse_typed(&format!("{checked} \n")).is_ok());
+    }
+
+    #[test]
+    fn the_checked_form_parses_to_the_canonical_seed() {
+        let checked = std::str::from_utf8(VECTOR_ONE_CHECKED).expect("ascii");
+        let seed = Seed::parse_typed(checked).expect("checked seed");
+        assert_eq!(seed.0.bytes_for_tests(), VECTOR_ONE);
+    }
+
+    #[test]
+    fn a_checked_seed_with_a_wrong_letter_names_its_group() {
+        let mut typed = *VECTOR_ONE_CHECKED;
+        // The letter of group 3 (0-based) is at 5 * 3 + 4.
+        typed[19] = if typed[19] == b'a' { b'b' } else { b'a' };
+        let text = std::str::from_utf8(&typed).expect("ascii");
+        let Err(SeedError::CheckMismatch { groups }) = Seed::parse_typed(text) else {
+            panic!("a wrong letter is refused");
+        };
+        assert_eq!(groups.indexes().collect::<Vec<_>>(), [3]);
+    }
+
+    #[test]
+    fn the_group_set_lists_its_indexes_in_order_and_ignores_non_groups() {
+        let mut groups = SeedGroups::EMPTY;
+        assert_eq!(groups.indexes().count(), 0);
+        for group in [15, 0, 9, 16, 200, 9] {
+            groups.insert(group);
+        }
+        assert_eq!(groups.indexes().collect::<Vec<_>>(), [0, 9, 15]);
+        assert_ne!(groups, SeedGroups::EMPTY);
+    }
+
+    #[test]
+    fn the_group_set_displays_its_groups_counted_from_one() {
+        let mut groups = SeedGroups::EMPTY;
+        assert_eq!(groups.to_string(), "");
+        groups.insert(4);
+        assert_eq!(groups.to_string(), "5");
+        groups.insert(0);
+        groups.insert(15);
+        assert_eq!(groups.to_string(), "1, 5, 16");
     }
 
     #[test]

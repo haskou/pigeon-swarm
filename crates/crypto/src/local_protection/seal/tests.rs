@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-863: the only sealer and opener under the root key. Real AES-256-GCM.
+//! The only sealer and opener under the root key. Real AES-256-GCM.
 //!
 //! This child module is the one place in any build that can name the private
 //! block functions; every other test seals through a typed function.
@@ -119,8 +119,7 @@ fn seal_and_open_match_the_nist_cavp_aes_256_gcm_vector() {
 /// The same NIST CAVP file (`aes_256_gcm.txt`), the first entry with a
 /// 256-bit plaintext, a 96-bit IV and a 20-byte AAD: an AAD that is not a
 /// multiple of the 16-byte GHASH block, like the 34- and 20-byte AADs of
-/// the wraps and the 26-byte AAD of the database key (review SL-R-PS021
-/// INFO).
+/// the wraps and the 26-byte AAD of the database key.
 #[test]
 fn seal_and_open_match_a_cavp_vector_with_a_partial_aad_block() {
     let key = unhex::<32>("c70fcbba915478f66315a15ffc3b11d92c24cbf213cc858f8740713ed9493182");

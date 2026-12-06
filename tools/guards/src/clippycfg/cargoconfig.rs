@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The cargo config files of the repository: a closed list (PS-845, SL-PS845S2).
+//! The cargo config files of the repository: there are none.
 //!
 //! Cargo reads `.cargo/config.toml` (and the older `.cargo/config`) from the directory it runs in and
 //! from every ancestor, and almost any key of it can change what a build or a clippy run does:
@@ -8,45 +8,45 @@
 //! or in an `@argfile`), `build.rustc-wrapper`, `build.rustc` and `include = [..]` do the same through
 //! another door. A text rule over the keys is a chase of spellings: cargo decodes escapes, quoted keys,
 //! includes and argument files that no scan reads. So the repository keeps no config file at all, except
-//! the exact paths of [`LISTED_CARGO_CONFIGS`] and the planted trees of
-//! [`super::EXEMPT_FIXTURE_TREES`], and `tools/guards/keylint/run.sh` asks cargo itself (`cargo config
-//! get`) what it decodes at the repository root, which must be nothing (its `cargo-config` stage).
+//! the planted trees of [`super::EXEMPT_FIXTURE_TREES`], and `tools/guards/keylint/lib-holders.sh` asks cargo
+//! itself (`cargo config get`) what it decodes at the repository root, which must be nothing (its
+//! `cargo-config` stage). A setting that a command needs goes in a manifest, the justfile or an
+//! environment variable of that command.
 //!
-//! The walk covers the whole repository (not only `tools/`), skipping only `.git` at the root, a `target`
-//! directory at a crate root and the exempt fixture trees. A finding is: a file named `config` or
-//! `config.toml` in a directory named `.cargo` that is not on the list; a symbolic link named `.cargo`,
-//! or one named `config` or `config.toml` inside a `.cargo` directory (the walk does not follow links, so
-//! it would not see what cargo reads through it); and a listed path that does not exist (stale row).
+//! The walk reads the file system, not the index of git: cargo loads a config that is on disk whether
+//! or not git tracks it, so an untracked or ignored file is a finding too, and a finding can only make
+//! the gate fail, never pass. It covers the whole repository (not only `tools/`), skipping only `.git`
+//! at the root, a `target` directory at a crate root and the exempt fixture trees. A finding is: any
+//! entry (file, directory or link) of a directory named `.cargo`, whatever its name; or a symbolic
+//! link named `.cargo` (the walk does not follow links, so it would not see what cargo reads through
+//! it).
+//!
+//! Every entry is refused, not only the names `config` and `config.toml`, because a name compare
+//! cannot say which spellings a case-folding checkout resolves to them: APFS applies a full case
+//! fold, so `con` plus U+FB01 plus `g.toml` opens as `config.toml` on macOS and the Linux cargo
+//! ignores it. For the directory name `.cargo`, the compare drops every non-ASCII character and
+//! ignores ASCII case. No other non-ASCII code point folds or upcases to `c`, `a`, `r`, `g` or `o`
+//! (NFD plus full case folding reaches ASCII only from U+00DF, U+017F, U+1E9E, U+037E, U+1FEF, U+212A
+//! and U+FB00 to U+FB06, none of them a letter of the name), and the characters that HFS+ ignores in
+//! a name (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F, U+FEFF) are non-ASCII, so what the
+//! compare accepts is a superset of every spelling of `.cargo` on those file systems.
 
 use super::TOOLING_LABEL_WORKSPACE;
 use crate::error::{Error, FileAction};
 use crate::report::{Report, Rule};
-use crate::scope;
+use crate::tracked::resolve;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-
-/// The cargo config files that may exist, by exact path relative to the repository root. A row is a
-/// reviewed change: the file applies to every cargo command run in its directory or below.
-/// `spikes/s1` is a stand-alone spike workspace that the gates never build.
-pub const LISTED_CARGO_CONFIGS: &[&str] = &["spikes/s1/.cargo/config.toml"];
-
-/// File names cargo reads as a config file from a `.cargo` directory.
-const CONFIG_NAMES: [&str; 2] = ["config", "config.toml"];
 
 /// The directory name cargo reads config files from.
 const CONFIG_DIRECTORY: &str = ".cargo";
 
-/// Reports every cargo config file of the repository at `root` that is not on the list, every link
-/// that hides one, and (when `guard_present`, which is a workspace that holds the guard tool) every
-/// listed path that is gone. `exempt` are the resolved exempt fixture trees.
+/// Reports every entry of a `.cargo` directory of the repository at `root` and every link that hides one.
+/// `exempt` are the resolved exempt fixture trees.
 ///
 /// # Errors
 /// If a directory cannot be listed or inspected.
-pub(super) fn check(
-    root: &Path,
-    exempt: &[PathBuf],
-    guard_present: bool,
-    report: &mut Report,
-) -> Result<(), Error> {
+pub(super) fn check(root: &Path, exempt: &[PathBuf], report: &mut Report) -> Result<(), Error> {
     let mut found = Found::default();
     walk(root, root, exempt, &mut found)?;
     for path in &found.links {
@@ -56,28 +56,12 @@ pub(super) fn check(
             "a symbolic link that cargo would follow to a config file: the clippy-cfg scan does not follow links, so it cannot see what cargo reads through it",
         );
     }
-    for path in &found.configs {
-        let shown_path = shown(root, path);
-        if !LISTED_CARGO_CONFIGS.contains(&shown_path.as_str()) {
-            push(
-                report,
-                &shown_path,
-                "a cargo config file that is not on LISTED_CARGO_CONFIGS (tools/guards/src/clippycfg/cargoconfig.rs): cargo reads any key of it (alias, env, rustflags, wrappers, include) in every command run below this directory, so the clippy run and the product build could differ; keep the setting in a manifest or the justfile, or add a reviewed row",
-            );
-        }
-    }
-    if guard_present {
-        for row in LISTED_CARGO_CONFIGS {
-            let path = root.join(row);
-            let is_file = std::fs::symlink_metadata(&path).is_ok_and(|kind| kind.is_file());
-            if !is_file {
-                push(
-                    report,
-                    row,
-                    "a row of LISTED_CARGO_CONFIGS (tools/guards/src/clippycfg/cargoconfig.rs) names a file that does not exist; remove the row",
-                );
-            }
-        }
+    for path in &found.entries {
+        push(
+            report,
+            &shown(root, path),
+            "an entry of a `.cargo` directory below the repository root: no cargo config file may exist there, and a file system that folds names can resolve any other name to one; cargo reads any key of a config (alias, env, rustflags, wrappers, include) in every command run below this directory, so the clippy run and the product build could differ; put the setting in a manifest, in the justfile or in an environment variable of the command",
+        );
     }
     Ok(())
 }
@@ -93,15 +77,13 @@ fn push(report: &mut Report, file: &str, detail: &str) {
 /// What the walk found.
 #[derive(Default)]
 struct Found {
-    configs: Vec<PathBuf>,
+    entries: Vec<PathBuf>,
     links: Vec<PathBuf>,
 }
 
 fn walk(root: &Path, directory: &Path, exempt: &[PathBuf], found: &mut Found) -> Result<(), Error> {
     let at_crate_root = directory.join("Cargo.toml").is_file();
-    let inside_config_directory = directory
-        .file_name()
-        .is_some_and(|name| name == CONFIG_DIRECTORY);
+    let inside_config_directory = directory.file_name().is_some_and(is_config_directory_name);
     let entries = std::fs::read_dir(directory)
         .map_err(|source| Error::io(FileAction::List, directory, source))?;
     let mut paths = Vec::new();
@@ -111,29 +93,41 @@ fn walk(root: &Path, directory: &Path, exempt: &[PathBuf], found: &mut Found) ->
     }
     paths.sort();
     for path in paths {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = path.file_name().unwrap_or_default().to_owned();
         let kind = std::fs::symlink_metadata(&path)
             .map_err(|source| Error::io(FileAction::Inspect, &path, source))?;
-        let is_config_name = inside_config_directory && CONFIG_NAMES.contains(&name.as_str());
         if kind.is_symlink() {
-            if name == CONFIG_DIRECTORY || is_config_name {
+            if inside_config_directory || is_config_directory_name(&name) {
                 found.links.push(path);
             }
         } else if kind.is_dir() {
-            let skip = (directory == root && name == ".git")
-                || (name == "target" && at_crate_root)
-                || exempt.contains(&scope::resolve(&path));
-            if !skip {
+            if exempt.contains(&resolve(&path)) {
+                continue;
+            }
+            if inside_config_directory {
+                found.entries.push(path);
+            } else if !((directory == root && name == ".git")
+                || (name == "target" && at_crate_root))
+            {
                 walk(root, &path, exempt, found)?;
             }
-        } else if is_config_name {
-            found.configs.push(path);
+        } else if inside_config_directory {
+            found.entries.push(path);
         }
     }
     Ok(())
+}
+
+/// Whether `name` is the directory cargo reads config files from: the name without its non-ASCII
+/// characters equals `.cargo` in any ASCII case (see the module doc for why this covers the spellings
+/// that case-folding file systems resolve to it).
+fn is_config_directory_name(name: &OsStr) -> bool {
+    let ascii: String = name
+        .to_string_lossy()
+        .chars()
+        .filter(char::is_ascii)
+        .collect();
+    ascii.eq_ignore_ascii_case(CONFIG_DIRECTORY)
 }
 
 fn shown(root: &Path, path: &Path) -> String {

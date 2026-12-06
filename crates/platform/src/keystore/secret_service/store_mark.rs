@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The store mark (ADR 0008 section 2.10; card PS-966, holder SL-HOLD-PS966 F4, H6
-//! and note 5/4 items 4 and 5).
+//! The store mark (ADR 0008 section 2.10; spec section 3.15.5, Prepare and the
+//! store mark): after a provider swap the new store proves a T1 item absent
+//! though it sits in the old one, so each store gets one mark, and every T1
+//! name carries the tag of its store's mark. A proven absence counts only in a
+//! store that holds the mark of the name.
 //!
-//! Another provider can own `org.freedesktop.secrets` with its own collections
-//! while a T1 item sits in the old store (a provider swap): the new store proves the
-//! item absent, and nothing on the bus says that the item is elsewhere. So each store
-//! gets one mark, an item that holds no secret and protects no wrap, and every T1
-//! name carries the tag of the mark of the store it was prepared in. A proven
-//! absence counts only in a store that holds the mark of the name: elsewhere a read
-//! is temporary, not key loss, and a removal is pending, not final.
+//! - A mark has exactly `service = pigeon-swarm-store`, `store = <tag>`, the
+//!   label [`MARK_LABEL`] and an empty secret; it holds no secret and protects
+//!   no wrap.
+//! - Pigeon never deletes a mark; with several, a new name takes the smallest
+//!   tag.
+//! - At most [`STORE_MARK_CAP`] marks are read: more is
+//!   `Temporary(Unclassified)`; a locked-only mark is `Temporary(StoreLocked)`.
 //!
-//! - A mark has exactly the attributes `service = pigeon-swarm-store` and
-//!   `store = <tag>`, the constant label [`MARK_LABEL`], and an empty secret.
-//! - Pigeon never deletes a mark. Two or more marks after a race or a late landing
-//!   are all valid; a new name takes the smallest tag.
-//! - At most [`STORE_MARK_CAP`] marks are read: more is `Temporary(Unclassified)`
-//!   before any of them is read. A mark only in a locked collection is
-//!   `Temporary(StoreLocked)`.
+//! Notes: ADR 0008 section 2.10.2, `secret_service/store_mark.rs`.
 
 use std::collections::HashMap;
 
@@ -26,6 +23,7 @@ use super::boot::BootTag;
 use super::bus::Bus;
 use super::classify::BusFailure;
 use super::locator::StoreTag;
+use super::mark_window::MarkReply;
 use super::service_calls::{
     ATTRIBUTES, ITEM_INTERFACE, NewItem, SERVICE_ATTRIBUTE, create_new_item, default_collection,
     open_plain_session, property, search_by,
@@ -40,9 +38,9 @@ const STORE_ATTRIBUTE: &str = "store";
 /// The constant label of a mark: no profile data.
 const MARK_LABEL: &str = "Pigeon Swarm store mark";
 
-/// The most marks a store may hold before `prepare` refuses (holder SL-HOLD-PS966
-/// H6, ruling SL-ASK-PS966 (a)). Derived from the five call bounds of an operation
-/// (ADR 0008 section 2.7, holder H7): the handshake and the mark search leave three
+/// The most marks a store may hold before `prepare` refuses (spec section 3.15.5,
+/// Prepare and the store mark). Derived from the five call bounds of an operation
+/// (spec section 3.15.5, Bounds): the handshake and the mark search leave three
 /// calls to read the tags of the marks. A test in `bus` pins it to the deadline.
 pub(super) const STORE_MARK_CAP: usize = 3;
 
@@ -65,9 +63,11 @@ fn mark_attributes(tag: &StoreTag) -> HashMap<&str, &str> {
 }
 
 /// The store tag a new name prepared in `boot` takes: the smallest mark of this
-/// store, or a new mark when there is none (holder H6). At most five calls: the
-/// handshake, the mark search, then either the tags of at most three marks, or
-/// `OpenSession`, `ReadAlias` and the `CreateItem` of the new mark.
+/// store, or a new mark when there is none. At most five calls without
+/// the first-call race answer: the handshake, the mark search, then either the tags
+/// of at most three marks, or `OpenSession`, `ReadAlias` and the `CreateItem` of the
+/// new mark. A mark search that races the record of its caller is sent again at
+/// most twice (ADR 0008 section 2.7 Create, `bus::first_call`).
 pub(super) async fn store_tag_for_a_new_name(
     bus: &Bus,
     boot: &BootTag,
@@ -81,28 +81,24 @@ pub(super) async fn store_tag_for_a_new_name(
     Ok(tag)
 }
 
-/// Whether the mark tagged `tag` is in this store: one exact search.
-pub(super) async fn is_a_mark_here(bus: &Bus, tag: &StoreTag) -> Result<bool, BusFailure> {
+/// The exact search of the mark tagged `tag`, one call: the reply that the mark
+/// window of an operation reads at both of its ends (`mark_window`).
+pub(super) async fn search_the_mark_of(bus: &Bus, tag: &StoreTag) -> Result<MarkReply, BusFailure> {
     let (unlocked, locked) = search_by(bus, &mark_attributes(tag)).await?;
-    presence_of_a_mark(unlocked.len(), locked.len())
+    Ok(MarkReply::new(unlocked, locked))
 }
 
-/// Refuses unless the mark tagged `tag` is in this store (ruling SL-ASK-PS966 C1):
-/// `create` asks it right before `CreateItem`, in the same pinned operation. A mark
-/// that is not here is unclassified; a mark only in the locked list is store locked.
-pub(super) async fn require_the_mark_of(bus: &Bus, tag: &StoreTag) -> Result<(), BusFailure> {
-    mark_required(is_a_mark_here(bus, tag).await?)
-}
-
-/// The answer of [`require_the_mark_of`] once the exact search said whether the
-/// mark is here.
-const fn mark_required(here: bool) -> Result<(), BusFailure> {
+/// The answer of `create` once the opening mark read said whether the mark of its
+/// name is here (spec section 3.15.5, Create): an item never lands under a name prepared
+/// in another store, so a mark that is not here is unclassified and no `CreateItem`
+/// is sent.
+pub(super) const fn mark_required(here: bool) -> Result<(), BusFailure> {
     if here { Ok(()) } else { Err(UNCLASSIFIED) }
 }
 
 /// The answer of the exact mark search: here when unlocked; only locked is the
 /// answer the user can act on; nowhere is not here.
-const fn presence_of_a_mark(unlocked: usize, locked: usize) -> Result<bool, BusFailure> {
+pub(super) const fn presence_of_a_mark(unlocked: usize, locked: usize) -> Result<bool, BusFailure> {
     match (unlocked, locked) {
         (0, 0) => Ok(false),
         (0, _) => Err(STORE_LOCKED),

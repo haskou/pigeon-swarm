@@ -2,10 +2,10 @@
 //! The live linking bundles of one node, in memory only (ADR 0025 §2.6.3 and
 //! §2.6.7).
 //!
-//! The map is keyed by the **derived** account id of the bundle's identity
-//! key, never by a value a request carries, and a live account's bytes are
-//! immutable: other bytes for the same account are refused and the original
-//! stays (ADR 0025 §2.6.1 step 10, §2.10).
+//! The map is keyed by the **derived** temporary id of the bundle's identity
+//! key (spec section 3.13.7), never by a value a request carries, and a live
+//! invitation's bytes are immutable: other bytes for the same temporary id are
+//! refused and the original stays (ADR 0025 §2.6.1 step 10, §2.10).
 //!
 //! Every entry carries the source prefix that published it (the only place the
 //! per-prefix count can be released from) and `received_at` on the node's
@@ -23,7 +23,9 @@ use pigeon_proto::mailbox_v1::{
 use super::limits::{INVITATION_WINDOW_MS, LIVE_BUNDLES_PER_PREFIX, LIVE_LIFETIME_MS};
 use crate::connection_gate::SourcePrefix;
 
-/// The derived account id of a bundle, as the map key.
+/// The derived temporary id of a bundle, as the map key: the `account_id`
+/// field of the linking code, bundle and requests (ADR 0025 section 2.3),
+/// never an `AccountId`.
 pub(super) type AccountKey = [u8; ACCOUNT_ID_BYTES];
 
 /// One live invitation: the verified bundle, the prefix that published it and
@@ -164,8 +166,8 @@ impl Registry {
         received_at_ms: u64,
         prefix: SourcePrefix,
     ) -> Commit {
-        let account = *bundle.account_id().as_bytes();
-        match self.duplicate(&account, bundle.as_bytes()) {
+        let temporary_id = *bundle.temporary_id().as_bytes();
+        match self.duplicate(&temporary_id, bundle.as_bytes()) {
             Duplicate::SameBytes => return Commit::Applied,
             Duplicate::OtherBytes => return Commit::Denied,
             Duplicate::None => {}
@@ -174,7 +176,7 @@ impl Registry {
             return Commit::QuotaExceeded;
         }
         self.live.insert(
-            account,
+            temporary_id,
             LiveBundle {
                 bundle,
                 received_at_ms,

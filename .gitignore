@@ -14,7 +14,7 @@ e2e/artifacts/
 .DS_Store
 .claude/settings.local.json
 
-# Studio material: stays on disk for the studio, never versioned (PS-150, docs/dev.md "Studio-only folders").
+# Local workflow material: stays on disk, never versioned.
 .studio/
 .claude/
 planning/
@@ -28,10 +28,10 @@ tools/kanban/
 tools/studio/
 AGENTS.md
 CLAUDE.md
-# The folder patterns above do not match a symlink. A card worktree links these five studio paths to the
+# The folder patterns above do not match a symlink. A linked worktree links these five paths to the
 # main tree (tools/studio/worktree.sh), so they need anchored patterns without a trailing slash: git
-# then lists no studio link as untracked, and the card-tier guard selector (tools/dev/guards-select.sh)
-# sees only the files the card changed.
+# then lists none of these links as untracked, and the guard selector (tools/dev/guards-select.sh)
+# sees only the files the change touched.
 /.claude
 /.studio
 /planning

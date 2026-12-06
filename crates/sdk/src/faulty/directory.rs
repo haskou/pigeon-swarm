@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The directory side of the wrapper: `DirectoryNode` and `DirectoryConnector`.
+
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
+
+use super::{Action, Connection, Fault, Faulty, Op, settle};
+use pigeon_sdk::{
+    error::TransportError,
+    port::{DirectoryConnector, DirectoryNode, ViaClient},
+};
+
+/// The account a directory request names, if it names one.
+fn account_of(request: &DirectoryRequest) -> Option<[u8; 32]> {
+    match request {
+        DirectoryRequest::FetchRecord { account_id, .. }
+        | DirectoryRequest::FetchBundle { account_id, .. } => Some(*account_id),
+        DirectoryRequest::PublishRecord { .. }
+        | DirectoryRequest::PublishBundle(_)
+        | DirectoryRequest::PublishPrekeys(_)
+        | DirectoryRequest::PublishHandle { .. }
+        | DirectoryRequest::LookupHandle { .. }
+        | DirectoryRequest::SearchHandles { .. }
+        | DirectoryRequest::Unreadable(_) => None,
+    }
+}
+
+impl<N: DirectoryNode> Faulty<N> {
+    async fn run_effects(
+        &mut self,
+        effects: Vec<Action>,
+        via: &ViaClient,
+    ) -> Result<(), TransportError> {
+        for effect in effects {
+            match effect {
+                Action::Precede(first) => {
+                    let response = self.inner.request(first, via).await?;
+                    assert!(
+                        !matches!(response, DirectoryResponse::Error { .. }),
+                        "the node refused the request that precedes the call: {response:?}"
+                    );
+                }
+                Action::Before(hook) => hook(),
+                Action::Fail(_)
+                | Action::Lose
+                | Action::Answer(_)
+                | Action::Delay
+                | Action::Substitute(_)
+                | Action::Hold => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<N: DirectoryNode> DirectoryNode for Faulty<N> {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.inner.node_peer_id()
+    }
+
+    async fn request(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> Result<DirectoryResponse, TransportError> {
+        self.plan.note_request(&request);
+        let mut call = self.call(Op::of(&request));
+        call.account = account_of(&request);
+        let verdict = self.plan.judge(&call);
+        self.run_effects(verdict.effects, via).await?;
+        match verdict.decision {
+            None
+            | Some(
+                Action::Precede(_)
+                | Action::Before(_)
+                | Action::Hold
+                | Action::Fail(Fault::TicketRefused),
+            ) => self.inner.request(request, via).await,
+            Some(Action::Fail(Fault::Transport(error))) => Err(error),
+            Some(Action::Lose) => {
+                let _ = self.inner.request(request, via).await;
+                Err(TransportError::TimedOut)
+            }
+            Some(Action::Answer(response)) => Ok(response),
+            Some(Action::Delay) => std::future::pending().await,
+            Some(Action::Substitute(other)) => {
+                self.inner.request(other, via).await?;
+                Err(TransportError::TimedOut)
+            }
+        }
+    }
+}
+
+impl<C: DirectoryConnector> DirectoryConnector for Faulty<C> {
+    type Node = Faulty<C::Node>;
+
+    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
+        let verdict = self.dial(Connection::Directory, address);
+        let node = settle(&verdict, || self.inner.connect_directory(address)).await?;
+        Ok(self.connection(node, address))
+    }
+}

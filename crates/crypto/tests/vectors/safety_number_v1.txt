@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Frozen vectors of the account safety number (ADR 0001 section 2.11, spec section 3.13.9). Read by
+# `tests/it/safety_number_vectors.rs`. Every value was computed and is checked by
+# `safety_number_oracle.py` (SHA-256 and SHA-512 from the Python standard library; no libsignal,
+# no RustCrypto), and that oracle first reproduces libsignal's own known answer, so the expected
+# numbers are not computed by the code under test.
+# Run: python3 -I safety_number_oracle.py safety_number_v1.txt
+# Cases: the three accounts of the ADR 0001 section 2.4 vector seeds taken in pairs. Each side is
+# named by its vector number, its classical key and its AccountId v2 (spec section 3.13.7, over the
+# classical key and the ML-DSA-87 key of `ml_dsa_87/openssl_frozen.txt`), the identifier the number
+# is computed with. Regenerated under AccountId v2 and ML-DSA-87 with `--print`.
+# Format, one per line: `<case>.local_vector=<1..3>`, `<case>.local_key=hex`,
+# `<case>.local_account_id=hex`, the same three for `remote`, and `<case>.number=60 digits`.
+adr_vectors_1_2.local_vector=1
+adr_vectors_1_2.local_key=051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+adr_vectors_1_2.local_account_id=6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef
+adr_vectors_1_2.remote_vector=2
+adr_vectors_1_2.remote_key=05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+adr_vectors_1_2.remote_account_id=51e1381c4330d923c063cabd70e0177e6cd62dcc0682e61df18744a3f56971b3
+adr_vectors_1_2.number=042982070705104825640791225367157839404968067421749943231744
+adr_vectors_2_3.local_vector=2
+adr_vectors_2_3.local_key=05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+adr_vectors_2_3.local_account_id=51e1381c4330d923c063cabd70e0177e6cd62dcc0682e61df18744a3f56971b3
+adr_vectors_2_3.remote_vector=3
+adr_vectors_2_3.remote_key=0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+adr_vectors_2_3.remote_account_id=38e793fa8a025c611199cad590241c12efd38fbdca9732e217fcc2f36c5eea65
+adr_vectors_2_3.number=042982070705104825640791225367628275714630808736593630384199
+adr_vectors_1_3.local_vector=1
+adr_vectors_1_3.local_key=051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+adr_vectors_1_3.local_account_id=6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef
+adr_vectors_1_3.remote_vector=3
+adr_vectors_1_3.remote_key=0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+adr_vectors_1_3.remote_account_id=38e793fa8a025c611199cad590241c12efd38fbdca9732e217fcc2f36c5eea65
+adr_vectors_1_3.number=157839404968067421749943231744628275714630808736593630384199

@@ -20,7 +20,7 @@ macro_rules! allow_methods {
 }
 
 /// The extern twin of the local module `pigeon_macros` in the sdk fixture `test_signing.rs`: the same
-/// path, another definition (SL-PS833 F2).
+/// path, another definition.
 pub fn device_list<T>(_signer: &T) -> u32 {
     5
 }

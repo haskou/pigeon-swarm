@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# A cargo configuration planted in `sub/` of a canary cell (layout `subdir`): the forced variable beats RUSTC_BOOTSTRAP=-1 of
-# the environment, so only a run that starts from the root (and so never reads this file) is held.
-[env]
-RUSTC_BOOTSTRAP = { value = "1", force = true }

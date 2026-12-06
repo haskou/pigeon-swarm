@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contract of `HeldSessions` (ADR 0011 section 2.6, step 3): a lookup that
+//! The contract of `HeldSessions` (ADR 0011 section 2.6, decrypt-then-bind list, step 3): a lookup that
 //! cannot read the store fails the open or the bind, and a lookup that answers
 //! with another device's session is refused. The sessions and the libsignal
 //! opens are real; only the lookup (the port of the session store) fails on
@@ -29,12 +29,12 @@ impl FailingFrom {
 }
 
 impl HeldSessions for FailingFrom {
-    fn held_session(&self, device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
+    fn held_session(&self, peer: &SessionPeer) -> Result<Option<&Session>, CryptoError> {
         self.calls.set(self.calls.get() + 1);
         if self.calls.get() >= self.fail_from {
             return Err(CryptoError::Internal);
         }
-        self.sessions.held_session(device)
+        self.sessions.held_session(peer)
     }
 }
 
@@ -42,7 +42,7 @@ impl HeldSessions for FailingFrom {
 struct AnswersWith(Session);
 
 impl HeldSessions for AnswersWith {
-    fn held_session(&self, _device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
+    fn held_session(&self, _peer: &SessionPeer) -> Result<Option<&Session>, CryptoError> {
         Ok(Some(&self.0))
     }
 }
@@ -63,7 +63,7 @@ fn a_lookup_that_fails_makes_open_fail_before_any_open() {
     let published = bob.publish();
     let mut at_alice = alice.initiate(&bob, &published, clock());
     let first = alice.send_first(&mut at_alice, b"hello bob");
-    let sender = ProvisionalSender::held(&alice.contact);
+    let sender = alice.held_sender();
 
     let broken = FailingFrom::over(Vec::new(), 1);
     let refused = open(&bob, &published.private, &sender, &broken, &first);
@@ -83,12 +83,12 @@ fn a_lookup_that_fails_on_its_second_call_makes_bind_fail() {
     // The list attached to the message names another holder of the id than
     // the one Bob held: bind reads the lookup a second time, for the new holder.
     let old_holder = Party::of(SEED_A, 1);
-    let sender = ProvisionalSender::held(&old_holder.contact);
+    let sender = old_holder.held_sender();
 
     let breaks_on_bind = FailingFrom::over(Vec::new(), 2);
     let unbound = open(&bob, &published.private, &sender, &breaks_on_bind, &first).unwrap();
     let binding = binding_of(&unbound);
-    let refused = unbound.bind(&alice.contact, &binding);
+    let refused = unbound.bind(&alice.peer(), &binding);
     assert_eq!(
         refused.err(),
         Some(BindingError::Crypto(CryptoError::Internal))
@@ -98,7 +98,7 @@ fn a_lookup_that_fails_on_its_second_call_makes_bind_fail() {
     let working = FailingFrom::over(Vec::new(), usize::MAX);
     let unbound = open(&bob, &published.private, &sender, &working, &first).unwrap();
     let binding = binding_of(&unbound);
-    assert!(unbound.bind(&alice.contact, &binding).is_ok());
+    assert!(unbound.bind(&alice.peer(), &binding).is_ok());
 }
 
 /// Bob's session with `party`, as `party` started it and Bob answered.
@@ -120,7 +120,7 @@ fn a_lookup_that_answers_with_another_devices_session_is_refused_by_open() {
     let mut at_alice = alice.initiate(&bob, &published, clock());
     let first = alice.send_first(&mut at_alice, b"hello bob");
     let wrong = AnswersWith(session_of_bob_with(&other_holder, &bob, &published));
-    let sender = ProvisionalSender::held(&alice.contact);
+    let sender = alice.held_sender();
 
     let refused = open(&bob, &published.private, &sender, &wrong, &first);
     assert_eq!(refused.err(), Some(CryptoError::Internal));
@@ -136,11 +136,11 @@ fn a_lookup_that_answers_with_another_devices_session_is_refused_by_the_reopen_i
     let wrong = AnswersWith(session_of_bob_with(&other_holder, &bob, &published));
     // No holder is known, so `open` reads nothing; `bind` reads the record of
     // the bound device and gets the session of the other holder instead.
-    let sender = ProvisionalSender::unknown(alice.contact.account_id(), alice.device_id);
+    let sender = alice.unknown_sender();
 
     let unbound = open(&bob, &published.private, &sender, &wrong, &first).unwrap();
     let binding = binding_of(&unbound);
-    let refused = unbound.bind(&alice.contact, &binding);
+    let refused = unbound.bind(&alice.peer(), &binding);
     assert_eq!(
         refused.err(),
         Some(BindingError::Crypto(CryptoError::Internal))

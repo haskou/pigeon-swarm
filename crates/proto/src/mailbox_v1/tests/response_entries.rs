@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The entries of a `Get` or `ReadIntro` response are counted from the bytes
-//! before protobuf runs (PS-835): protobuf collects every entry of a repeated
-//! field before any cap applies, and an empty entry is two bytes on the wire
-//! but a whole `Vec` in memory, so 1 MiB of them is more than 500 000 items.
+//! before protobuf runs: protobuf collects every entry of a repeated field
+//! before any cap applies, and an empty entry is two bytes on the wire but a
+//! whole `Vec` in memory, so 1 MiB of them is more than 500 000 items.
 //!
 //! The refusals are proved with an unreadable byte inside the body, after the
 //! entries: protobuf says `Malformed` about it, but only after it has read,

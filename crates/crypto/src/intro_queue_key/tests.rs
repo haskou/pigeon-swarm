@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The intro queue key with real SHA-256 (ADR 0021 section 2.7). The frozen
-//! vectors, with an independent oracle, are in `tests/intro_queue_key_vectors.rs`.
+//! vectors, with an independent oracle, are in `tests/it/intro_queue_key_vectors.rs`.
 
 use super::*;
 
 const ACCOUNT: [u8; 32] = [0x42; 32];
-
-#[test]
-fn the_prefix_is_the_registered_25_ascii_bytes() {
-    assert_eq!(INTRO_QUEUE_KEY_PREFIX, b"pigeon.intro-queue-key.v1");
-    assert_eq!(INTRO_QUEUE_KEY_PREFIX.len(), 25);
-}
 
 #[test]
 fn the_key_is_sha256_of_the_prefix_the_account_and_one_device_byte() {

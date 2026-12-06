@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Start-up refusal of `SSLKEYLOGFILE` (card PS-097).
+//! Start-up refusal of `SSLKEYLOGFILE`: `rustls` writes the TLS session secrets
+//! of each handshake to the file it names when a `KeyLogFile` is configured,
+//! and anyone who reads that file decrypts the recorded traffic. Refusing to
+//! start while the variable is present closes that path for every binary
+//! through this one module, before any transport exists.
 //!
-//! `rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
-//! session secrets of each handshake to the file named by `SSLKEYLOGFILE`
-//! when a `KeyLogFile` is configured. Anyone who reads that file can decrypt
-//! the recorded transport traffic. No Pigeon process configures a key log on
-//! purpose, but a dependency or a future change could; refusing to start while
-//! the variable is present closes that path for every binary through one
-//! implementation (this module), before any transport exists.
-//!
-//! The dependency is not hypothetical: `libp2p-tls` (0.7.0 when this was
-//! reviewed) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
-//! in both its client and server configuration builders, with no option to
-//! turn it off. So every libp2p TLS or QUIC handshake would write its secrets
-//! to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
-//! that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
-//! `libp2p-tls` version changes, so that an upgrade forces a re-read of its
-//! key log use (and of this guard) before the expected version is updated.
-//!
-//! The variable counts as present when it is set at all, even to an empty
-//! string. Its value is never read into a message: it is a file path and is
-//! treated as sensitive.
+//! The dependency is real: `libp2p-tls` always sets `rustls::KeyLogFile` in
+//! both its client and server builders, with no option to turn it off.
+//! `libp2p_tls_is_the_reviewed_version` fails when the locked `libp2p-tls`
+//! version changes, so an upgrade forces a re-read. The variable counts as
+//! present when set at all, even empty; its value is a file path, treated as
+//! sensitive, and never read into a message. Notes: ADR 0004 section 13.6,
+//! `key_log.rs`.
 
 use std::{ffi::OsStr, fmt};
 
@@ -73,15 +64,14 @@ fn check_key_log_value(value: Option<&OsStr>) -> Result<(), KeyLogEnvSet> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     /// Marker that makes [`child_reports_the_real_environment`] do its work;
     /// without it that test is a no-op, so a normal run does not depend on the
     /// environment of the developer's shell.
-    const CHILD_MARKER: &str = "PIGEON_PS097_KEY_LOG_CHILD";
+    const CHILD_MARKER: &str = "PIGEON_KEY_LOG_CHILD";
     const CHILD_TEST: &str = "key_log::tests::child_reports_the_real_environment";
 
-    /// The `libp2p-tls` version whose key log use was reviewed (PS-144): it
+    /// The `libp2p-tls` version whose key log use was reviewed: it
     /// unconditionally installs `rustls::KeyLogFile`, which reads
     /// `SSLKEYLOGFILE`. `platform` cannot depend on libp2p, so the lock file
     /// is read as text.
@@ -181,7 +171,7 @@ mod tests {
             Ok(()) => "accepted",
             Err(KeyLogEnvSet) => "refused",
         };
-        println!("PS097-VERDICT={verdict}");
+        println!("KEY-LOG-VERDICT={verdict}");
     }
 
     /// Re-runs this test binary with a controlled environment, because setting
@@ -189,7 +179,8 @@ mod tests {
     /// forbids it. The unset run is the negative control: the same child
     /// reports "accepted", so "refused" comes from the variable.
     fn child_verdict(key_log: Option<&str>) -> String {
-        let mut command = Command::new(std::env::current_exe().expect("test binary path"));
+        let mut command =
+            crate::test_files::command(std::env::current_exe().expect("test binary path"));
         command
             .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
             .env(CHILD_MARKER, "1");
@@ -203,7 +194,7 @@ mod tests {
             .lines()
             .find_map(|line| {
                 // libtest prints `test <name> ... ` on the same line first.
-                let (_, verdict) = line.split_once("PS097-VERDICT=")?;
+                let (_, verdict) = line.split_once("KEY-LOG-VERDICT=")?;
                 verdict.split_whitespace().next().map(str::to_owned)
             })
             .unwrap_or_else(|| panic!("child printed no verdict: {output:?}"))

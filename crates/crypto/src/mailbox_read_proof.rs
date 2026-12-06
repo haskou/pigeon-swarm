@@ -12,11 +12,11 @@
 //! (the proof is worthless at any other node), one-time nonce. Any node that
 //! holds the registration verifies it with the `MK_public` the registration
 //! carries. The purpose and the single use of the nonce, the expiry and the
-//! redemption by the authenticated `PeerId` are the node's challenge store
-//! (PS-496); this module is the signature.
+//! redemption by the authenticated `PeerId` are the node's challenge store;
+//! this module is the signature.
 
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_READ_DOMAIN;
 
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};

@@ -3,15 +3,16 @@
 //! Secret Service for the adapter, one planned connection at a time.
 //!
 //! For each port call the harness plans one connection ([`Plan`]): the honest [`Script`] and, at most,
-//! one injection. Step 0 replaces the answer to the SASL lines; step `k >= 1` replaces the reply to the
-//! `k`-th client message of the connection (`Hello` is 1, the first Secret Service call 2; holder note
-//! 2/6). The injected bytes get every [`frame::SERIAL_MARKER`] replaced by the serial of the call they
-//! answer, then the write side is shut down and every later client frame is drained and recorded until
-//! the client closes (holder note 2/6, R4), so a call sent after an injected reply is still judged.
+//! one injection. Step 0 replaces the answer to the SASL lines; step `k >= 1` replaces the reply to
+//! the `k`-th client message of the connection (`Hello` is 1, the first Secret Service call 2). The
+//! injected bytes get every [`frame::SERIAL_MARKER`] replaced by the serial of the call they answer,
+//! then the write side is shut down and every later client frame is drained and recorded until the
+//! client closes, so a call sent after an injected reply is still judged.
 //!
 //! The bus runs on its own named thread (the known-panic hook never lets a panic of a named thread
 //! unwind), writes with `MSG_NOSIGNAL` only (a client that closed early answers `EPIPE`, never a
-//! signal), and bounds every read and write, so it cannot hold a run for ever.
+//! signal), and bounds every read and write, so it cannot hold a run for ever. A call that a signal
+//! interrupts is made again ([`crate::signals`]): a signal is neither an input nor a reply.
 //!
 //! Every connection that comes with no plan is a stray: the bus closes it and counts it, and the
 //! harness judges the count of each exec (O10, a reconnect inside one operation). The bus accepts
@@ -37,6 +38,7 @@ use crate::environment::bus_name_of_this_process;
 use crate::frame::{self, FrameReader};
 use crate::sasl::{self, SaslReading};
 use crate::script::Script;
+use crate::signals::read_past_signals;
 use crate::transcript::{ClientCall, Exchange, Transcript, reply_to_call_in};
 
 mod fence;
@@ -52,8 +54,9 @@ pub const BUS_THREAD_NAME: &str = "pigeon-fuzz-bus";
 /// deadline (10 s, ADR 0008 section 2.7), so only a client that is gone hits it.
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long [`FakeBus::finish`] waits for the connection to end after the port call returned.
-const FINISH_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long [`FakeBus::finish`] waits for the connection to end after the port call returned. The
+/// thread count of `tests/reply.rs` waits as long for the threads of an exec to end.
+pub const FINISH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The most the bus reads of the SASL lines before it gives up on a client.
 const MAX_SASL_LENGTH: usize = 4096;
@@ -177,8 +180,7 @@ impl FakeBus {
     ///
     /// # Panics
     ///
-    /// A harness fault (holder SL-HOLD-PS958-r3, note 2/4) when the bus does not answer and close
-    /// the fence within [`FINISH_TIMEOUT`].
+    /// A harness fault when the bus does not answer and close the fence within [`FINISH_TIMEOUT`].
     pub fn finish(&self) -> Result<Option<Transcript>, Breach> {
         let transcript = self.planned_transcript()?;
         fence::fence(&self.shared, FINISH_TIMEOUT);
@@ -351,11 +353,11 @@ enum Injected<'a> {
     Reply(&'a ClientCall),
 }
 
-/// Sends the injection (after the serial rewrite when it answers a call), then shuts the write side, so
-/// the client reads the bytes and then an end of stream (holder note 2/6, R4). The frames recorded are
-/// the ones the client's reader takes: from the start of its message stream, up to the first frame that
-/// does not parse, where the socket reader of zbus stops (`connection/socket_reader.rs`). SASL answers
-/// zbus refuses start no message stream: no frame is recorded, so none is paired with a call.
+/// Sends the injection (after the serial rewrite when it answers a call), then shuts the write side,
+/// so the client reads the bytes and then an end of stream. The frames recorded are the ones the
+/// client's reader takes: from the start of its message stream, up to the first frame that does not
+/// parse, where the socket reader of zbus stops (`connection/socket_reader.rs`). SASL answers zbus
+/// refuses start no message stream: no frame is recorded, so none is paired with a call.
 fn inject(
     stream: &UnixStream,
     injection: &Injection,
@@ -393,8 +395,9 @@ fn inject(
     drop(stream.shutdown(Shutdown::Write));
 }
 
-/// The SASL lines up to and with `BEGIN`, and the bytes the client sent after them.
-fn read_sasl_lines(stream: &mut UnixStream) -> Option<(Vec<u8>, Vec<u8>)> {
+/// The SASL lines up to and with `BEGIN`, and the bytes the client sent after them; `None` when the
+/// client ends, fails or sends more than [`MAX_SASL_LENGTH`] bytes first.
+pub fn read_sasl_lines(stream: &mut impl Read) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut received = Vec::new();
     let mut chunk = [0_u8; 1024];
     loop {
@@ -405,7 +408,7 @@ fn read_sasl_lines(stream: &mut UnixStream) -> Option<(Vec<u8>, Vec<u8>)> {
         if received.len() > MAX_SASL_LENGTH {
             return None;
         }
-        let read = stream.read(&mut chunk).ok()?;
+        let read = read_past_signals(stream, &mut chunk).ok()?;
         if read == 0 {
             return None;
         }

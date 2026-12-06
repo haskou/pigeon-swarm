@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): the member enables the feature only as a dev-dependency.
+# Guard fixture: the member enables the feature only as a dev-dependency.
 # The guard must stop with an error, not pass.
 [workspace]
 resolver = "3"

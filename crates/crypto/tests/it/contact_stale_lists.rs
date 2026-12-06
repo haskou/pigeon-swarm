@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A contact learns the tombstones of a `DeviceList` below the one it holds
+//! (ADR 0011 section 2.6, merge list, point 6; the client side of ADR 0014
+//! section 2.4), through the public API with real `XEdDSA` and ML-DSA-87 keys,
+//! real device keys and real signatures; no doubles. "No signature work" is
+//! shown the way a caller sees it: a list whose signatures are corrupted gets
+//! the answer it would get if no signature were looked at.
+//!
+//! The harness plays the client rule of point 6.1: a list above the held
+//! version goes to `VerifiedDeviceList::verify` (point 4, join), every other
+//! one to `VerifiedDeviceList::learn_from_stale`.
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions: a failed setup
+// is a test failure, so panicking is the right behaviour here.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use crate::support;
+
+use std::collections::BTreeSet;
+
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::error::RecordError;
+use pigeon_crypto::identity_records::device_list::{
+    DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
+};
+use pigeon_crypto::mothers::device_auth_public_key;
+use pigeon_crypto::mothers::{Account, SignatureHalf, flipped_device_list};
+use pigeon_proto::identity_records::{
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, Signed,
+};
+use support::{SEED_V1, SEED_V2, set_of};
+
+/// The bytes of the signed list `devices` at `version`.
+fn list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    account
+        .signer()
+        .device_list(version, devices, &[])
+        .expect("signed")
+}
+
+fn id(number: u8) -> DeviceId {
+    DeviceId::new(number).expect("valid id")
+}
+
+fn revoked_keys(list: &VerifiedDeviceList) -> BTreeSet<[u8; 33]> {
+    list.devices()
+        .revoked()
+        .iter()
+        .map(DeviceAuthPublicKey::serialize)
+        .collect()
+}
+
+fn active_keys(list: &VerifiedDeviceList) -> BTreeSet<[u8; 33]> {
+    list.devices()
+        .active()
+        .iter()
+        .map(|(_, key)| key.serialize())
+        .collect()
+}
+
+fn verified(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
+    VerifiedDeviceList::verify(&list(account, version, devices), account.keys(), None)
+        .expect("verifies")
+}
+
+fn version_of(bytes: &[u8]) -> u64 {
+    Signed::<DeviceList>::decode(bytes)
+        .expect("decodes")
+        .fields
+        .version
+}
+
+/// What a contact does with one received list (the step under test, so the
+/// planted-bug control can swap it).
+type Receive = fn(&Account, &[u8], VerifiedDeviceList) -> VerifiedDeviceList;
+
+/// The client rule of ADR 0011 section 2.6, merge list, point 6.1.
+fn receive(account: &Account, bytes: &[u8], held: VerifiedDeviceList) -> VerifiedDeviceList {
+    if version_of(bytes) > held.version() {
+        return VerifiedDeviceList::verify(bytes, account.keys(), Some(&held)).expect("newer");
+    }
+    match VerifiedDeviceList::learn_from_stale(bytes, account.keys(), &held).expect("genuine") {
+        StaleListOutcome::Learned(learned) => learned,
+        StaleListOutcome::NothingNew => held,
+        StaleListOutcome::NotStale => panic!("a list at or below the held version is not newer"),
+    }
+}
+
+/// The behaviour before the amendment: `verify` alone, a list it refuses for
+/// its version is dropped.
+fn receive_dropping_lists_below_the_held_version(
+    account: &Account,
+    bytes: &[u8],
+    held: VerifiedDeviceList,
+) -> VerifiedDeviceList {
+    VerifiedDeviceList::verify(bytes, account.keys(), Some(&held)).unwrap_or(held)
+}
+
+/// Devices of the scenarios: `revoked` is listed in the lists that never saw
+/// its revocation, so the key is `phone` in the stories of the ADR.
+struct Devices {
+    laptop: DeviceAuthPublicKey,
+    phone: DeviceAuthPublicKey,
+    tablet: DeviceAuthPublicKey,
+    watch: DeviceAuthPublicKey,
+}
+
+impl Devices {
+    fn new() -> Self {
+        Self {
+            laptop: device_auth_public_key(),
+            phone: device_auth_public_key(),
+            tablet: device_auth_public_key(),
+            watch: device_auth_public_key(),
+        }
+    }
+
+    /// v6: from an owner device that never saw v4. Phone is still listed.
+    fn unmerged(&self) -> DeviceSet {
+        set_of(&[(1, self.laptop, false), (2, self.phone, false)])
+    }
+
+    /// v4: the phone was revoked on another owner device; the tablet was added.
+    fn with_phone_revoked(&self) -> DeviceSet {
+        set_of(&[
+            (1, self.laptop, false),
+            (2, self.phone, true),
+            (3, self.tablet, false),
+        ])
+    }
+}
+
+/// ADR 0011 point 6 story: the contact holds v6 and v4, which revokes the
+/// phone, arrives late. Returns the status of the phone for the contact.
+fn phone_status_after_v6_then_v4(receive: Receive) -> Option<DeviceStatus> {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    let v4 = list(&alice, 4, &devices.with_phone_revoked());
+    let held = verified(&alice, 6, &devices.unmerged());
+    receive(&alice, &v4, held).devices().status(&devices.phone)
+}
+
+#[test]
+fn a_contact_that_holds_v6_learns_the_revocation_of_a_verified_v4() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    let v4 = list(&alice, 4, &devices.with_phone_revoked());
+    let held = verified(&alice, 6, &devices.unmerged());
+    assert_eq!(
+        held.active_device(id(2)).map(|device| *device.key()),
+        Some(devices.phone),
+        "before v4 the phone is the active holder"
+    );
+
+    let learned = receive(&alice, &v4, held);
+
+    assert_eq!(
+        learned.version(),
+        6,
+        "no version of the stale list is taken"
+    );
+    assert_eq!(
+        learned.devices().status(&devices.phone),
+        Some(DeviceStatus::Revoked(id(2)))
+    );
+    assert_eq!(learned.active_device(id(2)), None);
+    assert_eq!(
+        phone_status_after_v6_then_v4(receive),
+        Some(DeviceStatus::Revoked(id(2)))
+    );
+}
+
+#[test]
+fn a_contact_that_holds_v4_joins_v6_with_both_revocations() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    // v4 revokes the phone and lists the tablet; v6 never saw v4, lists the
+    // phone, revokes the tablet and adds the watch.
+    let v4 = verified(&alice, 4, &devices.with_phone_revoked());
+    let v6 = list(
+        &alice,
+        6,
+        &set_of(&[
+            (1, devices.laptop, false),
+            (2, devices.phone, false),
+            (3, devices.tablet, true),
+            (4, devices.watch, false),
+        ]),
+    );
+
+    let joined = receive(&alice, &v6, v4);
+
+    assert_eq!(joined.version(), 6);
+    assert_eq!(
+        joined.devices().status(&devices.phone),
+        Some(DeviceStatus::Revoked(id(2)))
+    );
+    assert_eq!(
+        joined.devices().status(&devices.tablet),
+        Some(DeviceStatus::Revoked(id(3)))
+    );
+    assert_eq!(
+        joined.devices().status(&devices.watch),
+        Some(DeviceStatus::Active(id(4)))
+    );
+}
+
+#[test]
+fn both_arrival_orders_give_a_contact_the_same_revoked_keys() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    // v4 revokes the phone and lists the tablet and the watch; v6 never saw
+    // v4, lists the phone and revokes the tablet.
+    let v4_set = set_of(&[
+        (1, devices.laptop, false),
+        (2, devices.phone, true),
+        (3, devices.tablet, false),
+        (4, devices.watch, false),
+    ]);
+    let v6_set = set_of(&[
+        (1, devices.laptop, false),
+        (2, devices.phone, false),
+        (3, devices.tablet, true),
+    ]);
+    let (v4, v6) = (list(&alice, 4, &v4_set), list(&alice, 6, &v6_set));
+
+    let v4_then_v6 = receive(&alice, &v6, verified(&alice, 4, &v4_set));
+    let v6_then_v4 = receive(&alice, &v4, verified(&alice, 6, &v6_set));
+
+    let expected: BTreeSet<[u8; 33]> = [devices.phone, devices.tablet]
+        .iter()
+        .map(DeviceAuthPublicKey::serialize)
+        .collect();
+    assert_eq!(revoked_keys(&v4_then_v6), expected);
+    assert_eq!(revoked_keys(&v6_then_v4), expected);
+    // The active sets differ only by the addition of the lower list, which the
+    // stale step does not take (a delay for a new device, never a revival).
+    let watch = BTreeSet::from([devices.watch.serialize()]);
+    assert_eq!(
+        active_keys(&v4_then_v6)
+            .difference(&active_keys(&v6_then_v4))
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        watch
+    );
+    assert!(active_keys(&v6_then_v4).is_subset(&active_keys(&v4_then_v6)));
+}
+
+#[test]
+fn a_stale_list_with_no_new_tombstone_teaches_a_contact_nothing_and_verifies_no_signature() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    let held = verified(&alice, 6, &devices.with_phone_revoked());
+    let held_bytes = list(&alice, 6, &devices.with_phone_revoked());
+    // Lists with nothing the contact lacks: a lower one that revokes what the
+    // held list already revokes, and one that lists everything.
+    let lower = list(
+        &alice,
+        4,
+        &set_of(&[(1, devices.laptop, false), (2, devices.phone, true)]),
+    );
+    let unrevoking = list(&alice, 5, &devices.unmerged());
+    for (name, bytes) in [
+        ("an identical copy of the held version", held_bytes.clone()),
+        ("a lower list", lower.clone()),
+        ("a lower list that lists a revoked key", unrevoking.clone()),
+        (
+            "XEdDSA corrupted",
+            flipped_device_list(&lower, SignatureHalf::Classical),
+        ),
+        (
+            "ML-DSA corrupted",
+            flipped_device_list(&lower, SignatureHalf::PostQuantum),
+        ),
+        (
+            "both corrupted",
+            flipped_device_list(
+                &flipped_device_list(&held_bytes, SignatureHalf::Classical),
+                SignatureHalf::PostQuantum,
+            ),
+        ),
+        (
+            "both corrupted, lists a revoked key",
+            flipped_device_list(
+                &flipped_device_list(&unrevoking, SignatureHalf::Classical),
+                SignatureHalf::PostQuantum,
+            ),
+        ),
+    ] {
+        assert_eq!(
+            VerifiedDeviceList::learn_from_stale(&bytes, alice.keys(), &held),
+            Ok(StaleListOutcome::NothingNew),
+            "{name}"
+        );
+    }
+    // Contrast: with a new tombstone the same corruption is looked at.
+    let held_without = verified(&alice, 6, &devices.unmerged());
+    let with_tombstone = list(&alice, 4, &devices.with_phone_revoked());
+    assert_eq!(
+        VerifiedDeviceList::learn_from_stale(
+            &flipped_device_list(
+                &flipped_device_list(&with_tombstone, SignatureHalf::Classical),
+                SignatureHalf::PostQuantum
+            ),
+            alice.keys(),
+            &held_without,
+        ),
+        Err(RecordError::InvalidSignature)
+    );
+}
+
+#[test]
+fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_teaches_a_contact_nothing() {
+    let alice = Account::of(SEED_V1);
+    let bob = Account::of(SEED_V2);
+    let devices = Devices::new();
+    let held = verified(&alice, 6, &devices.unmerged());
+    let genuine = list(&alice, 4, &devices.with_phone_revoked());
+
+    // The genuine list's own copies with one signature corrupted.
+    for (name, bytes) in [
+        (
+            "XEdDSA corrupted",
+            flipped_device_list(&genuine, SignatureHalf::Classical),
+        ),
+        (
+            "ML-DSA corrupted",
+            flipped_device_list(&genuine, SignatureHalf::PostQuantum),
+        ),
+    ] {
+        assert_eq!(
+            VerifiedDeviceList::learn_from_stale(&bytes, alice.keys(), &held),
+            Err(RecordError::InvalidSignature),
+            "{name}"
+        );
+    }
+    // Another account's keys: the list is not that account's.
+    assert_eq!(
+        VerifiedDeviceList::learn_from_stale(&genuine, bob.keys(), &held),
+        Err(RecordError::WrongAccount)
+    );
+    // Another account's signatures under Alice's account id.
+    let bobs = list(&bob, 4, &devices.with_phone_revoked());
+    let mut relabelled = Signed::<DeviceList>::decode(&bobs).expect("decodes");
+    relabelled.fields.account_id = *alice.keys().account_id().as_bytes();
+    assert_eq!(
+        VerifiedDeviceList::learn_from_stale(
+            &relabelled.encode().expect("encodes"),
+            alice.keys(),
+            &held
+        ),
+        Err(RecordError::InvalidSignature)
+    );
+    // A held list of another account is refused whatever the list.
+    assert_eq!(
+        VerifiedDeviceList::learn_from_stale(
+            &genuine,
+            alice.keys(),
+            &verified(&bob, 6, &devices.unmerged())
+        ),
+        Err(RecordError::WrongAccount)
+    );
+    // Nothing was learned from any of them: the genuine list still teaches.
+    assert!(matches!(
+        VerifiedDeviceList::learn_from_stale(&genuine, alice.keys(), &held),
+        Ok(StaleListOutcome::Learned(_))
+    ));
+}
+
+#[test]
+fn an_equal_version_fork_that_revokes_a_key_is_learned_by_a_contact() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    let held = verified(&alice, 5, &devices.unmerged());
+    let fork = list(
+        &alice,
+        5,
+        &set_of(&[(1, devices.laptop, false), (2, devices.phone, true)]),
+    );
+
+    let learned = receive(&alice, &fork, held);
+
+    assert_eq!(learned.version(), 5);
+    assert_eq!(
+        learned.devices().status(&devices.phone),
+        Some(DeviceStatus::Revoked(id(2)))
+    );
+}
+
+#[test]
+fn a_list_newer_than_the_held_one_is_not_stale() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    let held = verified(&alice, 4, &devices.unmerged());
+    let newer = list(&alice, 5, &devices.with_phone_revoked());
+    assert_eq!(
+        VerifiedDeviceList::learn_from_stale(
+            &flipped_device_list(&newer, SignatureHalf::Classical),
+            alice.keys(),
+            &held
+        ),
+        Ok(StaleListOutcome::NotStale),
+        "no signature is looked at"
+    );
+}
+
+/// The same list with bit 255 set in a listed device key, so the key still
+/// decodes structurally but is not the canonical form of any point. A listed
+/// entry is never a tombstone, so the malformed key is the only thing a
+/// tombstone-first order would not look at.
+fn with_non_canonical_listed_key(bytes: &[u8]) -> Vec<u8> {
+    let mut signed = Signed::<DeviceList>::decode(bytes).expect("decodes");
+    let entry = signed
+        .fields
+        .devices
+        .iter_mut()
+        .find(|entry| entry.state == DeviceState::Listed)
+        .expect("the list has a listed device");
+    entry.auth_public_key[DEVICE_AUTH_PUBLIC_KEY_BYTES - 1] |= 0x80;
+    signed.encode().expect("encodes")
+}
+
+/// The wire form and the key forms are checked before the tombstone test: a
+/// key that is not canonical is refused whether or not the list would teach
+/// anything, and so are bytes that are not the wire form of a list.
+#[test]
+fn a_stale_list_with_a_non_canonical_key_or_a_broken_wire_form_is_refused() {
+    let alice = Account::of(SEED_V1);
+    let devices = Devices::new();
+    let genuine = list(&alice, 4, &devices.with_phone_revoked());
+    let nothing_new = list(&alice, 4, &devices.unmerged());
+    for (name, held_set, bytes) in [
+        (
+            "a new tombstone",
+            devices.unmerged(),
+            with_non_canonical_listed_key(&genuine),
+        ),
+        (
+            "nothing new",
+            devices.with_phone_revoked(),
+            with_non_canonical_listed_key(&nothing_new),
+        ),
+    ] {
+        let held = verified(&alice, 6, &held_set);
+        assert_eq!(
+            VerifiedDeviceList::learn_from_stale(&bytes, alice.keys(), &held),
+            Err(RecordError::InvalidKey),
+            "{name}"
+        );
+    }
+    let held = verified(&alice, 6, &devices.unmerged());
+    let truncated = &genuine[..genuine.len() - 1];
+    assert!(VerifiedDeviceList::learn_from_stale(truncated, alice.keys(), &held).is_err());
+}
+
+/// Planted-bug control: a contact that drops the lists below its version (the
+/// behaviour before this amendment, `verify` alone) keeps the revoked key
+/// active, which fails the first test; the real rule does not.
+#[test]
+fn planted_bug_a_contact_that_drops_lists_below_its_version_keeps_the_revoked_key_active() {
+    let phone_id = id(2);
+    assert_eq!(
+        phone_status_after_v6_then_v4(receive_dropping_lists_below_the_held_version),
+        Some(DeviceStatus::Active(phone_id)),
+        "the planted bug leaves the revoked phone active"
+    );
+    assert_eq!(
+        phone_status_after_v6_then_v4(receive),
+        Some(DeviceStatus::Revoked(phone_id))
+    );
+}

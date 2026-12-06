@@ -1,0 +1,13 @@
+error[E0451]: fields `subject`, `read`, `transition` and `next` of struct `TrustVerdict` are private
+  --> tests/ui/fail/trust_verdict_made_by_hand.rs:10:9
+   |
+ 9 |     TrustVerdict {
+   |     ------------ in this type
+10 |         subject,
+   |         ^^^^^^^ private field
+11 |         read: None,
+   |         ^^^^ private field
+12 |         transition: Transition::Verify,
+   |         ^^^^^^^^^^ private field
+13 |         next: None,
+   |         ^^^^ private field

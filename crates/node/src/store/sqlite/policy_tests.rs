@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The storage policy of `mailboxes.db` (PS-559, [`crate::storage_policy`]): one
+//! The storage policy of `mailboxes.db` ([`crate::storage_policy`]): one
 //! test per setting on the connection the store really uses, a disk oracle for
 //! `secure_delete` that reads the raw files as a stolen disk would, and the
 //! open that must fail when the policy does not take hold. The oracle's control
@@ -7,7 +7,7 @@
 
 use std::{fs, path::Path};
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::Connection;
 
 use super::SqliteMailboxStore;
@@ -17,10 +17,11 @@ use crate::store::{
     tests::{id, proof_for},
 };
 
-const MARKER: &[u8] = b"PS559-MAILBOX-BLOB-MARKER-";
+const MARKER: &[u8] = b"MAILBOX-BLOB-MARKER-";
 const ROOMY: StoreLimits = StoreLimits {
     max_total_bytes: 1_000_000,
     max_blobs_per_mailbox: 10,
+    mailbox_slots: None,
 };
 
 /// A recognizable blob larger than a page, so it spans overflow pages.

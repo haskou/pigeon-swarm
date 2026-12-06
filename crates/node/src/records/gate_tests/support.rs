@@ -118,7 +118,7 @@ pub(super) fn saturate(node: &Node) -> Saturated {
         &node.gate,
         LIMIT,
         QUEUE,
-        &node.alice.keys(),
+        node.alice.keys(),
         &node.alice.profile(1, "holder"),
     )
 }

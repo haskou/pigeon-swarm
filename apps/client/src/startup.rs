@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Process guards the client runs before anything else (PS-097, PS-140).
+//! Process guards the client runs before anything else.
 //!
 //! [`secure_process`] is the first call of `main`: core dumps are disabled
 //! before any thread or secret exists, and `SSLKEYLOGFILE` is refused before a
@@ -12,7 +12,7 @@ use pigeon_platform::{HardenError, Hardening, KeyLogEnvSet};
 /// Why the client refused to start.
 ///
 /// Written by hand, not with `thiserror`: the client has no `thiserror`
-/// dependency yet and adding one changes `Cargo.lock`, which this card does not own.
+/// dependency.
 #[derive(Debug)]
 pub enum StartupError {
     /// Core dumps could not be disabled (spec section 3.4.4); the client holds a seed.
@@ -30,11 +30,14 @@ impl fmt::Display for StartupError {
     }
 }
 
+/// Forwards the cause of the guard error and not the guard error itself, like
+/// `#[error(transparent)]`: its text is already this error's text, so a chain
+/// printer shows it once.
 impl std::error::Error for StartupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Harden(err) => Some(err),
-            Self::KeyLog(err) => Some(err),
+            Self::Harden(err) => err.source(),
+            Self::KeyLog(err) => err.source(),
         }
     }
 }

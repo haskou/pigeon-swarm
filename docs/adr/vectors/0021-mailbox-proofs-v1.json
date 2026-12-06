@@ -1,6 +1,6 @@
 {
+  "account_id_note": "AccountId v2 (spec section 3.13.7): SHA-256(account_id_prefix || identity key (33) || 0x87 || pq_key_hash (32)); each pq_key_hash is a raw input, SHA-256(\"pigeon.vector.0021.\" || identity label || \".pq-key-hash\"), not the hash of a real ML-DSA-87 key. The intro_temporary_id_proofs row signs the linking temporary id, SHA-256(temporary_id_prefix || identity key).",
   "adr": "0021",
-  "card": "PS-494",
   "grant_negatives": [
     {
       "expect": "UnsupportedVersion",
@@ -161,7 +161,7 @@
   ],
   "intro_negatives": [
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -171,12 +171,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "a real signature by another device key, presented under the active one",
-      "signature": "1ec7efe3a4a30b219b54058f1f9013628ec5d528270d97bfee78988c6eff33fa6edcf394c8569787b369a512dba71409730161913d4a3b7018259b6610425481",
-      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "934a6e3a682e1ac6e0ad189ce9aa8cb5392b463dd2f3ff664a84ddc272adf7282446fd1e8a41f247f9825d9f3e830824191209405492ad30214ac7d3be20018b",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": "0538daf69ed0521591fa4162375b52286721998144fdaee1699f64f0f5079cb501"
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -186,12 +187,13 @@
       "node_peer_id": "00240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25d",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "the honest signature presented at another node",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
-      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b105",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": null
     },
     {
-      "account_id": "d770958147d7d568caab2f9459bc8978011680784f98b3ff03c7b08d3b402de3",
+      "account_id": "6af7d5f136e6a7c7ea9e2fd57ee362288a62766f05c5ae09333579c7157c5dae",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -201,12 +203,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "the honest signature presented for another account",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
-      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "15cd45b47cc905807f780339f6f644432f727914f8379da0673d40367dd425bd",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b105",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 2,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -216,12 +219,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "the honest signature presented for device id 2",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
-      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b105",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -231,12 +235,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "397c573ca860e4bacffeb5e5aa4461019fcc4839d031ff08cb9025e63a7cbbd1",
       "note": "the honest signature presented with another nonce",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
-      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b105",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -246,12 +251,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "s + L: libsignal accepts it, RFC 8032 and the facade must not",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297fadcce7a34e9b91dd71a6a455cc09e6574f26f9b385dbb9377af9722c7c1e938614",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f779880739a22bc6420f03da1d2d68d796193ab006da0c350e10d51774d041b115",
       "signature_covers": null,
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -261,12 +267,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "the Edwards sign bit of the honest signature inverted",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938684",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b185",
       "signature_covers": null,
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -276,12 +283,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "a signature one byte short",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e9386",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b1",
       "signature_covers": null,
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -291,12 +299,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "a real signature by the device key over the mailbox read domain with the same fields",
-      "signature": "0f89140961685cf19b0d620230cf2618bd6ac60b1bdeda4face9a715405398ade16e44b33e5577d1498cec96d406d078e1f7b0f5054bb8a5fdb19d15273dbb08",
-      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "8ded84ba321335cdb309d31731287f5ac19bbef4ed6e27d7dba445b320cc2473f2f60e047b3d85d82f199186fab7e1df2c3f2bd4444cf062a4ac432812c06e06",
+      "signature_covers": "706967656f6e2e6d61696c626f782d726561642e260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40"
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "InvalidSignature",
@@ -306,12 +315,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "a real signature by a mailbox key over the intro bytes, presented as the device key",
-      "signature": "dd8c37e0cc43b5c348d74a56790be637c345cfe40ef214f60bb4575ff8c3ce1d09a05cabda72dcdfb2e44d345c69524948d1d51c83d12ae7e9049e8d79685806",
-      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "9f2712edba9bcac6059b4db33b15b742bd17cddd6d89911e9a12e0fc4e345b7da9b6203632edd5603fe4962ac67d7f4cd74a60633d29c5db34821f3f88ac9106",
+      "signature_covers": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "signer_public_key": "05f44e13f77eb7f8c6a5435632d91e1e7aace1db46f7d4c16b2012c9f9f4370e1d"
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "NodePeerId",
@@ -321,12 +331,13 @@
       "node_peer_id": "",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "no node peer id: refused before any signature is checked",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b105",
       "signature_covers": null,
       "signer_public_key": null
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
       "expect": "NodePeerId",
@@ -336,14 +347,15 @@
       "node_peer_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "a peer id with no one-byte length prefix",
-      "signature": "9d4d9a22af0cf4338afb967147df97a683459c17f35fe6f9985b36df22297faddf13aef1802ecb19d0075e292bec783a26f9b385dbb9377af9722c7c1e938604",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c702511a5bcb4173ebf6e27f56f250c8ddf3c58430f49314db48df094d4a99f78cb411dc87c8b3ea3866e27a4e6ef881193ab006da0c350e10d51774d041b105",
       "signature_covers": null,
       "signer_public_key": null
     }
   ],
   "intro_proofs": [
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 1,
       "device_private_label": "device.a.0",
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
@@ -352,12 +364,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "device key with Edwards sign bit 0, device id 1",
-      "signature": "ebbbf39d2268b088fbb92ed7d9aeb1b515f5b291365c21bad3524003b1a477cabf0a82bab43a0353f28c36fa04b8f95564313c1132c187a685e618d37990ae05",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "c908f2c6c64c81f4788457d30e988db1c5a1b9b79b863c723b17ff482784df79e1a28f3538acc01aa1051d23784a4518e4d62dcc9a05a185ab714483fc07cc08",
       "signature_sign_bit": 0,
-      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d"
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a44001dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d"
     },
     {
-      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440",
       "device_id": 127,
       "device_private_label": "device.b.1",
       "device_public_key": "05221a594b335eb3ef535477b4abaa8cf1b7c4bb793d26d4fc235f6ac5018f4764",
@@ -366,12 +379,13 @@
       "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
       "nonce": "dbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d",
       "note": "device key with sign bit 1, device id 127",
-      "signature": "c0fe111ff1b6faf776355647b06dbb23352a51458332954827bb8499db9d4bd08e0160fdeaa1e1bd0d6e6f48344883d221d0756bbc95f3b0d6e69eed4a17188a",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "cebd3000555c1f8a76d0847d16d09b20b6621b1a21ba7dadb166761cb9649b6f5364fec1c0ea62d85b238206dee3a5949f24ce3fec57c5844ce0b27c42313585",
       "signature_sign_bit": 1,
-      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d7fdbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d"
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e141560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a4407fdbeed89fedf4235459c0658cb244ae1c82377f3f2b2172ef6ac761ba918bc51d"
     },
     {
-      "account_id": "d770958147d7d568caab2f9459bc8978011680784f98b3ff03c7b08d3b402de3",
+      "account_id": "6af7d5f136e6a7c7ea9e2fd57ee362288a62766f05c5ae09333579c7157c5dae",
       "device_id": 2,
       "device_private_label": "device.a.0",
       "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
@@ -380,9 +394,29 @@
       "node_peer_id": "00240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25d",
       "nonce": "4aff1e749d8e2fa5241f3198ca42c28c4003f994af9a5d6c9c15ed28cfdf32bd",
       "note": "another account and device id 2",
-      "signature": "7963e83e994efd67b1e65cd340ac183ebe4919bd0edc4f0a03b22390e6989a1a1cd5c94dfb44cc5fcc41e3751f120d0268549fa58c90f9144d5ed52bd52e1e0d",
+      "pq_key_hash": "15cd45b47cc905807f780339f6f644432f727914f8379da0673d40367dd425bd",
+      "signature": "f8efd3d1021a061768cba40b6d55d900809c641d0274c97eb2faf0851e1378f6dfe1d65a463ae02ac0fbd4b2318f7a30028e83a87436247af58edc5fe6370b09",
       "signature_sign_bit": 0,
-      "signed_bytes": "706967656f6e2e696e74726f2d726561642e76312600240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25dd770958147d7d568caab2f9459bc8978011680784f98b3ff03c7b08d3b402de3024aff1e749d8e2fa5241f3198ca42c28c4003f994af9a5d6c9c15ed28cfdf32bd"
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e76312600240801122003207e91eacdd2cb637f438285c58ba12a00b90f8d81f058f379448c7c86c25d6af7d5f136e6a7c7ea9e2fd57ee362288a62766f05c5ae09333579c7157c5dae024aff1e749d8e2fa5241f3198ca42c28c4003f994af9a5d6c9c15ed28cfdf32bd"
+    }
+  ],
+  "intro_temporary_id_proofs": [
+    {
+      "account_id": "cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d",
+      "account_kind": "linking-temporary-id",
+      "device_id": 1,
+      "device_private_label": "device.a.0",
+      "device_public_key": "05e7659528fe682d4c68a67fed641567f87ff19fc835a9f5638788008f37dd9f40",
+      "id": "intro-temporary-id",
+      "identity_public_key": "0553255bc145ec274c5d3a41adae39ba78626e972b9f706d6717e0a1575c4cd875",
+      "node_peer_id": "0024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1",
+      "nonce": "e05fe81478a224878575030cd13da7ba532a39b601adaa8ec37164714245c78b",
+      "note": "a proof for the linking temporary id of identity.a, not its v2 account",
+      "pq_key_hash": "c9364bb6920ce506bbb55d483b46bd62779d786bc524fe6a6494c33b2d51b7c6",
+      "signature": "7f39d352392f842c4cd2a7279a76545993a8d18dd10d6fa7165eb56c8110f4e663c51ba2bec1027796f639b898eef8310b823f59146de5bc070fa42a7b10cd0f",
+      "signature_sign_bit": 0,
+      "signed_bytes": "706967656f6e2e696e74726f2d726561642e7631260024080112205746a95c32e70df799b67bfe61a2fd472256f3596834c7e457409f854d3349e1cf367247afbd07229522920bcd6462ad6b3faaf8d7645b41e5c150410eec329d01e05fe81478a224878575030cd13da7ba532a39b601adaa8ec37164714245c78b",
+      "v2_account_id": "41560a70191e4ddedd4b06127c36c37f94cc734ae1ef8a1ce08529cbc717a440"
     }
   ],
   "lengths": {
@@ -601,12 +635,13 @@
     }
   ],
   "strings": {
-    "account_id_prefix": "pigeon.account-id.v1",
+    "account_id_prefix": "pigeon.account-id.v2",
     "intro_read_domain": "pigeon.intro-read.v1",
     "mailbox_id_prefix": "pigeon.mailbox-id.v1",
     "read_domain": "pigeon.mailbox-read.v1",
     "registration_domain": "pigeon.mailbox-keys.v1",
     "retired_get_domain": "pigeon.mailbox-get.v1",
+    "temporary_id_prefix": "pigeon.account-id.v1",
     "write_domain": "pigeon.mailbox-put.v1"
   },
   "write_negatives": [

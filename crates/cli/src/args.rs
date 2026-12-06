@@ -9,9 +9,9 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
+use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
-/// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
+/// `pigeon-cli`: headless Pigeon Swarm client.
 ///
 /// `create-identity`, `recover`, `send` and `receive` keep a profile
 /// (`--profile`): an encrypted database and its key file. The profile keeps the
@@ -27,20 +27,56 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// The commands of the skeleton.
+/// The commands of the command-line tool.
 #[derive(Debug)]
 pub enum Command {
     /// Encrypt the message from standard input for the contact card and store
     /// it in the contact's mailbox.
     ///
     /// Also registers an inbox of its own on `--node`, so the contact can write
-    /// back to the card written by `--card-out`. Writing needs the contact's
-    /// write key, which only a grant gives (ADR 0021 section 2.5); a device that
-    /// holds none stops with an error after the inbox is registered.
+    /// back to the card written by `--card-out`. The message goes to every
+    /// active device of the contact: into the mailbox it granted to this device
+    /// (ADR 0021 section 2.5), or else into its intro queue (section 2.7). The
+    /// command fails when a device could not be reached.
     Send(SendArgs),
+    /// Send again the copies that no node took for the account of the contact
+    /// card, in the order they were queued, and say how many left.
+    ///
+    /// A message whose copies were queued because no node answered (see `send`)
+    /// stays queued in the profile; this command, and `send` to the same card,
+    /// send it again. Standard input is the password line (unless
+    /// `--password-file` supplies it) and nothing else. The command fails while
+    /// a copy is still queued.
+    Resend(ResendArgs),
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
     Receive(ReceiveArgs),
+    /// Add the contact a contact card names: check its records on the card's
+    /// nodes, store it unverified and print its safety number.
+    ///
+    /// The card is only a claim. The command asks the card's nodes for the
+    /// account's `IdentityDoc` and `DeviceList` and stores the contact only when
+    /// the account is the hash of the verified identity key; a card whose records
+    /// do not verify stores nothing and prints no number. The contact is added
+    /// unverified: compare the 60 digits it prints with the contact over a
+    /// channel you trust, such as a call. Nothing is sent to the contact.
+    AddContact(AddContactArgs),
+    /// Verify a contact: compare its safety number with the contact over a
+    /// channel you trust, then type it on standard input.
+    ///
+    /// The contact is the one the profile holds for the account of `--card`;
+    /// no node is asked. Standard input is the password line (unless
+    /// `--password-file` supplies it), then the number line: the 60 digits, in
+    /// groups or not. The number is never an argument or a variable of the
+    /// environment, and is never printed. A number that differs records nothing.
+    Verify(TrustArgs),
+    /// Reconfirm a contact whose identity changed: compare the safety number
+    /// again, then type it on standard input as for `verify`.
+    ///
+    /// Only for a contact marked as changed. The safety number does not change
+    /// with the identity material it does not cover, so the number is the one
+    /// shown before; the changed key is then accepted and sends go again.
+    Reconfirm(TrustArgs),
     /// Create a new identity: make a seed, show it once, ask for one group of it
     /// back, create the profile, then publish the identity records and one-time
     /// prekeys on `--node`.
@@ -89,6 +125,24 @@ pub enum Command {
     /// made earlier still opens with it (the root key and the database key do not
     /// change). Contacts no node.
     ChangePassword(ChangePasswordArgs),
+    /// List the devices of the account.
+    Devices(DevicesArgs),
+    /// Revoke one device of the account by its device id.
+    RevokeDevice(RevokeDeviceArgs),
+    /// Publish the device list this device kept when no node serves it (spec
+    /// section 3.2, "A revocation that no node confirmed").
+    PublishDeviceList(PublishDeviceListArgs),
+    /// Link this device to an account: show a linking code and its check code,
+    /// then confirm the account number (spec section 3.2, "Linking a device").
+    LinkDevice(LinkDeviceArgs),
+    /// Send this account to a new device behind the check code, the password
+    /// and the account number (spec section 3.2, "Linking a device").
+    ApproveLink(ApproveLinkArgs),
+    /// Forget the key store set-up attempts of a profile path that its key store
+    /// can no longer answer for, after a typed yes; a key store that answers
+    /// clears their items first, and items in a key store this device cannot
+    /// reach stay there (spec section 3.15.7, "Remove anyway").
+    ForgetKeyStoreAttempts(ForgetKeyStoreAttemptsArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -112,8 +166,11 @@ pub struct SendArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
     /// A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag
-    /// for several. The first one is used; a second is accepted and not dialed
-    /// yet (PS-502).
+    /// for several. The first one keeps this device's own mailbox (class U) and
+    /// the next different one takes the directory, bundle and intro requests
+    /// (class N); `send` takes the own mailbox node from outside the recipient's
+    /// card, and `receive` writes a card only when its intro node serves the
+    /// intro queue of this device. With one node it does both.
     pub node: Vec<String>,
     /// The network of this device's own mailbox, as the hexadecimal of its id
     /// (1 to 255 bytes).
@@ -124,14 +181,34 @@ pub struct SendArgs {
     pub card_out: Option<PathBuf>,
 }
 
+/// Arguments of `resend`.
+#[derive(Debug)]
+pub struct ResendArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// A reachable node, as for `send`: the first keeps this device's own
+    /// mailbox and the next different one takes the directory, bundle and
+    /// intro requests.
+    pub node: Vec<String>,
+    /// The network the copies were sent in, as the hexadecimal of its id (1 to
+    /// 255 bytes).
+    pub network: NetworkIdBytes,
+    /// Contact card of the recipient: the account whose copies are sent again
+    /// and the nodes to ask.
+    pub to: PathBuf,
+}
+
 /// Arguments of `receive`.
 #[derive(Debug)]
 pub struct ReceiveArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
     /// A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag
-    /// for several. The first one is used; a second is accepted and not dialed
-    /// yet (PS-502).
+    /// for several. The first one keeps this device's own mailbox (class U) and
+    /// the next different one takes the directory, bundle and intro requests
+    /// (class N); `send` takes the own mailbox node from outside the recipient's
+    /// card, and `receive` writes a card only when its intro node serves the
+    /// intro queue of this device. With one node it does both.
     pub node: Vec<String>,
     /// The network of the mailbox, as the hexadecimal of its id (1 to 255
     /// bytes). The device keeps one mailbox, with keys of its own, per network.
@@ -144,6 +221,30 @@ pub struct ReceiveArgs {
     /// `payload matches` and exit 0 on equality, fail otherwise, and never
     /// print the message itself.
     pub expect_stdin: bool,
+    /// The contact card of the account the message must come from: its device
+    /// list is fetched from the card's node before the wait, so this run can
+    /// confirm the sender, and a message from any other sender, or whose sender
+    /// is not confirmed, is refused with nothing on standard output.
+    pub expect_sender: Option<PathBuf>,
+}
+
+/// Arguments of `add-contact`.
+#[derive(Debug)]
+pub struct AddContactArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Contact card of the contact (written by their `--card-out`).
+    pub card: PathBuf,
+}
+
+/// Arguments of `verify` and `reconfirm`.
+#[derive(Debug)]
+pub struct TrustArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Contact card of the contact: only the account it names is read, and the
+    /// contact must be one the profile holds.
+    pub card: PathBuf,
 }
 
 /// Arguments of `create-identity`.
@@ -164,12 +265,11 @@ pub struct CreateIdentityArgs {
     /// Write the seed to a standard output that is not a terminal (a pipe, a
     /// file). Without it `create-identity` refuses before it asks for the
     /// password, because a redirected seed lands in a file, a log or a pipe
-    /// buffer that this program cannot wipe (card PS-409).
+    /// buffer that this program cannot wipe.
     pub allow_non_terminal_seed_output: bool,
     /// The first-run choice of the new profile: `--password-only` gives
     /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], its absence
-    /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3, card
-    /// PS-959).
+    /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3).
     pub first_run: FirstRunChoice,
 }
 
@@ -182,11 +282,13 @@ pub enum RecoverMode {
     /// kept, so that the device is listed and its keys are published.
     Finish,
     /// `--give-up`: revoke the device of an unconfirmed profile and remove the
-    /// profile.
+    /// profile; also the exit of a confirmed or linked profile whose
+    /// publication is stuck beyond the re-sign window, behind
+    /// [`RecoverArgs::accept_data_loss`].
     GiveUp,
     /// `--resume`: publish the bundle and the one-time prekeys of a profile
     /// whose listing the node already shows, sending the same signed bytes
-    /// again when an earlier attempt had started (card PS-738). Signs nothing.
+    /// again when an earlier attempt had started. Signs nothing.
     Resume,
 }
 
@@ -209,10 +311,15 @@ pub struct RecoverArgs {
     pub one_time_prekeys: usize,
     /// What to do with the profile.
     pub mode: RecoverMode,
+    /// `--accept-data-loss`, which only `--give-up` takes: the user accepts that
+    /// a profile whose publication is stuck beyond the re-sign window is removed
+    /// with the data it holds, which `--give-up` shows first and otherwise stops
+    /// without signing anything.
+    pub accept_data_loss: bool,
     /// The first-run choice of the profile a plain recovery makes:
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
-    /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3
-    /// rule 3, card PS-959). The settling flags make no profile and refuse it.
+    /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule
+    /// 3). The settling flags make no profile and refuse it.
     pub first_run: FirstRunChoice,
 }
 
@@ -242,6 +349,81 @@ pub struct ChangePasswordArgs {
     /// Read the new password from the first line of this file instead of from
     /// standard input. Owner-only like `--password-file`.
     pub new_password_file: Option<PathBuf>,
+}
+
+/// Arguments of `devices`.
+#[derive(Debug)]
+pub struct DevicesArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+}
+
+/// Arguments of `revoke-device`.
+#[derive(Debug)]
+pub struct RevokeDeviceArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The node that takes the new device list: a multiaddr ending in
+    /// `/p2p/<peer-id>`.
+    pub node: String,
+    /// The device id (1 to 127) of the device to revoke.
+    pub device: DeviceId,
+}
+
+/// Arguments of `publish-device-list`: the profile and the node. No device, key
+/// or fingerprint: the command decides no new revocation.
+#[derive(Debug)]
+pub struct PublishDeviceListArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The node that takes the device list: a multiaddr ending in
+    /// `/p2p/<peer-id>`.
+    pub node: String,
+}
+
+/// Arguments of `link-device`, run on the new device (flow F06, spec section
+/// 3.2, "Linking a device"). Neither this command nor `approve-link` takes a
+/// password, the code, the check code or an answer: those come from standard
+/// input only.
+#[derive(Debug)]
+pub struct LinkDeviceArgs {
+    /// The profile this device makes once it is listed: it must not exist yet.
+    /// Its password is the new profile's password, read before anything is
+    /// published.
+    pub profile: ProfileArgs,
+    /// The node that keeps the invitation, the new device's mailbox and the
+    /// reply to the existing device: a multiaddr ending in `/p2p/<peer-id>`.
+    pub node: String,
+    /// The first-run choice of the new profile, as for `create-identity`:
+    /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
+    /// its absence [`FirstRunChoice::FollowSelection`].
+    pub first_run: FirstRunChoice,
+}
+
+/// Arguments of `approve-link`, run on the existing device.
+#[derive(Debug)]
+pub struct ApproveLinkArgs {
+    /// The profile of this device; `--password-file` only opens it and never
+    /// confirms the send.
+    pub profile: ProfileArgs,
+    /// The node that keeps this device's own mailbox, where the new device's
+    /// reply arrives, and takes the new device list: a multiaddr ending in
+    /// `/p2p/<peer-id>`.
+    pub node: String,
+    /// The network of this device's own mailbox, as the hexadecimal of its id
+    /// (1 to 255 bytes): its write grant goes to the new device, which replies
+    /// into it.
+    pub network: NetworkIdBytes,
+}
+
+/// Arguments of `forget-key-store-attempts`: the profile path and nothing else.
+/// No password, no node and no flag that gives the confirmation: the question is
+/// answered by a person at a terminal.
+#[derive(Debug)]
+pub struct ForgetKeyStoreAttemptsArgs {
+    /// The profile database path. The profile at the path may not open, or may
+    /// not exist any more.
+    pub profile: PathBuf,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

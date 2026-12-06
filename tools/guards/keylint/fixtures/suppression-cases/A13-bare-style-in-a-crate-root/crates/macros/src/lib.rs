@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Macros of another workspace member: their expansion is a macro expansion for the user.
 
-// A crate with no row: the bare group name silences the guarded lints (SL-PS833 F1).
+// A crate with no row: the bare group name silences the guarded lints.
 #![allow(renamed_and_removed_lints, style)] //~ SUPPRESSION R4
 
 /// Wraps an item in an `expect` of the banned-call lint: an attribute built by a macro.

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gated entries with real records, real keys and real signatures (cases 47
-//! to 50 of the PS-397 holder). A full gate here is one held permit and one
-//! parked waiter: a real wait, seen through the gate's counts. Work is read from
-//! `work_count`, and `signature_gate::calls` records the work done before each
-//! call of the gate.
+//! The gated entries with real records, real keys and real signatures. A full gate here is one held
+//! permit and one parked waiter: a real wait, seen through the gate's counts. Work is read from
+//! `work_count`, and `signature_gate::calls` records the work done before each call of the gate.
 
 use std::num::NonZeroUsize;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_proto::identity_records::{DeviceList, IdentityDoc, Profile, RecordSignature, Signed};
+use pigeon_proto::handle_entry::{HandleKind, SignedHandleEntry};
+use pigeon_proto::identity_records::{IdentityDoc, NetworkId};
 
 use super::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
 use super::device_list::{DeviceSet, RemoteDevice};
+use super::handle_entry::{
+    HandleEntryContext, HandleEntryDraft, HandleEntryRules, PendingHandleEntry, VerifiedHandleEntry,
+};
 use super::identity_doc::VerifiedIdentityDoc;
 use super::profile::{ProfileContent, VerifiedProfile};
 use super::{AccountKeys, RecordCodec};
@@ -22,6 +24,11 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::error::{DirectoryError, RecordError};
+use crate::handle::index_key::{HandleIndexKey, HandleSuffix};
+use crate::handle::name::{HandleName, ReservedNames};
+use crate::mothers::{
+    SignatureHalf, flipped_device_list, flipped_identity_doc, flipped_profile, flipped_signature,
+};
 use crate::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
@@ -31,8 +38,30 @@ use crate::signature_gate::{Gated, Slot, VerificationGate, calls};
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 use crate::work_count::{self, WorkCounts};
 
-const HANG_GUARD: Duration = Duration::from_secs(30);
+/// The pause between two looks at the gate, and the number of looks that ends a
+/// wait that would never end (30 s). A count, not a clock read: the crate takes
+/// no time from `Instant` (`clippy.toml`).
+const POLL: Duration = Duration::from_millis(1);
+const HANG_POLLS: u32 = 30_000;
 const NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-a-peer-id-bytes-for-tests!!";
+
+/// The clock of the handle entry, Unix seconds: when it is signed and checked.
+const HANDLE_NOW: u64 = 1_800_000_000;
+
+fn handle_name() -> HandleName {
+    HandleName::from_canonical(b"alice").expect("canonical")
+}
+
+fn handle_network() -> NetworkId {
+    NetworkId::new(b"net".to_vec()).expect("network id")
+}
+
+/// `bytes` of a handle entry with one signature half flipped.
+fn flipped_handle_entry(bytes: &[u8], half: SignatureHalf) -> Vec<u8> {
+    let mut entry = SignedHandleEntry::decode(bytes).expect("decodes");
+    entry.signature = flipped_signature(&entry.signature, half);
+    entry.encode()
+}
 
 fn one() -> NonZeroUsize {
     NonZeroUsize::MIN
@@ -57,10 +86,11 @@ fn with_full_gate<T>(check: impl FnOnce(&VerificationGate) -> T) -> T {
                 .before_signature::<()>()
                 .expect("the waiter has a place");
         });
-        let started = Instant::now();
+        let mut polls = 0_u32;
         while gate.queued_for_tests() != 1 {
-            assert!(started.elapsed() < HANG_GUARD, "the waiter never queued");
-            thread::yield_now();
+            assert!(polls < HANG_POLLS, "the waiter never queued");
+            polls += 1;
+            thread::sleep(POLL);
         }
         let answer = check(&gate);
         assert_eq!(gate.permits_out_for_tests(), 1, "a permit moved");
@@ -104,6 +134,10 @@ struct Fixture {
     list: Vec<u8>,
     bundle: DeviceBundle,
     batch: PrekeyBatch,
+    handle_entry: Vec<u8>,
+    /// The full-handle key of the entry, made once: building it inside a
+    /// counted run would add the fixture's own key check.
+    handle_key: HandleIndexKey,
 }
 
 impl Fixture {
@@ -114,7 +148,7 @@ impl Fixture {
         let second_device = DeviceAuthKey::generate_for_tests().expect("random");
         let identity_doc = alice
             .signer()
-            .identity_doc(1, Vec::new())
+            .identity_doc(1, Vec::new(), None)
             .expect("signed doc");
         let profile = alice
             .signer()
@@ -124,11 +158,27 @@ impl Fixture {
                     display_name: "Alice".to_owned(),
                     ..ProfileContent::default()
                 },
+                None,
             )
             .expect("signed profile");
         let list = alice.device_list(1, &set_of(&[(1, &first_device), (2, &second_device)]));
         let bundle = Self::signed_bundle(&alice, &first_device);
         let batch = Self::signed_batch(&alice, &first_device);
+        let handle_entry = alice
+            .signer()
+            .handle_entry(&HandleEntryDraft {
+                kind: HandleKind::Entry,
+                name: &handle_name(),
+                network_id: &handle_network(),
+                version: 1,
+                clock_now: HANDLE_NOW,
+                supersedes: None,
+            })
+            .expect("signed handle entry");
+        let handle_key = HandleIndexKey::full_handle(
+            &handle_name(),
+            &HandleSuffix::of(alice.keys().account_id()),
+        );
         Self {
             alice,
             bob,
@@ -139,6 +189,8 @@ impl Fixture {
             list,
             bundle,
             batch,
+            handle_entry,
+            handle_key,
         }
     }
 
@@ -150,7 +202,7 @@ impl Fixture {
             &clock_at_millis(1),
         )
         .expect("prekeys");
-        sign_device_bundle(device_key, 1, &bundle).expect("signed bundle")
+        sign_device_bundle(device_key, &alice.keys(), 1, &bundle).expect("signed bundle")
     }
 
     fn signed_batch(alice: &TestAccount, device_key: &DeviceAuthKey) -> PrekeyBatch {
@@ -206,6 +258,20 @@ impl Fixture {
         }
     }
 
+    /// Steps 1 to 8 of a handle entry of Alice's under its full-handle key: the
+    /// checks that come before the gate.
+    fn checked_handle_entry(&self, bytes: &[u8]) -> PendingHandleEntry {
+        let network_id = handle_network();
+        let context = HandleEntryContext {
+            network_id: &network_id,
+            received_under: &self.handle_key,
+            now: HANDLE_NOW,
+        };
+        let reserved = ReservedNames::new(["admin"]).expect("canonical list");
+        PendingHandleEntry::check(bytes, &HandleEntryRules::new(reserved, 300), &context)
+            .expect("steps 1 to 8")
+    }
+
     fn active(&self) -> RemoteDevice {
         self.alice.active_device(&self.both_devices(), 1)
     }
@@ -214,31 +280,6 @@ impl Fixture {
         self.bob
             .active_device(&set_of(&[(1, &self.first_device)]), 1)
     }
-}
-
-/// `bytes` with the first bit of its classical signature flipped.
-fn with_forged_classical<F: RecordCodec>(bytes: &[u8]) -> Vec<u8> {
-    let signed = F::decode(bytes).expect("decodes");
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    let post_quantum = Box::new(*signed.signature.post_quantum());
-    F::encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, post_quantum),
-    })
-    .expect("encodes")
-}
-
-/// `bytes` with the first bit of its ML-DSA-65 signature flipped.
-fn with_forged_post_quantum<F: RecordCodec>(bytes: &[u8]) -> Vec<u8> {
-    let signed = F::decode(bytes).expect("decodes");
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    F::encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    })
-    .expect("encodes")
 }
 
 /// What one gated entry should have done before and after it asked the gate.
@@ -324,6 +365,12 @@ fn each_gated_entry_calls_the_gate_once_after_structure_and_before_the_first_sig
     });
     assert_order(&dual("learn", 2, false), |slot| {
         DeviceListJoin::learn_from_stale_gated(&stale_list, &keys, &join, slot).expect("learned");
+    });
+    assert_order(&dual("handle entry", 1, true), |slot| {
+        fixture
+            .checked_handle_entry(&fixture.handle_entry)
+            .verify_signatures_gated(slot)
+            .expect("verifies");
     });
     assert_order(
         &Order {
@@ -648,6 +695,11 @@ fn a_gate_refusal_runs_no_signature() {
             &mut gate.slot(),
         );
         assert_busy_without_a_signature("batch", &answer);
+        start_counting();
+        let answer = fixture
+            .checked_handle_entry(&fixture.handle_entry)
+            .verify_signatures_gated(&mut gate.slot());
+        assert_busy_without_a_signature("handle entry", &answer);
     });
 }
 
@@ -655,7 +707,7 @@ fn a_gate_refusal_runs_no_signature() {
 fn a_forged_classical_signature_holds_its_permit_and_spends_no_ml_dsa() {
     let fixture = Fixture::new();
     let keys = fixture.keys();
-    let forged = with_forged_classical::<Profile>(&fixture.profile);
+    let forged = flipped_profile(&fixture.profile, SignatureHalf::Classical);
     let gate = free_gate();
     let mut slot = gate.slot();
     start_counting();
@@ -690,8 +742,9 @@ fn gated_and_ungated_entries_answer_the_same_for_identity_docs() {
     let fixture = Fixture::new();
     let account = fixture.account();
     let other_account = *fixture.bob.keys().account_id();
-    let forged = with_forged_classical::<IdentityDoc>(&fixture.identity_doc);
-    let forged_post_quantum = with_forged_post_quantum::<IdentityDoc>(&fixture.identity_doc);
+    let forged = flipped_identity_doc(&fixture.identity_doc, SignatureHalf::Classical);
+    let forged_post_quantum =
+        flipped_identity_doc(&fixture.identity_doc, SignatureHalf::PostQuantum);
     let pinned = fixture.bob.keys();
     for (case, bytes, for_account, pinned_pq, known) in [
         ("valid", &fixture.identity_doc, &account, None, None),
@@ -726,8 +779,8 @@ fn gated_and_ungated_entries_answer_the_same_for_profiles() {
     let fixture = Fixture::new();
     let keys = fixture.keys();
     let other_keys = fixture.bob.keys();
-    let forged = with_forged_classical::<Profile>(&fixture.profile);
-    let forged_post_quantum = with_forged_post_quantum::<Profile>(&fixture.profile);
+    let forged = flipped_profile(&fixture.profile, SignatureHalf::Classical);
+    let forged_post_quantum = flipped_profile(&fixture.profile, SignatureHalf::PostQuantum);
     for (case, bytes, with_keys, known) in [
         ("valid", &fixture.profile, &keys, None),
         ("forged", &forged, &keys, None),
@@ -751,7 +804,7 @@ fn gated_and_ungated_entries_answer_the_same_for_joins() {
     let newer = fixture.alice.device_list(4, &fixture.first_revoked());
     let conflict = fixture.alice.device_list(5, &fixture.both_devices());
     let conflict_learned = fixture.alice.device_list(6, &fixture.second_revoked());
-    let forged = with_forged_classical::<DeviceList>(&newer);
+    let forged = flipped_device_list(&newer, SignatureHalf::Classical);
     let stale = fixture.alice.device_list(3, &fixture.first_revoked());
     for (case, bytes, join) in [
         ("first list", &fixture.list, None),
@@ -773,8 +826,8 @@ fn gated_and_ungated_entries_answer_the_same_for_stale_lists() {
     let keys = fixture.keys();
     let current = fixture.join(3, &fixture.both_devices());
     let teaches = fixture.alice.device_list(2, &fixture.second_revoked());
-    let forged = with_forged_classical::<DeviceList>(&teaches);
-    let forged_post_quantum = with_forged_post_quantum::<DeviceList>(&teaches);
+    let forged = flipped_device_list(&teaches, SignatureHalf::Classical);
+    let forged_post_quantum = flipped_device_list(&teaches, SignatureHalf::PostQuantum);
     let nothing_new = fixture.alice.device_list(2, &fixture.both_devices());
     let not_stale = fixture.alice.device_list(4, &fixture.both_devices());
     for (case, bytes) in [
@@ -835,6 +888,34 @@ fn gated_and_ungated_entries_answer_the_same_for_prekey_batches() {
             case,
             VerifiedPrekeyBatch::verify_signature(batch, node, &active),
             |slot| VerifiedPrekeyBatch::verify_signature_gated(batch, node, &active, slot),
+        );
+    }
+}
+
+#[test]
+fn gated_and_ungated_entries_answer_the_same_for_handle_entries() {
+    let fixture = Fixture::new();
+    let forged = flipped_handle_entry(&fixture.handle_entry, SignatureHalf::Classical);
+    let forged_post_quantum =
+        flipped_handle_entry(&fixture.handle_entry, SignatureHalf::PostQuantum);
+    let summary = |entry: VerifiedHandleEntry| (*entry.account_id(), entry.version());
+    for (case, bytes) in [
+        ("valid", &fixture.handle_entry),
+        ("forged", &forged),
+        ("forged ml-dsa", &forged_post_quantum),
+    ] {
+        assert_same_answer(
+            case,
+            fixture
+                .checked_handle_entry(bytes)
+                .verify_signatures()
+                .map(summary),
+            |slot| {
+                fixture
+                    .checked_handle_entry(bytes)
+                    .verify_signatures_gated(slot)
+                    .map(summary)
+            },
         );
     }
 }

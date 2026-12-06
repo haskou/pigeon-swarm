@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (ADR 0021 section 2.5): a received grant leaves the type only by writing into
+// ADR 0021 section 2.5: a received grant leaves the type only by writing into
 // a `SecretPayload`. The key field is out of reach and there is no bytes getter, no
 // `AsRef<[u8]>` and no `Deref` to the record.
 use pigeon_crypto::write_grant::ReceivedWriteGrant;

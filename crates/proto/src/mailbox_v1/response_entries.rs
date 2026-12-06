@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What `Response::decode` reads from the bytes of a response before protobuf
-//! runs (PS-835): that the body is the one field of the envelope, and, for the
-//! two responses that carry repeated entries, how many entries it holds.
+//! runs: that the body is the one field of the envelope, and, for the two
+//! responses that carry repeated entries, how many entries it holds.
 //!
 //! Why: protobuf collects every entry of a `repeated bytes` field into a
 //! `Vec` before any cap applies, and an empty entry costs two bytes on the

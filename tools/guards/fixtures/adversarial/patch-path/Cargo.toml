@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (CR-PS011-r2 #3): `[patch]` swaps a registry crate for
+# Adversarial fixture: `[patch]` swaps a registry crate for
 # local code that `cargo metadata --no-deps` never shows (core -> serde looks
 # like a registry dependency). The local serde depends on sha2.
 [workspace]

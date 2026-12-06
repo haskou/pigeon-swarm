@@ -1,43 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The ML-DSA-65 identity key of the hybrid identity signatures (ADR 0012
-//! section 2.8, decision D-SIG and its conditions 3 to 5; card PS-265).
+//! The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
+//! section 2.8, decision D-SIG and its conditions 3 to 5).
 //!
-//! - [`IdentityPqKey`] holds only the 32-byte FIPS 204 seed ξ, derived from the
-//!   account seed under `pigeon.identity-pq.v1`, in a zeroizing heap block. Per
-//!   use it builds `<ml_dsa::SigningKey<MlDsa65> as KeyInit>::new(&ξ)`, signs and
-//!   drops it at the end of the call; `ml_dsa::SigningKey` derives `Clone` and
-//!   has a `Debug`, so it never leaves this module. Its wiping relies on the
-//!   `zeroize` features of `ml-dsa` and `shake`, pinned by the compile-time
-//!   bounds of `tests::the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on`.
-//! - Signing is `expanded_key().sign_randomized(message, context, rng)` where
-//!   `rng` is `OneShotBlock`: one 32-byte block drawn through ADR 0013's
-//!   aborting path (an all-zero block aborts), and an error for any other
-//!   request. FIPS 204 hedges it itself: ρ″ = H(K ‖ rnd ‖ μ) (ADR 0013 row 21).
-//! - Verification checks exact lengths before any decode (1 952-byte key,
-//!   3 309-byte signature, which refuses non-canonical hints and an
-//!   out-of-range z) and then calls `verify_with_context`. It never panics on
-//!   network input (`tests/fuzz_pq_verify.rs`).
+//! - [`IdentityPqKey`] holds the seed ξ (`pigeon.identity-pq.v2`) wiped on
+//!   drop, the pairing tag (a signer refuses a PQ key of another seed) and its
+//!   public key; the signing key never leaves this module (`zeroize` features
+//!   pinned by a test).
+//! - Signing draws one 32-byte block through the aborting path (`OneShotBlock`,
+//!   ADR 0013 row 21).
+//! - Verification checks exact lengths before any decode (2 592-byte key, 4
+//!   627-byte signature) and never panics on network input
+//!   (`tests/it/fuzz_pq_verify.rs`).
 //!
 //! Residual risk (ADR 0012 condition 9): `ml-dsa` 0.1.1 leaves some stack
-//! intermediates unwiped (`rnd` inside `sign_randomized`, ρ″ and the mask y,
-//! copies left by a move of the expanded key).
+//! intermediates unwiped. Notes: ADR 0012 section 2.13, `identity_pq.rs`.
 
 use core::fmt;
 
 use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
-use ml_dsa::{B32, EncodedVerifyingKey, KeyInit, MlDsa65, Signature, SigningKey, VerifyingKey};
+use ml_dsa::{B32, EncodedVerifyingKey, KeyInit, MlDsa87, Signature, SigningKey, VerifyingKey};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::derive::{self, DERIVED_KEY_LEN, IDENTITY_PQ_LABEL};
 use crate::error::CryptoError;
+use crate::identity::IdentityPrivateKey;
+use crate::keys::PUBLIC_KEY_LEN;
 use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
 
-/// Length of an encoded ML-DSA-65 public key (FIPS 204, table 2).
-pub const PQ_PUBLIC_KEY_LEN: usize = 1952;
-/// Length of an encoded ML-DSA-65 signature (FIPS 204, table 2).
-pub const PQ_SIGNATURE_LEN: usize = 3309;
+/// Length of an encoded ML-DSA-87 public key (FIPS 204, table 2).
+pub const PQ_PUBLIC_KEY_LEN: usize = 2592;
+/// Length of an encoded ML-DSA-87 signature (FIPS 204, table 2).
+pub const PQ_SIGNATURE_LEN: usize = 4627;
 /// Length of the FIPS 204 seed ξ.
 const XI_LEN: usize = DERIVED_KEY_LEN;
 /// Length of the signing randomness `rnd` (FIPS 204 Algorithm 2).
@@ -45,22 +40,37 @@ const RND_LEN: usize = random::BLOCK_LEN;
 /// The largest FIPS 204 context string.
 pub(crate) const MAX_CONTEXT_LEN: usize = 255;
 
-/// The account's ML-DSA-65 signing key, as its 32-byte seed ξ. A secret type:
-/// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or bytes
-/// getter (compile-fail tests `tests/ui/fail/identity_pq_key_*.rs`, and a field
+/// The account's ML-DSA-87 signing key, as its 32-byte seed ξ. A secret type:
+/// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or getter of
+/// ξ (compile-fail tests `tests/ui/fail/identity_pq_key_*.rs`, and a field
 /// binding test below).
-pub struct IdentityPqKey(Secret<[u8; XI_LEN]>);
+///
+/// It also carries the serialized identity public key of the seed it was
+/// derived from, so a signer can refuse a pair of keys from two seeds (ADR
+/// 0012 section 2.8, Plan: a PQ key not paired with its identity key is
+/// refused). Its crate-private derivation computes the tag itself from the
+/// same seed bytes as ξ, so no caller can pair ξ with another key. Its own
+/// public key is computed from ξ by the same builders, so it always belongs
+/// to ξ.
+pub struct IdentityPqKey {
+    /// ξ, in a zeroizing heap block.
+    xi: Secret<[u8; XI_LEN]>,
+    /// The 33-byte serialized identity public key of the same seed. Public.
+    paired_identity_key: [u8; PUBLIC_KEY_LEN],
+    /// The ML-DSA-87 public key of ξ. Public.
+    public_key: IdentityPqPublicKey,
+}
 
 impl ZeroizeOnDrop for IdentityPqKey {}
 
-/// An ML-DSA-65 identity public key, 1 952 bytes. Not secret. Every 1 952-byte
+/// An ML-DSA-87 identity public key, 2 592 bytes. Not secret. Every 2 592-byte
 /// string decodes to exactly one key, so two keys are compared byte for byte
 /// (the pin rule of ADR 0012 section 2.8).
 #[derive(Clone, PartialEq, Eq)]
 pub struct IdentityPqPublicKey(Box<[u8; PQ_PUBLIC_KEY_LEN]>);
 
 impl IdentityPqPublicKey {
-    /// Reads a public key received from outside: exactly 1 952 bytes.
+    /// Reads a public key received from outside: exactly 2 592 bytes.
     ///
     /// # Errors
     ///
@@ -74,23 +84,22 @@ impl IdentityPqPublicKey {
         Ok(Self(Box::new(array)))
     }
 
-    /// The 1 952 encoded bytes (a field of `IdentityDoc`).
+    /// The 2 592 encoded bytes (a field of `IdentityDoc`).
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; PQ_PUBLIC_KEY_LEN] {
         &self.0
     }
 
     /// The `ml-dsa` key, decoded from the exact-length encoding.
-    fn decode(&self) -> Result<VerifyingKey<MlDsa65>, CryptoError> {
-        let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(&self.0[..])
+    fn decode(&self) -> Result<VerifyingKey<MlDsa87>, CryptoError> {
+        let encoded = EncodedVerifyingKey::<MlDsa87>::try_from(&self.0[..])
             .map_err(|_| CryptoError::InvalidSignature)?;
-        Ok(VerifyingKey::<MlDsa65>::decode(&encoded))
+        Ok(VerifyingKey::<MlDsa87>::decode(&encoded))
     }
 }
 
-/// Shows only the length, never key bytes (code review of PS-265, criterion 7
-/// of PS-020). The key is public, but 1 952 bytes of hex in a log line are
-/// noise; compare keys with `==`, not by their printout.
+/// Shows only the length, never key bytes. The key is public, but 2 592 bytes
+/// of hex in a log line are noise; compare keys with `==`, not by their printout.
 impl fmt::Debug for IdentityPqPublicKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -101,30 +110,62 @@ impl fmt::Debug for IdentityPqPublicKey {
 }
 
 impl IdentityPqKey {
-    /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`, 32), in place.
+    /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v2`, 32), in place, paired
+    /// with the serialized identity public key of the same `seed`, derived
+    /// here (ADR 0012 section 2.8: the tag is not a caller's argument, so a
+    /// key of one seed cannot carry the tag of another).
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
-        let mut key = Self(Secret::zeroed());
-        derive::expand_label(seed, IDENTITY_PQ_LABEL, key.0.fill_in_place())?;
-        Ok(key)
+        let paired_identity_key = IdentityPrivateKey::derive_from_seed(seed)?
+            .public_key()?
+            .serialize();
+        let mut xi = Secret::zeroed();
+        derive::expand_label(seed, IDENTITY_PQ_LABEL, xi.fill_in_place())?;
+        Self::with_public_key(xi, paired_identity_key)
     }
 
-    /// A key from a given ξ (the ACVP keyGen vectors).
+    /// A key from a given ξ (the ACVP keyGen vectors), with an explicit tag.
     #[cfg(test)]
-    fn from_xi(xi: [u8; XI_LEN]) -> Self {
-        let mut key = Self(Secret::zeroed());
-        key.0.fill_in_place().copy_from_slice(&xi);
-        key
+    fn from_xi(
+        xi: [u8; XI_LEN],
+        paired_identity_key: [u8; PUBLIC_KEY_LEN],
+    ) -> Result<Self, CryptoError> {
+        let mut secret = Secret::zeroed();
+        secret.fill_in_place().copy_from_slice(&xi);
+        Self::with_public_key(secret, paired_identity_key)
     }
 
-    /// The public key.
+    /// The key of a filled ξ, with its public key computed once here: the
+    /// one place that sets the `public_key` field, so it is always the key
+    /// of this ξ.
+    fn with_public_key(
+        xi: Secret<[u8; XI_LEN]>,
+        paired_identity_key: [u8; PUBLIC_KEY_LEN],
+    ) -> Result<Self, CryptoError> {
+        let encoded = signing_key(&xi)?.expanded_key().verifying_key().encode();
+        let public_key =
+            IdentityPqPublicKey::from_bytes(&encoded).map_err(|_| CryptoError::Internal)?;
+        Ok(Self {
+            xi,
+            paired_identity_key,
+            public_key,
+        })
+    }
+
+    /// The serialized identity public key of the seed this key was derived
+    /// from: what a signer compares with its identity key before it signs.
+    pub(crate) const fn paired_identity_key(&self) -> &[u8; PUBLIC_KEY_LEN] {
+        &self.paired_identity_key
+    }
+
+    /// The public key, computed when this key was built (no expansion of ξ
+    /// per call).
     ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] never in practice (ξ always has 32 bytes).
+    /// None: the public key was computed when the key was built, which is
+    /// where a failure is reported. The `Result` keeps the callers' signature.
     pub fn public_key(&self) -> Result<IdentityPqPublicKey, CryptoError> {
-        let signing_key = self.signing_key()?;
-        let encoded = signing_key.expanded_key().verifying_key().encode();
-        IdentityPqPublicKey::from_bytes(&encoded).map_err(|_| CryptoError::Internal)
+        Ok(self.public_key.clone())
     }
 
     /// Signs `message` under the FIPS 204 `context` with fresh randomness from
@@ -147,7 +188,7 @@ impl IdentityPqKey {
         if context.len() > MAX_CONTEXT_LEN {
             return Err(CryptoError::InvalidDomain);
         }
-        let signing_key = self.signing_key()?;
+        let signing_key = signing_key(&self.xi)?;
         let signature = signing_key
             .expanded_key()
             .sign_randomized(message, context, &mut randomness)
@@ -159,22 +200,21 @@ impl IdentityPqKey {
             .map_err(|_| CryptoError::Internal)?;
         Ok(Box::new(array))
     }
-
-    /// `ml-dsa`'s signing key for one use; dropped (and wiped) by the caller
-    /// at the end of the call. `KeyInit::new`, not `from_seed`, which the
-    /// randomness rules refuse by name (ADR 0012 condition 3).
-    fn signing_key(&self) -> Result<SigningKey<MlDsa65>, CryptoError> {
-        let xi: &B32 = self
-            .0
-            .expose()
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::Internal)?;
-        Ok(<SigningKey<MlDsa65> as KeyInit>::new(xi))
-    }
 }
 
-/// Whether `signature` is a valid ML-DSA-65 signature of `message` under
+/// `ml-dsa`'s signing key of ξ for one use; dropped (and wiped) by the caller
+/// at the end of the call. `KeyInit::new`, not `from_seed`, which the
+/// randomness rules refuse by name (ADR 0012 condition 3).
+fn signing_key(xi: &Secret<[u8; XI_LEN]>) -> Result<SigningKey<MlDsa87>, CryptoError> {
+    let xi: &B32 = xi
+        .expose()
+        .as_slice()
+        .try_into()
+        .map_err(|_| CryptoError::Internal)?;
+    Ok(<SigningKey<MlDsa87> as KeyInit>::new(xi))
+}
+
+/// Whether `signature` is a valid ML-DSA-87 signature of `message` under
 /// `context` by `key`. Lengths are checked before any decode; a malformed
 /// signature, a context over 255 bytes or a wrong key is `false`, never a panic.
 pub(crate) fn verify(
@@ -188,7 +228,7 @@ pub(crate) fn verify(
     if signature.len() != PQ_SIGNATURE_LEN || context.len() > MAX_CONTEXT_LEN {
         return false;
     }
-    let Ok(signature) = Signature::<MlDsa65>::try_from(signature) else {
+    let Ok(signature) = Signature::<MlDsa87>::try_from(signature) else {
         return false;
     };
     key.decode()

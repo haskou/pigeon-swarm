@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test helpers that need libsignal's key types, so no test outside `keys`
-//! names them (PS-785 A2). Compiled under `cfg(test)` only.
+//! names them. Compiled under `cfg(test)` only.
 
 use libsignal_protocol::KeyPair;
 
@@ -32,10 +32,10 @@ pub(crate) fn real_curve_public_key() -> CurvePublicKey {
     CurvePublicKey::from_serialized(&pair.public_key.serialize()).expect("generated key")
 }
 
-/// The serialized public key of a freshly generated Kyber1024 pair.
+/// The serialized public key of a freshly generated ML-KEM-1024 pair.
 pub(crate) fn real_kem_public_key_bytes() -> Vec<u8> {
     use libsignal_protocol::kem;
-    kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut AbortingRng)
+    kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut AbortingRng)
         .public_key
         .serialize()
         .to_vec()
@@ -118,8 +118,22 @@ pub(crate) fn real_curve_public_bytes() -> Vec<u8> {
         .to_vec()
 }
 
-/// The serialized public and secret key of a freshly generated Kyber1024 pair.
+/// The serialized public and secret key of a freshly generated ML-KEM-1024
+/// pair.
 pub(crate) fn real_kem_pair_bytes() -> (Vec<u8>, Vec<u8>) {
+    use libsignal_protocol::kem;
+    let pair = kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut AbortingRng);
+    (
+        pair.public_key.serialize().to_vec(),
+        pair.secret_key.serialize().to_vec(),
+    )
+}
+
+/// The serialized public and secret key of a freshly generated round-3
+/// `Kyber1024` pair (type byte `0x08`), which libsignal always builds and
+/// reads. The negative fixture of every KEM entry point (ADR 0012 section 4
+/// card PQ-15): no product path accepts it, so this is not a legacy path.
+pub(crate) fn real_kyber1024_pair_bytes() -> (Vec<u8>, Vec<u8>) {
     use libsignal_protocol::kem;
     let pair = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut AbortingRng);
     (

@@ -1,82 +1,156 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `SQLite` adapter: one database file, one connection, two responsibilities.
+//! `SQLite` adapter: one database file, one connection, three responsibilities.
 //!
 //! [`SqliteMailboxStore`] implements the [`MailboxStore`](super::MailboxStore)
-//! port in `blobs` and the
+//! port in `blobs`, the
 //! [`MailboxRegistry`](crate::registry::MailboxRegistry) port in `registry`
-//! (its tables and the step from the v0 schema are in `registry_schema`).
-//! Both share the connection opened here, so a blob write and a registration
-//! are serialized by the same lock and the same `SQLite` file.
+//! (its tables and the schema number are in `registry_schema`) and
+//! the [`ConfirmState`](crate::mailbox_v1::replay::ConfirmState) port in
+//! `confirm` (the floor and the confirmed set, ADR 0021 section 2.8). All three
+//! share the connection opened here, so a blob write, a confirm and a
+//! registration are serialized by the same lock and the same `SQLite` file.
 
 mod blobs;
+mod confirm;
 mod registry;
 mod registry_schema;
 mod stand_in;
 
-use std::{path::Path, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::Connection;
 
-use super::{StoreError, StoreLimits};
-use crate::storage_policy;
+use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};
+use crate::{registration::rate::MailboxCommitBuckets, storage_policy};
+use registry::RegisteredCount;
 use stand_in::StandInRecord;
+
+/// The floor of the share of a mailbox that `open` enforces. The unit tests of
+/// this crate build stores of a few dozen bytes, so there the floor is one
+/// byte; the floor itself is tested through [`mailbox_byte_cap_over`] with its real
+/// value and through `open` in the integration tests, which link the product
+/// build.
+const FLOOR_BYTES: u64 = if cfg!(test) { 1 } else { MIN_MAILBOX_BYTES };
 
 /// `SQLite` store (file in the node's data directory).
 #[derive(Debug)]
 pub struct SqliteMailboxStore {
     limits: StoreLimits,
+    /// Bytes one mailbox may hold, derived once when the store opened
+    /// ([`mailbox_byte_cap_over`]).
+    mailbox_byte_cap: u64,
     inner: Mutex<SqliteInner>,
     /// Decoded by a registry lookup that finds nothing (equal work, see
     /// [`stand_in`]).
     stand_in: StandInRecord,
 }
 
-/// State behind the lock: the connection and the blob byte total that the
-/// quota check reads on every write (kept in memory, restored on open).
+/// State behind the lock: the connection and the byte totals that the quota
+/// check reads on every write (kept in memory, restored on open). A total is
+/// the bytes of the blobs plus [`CONFIRMED_ENTRY_BYTES`] per entry of the
+/// confirmed set (ADR 0021 section 2.8, "Cap of the confirmed set"), so a
+/// mailbox that confirms and refills stays within its own byte cap.
+///
+/// [`CONFIRMED_ENTRY_BYTES`]: crate::mailbox_v1::replay::CONFIRMED_ENTRY_BYTES
+///
+/// Both totals are read and changed only under this lock, which `put` holds
+/// across its transaction, and only after the transaction committed, so a
+/// refused or failed write counts nothing. The per-mailbox sum is kept here
+/// because `SUM(len)` over a full mailbox is not served by an index and cost
+/// 41 times the blob count in the measurement of ADR 0021 section 2.14. A second
+/// process writing the same file is not seen until the store reopens, as with
+/// `total_bytes`.
+///
+/// The registered-mailbox count is kept here too, but it *does* see a second
+/// process: it is read again when `PRAGMA data_version` says another connection
+/// committed ([`RegisteredCount`]), because the quota must hold across handles.
 #[derive(Debug)]
 struct SqliteInner {
     conn: Connection,
     total_bytes: u64,
+    /// Bytes of the mailboxes that hold blobs; at most the held mailboxes,
+    /// because a `Put` reaches the store only for a registered one.
+    mailbox_bytes: HashMap<MailboxId, u64>,
+    /// The registered mailboxes, counted once at open and kept by bookkeeping.
+    registered: RegisteredCount,
+    /// The accepted `Register` commits of each mailbox this handle made, which
+    /// a restart forgets (per handle, `MailboxCommitBuckets`).
+    commits: MailboxCommitBuckets,
 }
 
 impl SqliteMailboxStore {
+    /// Bytes one mailbox may hold: the total over the larger of the mailboxes
+    /// held at start and `--max-mailboxes` (spec section 4.5, "Mailbox byte
+    /// share"). Fixed for the life of the store.
+    #[must_use]
+    pub const fn mailbox_byte_cap(&self) -> u64 {
+        self.mailbox_byte_cap
+    }
+
     /// Opens (and creates, if needed) the database at `path`.
     ///
     /// Applies the storage policy of [`crate::storage_policy`] (`secure_delete`
     /// on, rollback journal and no WAL, `synchronous = FULL`, temporary files
-    /// in memory) and reads it back: a database written by an earlier node in
-    /// WAL mode is switched to the rollback journal. A second handle (another
+    /// in memory) and reads it back: a database of this schema left in WAL mode
+    /// is switched to the rollback journal. A database of any other schema is
+    /// refused before that, and left as it is. A second handle (another
     /// process) can open the file for inspection; writes are serialized by
     /// `SQLite`'s lock.
     ///
+    /// It also derives the byte cap of a mailbox from the mailboxes the file
+    /// already holds and refuses to open when that share is below
+    /// [`MIN_MAILBOX_BYTES`]; the error names the flag to change.
+    ///
     /// # Errors
-    /// [`StoreError`] when the file cannot be opened or initialized, or when
+    /// [`StoreError`] when the file cannot be opened or initialized, when
     /// the storage policy did not take hold (for example a second process
-    /// keeps the file in WAL mode).
+    /// keeps the file in WAL mode), or when the total leaves a mailbox less
+    /// than the floor.
     pub fn open(path: &Path, limits: StoreLimits) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
-        Self::init(conn, limits)
+        Self::init(conn, limits, FLOOR_BYTES)
     }
 
-    fn init(mut conn: Connection, limits: StoreLimits) -> Result<Self, StoreError> {
+    fn init(mut conn: Connection, limits: StoreLimits, floor: u64) -> Result<Self, StoreError> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // Before the first write (journal mode, tables): a database this node
         // does not know is refused as it is, not changed first.
         registry_schema::refuse_unknown_schema(&conn)?;
-        // Applied and read back before the first write: the step below drops
-        // tables, and a dropped blob must not stay in a free page (PS-559).
+        // Applied and read back before the first write, so no page of this
+        // database is ever written under another policy.
         storage_policy::apply_policy(&conn)?;
         storage_policy::verify_policy(&conn)?;
-        // Before the blob tables are created: the step from schema 0 or 2 drops
-        // a `blobs` table that has no write proofs, and the new layout (with
-        // its unique index on the digest) is created in its place. It also runs
-        // before the byte total is read, which must not count those blobs.
+        // Creates the registry tables of a new file; the blob and confirm
+        // tables follow. All of it runs before the byte total is read.
         registry_schema::prepare(&mut conn)?;
         conn.execute_batch(blobs::SCHEMA)?;
-        let total_bytes = blobs::stored_total_bytes(&conn)?;
+        conn.execute_batch(confirm::SCHEMA)?;
+        let mut stored = blobs::stored_bytes(&conn)?;
+        // The confirmed set counts with the same formula a confirm keeps it by,
+        // so the share check below and the quota see what a mailbox holds.
+        confirm::add_set_bytes(&conn, &mut stored)?;
+        // The first `current` of a new count reads `data_version` and then counts.
+        let mut registered = RegisteredCount::default();
+        let held = registered.current(&conn)?;
+        let stored_per_mailbox: Vec<u64> = stored.per_mailbox.values().copied().collect();
+        let mailbox_byte_cap = mailbox_byte_cap_over(
+            limits.max_total_bytes,
+            held,
+            limits.mailbox_slots,
+            floor,
+            &stored_per_mailbox,
+        )?;
         Ok(Self {
             limits,
-            inner: Mutex::new(SqliteInner { conn, total_bytes }),
+            mailbox_byte_cap,
+            inner: Mutex::new(SqliteInner {
+                conn,
+                total_bytes: stored.total,
+                mailbox_bytes: stored.per_mailbox,
+                registered,
+                commits: MailboxCommitBuckets::new(),
+            }),
             stand_in: StandInRecord::new()?,
         })
     }

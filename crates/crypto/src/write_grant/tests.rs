@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The grant record with real keys (ADR 0021 section 2.5). The end-to-end path
-//! through real libsignal sessions is in `tests/write_grant.rs`.
-
-use zeroize::ZeroizeOnDrop;
+//! through real libsignal sessions is in `tests/it/write_grant.rs`.
 
 use super::*;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
+use crate::test_support::{assert_wiped_on_drop, assert_zeroize_on_drop};
 
 fn write_key() -> MailboxWriteKey {
     MailboxWriteKey::generate_for_tests().expect("write key")
@@ -95,21 +94,42 @@ fn the_grant_holds_its_own_copy_of_the_key() {
     );
 }
 
-/// SL-ACCEPT864 A1: the grant of a received key, built from its typed parts,
+/// The grant of a received key, built from its typed parts,
 /// carries it on: the same record comes out as went in.
 #[test]
 fn a_received_grant_built_from_typed_parts_writes_the_record_it_was_read_from() {
     let record = written(&WriteGrant::new(network(b"family"), id(3), &write_key(), 9));
-    let parsed = WriteGrant::parse(&record).expect("parses");
-    let carried = ReceivedWriteGrant::new(
-        parsed.network_id().clone(),
-        *parsed.mailbox_id(),
-        parsed.write_key(),
-        parsed.registration_version(),
-    );
+    let ReceivedWriteGrant {
+        network_id,
+        mailbox_id,
+        write_key,
+        registration_version,
+    } = WriteGrant::parse(&record).expect("parses");
+    let carried = ReceivedWriteGrant::new(network_id, mailbox_id, write_key, registration_version);
     assert_eq!(carried.encoded_len(), record.len());
-    assert_eq!(written_received(&parsed), record);
     assert_eq!(written_received(&carried), record);
+}
+
+/// The received grant takes the key it is given: the heap block of the private
+/// key moves into the grant and no second block is filled, so a holder of
+/// received grants keeps one copy of each key. A constructor that copies the key into a new
+/// block fails here.
+#[test]
+fn a_received_grant_takes_the_key_block_it_is_given() {
+    let record = written(&WriteGrant::new(network(b"family"), id(3), &write_key(), 9));
+    let ReceivedWriteGrant {
+        network_id,
+        mailbox_id,
+        write_key,
+        registration_version,
+    } = WriteGrant::parse(&record).expect("parses");
+    let bytes = received_bytes(&write_key);
+    let block = write_key.scalar().expose().as_ptr();
+
+    let carried = ReceivedWriteGrant::new(network_id, mailbox_id, write_key, registration_version);
+
+    assert_eq!(carried.write_key.scalar().expose().as_ptr(), block);
+    assert_eq!(received_bytes(&carried.write_key), bytes);
 }
 
 #[test]
@@ -208,20 +228,52 @@ fn a_received_record_that_does_not_fit_the_payload_is_refused_and_writes_nothing
     assert!(payload.is_empty());
 }
 
+/// The hand-written `impl ZeroizeOnDrop for WriteGrant` holds because every
+/// secret field wipes itself. The destructure names every field with no `..`,
+/// so a field added to `WriteGrant` fails to compile here until it is classed:
+/// a secret field goes through `assert_wiped_on_drop`, a public field is bound
+/// to its public type. A public field whose type changes fails as well.
 #[test]
-fn a_grant_is_zeroize_on_drop_through_its_key() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(WriteGrant) -> MailboxWriteKey = |grant| grant.write_key;
-    assert_zeroize_on_drop::<MailboxWriteKey>();
-    assert_zeroize_on_drop::<WriteGrant>();
+fn every_secret_field_of_a_grant_wipes_itself_on_drop() {
+    let key = write_key();
+    let WriteGrant {
+        network_id,
+        mailbox_id,
+        write_key,
+        registration_version,
+    } = WriteGrant::new(network(b"public"), id(3), &key, 9);
+    assert_wiped_on_drop(&write_key);
+    let _: (NetworkId, MailboxId, u64) = (network_id, mailbox_id, registration_version);
+    assert_eq!(
+        key_bytes(&write_key),
+        key_bytes(&key),
+        "the secret field is the key"
+    );
 }
 
-/// SL-ACCEPT864 A4: the received grant holds the zeroizing key type itself.
+/// The received grant holds the zeroizing key type itself.
+/// The destructure names every field with no `..`, as for `WriteGrant` above.
 #[test]
-fn a_received_grant_is_zeroize_on_drop_through_the_type_of_its_key_field() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(ReceivedWriteGrant) -> ReceivedWriteKey = |grant| grant.write_key;
-    assert_zeroize_on_drop::<ReceivedWriteKey>();
+fn every_secret_field_of_a_received_grant_wipes_itself_on_drop() {
+    let key = write_key();
+    let ReceivedWriteGrant {
+        network_id,
+        mailbox_id,
+        write_key,
+        registration_version,
+    } = as_received(&WriteGrant::new(network(b"public"), id(3), &key, 9));
+    assert_wiped_on_drop(&write_key);
+    let _: (NetworkId, MailboxId, u64) = (network_id, mailbox_id, registration_version);
+    assert_eq!(
+        received_bytes(&write_key),
+        key_bytes(&key),
+        "the secret field is the key"
+    );
+}
+
+#[test]
+fn a_grant_type_is_zeroize_on_drop() {
+    assert_zeroize_on_drop::<WriteGrant>();
     assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }
 

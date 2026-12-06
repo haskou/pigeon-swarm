@@ -5,12 +5,13 @@
 //! does with them: which store a request reaches, which intake an
 //! `IdentityDoc` takes, and what each outcome looks like on the wire.
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
 use super::answer::NETWORK_NOT_LISTED_CODE;
 use super::test_support::{
-    Account, Device, Fixture, SERVED, answer, fetch, open_admission, publish,
+    Account, Device, Fixture, SERVED, answer, fetch, open_admission, publish, service_over_profiles,
 };
 use crate::records::RecordPublishOutcome;
 use crate::records::identity_doc::{IdentityAdmission, IdentityDocStore as _};
@@ -26,7 +27,7 @@ fn fetched(response: DirectoryResponse) -> Vec<u8> {
     }
 }
 
-// The write path of an IdentityDoc (criterion 2).
+// The write path of an IdentityDoc.
 
 #[test]
 fn a_first_identity_doc_is_refused_on_a_node_that_does_not_allow_new_identities() {
@@ -278,7 +279,7 @@ fn fetch_bundle(node: &Fixture, requester: u32, alice: &Account) -> DirectoryRes
         &node.service,
         &Fixture::requester(requester),
         DirectoryRequest::FetchBundle {
-            account_id: alice.id(),
+            account_id: alice.account_id_bytes(),
             device_id: 1,
         },
     )
@@ -367,7 +368,7 @@ fn a_connection_with_no_ip_source_is_served_the_bundle_without_a_prekey() {
         &node.service,
         &requester,
         DirectoryRequest::FetchBundle {
-            account_id: alice.id(),
+            account_id: alice.account_id_bytes(),
             device_id: 1,
         },
     )
@@ -436,4 +437,51 @@ fn a_store_that_cannot_answer_is_internal() {
         ))),
         error(ErrorCode::Internal)
     );
+}
+
+/// A `Profile` store that holds `record` for every account: a store whose bytes
+/// the service cannot trust to fit the `record` field.
+struct ProfilesHolding {
+    record: Vec<u8>,
+}
+
+impl crate::records::profile::ProfileStore for ProfilesHolding {
+    fn publish(
+        &self,
+        _record: &[u8],
+    ) -> Result<RecordPublishOutcome, crate::records::RecordStoreError> {
+        unreachable!("the test only fetches")
+    }
+
+    fn fetch(
+        &self,
+        _account_id: &[u8; 32],
+    ) -> Result<Option<Vec<u8>>, crate::records::RecordStoreError> {
+        Ok(Some(self.record.clone()))
+    }
+}
+
+#[test]
+fn a_stored_record_over_the_record_field_is_internal_and_one_at_the_cap_is_served() {
+    for (len, expected) in [
+        (
+            MAX_RECORD_BYTES,
+            DirectoryResponse::FetchRecord {
+                record: vec![7; MAX_RECORD_BYTES],
+            },
+        ),
+        (MAX_RECORD_BYTES + 1, error(ErrorCode::Internal)),
+    ] {
+        let profiles = ProfilesHolding {
+            record: vec![7; len],
+        };
+        let (service, _shares, _files) =
+            service_over_profiles(std::sync::Arc::new(profiles), std::num::NonZeroUsize::MIN);
+        let response = answer(
+            &service,
+            &Fixture::requester(1),
+            fetch(RecordKind::Profile, &Account::alice()),
+        );
+        assert!(response == Some(expected), "stored record of {len} bytes");
+    }
 }

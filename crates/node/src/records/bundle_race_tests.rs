@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The races of the writer authorization of bundles and prekey batches (PS-370;
-//! the PS-351 review, F1, and the PS-352 review, "Race A"). The authorization
+//! The races of the writer authorization of bundles and prekey batches. The authorization
 //! is asked before the store's transaction; each test makes the window real: the
 //! `DeviceListStore` that authorizes the writer lets the other half of the race
 //! happen when it answers, so the store reaches its transaction with an
@@ -16,14 +15,14 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use super::RecordStoreError;
 use super::bundle::test_support::{
     Device, Node, batch_for, bundle_bytes, fresh_keys, revoking, set_of, standby_and_active,
-    users_limits,
+    store_doc_past_the_checks, users_limits,
 };
 use super::bundle::{BundlePublishOutcome, BundleStore as _, SqliteBundleStore};
 use super::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore};
 use super::identity_doc::IdentityDocStore as _;
 use super::prekeys::PrekeyPublishOutcome;
 use super::refusal::Refusal;
-use super::versioned::RecordPublishOutcome;
+use crate::records::fixtures::doc_with_pq_key_of;
 use crate::store::lock;
 
 /// A `DeviceListStore` that tells the writer who the active holder is and then,
@@ -136,17 +135,17 @@ fn store_authorized_then(
     .unwrap()
 }
 
-/// Removes Alice's account and creates it again with Bob's ML-DSA key.
+/// Removes Alice's account and creates it again with Bob's ML-DSA key. No
+/// publication can store that row (`AccountId` v2 hashes both keys, spec
+/// section 3.13.7), so it is written past the checks: the re-check under the
+/// lock stays as defence in depth.
 fn recreates_alice_with_the_pq_key_of_bob(node: &Node) -> impl FnOnce() + Send + use<> {
     let docs = node.docs.clone();
-    let alice = node.alice.bytes();
-    let replacement = node.alice.doc_with_pq_key_of(&node.bob, 1);
+    let alice = node.alice.account_id_bytes();
+    let replacement = doc_with_pq_key_of(&node.alice, &node.bob, 1);
     move || {
         assert!(docs.remove_account(&alice).unwrap());
-        assert!(matches!(
-            docs.publish(&replacement).unwrap(),
-            RecordPublishOutcome::Accepted { version: 1 }
-        ));
+        store_doc_past_the_checks(&docs, &alice, &replacement);
     }
 }
 
@@ -208,7 +207,10 @@ fn a_batch_authorized_before_a_revocation_does_not_replace_the_new_holders_floor
     let retry = holders_retry(&change, &new_batch);
     assert!(matches!(
         retry,
-        PrekeyPublishOutcome::Identical { stored: 3 }
+        PrekeyPublishOutcome::Identical {
+            stored: 3,
+            rejected: 0
+        }
     ));
 }
 
@@ -222,7 +224,7 @@ fn a_bundle_for_an_account_removed_after_the_authorization_is_unknown_account() 
     let device = Device::new(1);
     node.alice_list(1, &set_of(&[&device]));
     let docs = node.docs.clone();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let racing = store_authorized_then(&node, move || {
         assert!(docs.remove_account(&alice).unwrap());
     });
@@ -244,7 +246,7 @@ fn a_batch_for_an_account_removed_after_the_authorization_is_unknown_account() {
     let device = Device::new(1);
     node.alice_list(1, &set_of(&[&device]));
     let docs = node.docs.clone();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let racing = store_authorized_then(&node, move || {
         assert!(docs.remove_account(&alice).unwrap());
     });

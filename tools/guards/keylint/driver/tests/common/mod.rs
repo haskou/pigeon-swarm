@@ -22,7 +22,7 @@ static SCRATCH_COUNTER: AtomicUsize = AtomicUsize::new(0);
 pub const MARKER: &str = "//~ KEY";
 
 /// The marker of a line that exists only in the release profile (`cfg(not(debug_assertions))`): the
-/// release run must report it, the dev run must not (PS-796 criterion 15). It starts with [`MARKER`].
+/// release run must report it, the dev run must not. It starts with [`MARKER`].
 pub const RELEASE_MARKER: &str = "//~ KEY-RELEASE";
 
 /// The table of reviewed suppression sites the driver is given unless a test sets another one: the two
@@ -198,7 +198,7 @@ pub fn cargo_check_args(setup: &Setup<'_>, arguments: &[&str]) -> Run {
         .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
         .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
-        .env("KEYLINT_MACRO_ORIGIN", "collect")
+        .env("KEYLINT_BUILD", "fixture")
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER");
     for (name, value) in &setup.environment {
@@ -307,9 +307,9 @@ pub fn marked_lines(workspace: &Path) -> BTreeSet<(String, usize)> {
 
 /// Like [`marked_lines`], and with the lines marked [`RELEASE_MARKER`] when `release` is set.
 pub fn marked_lines_in(workspace: &Path, release: bool) -> BTreeSet<(String, usize)> {
-    let mut marked = BTreeSet::new();
-    collect_markers(workspace, workspace, release, &mut marked);
-    marked
+    let mut lines = BTreeSet::new();
+    collect_markers(workspace, workspace, release, &mut lines);
+    lines
 }
 
 /// True when a source line asks to be reported in this profile.
@@ -325,12 +325,12 @@ fn collect_markers(
     workspace: &Path,
     folder: &Path,
     release: bool,
-    marked: &mut BTreeSet<(String, usize)>,
+    lines: &mut BTreeSet<(String, usize)>,
 ) {
     for entry in fs::read_dir(folder).expect("read folder") {
         let path = entry.expect("entry").path();
         if path.is_dir() {
-            collect_markers(workspace, &path, release, marked);
+            collect_markers(workspace, &path, release, lines);
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let text = fs::read_to_string(&path).expect("read source");
             for (index, line) in text.lines().enumerate() {
@@ -343,7 +343,7 @@ fn collect_markers(
                         .expect("inside the workspace")
                         .to_string_lossy()
                         .into_owned();
-                    marked.insert((relative, index + 1));
+                    lines.insert((relative, index + 1));
                 }
             }
         }
@@ -402,7 +402,7 @@ pub fn cargo_doctests(setup: &Setup<'_>) -> DocRun {
         .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
         .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
-        .env("KEYLINT_MACRO_ORIGIN", "collect")
+        .env("KEYLINT_BUILD", "fixture")
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F08a: what the runs must show (PS-026, PS-692). Functions only, sourced by flow.sh;
+# Flow F08a: what the runs must show. Functions only, sourced by flow.sh;
 # they use `pass`, `fail`, the F01 parsers and the runs of flow.sh.
 
 # f08_files_absent <collected profile directory> <profile file>: neither the
@@ -99,7 +99,7 @@ f08_check_finish() {
   if [ -z "$F08_PROFILE" ]; then return 0; fi
   cf8_profile=$F08_PROFILE
   if grep -q -F 'recover --finish' "$F08_TRY_DIR/stderr" && grep -q -F 'recover --give-up' "$F08_TRY_DIR/stderr" \
-    && grep -q -F 'is unconfirmed and is kept' "$F08_TRY_DIR/stderr" \
+    && ck_kept_profile_refusal_ok "$(cat "$F08_TRY_DIR/stderr")" \
     && grep -q -F "revokes this device's key, or another device took the device id this device chose" "$F08_TRY_DIR/stderr" \
     && ! grep -q -F 'recover again' "$F08_TRY_DIR/stderr"; then
     pass "F08: the recovery that stopped names the reason, its unconfirmed profile, --finish and --give-up, and not 'recover again'"

@@ -11,9 +11,6 @@ libsignal-core = { path = "../../../stubs/libsignal-core" }
 libsignal-protocol = { path = "../../../stubs/libsignal-protocol" }
 pigeon-macros = { path = "../macros" }
 pigeon-derive = { path = "../derive" }
-alloc = { path = "../fakealloc", package = "pigeon-fakealloc" }
-proptest = { path = "../fakeprop", package = "pigeon-fakeprop" }
-named_proptest = { path = "../proptest", package = "proptest" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }

@@ -9,24 +9,30 @@
 //! profile is removed; from it on every failure keeps the profile, marked
 //! unconfirmed, to be finished or given up.
 
-use pigeon_crypto::error::{RecordError, SeedError};
+use pigeon_crypto::error::SeedError;
 
 use pigeon_store::error::StoreError;
+use pigeon_store::own_records::malformed;
 
 use crate::{
-    error::{SdkError, TransportError},
+    error::{RecordCause, SdkError, SeedCause, StoreCause, TransportError, from_lower},
     identity::ReconcileError,
-    profile::ProfileError,
+    new_device_draft::PublishKeysError,
+    profile::{
+        ProfileError,
+        pending_publication::{DeviceNotListed, ForAnotherNode},
+    },
 };
 
 /// Why a recovery from the seed stopped.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RecoveryError {
     /// The typed seed is not 64 characters of the seed alphabet (ADR 0001
     /// section 2.2). The error names the position of the first refused
     /// character, never the character.
     #[error(transparent)]
-    Seed(#[from] SeedError),
+    Seed(SeedCause),
     /// The node holds no `IdentityDoc` for the account this seed derives: the
     /// seed has a typo, or the account lives on other nodes. Nothing was
     /// created on disk (spec section 3.5).
@@ -40,12 +46,12 @@ pub enum RecoveryError {
     DeviceListMissing,
     /// The `IdentityDoc` the node served does not verify for the account of the
     /// seed, or carries a post-quantum key other than the one the seed derives.
-    #[error("the identity record the node served does not verify: {0}")]
-    IdentityDoc(RecordError),
+    #[error("the identity record the node served does not verify")]
+    IdentityDoc(#[source] RecordCause),
     /// The `DeviceList` the node served does not verify under the keys of the
     /// `IdentityDoc`.
-    #[error("the device list the node served does not verify: {0}")]
-    DeviceList(RecordError),
+    #[error("the device list the node served does not verify")]
+    DeviceList(#[source] RecordCause),
     /// Another device took the device id this one had chosen while the
     /// recovery ran (ADR 0025 A9), or the key was revoked: the list the node
     /// served after `STALE` holds the id, or the merge after `CONFLICT` found
@@ -59,8 +65,8 @@ pub enum RecoveryError {
     /// The node refused the new `DeviceList` as a conflict: it holds a
     /// revocation this device has not seen (ADR 0014 section 2.4), and the
     /// merge did not settle it. The recovery merges after a `CONFLICT` (the
-    /// rounds of the finishing, with the reconcile rules of `DeviceIdentity`,
-    /// card PS-400: the join of the served list and the kept one, published one
+    /// rounds of the finishing, with the reconcile rules of `DeviceIdentity`:
+    /// the join of the served list and the kept one, published one
     /// version above), so this error means the node answered `CONFLICT` again
     /// and serves no newer list that explains it: the revocation sits in a list
     /// no device has published yet. The refusal came after the list was kept,
@@ -86,7 +92,7 @@ pub enum RecoveryError {
     /// served list, the served list is no newer than the floor already known,
     /// or the node serves no list at all. The reported version is not signed,
     /// so nothing was signed, kept or sent above the served list (ADR 0011
-    /// section 2.6: `u64::MAX` has no successor; review SL-PS697, PS-715). The
+    /// section 2.6: `u64::MAX` has no successor). The
     /// list of the round before was kept, so the profile stays, marked
     /// unconfirmed: finish it or give it up.
     #[error("the node refused the device list as stale without a newer list to show")]
@@ -124,27 +130,72 @@ pub enum RecoveryError {
     /// lists a smaller key beside it under the same id (ADR 0025 2.8.4
     /// point 2, cases 1 and 3). The
     /// resume signs and publishes nothing; finishing or giving up such a
-    /// profile is the gated operation of ADR 0025 (card PS-733).
+    /// profile is the gated operation of ADR 0025.
     #[error("the node's device list does not list this device under its id; nothing was sent")]
     ListingNotConfirmed,
     /// A publication of the bundle and the one-time prekeys was started for
     /// another node than the one the resume reached: its batch is signed for
-    /// that node only (ADR 0014 section 2.6 rules 1 and 3). Nothing was sent
-    /// and the publication is kept; resume against the node `node_address`
-    /// names (the address the first attempt connected to) and `node_peer_id`
-    /// identifies. Both are public data; the message names the address, so a
-    /// client that shows only the message (the CLI) still tells the user where
-    /// to resume.
+    /// that node only (ADR 0014 section 2.6 rules 1 and 3). Nothing was signed
+    /// or sent and the publication is kept; resume against the node
+    /// `node_address` names (the address the first attempt connected to) and
+    /// `node_peer_id` identifies, or against this node at or after
+    /// `may_move_after` (Unix seconds, 24 hours after the first refusal by
+    /// another node), when the device signs a fresh batch for it (ADR 0014
+    /// section 2.9, exit O1). All public data; the message names the address and
+    /// the time, so a client that shows only the message (the CLI) still tells
+    /// the user where and when to resume.
     #[error(
         "the publication in progress was signed for another node, at {node_address}; nothing \
-         was sent: resume against that node"
+         was sent: resume against that node, or against this one at or after {may_move_after} \
+         (Unix seconds), when this device signs a fresh batch for it"
     )]
     PublicationForAnotherNode {
         /// The address of the node the publication was signed for.
         node_address: String,
         /// The peer id of that node.
         node_peer_id: Vec<u8>,
+        /// From this Unix second on, a resume at another node moves the
+        /// publication there.
+        may_move_after: u64,
     },
+    /// The exit of a stuck publication
+    /// ([`give_up_stuck_publication`](super::RecoveryCandidate::give_up_stuck_publication))
+    /// found a profile that has no publication in progress, or whose listing is
+    /// unconfirmed: it is not stuck beyond the window, so nothing was signed or
+    /// sent and the profile is kept. A published profile is a working device (use
+    /// the revocation of its own key), a profile with nothing sent resumes, and
+    /// an unconfirmed one is settled by [`give_up`](super::RecoveryCandidate::give_up).
+    #[error("this profile has no publication stuck beyond the re-sign window; nothing was changed")]
+    PublicationNotStuck,
+    /// The [`RemovalPreview`](super::RemovalPreview) given to the exit was read
+    /// from another profile (another account, device key or device id). Nothing
+    /// was signed or sent.
+    #[error("the preview was made for another profile; nothing was signed")]
+    PreviewForAnotherProfile,
+    /// The profile holds more data, in some family, than the preview the user
+    /// confirmed showed: it arrived after the preview. Nothing was signed or
+    /// sent; read a new preview and confirm it again.
+    #[error("the profile holds more data than the preview showed; nothing was signed")]
+    PreviewOlderThanTheData,
+    /// A profile whose own key is revoked in what it kept (an earlier exit
+    /// signed the revocation and lost the answer) is removed only after a
+    /// verified list that a node serves shows the key revoked, and the node
+    /// serves none that does. The profile is kept and nothing more is signed:
+    /// the device is removed already, so the engine signs no list for it. The way
+    /// out is another device of the account: it revokes this key (or the user
+    /// recovers on another path and revokes it there), and the same call then
+    /// removes the profile.
+    #[error(
+        "the node does not serve a list that revokes this device's key, and the revocation \
+         this profile kept never reached a node; the profile is kept: revoke this device's \
+         key from another device of the account (or recover on another path and revoke it \
+         there), then run the same command again"
+    )]
+    RevocationNotServed,
+    /// The linked profile's own publication could not be resent: a refusal that
+    /// is not one of the profile's or the transport's.
+    #[error(transparent)]
+    LinkedPublication(PublishKeysError),
     /// The node connection failed or a record could not be built or kept; the
     /// node did not serve back a list it took (`SdkError::NotServedBack`).
     ///
@@ -166,6 +217,10 @@ pub enum RecoveryError {
     Sdk(#[from] SdkError),
 }
 
+from_lower!(RecoveryError {
+    SeedError => Seed(SeedCause),
+});
+
 impl From<ReconcileError> for RecoveryError {
     /// The rule that believes a refusal only as far as a newer verified served
     /// list shows (`Refusal::confirmed_by`), used by the rounds of the
@@ -180,9 +235,51 @@ impl From<ReconcileError> for RecoveryError {
             // The recovery keeps its list before any request, so a profile
             // with none to merge is a damaged record.
             ReconcileError::NoPublishedRecords => {
-                Self::Sdk(SdkError::Store(StoreError::OwnRecordsMalformed))
+                Self::Sdk(SdkError::Store(StoreCause(malformed())))
             }
-            ReconcileError::Sdk(error) => Self::Sdk(error),
+            ReconcileError::Sdk(error) | ReconcileError::Kept(error) => Self::Sdk(error),
+            ReconcileError::Profile(error) => Self::Profile(error),
+            // The recovery never calls the gated reconcile, so no authorization
+            // is spent here; a wrong witness is the same invalid state that
+            // `OwnListError::WrongWitness` maps to.
+            ReconcileError::Authorization(_) => Self::Sdk(SdkError::OwnRecordInvalid(RecordCause(
+                pigeon_crypto::error::RecordError::InvalidJoinState,
+            ))),
+        }
+    }
+}
+
+impl From<PublishKeysError> for RecoveryError {
+    /// The publication of a linked profile, read as the recovery's own errors
+    /// where they have one, so a node fault is one value on both paths.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`PublishKeysError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
+    fn from(error: PublishKeysError) -> Self {
+        match error {
+            PublishKeysError::Profile(profile) => Self::Profile(profile),
+            PublishKeysError::Sdk(sdk) => Self::Sdk(sdk),
+            other => Self::LinkedPublication(other),
+        }
+    }
+}
+
+impl From<DeviceNotListed> for RecoveryError {
+    /// A list the node serves that does not list the key of the profile as the
+    /// active holder of its id, found when a `STALE` answer to a resend would be
+    /// signed again, is a listing that is not confirmed: nothing was signed.
+    fn from(_: DeviceNotListed) -> Self {
+        Self::ListingNotConfirmed
+    }
+}
+
+impl From<ForAnotherNode> for RecoveryError {
+    fn from(refusal: ForAnotherNode) -> Self {
+        Self::PublicationForAnotherNode {
+            node_address: refusal.node_address,
+            node_peer_id: refusal.node_peer_id,
+            may_move_after: refusal.may_move_after,
         }
     }
 }

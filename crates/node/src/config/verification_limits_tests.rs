@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the record verification limit (PS-397, holder cases 51 and 52):
+//! The flags of the record verification limit:
 //! a zero stops the start naming its flag, the defaults are the recorded ones;
-//! and the share of publishes per source prefix (PS-399, holder cases 14 to 16).
+//! and the share of publishes per source prefix.
 
 use std::num::NonZeroUsize;
 
-use clap::Parser as _;
-
-use super::Config;
-
-fn parse(extra: &[&str]) -> Config {
-    let mut arguments = vec!["pigeon-node"];
-    arguments.extend_from_slice(extra);
-    Config::try_parse_from(arguments).unwrap()
-}
+use super::test_support::parse;
 
 #[test]
 fn the_defaults_are_the_recorded_values() {

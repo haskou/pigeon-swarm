@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ADR 0014 section 2.13, "Revival" (amended by PS-318): what the node learns
+//! ADR 0014 section 2.13, "Revival": what the node learns
 //! from a `DeviceList` at or below its floor, and what it never takes from one.
+//! The tables run each case for a stale list and for a conflict list.
 
 use std::sync::{Arc, Barrier};
 
@@ -8,7 +9,7 @@ use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_list::DeviceStatus;
 
 use super::test_support::{
-    Fixture, device, new_key, revoking, set_of, with_bad_classical_signature,
+    Fixture, Lesson, Teacher, device, new_key, revoking, set_of, with_bad_classical_signature,
     with_bad_post_quantum_signature,
 };
 use super::{DeviceListStore as _, PublishOutcome};
@@ -17,14 +18,14 @@ use super::{DeviceListStore as _, PublishOutcome};
 fn an_equal_version_fork_that_revokes_k_is_stale_and_k_is_revoked() {
     let (first, k) = (new_key(), new_key());
     let node = Fixture::new();
-    node.accept(&node.alice.list(1, &set_of(&[(1, &first), (2, &k)])));
+    node.accept(&node.alice.device_list(1, &set_of(&[(1, &first), (2, &k)])));
     node.seed_bundle(2, &k);
-    let v6 = node.alice.list(6, &set_of(&[(1, &first), (2, &k)]));
+    let v6 = node.alice.device_list(6, &set_of(&[(1, &first), (2, &k)]));
     assert_eq!(node.publish(&v6), PublishOutcome::Accepted { version: 6 });
 
     let fork = node
         .alice
-        .list(6, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
+        .device_list(6, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
     assert_ne!(fork, v6);
     assert_eq!(node.publish(&fork), PublishOutcome::Stale { current: 6 });
 
@@ -37,19 +38,21 @@ fn an_equal_version_fork_that_revokes_k_is_stale_and_k_is_revoked() {
 fn a_tombstone_for_a_key_the_node_never_saw_is_added_and_a_later_list_with_it_conflicts() {
     let (first, extra, k) = (new_key(), new_key(), new_key());
     let node = Fixture::new();
-    node.accept(&node.alice.list(1, &set_of(&[(1, &first)])));
+    node.accept(&node.alice.device_list(1, &set_of(&[(1, &first)])));
     // v6 comes from a fork that never listed K.
-    let v6 = node.alice.list(6, &set_of(&[(1, &first), (3, &extra)]));
+    let v6 = node
+        .alice
+        .device_list(6, &set_of(&[(1, &first), (3, &extra)]));
     assert_eq!(node.publish(&v6), PublishOutcome::Accepted { version: 6 });
 
     let mut revoking_k = set_of(&[(1, &first), (2, &k)]);
     revoking_k.revoke(&k).unwrap();
-    let v4 = node.alice.list(4, &revoking_k);
+    let v4 = node.alice.device_list(4, &revoking_k);
     assert_eq!(node.publish(&v4), PublishOutcome::Stale { current: 6 });
 
     let join = node
         .store
-        .join(&node.alice.account_bytes())
+        .join(&node.alice.account_id_bytes())
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -58,7 +61,7 @@ fn a_tombstone_for_a_key_the_node_never_saw_is_added_and_a_later_list_with_it_co
     );
     let v8 = node
         .alice
-        .list(8, &set_of(&[(1, &first), (2, &k), (3, &extra)]));
+        .device_list(8, &set_of(&[(1, &first), (2, &k), (3, &extra)]));
     assert_eq!(node.publish(&v8), PublishOutcome::Conflict);
     assert!(
         node.bundles.calls().is_empty(),
@@ -71,10 +74,10 @@ fn a_stale_list_without_a_new_tombstone_is_stale_even_with_a_broken_signature() 
     let (first, k) = (new_key(), new_key());
     let node = Fixture::new();
     let revoked = revoking(set_of(&[(1, &first), (2, &k)]), &k);
-    node.accept(&node.alice.list(6, &revoked));
+    node.accept(&node.alice.device_list(6, &revoked));
 
     // Nothing new to learn: no signature is verified, so a broken one is not seen.
-    let old = node.alice.list(4, &revoked);
+    let old = node.alice.device_list(4, &revoked);
     for broken in [
         with_bad_classical_signature(&old),
         with_bad_post_quantum_signature(&old),
@@ -90,12 +93,12 @@ fn a_stale_list_that_lists_k_active_while_k_is_revoked_is_stale_not_conflict() {
     node.accept(
         &node
             .alice
-            .list(6, &revoking(set_of(&[(1, &first), (2, &k)]), &k)),
+            .device_list(6, &revoking(set_of(&[(1, &first), (2, &k)]), &k)),
     );
 
     // Lists K as active, adds nothing the node would revoke: STALE without
     // signature work (a broken signature is not seen).
-    let old = node.alice.list(4, &set_of(&[(1, &first), (2, &k)]));
+    let old = node.alice.device_list(4, &set_of(&[(1, &first), (2, &k)]));
     assert_eq!(
         node.publish(&with_bad_classical_signature(&old)),
         PublishOutcome::Stale { current: 6 }
@@ -103,78 +106,19 @@ fn a_stale_list_that_lists_k_active_while_k_is_revoked_is_stale_not_conflict() {
 }
 
 #[test]
-fn a_stale_list_with_a_new_tombstone_and_a_broken_signature_is_invalid_and_teaches_nothing() {
-    let (first, k) = (new_key(), new_key());
-    let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
-    node.seed_bundle(2, &k);
-    let old = node
-        .alice
-        .list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
-    let before = node.store.join(&node.alice.account_bytes()).unwrap();
-
-    for broken in [
-        with_bad_classical_signature(&old),
-        with_bad_post_quantum_signature(&old),
-    ] {
-        assert_eq!(
-            node.publish(&broken),
-            PublishOutcome::Invalid(RecordError::InvalidSignature)
-        );
-    }
-
-    assert_eq!(
-        node.store.join(&node.alice.account_bytes()).unwrap(),
-        before
-    );
-    assert!(node.is_active(2, &k));
-    assert_eq!(node.bundle_ids(), [2]);
-    // The genuine copy is learned afterwards.
-    assert_eq!(node.publish(&old), PublishOutcome::Stale { current: 6 });
-    assert!(!node.is_active(2, &k));
-}
-
-#[test]
-fn a_stale_list_takes_its_tombstones_and_nothing_else() {
-    let (first, k, added) = (new_key(), new_key(), new_key());
-    let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
-
-    // Revokes K, adds a device, and leaves the first device out.
-    let mut stale = set_of(&[(2, &k), (5, &added)]);
-    stale.revoke(&k).unwrap();
-    assert_eq!(
-        node.publish(&node.alice.list(4, &stale)),
-        PublishOutcome::Stale { current: 6 }
-    );
-
-    let join = node
-        .store
-        .join(&node.alice.account_bytes())
-        .unwrap()
-        .unwrap();
-    assert_eq!(join.version(), 6);
-    assert_eq!(join.devices().status(&added), None);
-    assert_eq!(
-        join.devices().status(&first),
-        Some(DeviceStatus::Active(device(1)))
-    );
-    assert_eq!(
-        join.devices().status(&k),
-        Some(DeviceStatus::Revoked(device(2)))
-    );
-}
-
-#[test]
 fn an_unknown_key_tombstone_under_a_held_id_leaves_the_active_holder_alone() {
     let (first, second, unknown) = (new_key(), new_key(), new_key());
     let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &second)])));
+    node.accept(
+        &node
+            .alice
+            .device_list(6, &set_of(&[(1, &first), (2, &second)])),
+    );
     let mut stale = set_of(&[(2, &unknown)]);
     stale.revoke(&unknown).unwrap();
 
     assert_eq!(
-        node.publish(&node.alice.list(4, &stale)),
+        node.publish(&node.alice.device_list(4, &stale)),
         PublishOutcome::Stale { current: 6 }
     );
 
@@ -197,7 +141,7 @@ fn at_the_cap_an_unknown_key_tombstone_is_stale_without_signature_work_and_a_kno
         full.revoke(&spent).unwrap();
     }
     assert_eq!(
-        node.publish(&node.alice.list(6, &full)),
+        node.publish(&node.alice.device_list(6, &full)),
         PublishOutcome::Accepted { version: 6 }
     );
 
@@ -205,14 +149,14 @@ fn at_the_cap_an_unknown_key_tombstone_is_stale_without_signature_work_and_a_kno
     let unknown = new_key();
     let mut only_unknown = set_of(&[(4, &unknown)]);
     only_unknown.revoke(&unknown).unwrap();
-    let without_room = node.alice.list(4, &only_unknown);
+    let without_room = node.alice.device_list(4, &only_unknown);
     assert_eq!(
         node.publish(&with_bad_classical_signature(&without_room)),
         PublishOutcome::Stale { current: 6 }
     );
     let join = node
         .store
-        .join(&node.alice.account_bytes())
+        .join(&node.alice.account_id_bytes())
         .unwrap()
         .unwrap();
     assert_eq!(join.devices().status(&unknown), None);
@@ -221,7 +165,7 @@ fn at_the_cap_an_unknown_key_tombstone_is_stale_without_signature_work_and_a_kno
     let mut known = set_of(&[(2, &k)]);
     known.revoke(&k).unwrap();
     assert_eq!(
-        node.publish(&node.alice.list(5, &known)),
+        node.publish(&node.alice.device_list(5, &known)),
         PublishOutcome::Stale { current: 6 }
     );
     assert!(!node.is_active(2, &k));
@@ -231,86 +175,168 @@ fn at_the_cap_an_unknown_key_tombstone_is_stale_without_signature_work_and_a_kno
 fn a_stale_list_in_a_refused_format_teaches_nothing() {
     let (first, k) = (new_key(), new_key());
     let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
-    node.ratchet_to(2);
+    node.accept(&node.alice.device_list(6, &set_of(&[(1, &first), (2, &k)])));
+    node.ratchet_to(3);
     let old = node
         .alice
-        .list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
+        .device_list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
 
     assert_eq!(node.publish(&old), PublishOutcome::FormatRefused);
 
     assert!(node.is_active(2, &k));
     // A list above the floor is refused the same way, whatever it says.
-    let higher = node.alice.list(7, &set_of(&[(1, &first), (2, &k)]));
+    let higher = node.alice.device_list(7, &set_of(&[(1, &first), (2, &k)]));
     assert_eq!(node.publish(&higher), PublishOutcome::FormatRefused);
     assert_eq!(node.floor(), Some(6));
 }
 
+const TEACHERS: [Teacher; 2] = [Teacher::Stale, Teacher::Conflict];
+
 #[test]
-fn a_replay_after_learning_is_signature_free_and_the_tombstone_survives_a_restart() {
-    let (first, k) = (new_key(), new_key());
-    let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
-    let old = node
-        .alice
-        .list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
-    assert_eq!(node.publish(&old), PublishOutcome::Stale { current: 6 });
-    let learned = node.store.join(&node.alice.account_bytes()).unwrap();
+fn a_list_with_a_new_tombstone_and_a_broken_signature_is_invalid_and_teaches_nothing() {
+    for teacher in TEACHERS {
+        let lesson = Lesson::of(teacher);
+        let node = &lesson.node;
+        let (id, key) = &lesson.revoked;
+        let before = node.store.join(&node.alice.account_id_bytes()).unwrap();
 
-    // A replay with a broken signature is stale, not invalid: nothing is verified.
-    assert_eq!(
-        node.publish(&with_bad_post_quantum_signature(&old)),
-        PublishOutcome::Stale { current: 6 }
-    );
+        for broken in [
+            with_bad_classical_signature(&lesson.list),
+            with_bad_post_quantum_signature(&lesson.list),
+        ] {
+            assert_eq!(
+                node.publish(&broken),
+                PublishOutcome::Invalid(RecordError::InvalidSignature),
+                "{teacher:?}"
+            );
+        }
 
-    let restarted = node.another_handle();
-    assert_eq!(
-        restarted.join(&node.alice.account_bytes()).unwrap(),
-        learned
-    );
-    assert!(
-        restarted
-            .active_device(&node.alice.account_bytes(), device(2))
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        restarted
-            .publish(&with_bad_classical_signature(&old))
-            .unwrap(),
-        PublishOutcome::Stale { current: 6 }
-    );
+        assert_eq!(
+            node.store.join(&node.alice.account_id_bytes()).unwrap(),
+            before,
+            "{teacher:?}"
+        );
+        assert!(node.is_active(*id, key), "{teacher:?}");
+        assert_eq!(node.bundle_ids(), [*id], "{teacher:?}");
+        // The genuine copy is learned afterwards.
+        assert_eq!(node.publish(&lesson.list), lesson.outcome, "{teacher:?}");
+        assert!(!node.is_active(*id, key), "{teacher:?}");
+    }
 }
 
 #[test]
-fn two_concurrent_stale_lists_with_the_same_tombstone_apply_it_once() {
-    let (first, k) = (new_key(), new_key());
-    let node = Fixture::new();
-    node.accept(&node.alice.list(6, &set_of(&[(1, &first), (2, &k)])));
-    node.seed_bundle(2, &k);
-    let old = node
-        .alice
-        .list(4, &revoking(set_of(&[(1, &first), (2, &k)]), &k));
+fn a_list_takes_its_tombstones_and_nothing_else() {
+    for teacher in TEACHERS {
+        let lesson = Lesson::of(teacher);
+        let node = &lesson.node;
+        let (id, key) = &lesson.revoked;
+        let (kept_id, kept_key) = &lesson.kept;
+        let (added, unknown) = (new_key(), new_key());
 
-    let handles = [
-        Arc::new(node.another_handle()),
-        Arc::new(node.another_handle()),
-    ];
-    let start = Arc::new(Barrier::new(handles.len()));
-    let workers: Vec<_> = handles
-        .into_iter()
-        .map(|handle| {
-            let (start, old) = (Arc::clone(&start), old.clone());
-            std::thread::spawn(move || {
-                start.wait();
-                handle.publish(&old).unwrap()
-            })
-        })
-        .collect();
-    for worker in workers {
-        assert_eq!(worker.join().unwrap(), PublishOutcome::Stale { current: 6 });
+        // A tombstone, a listed key nobody revoked, a tombstone of a key the
+        // node never saw.
+        assert_eq!(
+            node.publish(&lesson.with_extras(&added, &unknown)),
+            lesson.outcome,
+            "{teacher:?}"
+        );
+
+        let join = node
+            .store
+            .join(&node.alice.account_id_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(join.version(), lesson.held, "{teacher:?}");
+        assert_eq!(join.devices().status(&added), None, "{teacher:?}");
+        assert_eq!(
+            join.devices().status(&unknown),
+            Some(DeviceStatus::Revoked(device(8))),
+            "{teacher:?}"
+        );
+        assert_eq!(
+            join.devices().status(key),
+            Some(DeviceStatus::Revoked(device(*id))),
+            "{teacher:?}"
+        );
+        assert_eq!(
+            join.devices().status(kept_key),
+            Some(DeviceStatus::Active(device(*kept_id))),
+            "{teacher:?}"
+        );
     }
+}
 
-    assert_eq!(node.bundles.calls(), [(2, k.serialize())]);
-    assert!(!node.is_active(2, &k));
+#[test]
+fn a_replay_after_learning_is_signature_free_and_the_tombstone_survives_a_restart() {
+    for teacher in TEACHERS {
+        let lesson = Lesson::of(teacher);
+        let node = &lesson.node;
+        let (id, _) = &lesson.revoked;
+        assert_eq!(node.publish(&lesson.list), lesson.outcome, "{teacher:?}");
+        let learned = node.store.join(&node.alice.account_id_bytes()).unwrap();
+
+        // A stale list learns nothing more and verifies nothing, so a replay
+        // with a broken signature is stale, not invalid; a conflict list is
+        // verified again, so its replay is the genuine one.
+        let replay = |tamper: fn(&[u8]) -> Vec<u8>| match teacher {
+            Teacher::Stale => tamper(&lesson.list),
+            Teacher::Conflict => lesson.list.clone(),
+        };
+        assert_eq!(
+            node.publish(&replay(with_bad_post_quantum_signature)),
+            lesson.outcome,
+            "{teacher:?}"
+        );
+
+        let restarted = node.another_handle();
+        assert_eq!(
+            restarted.join(&node.alice.account_id_bytes()).unwrap(),
+            learned,
+            "{teacher:?}"
+        );
+        assert!(
+            restarted
+                .active_device(&node.alice.account_id_bytes(), device(*id))
+                .unwrap()
+                .is_none(),
+            "{teacher:?}"
+        );
+        assert_eq!(
+            restarted
+                .publish(&replay(with_bad_classical_signature))
+                .unwrap(),
+            lesson.outcome,
+            "{teacher:?}"
+        );
+        assert_eq!(lesson.purges_of_the_revoked_key(), 1, "{teacher:?}");
+    }
+}
+
+#[test]
+fn two_concurrent_lists_with_the_same_tombstone_apply_it_once() {
+    for teacher in TEACHERS {
+        let lesson = Lesson::of(teacher);
+        let handles = [
+            Arc::new(lesson.node.another_handle()),
+            Arc::new(lesson.node.another_handle()),
+        ];
+        let start = Arc::new(Barrier::new(handles.len()));
+        let workers: Vec<_> = handles
+            .into_iter()
+            .map(|handle| {
+                let (start, list) = (Arc::clone(&start), lesson.list.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    handle.publish(&list).unwrap()
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), lesson.outcome, "{teacher:?}");
+        }
+
+        assert_eq!(lesson.purges_of_the_revoked_key(), 1, "{teacher:?}");
+        let (id, key) = &lesson.revoked;
+        assert!(!lesson.node.is_active(*id, key), "{teacher:?}");
+    }
 }

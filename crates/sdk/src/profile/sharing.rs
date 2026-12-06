@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Unit tests that play a second process on the same profile file (card
-//! PS-730). The product refuses a second open of a profile file while one is
-//! alive; the store's compare-and-swap rules still have to hold when another
-//! process writes the same database, so those tests open their second handle
-//! inside [`Profile::sharing_the_file`], which skips the lock on this thread
-//! only: that handle holds the `Shared` form of `held_lock::HeldLock`, which
-//! exists only in this build, stores no raised wrap and removes nothing.
+//! Unit tests that play a second process on the same profile file. The product
+//! refuses a second open of a profile file while one is alive; the store's
+//! compare-and-swap rules still have to hold when another process writes the
+//! same database, so those tests open their second handle inside
+//! [`Profile::sharing_the_file`], which skips the lock on this thread only:
+//! that handle holds the `Shared` form of `held_lock::HeldLock`, which exists
+//! only in this build, stores no raised wrap and removes nothing.
 
 use std::cell::Cell;
 

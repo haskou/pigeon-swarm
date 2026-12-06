@@ -1,0 +1,10 @@
+error[E0624]: method `grants` is private
+ --> tests/ui/fail/accepted_provisioning_grants_is_crate_private.rs:6:35
+  |
+6 |     let _ = AcceptedProvisioning::grants;
+  |                                   ^^^^^^ private method
+  |
+ ::: src/linking/new_device_side/receive.rs
+  |
+  |     pub(crate) fn grants(&self) -> &[ReceivedCarriedGrant] {
+  |     ------------------------------------------------------ private method defined here

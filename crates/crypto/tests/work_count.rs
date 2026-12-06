@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `work_count` seam (card PS-652): exact counts of signature checks,
+//! The `work_count` seam: exact counts of signature checks,
 //! canonical key checks and hashed bytes, through the public API with real
 //! keys and real signatures. Every hook of `src/work_count.rs` is shown to
 //! fire here, so a mutant that drops one, or plants an extra verification,
@@ -9,23 +9,29 @@
 //! feature.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash, PQ_KEY_HASH_LEN};
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use pigeon_crypto::device_fingerprint::DeviceFingerprint;
 use pigeon_crypto::dual_signature::{DualSignature, dual_sign, dual_verify};
 use pigeon_crypto::error::DirectoryError;
+use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix};
+use pigeon_crypto::handle::name::{HandleName, ReservedNames};
 use pigeon_crypto::identity::IdentityPublicKey;
-use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
+use pigeon_crypto::identity_records::handle_entry::{
+    HandleEntryContext, HandleEntryDraft, HandleEntryError, HandleEntryRules, VerifiedHandleEntry,
+};
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::temporary::{
     TemporaryIdentity, sign_linking_bundle,
 };
+use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
 use pigeon_crypto::identity_records::profile::{image_reference, original_matches};
 use pigeon_crypto::intro_queue_key::intro_queue_key;
@@ -35,12 +41,14 @@ use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
+use pigeon_crypto::safety_number::SafetyNumber;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::first_message::HeldSessions;
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
-use pigeon_proto::identity_records::ImageFormat;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::handle_entry::{HandleEntryEncodingError, HandleKind, SignedHandleEntry};
+use pigeon_proto::identity_records::{ImageFormat, NetworkId, RecordSignature};
+use pigeon_proto::mailbox_id::MailboxId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
 /// A test-only dual-signature domain. It deliberately does not start with
@@ -48,10 +56,15 @@ use support::{Peer, SEED_V1, SEED_V2, clock};
 /// test `every_pigeon_literal_in_the_workspace_is_registered`) does not see it.
 const DOMAIN: &[u8] = b"test.work-count.v1";
 const FIELDS: &[u8] = b"record fields";
-/// The prefixes that ADR 0001 section 2.9, ADR 0021 sections 2.1 and 2.7, ADR
+/// The prefixes that spec section 3.13.7, ADR 0021 sections 2.1 and 2.7, ADR
 /// 0025 section 2.4, ADR 0011 section 2.6 and ADR 0001 section 2.10 hash in
 /// front of their inputs.
-const ACCOUNT_ID_PREFIX: &[u8] = b"pigeon.account-id.v1";
+const ACCOUNT_ID_PREFIX: &[u8] = b"pigeon.account-id.v2";
+const PQ_KEY_HASH_PREFIX: &[u8] = b"pigeon.identity-pq-key-hash.v1";
+/// The linking temporary id keeps the classical-only formula (spec section 3.13.7).
+const TEMPORARY_ID_PREFIX: &[u8] = b"pigeon.account-id.v1";
+/// The key kind byte in front of the ML-DSA-87 key and of its hash.
+const KIND_BYTE_LEN: usize = 1;
 const MAILBOX_ID_PREFIX: &[u8] = b"pigeon.mailbox-id.v1";
 const INTRO_QUEUE_KEY_PREFIX: &[u8] = b"pigeon.intro-queue-key.v1";
 const LINKING_FINGERPRINT_PREFIX: &[u8] = b"pigeon.linking-fingerprint.v1";
@@ -412,9 +425,9 @@ fn linking_check(bytes: &[u8]) -> (bool, WorkCounts) {
 }
 
 const LINKING_KEY_FORMS: WorkCounts = WorkCounts {
-    // Identity, device and signed prekey; then the account id of the identity.
+    // Identity, device and signed prekey; then the temporary id of the identity.
     canonical_key_checks: 3,
-    hashed_bytes: ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN,
+    hashed_bytes: TEMPORARY_ID_PREFIX.len() + CURVE_KEY_LEN,
     ..NO_WORK
 };
 
@@ -433,40 +446,34 @@ fn a_valid_linking_bundle_costs_three_signature_checks() {
     );
 }
 
-#[test]
-fn a_linking_bundle_forged_at_the_bundle_signature_stops_after_one_check() {
-    let mut bytes = *temporary_bundle().as_bytes();
-    bytes[LINKING_BUNDLE_SIGNATURE_AT] ^= 1;
-    assert_eq!(
-        linking_check(&bytes),
-        (
-            false,
-            WorkCounts {
-                classical_signature_checks: 1,
-                ..LINKING_KEY_FORMS
-            }
-        )
-    );
-}
-
 /// The bundle signature covers the prekey signatures, so a bundle forged at
-/// the signed-prekey signature fails the first of the three checks. A bundle
-/// that passes the first check and fails the second needs the temporary
-/// identity's private key, which no public function signs with.
+/// the signed-prekey signature fails the first of the three checks, as one
+/// forged at the bundle signature does. A bundle that passes the first check
+/// and fails the second needs the temporary identity's private key, which no
+/// public function signs with.
 #[test]
-fn a_linking_bundle_forged_at_the_signed_prekey_signature_fails_at_the_first_check() {
-    let mut bytes = *temporary_bundle().as_bytes();
-    bytes[LINKING_SIGNED_PREKEY_SIGNATURE_AT] ^= 1;
-    assert_eq!(
-        linking_check(&bytes),
+fn a_linking_bundle_forged_at_either_signature_stops_after_one_check() {
+    for (forged_at, index) in [
+        ("bundle signature", LINKING_BUNDLE_SIGNATURE_AT),
         (
-            false,
-            WorkCounts {
-                classical_signature_checks: 1,
-                ..LINKING_KEY_FORMS
-            }
-        )
-    );
+            "signed-prekey signature",
+            LINKING_SIGNED_PREKEY_SIGNATURE_AT,
+        ),
+    ] {
+        let mut bytes = *temporary_bundle().as_bytes();
+        bytes[index] ^= 1;
+        assert_eq!(
+            linking_check(&bytes),
+            (
+                false,
+                WorkCounts {
+                    classical_signature_checks: 1,
+                    ..LINKING_KEY_FORMS
+                }
+            ),
+            "{forged_at}"
+        );
+    }
 }
 
 #[test]
@@ -481,11 +488,7 @@ fn an_identity_key_form_check_counts_one_canonical_key_check() {
 
 #[test]
 fn a_device_key_form_check_counts_one_canonical_key_check() {
-    let key = DeviceAuthKey::generate_for_tests()
-        .expect("random")
-        .public_key()
-        .expect("public key")
-        .serialize();
+    let key = pigeon_crypto::mothers::device_auth_public_key().serialize();
     let result = counted(|| DeviceAuthPublicKey::from_serialized(&key).is_ok());
     assert_eq!(result, (true, ONE_KEY_CHECK));
 }
@@ -547,12 +550,35 @@ fn a_blob_digest_hashes_exactly_the_blob() {
 
 #[test]
 fn each_identifier_hashes_its_prefix_and_its_input() {
-    let identity = support::identity_of(SEED_V1)
-        .public_key()
+    let seed = Seed::from_provisioning(SEED_V1).expect("canonical test seed");
+    let identity = seed
+        .identity()
+        .and_then(|private| private.public_key())
         .expect("public key");
+    let identity_pq = seed
+        .identity_pq()
+        .and_then(|private| private.public_key())
+        .expect("pq public key");
     assert_eq!(
-        counted(|| AccountId::of(&identity)).1,
-        hashed(ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN)
+        PQ_KEY_HASH_PREFIX.len() + KIND_BYTE_LEN + PQ_PUBLIC_KEY_LEN,
+        2623
+    );
+    assert_eq!(
+        counted(|| IdentityPqKeyHash::of(&identity_pq)).1,
+        hashed(PQ_KEY_HASH_PREFIX.len() + KIND_BYTE_LEN + PQ_PUBLIC_KEY_LEN)
+    );
+    let pq_key_hash = IdentityPqKeyHash::of(&identity_pq);
+    assert_eq!(
+        ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN + KIND_BYTE_LEN + PQ_KEY_HASH_LEN,
+        86
+    );
+    assert_eq!(
+        counted(|| AccountId::of(&identity, &pq_key_hash)).1,
+        hashed(ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN + KIND_BYTE_LEN + PQ_KEY_HASH_LEN)
+    );
+    assert_eq!(
+        counted(|| LinkingTemporaryId::of(&identity)).1,
+        hashed(TEMPORARY_ID_PREFIX.len() + CURVE_KEY_LEN)
     );
     let mailbox = MailboxKey::generate_for_tests().expect("mailbox key");
     let mailbox = mailbox.public_key().expect("public key");
@@ -569,10 +595,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
         counted(|| bundle.fingerprint()).1,
         hashed(LINKING_FINGERPRINT_PREFIX.len() + bundle.as_bytes().len())
     );
-    let device = DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public half");
+    let device = pigeon_crypto::mothers::device_auth_public_key();
     assert_eq!(
         counted(|| DeviceFingerprint::of(&device)).1,
         hashed(DEVICE_FINGERPRINT_PREFIX.len() + CURVE_KEY_LEN)
@@ -585,11 +608,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
 /// is refused before the key check too.
 #[test]
 fn a_refused_device_key_encoding_hashes_nothing_for_its_fingerprint() {
-    let canonical = DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public half")
-        .serialize();
+    let canonical = pigeon_crypto::mothers::device_auth_public_key().serialize();
     let mut second_encoding = canonical;
     second_encoding[32] |= 0x80;
     let fingerprint_of = |bytes: &[u8]| {
@@ -612,10 +631,10 @@ fn a_refused_device_key_encoding_hashes_nothing_for_its_fingerprint() {
 
 #[test]
 fn finding_the_held_session_of_a_device_hashes_its_device_address() {
-    let peer = Peer::of(SEED_V1, 1);
+    let peer = Peer::of(SEED_V1, 1).peer();
     let (found, counts) = counted(|| {
         Vec::<Session>::new()
-            .held_session(&peer.contact)
+            .held_session(&peer)
             .map(|held| held.is_none())
     });
     assert_eq!(
@@ -642,4 +661,264 @@ fn an_image_reference_and_its_check_each_hash_the_original() {
         counted(|| original_matches(&reference, &original[1..])),
         (false, NO_WORK)
     );
+}
+
+/// The bytes one safety number hashes (ADR 0001 section 2.11), written out: per side the first
+/// SHA-512 round hashes 2 (version prefix) + 33 (key) + 32 (account id) + 33 (key) = 100 bytes
+/// and each of the 5199 later rounds hashes 64 (previous digest) + 33 (key) = 97 bytes. 5200 is
+/// the iteration count of the ADR. The two `AccountId` values come with the `AccountKeys` of each
+/// side and are not hashed again.
+const SAFETY_NUMBER_HASHED_BYTES: usize = 2 * (100 + 5199 * 97);
+
+#[test]
+fn a_safety_number_hashes_both_fingerprint_loops_and_no_account_id() {
+    let local = pigeon_crypto::mothers::account_keys_a().unwrap();
+    let remote = pigeon_crypto::mothers::account_keys_b().unwrap();
+    assert_eq!(SAFETY_NUMBER_HASHED_BYTES, 1_008_806);
+    let (number, counts) = counted(|| SafetyNumber::between(&local, &remote));
+    assert!(number.is_ok());
+    assert_eq!(counts, hashed(SAFETY_NUMBER_HASHED_BYTES));
+}
+
+/// ADR 0001 section 2.11: the safety number takes the `AccountKeys` of each side and nothing
+/// else, so a key encoding reaches it only after the canonical check of the verifier or the seed
+/// derivation that made those keys; no function takes key bytes or an identifier.
+const _: fn(
+    &pigeon_crypto::identity_records::AccountKeys,
+    &pigeon_crypto::identity_records::AccountKeys,
+) -> Result<SafetyNumber, pigeon_crypto::error::CryptoError> = SafetyNumber::between;
+
+/// A `HandleEntry` of mother account A for `alice` in network `net`, the
+/// rules, the network and the full-handle key it is checked under (spec
+/// 3.6.4). The clock of the check is the entry's `published_at`.
+struct HandleFixture {
+    bytes: Vec<u8>,
+    rules: HandleEntryRules,
+    network_id: NetworkId,
+    key: HandleIndexKey,
+}
+
+const HANDLE_NOW: u64 = 1_800_000_000;
+/// The hash inputs of a handle entry check, written out: `pq_key_hash` (30 +
+/// 1 + 2 592), the `AccountId` (20 + 33 + 1 + 32) and the full-handle key of
+/// `alice` (26 + 1 + 5 + 10).
+const HANDLE_ACCOUNT_HASHED_BYTES: usize = 2623 + 86;
+const HANDLE_FULL_KEY_HASHED_BYTES: usize = 42;
+
+fn handle_fixture() -> HandleFixture {
+    let account = pigeon_crypto::mothers::Account::of(pigeon_crypto::mothers::provisioning_a());
+    let name = HandleName::from_canonical(b"alice").unwrap();
+    let network_id = NetworkId::new(b"net".to_vec()).unwrap();
+    let bytes = account
+        .signer()
+        .handle_entry(&HandleEntryDraft {
+            kind: HandleKind::Entry,
+            name: &name,
+            network_id: &network_id,
+            version: 1,
+            clock_now: HANDLE_NOW,
+            supersedes: None,
+        })
+        .unwrap();
+    let key = HandleIndexKey::full_handle(&name, &HandleSuffix::of(account.keys().account_id()));
+    HandleFixture {
+        bytes,
+        rules: HandleEntryRules::new(ReservedNames::new(["root"]).unwrap(), 300),
+        network_id,
+        key,
+    }
+}
+
+/// Checks `bytes` against the fixture's network, key and clock, and returns
+/// the error (if any) with the work of the check alone.
+fn handle_check(fixture: &HandleFixture, bytes: &[u8]) -> (Option<HandleEntryError>, WorkCounts) {
+    let context = HandleEntryContext {
+        network_id: &fixture.network_id,
+        received_under: &fixture.key,
+        now: HANDLE_NOW,
+    };
+    let (result, counts) = counted(|| VerifiedHandleEntry::verify(bytes, &fixture.rules, &context));
+    (result.err(), counts)
+}
+
+/// The fixture's entry re-encoded after `change`, with its old signatures.
+fn handle_tampered(
+    fixture: &HandleFixture,
+    change: impl FnOnce(&mut SignedHandleEntry),
+) -> Vec<u8> {
+    let mut entry = SignedHandleEntry::decode(&fixture.bytes).unwrap();
+    change(&mut entry);
+    entry.encode()
+}
+
+const fn handle_work(
+    classical: u32,
+    post_quantum: u32,
+    key_checks: u32,
+    hashed: usize,
+) -> WorkCounts {
+    WorkCounts {
+        classical_signature_checks: classical,
+        post_quantum_signature_checks: post_quantum,
+        canonical_key_checks: key_checks,
+        hashed_bytes: hashed,
+    }
+}
+
+#[test]
+fn a_valid_handle_entry_costs_one_key_check_three_hashes_and_both_signatures() {
+    let fixture = handle_fixture();
+    assert_eq!(
+        handle_check(&fixture, &fixture.bytes),
+        (
+            None,
+            handle_work(
+                1,
+                1,
+                1,
+                HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+            )
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_whose_keys_do_not_hash_to_its_account_costs_no_signature_check() {
+    let fixture = handle_fixture();
+    let other = pigeon_crypto::mothers::account_keys_b().unwrap();
+    let claimed = handle_tampered(&fixture, |entry| {
+        entry.fields.account_id = *other.account_id().as_bytes();
+    });
+    assert_eq!(
+        handle_check(&fixture, &claimed),
+        (
+            Some(HandleEntryError::WrongAccount),
+            handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES)
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_another_pq_key_names_another_account_and_costs_no_signature_check() {
+    let fixture = handle_fixture();
+    let other = pigeon_crypto::mothers::account_keys_b().unwrap();
+    let swapped = handle_tampered(&fixture, |entry| {
+        *entry.fields.identity_pq_public_key = *other.identity_pq_public_key().as_bytes();
+    });
+    assert_eq!(
+        handle_check(&fixture, &swapped),
+        (
+            Some(HandleEntryError::WrongAccount),
+            handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES)
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_a_non_canonical_identity_key_costs_one_key_check_and_nothing_else() {
+    let fixture = handle_fixture();
+    let aliased = handle_tampered(&fixture, |entry| {
+        entry.fields.identity_public_key[32] |= 0x80; // bit 255 set: a second encoding
+    });
+    assert_eq!(
+        handle_check(&fixture, &aliased),
+        (Some(HandleEntryError::InvalidKey), handle_work(0, 0, 1, 0))
+    );
+}
+
+#[test]
+fn a_handle_entry_published_beyond_the_skew_costs_no_work() {
+    let fixture = handle_fixture();
+    let future = handle_tampered(&fixture, |entry| {
+        entry.fields.published_at = HANDLE_NOW + 301;
+    });
+    assert_eq!(
+        handle_check(&fixture, &future),
+        (Some(HandleEntryError::PublishedInFuture), NO_WORK)
+    );
+}
+
+#[test]
+fn a_handle_entry_under_another_key_costs_the_key_hashes_and_no_signature_check() {
+    let fixture = handle_fixture();
+    let name_key = HandleIndexKey::name(&HandleName::from_canonical(b"alicf").unwrap());
+    let context = HandleEntryContext {
+        network_id: &fixture.network_id,
+        received_under: &name_key,
+        now: HANDLE_NOW,
+    };
+    let (result, counts) =
+        counted(|| VerifiedHandleEntry::verify(&fixture.bytes, &fixture.rules, &context));
+    assert_eq!(result.err(), Some(HandleEntryError::WrongIndexKey));
+    // The name key of `alice`: 25 + 1 + 5 bytes.
+    assert_eq!(
+        counts,
+        handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES + 31)
+    );
+}
+
+#[test]
+fn a_handle_entry_without_its_pq_signature_is_refused_with_no_work() {
+    let fixture = handle_fixture();
+    let stripped = &fixture.bytes[..fixture.bytes.len() - 4627];
+    assert_eq!(
+        handle_check(&fixture, stripped),
+        (
+            Some(HandleEntryError::Encoding(
+                HandleEntryEncodingError::Truncated
+            )),
+            NO_WORK
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_a_bad_classical_signature_stops_before_the_pq_check() {
+    let fixture = handle_fixture();
+    let damaged = handle_tampered(&fixture, |entry| {
+        entry.signature = pigeon_crypto::mothers::flipped_signature(
+            &entry.signature,
+            pigeon_crypto::mothers::SignatureHalf::Classical,
+        );
+    });
+    assert_eq!(
+        handle_check(&fixture, &damaged),
+        (
+            Some(HandleEntryError::InvalidSignature),
+            handle_work(
+                1,
+                0,
+                1,
+                HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+            )
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_a_bad_or_empty_pq_signature_costs_both_checks_and_is_refused() {
+    let fixture = handle_fixture();
+    let flipped = handle_tampered(&fixture, |entry| {
+        entry.signature = pigeon_crypto::mothers::flipped_signature(
+            &entry.signature,
+            pigeon_crypto::mothers::SignatureHalf::PostQuantum,
+        );
+    });
+    let zeroed = handle_tampered(&fixture, |entry| {
+        entry.signature = RecordSignature::new(*entry.signature.classical(), Box::new([0; 4627]));
+    });
+    for damaged in [flipped, zeroed] {
+        assert_eq!(
+            handle_check(&fixture, &damaged),
+            (
+                Some(HandleEntryError::InvalidSignature),
+                handle_work(
+                    1,
+                    1,
+                    1,
+                    HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+                )
+            )
+        );
+    }
 }

@@ -1,0 +1,5 @@
+error[E0599]: no method named `identity_pq` found for reference `&DeviceAccount` in the current scope
+ --> tests/ui/fail/device_account_derives_no_pq_identity_key.rs:7:20
+  |
+7 |     let _ = handle.identity_pq();
+  |                    ^^^^^^^^^^^ method not found in `&DeviceAccount`

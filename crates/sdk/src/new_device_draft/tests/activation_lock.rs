@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The profile lock of an activation (card PS-866, holder decision SL-HOLD865,
-//! finding E7): the key file is written and the leftovers of an earlier
+//! The profile lock of an activation: the key file is written and the leftovers of an earlier
 //! activation are removed only under the lock of the database, so an
 //! activation never removes the key file of another creator; and the lock is
 //! handed to the opened profile, so no other handle takes it between the write
@@ -22,36 +21,37 @@ use std::{
 };
 
 use pigeon_platform::{
-    key_files::{KeyFileTarget, ReadError, SiblingFile, StagingPromotion, TargetRole},
+    key_files::{KeyFileTarget, SiblingFile, TargetRole},
     profile_lock::{LockError, ProfileLock},
 };
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::{
     activation::{
-        activate, activate_through, database_path, key_file_path, names, real_stat,
-        still_holds_everything,
+        Failing, Promotion, activate, activate_through, activate_with, database_path,
+        key_file_path, names, real_stat, still_holds_everything,
     },
     drafted, seed,
 };
 use crate::{
     new_device_draft::{ActivationError, activate::Ports},
     profile::{Profile, environment::Environment},
+    test_file_system::{FileOverrides, Forwarding},
 };
 
 /// The variable that makes [`creator_in_a_child_process`] run, naming the
 /// database it creates. Unset in every ordinary run of the test binary.
-const CREATOR_DATABASE: &str = "PIGEON_PS866_CREATOR_DATABASE";
+const CREATOR_DATABASE: &str = "PIGEON_ACTIVATION_LOCK_CREATOR_DATABASE";
 
 /// The full name of [`creator_in_a_child_process`] for `--exact`.
 const CREATOR_TEST: &str = "new_device_draft::tests::activation_lock::creator_in_a_child_process";
 
 /// What the creator prints once its key file is written and its database is
 /// not yet there; it then waits for a line on its standard input.
-const KEY_FILE_WRITTEN: &str = "PS866-CREATOR=key-file-written";
+const KEY_FILE_WRITTEN: &str = "ACTIVATION-LOCK-CREATOR=key-file-written";
 
 /// What the creator prints last, followed by `true` when its profile opened.
-const CREATOR_OPENED: &str = "PS866-CREATOR-OPENED=";
+const CREATOR_OPENED: &str = "ACTIVATION-LOCK-CREATOR-OPENED=";
 
 const CREATOR_PASSWORD: &str = "the password of the other creator";
 
@@ -60,15 +60,7 @@ const CREATOR_PASSWORD: &str = "the password of the other creator";
 /// waits for a line (or the end) of standard input.
 struct StopsAfterTheKeyFile;
 
-impl FileSystem for StopsAfterTheKeyFile {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for StopsAfterTheKeyFile {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         let is_the_key_file = target.role() == TargetRole::Sibling(SiblingFile::KeyFile);
         let created = PlatformFiles.create_new_atomically(target, bytes);
@@ -79,49 +71,6 @@ impl FileSystem for StopsAfterTheKeyFile {
             io::stdin().lock().read_line(&mut line)?;
         }
         created
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -138,7 +87,7 @@ fn creator_in_a_child_process() {
         Path::new(&database),
         CREATOR_PASSWORD.as_bytes(),
         &seed(),
-        &StopsAfterTheKeyFile,
+        &Forwarding(StopsAfterTheKeyFile),
         &Environment::without_raise(),
     );
     println!("{CREATOR_OPENED}{}", opened.is_ok());
@@ -161,7 +110,7 @@ fn read_until(output: &mut BufReader<ChildStdout>, marker: &str) -> String {
     }
 }
 
-/// Finding E7, the exploit: a creator in another process has written its key
+/// The exploit: a creator in another process has written its key
 /// file and not yet its database; an activation at the same path sees no
 /// database. It must neither remove nor replace the creator's key file, and
 /// it changes nothing (the draft stays whole); the creator then finishes.
@@ -315,5 +264,65 @@ fn a_database_that_appears_before_the_lock_is_taken_is_refused_under_it() {
         fs::read(key_file_path(&database)).unwrap(),
         b"their key file"
     );
+    assert!(still_holds_everything(&drafted));
+}
+
+#[test]
+fn losing_the_key_file_race_is_already_exists_and_leaves_no_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+    let failing = Forwarding(Failing {
+        create_new: Some(io::ErrorKind::AlreadyExists),
+        promote: Promotion::Real,
+    });
+
+    let result = activate_with(&drafted, &database, &failing);
+
+    assert!(matches!(result, Err(ActivationError::AlreadyExists)));
+    assert_eq!(names(&directory), Vec::<String>::new());
+    assert!(still_holds_everything(&drafted));
+}
+
+/// What the creator that wins the race for the key file has written.
+const KEY_FILE_OF_THE_WINNER: &[u8] = b"the key file of the winner";
+
+/// The real file system, except that another creator wins the race for the key
+/// file: its file appears right before the exclusive create of this one, which
+/// then finds it there.
+struct AnotherCreatorWinsTheKeyFile;
+
+impl FileOverrides for AnotherCreatorWinsTheKeyFile {
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
+            PlatformFiles.create_new_atomically(target, KEY_FILE_OF_THE_WINNER)?;
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+}
+
+/// At the lost race: the key file that is there
+/// is the one of the winner, so the activation removes only its own staging
+/// file; the cleanup of a creation that did not finish would remove the key
+/// file of the winner.
+#[test]
+fn losing_the_key_file_race_leaves_the_key_file_of_the_winner() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+
+    let result = activate_with(
+        &drafted,
+        &database,
+        &Forwarding(AnotherCreatorWinsTheKeyFile),
+    );
+
+    assert!(matches!(result, Err(ActivationError::AlreadyExists)));
+    assert_eq!(
+        fs::read(key_file_path(&database)).unwrap(),
+        KEY_FILE_OF_THE_WINNER
+    );
+    assert_eq!(names(&directory), ["profile.db.rootkey"]);
     assert!(still_holds_everything(&drafted));
 }

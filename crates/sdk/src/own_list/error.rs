@@ -6,7 +6,7 @@
 use pigeon_core::error::CoreError;
 use pigeon_crypto::error::RecordError;
 
-use crate::error::{SdkError, TransportError};
+use crate::error::{RecordCause, SdkError, TransportError};
 
 /// The ways [`super::publish_own_device_list`] ends without a list taken.
 #[derive(Debug)]
@@ -43,6 +43,19 @@ pub(crate) enum OwnListError {
     Sdk(SdkError),
 }
 
+/// An [`OwnListError`] with the one fact the front ends need: whether a keep of
+/// the publication returned `Ok` (spec section 3.2, "A revocation that no node
+/// confirmed"). The engine sets it right after the keep, so it is not read
+/// from the variant and holds for every error that follows the keep.
+#[derive(Debug)]
+pub(crate) struct PublishFailure {
+    /// Why the publication ended.
+    pub(crate) error: OwnListError,
+    /// Whether a keep of this publication returned `Ok`: the signed list is
+    /// kept on this device whatever a node answered.
+    pub(crate) kept: bool,
+}
+
 impl From<SdkError> for OwnListError {
     fn from(error: SdkError) -> Self {
         Self::Sdk(error)
@@ -60,16 +73,20 @@ impl From<OwnListError> for SdkError {
     fn from(error: OwnListError) -> Self {
         match error {
             OwnListError::Sdk(error) => error,
-            OwnListError::ServedInvalid(record) => Self::PeerRecord(record),
+            OwnListError::ServedInvalid(record) => Self::PeerRecord(RecordCause(record)),
             OwnListError::DeviceListMissing(error) | OwnListError::Refused(error) => error.into(),
             OwnListError::Signing(error) => Self::from_join_signing(error),
-            OwnListError::DeviceIdTaken => Self::OwnRecordInvalid(RecordError::DeviceIdTaken(0)),
+            OwnListError::DeviceIdTaken => {
+                Self::OwnRecordInvalid(RecordCause(RecordError::DeviceIdTaken(0)))
+            }
             OwnListError::WrongWitness
             | OwnListError::DeadlineOver
             | OwnListError::StaleNotConfirmed
             | OwnListError::ConflictNotResolved
             | OwnListError::VersionFloorNotReached
-            | OwnListError::OutcomeUnknown => Self::OwnRecordInvalid(RecordError::InvalidJoinState),
+            | OwnListError::OutcomeUnknown => {
+                Self::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState))
+            }
         }
     }
 }

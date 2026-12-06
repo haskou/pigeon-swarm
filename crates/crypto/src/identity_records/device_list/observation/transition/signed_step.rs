@@ -3,7 +3,7 @@
 //! 0027 section 2.2 step 3): a list the path already verified
 //! ([`ObservedTransition::observe_verified`], with no intended change), or the
 //! list a gated operation just signed with the change its signer recorded
-//! ([`ObservedTransition::observe_kept`], card PS-829).
+//! ([`ObservedTransition::observe_kept`]).
 
 use super::super::super::DeviceSet;
 use super::super::anchor::OwnDeviceAnchor;
@@ -11,13 +11,15 @@ use super::super::error::ObservationError;
 use super::super::intended::IntendedChange;
 use super::super::observed_set::ObservedSet;
 use super::super::step::Step;
-use super::{ObservedTransition, validated};
+use super::ObservedTransition;
 use crate::account::AccountId;
 
 /// The step over the list of `account_id` with `devices` at `version`,
 /// against `observed` and `anchor`, with the `exempt` change.
 pub(super) fn observe_signed(
-    (account_id, devices, version): (&AccountId, &DeviceSet, u64),
+    account_id: &AccountId,
+    devices: &DeviceSet,
+    version: u64,
     observed: &ObservedSet,
     anchor: &OwnDeviceAnchor,
     exempt: &IntendedChange,
@@ -25,7 +27,6 @@ pub(super) fn observe_signed(
     if observed.account_id() != account_id {
         return Err(ObservationError::WrongAccount);
     }
-    let received = validated(&devices.entries())?;
     anchor.check_against(observed)?;
     let step = Step {
         observed,
@@ -33,6 +34,6 @@ pub(super) fn observe_signed(
         exempt,
         version,
     };
-    let outcome = step.run(&received, || Ok(()))?;
+    let outcome = step.run(devices, || Ok(()))?;
     Ok(ObservedTransition::of(observed, anchor, outcome, version))
 }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `test-support` features of `pigeon-platform` and `pigeon-crypto`
-//! ([`Rule::PlatformTestSupport`], [`Rule::CryptoTestSupport`]).
+//! The `test-support` features of `pigeon-platform`, `pigeon-crypto` and
+//! `pigeon-sdk` ([`Rule::PlatformTestSupport`], [`Rule::CryptoTestSupport`],
+//! [`Rule::SdkTestSupport`]).
 //!
-//! `pigeon-platform` exposes its test doubles (`FixedClock`, `ManualClock`) and
+//! `pigeon-platform` exposes its test doubles (`FixedClock`, `ManualClock`),
 //! `pigeon-crypto` its test-only constructors
-//! (`TemporaryIdentity::generate_with_registration_id`) behind a `test-support`
-//! feature. A product build must never compile them, so the feature may be
-//! enabled from `[dev-dependencies]` only.
+//! (`TemporaryIdentity::generate_with_registration_id`) and `pigeon-sdk` the
+//! device-key accessor of its integration tests (`Profile::device_key_for_test`)
+//! behind a `test-support` feature. A product build must never compile them, so
+//! the feature may be enabled from `[dev-dependencies]` only.
 //!
 //! `cargo metadata` lists one entry per dependency kind and target, with
 //! `package = "…"` renames and `workspace = true` inheritance already
@@ -38,28 +40,29 @@ use std::collections::BTreeSet;
 pub(crate) struct Guarded {
     /// The package that owns the feature.
     crate_name: &'static str,
-    /// The feature that compiles the test-only items.
-    feature: &'static str,
     /// The rule reported for this crate.
     rule: Rule,
     /// What the feature exposes, for the report.
     exposes: &'static str,
 }
 
-/// The guarded crates: the platform test doubles (PS-135) and the crypto
-/// test-only constructors (PS-611).
+/// The guarded crates: the platform test doubles, the crypto test-only
+/// constructors and the sdk device-key accessor.
 const GUARDED: &[Guarded] = &[
     Guarded {
         crate_name: rules::PLATFORM_CRATE,
-        feature: rules::PLATFORM_TEST_SUPPORT_FEATURE,
         rule: Rule::PlatformTestSupport,
         exposes: "the test doubles",
     },
     Guarded {
         crate_name: rules::CRYPTO_CRATE,
-        feature: rules::CRYPTO_TEST_SUPPORT_FEATURE,
         rule: Rule::CryptoTestSupport,
         exposes: "the test-only constructors",
+    },
+    Guarded {
+        crate_name: rules::SDK_CRATE,
+        rule: Rule::SdkTestSupport,
+        exposes: "the device-key accessor",
     },
 ];
 
@@ -75,7 +78,7 @@ pub(crate) fn enabling_features(
     members: &[Member<'_>],
     guarded: &Guarded,
 ) -> Result<BTreeSet<String>, Error> {
-    let mut reaching = BTreeSet::from([guarded.feature.to_owned()]);
+    let mut reaching = BTreeSet::from([rules::TEST_SUPPORT_FEATURE.to_owned()]);
     let Some(guarded_member) = members
         .iter()
         .find(|member| member.name == guarded.crate_name)

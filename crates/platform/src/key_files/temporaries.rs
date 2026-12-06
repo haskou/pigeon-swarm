@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The temporary files beside a key file or a locator (card PS-871, holder
-//! decision SL-HOLD-PS871; review SL-PS865 follow-up F1).
+//! The temporary files beside a key file or a locator (ADR 0008 section 2.10).
 //!
-//! A rewrite writes `<file>.tmp` and a creation writes `<file>.tmp-<digits>`. A
-//! crash, or a failed unlink after the hard link of a creation, leaves such a
-//! file behind, and it holds a sealed wrap. So [`swept_path`], the one way the
-//! mutators of a target reach its file, removes them first:
+//! A rewrite writes `<file>.tmp` and a creation writes `<file>.tmp-<digits>`. A crash leaves
+//! such a file behind, and it holds a sealed wrap. So [`swept_path`], the one way the mutators
+//! of a target reach its file, removes them first:
 //!
-//! - before a removal, and a failure keeps the file. The invariant is that a
-//!   file that is gone has no temporary left. The other order is a dead end: a
-//!   crash after the key file went leaves a profile that cannot open, its
-//!   deletion is out of reach and the wrap stays for good. This one leaves the
-//!   key file, and the removal can be repeated;
-//! - before a rewrite, and a failure leaves the file unchanged. The temporary of
-//!   a creation can be a second link of the first key file. A password change
-//!   or a KDF raise renames a new inode over the key file, the link keeps the
-//!   wrap under the old password or weaker parameters, and the root key does not
-//!   change (spec section 3.3, ADR 0002 section 2.7: a password change only
-//!   re-wraps the root key).
+//! - before a removal, and a failure keeps the file. The invariant is that a file that is gone
+//!   has no temporary left;
+//! - before a rewrite, and a failure leaves the file unchanged.
 //!
-//! **The binding rule.** The name removed is always rebuilt from the path of the
-//! target and the digits found, never taken from the listing. The listing is
-//! compared ignoring ASCII case, because a profile whose database is absent
-//! keeps the file name as it was spelled: on a volume that folds case, `WORK.db`
-//! finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap
-//! and report success. Removing the listed name would, on a volume that does not
-//! fold, remove the temporary of another profile, `Work.db`. The rebuilt name
-//! goes on the first volume and is not found on the second, where the file of
-//! the other profile stays.
-//!
-//! The digits are never parsed, so no number is too long and leading zeros
-//! match. The bytes of a temporary are never read. Every sweep holds the profile
-//! lock, so no writer of this file is in flight.
+//! **The binding rule.** The name removed is always rebuilt from the path of the target and the
+//! digits found, never taken from the listing. The listing is compared ignoring ASCII case. The
+//! digits are never parsed, so no number is too long and leading zeros match. The bytes of a
+//! temporary are never read. Every sweep holds the profile lock, so no writer of this file is
+//! in flight.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -174,7 +156,7 @@ mod tests {
 
     fn plant(directory: &Path, names: &[&str]) {
         for name in names {
-            fs::write(directory.join(name), b"sealed wrap").expect("plant");
+            crate::test_files::write(directory.join(name), b"sealed wrap").expect("plant");
         }
     }
 
@@ -284,7 +266,9 @@ mod tests {
     fn plant_a_name_that_is_not_text(directory: &Path) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt as _;
         let path = directory.join(OsStr::from_bytes(b"profile.db.rootkey.tmp-\xff"));
-        fs::write(&path, b"sealed wrap").ok().map(|()| path)
+        crate::test_files::write(&path, b"sealed wrap")
+            .ok()
+            .map(|()| path)
     }
 
     #[test]
@@ -324,9 +308,9 @@ mod tests {
     /// Whether `directory` is on a volume that folds ASCII case.
     fn volume_folds_case(directory: &Path) -> bool {
         let probe = directory.join("CaseProbe");
-        fs::write(&probe, b"").expect("probe");
+        crate::test_files::write(&probe, b"").expect("probe");
         let folds = directory.join("caseprobe").exists();
-        fs::remove_file(&probe).expect("remove the probe");
+        crate::test_files::remove_file(&probe).expect("remove the probe");
         folds
     }
 
@@ -335,7 +319,7 @@ mod tests {
         let (directory, mut lock) = locked_profile();
         let folds = volume_folds_case(directory.path());
         let spelled = directory.path().join("Profile.db.rootkey.tmp-3");
-        fs::write(&spelled, b"sealed wrap").expect("plant");
+        crate::test_files::write(&spelled, b"sealed wrap").expect("plant");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("remove");
 
@@ -345,15 +329,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_at_a_temporary_name_goes_and_its_target_stays() {
-        use std::os::unix::fs::symlink;
         let (directory, mut lock) = locked_profile();
         let elsewhere = tempfile::tempdir().expect("tempdir");
         let linked = elsewhere.path().join("linked");
-        fs::write(&linked, b"not ours").expect("write");
+        crate::test_files::write(&linked, b"not ours").expect("write");
         let live = directory.path().join("profile.db.rootkey.tmp-3");
         let dangling = directory.path().join("profile.db.rootkey.tmp-4");
-        symlink(&linked, &live).expect("symlink");
-        symlink(elsewhere.path().join("missing"), &dangling).expect("symlink");
+        crate::test_files::symlink(&linked, &live).expect("symlink");
+        crate::test_files::symlink(elsewhere.path().join("missing"), &dangling).expect("symlink");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("remove");
 
@@ -378,9 +361,9 @@ mod tests {
         };
         for number in 0..TEMPORARIES {
             if is_directory(number) {
-                fs::create_dir(path_of(number)).expect("directory");
+                crate::test_files::create_dir(path_of(number)).expect("directory");
             } else {
-                fs::write(path_of(number), b"sealed wrap").expect("plant");
+                crate::test_files::write(path_of(number), b"sealed wrap").expect("plant");
             }
         }
 
@@ -393,13 +376,14 @@ mod tests {
         }
     }
 
-    /// Case 9b (review SL-PS871 item 1, holder E8): a failure on the fixed
+    /// A failure on the fixed
     /// temporary is a failure too, and the numbered ones are still tried.
     #[test]
     fn a_directory_at_the_fixed_temporary_keeps_the_file_and_the_numbered_ones_go() {
         let (directory, mut lock) = locked_profile();
         plant(directory.path(), &[KEY_FILE, "profile.db.rootkey.tmp-3"]);
-        fs::create_dir(directory.path().join("profile.db.rootkey.tmp")).expect("directory");
+        crate::test_files::create_dir(directory.path().join("profile.db.rootkey.tmp"))
+            .expect("directory");
 
         let removal = remove(lock.sibling_target(SiblingFile::KeyFile));
 
@@ -414,11 +398,12 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let (directory, mut lock) = locked_profile();
         plant(directory.path(), &[KEY_FILE]);
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o300)).expect("chmod");
+        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o300))
+            .expect("chmod");
         // Root reads a directory of any mode: then there is nothing to prove.
         let refused = fs::read_dir(directory.path()).is_err();
         let removal = refused.then(|| remove(lock.sibling_target(SiblingFile::KeyFile)));
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
             .expect("chmod back");
 
         if let Some(removal) = removal {
@@ -434,7 +419,7 @@ mod tests {
     #[test]
     fn a_directory_that_is_gone_is_not_a_failure() {
         let (directory, mut lock) = locked_profile();
-        fs::remove_dir_all(directory.path()).expect("remove the directory");
+        crate::test_files::remove_dir_all(directory.path()).expect("remove the directory");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("nothing is there");
     }
@@ -473,7 +458,7 @@ mod tests {
         let key_file = directory.path().join(KEY_FILE);
         let link = directory.path().join("profile.db.rootkey.tmp-12");
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"old wrap").expect("write");
-        fs::hard_link(&key_file, &link).expect("the link a crash leaves");
+        crate::test_files::hard_link(&key_file, &link).expect("the link a crash leaves");
 
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"new wrap").expect("rewrite");
 
@@ -486,7 +471,8 @@ mod tests {
         let (directory, mut lock) = locked_profile();
         let key_file = directory.path().join(KEY_FILE);
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"old wrap").expect("write");
-        fs::create_dir(directory.path().join("profile.db.rootkey.tmp-12")).expect("directory");
+        crate::test_files::create_dir(directory.path().join("profile.db.rootkey.tmp-12"))
+            .expect("directory");
 
         let rewrite = write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"new wrap");
 

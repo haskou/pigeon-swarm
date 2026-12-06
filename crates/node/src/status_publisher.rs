@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Publishes the node's health status (PS-099): the adapter between the
+//! Publishes the node's health status: the adapter between the
 //! running node and the file `pigeon-node health` reads.
 //!
 //! It follows the node's [`NodeEvent`]s to know how many listen addresses are
 //! active, probes the store with [`MailboxStore::check_writable`], counts the
-//! registered mailboxes against the admission policy (PS-151), and rewrites
+//! registered mailboxes against the admission policy, and rewrites
 //! the status file whenever the listen set changes and on every interval. A
 //! node that hangs or dies stops refreshing, so its status goes stale.
 
@@ -12,6 +12,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use libp2p::Multiaddr;
 use pigeon_crypto::clock::Clock;
+use pigeon_platform::error_chain::chain_text;
 use tokio::{sync::mpsc, time::MissedTickBehavior};
 
 use crate::{
@@ -82,7 +83,7 @@ impl StatusPublisher {
             Ok(()) => true,
             Err(err) => {
                 if self.store_was_writable {
-                    tracing::error!(%err, "the store is not writable");
+                    tracing::error!(error = %chain_text(&err), "the store is not writable");
                 }
                 false
             }
@@ -118,7 +119,7 @@ impl StatusPublisher {
             }
             Err(err) => {
                 if self.count_was_readable {
-                    tracing::error!(%err, "cannot count the registered mailboxes");
+                    tracing::error!(error = %chain_text(&err), "cannot count the registered mailboxes");
                 }
                 self.count_was_readable = false;
             }
@@ -171,7 +172,7 @@ mod tests {
 
     use pigeon_crypto::mailbox_registration::MailboxRegistration;
     use pigeon_platform::clock::SystemClock;
-    use pigeon_proto::mailbox::MailboxId;
+    use pigeon_proto::mailbox_id::MailboxId;
 
     use super::*;
     use crate::{
@@ -187,6 +188,7 @@ mod tests {
     const LIMITS: StoreLimits = StoreLimits {
         max_total_bytes: 100,
         max_blobs_per_mailbox: 3,
+        mailbox_slots: None,
     };
     const MAX_AGE: u64 = 15;
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0014 — Transport of the identity records, the device bundles and the one-time prekeys
 
-Corpus of valid anchors (PS-329). Headings are copied in shape from `docs/security/threat-model.md`, ADR 0014 and
+Corpus of valid anchors. Headings are copied in shape from `docs/security/threat-model.md`, ADR 0014 and
 `docs/architecture/v1-design.md`; `links.md` links every one of them across files, and the links below do it in the
 same file.
 
@@ -61,7 +61,7 @@ Sub setext
 <a id="after-long-fence"></a>
 <a id="legacy-anchor"></a>
 <a name="old-name"></a>
-<a class="x" href="#unused" id='single-quoted'></a>
+<a class="x" href="#single-quoted" id='single-quoted'></a>
 
 - [what is protected](#1-what-is-protected)
 - [2.1](#21-network-and-node-attackers)

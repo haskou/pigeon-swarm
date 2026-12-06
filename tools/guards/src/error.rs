@@ -43,7 +43,7 @@ pub enum Error {
         /// Its standard error, unchanged.
         stderr: String,
     },
-    /// `cargo metadata` with dependencies (the kinds of locked packages, PS-376)
+    /// `cargo metadata` with dependencies (the kinds of locked packages)
     /// exited with an error, typically because a locked package is not in
     /// the local cargo cache.
     #[error(
@@ -111,7 +111,7 @@ pub enum Error {
     /// A member directory without Rust files, so the source checks would
     /// pass vacuously.
     #[error(
-        "{crate_name}: no Rust files found under {}: the source checks would pass vacuously",
+        "{crate_name}: no tracked Rust file found under {}: the source checks would pass vacuously",
         directory.display()
     )]
     NoRustFiles {
@@ -119,6 +119,14 @@ pub enum Error {
         crate_name: String,
         /// Its directory.
         directory: PathBuf,
+    },
+    /// The tracked files of a scan root cannot be listed, so no source scan could say what it read.
+    #[error("cannot list the tracked files of {}: {reason}", root.display())]
+    TrackedFiles {
+        /// The scan root.
+        root: PathBuf,
+        /// What went wrong.
+        reason: String,
     },
     /// A file or directory the guard must read cannot be read.
     #[error("cannot {action} {}: {source}", path.display())]
@@ -141,18 +149,6 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// The allow-list of native cryptographic toolkits
-    /// (`tools/guards/crypto-exceptions.txt`) is malformed, or an entry
-    /// names something the workspace does not have.
-    #[error("{}:{line}: crypto exception list: {reason}", path.display())]
-    CryptoExceptions {
-        /// The allow-list file.
-        path: PathBuf,
-        /// 1-based line of the entry.
-        line: usize,
-        /// What is wrong.
-        reason: String,
-    },
     /// A `dependencies` entry of `Cargo.lock` names no package, or more than one.
     #[error("{}:{line}: Cargo.lock: {reason}", path.display())]
     LockDependency {
@@ -163,45 +159,10 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// A member is not a source-less package of `Cargo.lock`, so the lock
-    /// does not describe this workspace.
-    #[error(
-        "Cargo.lock does not list workspace member {crate_name} {version} as a local package: the lock is stale (any `--locked` cargo command shows why)"
-    )]
-    MemberNotInLock {
-        /// The member.
-        crate_name: String,
-        /// Its version.
-        version: String,
-    },
-    /// The line counter of the file-size rule could not be started
-    /// (`python3` missing, or the script path is wrong).
-    #[error("cannot run the line counter {}: {source}", script.display())]
-    LineCounterNotStarted {
-        /// The script.
-        script: PathBuf,
-        /// The operating system error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// The line counter failed (exit code other than 0 and 1), so the file
-    /// sizes are unknown. This is never a pass.
-    #[error("the line counter {} failed ({status}):\n{stderr}", script.display())]
-    LineCounterFailed {
-        /// The script.
-        script: PathBuf,
-        /// Its exit status, as text.
-        status: String,
-        /// Its standard error, unchanged.
-        stderr: String,
-    },
     /// `tools/guards/keylint/suppression-sites.txt` does not parse. The lint-suppression scan cannot
-    /// tell which files may suppress a guarded lint, so the run stops (PS-833).
+    /// tell which files may suppress a guarded lint, so the run stops.
     #[error("tools/guards/keylint/suppression-sites.txt is not a valid table: {0}")]
     SuppressionSites(String),
-    /// The line counter printed something the guard does not understand.
-    #[error("the line counter printed an unexpected line: {0:?}")]
-    LineCounterOutput(String),
 }
 
 impl Error {

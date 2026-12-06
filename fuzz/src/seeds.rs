@@ -17,7 +17,9 @@ use zbus::{Message, ObjectPath, Variant};
 use crate::frame::SERIAL_MARKER;
 use crate::message_target::selector_of;
 use crate::reply_target::STEPS;
-use crate::script::{CLIENT_NAME, FIXED_TAG, MARK_SERVICE, MARKER_VALUE, SERVICE_OWNER};
+use crate::script::{
+    CLIENT_NAME, FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, SERVICE_OWNER, WITNESS,
+};
 
 /// The variable `just fuzz-run` names the corpus folder in.
 pub const SEED_FOLDER_VARIABLE: &str = "PIGEON_FUZZ_SEED_DIR";
@@ -41,8 +43,23 @@ pub const SASL_ANSWERS: [&[u8]; 5] = [
     b"\n",
 ];
 
+/// The input of harness fault H1 (`docs/security/fuzzing.md`, "Harness faults"; artifact
+/// `crash-9c86efaae9de08c33e859b23a25418c2f03719ad` of the 2026-11-22 run): a create, step 7, an error
+/// frame whose header claims about 9 MiB. A signal had interrupted a read of the fake bus during the
+/// honest prepare of its create chain; the bytes themselves never reach that prepare. Kept as a seed so
+/// every run starts from it again.
+pub const HARNESS_FAULT_H1_INPUT: &[u8] = &[
+    0x02, 0x07, 0x00, 0x6c, 0x03, 0x00, 0x01, 0x09, 0x00, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00, 0x05,
+    0x01, 0x8f, 0x00, 0xa1, 0x5e, 0xa1, 0x5e, 0x07, 0x2e, 0x72, 0x6f, 0x72, 0x2e, 0x4e, 0x6f, 0x53,
+    0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0xfe, 0x00, 0x00, 0x05, 0x01, 0x75, 0x00, 0xa1, 0x5e, 0xa1,
+    0x5e, 0x07, 0x01, 0x73, 0x00, 0x04, 0x2b, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xbe, 0x65, 0x65,
+    0x64, 0x00,
+];
+
 /// The knobs every operation is seeded with, honestly, at a step that reaches nothing.
-pub const KNOB_SEEDS: [u8; 9] = [0, 1, 2, 3, 0b100, 0b1000, 0b1_0000, 0b10_0000, 0b11_1000];
+pub const KNOB_SEEDS: [u8; 11] = [
+    0, 1, 2, 3, 0b100, 0b1000, 0b1_0000, 0b10_0000, 0b11_1000, 0b100_0000, 0b101_1000,
+];
 
 fn path(text: &'static str) -> ObjectPath<'static> {
     ObjectPath::from_static_str_unchecked(text)
@@ -96,6 +113,15 @@ pub fn reply_frames(endian: Endian) -> zbus::Result<Vec<Message>> {
                 .build(&"seed")?,
         );
     }
+    // The two readings of a mark search at either end of the mark window (spec section 3.15.5, The
+    // bus), after the error names so the indices above stay: the mark only in the locked list, and
+    // the mark unlocked.
+    frames.push(reply().build(&(Vec::<ObjectPath<'_>>::new(), vec![path(MARK_PATHS[0])]))?);
+    frames.push(reply().build(&(vec![path(MARK_PATHS[0])], Vec::<ObjectPath<'_>>::new()))?);
+    // The witness search (spec section 3.15.5, The witness of a name), last so the indices above stay:
+    // one unlocked witness, and a witness only in the locked list.
+    frames.push(reply().build(&(vec![path(WITNESS)], Vec::<ObjectPath<'_>>::new()))?);
+    frames.push(reply().build(&(Vec::<ObjectPath<'_>>::new(), vec![path(WITNESS)]))?);
     Ok(frames)
 }
 
@@ -122,7 +148,8 @@ pub fn parser_seeds() -> zbus::Result<Vec<Vec<u8>>> {
 }
 
 /// The seeds of `secret_service_reply`: every operation at every step with every frame, the SASL
-/// answers at step 0, and every operation honest with each knob at a step that reaches nothing.
+/// answers at step 0, every operation honest with each knob at a step that reaches nothing, and the
+/// input of harness fault H1.
 ///
 /// # Errors
 ///
@@ -143,6 +170,7 @@ pub fn reply_seeds() -> zbus::Result<Vec<Vec<u8>>> {
             seeds.push(vec![operation, STEPS - 1, knobs]);
         }
     }
+    seeds.push(HARNESS_FAULT_H1_INPUT.to_vec());
     Ok(seeds)
 }
 

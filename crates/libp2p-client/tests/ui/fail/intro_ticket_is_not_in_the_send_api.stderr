@@ -1,0 +1,29 @@
+error[E0624]: method `take_intro_ticket` is private
+  --> tests/ui/fail/intro_ticket_is_not_in_the_send_api.rs:12:23
+   |
+12 |       let ticket = node.take_intro_ticket(device).await;
+   |                         ^^^^^^^^^^^^^^^^^ private method
+   |
+  ::: src/libp2p_node/intro.rs
+   |
+   | /     async fn take_intro_ticket(
+   | |         &mut self,
+   | |         device: &RemoteDevice,
+   | |     ) -> Result<IntroTicket, IntroSendError> {
+   | |____________________________________________- private method defined here
+
+error[E0624]: method `put_intro_blob` is private
+  --> tests/ui/fail/intro_ticket_is_not_in_the_send_api.rs:13:18
+   |
+13 |       let _ = node.put_intro_blob(device, ticket.unwrap(), vec![0; 5000]).await;
+   |                    ^^^^^^^^^^^^^^ private method
+   |
+  ::: src/libp2p_node/intro.rs
+   |
+   | /     async fn put_intro_blob(
+   | |         &mut self,
+   | |         device: &RemoteDevice,
+   | |         ticket: IntroTicket,
+   | |         blob: Vec<u8>,
+   | |     ) -> Result<(), IntroSendError> {
+   | |___________________________________- private method defined here

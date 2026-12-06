@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Plants one use of every seed entry of `crates/core/clippy.toml`; see
+# `every_core_seed_row_fires_exactly_once_on_its_planted_use` in tests/clippy_bans.rs. `pigeon-core` has
+# no unit that plants its own entries from outside, so the test renders the rows of its member
+# configuration as the configuration of this member and plants each entry once, as a call.
+[package]
+name = "seed-bans"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pigeon-crypto = { path = "../../deps/pigeon-crypto" }
+seed-bans-core = { path = "../../deps/seed-bans-core" }

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The type rows of the fixture crate: one entry per line, the key rows end in the key marker.
+disallowed-types = [
+  { path = "fake_keys::curve::PublicKey", reason = "a key type (libsignal key ban)" },
+  { path = "fake_keys::curve::PrivateKey", reason = "a key type (libsignal key ban)" },
+  { path = "fake_keys::curve::KeyPair", reason = "a key type (libsignal key ban)" },
+  { path = "fake_keys::curve::CompressedKey", reason = "an alias of a key type (libsignal key ban)" },
+  { path = "fake_keys::curve::Sealed", reason = "a trait with a key type (libsignal key ban)" },
+  { path = "fake_keys::curve::Sealed::PublicKey", reason = "an associated key type (libsignal key ban)" },
+]

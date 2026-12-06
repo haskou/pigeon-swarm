@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private curve scalar behind `MailboxKey`, `MailboxWriteKey` and
 //! `ReceivedWriteKey` (ADR 0021 sections 2.1, 2.5 and 2.9, ADR 0013 rows 26, 27
-//! and 30).
+//! and 30): one crate-private type for hedged generation, opening a sealed key,
+//! the public half and an `XEdDSA` signature. Each public key type wraps it
+//! with its own signing domains, and none exposes the bytes.
 //!
-//! One crate-private type holds the 32 bytes and does the jobs the keys share:
-//! hedged generation, the opening of a sealed key, the public half and an
-//! `XEdDSA` signature. The public key types wrap it, so each has its own type
-//! and its own list of signing domains (a mailbox key never signs for the write
-//! key and the other way round), and none exposes the bytes.
-//!
-//! **This file owns the key block (card PS-741).** A scalar is made hedged
-//! with the profile's `HK` ([`CurveScalar::generate`], which takes the root
-//! key itself, never an `Option`) or decrypted from its sealed record
-//! ([`CurveScalar::open_sealed`]) straight into its zeroizing block, inside
-//! this file: no writable block ever leaves it (`zeroed` and `fill_in_place`
-//! are private here). There is no OS-only constructor; the OS-only keys of the
-//! constant-work stand-ins are other types (`crate::mailbox_stand_in`). The
-//! content of this file is held by its reviewed digest in
-//! `tests/capability_files.txt`.
+//! This file owns the key block: a scalar is made hedged with `HK`
+//! ([`CurveScalar::generate`], which takes the root key, never an `Option`) or
+//! decrypted from its sealed record ([`CurveScalar::open_sealed`]) straight
+//! into its zeroizing block; no writable block leaves the file (`zeroed` and
+//! `fill_in_place` are private). There is no OS-only constructor; the stand-ins
+//! are other types (`crate::mailbox_stand_in`). This file is held by its digest
+//! in `tests/capability_files.txt`. Notes: ADR 0013 section 3.9,
+//! `mailbox_scalar.rs`.
 
 use pigeon_platform::clock::Clock;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
@@ -45,14 +40,13 @@ pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
 /// The permission to open a scalar sealed under the root key
 /// (`local_protection::seal::scalar::open_scalar_under_root_key`), with the
 /// record of that kind: the opener chooses the label from the variant, and no
-/// caller passes an AAD (card PS-863). Each variant holds
+/// caller passes an AAD. Each variant holds
 /// a token whose field is private to the file of its key type
 /// ([`MailboxKeyOpening`] in `mailbox_key.rs`, [`MailboxWriteKeyOpening`] in
 /// `mailbox_write_key.rs`, [`ReceivedWriteKeyOpening`] in
 /// `received_write_key.rs`), so only the `open_sealed` of those three types can
 /// open one: no other module of the crate decrypts a record sealed under the
-/// root key through this file (cards PS-741 and PS-864, the pattern of
-/// `device_auth::SealedKeyOpening`).
+/// root key through this file (the pattern of `device_auth::SealedKeyOpening`).
 #[expect(
     clippy::enum_variant_names,
     reason = "each variant is named after the key type that asks"
@@ -115,7 +109,7 @@ impl CurveScalar {
     /// new value, inside this file, and the value is returned only when the
     /// AES-256-GCM tag verifies and its public half is `public_key`; otherwise
     /// the block is dropped, and so wiped, before the error leaves. No caller
-    /// ever gets a writable block (security-lead finding R1 on PS-743).
+    /// ever gets a writable block.
     ///
     /// # Errors
     ///
@@ -149,7 +143,7 @@ impl CurveScalar {
     /// A scalar from the operating system generator alone, for tests only:
     /// compiled for the unit tests of this crate and with the `test-support`
     /// feature, which a product build never enables (`tools/guards` rule
-    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `crypto-test-support`, `tools/dev/product-member-check.sh` and
     /// `tools/dev/product-artifact-check.sh`).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn generate_for_tests() -> Self {
@@ -186,7 +180,7 @@ impl CurveScalar {
     /// A scalar from 32 bytes that a verified session delivered, copied
     /// straight into the zeroizing block. Not a key by itself: the one way it
     /// becomes one is `ReceivedWriteKey::from_grant_bytes`, for the grant reader
-    /// of `write_grant.rs` (ADR 0021 section 2.5, card PS-864). It never becomes
+    /// of `write_grant.rs` (ADR 0021 section 2.5). It never becomes
     /// a `MailboxKey` or a `MailboxWriteKey`: their fields are private to their
     /// files, which are held by their reviewed digests.
     pub(crate) fn from_private_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
@@ -208,13 +202,15 @@ impl CurveScalar {
 
     /// Write access to the 32 bytes, so a hedged draw or a decryption writes
     /// straight into the zeroizing block (no stack copy of the private bytes).
-    /// Private to this file (card PS-741).
+    /// Private to this file.
     fn fill_in_place(&mut self) -> &mut [u8; SCALAR_LEN] {
         self.0.fill_in_place()
     }
 
     /// Read access to the 32 bytes, for the seal of the store
-    /// (`local_protection::mailbox_key_wrap`) and the tests of this crate.
+    /// (`local_protection::mailbox_key_wrap`), the tests of this crate and
+    /// `canary_bytes`, the test-build reader of the private bytes (unit tests
+    /// and the feature `test-support` only).
     pub(crate) fn expose(&self) -> &[u8; SCALAR_LEN] {
         self.0.expose()
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Negative control for the ML-DSA entries of `clippy.toml` (ADR 0012 section
-//! 2.8, decision D-SIG condition 6; card PS-265): calls each of the 39
+//! 2.8, decision D-SIG condition 6): calls each of the 39
 //! forbidden `ml-dsa`, `signature` and `crypto-common` methods once, so
 //! `cargo clippy --example forbidden_ml_dsa_calls --features lint-negative-controls`
 //! must report exactly 39 `disallowed_methods` errors (`tests/clippy_disallowed.rs`

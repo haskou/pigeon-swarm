@@ -1,28 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a `Register` asks of the node and what the node may answer (spec §4.5,
-//! ADR 0021 section 2.3).
-//!
-//! A mailbox is registered with a record signed by its own mailbox key `MK`.
-//! The record is self-certifying: the mailbox id is the hash of the key inside
-//! it and the signature proves the sender holds `MK`, so no node-bound challenge
-//! is needed and any node can check a record it is handed. Two things decide
+//! What a `Register` asks of the node and what the node may answer (spec §4.5, ADR
+//! 0021 section 2.3). A mailbox is registered with a record signed by its own mailbox
+//! key `MK`: the mailbox id is the hash of the key inside it and the signature proves
+//! the sender holds `MK`, so no node-bound challenge is needed. Two things decide
 //! whether a record is accepted, and they are kept apart:
 //!
-//! - **The record rules** (key forms, the mailbox id, the version floor, the
-//!   signature), checked by `pigeon-crypto` inside the registry's atomic step
-//!   ([`MailboxRegistry::register`]).
-//! - **Admission** ([`AdmissionPolicy`]): the node owner's choice to allow new
-//!   mailboxes through this node at all, and how many it keeps. It applies only
-//!   to an id the node does not hold; a new version of a held registration is
-//!   never an admission question. Over the limit the node says so and removes
-//!   nothing.
+//! - **The record rules** (key forms, mailbox id, signature, version floor), checked
+//!   by `pigeon-crypto`: the signature first, before the registry takes its lock,
+//!   then the floor inside the registry's atomic step ([`MailboxRegistry::register`]).
+//! - **Admission** ([`AdmissionPolicy`]): the owner's choice to allow new mailboxes
+//!   through this node at all, and how many it keeps. It applies only to an id the
+//!   node does not hold; a new version of a held registration is never an admission
+//!   question.
 
 use std::{fmt, num::NonZeroU64, sync::Arc};
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{ErrorCode, RegistrationRecord};
 
 use crate::registry::{MailboxRegistry, RegisterOutcome, RegisterRefusal};
+
+pub mod rate;
 
 /// Whether this node accepts mailboxes it has not seen before (spec §4.5:
 /// "allow or not new identities through this node").
@@ -50,17 +49,18 @@ pub enum RegisterDecision {
     Registered,
     /// The node already held exactly this record; nothing changed.
     AlreadyRegistered,
-    /// The node holds as many mailboxes as allowed; nothing was registered and
-    /// nothing was removed.
+    /// The node holds as many mailboxes as allowed, or the mailbox has used the
+    /// commits its bucket allows for now (ADR 0021 section 2.3); nothing was
+    /// registered and nothing was removed. Both mean retry later.
     QuotaExceeded,
     /// The node owner does not allow new mailboxes.
     Closed,
     /// A key in the record is not in canonical form (a well-formed message
     /// that breaks a rule).
     Invalid,
-    /// The record is refused: its version is not above the floor of the mailbox
-    /// (a tombstone included), it has the held version with other bytes, or its
-    /// signature does not verify. One answer for every reason, so it tells a
+    /// The record is refused: its signature does not verify, its version is not
+    /// above the floor of the mailbox (a tombstone included), or it has the held
+    /// version with other bytes. One answer for every reason, so it tells a
     /// prober nothing about which mailboxes exist.
     Denied,
     /// The registry failed; the cause is in the node log.
@@ -89,7 +89,12 @@ fn decision_for(outcome: RegisterOutcome) -> RegisterDecision {
         RegisterOutcome::Registered | RegisterOutcome::Updated => RegisterDecision::Registered,
         RegisterOutcome::AlreadyRegistered => RegisterDecision::AlreadyRegistered,
         RegisterOutcome::Refused(RegisterRefusal::Closed) => RegisterDecision::Closed,
-        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded) => RegisterDecision::QuotaExceeded,
+        // The per-mailbox commit bound and the mailbox quota both answer
+        // `QUOTA_EXCEEDED`: the owner's reaction is the same, retry later and
+        // never rotate to a new key (ADR 0021 section 2.3).
+        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded | RegisterRefusal::CommitRate) => {
+            RegisterDecision::QuotaExceeded
+        }
         RegisterOutcome::Refused(RegisterRefusal::Record(_)) => RegisterDecision::Denied,
     }
 }
@@ -129,8 +134,11 @@ impl RegistrationService {
     ///
     /// The record was sent by a client, so it is untrusted: nothing it claims
     /// is used before `pigeon-crypto` has checked it (ADR 0021 section 2.3:
-    /// keys canonical, the id derived from the key, the version above the
-    /// floor, the signature, then admission).
+    /// keys canonical, the id derived from the key, the signature, the version
+    /// above the floor, then admission).
+    ///
+    /// It runs on a blocking thread of the node (`crate::node`), never on the
+    /// swarm loop.
     #[must_use]
     pub fn register(&self, record: &RegistrationRecord) -> RegisterDecision {
         let Ok(registration) = MailboxRegistration::from_parts(
@@ -144,7 +152,7 @@ impl RegistrationService {
         match self.registry.register(&registration, self.admission) {
             Ok(outcome) => decision_for(outcome),
             Err(err) => {
-                tracing::error!(%err, "mailbox registration failed");
+                tracing::error!(error = %chain_text(&err), "mailbox registration failed");
                 RegisterDecision::Internal
             }
         }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Sourced by ./dev and by tools/guards/keylint/image.sh (POSIX sh). Chooses the derived analysis
-# image of the key-type lint (card PS-796), like tools/dev/wasm/image.sh does for the wasm stage.
+# image of the key-type lint, like tools/dev/wasm/image.sh does for the wasm stage.
 #
 # `just guards` ends with the key-type lint, which needs rustc-dev and llvm-tools of the pinned
 # analysis nightly. The main ./dev image must not gain them (it would rebuild for everyone), so
@@ -16,15 +16,15 @@
 #   keylint_image_tag <base image>        repo:<tag of the base image>
 #   keylint_require_image <base> <root>   prints the tag, or stops with the line to run
 # Env: DEV_KEYLINT=1 forces the derived image, DEV_KEYLINT=0 forbids it (the lint stage then fails
-# closed by itself); KEYLINT_IMAGE_REPO renames the image (default pigeon-ps796-nightly).
+# closed by itself); KEYLINT_IMAGE_REPO renames the image (default pigeon-keylint-nightly).
 # Docker-free self-test: tools/dev/keylint-image-selftest.sh.
 
 # Label that carries the recipe hash on the image.
 KEYLINT_RECIPE_LABEL=org.pigeon-swarm.keylint-recipe
 
 # True (0) when the command line runs the lint: `just` followed, anywhere, by the recipe `guards`,
-# `guards-keylint`, `guards-card` (PS-917: the card tier may run the lint), `ci` or `ci-crate`; or
-# the lint script itself; or DEV_KEYLINT=1.
+# `guards-keylint`, `guards-card` (the card tier may run the lint), `ci` or `ci-crate`; or
+# DEV_KEYLINT=1.
 keylint_image_wanted() {
   case "${DEV_KEYLINT:-}" in
     1) return 0 ;;
@@ -32,9 +32,6 @@ keylint_image_wanted() {
     "") ;;
     *) echo "dev: DEV_KEYLINT must be 0 or 1, got '${DEV_KEYLINT}'" >&2; return 2 ;;
   esac
-  for arg in "$@"; do
-    case "$arg" in tools/guards/keylint/run.sh) return 0 ;; esac
-  done
   [ "${1:-}" = "just" ] || return 1
   shift
   for arg in "$@"; do
@@ -51,7 +48,7 @@ keylint_recipe_hash() {
 
 # Prints the tag of the derived image built on the base image $1.
 keylint_image_tag() {
-  printf '%s:%s\n' "${KEYLINT_IMAGE_REPO:-pigeon-ps796-nightly}" "${1#*:}"
+  printf '%s:%s\n' "${KEYLINT_IMAGE_REPO:-pigeon-keylint-nightly}" "${1#*:}"
 }
 
 # Prints the tag of the derived image for base image $1 and repository root $2 when it exists and

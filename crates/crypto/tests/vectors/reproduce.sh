@@ -5,12 +5,16 @@
 #   crates/crypto/tests/vectors/reproduce.sh <output dir>
 # Writes only into <output dir> (rust.out, noble.out, openssl.out, the
 # planted files of the OpenSSL self-test in openssl-self-test/). Knob:
-# PS093_PREFIX (default pigeon-ps093) names the one container it starts.
+# FACTOR_KAT_PREFIX (default pigeon-factor-kat) names the one container it starts.
 # Needs Docker, OpenSSL 3 on the host and network (crates.io, npm registry).
 # Oracle 1 runs in the dev image through ./dev (its own /tmp target dir, never a
 # shared target volume); oracle 2 runs in node:24-slim pinned by digest, as the
 # image's non-root `node` user, read-only root, repository mounted read-only.
-# Expected: three PASS lines and exit 0. Cold time: see ADR 0008 section 8.
+# It also checks the username record vectors (handle_entry.txt) with their
+# oracle, handle_entry_oracle.py (host Python 3.14, whose unicodedata is
+# Unicode 16.0.0, the version of handle_fold.txt; host OpenSSL 3.5 or later; no
+# network).
+# Expected: four PASS lines and exit 0. Cold time: see ADR 0008 section 8.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
@@ -21,7 +25,7 @@ mkdir -p "$1"
 out=$(cd "$1" && pwd)
 vectors=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$vectors/../../../.." && pwd)
-prefix=${PS093_PREFIX:-pigeon-ps093}
+prefix=${FACTOR_KAT_PREFIX:-pigeon-factor-kat}
 # node:24-slim, multi-arch index digest resolved 2026-10-23 with
 # `docker buildx imagetools inspect node:24-slim` (the tag moves, the digest does not).
 node_image=node:24-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
@@ -51,4 +55,5 @@ for oracle in rust noble; do
     fi
 done
 echo "PASS openssl: $(head -1 "$out/openssl.out")"
+python3 -I "$vectors/handle_entry_oracle.py" "$vectors/handle_entry.txt" || status=1
 exit "$status"

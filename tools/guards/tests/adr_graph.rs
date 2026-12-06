@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `rules::ALLOWED_EDGES` and the edge table of ADR 0004
+//! `ALLOWED_EDGES` of `metadata_check.py` (printed by `--print-tables`) and the edge table of ADR 0004
 //! (`docs/adr/0004-crate-graph.md`, section 3) must say the same thing.
 //!
 //! The table sits between `<!-- crate-graph:begin -->` and
@@ -8,14 +8,35 @@
 //! The parser refuses anything it does not understand, so a reformatted
 //! table fails instead of comparing an empty graph.
 //!
-//! The same holds for `rules::DEV_ONLY_EDGES` and the dev-only table of
-//! section 9 (PS-832), between `<!-- crate-graph-dev-only:begin -->` and
+//! The same holds for `DEV_ONLY_EDGES` and the dev-only table of
+//! section 9, between `<!-- crate-graph-dev-only:begin -->` and
 //! `<!-- crate-graph-dev-only:end -->`: one row per edge (crate, dependency,
 //! feature in backticks, reason).
 
-use pigeon_guards::rules::{ALLOWED_EDGES, DEV_ONLY_EDGES};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::process::Command;
+
+/// The tables of the metadata check, as the script itself prints them.
+fn check_tables() -> Value {
+    let output = Command::new("python3")
+        .args(["-I", "-B"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("metadata_check.py"))
+        .arg("--print-tables")
+        .output()
+        .expect("run python3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("the tables as JSON")
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().expect("a string").to_owned()
+}
 
 const BEGIN: &str = "<!-- crate-graph:begin -->";
 const END: &str = "<!-- crate-graph:end -->";
@@ -95,12 +116,18 @@ fn parse_graph(adr: &str) -> Result<Graph, String> {
 }
 
 fn rules_graph() -> Graph {
-    ALLOWED_EDGES
+    check_tables()["ALLOWED_EDGES"]
+        .as_object()
+        .expect("ALLOWED_EDGES is an object")
         .iter()
         .map(|(name, deps)| {
             (
-                (*name).to_owned(),
-                deps.iter().map(|dep| (*dep).to_owned()).collect(),
+                name.clone(),
+                deps.as_array()
+                    .expect("a list of crates")
+                    .iter()
+                    .map(text)
+                    .collect(),
             )
         })
         .collect()
@@ -113,10 +140,10 @@ fn rules_match_the_edge_table_of_adr_0004() {
         .unwrap_or_else(|e| panic!("ADR 0004 must exist at {}: {e}", path.display()));
     let adr_graph = parse_graph(&adr).unwrap_or_else(|e| panic!("ADR 0004 table: {e}"));
     let rules = rules_graph();
-    assert_eq!(rules.len(), ALLOWED_EDGES.len(), "duplicate crate in rules");
+    assert!(!rules.is_empty(), "the check prints no graph");
     assert_eq!(
         adr_graph, rules,
-        "docs/adr/0004-crate-graph.md section 3 and rules::ALLOWED_EDGES differ"
+        "docs/adr/0004-crate-graph.md section 3 and ALLOWED_EDGES of metadata_check.py differ"
     );
 }
 
@@ -213,8 +240,11 @@ const DEV_END: &str = "<!-- crate-graph-dev-only:end -->";
 /// `(crate, dependency, feature)` of each dev-only edge, as written in the ADR.
 type DevOnlyEdges = BTreeSet<(String, String, String)>;
 
-/// A cell holding one backticked feature name.
+/// A cell holding one backticked feature name, or `none` for an edge with no feature.
 fn feature(cell: &str) -> Result<String, String> {
+    if cell == "none" {
+        return Ok(String::new());
+    }
     let name = cell
         .strip_prefix('`')
         .and_then(|rest| rest.strip_suffix('`'))
@@ -273,14 +303,15 @@ fn parse_dev_only(adr: &str) -> Result<DevOnlyEdges, String> {
 }
 
 fn rules_dev_only() -> DevOnlyEdges {
-    DEV_ONLY_EDGES
+    check_tables()["DEV_ONLY_EDGES"]
+        .as_array()
+        .expect("DEV_ONLY_EDGES is a list")
         .iter()
-        .map(|(name, target, wanted)| {
-            (
-                (*name).to_owned(),
-                (*target).to_owned(),
-                (*wanted).to_owned(),
-            )
+        .map(|edge| {
+            let [name, target, wanted] = edge.as_array().expect("a triple").as_slice() else {
+                panic!("an edge is not (crate, dependency, feature): {edge}");
+            };
+            (text(name), text(target), text(wanted))
         })
         .collect()
 }
@@ -292,10 +323,10 @@ fn rules_match_the_dev_only_table_of_adr_0004() {
         .unwrap_or_else(|e| panic!("ADR 0004 must exist at {}: {e}", path.display()));
     let adr_edges = parse_dev_only(&adr).unwrap_or_else(|e| panic!("ADR 0004 section 9: {e}"));
     let rules = rules_dev_only();
-    assert_eq!(rules.len(), DEV_ONLY_EDGES.len(), "duplicate edge in rules");
+    assert!(!rules.is_empty(), "the check prints no dev-only edge");
     assert_eq!(
         adr_edges, rules,
-        "docs/adr/0004-crate-graph.md section 9 and rules::DEV_ONLY_EDGES differ"
+        "docs/adr/0004-crate-graph.md section 9 and DEV_ONLY_EDGES of metadata_check.py differ"
     );
 }
 
@@ -304,14 +335,16 @@ const VALID_DEV: &str = "x\n<!-- crate-graph-dev-only:begin -->\n| Crate | Dev-d
 #[test]
 fn dev_only_parser_reads_rows() {
     let edges = parse_dev_only(VALID_DEV).unwrap();
-    assert_eq!(
-        edges,
-        BTreeSet::from([(
+    let edge = |feature: &str| {
+        (
             "pigeon-a".to_owned(),
             "pigeon-b".to_owned(),
-            "test-support".to_owned()
-        )])
-    );
+            feature.to_owned(),
+        )
+    };
+    assert_eq!(edges, BTreeSet::from([edge("test-support")]));
+    let no_feature = parse_dev_only(&VALID_DEV.replace("`test-support`", "none")).unwrap();
+    assert_eq!(no_feature, BTreeSet::from([edge("")]));
 }
 
 #[test]

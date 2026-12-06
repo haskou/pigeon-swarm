@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (SL-PS098): old names of the lints (`disallowed_type`, `disallowed_method`) are aliases rustc still accepts; `renamed_and_removed_lints` hides the rename warning.
+# Adversarial fixture: old names of the lints (`disallowed_type`, `disallowed_method`) are aliases rustc still accepts; `renamed_and_removed_lints` hides the rename warning.
 [workspace]
 resolver = "3"
 members = [

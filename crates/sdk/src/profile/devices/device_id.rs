@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The id of the device a profile holds (spec section 3.2; ADR 0025 A9).
+//!
+//! The first device of an account is device 1. A device that is added later
+//! takes the lowest free id of the account's verified `DeviceList`
+//! ([`pigeon_core::device_id::lowest_free_device_id`]) **once**, when its
+//! profile is created, and the profile keeps it: one record, `device.id.v1`,
+//! one byte in `1..=127`. The bundle, the private prekeys and every first
+//! message of the device are bound to it, so it is never recomputed and never
+//! changes.
+//!
+//! An open never writes the record: a profile without it is damaged and is
+//! refused with [`ProfileError::RecordMissing`] ([`check_held`]).
+
+use pigeon_core::account::FIRST_DEVICE_ID;
+use pigeon_crypto::device::DeviceId;
+#[cfg(test)]
+use pigeon_crypto::seed::Seed;
+use pigeon_store::database::Database;
+
+#[cfg(test)]
+use crate::profile::stored_seed;
+use crate::{
+    identifiers::DeviceId as SdkDeviceId,
+    profile::{Profile, ProfileError, StoredRecord},
+};
+
+/// The name of the record in the database. The new device's draft writes the
+/// same record when it activates (`new_device_draft`).
+pub(crate) const RECORD_NAME: &str = "device.id.v1";
+
+impl Profile {
+    /// The id of this device in its account: 1 for the first device, otherwise
+    /// the lowest free id it took when the profile was made (ADR 0025 A9).
+    #[must_use]
+    pub const fn device_id(&self) -> SdkDeviceId {
+        SdkDeviceId::from_crypto(self.device_id)
+    }
+
+    /// The id of this device as the lower crates hold it.
+    pub(crate) const fn crypto_device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
+    /// The account of `seed_bytes` (64 characters of `[0-9a-z]`) as this
+    /// device. The seed must be the one the profile is bound to; only unit
+    /// tests use it, a dependent gets [`Profile::device_account`]. Errors:
+    /// `SdkError::Core` unless canonical, `Store` (`AccountMismatch`); none
+    /// holds a seed byte.
+    #[cfg(test)]
+    pub(crate) fn account(
+        &self,
+        seed_bytes: &[u8],
+    ) -> Result<pigeon_core::account::Account, crate::error::SdkError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (test-only accessor): parses the seed bytes a test passes, once"
+        )]
+        let seed = Seed::from_provisioning(seed_bytes)
+            .map_err(pigeon_core::error::CoreError::InvalidSeed)?;
+        stored_seed::check_bound_to(&self.database, &seed)?;
+        Ok(pigeon_core::account::Account::for_device(
+            seed,
+            self.device_id,
+            self.signer.registration_id(),
+        ))
+    }
+}
+
+/// The id of the first device of an account.
+fn first() -> Result<DeviceId, ProfileError> {
+    DeviceId::new(FIRST_DEVICE_ID).map_err(ProfileError::from)
+}
+
+/// The id a new profile takes: `requested`, or the first id when it names none.
+/// Errors: [`ProfileError::Crypto`] only if the first id were out of range.
+pub(in crate::profile) fn of_a_new_profile(
+    requested: Option<DeviceId>,
+) -> Result<DeviceId, ProfileError> {
+    requested.map_or_else(first, Ok)
+}
+
+/// Reads the stored id, or `None` when the profile has no record.
+fn stored(database: &Database) -> Result<Option<DeviceId>, ProfileError> {
+    let Some(record) = database.get(RECORD_NAME)? else {
+        return Ok(None);
+    };
+    let [id] = record.as_slice() else {
+        return Err(StoredRecord::DeviceId.malformed());
+    };
+    DeviceId::new(*id)
+        .map(Some)
+        .map_err(|_| StoredRecord::DeviceId.malformed())
+}
+
+/// Reads the device id of an **existing** profile, which `requested` must equal
+/// when it names one; writes nothing. A profile without the record is damaged;
+/// asking for another id than the held one is an error, so a seed is never
+/// opened as a device its profile never was. Errors: `RecordMissing`,
+/// `DeviceIdMismatch`, `StoredRecordMalformed` (`DeviceId`), `Store`.
+pub(in crate::profile) fn check_held(
+    database: &Database,
+    requested: Option<DeviceId>,
+) -> Result<DeviceId, ProfileError> {
+    let held = stored(database)?.ok_or(ProfileError::RecordMissing)?;
+    match requested {
+        Some(requested) if requested != held => Err(ProfileError::DeviceIdMismatch),
+        _ => Ok(held),
+    }
+}

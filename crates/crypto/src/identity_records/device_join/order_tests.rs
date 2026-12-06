@@ -6,7 +6,7 @@
 //! set the final join is the same for every order.
 //!
 //! A list is received when its signatures verify, whatever the node answers:
-//! accepted, `STALE` or `CONFLICT` (ADR 0014 section 5 F4, amendment PS-343).
+//! accepted, `STALE` or `CONFLICT` (ADR 0014 section 5 F4 and section 2.4.1).
 //! The harness plays the node of section 2.5 step 4: a list above the floor
 //! goes to `accept`, and a refusal as `CONFLICT` is processed like any other
 //! list because it teaches its tombstones (`ConflictLearned`); a list at or
@@ -14,6 +14,7 @@
 //! genuinely signed, so every one is received. Real keys and real dual
 //! signatures; only the shape of the lists is generated.
 
+use crate::identity_records::device_list::checkpoint::Checkpoint;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 
@@ -105,10 +106,11 @@ fn device_set(keys: &[DeviceAuthKey], places: [Place; KEY_COUNT]) -> DeviceSet {
                 auth_public_key: public(key).serialize(),
                 device_id,
                 state,
+                added_at: 1,
             })
         })
         .collect();
-    DeviceSet::from_entries(&entries).expect("generated entries are valid")
+    DeviceSet::from_entries(&entries, Checkpoint::default()).expect("generated entries are valid")
 }
 
 /// The generated lists, signed, and the merge of all of them (the last one):
@@ -313,26 +315,30 @@ fn v4_and_v6() -> [ListShape; 2] {
 
 #[test]
 fn planted_bug_a_node_that_forgets_stale_tombstones_fails_the_order_property() {
-    // v6 lists the second key, v4 revokes it, v6 arrives first: the behaviour
-    // before PS-318 (the stale list answers STALE and teaches nothing).
+    // v6 lists the second key, v4 revokes it, v6 arrives first: a node whose stale list
+    // answers STALE and teaches nothing.
     let shapes = v4_and_v6();
     let v6_then_v4_then_merge = [1, 0, 2];
-    let before_ps_318 = Steps {
+    let forgetful_stale = Steps {
         learn_stale: |_, _, _| Ok(StaleOutcome::NothingNew),
         ..Steps::REAL
     };
-    assert!(run(&shapes, &v6_then_v4_then_merge, false, before_ps_318).is_err());
+    assert!(run(&shapes, &v6_then_v4_then_merge, false, forgetful_stale).is_err());
     assert!(run(&shapes, &v6_then_v4_then_merge, false, Steps::REAL).is_ok());
 }
 
 #[test]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "planted shim: only `ConflictLearned` is changed and every other outcome passes through"
+)]
 fn planted_bug_a_node_that_refuses_a_revival_without_its_tombstones_fails_the_order_property() {
     // v4 first, then v6, which lists the second key (revoked by v4) and
-    // revokes the first: the behaviour before PS-343 (CONFLICT teaches
-    // nothing, so the first key stays an active writer).
+    // revokes the first: a node whose CONFLICT teaches nothing, so the first key stays an
+    // active writer.
     let shapes = v4_and_v6();
     let v4_then_v6_then_merge = [0, 1, 2];
-    let before_ps_343 = Steps {
+    let forgetful_conflict = Steps {
         accept: |bytes, keys, current| {
             DeviceListJoin::accept(bytes, keys, current).map(|outcome| match outcome {
                 AcceptOutcome::ConflictLearned(_) => AcceptOutcome::Conflict,
@@ -341,6 +347,6 @@ fn planted_bug_a_node_that_refuses_a_revival_without_its_tombstones_fails_the_or
         },
         ..Steps::REAL
     };
-    assert!(run(&shapes, &v4_then_v6_then_merge, false, before_ps_343).is_err());
+    assert!(run(&shapes, &v4_then_v6_then_merge, false, forgetful_conflict).is_err());
     assert!(run(&shapes, &v4_then_v6_then_merge, false, Steps::REAL).is_ok());
 }

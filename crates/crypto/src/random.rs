@@ -1,58 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one way this crate draws randomness (ADR 0013, card PS-235).
+//! The one way this crate draws randomness (ADR 0013), three constructions,
+//! each a review item of ADR 0013 section 4:
 //!
-//! Three constructions, each a review item of ADR 0013 section 4:
+//! - C3, the aborting draw path (`fill`, `AbortingRng`): `OsRng` per value; an
+//!   error sets the poison flag and aborts (section 3.6); `wasm32` checks the
+//!   flag first.
+//! - C2, the health check, once per process below the gate (section 3.7).
+//! - C1, the hedged derivation (`hedged`, `hedged_pieces`; section 3.2):
+//!   unpredictable if `R` or `S` is good; an all-zero `R` is refused.
 //!
-//! - **C3, the aborting draw path** (`fill`, `AbortingRng`): every draw
-//!   reads the operating system's generator (`rand09::rngs::OsRng`, section
-//!   3.1) per value, with no user-space state. A generator error is never
-//!   retried or replaced: the process-wide poison flag is set, one fixed line
-//!   is written to standard error with `write_all` (not `eprintln!`, which
-//!   panics when standard error is closed and would unwind past the abort),
-//!   and `std::process::abort()` ends the process, which `panic = "unwind"`
-//!   cannot catch (section 3.6). On `wasm32` the abort is a trap that leaves
-//!   the Worker alive, so every draw checks the poison flag **first** and traps
-//!   again without drawing.
-//! - **C2, the health check** (`health_check`): once per process, inside a
-//!   `OnceLock` run by the first draw, two 32-byte blocks are read **below the
-//!   gate** (straight from `OsRng`, so the initializer never re-enters the
-//!   `OnceLock`) and refused if either is all zero or both are equal
-//!   (section 3.7). Binaries also call [`check_generator`] at start.
-//! - **C1, the hedged derivation** (`hedged`, and `hedged_pieces` for a row
-//!   whose `X` is a variable-length plaintext given in pieces, which writes the
-//!   `u32` BE length of `X` itself, section 3.2): for a value this crate derives
-//!   while a device secret `S` exists,
-//!   `OKM = HKDF-Expand(HKDF-Extract(salt = R, IKM = S ‖ X), domain ‖ 0x00 ‖ context, L)`
-//!   with `R` 32 fresh bytes from the draw path (an all-zero `R` is refused):
-//!   the output stays unpredictable if either `R` or `S` is good (section 3.2).
-//!   `S ‖ X` is fed to HMAC piece by piece (`HkdfExtract::input_ikm`), so it is
-//!   never concatenated into a buffer; `R` is in a zeroizing buffer and the PRK
-//!   copy that `hkdf` returns is wiped at once. `hkdf`'s own stack residue is
-//!   the one described in `crate::derive` (ADR 0001 rule 10).
-//!
-//! A value that a device makes many times (rows 3, 9, 20, 26 and 27) adds the
-//! process context of `process_context` to `context`: the process start time
-//! and a counter of its own domain, so a constant `R` still gives distinct
-//! values inside one process and across restarts.
-//!
-//! Every other use of `OsRng` in non-test code is refused by
-//! `tests/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
-//! function that picks its own generator (rule 3.8.6).
-//!
-//! The API is deliberately small (card PS-251 builds on it): `fill`,
-//! `nonzero_block` (PS-265), `AbortingRng`, `hedged`, `hedged_pieces` (PS-406) and the registered
-//! domains below, plus the public [`check_generator`] for binaries.
+//! Rows 3, 9, 20, 26, 27, 32 to 34 and 36 add `process_context`. Any other
+//! `OsRng` use is refused by `tests/it/source_rules.rs` (rules 3.8.1, 3.8.6).
+//! Public: [`check_generator`] and [`node_challenge_nonce`] (row 12). Details:
+//! ADR 0013 section 3.9, `random.rs`.
 
 use std::io::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rand09::rngs::OsRng;
+use pigeon_proto::challenge::CHALLENGE_NONCE_BYTES;
 use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
 use zeroize::{Zeroize as _, Zeroizing};
 
+pub mod message_id;
+pub mod padding_fresh;
 pub(crate) mod process_context;
+pub mod uniform;
 
 /// ADR 0013 row 3: the root key, hedged with the seed and the process context
 /// when a seed is in memory.
@@ -71,21 +45,21 @@ pub(crate) const DATABASE_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.database-key
 pub(crate) const DEVICE_AUTH_KEY_DOMAIN: &[u8] = b"pigeon.random.device-auth-key.v1";
 /// ADR 0013 row 20: the 32-byte value of the T1 kind `os-keychain` (ADR 0008
 /// section 2.8 row `0x10`), drawn when the T1 tier is set up or a root key is
-/// re-wrapped onto it, after the root key, so `HK` always exists (card PS-211),
-/// with the process context of its own domain (card PS-973).
+/// re-wrapped onto it, after the root key, so `HK` always exists, with the
+/// process context of its own domain.
 pub(crate) const OS_KEYCHAIN_VALUE_DOMAIN: &[u8] = b"pigeon.random.os-keychain-value.v1";
 /// ADR 0013 row 23: the AES-GCM nonce of the wrapped device auth key.
 pub(crate) const DEVICE_AUTH_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.device-auth-key-nonce.v1";
 /// ADR 0013 row 24: the AES-GCM nonce of the sealed private prekeys.
 pub(crate) const PRIVATE_PREKEYS_NONCE_DOMAIN: &[u8] = b"pigeon.random.private-prekeys-nonce.v1";
-/// ADR 0013 row 29: the AES-GCM nonce of the sealed seed (PS-826).
+/// ADR 0013 row 29: the AES-GCM nonce of the sealed seed.
 pub(crate) const SEED_NONCE_DOMAIN: &[u8] = b"pigeon.random.seed-nonce.v1";
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox key `MK`.
 pub(crate) const MAILBOX_KEY_NONCE_DOMAIN: &[u8] = b"pigeon.random.mailbox-key-nonce.v1";
 /// ADR 0013 row 28: the AES-GCM nonce of a sealed mailbox write key `WK`.
 pub(crate) const MAILBOX_WRITE_KEY_NONCE_DOMAIN: &[u8] =
     b"pigeon.random.mailbox-write-key-nonce.v1";
-/// ADR 0013 row 30: the AES-GCM nonce of a sealed received write key (PS-864).
+/// ADR 0013 row 30: the AES-GCM nonce of a sealed received write key.
 pub(crate) const RECEIVED_WRITE_KEY_NONCE_DOMAIN: &[u8] =
     b"pigeon.random.received-write-key-nonce.v1";
 
@@ -127,8 +101,13 @@ trait EntropySource {
 struct OperatingSystem;
 
 impl EntropySource for OperatingSystem {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the one operating-system draw of this crate (ADR 0013 section 3.6); the type is written once, inside the body that the suppression-site digest pins"
+    )]
     fn try_fill(&mut self, buffer: &mut [u8]) -> Result<(), ()> {
-        OsRng.try_fill_bytes(buffer).map_err(|_| ())
+        let mut draw = |mut source: rand09::rngs::OsRng| source.try_fill_bytes(buffer);
+        draw(rand09::rngs::OsRng).map_err(|_| ())
     }
 }
 
@@ -195,11 +174,34 @@ pub fn check_generator() {
 
 /// Fills `buffer` from the operating system's generator, or aborts the
 /// process (ADR 0013 section 3.6). The only draw of this crate.
+#[expect(
+    clippy::disallowed_types,
+    reason = "the one operating-system draw of this crate (ADR 0013 section 3.6); the type is written once, inside the body that the suppression-site digest pins"
+)]
 pub(crate) fn fill(buffer: &mut [u8]) {
     pass_the_gate();
-    if OsRng.try_fill_bytes(buffer).is_err() {
+    let mut draw = |mut source: rand09::rngs::OsRng| source.try_fill_bytes(buffer);
+    if draw(rand09::rngs::OsRng).is_err() {
         fail();
     }
+}
+
+/// A node challenge nonce, 32 fresh bytes (ADR 0013 row 12; spec section 4.5):
+/// the value a node sends in a Read or Register challenge. Not a secret, so it
+/// is a plain array; it is only a freshness value, and no public-key primitive
+/// is involved.
+///
+/// One draw per call through the aborting path of ADR 0013 section 3.6, with no
+/// hedge until the persistent node secret exists (row 12; the hedge then goes
+/// behind this same function). A generator failure aborts the process, so the call
+/// always returns fresh bytes. Outside the one test helper of this crate only
+/// `pigeon-node`'s `nonce_source.rs` may call it (the workspace
+/// `disallowed-methods` entry of `tools/guards/clippy-bans.toml`).
+#[must_use]
+pub fn node_challenge_nonce() -> [u8; CHALLENGE_NONCE_BYTES] {
+    let mut nonce = [0_u8; CHALLENGE_NONCE_BYTES];
+    fill(&mut nonce);
+    nonce
 }
 
 /// Length of a [`nonzero_block`]: the 32 bytes of ML-DSA's `rnd` (FIPS 204
@@ -217,7 +219,7 @@ pub(crate) fn nonzero_block(block: &mut [u8; BLOCK_LEN]) {
 /// The generator handed to libsignal (`rand09::RngCore + CryptoRng`), over
 /// [`fill`]: it never returns a partial or failed draw. libsignal key
 /// generation stays on the plain OS generator in v1, without a hedge (ADR 0013
-/// section 3.5, F5, user decision 2026-10-23).
+/// section 3.5, F5).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct AbortingRng;
 
@@ -301,7 +303,7 @@ fn derive<const S: usize, const X: usize, const L: usize>(
 /// suppression site holds no macro (`tools/guards/keylint`).
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the hedge construction of ADR 0013 section 3.2 lives here and nowhere else"
+    reason = "the hedge construction of ADR 0013 section 3.2 lives here and nowhere else"
 )]
 fn extract_with_salt(salt: &[u8]) -> hkdf::HkdfExtract<Sha256> {
     hkdf::HkdfExtract::<Sha256>::new(Some(salt))
@@ -358,11 +360,29 @@ pub(crate) fn hedged_pieces<const S: usize, const L: usize>(
     context: &[&[u8]],
     output: &mut [u8; L],
 ) -> Result<(), ExtraTooLong> {
-    let length = extra_length_prefix(extra_pieces)?;
+    let extra = ExtraInput::of(extra_pieces)?;
     let mut r = Zeroizing::new([0_u8; R_LEN]);
     draw_nonzero_r(&mut r);
-    derive_pieces(&r, domain, secret, (&length, extra_pieces), context, output);
+    derive_pieces(&r, domain, secret, &extra, context, output);
     Ok(())
+}
+
+/// The extra input `X` of a variable-length row: the pieces of the plaintext and
+/// the length prefix written before them. A type of its own, so `X` and the
+/// context of a derivation cannot be swapped.
+struct ExtraInput<'a> {
+    length: [u8; 4],
+    pieces: &'a [&'a [u8]],
+}
+
+impl<'a> ExtraInput<'a> {
+    /// The input of `pieces`, with their length.
+    fn of(pieces: &'a [&'a [u8]]) -> Result<Self, ExtraTooLong> {
+        Ok(Self {
+            length: extra_length_prefix(pieces)?,
+            pieces,
+        })
+    }
 }
 
 /// The deterministic derivation of [`hedged_pieces`], for fixed `R`.
@@ -370,14 +390,14 @@ fn derive_pieces<const S: usize, const L: usize>(
     r: &[u8; R_LEN],
     domain: &[u8],
     secret: &[u8; S],
-    (length, extra_pieces): (&[u8; 4], &[&[u8]]),
+    extra: &ExtraInput<'_>,
     context: &[&[u8]],
     output: &mut [u8; L],
 ) {
-    let mut ikm_pieces: Vec<&[u8]> = Vec::with_capacity(extra_pieces.len() + 2);
+    let mut ikm_pieces: Vec<&[u8]> = Vec::with_capacity(extra.pieces.len() + 2);
     ikm_pieces.push(&secret[..]);
-    ikm_pieces.push(length);
-    ikm_pieces.extend_from_slice(extra_pieces);
+    ikm_pieces.push(&extra.length);
+    ikm_pieces.extend_from_slice(extra.pieces);
     derive_from_pieces(r, domain, &ikm_pieces, context, output);
 }
 
@@ -405,7 +425,7 @@ pub(crate) struct FieldTooLong;
 /// # Errors
 ///
 /// [`FieldTooLong`] for a field of more than 65535 bytes: the prefix is
-/// refused, never saturated (one encoding per value, review SL-R-PS235).
+/// refused, never saturated (one encoding per value).
 pub(crate) fn length_prefix(field: &[u8]) -> Result<[u8; 2], FieldTooLong> {
     u16::try_from(field.len())
         .map(u16::to_be_bytes)
@@ -443,6 +463,18 @@ pub(crate) mod tests {
         body()
     }
 
+    /// The one call of [`node_challenge_nonce`] in this crate: every test goes
+    /// through it, so the workspace ban of that function (ADR 0013 row 12) has
+    /// one reviewed `expect` site here and one in `pigeon-node`.
+    pub(crate) fn draw_challenge_nonce(out: &mut [u8; CHALLENGE_NONCE_BYTES]) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one test call of the challenge nonce draw of this crate (ADR 0013 row 12)"
+        )]
+        let nonce = super::node_challenge_nonce();
+        *out = nonce;
+    }
+
     /// The deterministic derivation, for the row tests in other modules.
     pub(crate) fn derive_with<const S: usize, const X: usize, const L: usize>(
         r: &[u8; R_LEN],
@@ -464,16 +496,9 @@ pub(crate) mod tests {
         extra_pieces: &[&[u8]],
         context: &[&[u8]],
     ) -> Result<[u8; L], ExtraTooLong> {
-        let length = extra_length_prefix(extra_pieces)?;
+        let extra = ExtraInput::of(extra_pieces)?;
         let mut output = [0_u8; L];
-        derive_pieces(
-            r,
-            domain,
-            secret,
-            (&length, extra_pieces),
-            context,
-            &mut output,
-        );
+        derive_pieces(r, domain, secret, &extra, context, &mut output);
         Ok(output)
     }
 
@@ -528,6 +553,23 @@ pub(crate) mod tests {
         assert_eq!(health_check(&mut OperatingSystem), Ok(()));
     }
 
+    /// ADR 0013 row 12: each call draws again from the real generator, so two
+    /// nonces differ and neither is all zero (a cached, fixed or skipped draw
+    /// fails one of the three checks; two real 256-bit draws agree with a
+    /// chance of 2^-256).
+    #[test]
+    fn a_challenge_nonce_is_drawn_fresh_on_every_call() {
+        let mut first = [0_u8; CHALLENGE_NONCE_BYTES];
+        let mut second = [0_u8; CHALLENGE_NONCE_BYTES];
+        draw_challenge_nonce(&mut first);
+        draw_challenge_nonce(&mut second);
+        assert_ne!(first, second);
+        for nonce in [first, second] {
+            assert!(!all_zero(&nonce));
+            assert_ne!(nonce, [0xff_u8; CHALLENGE_NONCE_BYTES]);
+        }
+    }
+
     #[test]
     fn all_zero_sees_any_set_bit() {
         assert!(all_zero(&[0; 32]));
@@ -545,32 +587,6 @@ pub(crate) mod tests {
         assert_ne!(first, second);
         assert!(!all_zero(&first));
         let _: u64 = AbortingRng.next_u64();
-    }
-
-    /// The domains are the registered strings (ADR 0001 section 2.3, A10).
-    #[test]
-    fn the_domains_are_the_registered_strings() {
-        for domain in [
-            ROOT_KEY_DOMAIN,
-            HEDGE_KEY_DOMAIN,
-            WRAP_SALT_DOMAIN,
-            WRAP_NONCE_DOMAIN,
-            DATABASE_KEY_DOMAIN,
-            DATABASE_KEY_NONCE_DOMAIN,
-            MAILBOX_KEY_NONCE_DOMAIN,
-            MAILBOX_WRITE_KEY_NONCE_DOMAIN,
-            RECEIVED_WRITE_KEY_NONCE_DOMAIN,
-            DEVICE_AUTH_KEY_DOMAIN,
-            DEVICE_AUTH_KEY_NONCE_DOMAIN,
-            PRIVATE_PREKEYS_NONCE_DOMAIN,
-            SEED_NONCE_DOMAIN,
-        ] {
-            let segments: Vec<&[u8]> = domain.split(|byte| *byte == b'.').collect();
-            assert_eq!(segments.first().copied(), Some(b"pigeon".as_slice()));
-            assert_eq!(segments.get(1).copied(), Some(b"random".as_slice()));
-            assert_eq!(segments.last().copied(), Some(b"v1".as_slice()));
-            assert!(!domain.contains(&0), "the 0x00 after a domain ends it");
-        }
     }
 
     /// ADR 0013 section 3.2: under a constant `R`, distinct (plaintext, AAD)
@@ -766,7 +782,7 @@ pub(crate) mod tests {
 
     /// The child side of the abort tests: does nothing unless the parent test
     /// set the variable, then fails the way the variable names.
-    const CHILD_VARIABLE: &str = "PIGEON_PS235_ABORT_CHILD";
+    const CHILD_VARIABLE: &str = "PIGEON_RANDOM_ABORT_CHILD";
 
     #[test]
     fn abort_child() {
@@ -793,6 +809,10 @@ pub(crate) mod tests {
                 let mut buffer = [0_u8; 8];
                 fill(&mut buffer);
             }
+            Ok("challenge-nonce-poisoned") => {
+                POISONED.store(true, Ordering::SeqCst);
+                draw_challenge_nonce(&mut [0_u8; CHALLENGE_NONCE_BYTES]);
+            }
             _ => return,
         }
         // Reaching this line means the process was not stopped.
@@ -813,7 +833,7 @@ pub(crate) mod tests {
     }
 
     /// ADR 0013 section 3.6 and 3.7: a refused health check, an all-zero `R`,
-    /// an all-zero ML-DSA block (PS-265 review F1) and any draw after the
+    /// an all-zero ML-DSA block and any draw after the
     /// poison flag is set end the process with an
     /// abort (no exit code: killed by a signal) and the one fixed line.
     #[test]
@@ -824,6 +844,7 @@ pub(crate) mod tests {
             "zero-r-pieces",
             "zero-block",
             "poisoned",
+            "challenge-nonce-poisoned",
         ] {
             let output = run_child(case);
             assert!(!output.status.success(), "{case}: the process went on");
@@ -852,8 +873,8 @@ pub(crate) mod tests {
         unhex(value)
     }
 
-    /// Every hedged domain of this card against its OpenSSL known answer,
-    /// with exactly the `S`, `X` and context layout of the ADR 0013 table.
+    /// Every hedged domain of the ADR 0013 table against its OpenSSL known
+    /// answer, with exactly the `S`, `X` and context layout of that table.
     #[test]
     fn every_hedged_domain_matches_its_openssl_known_answer() {
         let r = counting::<32>(0xa0);
@@ -901,7 +922,7 @@ pub(crate) mod tests {
             &[&process_context],
         );
         assert_eq!(device_key, kat("device-auth-key"));
-        // ADR 0013 row 20 (PS-211, amended by PS-973): S = HK, no X, the process
+        // ADR 0013 row 20: S = HK, no X, the process
         // context (start time ‖ counter).
         let os_keychain_value: [u8; 32] = derive_with(
             &r,

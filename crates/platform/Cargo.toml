@@ -14,32 +14,46 @@ workspace = true
 [features]
 # Exposes the deterministic clock doubles `clock::FixedClock`,
 # `clock::ManualClock` and `monotonic::ManualMonotonicClock` (the only
-# `MonotonicClock` besides the platform clock, PS-765) and the key-file mode helpers
-# `key_files::permission_bits` and `key_files::widen_permission_bits` (PS-613)
-# to the tests of other crates. Enable it under
-# `[dev-dependencies]` only, never in a product build.
-test-support = []
+# `MonotonicClock` besides the platform clock) and the key-file mode helpers
+# `key_files::permission_bits` and `key_files::widen_permission_bits`
+# and `data_dir::set_permission_bits` (it sets a mode, so a node test needs no
+# platform cfg) and `data_dir::private_tempdir` (a temporary directory the node
+# accepts as its data directory) and, on Linux, `hardening::denying::run_with_core_limit_denied`
+# (a closure run under a seccomp filter that refuses the core-limit calls) to the tests of other
+# crates. Enable it under `[dev-dependencies]` only, never in a product build.
+test-support = ["dep:tempfile", "dep:seccompiler"]
 
-# `terminal` (PS-408) wipes the lines it reads and reports typed errors.
+# The native `timer::TokioTimer` adapter of the `Timer` port. Only `pigeon-sdk` enables it: the
+# crates that re-export the port (`pigeon-crypto`) have no async runtime in their product closure
+# (ADR 0004 section 4 item 5). The `wasm32` target has no adapter yet and fails to compile where
+# one is needed.
+tokio-timer = ["dep:tokio"]
+
+# `terminal` wipes the lines it reads and reports typed errors.
 [dependencies]
 thiserror = { workspace = true }
+# Only for `data_dir::private_tempdir` of the `test-support` feature (the same crate that is
+# already a dev-dependency below).
+tempfile = { workspace = true, optional = true }
 zeroize = { workspace = true }
 
 # `rustix` wraps `setrlimit` (unix) and `prctl(PR_SET_DUMPABLE)` (Linux and
 # Android) safely, so this crate keeps `unsafe_code = "forbid"`. Only unix has
 # resource limits; the other targets compile `harden_process` as a documented
 # no-op. The `termios` feature (no new crate: it only turns on a module of the
-# same `rustix`) turns the echo of a terminal off for `terminal` (PS-408). The
+# same `rustix`) turns the echo of a terminal off for `terminal`. The
 # `time` feature (no new crate either) reads the suspend-counting clocks
 # `CLOCK_BOOTTIME` (Linux, Android) and Apple's `CLOCK_MONOTONIC` for
-# `monotonic` (PS-233).
+# `monotonic`. The `fs` feature (no new crate) opens the data directory
+# of the node without following a link, reads it through the open descriptor and
+# sets its mode for `data_dir` (spec section 4.1); `process` (`geteuid`) is on at
+# the workspace root.
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["termios", "time"] }
+rustix = { workspace = true, features = ["fs", "termios", "time"] }
 
-# The Secret Service adapter of the T1 tier (PS-839, ADR 0008 sections 2.3 and 2.6, holder
-# SL-HOLD-PS839-r2): `zbus` is pinned at the root with `default-rt` only, and the bans of `clippy.toml` keep
+# The Secret Service adapter of the T1 tier (ADR 0008 sections 2.3 and 2.6): `zbus` is pinned at the root with `default-rt` only, and the bans of `clippy.toml` keep
 # every connection in `keystore::secret_service::bus`. `rustix` with `net` (no new crate) opens the
-# socket; `nix` with `socket` (PS-982, ruling SL-ASK-PS023; no new crate, the version already in the
+# socket; `nix` with `socket` (ADR 0008 section 2.7; no new crate, the version already in the
 # lockfile) reads the peer uid before the first byte, as a plain `ucred` in which pid 0 (a peer in another
 # pid namespace) is a valid value, so this crate keeps `unsafe_code = "forbid"`. Android is not
 # `target_os = "linux"`, so it gets the absent adapter and no bus client.
@@ -47,11 +61,14 @@ rustix = { workspace = true, features = ["termios", "time"] }
 zbus = { workspace = true }
 rustix = { workspace = true, features = ["net"] }
 nix = { workspace = true }
+# Only for `hardening::denying`, the `test-support` function that runs a closure on a thread whose
+# seccomp filter answers `EPERM` to the core-limit calls; the one use of this crate.
+seccompiler = { workspace = true, optional = true }
 # Only for the `Serialize` bound of the one call site of `keystore::secret_service::bus`;
 # no type of this crate derives it (handbook: secret types have no `Serialize`).
 serde = { workspace = true }
 
-# The durable rename of the staging database on Windows (PS-880, ADR 0004 section 11 item 4):
+# The durable rename of the staging database on Windows (ADR 0004 section 11 item 4):
 # `pigeon_win32::rename::durable_rename` with `CreateOnly` is the barrier there, since a
 # directory cannot be synced. The Win32 leaf is the only internal dependency of this crate.
 [target.'cfg(windows)'.dependencies]
@@ -63,17 +80,26 @@ pigeon-win32 = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 
-# Temporary cgroup v2 trees for the memory-probe tests (PS-021).
+# `timer::TokioTimer` (feature `tokio-timer`): a sleep on the tokio clock. `time` is on at the workspace root.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, optional = true }
+
+# Temporary cgroup v2 trees for the memory-probe tests.
 [dev-dependencies]
 tempfile = { workspace = true }
-# The compile-fail probes of the sealed factor port (PS-839).
+# The compile-fail probes of the sealed factor port.
 trybuild = { workspace = true }
 
 # A pseudo-terminal pair, so the tests of `terminal` run against a real
-# terminal device (PS-408).
+# terminal device.
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["termios", "pty"] }
 
-# An adapter call on a task of another runtime (PS-839, holder case D30).
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+# An adapter call on a task of another runtime, and the tests of `timer::TokioTimer`.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The unit tests of `hardening::denying` build the filter themselves (the one use of this crate;
+# the `test-support` feature is not on in this crate's own test build).
+seccompiler = { workspace = true }

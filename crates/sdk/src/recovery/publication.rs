@@ -1,74 +1,87 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tail of every recovery path: the bundle and the one-time prekeys of the
-//! device (cards PS-693 and PS-738; spec section 3.2; ADR 0014 sections 2.6 and
-//! 2.9; ADR 0025 section 2.8.4, the recovery paragraph, point 2 case 4).
-//!
-//! `activate`, the finishing and the resume all end here. The signed bundle and
-//! batch are written to the profile's record `publication.pending.v1` and the
-//! private prekeys are sealed **before** the first request leaves
-//! ([`Profile::keep_publication`]), so a stop at any point is finished by
-//! sending the **same bytes** again: `XEdDSA` signatures are randomized, a bundle
-//! signed again at version 1 would be answered `STALE`, and only the identical
-//! bytes are answered as applied (ADR 0014 section 2.9). The state table is in
-//! `profile::pending_publication`.
-//!
-//! - [`ToPublish::Fresh`]: nothing was sent. The bundle and the batch are
-//!   signed, kept, then sent.
-//! - [`ToPublish::Again`]: a request may have left. **Nothing is signed**, no
-//!   prekey id is drawn and `one_time_prekeys` is ignored; the kept bytes go to
-//!   the node they are signed for, and to no other.
-//! - A profile that published already (private prekeys held, no record) is
-//!   refused before any request, as the second set of private prekeys always was.
-//!
-//! A refusal of a resend (`STALE`, `DEVICE_NOT_ACTIVE`, any other) signs
-//! nothing and keeps the record and the profile. A `STALE` after a purge, and a
-//! publication kept for a node that never returns, have no way out in this
-//! version (ADR 0014, amendment PS-738; the way out is card PS-962).
+//! The tail of every recovery path: the bundle and one-time prekeys of the
+//! device (spec section 3.2; ADR 0014 sections 2.6, 2.9, 2.13; ADR 0025
+//! section 2.8.4, point 2 case 4). The signed bundle and batch go to
+//! `publication.pending.v1`, and the private prekeys are sealed, before the
+//! first request leaves, so a stop is finished by sending the same bytes
+//! again: signatures are randomized, so only identical bytes count as applied
+//! and a bundle signed again at version 1 is `STALE` (ADR 0014 section 2.9).
+//! [`ToPublish::Fresh`] signs, keeps and sends; [`to_publish`] makes its
+//! `PublicationRoom` (the batch fits the cap of held keys) once, before any
+//! send, so no batch is signed without it. [`ToPublish::Again`] signs nothing
+//! and draws no prekey id: the kept bytes go only to the node they are signed
+//! for; another node refuses them with no request until 24 hours after the
+//! first refusal (exit O1, section 2.13). A refused resend signs nothing and
+//! keeps the record; a `STALE` after a purge is signed again only inside the
+//! window of 1 024 numbers (section 2.6.1 rule (b)), else `finish::stuck`.
 
 use pigeon_core::{
     account::Account,
-    recovery::recovery_bundle,
-    registration::{FIRST_VERSION, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom},
 };
-use pigeon_crypto::{clock::Clock, prekeys::PrivatePrekeys};
-use pigeon_store::error::StoreError;
+use pigeon_crypto::{clock::Clock, identity_records::AccountKeys, prekeys::PrivatePrekeys};
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::error::RecoveryError;
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     identity::Published,
     port::DirectoryNode,
     profile::{
         Profile,
-        pending_publication::{PendingPublication, PublicationState, send_publication},
+        pending_publication::{
+            PendingPublication, PublicationState, Reached, kept_for_this_node, send_publication,
+        },
     },
 };
 
 /// What a profile still has to send of its bundle and keys.
 pub(super) enum ToPublish {
-    /// Nothing was sent: sign, keep, then send.
-    Fresh,
+    /// Nothing was sent: sign, keep, then send a batch of the size `PublicationRoom`
+    /// proved to fit.
+    Fresh(PublicationRoom),
     /// A request may have left: send these exact bytes again. Boxed: the two
     /// signed messages are over 500 bytes.
     Again(Box<PendingPublication>),
 }
 
-/// Reads what `profile` still has to send, before any request.
+impl ToPublish {
+    /// A fresh publication of `one_time_prekeys` keys: the one pre-flight of the cap.
+    ///
+    /// # Errors
+    /// [`RecoveryError::Sdk`] with `HeldPrekeysOverCap` or `PrivatePrekeysAlreadyHeld`, and the
+    /// errors of opening the held set.
+    pub(super) fn fresh(profile: &Profile, one_time_prekeys: usize) -> Result<Self, RecoveryError> {
+        let room = profile
+            .check_room_for_publication(one_time_prekeys)
+            .map_err(SdkError::from)?;
+        Ok(Self::Fresh(room))
+    }
+}
+
+/// Reads what `profile` still has to send, before any request, and for a fresh
+/// publication checks that `one_time_prekeys` fit under the cap. A resend
+/// ignores the count.
 ///
 /// # Errors
 /// [`RecoveryError::Sdk`] with `PrivatePrekeysAlreadyHeld` for a profile that
-/// published already; [`RecoveryError::Profile`] with
-/// `PendingPublicationMalformed` for a record that is not exactly what the
-/// profile writes (it is never read as "no record"), and the errors of reading
-/// the record and the held prekeys.
-pub(super) fn to_publish(profile: &Profile) -> Result<ToPublish, RecoveryError> {
+/// published already and with `HeldPrekeysOverCap` for a batch above the cap;
+/// [`RecoveryError::Profile`] with
+/// `StoredRecordMalformed` (`PendingPublication`) for a record that is not
+/// exactly what the profile writes (it is never read as "no record"), and the
+/// errors of reading the record and the held prekeys.
+pub(super) fn to_publish(
+    profile: &Profile,
+    one_time_prekeys: usize,
+) -> Result<ToPublish, RecoveryError> {
     match profile.publication_state()? {
-        PublicationState::Fresh => Ok(ToPublish::Fresh),
+        PublicationState::Fresh => ToPublish::fresh(profile, one_time_prekeys),
         PublicationState::Interrupted(pending) => Ok(ToPublish::Again(pending)),
-        PublicationState::Published => {
-            Err(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld).into())
-        }
+        PublicationState::Published => Err(SdkError::Store(StoreCause(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld,
+        )))
+        .into()),
     }
 }
 
@@ -76,12 +89,15 @@ pub(super) fn to_publish(profile: &Profile) -> Result<ToPublish, RecoveryError> 
 pub(super) struct KeysRequest<'a> {
     /// The account of the device, built from the seed.
     pub(super) account: &'a Account,
+    /// The keys of the account (from its verified `IdentityDoc`): they verify the
+    /// kept bundle and the list when a `STALE` answer to a resend is signed
+    /// again (`profile::pending_publication::exits`).
+    pub(super) keys: &'a AccountKeys,
     /// The address of the node the connection reached: kept in the record, so
     /// that a resume at another node learns where the batch must go.
     pub(super) node_address: &'a str,
-    /// How many one-time prekeys a **fresh** batch holds; ignored by a resend.
-    pub(super) one_time_prekeys: usize,
-    /// The clock the bundle's prekeys are stamped with.
+    /// The clock the bundle's prekeys are stamped with, and the clock of the
+    /// first refusal at another node and its 24 hours.
     pub(super) clock: &'a dyn Clock,
 }
 
@@ -91,7 +107,9 @@ pub(super) struct KeysRequest<'a> {
 ///
 /// # Errors
 /// [`RecoveryError::PublicationForAnotherNode`] for a kept publication signed
-/// for another node than `directory`; [`SdkError::OwnDeviceRemoved`] (as
+/// for another node than `directory`, inside the 24 hours after the first
+/// refusal (at or after them the publication moves to `directory`);
+/// [`SdkError::OwnDeviceRemoved`] (as
 /// `RecoveryError::Sdk`) for a removed device; the errors of signing, keeping
 /// and sending. A failure before the first request keeps whatever was kept; a
 /// failure after it keeps the record, and the next call sends the same bytes.
@@ -101,42 +119,58 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
     what: ToPublish,
     request: &KeysRequest<'_>,
 ) -> Result<Published, RecoveryError> {
-    let (pending, private_prekeys) = match what {
-        ToPublish::Again(pending) => reload(directory, profile, *pending)?,
-        ToPublish::Fresh => start(directory, profile, request)?,
+    let pending = match what {
+        ToPublish::Again(pending) => {
+            let reached = Reached {
+                node_address: request.node_address,
+                clock: request.clock,
+            };
+            let pending = kept_for_this_node::<_, RecoveryError>(
+                directory,
+                profile,
+                request.keys,
+                *pending,
+                reached,
+            )
+            .await?;
+            reload(profile, pending)?
+        }
+        ToPublish::Fresh(room) => start(directory, profile, request, room)?,
     };
-    let receipt = send_publication::<_, RecoveryError>(directory, profile, pending).await?;
+    let sent = send_publication::<_, RecoveryError>(
+        directory,
+        profile,
+        request.keys,
+        request.clock,
+        pending,
+    )
+    .await?;
     Ok(Published {
         account_id: *request
             .account
             .account_id()
             .map_err(SdkError::from)?
             .as_bytes(),
-        one_time_prekeys_stored: receipt.stored,
-        one_time_prekeys_rejected: receipt.rejected,
-        private_prekeys,
+        one_time_prekeys_stored: sent.receipt.stored,
+        one_time_prekeys_rejected: sent.receipt.rejected,
     })
 }
 
-/// A kept publication, to be sent again: it must be for this node, the device
-/// must not be removed, and the private halves are loaded **before** the first
-/// request, so a set that does not open sends nothing.
-fn reload<N: DirectoryNode>(
-    directory: &DirectoryClient<N>,
+/// A kept publication for this node (`kept_for_this_node` decided it), to be
+/// sent again: the device must not be removed, and the private halves are
+/// loaded **before** the first request, so a set that does not open sends
+/// nothing. The loaded halves are only a check: they are wiped here.
+fn reload(
     profile: &Profile,
     pending: PendingPublication,
-) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
-    if pending.node_peer_id() != directory.node_peer_id() {
-        return Err(RecoveryError::PublicationForAnotherNode {
-            node_address: pending.node_address().to_owned(),
-            node_peer_id: pending.node_peer_id().to_vec(),
-        });
-    }
-    profile.refuse_sending_when_removed()?;
-    let held = profile
-        .load_held_private_prekeys()
-        .map_err(SdkError::from)?;
-    Ok((pending, held))
+) -> Result<PendingPublication, RecoveryError> {
+    let _ = profile.refuse_sending_when_removed()?;
+    drop(
+        profile
+            .load_held_private_prekeys()
+            .map_err(SdkError::from)?,
+    );
+    Ok(pending)
 }
 
 /// Nothing was sent: sign the bundle and the batch, write the record, then keep
@@ -145,42 +179,36 @@ fn start<N: DirectoryNode>(
     directory: &DirectoryClient<N>,
     profile: &Profile,
     request: &KeysRequest<'_>,
-) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
+    room: PublicationRoom,
+) -> Result<PendingPublication, RecoveryError> {
     // A removed device publishes no bundle (ADR 0027 section 2.4).
-    profile.refuse_sending_when_removed()?;
-    // Before an id is drawn, so a refused publication burns none.
-    profile
-        .check_room_for_publication(request.one_time_prekeys)
-        .map_err(SdkError::from)?;
-    let (pending, private_prekeys) = sign_publication(directory, profile, request)?;
+    let _ = profile.refuse_sending_when_removed()?;
+    let (pending, private_prekeys) = sign_publication(directory, profile, request, room)?;
     profile.keep_publication::<RecoveryError>(&pending, &private_prekeys)?;
-    Ok((pending, private_prekeys))
+    Ok(pending)
 }
 
-/// Signs the bundle and the batch for the node of `directory`, and makes the
-/// private halves that go with them. Writes nothing: the caller keeps both
-/// before anything is sent.
+/// Signs the bundle and the batch `room` allows for the node of `directory`, and
+/// makes the private halves that go with them. Writes nothing: the caller keeps
+/// both before anything is sent.
 pub(super) fn sign_publication<N: DirectoryNode>(
     directory: &DirectoryClient<N>,
     profile: &Profile,
     request: &KeysRequest<'_>,
+    room: PublicationRoom,
 ) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
-    let device_key = profile.device().auth_key();
-    let mut bundle =
-        recovery_bundle(request.account, device_key, request.clock).map_err(SdkError::from)?;
-    let claims = profile.prekey_id_claims().map_err(SdkError::from)?;
+    let mut bundle = profile
+        .permitted_signer()?
+        .recovery_bundle(request.account, FIRST_VERSION, request.clock)
+        .map_err(SdkError::from)?;
     let node_peer_id = directory.node_peer_id();
-    let batch = one_time_prekey_batch(
-        request.account,
-        device_key,
+    let batch = profile.signed_first_batch(
+        room,
+        profile.permitted_signer()?,
         &mut bundle.private_prekeys,
         &node_peer_id,
         FIRST_VERSION,
-        request.one_time_prekeys,
-        &|id| claims.is_used(id),
-    );
-    claims.finish().map_err(SdkError::from)?;
-    let batch = batch.map_err(SdkError::from)?;
+    )?;
     let pending = PendingPublication::new(
         node_peer_id,
         request.node_address.to_owned(),

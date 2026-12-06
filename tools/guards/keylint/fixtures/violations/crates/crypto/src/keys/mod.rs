@@ -23,12 +23,10 @@ mod cfgs;
 mod chain;
 mod climb;
 mod dead;
-mod foreign_glob;
 mod glob_sibling;
 mod local_macro;
 mod macro_definitions;
 mod foreign_macros;
-mod macro_sites;
 mod pass_through;
 mod split_ident;
 
@@ -93,7 +91,7 @@ pub fn consume_pair(pair: KeyPair) -> usize {
     pair.public_key.0.len()
 }
 
-/// Adapter helpers for the conversion cases (PS-447): a function that hands out a pair and one that takes
+/// Adapter helpers for the conversion cases: a function that hands out a pair and one that takes
 /// an identity pair, so outside code converts between them with no key type name in its own text.
 pub fn fresh_pair() -> KeyPair {
     KeyPair::new(leak_public(), PrivateKey([0; 32]))

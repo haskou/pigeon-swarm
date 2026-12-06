@@ -99,8 +99,8 @@ fn the_signed_queue_is_the_intro_queue_of_the_temporary_account_and_device_1() {
     let proof = identity
         .sign_linking_confirm(NODE, &nonce(1), &names(2))
         .expect("proof");
-    let own_queue = intro_queue_key(identity.account_id().as_bytes(), LINKING_DEVICE_ID);
-    let device_2_queue = intro_queue_key(identity.account_id().as_bytes(), 2);
+    let own_queue = intro_queue_key(identity.temporary_id().as_bytes(), LINKING_DEVICE_ID);
+    let device_2_queue = intro_queue_key(identity.temporary_id().as_bytes(), 2);
     let key = identity.device_auth_public_key();
     assert!(verifies(
         key,
@@ -240,29 +240,14 @@ fn the_second_encoding_of_a_confirm_signature_is_refused() {
     ));
 }
 
+/// Wiring: signing passes the peer id through the length rule (its case table
+/// lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_cannot_sign_a_confirm() {
-    let identity = identity();
-    for peer in [&[][..], &[7_u8; 256][..]] {
-        assert_eq!(
-            identity
-                .sign_linking_confirm(peer, &nonce(1), &names(1))
-                .map(|_| ()),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
-}
-
-#[test]
-fn a_peer_id_of_255_bytes_signs_a_confirm_that_verifies() {
-    let identity = identity();
-    let longest = [7_u8; 255];
-    let proof = identity
-        .sign_linking_confirm(&longest, &nonce(1), &names(1))
-        .expect("proof");
-    assert!(verifies(
-        identity.device_auth_public_key(),
-        &statement(&longest, &queue_of(&identity), &nonce(1), &names(1)),
-        proof.as_bytes()
-    ));
+fn signing_refuses_a_peer_id_outside_the_length_rule() {
+    assert_eq!(
+        identity()
+            .sign_linking_confirm(&[], &nonce(1), &names(1))
+            .map(|_| ()),
+        Err(MailboxProofError::NodePeerId)
+    );
 }

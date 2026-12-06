@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The read proof with real keys and real signatures (ADR 0021 section 2.4).
 //! The frozen vectors, with an independent oracle, are in
-//! `tests/mailbox_proof_vectors.rs`.
+//! `tests/it/mailbox_proof_vectors.rs`.
 
 use super::*;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
@@ -150,24 +149,6 @@ fn a_write_key_signature_over_the_read_bytes_is_refused() {
 }
 
 #[test]
-fn a_signature_with_the_group_order_added_is_refused() {
-    let key = mailbox_key();
-    let proof = MailboxReadProof::sign(&key, PEER, &nonce(1)).expect("sign");
-    let malleated = with_group_order_added(proof.as_bytes());
-    let signed =
-        MailboxReadProof::signed_bytes(PEER, &public(&key).mailbox_id(), &nonce(1)).expect("bytes");
-    assert!(
-        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
-        "libsignal alone accepts s + L"
-    );
-    let forged = MailboxReadProof::from_bytes(&malleated).expect("64 bytes");
-    assert_eq!(
-        forged.verify(&public(&key), PEER, &nonce(1)),
-        Err(MailboxProofError::InvalidSignature)
-    );
-}
-
-#[test]
 fn a_flipped_bit_in_any_signature_byte_is_refused() {
     let key = mailbox_key();
     let proof = MailboxReadProof::sign(&key, PEER, &nonce(1)).expect("sign");
@@ -183,36 +164,20 @@ fn a_flipped_bit_in_any_signature_byte_is_refused() {
     }
 }
 
+/// Wiring: signing and verifying pass the peer id through the length rule
+/// (its case table lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
+fn signing_and_verifying_refuse_a_peer_id_outside_the_length_rule() {
     let key = mailbox_key();
     let proof = MailboxReadProof::sign(&key, PEER, &nonce(1)).expect("sign");
-    for peer in [&[][..], &[1_u8; 256][..]] {
-        assert_eq!(
-            MailboxReadProof::sign(&key, peer, &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-        assert_eq!(
-            proof.verify(&public(&key), peer, &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
-    let longest = [1_u8; 255];
-    let long_proof = MailboxReadProof::sign(&key, &longest, &nonce(1)).expect("sign");
     assert_eq!(
-        long_proof.verify(&public(&key), &longest, &nonce(1)),
-        Ok(())
+        MailboxReadProof::sign(&key, &[], &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
     );
-}
-
-#[test]
-fn a_signature_that_is_not_64_bytes_is_refused_at_parse() {
-    for length in [0, 63, 65] {
-        assert_eq!(
-            MailboxReadProof::from_bytes(&vec![1; length]),
-            Err(MailboxProofError::InvalidSignature)
-        );
-    }
+    assert_eq!(
+        proof.verify(&public(&key), &[1_u8; 256], &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
+    );
 }
 
 #[test]

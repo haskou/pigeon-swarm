@@ -1,50 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The share of publish requests one source prefix may have in flight (spec
-//! 4.5, "Verification limit and its wait queue"; card PS-399, holder
-//! SL-HOLD-PS399).
+//! The share of publish requests one source prefix may have in flight (spec 4.5, "Verification
+//! limit and its wait queue"). The verification gate is first come, first served, so without a
+//! share one prefix could fill its queue. A prefix may have at most [`PublishShares::limit`] in
+//! flight, from admission until the loop has taken the answer; one over its share is dropped
+//! unanswered before it takes a job slot, a queue place or a permit.
 //!
-//! **What it bounds.** The global verification gate (PS-397) bounds the
-//! signature checks of the whole node, and its wait queue is first come, first
-//! served. Without a share, one source prefix could fill that queue with its
-//! own publishes and every other prefix would find it full. So a prefix may have
-//! at most [`PublishShares::limit`] publish requests in flight, counted from
-//! admission until the loop has taken the answer, and a publish over its share
-//! is dropped unanswered before it takes a job slot, a place in the queue or a
-//! permit.
-//!
-//! **The key is the source prefix and nothing else.** The `PeerId` of a client
-//! is free to choose on every connection (spec decision of 2026-10-30, ADR 0018
-//! section 3.2), so a share per peer would be no limit. [`Requester::source`] is
-//! the prefix as the connection gate cut it. `None` (a connection the node
-//! dialed, or a request that outlived its connection) is one shared bucket, not
-//! an exemption, and a configured `--peer` has no exemption either: the
-//! exemption of a peer is from the request rate only (spec 4.5).
-//!
-//! **The mechanism is types.** `PublishShares::admit` (not public API) turns a
-//! request into an [`AdmittedRequest`], the only thing
-//! [`DirectoryService::handle`] accepts, so no request reaches a store without
-//! passing here. The `match` has no catch-all arm, so a new kind of request does
-//! not compile until it is classed. The
-//! share a publish took comes back as a [`ShareHold`] that the caller keeps for
-//! as long as the job lives and drops with the job slot (the unwind of a panic
-//! included). The request carries a second handle to the same place, so the place
-//! returns when the later of the two drops: a caller that drops the hold early
-//! frees nothing while [`DirectoryService::handle`] runs, and one that drops the
-//! request early (a panic on the blocking thread) leaves the place to the hold
-//! until the answer is taken. There is one map per node: it is built in
-//! [`DirectoryStores`](super::DirectoryStores) from the validated value, every
-//! service of that node clones the same `Arc`, and [`PublishShares`] has no
-//! public constructor.
-//!
-//! **What counts.** A request in flight, not a signature check: a publish that
-//! is answered without a permit (a version at or below the stored one of an
-//! identity document or a profile, a byte-identical retry of those, an `INVALID`
-//! before the signature) counts against its own prefix until its answer is
-//! taken, and never waits for a permit (spec 4.5). A publish that takes a permit
-//! (a `STALE` or identical bundle or prekey batch, an `INVALID` at the
-//! signature) counts the same way and queues like any other. A fetch and an
-//! unreadable request take no share (the unreadable one takes a publish-class job
-//! slot, `crate::node`).
+//! The key is the source prefix and nothing else (a client picks its `PeerId` for every
+//! connection, ADR 0018 section 3.2); a connection the node dialed is one shared bucket, and a
+//! `--peer` has no exemption. The mechanism is types: `PublishShares::admit` turns a request
+//! into an [`AdmittedRequest`], the only thing [`DirectoryService::handle`] accepts, and the
+//! [`ShareHold`] it returns is kept with the job slot. One map per node, built in
+//! [`DirectoryStores`](super::DirectoryStores).
 //!
 //! [`DirectoryService::handle`]: super::DirectoryService::handle
 
@@ -52,16 +18,15 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pigeon_net::directory::DirectoryRequest;
+use pigeon_proto::directory::DirectoryRequest;
 
 use super::Requester;
 use crate::connection_gate::SourcePrefix;
 use crate::records::verification_gate::VerificationLimitsError;
 
-/// The default of `--max-concurrent-publishes-per-prefix` (security-lead pick
-/// under the user rule of 2026-11-04, most security; spec 4.5): a publisher that
-/// works one record after another needs one, and the second leaves room for a
-/// retry that overlaps the first. It is clamped to the global limit.
+/// The default of `--max-concurrent-publishes-per-prefix` (spec 4.5): a publisher that works
+/// one record after another needs one, and the second leaves room for a retry that overlaps the
+/// first. It is clamped to the global limit.
 pub const DEFAULT_PUBLISHES_PER_PREFIX: usize = 2;
 
 /// Why `--max-concurrent-publishes-per-prefix` is refused at start-up.
@@ -79,7 +44,7 @@ pub enum PublishShareError {
         limit: usize,
     },
     /// The global limit the share is checked against is itself refused.
-    #[error("{0}")]
+    #[error("the global limit of concurrent record verifications is refused")]
     Limits(#[from] VerificationLimitsError),
 }
 
@@ -152,9 +117,12 @@ impl PublishShares {
         let share = match &request {
             DirectoryRequest::PublishRecord { .. }
             | DirectoryRequest::PublishBundle(_)
-            | DirectoryRequest::PublishPrekeys(_) => self.take(requester.source)?,
+            | DirectoryRequest::PublishPrekeys(_)
+            | DirectoryRequest::PublishHandle { .. } => self.take(requester.source)?,
             DirectoryRequest::FetchRecord { .. }
             | DirectoryRequest::FetchBundle { .. }
+            | DirectoryRequest::LookupHandle { .. }
+            | DirectoryRequest::SearchHandles { .. }
             | DirectoryRequest::Unreadable(_) => ShareHold { place: None },
         };
         // The request carries a second handle to the same counted place, so the

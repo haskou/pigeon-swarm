@@ -28,7 +28,7 @@ use pigeon_node::{
     status_publisher::StatusPublisher,
     store::SqliteMailboxStore,
 };
-use pigeon_platform::{Hardening, clock::SystemClock};
+use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -38,8 +38,8 @@ const DB_FILE: &str = "mailboxes.db";
 
 /// The status file of a previous run could not be removed.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot remove the status file left by a previous run: {0}")]
-struct StaleStatusError(std::io::Error);
+#[error("cannot remove the status file left by a previous run")]
+struct StaleStatusError(#[source] std::io::Error);
 
 /// Not `#[tokio::main]`: the process guards run before the runtime starts its
 /// worker threads (see [`startup`]).
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
     let hardening = match startup::secure_process() {
         Ok(hardening) => hardening,
         Err(err) => {
-            eprintln!("pigeon-node: {err}");
+            eprintln!("pigeon-node: {}", chain_text(&err));
             return ExitCode::FAILURE;
         }
     };
@@ -72,11 +72,11 @@ fn main() -> ExitCode {
         tracing::warn!("this platform cannot disable core dumps for the node process");
     }
     // The runtime is built before `run` validates the configuration, and its
-    // blocking-thread cap depends on a validated value: the two directory job
-    // bounds and the sweep (PS-397, spec 4.5). The tokio default of 512 would let
-    // a job past its bound wait in an unbounded pending queue.
-    let limits = match config.verification_limits() {
-        Ok(limits) => limits,
+    // blocking-thread cap depends on validated values: the directory and mailbox
+    // job bounds and the sweep (spec 4.5). The tokio default of 512 would let a
+    // job past its bound wait in an unbounded pending queue.
+    let blocking_threads = match config.blocking_threads() {
+        Ok(threads) => threads,
         Err(err) => {
             eprintln!("pigeon-node: {err}");
             return ExitCode::FAILURE;
@@ -84,14 +84,14 @@ fn main() -> ExitCode {
     };
     let outcome = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .max_blocking_threads(limits.blocking_threads())
+        .max_blocking_threads(blocking_threads)
         .build()
         .map_err(Box::<dyn std::error::Error>::from)
         .and_then(|runtime| runtime.block_on(run(config)));
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("pigeon-node: {err}");
+            eprintln!("pigeon-node: {}", chain_text(err.as_ref()));
             ExitCode::FAILURE
         }
     }
@@ -104,29 +104,49 @@ fn run_health(config: &Config) -> ExitCode {
         eprintln!("pigeon-node health: {err}");
         return ExitCode::FAILURE;
     }
+    // The same rule as the start (spec section 4.1), without creating anything:
+    // a status file planted in a directory the node refuses must not read healthy.
+    let data_dir = match pigeon_platform::data_dir::check(&config.data_dir) {
+        Ok(data_dir) => data_dir,
+        Err(err) => {
+            eprintln!("pigeon-node health: unhealthy: {}", chain_text(&err));
+            return ExitCode::FAILURE;
+        }
+    };
     let now = unix_now(&SystemClock);
-    match health::check_report(&config.data_dir, now, config.status_max_age_secs) {
+    match health::check_report(data_dir.path(), now, config.status_max_age_secs) {
         Ok(status) => {
             println!("healthy {}", status.admission_summary());
             ExitCode::SUCCESS
         }
         Err(reason) => {
-            eprintln!("pigeon-node health: unhealthy: {reason}");
+            eprintln!("pigeon-node health: unhealthy: {}", chain_text(&reason));
             ExitCode::FAILURE
         }
     }
 }
 
-async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
-    std::fs::create_dir_all(&config.data_dir)?;
+    // Created `0700` when missing, refused when another local user could reach
+    // it (spec section 4.1). Before `remove_status`, which deletes inside it.
+    // Everything below opens its file through the resolved path.
+    let data_dir = pigeon_platform::data_dir::prepare(&config.data_dir)?;
+    config.data_dir = data_dir.path().to_owned();
     // A status left by a crashed predecessor must not vouch for this process
-    // while the store opens (PS-099, PS-097): discard it before anything else.
+    // while the store opens: discard it before anything else.
     remove_status(&config.data_dir).map_err(StaleStatusError)?;
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
         &config.data_dir.join(DB_FILE),
         config.store_limits(),
     )?);
+    // The share of one mailbox follows from the total, the mailboxes held and
+    // `--max-mailboxes` (spec section 4.5); an operator who sees a Put refused
+    // for it can read the figure here.
+    tracing::info!(
+        mailbox_byte_cap = store.mailbox_byte_cap(),
+        "bytes one mailbox may hold at most"
+    );
     let publisher = StatusPublisher::new(
         config.data_dir.clone(),
         store.clone(),
@@ -173,4 +193,25 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn a_status_file_that_cannot_be_removed_names_itself_and_leaves_the_io_error_to_the_source() {
+        let error = StaleStatusError(std::io::Error::other("disk gone"));
+        assert_eq!(
+            error.to_string(),
+            "cannot remove the status file left by a previous run"
+        );
+        assert_eq!(error.source().unwrap().to_string(), "disk gone");
+        assert_eq!(
+            chain_text(&error),
+            "cannot remove the status file left by a previous run: disk gone"
+        );
+    }
 }

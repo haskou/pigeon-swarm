@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one place the unit tests of the SDK call the `std::fs` mutators and
-//! `Database::create`, which `crates/sdk/clippy.toml` bans (card PS-868, holder
-//! decision SL-HOLD-PS868 amendment A2): a test plants or removes a file of its
+//! `Database::create`, which `crates/sdk/clippy.toml` bans: a test plants or removes a file of its
 //! temporary profile through these functions, so the number of reviewed
 //! `#[expect]` sites is one per form and the product has none. Each `#[expect]`
 //! here is also the negative control of its entry: an entry that stops firing
@@ -12,9 +11,8 @@
 //! `tools/guards/keylint/suppression-sites.txt`.
 
 use std::{
-    fs::{File, OpenOptions},
     io,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
@@ -27,7 +25,7 @@ use pigeon_store::{database::Database, error::StoreError};
 pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::write(path, contents);
     result
@@ -40,7 +38,7 @@ pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
 pub(crate) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::remove_file(path);
     result
@@ -53,7 +51,7 @@ pub(crate) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
 pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::rename(from, to);
     result
@@ -66,22 +64,9 @@ pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result
 pub(crate) fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::create_dir(path);
-    result
-}
-
-/// Creates the directory `path` and its parents, as `std::fs::create_dir_all`.
-///
-/// # Errors
-/// The error of the call.
-pub(crate) fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
-    )]
-    let result = std::fs::create_dir_all(path);
     result
 }
 
@@ -92,22 +77,9 @@ pub(crate) fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
 pub(crate) fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::remove_dir(path);
-    result
-}
-
-/// Removes the directory `path` and what it holds, as `std::fs::remove_dir_all`.
-///
-/// # Errors
-/// The error of the call.
-pub(crate) fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
-    )]
-    let result = std::fs::remove_dir_all(path);
     result
 }
 
@@ -118,26 +90,10 @@ pub(crate) fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
 pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
+        reason = "reviewed test site: a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::copy(from, to);
     result
-}
-
-/// Opens `path` for writing, creating it when it is missing and keeping what it
-/// holds: the advisory-lock file of a test (`kdf_slots`).
-///
-/// # Errors
-/// The error of the open.
-pub(crate) fn open_lock_file(path: impl AsRef<Path>) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(false).write(true);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): the lock file of a test slot"
-    )]
-    let file = options.open(path);
-    file
 }
 
 /// Creates the database file of a test at `path`, outside any profile lock: the
@@ -148,8 +104,34 @@ pub(crate) fn open_lock_file(path: impl AsRef<Path>) -> io::Result<File> {
 pub(crate) fn create_database(path: &Path, key: &DatabaseKey) -> Result<Database, StoreError> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test of a store table needs a bare database"
+        reason = "reviewed test site: a unit test of a store table needs a bare database"
     )]
     let database = Database::create(path, key);
     database
+}
+
+/// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
+/// crate carries no platform cfg (spec section 2.2); `false` where the system
+/// has no `ln`.
+pub(crate) fn link_directory(target: &str, link: &Path) -> bool {
+    match std::process::Command::new("ln")
+        .arg("-s")
+        .arg(target)
+        .arg(link)
+        .status()
+    {
+        Ok(status) => {
+            assert!(status.success(), "ln -s failed: {status}");
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => panic!("ln -s could not run: {error}"),
+    }
+}
+
+/// The file beside the database at `path` that `suffix` names.
+pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
 }

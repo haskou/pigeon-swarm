@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A stop in the middle of the tail (card PS-817, ADR 0025 section 2.8.5): the
+//! A stop in the middle of the tail (ADR 0025 section 2.8.5): the
 //! same call finishes it with the same signed bytes, never publishes a bundle
 //! without its private keys, and never draws a second set.
 
-use pigeon_net::directory::DirectoryRequest;
+use std::time::Duration;
+
+use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::DirectoryRequest;
 
 use super::{
     node::{Kind, Loss, Node},
@@ -18,6 +21,9 @@ use crate::{
     profile::pending_publication::{PendingPublication, PublicationState},
 };
 
+/// The Unix time of the first refusal at another node in these tests (2026).
+const REFUSED_AT: u64 = 1_790_000_000;
+
 fn sent_bundle(node: &Node) -> Vec<DirectoryRequest> {
     node.requests(Kind::Bundle)
 }
@@ -25,7 +31,9 @@ fn sent_bundle(node: &Node) -> Vec<DirectoryRequest> {
 fn pending_of(scene: &Scene) -> PendingPublication {
     match scene.profile.publication_state().unwrap() {
         PublicationState::Interrupted(pending) => *pending,
-        other => panic!("expected an interrupted publication, found {other:?}"),
+        state @ (PublicationState::Fresh | PublicationState::Published) => {
+            panic!("expected an interrupted publication, found {state:?}")
+        }
     }
 }
 
@@ -119,6 +127,10 @@ async fn a_stop_between_the_bundle_and_the_prekeys_is_finished_with_the_same_bat
 }
 
 #[tokio::test]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`DirectoryRequest` is a request enum, not a state: only one request kind is read"
+)]
 async fn a_stop_after_the_batch_before_the_record_is_deleted_is_finished_by_sending_both_again() {
     // The record is deleted last. Where that delete fails, the profile still
     // reads as interrupted and the next call sends the same two messages.
@@ -157,8 +169,9 @@ async fn a_record_without_the_private_keys_was_never_sent_and_is_replaced() {
     let stale = build(
         &scene.facts(),
         &scene.profile,
-        (b"the node of the tail", NODE_ADDRESS),
-        2,
+        b"the node of the tail",
+        NODE_ADDRESS,
+        scene.profile.check_room_for_publication(2).unwrap(),
         1,
         &pigeon_platform::clock::SystemClock,
     )
@@ -194,7 +207,11 @@ async fn a_publication_signed_for_another_node_is_refused_and_nothing_is_sent_to
     {
         let mut client = crate::directory::DirectoryClient::new(other.clone());
         client
-            .publish_record(pigeon_net::directory::RecordKind::DeviceList, list)
+            .publish_record_proto(
+                pigeon_proto::directory::RecordKind::DeviceList,
+                list,
+                crate::port::SendPermit::for_test(),
+            )
             .await
             .unwrap();
     }
@@ -203,18 +220,91 @@ async fn a_publication_signed_for_another_node_is_refused_and_nothing_is_sent_to
     let outcome = scene.publish_to(&other, "the other address", 2).await;
 
     // The error hands the caller where to retry: the address the first call
-    // connected to and the peer id the batch is signed for.
+    // connected to and the peer id the batch is signed for, and from when the
+    // other node is served (24 hours after this first refusal, which is stored).
+    let status = scene.profile.publication_status().unwrap();
+    let first_refusal = status
+        .first_refusal_at
+        .expect("the first refusal is stored");
     match outcome {
         Err(PublishKeysError::PendingForAnotherNode {
             node_address,
             node_peer_id,
+            may_move_after,
         }) => {
             assert_eq!(node_address, NODE_ADDRESS);
             assert_eq!(node_peer_id, b"the node of the tail");
+            assert_eq!(may_move_after, first_refusal + 86_400);
         }
         other => panic!("expected PendingForAnotherNode, found {other:?}"),
     }
     assert_eq!(other.kinds(), [Kind::FetchListing]);
+}
+
+#[tokio::test]
+async fn a_publication_for_another_node_moves_after_24_h_through_publish_through() {
+    let scene = Scene::listed(2).await;
+    scene.node.lose_once(Kind::Prekeys, Loss::BeforeTheNode);
+    assert!(is_lost_request(&scene.publish(2).await));
+    let (kept_bundle, kept_batch) = pending_of(&scene).into_messages();
+    let other = scene.other_node_listing(2).await;
+    let clock = ManualClock::at_unix_secs(REFUSED_AT);
+    let refused = scene
+        .publish_to_at(&other, "the other address", 2, &clock)
+        .await;
+    assert!(
+        matches!(refused, Err(PublishKeysError::PendingForAnotherNode { .. })),
+        "{refused:?}"
+    );
+    clock.advance(Duration::from_hours(24));
+    other.clear();
+
+    let published = scene
+        .publish_to_at(&other, "the other address", 2, &clock)
+        .await
+        .unwrap();
+
+    assert!(published.resumed);
+    assert_eq!(published.one_time_prekeys_stored, 2);
+    // The listing of the tail, the listing of the move, then the two messages.
+    assert_eq!(
+        other.kinds(),
+        [
+            Kind::FetchListing,
+            Kind::FetchListing,
+            Kind::Bundle,
+            Kind::Prekeys
+        ]
+    );
+    assert_eq!(
+        sent_bundle(&other),
+        [DirectoryRequest::PublishBundle(Box::new(kept_bundle))],
+        "the kept bundle bytes"
+    );
+    let [DirectoryRequest::PublishPrekeys(batch)] = &other.requests(Kind::Prekeys)[..] else {
+        panic!("one batch reached the other node");
+    };
+    assert_eq!(batch.sequence, kept_batch.sequence + 1);
+    let kept_ids: Vec<u32> = kept_batch
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    assert!(
+        batch
+            .one_time_prekeys
+            .iter()
+            .all(|key| !kept_ids.contains(&key.id)),
+        "a fresh batch"
+    );
+    let status = scene.profile.publication_status().unwrap();
+    assert_eq!(status.pending_at, None);
+    assert_eq!(status.retired_keys, 2, "the kept batch is retired");
+    assert_eq!(
+        status.next_wipe_at,
+        Some(REFUSED_AT + 86_400 + 2_592_000),
+        "30 days after the finish"
+    );
 }
 
 #[tokio::test]
@@ -306,10 +396,8 @@ async fn after_a_restart_a_device_revoked_meanwhile_publishes_nothing() {
 #[tokio::test]
 async fn a_seed_of_another_account_is_refused_against_the_profile_binding_and_nothing_is_sent() {
     let scene = Scene::listed(2).await;
-    let other = pigeon_crypto::seed::Seed::from_provisioning(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01",
-    )
-    .unwrap();
+    let other =
+        crate::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_b()).unwrap();
 
     let outcome = resume_new_device_keys(
         &other,
@@ -474,7 +562,9 @@ async fn a_damaged_floor_record_makes_resume_publish_nothing() {
     assert!(matches!(
         outcome,
         Err(PublishKeysError::Profile(
-            crate::profile::ProfileError::ListingVersionMalformed
+            crate::profile::ProfileError::StoredRecordMalformed(
+                crate::profile::StoredRecord::ListingVersion
+            )
         ))
     ));
     assert_eq!(scene.node.kinds(), Vec::<Kind>::new());

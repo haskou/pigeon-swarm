@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Removing an account deletes its bundles and one-time prekey pools in the
-//! same transaction (PS-352 / PS-351): a re-created account inherits no
+//! same transaction: a re-created account inherits no
 //! bundle, no key and no floor.
 
 use super::test_support::{Device, Node, batch_for, bundle_bytes, fresh_keys, prefix, set_of};
@@ -45,7 +45,11 @@ fn bundle_rows(node: &Node) -> [i64; 6] {
 fn removing_an_account_deletes_its_bundles_and_pools_and_only_its_own() {
     let (node, _alices, _bobs) = node_with_two_accounts();
     assert_eq!(bundle_rows(&node), [1, 1, 3, 1, 1, 3]);
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
     assert_eq!(bundle_rows(&node), [0, 0, 0, 1, 1, 3]);
 }
 
@@ -61,7 +65,7 @@ fn removal_is_one_transaction_with_the_bundles_in_it() {
                  BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
             ))
             .unwrap();
-        let removed = node.docs.remove_account(&node.alice.bytes());
+        let removed = node.docs.remove_account(&node.alice.account_id_bytes());
         if table == "profiles" {
             // No profile row exists, so no delete fires: the removal succeeds.
             assert!(removed.unwrap());
@@ -79,7 +83,11 @@ fn removal_is_one_transaction_with_the_bundles_in_it() {
 #[test]
 fn a_re_created_account_inherits_no_bundle_no_key_and_no_floor() {
     let (node, alices, _bobs) = node_with_two_accounts();
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
     let doc = node_doc(&node);
     assert!(node.docs.publish(&doc).is_ok());
     node.alice_list(1, &set_of(&[&alices]));
@@ -104,23 +112,27 @@ fn node_doc(node: &Node) -> Vec<u8> {
     let _ = node;
     pigeon_crypto::identity_records::RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity_doc(1, Vec::new())
+        .identity_doc(1, Vec::new(), None)
         .unwrap()
 }
 
 #[test]
 fn a_row_for_an_account_without_an_identity_doc_is_refused_by_the_database() {
     let node = Node::new();
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
-    let account = node.alice.bytes();
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
+    let account = node.alice.account_id_bytes();
     let writer = [5_u8; 33];
     let statements = [
         "INSERT INTO device_bundles (account_id, device_id, writer_key, record)
          VALUES (?1, 1, ?2, x'00')",
         "INSERT INTO device_floors (account_id, device_key, bundle_version, batch_sequence)
          VALUES (?1, ?2, x'0000000000000001', x'0000000000000001')",
-        "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-         VALUES (?1, 1, ?2, zeroblob(32))",
+        "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+         VALUES (?1, 1, ?2, zeroblob(32), 0)",
         "INSERT INTO one_time_prekeys (account_id, device_id, prekey_id, public_key)
          VALUES (?1, 1, 7, ?2)",
     ];
@@ -139,7 +151,11 @@ fn a_row_for_an_account_without_an_identity_doc_is_refused_by_the_database() {
 #[test]
 fn a_write_after_the_account_was_removed_is_unknown_account() {
     let (node, alices, _bobs) = node_with_two_accounts();
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
     let bundle = bundle_bytes(&node.alice, &alices, 10);
     assert_eq!(
         node.store.publish_bundle(&bundle).unwrap(),

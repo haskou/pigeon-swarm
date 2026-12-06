@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Guard fixture: lint paths, strings, other cfg names and a skipped fixture package, none of which is the
-# `clippy` cfg atom (PS-845).
+# `clippy` cfg atom.
 [workspace]
 resolver = "3"
 members = [

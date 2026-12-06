@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Process guards the CLI runs before anything else (PS-097, PS-016, PS-934).
+//! Process guards the CLI runs before anything else.
 //!
 //! Order matters: [`secure_process`] is the first call of `main`, before the
 //! command line is parsed, before the async runtime starts its worker threads
@@ -15,7 +15,9 @@ use pigeon_platform::{HardenError, Hardening, KeyLogEnvSet};
 /// Why the CLI refused to start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
-    /// Core dumps could not be disabled (spec section 3.4.4); the CLI holds a seed.
+    /// This platform is not admitted (`pigeon_platform::target_gate`), or core
+    /// dumps could not be disabled (ADR 0001 section 2.7.2 item 4); the CLI
+    /// holds a seed.
     #[error(transparent)]
     Harden(#[from] HardenError),
     /// `SSLKEYLOGFILE` is set; TLS session secrets could reach a file.
@@ -23,8 +25,9 @@ pub enum StartupError {
     KeyLog(#[from] KeyLogEnvSet),
 }
 
-/// Disables core dumps, runs the start-up health check of the random
-/// generator, then refuses a `SSLKEYLOGFILE` environment.
+/// Refuses a platform that is not admitted and disables core dumps (both in
+/// `harden_process`), runs the start-up health check of the random generator,
+/// then refuses a `SSLKEYLOGFILE` environment.
 ///
 /// Returns what the hardening did, so `main` can log an unsupported platform
 /// once the logger exists.

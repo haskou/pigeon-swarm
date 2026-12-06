@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The driver against the fixture workspaces (PS-796 criteria 2, 3 and 5): every planted shape is
+//! The driver against the fixture workspaces: every planted shape is
 //! reported at its marked line and nowhere else, the adapter module stays silent, and a clean
 //! workspace passes with every unit reported.
 
@@ -51,7 +51,7 @@ fn every_planted_violation_is_reported_at_its_marked_line_and_nowhere_else() {
 #[test]
 fn code_that_exists_only_in_the_release_profile_is_linted_by_the_release_run() {
     // `cfg(not(debug_assertions))` code is compiled by no dev-profile run (the dev run must stay silent
-    // on it) and by every release run: the release runs of `run.sh` exist for it (PS-796 criterion 15).
+    // on it) and by every release run: the release passes of `passes.tsv` exist for it.
     // Dropping the release runs, or running them without the lint, makes the second half fail.
     let scratch = Scratch::new("violations-release");
     let workspace = scratch.workspace("violations");
@@ -131,9 +131,9 @@ fn units_that_depend_on_the_adapter_are_checked_too() {
         run.stderr
     );
     let files: Vec<&str> = marked.iter().map(|(file, _)| file.as_str()).collect();
-    // `tests/keys/mod.rs` belongs to a test named like the adapter library (probe A of SL-PS796): a unit
-    // is the adapter by package, entry and path, never by crate name. Probe B, a package whose library
-    // is named like it, is in the violations fixture (`crates/impostor`).
+    // `tests/keys/mod.rs` belongs to a test named like the adapter library: a unit is the adapter by
+    // package, entry and path, never by crate name. A package whose library is named like it is in the
+    // violations fixture (`crates/impostor`).
     for expected in [
         "crates/crypto/tests/it.rs",
         "crates/crypto/tests/keys/mod.rs",

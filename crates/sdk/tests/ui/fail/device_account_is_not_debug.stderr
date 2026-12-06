@@ -1,0 +1,8 @@
+error[E0277]: `DeviceAccount` doesn't implement `Debug`
+ --> tests/ui/fail/device_account_is_not_debug.rs:7:14
+  |
+7 |     format!("{handle:?}")
+  |              ^^^^^^^^^^ `DeviceAccount` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `DeviceAccount`
+  = note: required for `&DeviceAccount` to implement `Debug`

@@ -1,43 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The single-open lock of a profile file (card PS-730, review SL-PS730).
+//! The single-open lock of a profile file.
 //!
-//! A profile keeps exactly one linking state (rule A1 of ADR 0025 section
-//! 2.8.4), and that state lives in memory in the `Profile` object that opened
-//! the database. A second `Profile` on the same database, in this process or in
-//! another one (the desktop client and `pigeon receive` on one profile), would
-//! hold a second, empty linking state, so a message meant for the temporary
-//! identity of a linking in progress would reach the normal handler there. The
-//! lock closes that door at the file: while one handle holds it, no other open
-//! of the profile succeeds.
+//! A profile keeps exactly one linking state (rule A1 of ADR 0025 section 2.8.4, which holds
+//! the reason): while one handle holds the lock, no other open of the profile succeeds.
 //!
-//! The lock is an advisory whole-file lock (`flock` on unix, `LockFileEx` on
-//! Windows, through [`File::try_lock`]) on the sidecar `<db>.lock`. It is taken
-//! per open file description, so it refuses a second open in the same process
-//! as well as one in another process. The operating system releases it when the
-//! handle is dropped or the process ends, however it ends; a crash leaves the
-//! sidecar file behind, which is harmless because a file without a holder is
-//! not locked. The sidecar is never deleted (deleting it would let two openers
-//! lock two different files of the same name) and holds no data.
+//! The lock is an advisory whole-file lock (`flock` on unix, `LockFileEx` on Windows, through
+//! [`File::try_lock`]) on the sidecar `<db>.lock`. It is taken per open file description, so it
+//! refuses a second open in the same process as well as one in another process. The operating
+//! system releases it when the handle is dropped or the process ends, however it ends. The
+//! sidecar is never deleted and holds no data (ADR 0008 section 2.10).
 //!
-//! Platforms without file locks (the browser) report [`LockError::Io`]; the
-//! web profile has its own storage port.
-//!
-//! The lock also answers which database it is the lock of
-//! ([`ProfileLock::is_lock_of`], card PS-862, holder decision SL-PS842H): the
-//! store's key-file rewrites take the lock as `&mut ProfileLock` and refuse
-//! the lock of another database, so holding some lock is not enough to change
-//! the key files of a profile the caller did not open.
-//!
-//! The lock is also the only source of a key-file target (card PS-865, holder
-//! decision SL-HOLD865): `pigeon_platform::key_files::KeyFileTarget` is minted
-//! from `&mut ProfileLock` and names a file beside the canonical database the
-//! lock was taken for, so every mutation of a key file, a locator or the
-//! database file itself needs the lock of that very database.
+//! Platforms without file locks (the browser) report [`LockError::Io`]. A native target the
+//! rule of [`crate::target_gate`] does not admit (every one but Linux) gets
+//! [`LockError::TargetRefused`] before the path is looked at, before the sidecar is created and
+//! before any lock is tried: no profile is opened or created there.
 
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+
+use crate::target_gate::{self, ClearedTarget, TargetRefused};
 
 pub(crate) mod reserved_names;
 
@@ -52,8 +35,12 @@ pub enum LockError {
     #[error("the profile file is already open")]
     AlreadyHeld,
     /// The sidecar file could not be created, or the system has no file locks.
-    #[error("the lock file of the profile could not be used: {0}")]
+    #[error("the lock file of the profile could not be used")]
     Io(#[source] io::Error),
+    /// This native target is not admitted ([`crate::target_gate`]): nothing was
+    /// looked at or created. Prints the one line of [`TargetRefused`].
+    #[error(transparent)]
+    TargetRefused(TargetRefused),
 }
 
 /// The held lock of one profile file. Dropping it releases the lock.
@@ -63,7 +50,7 @@ pub enum LockError {
 ///
 /// [`ProfileLock::acquire`] is the only constructor, and the type is neither
 /// `Clone` nor `Default`: a value of it proves the lock of its database is
-/// held (SL-PS842H, "forged lock"). The database it was taken for is kept
+/// held ("forged lock"). The database it was taken for is kept
 /// private, with no getter, and is not printed by `Debug`: it is only ever
 /// compared ([`ProfileLock::is_lock_of`]).
 pub struct ProfileLock {
@@ -93,15 +80,14 @@ pub fn lock_path(database_path: &Path) -> PathBuf {
 }
 
 /// The canonical path of the database at `database_path`, from which the
-/// sidecar of the lock and the names of the key files are derived (card
-/// PS-865, finding E11: one base for the lock, the key-file targets and every
-/// reader of the key files, so two spellings of one database read and write
-/// the same key file).
+/// sidecar of the lock and the names of the key files are derived (one base
+/// for the lock, the key-file targets and every reader of the key files, so two
+/// spellings of one database read and write the same key file).
 ///
 /// Two spellings of one database through a symlink (a linked database file, or
 /// a database in a linked directory) would otherwise get two sidecars, and so
 /// two locks, and a second open would slip past the single-open rule of ADR
-/// 0025 section 2.8.4 (SL-PS730 r3 INFO, user decision 2026-10-30). The whole
+/// 0025 section 2.8.4). The whole
 /// path is resolved when the database is there; while it is not yet created
 /// only the directory is resolved, since the file itself cannot be.
 ///
@@ -109,15 +95,14 @@ pub fn lock_path(database_path: &Path) -> PathBuf {
 /// sidecar to name beside it, and the answer must not depend on what the
 /// directory it names would allow.
 ///
-/// A dangling symlink is refused too (card PS-865): resolving only its
+/// A dangling symlink is refused too: resolving only its
 /// directory would name the key files after the link while the database
 /// lands on the link's target, so the next open, which resolves the whole
 /// path, would find no key file. A profile can never be created through such
 /// a link anyway: the exclusive create of the database refuses a symlink.
 ///
-/// The database file name is held to the rule of module `reserved_names`
-/// (review SL-PS865 item 1, criterion 7b of card PS-865): printable ASCII
-/// without `< > : " / \ | ? * ~`, no trailing `.` or space, no DOS device
+/// The database file name is held to the rule of module `reserved_names`:
+/// printable ASCII without `< > : " / \ | ? * ~`, no trailing `.` or space, no DOS device
 /// stem, and no tail of a file beside a profile (`.lock`, `.rootkey`,
 /// `.locator-<kk>`, `-wal`, `-shm`, `-journal`, `.creating`, `.tmp`,
 /// `.tmp-<n>`, any ASCII case). Otherwise the database would take a lock that
@@ -187,11 +172,23 @@ impl ProfileLock {
     /// every spelling of one database through a symlink takes the one lock.
     ///
     /// # Errors
+    /// [`LockError::TargetRefused`] on a native target the rule does not admit
+    /// ([`crate::target_gate`]), before the path is looked at;
     /// [`LockError::AlreadyHeld`] when another handle holds the lock;
     /// [`LockError::Io`] when the path of the database cannot be canonicalized
-    /// or has no file name, when the sidecar cannot be created, or when the
-    /// system has no file locks.
+    /// or has no file name, when the sidecar cannot be created or restricted to
+    /// its owner, or when the system has no file locks.
     pub fn acquire(database_path: &Path) -> Result<Self, LockError> {
+        Self::acquire_after(target_gate::clear_this_build(), database_path)
+    }
+
+    /// [`ProfileLock::acquire`] with the clearance of the target given: the
+    /// refusal is the first statement, before the path is looked at.
+    fn acquire_after(
+        clearance: Result<ClearedTarget, TargetRefused>,
+        database_path: &Path,
+    ) -> Result<Self, LockError> {
+        let _cleared = clearance.map_err(LockError::TargetRefused)?;
         let canonical = canonical_database_path(database_path).map_err(LockError::Io)?;
         let file = open_sidecar(&lock_path(&canonical)).map_err(LockError::Io)?;
         match file.try_lock() {
@@ -209,7 +206,7 @@ impl ProfileLock {
     /// the one this lock was taken for. Every spelling of one database through
     /// a symlink is accepted, as at acquire.
     ///
-    /// Fails closed (SL-PS842H): a path that cannot be canonicalized (a
+    /// Fails closed: a path that cannot be canonicalized (a
     /// missing parent directory, no file name, no permission) is `false`, never
     /// an error the caller could treat as a pass.
     #[must_use]
@@ -226,22 +223,40 @@ impl ProfileLock {
     }
 }
 
-/// Opens the sidecar for writing without truncating it; owner-only on unix.
+/// Opens the sidecar for writing without truncating it, owner-only; refused
+/// before the open where the owner-only restriction is not supported.
 fn open_sidecar(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).write(true).truncate(false);
-    restrict_to_owner(&mut options);
-    options.open(path)
+    restrict_to_owner(&mut options)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one opener of the lock sidecar: created owner-only, never truncated"
+    )]
+    let opened = options.open(path);
+    opened
 }
 
+/// Makes the sidecar created by `options` owner-only (mode 0600).
 #[cfg(unix)]
-fn restrict_to_owner(options: &mut OpenOptions) {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one fallible signature on every platform: off unix the restriction is `Unsupported`"
+)]
+fn restrict_to_owner(options: &mut OpenOptions) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     options.mode(0o600);
+    Ok(())
 }
 
+// Off unix nothing restricts the sidecar to its owner yet: the restriction
+// answers `Unsupported` (module `key_files::off_unix`), and `open_sidecar`
+// propagates it before the open.
 #[cfg(not(unix))]
-fn restrict_to_owner(_options: &mut OpenOptions) {}
+use crate::key_files::off_unix::restrict_sidecar as restrict_to_owner;
+
+#[cfg(test)]
+mod target_tests;
 
 #[cfg(test)]
 mod tests {
@@ -285,11 +300,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_database_path_through_a_symlinked_file_shares_the_lock() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
         let database = database_in(&directory);
-        std::fs::write(&database, b"").expect("database file");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(&database, b"").expect("database file");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         let _first = ProfileLock::acquire(&database).expect("lock of the database");
 
@@ -300,11 +315,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_database_path_through_a_symlinked_directory_shares_the_lock() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        std::fs::create_dir(&real).expect("real directory");
-        symlink("real", directory.path().join("alias")).expect("symlink to the directory");
+        crate::test_files::create_dir(&real).expect("real directory");
+        crate::test_files::symlink("real", directory.path().join("alias"))
+            .expect("symlink to the directory");
 
         // The database is not created yet: the directory alone carries the
         // canonicalization here.
@@ -327,9 +342,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_dangling_symlink_is_refused_before_any_sidecar_is_made() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         let refused = ProfileLock::acquire(&directory.path().join("link.db"));
 
@@ -344,10 +359,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_canonical_path_of_a_symlinked_file_is_its_target() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        std::fs::write(database_in(&directory), b"").expect("database file");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         assert_eq!(
             canonical_database_path(&directory.path().join("link.db")).expect("canonical"),
@@ -398,10 +413,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_to_a_reserved_name_is_refused_by_its_target_name() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        std::fs::write(directory.path().join("profile.db.rootkey"), b"").expect("key file");
-        symlink("profile.db.rootkey", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(directory.path().join("profile.db.rootkey"), b"")
+            .expect("key file");
+        crate::test_files::symlink("profile.db.rootkey", directory.path().join("link.db"))
+            .expect("symlink");
 
         assert!(ProfileLock::acquire(&directory.path().join("link.db")).is_err());
         assert!(!directory.path().join("profile.db.rootkey.lock").exists());
@@ -467,7 +483,7 @@ mod tests {
         // resolved then), asked after (the whole path is resolved now).
         let directory = tempfile::tempdir().expect("tempdir");
         let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
-        std::fs::write(database_in(&directory), b"").expect("database file");
+        crate::test_files::write(database_in(&directory), b"").expect("database file");
         assert!(lock.is_lock_of(&database_in(&directory)));
     }
 
@@ -504,11 +520,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_directory() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        std::fs::create_dir(&real).expect("real directory");
-        symlink("real", directory.path().join("alias")).expect("symlink to the directory");
+        crate::test_files::create_dir(&real).expect("real directory");
+        crate::test_files::symlink("real", directory.path().join("alias"))
+            .expect("symlink to the directory");
 
         let lock = ProfileLock::acquire(&real.join("profile.db")).expect("lock");
         assert!(lock.is_lock_of(&directory.path().join("alias").join("profile.db")));
@@ -517,10 +533,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_file() {
-        use std::os::unix::fs::symlink;
         let directory = tempfile::tempdir().expect("tempdir");
-        std::fs::write(database_in(&directory), b"").expect("database file");
-        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+            .expect("symlink");
 
         let lock = ProfileLock::acquire(&directory.path().join("link.db")).expect("lock");
         assert!(lock.is_lock_of(&database_in(&directory)));

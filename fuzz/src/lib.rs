@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fuzz harness of the Secret Service reply path of the T1 adapter (ADR 0008 sections 2.3, 2.7 and
-//! 2.10; `docs/security/fuzzing.md`).
+//! The fuzz harness of the Secret Service reply path of the T1 adapter (ADR 0008 sections 2.3, 2.7
+//! and 2.10) and of the decoders of network and other-device input ([`decoders`]); both in
+//! `docs/security/fuzzing.md`.
 //!
-//! Two targets share this library:
+//! Two targets of the reply path share this library:
 //! - `zbus_message` feeds bytes to the one parser the adapter's socket reader calls on every frame
 //!   ([`frame::decode`]), then decodes the body with every reply type of the adapter
 //!   ([`message_target`]);
@@ -18,13 +19,20 @@
 //!
 //! No value here is secret: the stored value is a fixed marker ([`script::MARKER_VALUE`]), the store is
 //! the fake bus and the profile folder is on tmpfs ([`environment`]).
+//!
+//! The ten decoder targets of network and other-device input (`mailbox_wire` to `opened_payload`)
+//! each call the `run` of one family of [`decoders`]; the `key_files` target calls [`key_files`],
+//! the family of the profile files read before `SQLCipher` opens. None of them shares a reply-path
+//! module but the tmpfs profile folder of [`environment`].
 
 pub mod breach;
 pub mod closed_list;
+pub mod decoders;
 pub mod environment;
 pub mod fake_bus;
 pub mod frame;
 pub mod header_oracle;
+pub mod key_files;
 pub mod known_panics;
 pub mod message_target;
 pub mod operation_rates;
@@ -35,4 +43,5 @@ pub mod sasl;
 pub mod script;
 pub mod seeds;
 pub mod sender_patch;
+pub mod signals;
 pub mod transcript;

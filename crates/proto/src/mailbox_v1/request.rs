@@ -11,13 +11,15 @@
 use prost::Message as _;
 
 use super::{
-    ChallengePurpose, ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, Get,
-    IntroBlobNames, IntroQueueKey, IntroTicket, LinkingBundleBytes, MailboxField, MailboxV1Error,
-    Put, PutIntro, ReadIntro, RegistrationRecord, Request, ReserveIntro, WriteProof, check_blob,
-    check_len, decode_canonical, device_id_from_wire, exact,
+    ChallengePurpose, ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro,
+    ConfirmMailbox, FetchLinkingBundle, Get, IntroBlobNames, IntroQueueKey, IntroTicket,
+    LinkingBundleBytes, MailboxField, MailboxV1Error, Put, PutIntro, ReadIntro, RegistrationRecord,
+    Request, ReserveIntro, WriteProof, check_blob, check_len, decode_canonical,
+    device_id_from_wire, exact,
     limits::{
         MAX_CHALLENGE_REQUEST_BYTES, MAX_CLOSE_LINKING_REQUEST_BYTES,
-        MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES, MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
+        MAX_CONFIRM_INTRO_REQUEST_BYTES, MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
+        MAX_CONFIRM_MAILBOX_REQUEST_BYTES, MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
         MAX_GET_REQUEST_BYTES, MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
         MAX_PUT_INTRO_REQUEST_BYTES, MAX_PUT_REQUEST_BYTES, MAX_READ_INTRO_REQUEST_BYTES,
         MAX_REGISTER_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_RESERVE_INTRO_REQUEST_BYTES,
@@ -36,7 +38,8 @@ fn nonce(bytes: &[u8]) -> Result<ChallengeNonce, MailboxV1Error> {
 
 impl Request {
     /// Checks the content limits the types do not carry: the blob size. The
-    /// names of a confirm are checked by their type, [`IntroBlobNames`].
+    /// names and digests of a confirm are checked by their types,
+    /// [`IntroBlobNames`] and [`super::MailboxBlobDigests`].
     ///
     /// # Errors
     /// The first violated limit.
@@ -52,7 +55,9 @@ impl Request {
             | Self::PublishLinkingBundle(_)
             | Self::FetchLinkingBundle(_)
             | Self::CloseLinking(_)
-            | Self::ConfirmLinkingIntro(_) => Ok(()),
+            | Self::ConfirmLinkingIntro(_)
+            | Self::ConfirmMailbox(_)
+            | Self::ConfirmIntro(_) => Ok(()),
         }
     }
 
@@ -72,6 +77,8 @@ impl Request {
             Self::FetchLinkingBundle(_) => MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
             Self::CloseLinking(_) => MAX_CLOSE_LINKING_REQUEST_BYTES,
             Self::ConfirmLinkingIntro(_) => MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
+            Self::ConfirmMailbox(_) => MAX_CONFIRM_MAILBOX_REQUEST_BYTES,
+            Self::ConfirmIntro(_) => MAX_CONFIRM_INTRO_REQUEST_BYTES,
         }
     }
 
@@ -153,6 +160,8 @@ impl Request {
                     challenge_nonce: confirm.challenge_nonce.as_bytes().to_vec(),
                 })
             }
+            Self::ConfirmMailbox(confirm) => Body::ConfirmMailbox(confirm.to_wire()),
+            Self::ConfirmIntro(confirm) => Body::ConfirmIntro(confirm.to_wire()),
         }
     }
 
@@ -249,6 +258,10 @@ impl Request {
                 auth_proof: exact(&confirm.auth_proof, MailboxField::Signature)?,
                 challenge_nonce: nonce(&confirm.challenge_nonce)?,
             }),
+            Body::ConfirmMailbox(confirm) => {
+                Self::ConfirmMailbox(ConfirmMailbox::from_wire(&confirm)?)
+            }
+            Body::ConfirmIntro(confirm) => Self::ConfirmIntro(ConfirmIntro::from_wire(&confirm)?),
         })
     }
 }
@@ -256,17 +269,17 @@ impl Request {
 /// The size cap of the request whose envelope starts with `first_byte`, or
 /// `None` when that byte is not the tag of a body field.
 ///
-/// The envelope has one field, the body (fields 1 to 11, all length-delimited,
-/// wire type 2), and the encoder writes nothing else, so the canonical bytes
-/// of every request start with the tag of its body, one byte. That byte names
-/// the variant, so its cap (ADR 0021 §2.3; ADR 0025 §2.6.1 step 1: 1 905 bytes
-/// for a publish; §2.5 and §2.8.3: 2 992 bytes for a confirm) is applied while
-/// the request is read, before protobuf allocates for any field. Any other
-/// first byte (a leading unknown field, a tag of another wire type) is refused
-/// before protobuf runs (SL-PS827 item 1, [`first_byte_error`]): protobuf
-/// would skip a leading
-/// unknown field and then parse a body under the overall cap, for a confirm
-/// up to about 131 000 empty names, before the field checks refuse it.
+/// The envelope has one field, the body (fields 1 to 13, all length-delimited,
+/// wire type 2), and the encoder writes nothing else, so the canonical bytes of
+/// every request start with the tag of its body, one byte. That byte names the
+/// variant, so its cap (ADR 0021 §2.3; ADR 0025 §2.6.1 step 1: 1 905 bytes for
+/// a publish; §2.5 and §2.8.3: 2 992 bytes for a linking confirm; ADR 0021
+/// §2.12: 2 960 for a mailbox confirm, 3 004 for an intro confirm) is applied
+/// while the request is read, before protobuf allocates for any field. Any
+/// other first byte (a leading unknown field, a tag of another wire type) is
+/// refused before protobuf runs ([`first_byte_error`]): protobuf would skip a
+/// leading unknown field and then parse a body under the overall cap, for a
+/// confirm up to about 131 000 empty names, before the field checks refuse it.
 pub(super) const fn body_cap_by_first_byte(first_byte: u8) -> Option<usize> {
     const fn tag(field: u8) -> u8 {
         (field << 3) | 2
@@ -282,6 +295,8 @@ pub(super) const fn body_cap_by_first_byte(first_byte: u8) -> Option<usize> {
     const FETCH: u8 = tag(9);
     const CLOSE: u8 = tag(10);
     const CONFIRM: u8 = tag(11);
+    const CONFIRM_MAILBOX: u8 = tag(12);
+    const CONFIRM_INTRO: u8 = tag(13);
     match first_byte {
         PUT => Some(MAX_PUT_REQUEST_BYTES),
         GET => Some(MAX_GET_REQUEST_BYTES),
@@ -294,6 +309,8 @@ pub(super) const fn body_cap_by_first_byte(first_byte: u8) -> Option<usize> {
         FETCH => Some(MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES),
         CLOSE => Some(MAX_CLOSE_LINKING_REQUEST_BYTES),
         CONFIRM => Some(MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES),
+        CONFIRM_MAILBOX => Some(MAX_CONFIRM_MAILBOX_REQUEST_BYTES),
+        CONFIRM_INTRO => Some(MAX_CONFIRM_INTRO_REQUEST_BYTES),
         _ => None,
     }
 }
@@ -316,7 +333,7 @@ pub(super) const fn first_byte_error(first_byte: u8) -> MailboxV1Error {
 }
 
 /// Checks, before protobuf runs, that the body whose tag is `bytes[0]` is the
-/// only field of the envelope (SL-PS827 approval item 1): the shared
+/// only field of the envelope: the shared
 /// [`crate::one_body::check_one_body_field`] with its two refusals mapped to
 /// this protocol's error.
 ///

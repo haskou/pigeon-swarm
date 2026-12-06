@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-list signer with real signatures: the join only verified lists can
-//! build, and the one signer that applies a change to it (PS-816, cases 21 to
-//! 31 of the holder note).
+//! build, and the one signer that applies a change to it.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
+    dual_signature::dual_sign,
     identity_records::{
         RecordSigner,
         device_list::{DeviceStatus, observation::intended::IntendedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
-    seed::Seed,
+};
+use pigeon_proto::identity_records::{
+    DeviceList, IdentityRecordFields, RecordExtras, RecordSignature, Signed,
 };
 
 use super::*;
 use crate::registration::{FIRST_VERSION, first_records, network_ids};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const OTHER_SEED: &[u8; 64] = b"0123456789zyxwvutsrqponmlkjihgfedcbaabcdefghijklmnopqrstuvwxyz98";
+/// Test accounts A and B of the shared mothers of `pigeon-crypto`.
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 struct TestClock;
 
@@ -50,7 +53,7 @@ fn key() -> DeviceAuthPublicKey {
 
 fn scene_of(seed: &[u8; 64], device_id: u8) -> Scene {
     let account = Account::for_device(
-        Seed::from_provisioning(seed).unwrap(),
+        crate::test_seed::from_provisioning(seed).unwrap(),
         id(device_id),
         RegistrationId::generate(),
     );
@@ -58,7 +61,11 @@ fn scene_of(seed: &[u8; 64], device_id: u8) -> Scene {
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let bytes = signer
-        .identity_doc(FIRST_VERSION, network_ids(&[b"public".to_vec()]).unwrap())
+        .identity_doc(
+            FIRST_VERSION,
+            network_ids(&[b"public".to_vec()]).unwrap(),
+            None,
+        )
         .unwrap();
     let account_id = account.account_id().unwrap();
     let keys = VerifiedIdentityDoc::verify(&bytes, &account_id, None, None)
@@ -181,6 +188,65 @@ fn the_join_floor_is_the_highest_version_in_any_order() {
     }
 }
 
+/// `fields` signed by both keys of `account` over its own signed message, as
+/// the bytes of a record: the writer API of the product cannot sign a chosen
+/// floor, `added_at`, extras, or two lists of one version, and the tests that
+/// need one of them sign the fields themselves.
+pub(super) fn sign_fields(account: &Account, fields: DeviceList) -> Vec<u8> {
+    let message = fields.signed_message().unwrap();
+    let identity = account.identity().unwrap();
+    let identity_pq = account.identity_pq().unwrap();
+    let signature = dual_sign(
+        &identity,
+        &identity_pq,
+        DeviceList::DOMAIN,
+        &message[DeviceList::DOMAIN.len()..],
+    )
+    .unwrap();
+    Signed {
+        fields,
+        signature: RecordSignature::new(
+            *signature.classical(),
+            Box::new(*signature.post_quantum()),
+        ),
+    }
+    .encode()
+    .unwrap()
+}
+
+/// `list` signed again by the account at `version` with the unknown
+/// capability `capability`: a list a newer device of the account published.
+fn with_capability(
+    scene: &Scene,
+    list: &VerifiedOwnList,
+    version: u64,
+    capability: u32,
+) -> VerifiedOwnList {
+    let mut fields = Signed::<DeviceList>::decode(list.bytes()).unwrap().fields;
+    fields.version = version;
+    fields.extras = RecordExtras::new(vec![capability], Vec::new()).unwrap();
+    VerifiedOwnList::verify(sign_fields(&scene.account, fields), &scene.keys).unwrap()
+}
+
+/// Spec §3.10.3, writer carry-forward: the signer reads the extras from the
+/// lists of the join, so no caller can drop them.
+#[test]
+fn the_signer_carries_the_extras_of_the_highest_list_of_the_join() {
+    let scene = scene(1);
+    let first = scene.first_list(&own_key());
+    let lower = with_capability(&scene, &first, 1, 9);
+    let higher = with_capability(&scene, &first, 2, 4);
+    for lists in [[&lower, &higher], [&higher, &lower]] {
+        let signed = scene.sign(&lists, &[], OwnListChange::Rejoin).unwrap();
+        assert_eq!(scene.verified(&signed).list().extras().capabilities(), [4]);
+    }
+    let plain = scene.sign(&[&first], &[], OwnListChange::Rejoin).unwrap();
+    assert_eq!(
+        scene.verified(&plain).list().extras(),
+        &RecordExtras::empty()
+    );
+}
+
 #[test]
 fn the_signer_signs_one_above_the_floor_and_refuses_u64_max() {
     let scene = scene(1);
@@ -233,6 +299,7 @@ fn revoking_a_key_outside_the_join_signs_nothing() {
     let first = scene.first_list(&own_key());
     for change in [
         OwnListChange::RevokeChosen(key()),
+        OwnListChange::RemoveThisDevice(key()),
         OwnListChange::RevokeOwn(key()),
     ] {
         let result = scene.sign(&[&first], &[], change);
@@ -514,26 +581,123 @@ fn rejoin_intends_only_the_offered_tombstones() {
     ));
 }
 
-#[test]
-fn a_revocation_records_no_intended_change() {
-    let scene = scene(1);
-    let first = scene.first_list(&own_key());
+/// The list that holds `own` and a linked device, and the linked key.
+fn with_a_linked_device(
+    scene: &Scene,
+    own: &DeviceAuthKey,
+) -> (VerifiedOwnList, DeviceAuthPublicKey) {
+    let first = scene.first_list(own);
     let linked = key();
-    let with_linked = {
-        let signed = scene
-            .sign(&[&first], &[], OwnListChange::ListLinked(linked))
-            .unwrap();
-        scene.verified(&signed)
-    };
+    let signed = scene
+        .sign(&[&first], &[], OwnListChange::ListLinked(linked))
+        .unwrap();
+    (scene.verified(&signed), linked)
+}
+
+#[test]
+fn a_revocation_the_user_chose_records_the_revoked_key_as_the_intended_change() {
+    let scene = scene(1);
+    let (with_linked, linked) = with_a_linked_device(&scene, &own_key());
     let signed = scene
         .sign(&[&with_linked], &[], OwnListChange::RevokeChosen(linked))
         .unwrap();
     assert_eq!(signed.intended().intended_listing(), None);
-    assert_eq!(signed.intended().intended_revocations(), []);
+    assert_eq!(intended_revocations(signed.intended()), vec![linked]);
     assert!(matches!(
         scene.verified(&signed).list().devices().status(&linked),
         Some(DeviceStatus::Revoked(_))
     ));
+}
+
+#[test]
+fn removing_this_device_records_its_own_key_as_the_intended_change() {
+    let scene = scene(1);
+    let own_private = own_key();
+    let (with_linked, _linked) = with_a_linked_device(&scene, &own_private);
+    let own = own_private.public_key().unwrap();
+    let signed = scene
+        .sign(&[&with_linked], &[], OwnListChange::RemoveThisDevice(own))
+        .unwrap();
+    assert_eq!(signed.intended().intended_listing(), None);
+    assert_eq!(intended_revocations(signed.intended()), vec![own]);
+    assert!(matches!(
+        scene.verified(&signed).list().devices().status(&own),
+        Some(DeviceStatus::Revoked(_))
+    ));
+}
+
+#[test]
+fn a_recovery_revoking_its_own_key_records_no_intended_change() {
+    let scene = scene(1);
+    let own_private = own_key();
+    let (with_linked, _linked) = with_a_linked_device(&scene, &own_private);
+    let own = own_private.public_key().unwrap();
+    let signed = scene
+        .sign(&[&with_linked], &[], OwnListChange::RevokeOwn(own))
+        .unwrap();
+    assert_eq!(signed.intended().intended_listing(), None);
+    assert_eq!(signed.intended().intended_revocations(), []);
+    assert!(matches!(
+        scene.verified(&signed).list().devices().status(&own),
+        Some(DeviceStatus::Revoked(_))
+    ));
+}
+
+#[test]
+fn a_revocation_the_user_chose_joins_the_failure_rule_tombstones_in_one_intent() {
+    let scene = scene(1);
+    let (with_linked, linked) = with_a_linked_device(&scene, &own_key());
+    let offered = key();
+    let with_offered = {
+        let signed = scene
+            .sign(&[&with_linked], &[], OwnListChange::ListLinked(offered))
+            .unwrap();
+        scene.verified(&signed)
+    };
+    let signed = scene
+        .sign(
+            &[&with_offered],
+            &[offered],
+            OwnListChange::RevokeChosen(linked),
+        )
+        .unwrap();
+    let mut expected = vec![linked, offered];
+    expected.sort_by_key(DeviceAuthPublicKey::serialize);
+    assert_eq!(intended_revocations(signed.intended()), expected);
+}
+
+#[test]
+fn a_revocation_the_user_chose_records_no_tombstone_another_device_made() {
+    let scene = scene(1);
+    let (with_linked, _linked) = with_a_linked_device(&scene, &own_key());
+    let (other, chosen) = (key(), key());
+    let with_both = {
+        let first = scene
+            .sign(&[&with_linked], &[], OwnListChange::ListLinked(other))
+            .unwrap();
+        let first = scene.verified(&first);
+        let second = scene
+            .sign(&[&first], &[], OwnListChange::ListLinked(chosen))
+            .unwrap();
+        scene.verified(&second)
+    };
+    // Another device revoked `other`: the join carries that tombstone.
+    let revoked_by_a_sibling = {
+        let signed = scene
+            .sign(&[&with_both], &[], OwnListChange::RevokeChosen(other))
+            .unwrap();
+        scene.verified(&signed)
+    };
+
+    let signed = scene
+        .sign(
+            &[&revoked_by_a_sibling],
+            &[],
+            OwnListChange::RevokeChosen(chosen),
+        )
+        .unwrap();
+
+    assert_eq!(intended_revocations(signed.intended()), vec![chosen]);
 }
 
 #[test]

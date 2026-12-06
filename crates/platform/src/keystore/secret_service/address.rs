@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The session bus address (ADR 0008 section 2.3 rule 7, holder H8): which local
+//! The session bus address (ADR 0008 section 2.3 rule 7): which local
 //! sockets the adapter may open, decided before any socket exists.
 //!
 //! The T1 value crosses the bus in clear (plain session, the residual of ADR 0008

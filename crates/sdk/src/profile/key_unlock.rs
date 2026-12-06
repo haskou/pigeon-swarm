@@ -15,6 +15,7 @@ use pigeon_crypto::{
     },
     password::Password,
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{
     database::Database,
     key_files::{KeyFile, KeyFiles, Locator},
@@ -27,22 +28,15 @@ use super::{Environment, ProfileError, held_lock::HeldLock, key_protection::unlo
 pub(super) type OpenedKeyFile = (RootKey, Database, UnlockedKind);
 
 /// Opens an existing profile: unlock, store a raised wrap, open the database.
-///
-/// `locator` is the locator the store read with `key_file` (none for T2): a T1
-/// key file opens with the password and the factor of the item it names.
-///
-/// `lock` is the profile lock the caller holds for `database_path`: storing
-/// the raised wrap is a key-file rewrite and needs it (PS-862). No product
-/// handle can skip the raise: only the build of the unit tests has a handle
-/// without the lock (`held_lock`), and that handle stores nothing.
-///
-/// The token is the proof of the unlock for `KeyFiles::remove_other_locators`
-/// (PS-247): it names the wrap that opened, or the raised wrap stored in its
-/// place, so it stays valid after the raise stored below.
+/// `locator` was read with `key_file` (none for T2). `lock` is the profile lock
+/// the caller holds: storing the raised wrap needs it, and no product handle
+/// can skip the raise. The token proves the unlock for `remove_other_locators`:
+/// it names the wrap that opened or the raised wrap stored in its place.
 pub(super) fn unlock(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
-    (key_file, locator): (&KeyFile, Option<&Locator>),
+    key_file: &KeyFile,
+    locator: Option<&Locator>,
     typed: &str,
     database_path: &Path,
     environment: &Environment,
@@ -60,9 +54,13 @@ pub(super) fn unlock(
     // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
     // the unlock (the file holds no secret) and is retried at the next start.
     if let Err(error) = files.restrict_to_owner(key_file.factor_kind()) {
-        tracing::warn!(%error, "the key files could not be set back to owner-only");
+        tracing::warn!(error = %chain_text(&error), "the key files could not be set back to owner-only");
     }
     let token = unlocked.kind();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: the one place the open chain takes the root key out of an unlock (ADR 0028 section 2.5.5, holder 2)"
+    )]
     let (root_key, raised) = unlocked.into_parts();
     // The old wrap still opens, so a failed write loses nothing (ADR 0002
     // section 2.5): the raise is tried again at the next start. The same holds
@@ -72,7 +70,7 @@ pub(super) fn unlock(
             if let Some(raised) = raised
                 && let Err(error) = files.replace_root_key(held, &raised)
             {
-                tracing::warn!(%error, "the raised key parameters could not be stored");
+                tracing::warn!(error = %chain_text(&error), "the raised key parameters could not be stored");
             }
         }
         #[cfg(test)]
@@ -84,17 +82,10 @@ pub(super) fn unlock(
 }
 
 /// After an unlock: removes the locators of the other kinds that a crashed kind
-/// change left (ADR 0008 section 2.10, review SL-PS247 F2, card PS-842).
-///
-/// The store takes the profile lock as `&mut ProfileLock` and refuses the lock
-/// of another database, so this runs only for the handle that holds the lock
-/// of this file, never during a kind change, and the compiler refuses two uses
-/// of one lock at once (probes `tests/ui/fail/key_files_*`). Only the build of
-/// the unit tests has a handle without the lock (`held_lock`): that handle
-/// removes nothing. `token` is `None` for a profile just created, which has no
-/// stray locator. A failure does not fail the open: a
-/// stray locator holds no secret, the key file never names it, and the next
-/// open tries again, as with the raised wrap. Only the error kind is logged.
+/// change left (ADR 0008 section 2.10). The store takes `&mut ProfileLock` and
+/// refuses another database's lock, so it runs only for the handle that holds
+/// the lock, never in a kind change. A failure does not fail the open (the
+/// stray holds no secret); only the error kind is logged.
 pub(super) fn remove_other_locators(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -105,7 +96,7 @@ pub(super) fn remove_other_locators(
             if let Some(token) = token
                 && let Err(error) = files.remove_other_locators(held, token)
             {
-                tracing::warn!(%error, "the locators of other key kinds could not be removed");
+                tracing::warn!(error = %chain_text(&error), "the locators of other key kinds could not be removed");
             }
         }
         #[cfg(test)]
@@ -114,12 +105,10 @@ pub(super) fn remove_other_locators(
 }
 
 /// Reports each key file of `kind` whose mode is wider than owner-only, once
-/// per read. The read is not refused: the file holds no secret, and the mode
-/// is set back only after a successful unlock (ADR 0008 section 2.10, PS-248).
-/// A mode that cannot be read is warned about and skipped for the same reason:
-/// it does not refuse the unlock (ADR 0008 section 2.10 "reported, not
-/// refused"; review finding 1), and the next start checks it again. Only the
-/// path and the error are logged, never a password or a key.
+/// per read. The read is not refused: the file holds no secret, and the mode is
+/// set back after a successful unlock (ADR 0008 section 2.10, "reported, not
+/// refused"). A mode that cannot be read is skipped. Only the path and error
+/// are logged.
 fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
     for (reported, owner_only) in files.owner_only_modes(kind) {
         match owner_only {
@@ -130,7 +119,7 @@ fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
             ),
             Err(error) => tracing::warn!(
                 file = %reported,
-                %error,
+                error = %chain_text(&error),
                 "the mode of a key file could not be read; the unlock goes on and the next start checks it again"
             ),
         }

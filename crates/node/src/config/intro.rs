@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the intro queues (ADR 0021 section 2.7, card PS-499):
+//! The flags of the intro queues (ADR 0021 section 2.7):
 //! `--intro-budget-bytes`, `--intro-linking-reserve-bytes`, `--intro-expiry-days`
 //! `--intro-expiry-sweep-secs`, `--intro-prefix-queue-divisor` and the five
 //! rates of the intro limiter, validated together with `--max-total-bytes` and
@@ -24,54 +24,52 @@ use crate::intro::{
 /// The raw flags; [`IntroArgs::limits`] validates them.
 #[derive(Clone, Debug)]
 pub struct IntroArgs {
-    /// Bytes of the intro storage budget, separate from the mailbox quota
-    /// (user decision 2026-10-24, Q6). At least 16 MiB. Default: 1/16 of
+    /// Bytes of the intro storage budget, separate from the mailbox quota.
+    /// At least 16 MiB. Default: 1/16 of
     /// `--max-total-bytes`.
     pub intro_budget_bytes: Option<u64>,
 
-    /// Bytes of the intro budget reserved for temporary linking queues (user
-    /// decision 2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro
-    /// budget.
+    /// Bytes of the intro budget reserved for temporary linking queues. At
+    /// least 1 MiB. Default: 1/16 of the intro budget.
     pub intro_linking_reserve_bytes: Option<u64>,
 
-    /// Days after which an unread intro blob is deleted (user decision
-    /// 2026-10-24, Q9). 1 to 30.
+    /// Days after which an unread intro blob is deleted. 1 to 30.
     pub intro_expiry_days: u32,
 
     /// Seconds between two sweeps that delete the expired intro blobs and give
-    /// their budget back (PS-515). 60 to 86400. An expired blob is never served
+    /// their budget back. 60 to 86400. An expired blob is never served
     /// whether or not a sweep ran; the sweep only frees the space of queues that
     /// nobody writes to or reads.
     pub intro_expiry_sweep_secs: u64,
 
     /// Intro tickets one requester (source prefix) may take per hour for one
-    /// device (user decision 2026-10-24, Q1). 1 to 60.
+    /// device. 1 to 60.
     pub intro_requester_per_hour: u32,
 
     /// Intro tickets one requester may take for one device at once after being
-    /// idle (Q1). 1 to 20, at most `--intro-requester-per-hour`.
+    /// idle. 1 to 20, at most `--intro-requester-per-hour`.
     pub intro_requester_burst: u32,
 
-    /// Intro tickets issued per hour for one device, over all requesters (Q1).
+    /// Intro tickets issued per hour for one device, over all requesters.
     /// 1 to 1000, at least `--intro-requester-per-hour`.
     pub intro_target_per_hour: u32,
 
-    /// Intro tickets one source prefix may take per hour over all devices
-    /// (user decision 2026-10-24, Q7). 1 to 1000.
+    /// Intro tickets one source prefix may take per hour over all devices.
+    /// 1 to 1000.
     pub intro_prefix_per_hour: u32,
 
     /// Intro tickets one source prefix may take over all devices at once after
-    /// being idle (Q7). 1 to 100, at most `--intro-prefix-per-hour`.
+    /// being idle. 1 to 100, at most `--intro-prefix-per-hour`.
     pub intro_prefix_burst: u32,
 
     /// One source prefix may hold at most `1 / divisor` of a queue's byte cap
     /// and of its blob cap in one intro queue, so one prefix cannot fill a
-    /// queue (user decision 2026-10-30). At least 2; the queue cap divided by
+    /// queue. At least 2; the queue cap divided by
     /// it must stay at least 256 KiB, and `--max-blobs-per-mailbox` at least
     /// the divisor.
     pub intro_prefix_queue_divisor: u32,
 
-    /// The publish rate of the temporary linking bundles (PS-616); nested here
+    /// The publish rate of the temporary linking bundles; nested here
     /// so the settings of the intro queues stay in one place.
     pub linking: LinkingArgs,
 }
@@ -94,8 +92,8 @@ impl IntroArgs {
                 "intro-budget-bytes",
                 "INTRO_BUDGET_BYTES",
                 "PIGEON_INTRO_BUDGET_BYTES",
-                "Bytes of the intro storage budget, separate from the mailbox quota (user decision \
-             2026-10-24, Q6). At least 16 MiB. Default: 1/16 of `--max-total-bytes`",
+                "Bytes of the intro storage budget, separate from the mailbox quota. At least \
+                 16 MiB. Default: 1/16 of `--max-total-bytes`",
             )
             .value_parser(value_parser!(u64)),
             option(
@@ -103,8 +101,8 @@ impl IntroArgs {
                 "intro-linking-reserve-bytes",
                 "INTRO_LINKING_RESERVE_BYTES",
                 "PIGEON_INTRO_LINKING_RESERVE_BYTES",
-                "Bytes of the intro budget reserved for temporary linking queues (user decision \
-             2026-10-24, Q10). At least 1 MiB. Default: 1/16 of the intro budget",
+                "Bytes of the intro budget reserved for temporary linking queues. At least 1 \
+                 MiB. Default: 1/16 of the intro budget",
             )
             .value_parser(value_parser!(u64)),
             option(
@@ -112,7 +110,7 @@ impl IntroArgs {
                 "intro-expiry-days",
                 "INTRO_EXPIRY_DAYS",
                 "PIGEON_INTRO_EXPIRY_DAYS",
-                "Days after which an unread intro blob is deleted (user decision 2026-10-24, Q9). \
+                "Days after which an unread intro blob is deleted. \
              1 to 30",
             )
             .value_parser(value_parser!(u32))
@@ -123,7 +121,7 @@ impl IntroArgs {
                 "INTRO_EXPIRY_SWEEP_SECS",
                 "PIGEON_INTRO_EXPIRY_SWEEP_SECS",
                 "Seconds between two sweeps that delete the expired intro blobs and give their \
-             budget back (PS-515). 60 to 86400. An expired blob is never served whether or not \
+             budget back. 60 to 86400. An expired blob is never served whether or not \
              a sweep ran; the sweep only frees the space of queues that nobody writes to or \
              reads",
             )
@@ -141,8 +139,8 @@ impl IntroArgs {
                 "intro-requester-per-hour",
                 "INTRO_REQUESTER_PER_HOUR",
                 "PIGEON_INTRO_REQUESTER_PER_HOUR",
-                "Intro tickets one requester (source prefix) may take per hour for one device \
-             (user decision 2026-10-24, Q1). 1 to 60",
+                "Intro tickets one requester (source prefix) may take per hour for one \
+                 device. 1 to 60",
             )
             .value_parser(value_parser!(u32))
             .default_value("10"),
@@ -151,8 +149,8 @@ impl IntroArgs {
                 "intro-requester-burst",
                 "INTRO_REQUESTER_BURST",
                 "PIGEON_INTRO_REQUESTER_BURST",
-                "Intro tickets one requester may take for one device at once after being idle \
-             (Q1). 1 to 20, at most `--intro-requester-per-hour`",
+                "Intro tickets one requester may take for one device at once after being \
+                 idle. 1 to 20, at most `--intro-requester-per-hour`",
             )
             .value_parser(value_parser!(u32))
             .default_value("5"),
@@ -161,7 +159,7 @@ impl IntroArgs {
                 "intro-target-per-hour",
                 "INTRO_TARGET_PER_HOUR",
                 "PIGEON_INTRO_TARGET_PER_HOUR",
-                "Intro tickets issued per hour for one device, over all requesters (Q1). 1 to \
+                "Intro tickets issued per hour for one device, over all requesters. 1 to \
              1000, at least `--intro-requester-per-hour`",
             )
             .value_parser(value_parser!(u32))
@@ -171,8 +169,7 @@ impl IntroArgs {
                 "intro-prefix-per-hour",
                 "INTRO_PREFIX_PER_HOUR",
                 "PIGEON_INTRO_PREFIX_PER_HOUR",
-                "Intro tickets one source prefix may take per hour over all devices (user decision \
-             2026-10-24, Q7). 1 to 1000",
+                "Intro tickets one source prefix may take per hour over all devices. 1 to 1000",
             )
             .value_parser(value_parser!(u32))
             .default_value("100"),
@@ -182,7 +179,7 @@ impl IntroArgs {
                 "INTRO_PREFIX_BURST",
                 "PIGEON_INTRO_PREFIX_BURST",
                 "Intro tickets one source prefix may take over all devices at once after being \
-             idle (Q7). 1 to 100, at most `--intro-prefix-per-hour`",
+             idle. 1 to 100, at most `--intro-prefix-per-hour`",
             )
             .value_parser(value_parser!(u32))
             .default_value("20"),
@@ -192,8 +189,8 @@ impl IntroArgs {
                 "INTRO_PREFIX_QUEUE_DIVISOR",
                 "PIGEON_INTRO_PREFIX_QUEUE_DIVISOR",
                 "One source prefix may hold at most `1 / divisor` of a queue's byte cap and of its \
-             blob cap in one intro queue, so one prefix cannot fill a queue (user decision \
-             2026-10-30). At least 2; the queue cap divided by it must stay at least 256 KiB, \
+             blob cap in one intro queue, so one prefix cannot fill a queue. At least 2; the \
+              queue cap divided by it must stay at least 256 KiB, \
              and `--max-blobs-per-mailbox` at least the divisor",
             )
             .value_parser(value_parser!(u32))
@@ -229,7 +226,7 @@ impl IntroArgs {
 
     /// The limits of the intro queues, validated as a set.
     /// `network_quota_bytes` is `--max-total-bytes` and `max_blobs_per_queue`
-    /// is `--max-blobs-per-mailbox` (Q4).
+    /// is `--max-blobs-per-mailbox`.
     ///
     /// # Errors
     /// [`IntroLimitsError`] naming the value that is refused.

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 set-up, the T1 re-wrap of an existing root key (card PS-973) and the T2
-//! fallback through the public API (ADR 0008 section 2.3 rules 3 and 5, holder cases
-//! D24 and P20), with real Argon2id and AES-256-GCM.
+//! The T1 set-up, the T1 re-wrap of an existing root key and the T2 fallback through the public API
+//! (ADR 0008 section 2.3 rules 3 and 5), with real Argon2id and AES-256-GCM.
 //!
 //! D24 and the re-wrap are `#[ignore]` and run only under `just secret-service`: a real
 //! `dbus-daemon` and `gnome-keyring-daemon` in a fresh session
 //! (`tools/dev/secret-service/session.sh`), and it panics without them, never skips.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -58,6 +57,7 @@ fn desktop(gate: &UpgradeGate) -> UnlockEnvironment<'_> {
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     }
 }
 
@@ -102,7 +102,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
     let seed = Seed::from_provisioning(SEED).expect("a canonical seed");
     let source = os_keychain_source();
     // The caller prepares the name and records it durably before the set-up
-    // (cards PS-966 and PS-967); this test writes no attempt list, so it mints
+    // (`KeyFiles::record_attempt`); this test writes no attempt list, so it mints
     // the attempt under a lock of its own.
     let prepared = source
         .prepare_locator()
@@ -155,7 +155,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
     );
 }
 
-/// Card PS-973 (holder SL-HOLD-PS973 5/7, crypto daemon case): a T2 profile is
+/// A T2 profile is
 /// re-wrapped onto T1 twice through the real store, each time under a name of its
 /// own; the second wrap opens with its own item, and the value of the first,
 /// superseded item does not open it (ADR 0013 row 20: a new value per re-wrap).

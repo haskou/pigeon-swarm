@@ -11,7 +11,7 @@
 )))]
 compile_error!(
     "pigeon-platform has no suspend-counting monotonic clock for this target \
-     (monotonic module, card PS-233): add one before building for it"
+     (monotonic module): add one before building for it"
 );
 
 use super::{Reading, TimeSource};

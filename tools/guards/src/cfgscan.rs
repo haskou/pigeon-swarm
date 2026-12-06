@@ -31,7 +31,7 @@
 //!   suffix while walking the environment (`key.ends_with("TARGET_OS")`).
 //!   The adversarial fixture `assembled-build-probe` pins this down.
 //!
-//! `cfg_select!` (PS-802) fails closed. Its arms write the predicate before
+//! `cfg_select!` fails closed. Its arms write the predicate before
 //! `=>` instead of inside `cfg(…)`, so the predicate is checked directly and
 //! a bare `unix` or `windows` arm is reported. Every `cfg_select` identifier
 //! is a platform hit unless it is a fully parsed invocation (`cfg_select` `!`
@@ -264,7 +264,7 @@ cfg_aliases::cfg_aliases! { web: { target_arch = \"wasm32\" } }
 
     #[test]
     fn rustc_whitespace_between_cfg_and_its_parenthesis_does_not_hide_a_shorthand_key() {
-        // PS-242 review r3: `unix` and `windows` are found only through the
+        // `unix` and `windows` are found only through the
         // predicate of a `cfg`, so the space between `cfg` and `(` must be
         // the one rustc skips (Pattern_White_Space), not Unicode White_Space:
         // `#[cfg<U+200E>(unix)]` compiles. A character rustc does not skip is
@@ -417,7 +417,7 @@ cfg_select! {
 
     #[test]
     fn an_expression_arm_with_bare_unix_is_a_platform_cfg() {
-        // PS-802 review: the body is an expression, not a delimited group.
+        // The body is an expression, not a delimited group.
         let src = "cfg_select! { unix => 2, _ => 3 }\n";
         assert_eq!(lines(src), vec![1]);
     }

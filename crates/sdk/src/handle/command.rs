@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The closed set of commands that the handle sends to the owner thread, each with the channel of
+//! its one answer. Every field and every answer sits in a [`Slot`], so only a classed type fits:
+//! the `commands!` macro of `wire.rs` writes the enum and adds the `Slot` itself, so a raw field
+//! cannot be written.
+
+use std::time::Duration;
+
+use tokio::sync::oneshot;
+
+use super::{
+    delivery::Handed,
+    error::HandleError,
+    history::{HistoryCursor, HistoryPage},
+    interrupts::Care,
+    limits::HistoryPageSize,
+    linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    payload::{LinkingStatus, OutgoingText},
+    receivers::ReceiverId,
+    typed_number::TypedSafetyNumber,
+    username_command::UsernameCommand,
+    wire::{Slot, Wire, commands},
+};
+use crate::{
+    ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    error::{SdkError, TransportError, TrustError},
+    identifiers::AccountId,
+    linking::{ProvisioningReceipt, ReplyEvent},
+    messenger::{
+        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+    },
+    own_recheck::NetworkNodes,
+};
+
+/// The answer of one command: sent once, by the owner thread.
+pub(super) struct Reply<T: Wire>(oneshot::Sender<Slot<Result<T, HandleError>>>);
+
+/// The receiving end of a [`Reply`], held by the caller.
+pub(super) type Answer<T> = oneshot::Receiver<Slot<Result<T, HandleError>>>;
+
+impl<T: Wire> Reply<T> {
+    /// A reply and the end the caller waits on.
+    pub(super) fn channel() -> (Self, Answer<T>) {
+        let (sender, answer) = oneshot::channel();
+        (Self(sender), answer)
+    }
+
+    /// Gives the answer. A caller that stopped waiting gets nothing, and the value drops here.
+    pub(super) fn send(self, result: Result<T, HandleError>) {
+        let _ = self.0.send(Slot::new(result));
+    }
+
+    /// Gives the answer, or gives it back when the caller stopped waiting: the owner thread then
+    /// keeps what the answer carried (a message outcome, a receiver id).
+    pub(super) fn offer(self, result: Result<T, HandleError>) -> Option<Result<T, HandleError>> {
+        self.0.send(Slot::new(result)).err().map(Slot::into_inner)
+    }
+
+    /// Gives the result of an operation of the messenger: its error comes through unchanged.
+    pub(super) fn send_sdk(self, result: Result<T, SdkError>) {
+        self.send(result.map_err(HandleError::Sdk));
+    }
+
+    /// Gives the result of a trust operation of the profile: its refusal comes through as
+    /// [`HandleError::Trust`].
+    pub(super) fn send_trust(self, result: Result<T, TrustError>) {
+        self.send(result.map_err(HandleError::Trust));
+    }
+
+    /// Gives the end of a driven operation whose error is already a [`HandleError`]: its result,
+    /// or [`HandleError::Closed`] when it was cut short.
+    pub(super) fn finish(self, driven: Option<Result<T, HandleError>>) {
+        self.send(driven.unwrap_or(Err(HandleError::Closed)));
+    }
+
+    /// Gives the end of a driven operation of the messenger: its result, or [`HandleError::Closed`]
+    /// when it was cut short.
+    pub(super) fn conclude(self, driven: Option<Result<T, SdkError>>) {
+        match driven {
+            Some(result) => self.send_sdk(result),
+            None => self.send(Err(HandleError::Closed)),
+        }
+    }
+
+    /// Whether the caller stopped waiting, read now.
+    pub(super) fn caller_gone(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    /// Completes when the caller stopped waiting.
+    pub(super) async fn closed(&mut self) {
+        self.0.closed().await;
+    }
+}
+
+commands! {
+    /// One request to the owner thread. No `Debug`: a command may hold message plaintext.
+    pub(super) enum Command {
+        ContactCard { roles: NodeRoles } -> ContactCard,
+        PublishInbox { network: NetworkId, roles: NodeRoles } -> ReceiverId,
+        AddContact { card: ContactCard } -> AddedContact,
+        Send {
+            receiver: ReceiverId,
+            card: ContactCard,
+            network: NetworkId,
+            text: OutgoingText,
+        } -> SendReport,
+        Accept { receiver: ReceiverId, card: ContactCard, network: NetworkId } -> SendReport,
+        ConfirmSenders { card: ContactCard } -> AccountId,
+        OwnProfile {} -> Option<OwnProfile>,
+        PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
+        FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
+        ContactProfile { account: AccountId } -> Option<PublicProfile>,
+        ContactTrust { peer: AccountId } -> ContactTrust,
+        ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
+        VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
+        ReconfirmContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
+        RunDueRotations { network: NetworkId, roles: NodeRoles } -> RotationRunReport,
+        RotationStatus {} -> Vec<PendingRotation>,
+        StartRecheck { networks: Vec<NetworkNodes>, settings: RecheckSettings } -> (),
+        StopRecheck {} -> (),
+        LinkOffer { code: LinkingCodeText } -> OfferStarted,
+        LinkConfirm { offer: OfferId, how: LinkConfirmation } -> (),
+        LinkSend { offer: OfferId, password: GatePassword } -> ProvisioningReceipt,
+        LinkConfirmAccountNumber { offer: OfferId } -> bool,
+        LinkApplyReply { offer: OfferId, roles: NodeRoles } -> Option<LinkedView>,
+        LinkingStatus {} -> Option<LinkingStatus>,
+        CancelLinking {} -> (),
+        Poll { receiver: ReceiverId } -> Handed,
+        PollLinking { receiver: ReceiverId } -> Option<ReplyEvent>,
+        Receive { receiver: ReceiverId, timeout: Duration, interval: Duration } -> Handed,
+        ConfirmDelivered { receiver: ReceiverId } -> (),
+        LastMailboxError { receiver: ReceiverId } -> Option<TransportError>,
+        LastIntroError { receiver: ReceiverId } -> Option<TransportError>,
+        CloseReceiver { receiver: ReceiverId } -> (),
+        HistoryPage {
+            account: AccountId,
+            cursor: Option<HistoryCursor>,
+            size: HistoryPageSize,
+        } -> HistoryPage,
+        DeleteConversation { account: AccountId } -> (),
+        OutboxState { id: MessageId } -> Option<DeliveryState>,
+        ResendQueued {
+            receiver: ReceiverId,
+            account: AccountId,
+            card: ContactCard,
+            network: NetworkId,
+        } -> ResendReport,
+    }
+    groups {
+        Username(UsernameCommand),
+    }
+}
+
+impl Command {
+    /// How far this command may be cut short once it runs: the one place that says so.
+    ///
+    /// - [`Care::Interruptible`]: cutting it leaves nothing half done, because the next call
+    ///   resumes it or it has placed nothing yet (a read, a rotation run, the fetch of an offer).
+    /// - [`Care::Whole`]: it has an effect at a node or in the state that must not stop half way,
+    ///   or it makes no request at all.
+    ///
+    /// No wildcard: a new command must be classed here.
+    pub(super) const fn care(&self) -> Care {
+        match self {
+            Self::Username(command) => command.care(),
+            Self::Poll { .. }
+            | Self::PollLinking { .. }
+            | Self::Receive { .. }
+            | Self::RunDueRotations { .. }
+            | Self::FetchContactProfile { .. }
+            | Self::LinkOffer { .. } => Care::Interruptible,
+            Self::ContactCard { .. }
+            | Self::PublishInbox { .. }
+            | Self::AddContact { .. }
+            | Self::Send { .. }
+            | Self::Accept { .. }
+            | Self::ConfirmSenders { .. }
+            | Self::OwnProfile { .. }
+            | Self::PublishOwnProfile { .. }
+            | Self::ContactProfile { .. }
+            | Self::ContactTrust { .. }
+            | Self::ContactSafetyNumber { .. }
+            | Self::VerifyContact { .. }
+            | Self::ReconfirmContact { .. }
+            | Self::RotationStatus { .. }
+            | Self::StartRecheck { .. }
+            | Self::StopRecheck { .. }
+            | Self::LinkConfirm { .. }
+            | Self::LinkSend { .. }
+            | Self::LinkConfirmAccountNumber { .. }
+            | Self::LinkApplyReply { .. }
+            | Self::LinkingStatus { .. }
+            | Self::CancelLinking { .. }
+            | Self::ConfirmDelivered { .. }
+            | Self::LastMailboxError { .. }
+            | Self::LastIntroError { .. }
+            | Self::CloseReceiver { .. }
+            | Self::HistoryPage { .. }
+            | Self::DeleteConversation { .. }
+            | Self::OutboxState { .. }
+            | Self::ResendQueued { .. } => Care::Whole,
+        }
+    }
+}

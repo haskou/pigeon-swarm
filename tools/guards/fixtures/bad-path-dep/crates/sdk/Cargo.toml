@@ -10,4 +10,4 @@ publish = false
 pigeon-core = { path = "../core" }
 
 [dev-dependencies]
-pigeon-spike-s1 = { path = "../../spikes/s1" }
+pigeon-spike-s1 = { path = "../../outside/s1" }

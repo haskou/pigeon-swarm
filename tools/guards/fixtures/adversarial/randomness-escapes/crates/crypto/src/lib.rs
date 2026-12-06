@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-236), pigeon-crypto on `rand` 0.9.
+//! Adversarial fixture: pigeon-crypto on `rand` 0.9.
 
 pub fn raw_function() -> u64 {
     rand09::r#random()

@@ -14,7 +14,6 @@ use std::{
 use clap::Parser as _;
 use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::{clock::Clock, intro_queue_key::intro_queue_key};
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
     config::Config,
     connection_gate::SourcePrefix,
@@ -25,6 +24,7 @@ use pigeon_node::{
     store::SqliteMailboxStore,
 };
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
@@ -69,7 +69,7 @@ pub struct IntroNode {
     pub intro: Arc<IntroService>,
     pub mailbox: MailboxV1Service,
     /// Checks at the drop of the node that nothing it logged at `info` or above
-    /// holds a value a test planted (SL-T610 A36).
+    /// holds a value a test planted.
     _log_watch: super::log_watch::Watch,
 }
 
@@ -262,7 +262,7 @@ pub struct ServedIntro {
 
 /// The queue key of a device, from `pigeon-crypto` (not from the node).
 pub fn queue_key_of(account: &Account, device: &Device) -> IntroQueueKey {
-    intro_queue_key(&account.id(), device.id)
+    intro_queue_key(&account.account_id_bytes(), device.id)
 }
 
 pub fn denied() -> Response {
@@ -271,14 +271,14 @@ pub fn denied() -> Response {
 
 pub fn reserve_request(account: &Account, device_id: u8) -> Request {
     Request::ReserveIntro(ReserveIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id,
     })
 }
 
 pub fn put_request(account: &Account, device_id: u8, ticket: IntroTicket, fill: u8) -> Request {
     Request::PutIntro(PutIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id,
         ticket,
         blob: vec![fill; INTRO_BLOB_BYTES],
@@ -296,7 +296,7 @@ pub fn read_request(
     nonce: ChallengeNonce,
 ) -> Request {
     Request::ReadIntro(ReadIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id,
         auth_proof: proof,
         challenge_nonce: nonce,

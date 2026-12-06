@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # SPDX-License-Identifier: AGPL-3.0-only
-# The Secret Service sidecar of the F04 flow (card PS-023; holder SL-HOLD-PS959 S1 to S7, ADR 0008
+# The Secret Service sidecar of the F04 flow (ADR 0008
 # section 2.3 rule 5 (d)): `dbus-daemon` and `gnome-keyring-daemon` as uid 65532, the uid of the
 # distroless CLI image, so the T1 adapter's peer check (the bus peer must be the CLI's own uid) accepts
 # the bus. A TEST IMAGE: it is never published and nothing in it is a product artifact; the CLI image

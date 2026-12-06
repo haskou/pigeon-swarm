@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The error of the commands, apart from their code so that neither file grows
-//! past the size limit (PS-409).
+//! The error of the commands: one typed [`CommandError`] for every failure a command
+//! reports, carrying no password, seed or message.
 
 use std::path::PathBuf;
 
-use pigeon_sdk::{AnswerError, ProfileError, error::SdkError};
+use pigeon_sdk::{
+    AnswerError, ProfileError, RecoveryError,
+    error::{SdkError, TrustError},
+    profile::NodeFaultCause,
+};
 
 use crate::input::InputError;
 
@@ -15,8 +19,9 @@ pub enum CommandError {
     /// The domain or the network refused.
     #[error(transparent)]
     Sdk(#[from] SdkError),
-    /// A card file could not be read or written.
-    #[error("cannot access {path}: {source}")]
+    /// A card file could not be read or written. The operating-system error is
+    /// the `source`.
+    #[error("cannot access {path}")]
     File {
         /// The file.
         path: String,
@@ -26,46 +31,69 @@ pub enum CommandError {
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
-    /// The device holds no write key for the contact's mailbox, so it cannot
-    /// write there (ADR 0021 section 2.5).
-    #[error(
-        "cannot send: this device holds no write grant for the contact's mailbox \
-         (a grant arrives from the contact; ADR 0021 section 2.5)"
-    )]
-    NoWriteGrant,
+    /// The message reached no device of the recipient, or only some of them: a
+    /// node refused it, or no node of the card took it. Nothing says why (a node
+    /// answers one way for every refusal).
+    #[error("the message was not delivered to every device of the recipient")]
+    NotDelivered,
+    /// After a `resend`, at least one queued copy is still queued: no node took
+    /// it, or an earlier copy of the same device is queued. It stays in the
+    /// profile and a later `resend` or `send` to the same card tries it again.
+    #[error("a queued copy was not delivered; it stays queued and can be sent again")]
+    StillQueued,
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
     PayloadMismatch,
+    /// With `--expect-sender`: the message came from another account than the
+    /// one the card names. Nothing of it was written to standard output.
+    #[error("sender mismatch: the message does not come from the account of the expected card")]
+    SenderMismatch,
+    /// With `--expect-sender`: no device list fetched in this run confirmed the
+    /// sender of the message, so it cannot be the expected one. Nothing of it
+    /// was written to standard output.
+    #[error("sender not confirmed: the message cannot be checked against the expected card")]
+    SenderNotConfirmed,
     /// The linking handler took a blob of the mailbox although this command
     /// started no linking: nothing is pending in its fresh linking state, so
     /// this cannot happen unless the handler is broken.
     #[error("the linking handler took a blob, but this command started no linking")]
     UnexpectedLinkingBlob,
     /// Standard output could not be written.
-    #[error("cannot write the message to standard output: {0}")]
-    Output(std::io::Error),
+    #[error("cannot write the message to standard output")]
+    Output(#[source] std::io::Error),
     /// The terminal could not be read or written during `create-identity`.
-    #[error("cannot use the terminal: {0}")]
+    #[error("cannot use the terminal")]
     Terminal(#[from] std::io::Error),
     /// Standard input ended before the user answered the seed question.
     #[error("standard input ended before the seed group was typed")]
     NoAnswer,
     /// The profile could not be opened or created: a wrong password, a damaged
     /// profile or a password that cannot be used.
-    #[error("cannot open the profile: {0}")]
+    #[error("cannot open the profile")]
     Profile(#[from] ProfileError),
-    /// The profile keeps no seed: it was made before profiles kept their seed
-    /// (card PS-826) and the password alone cannot open it. `send` and
-    /// `receive` read no seed (card PS-698), so the user makes a new profile.
-    #[error(
-        "this profile was made before profiles kept their seed, so the password alone \
-         cannot open it; make a new profile with `create-identity`, or with `recover` \
-         from the account's seed"
-    )]
-    ProfileKeepsNoSeed,
     /// The account was not found on the node, or the recovery stopped.
     #[error(transparent)]
-    Recovery(#[from] pigeon_sdk::RecoveryError),
+    Recovery(pigeon_sdk::RecoveryError),
+    /// A recovery step ended on a publication that is stuck beyond the re-sign
+    /// window. The SDK error is the `source` and names the cause; this error
+    /// names the way out only.
+    #[error(
+        "the publication of this profile is stuck; try the node again later, and if every \
+         answer is the same, run `recover --give-up` on this profile (it shows what would \
+         be lost and asks you to accept it) and then run `recover` again"
+    )]
+    PublicationBeyondWindow(#[source] pigeon_sdk::RecoveryError),
+    /// The typed seed is not a seed: a character that is not accepted, a wrong
+    /// length, or (in the 80-character form) check letters that do not match.
+    /// It is refused before any node is asked, so nothing was created or sent.
+    /// The inner error names the position or the groups (counted from 1, as
+    /// `create-identity` numbers them), never a character.
+    #[error(
+        "the recovery seed was refused before any node was asked and nothing was created; a \
+         seed is 64 characters, or 80 with the check letters that `create-identity` shows, so \
+         compare it with the paper copy and type it again"
+    )]
+    SeedRefused(#[source] pigeon_sdk::RecoveryError),
     /// The seed line is not text.
     #[error("the recovery seed must be text")]
     SeedNotText,
@@ -77,8 +105,7 @@ pub enum CommandError {
     /// `recover --finish` and `recover --give-up` are those two operations while
     /// the node does not show the device listed; `recover --resume` ends a
     /// recovery whose list the node shows and whose bundle or prekeys are
-    /// missing (card PS-738). A second plain `recover` on the same path is
-    /// refused.
+    /// missing. A second plain `recover` on the same path is refused.
     #[error(
         "{reason}; the profile at {profile} is kept: leave the file where it is and, with the \
          same --profile and --node, the password and the seed, settle it with `recover \
@@ -104,6 +131,15 @@ pub enum CommandError {
         /// The profile file.
         profile: PathBuf,
     },
+    /// A command that opens a profile found none at its path. It is refused
+    /// before the password is read, so nothing waited on standard input.
+    #[error(
+        "no profile was found at {profile}; `create-identity` or `recover` makes one on this path"
+    )]
+    NoProfile {
+        /// The profile file the command was pointed at.
+        profile: PathBuf,
+    },
     /// `recover` found a profile at its path. Either another profile lives
     /// there, or an earlier recovery left it unconfirmed.
     #[error(
@@ -118,13 +154,22 @@ pub enum CommandError {
     /// `recover --finish` or `recover --give-up` found a profile whose listing
     /// is confirmed already: the node shows the device listed, so there is
     /// nothing to finish or give up. What may be left is the bundle and the
-    /// one-time prekeys, which `recover --resume` publishes (card PS-738).
+    /// one-time prekeys, which `recover --resume` publishes.
     #[error(
         "the listing of this profile is confirmed already, so `recover --finish` and `recover \
          --give-up` do not apply; if its bundle and one-time prekeys are missing, publish them \
          with `recover --resume`, with the same --profile and --node, the password and the seed"
     )]
     ListingConfirmed,
+    /// `recover --give-up` found a profile whose publication is stuck beyond the
+    /// re-sign window and was not given `--accept-data-loss`: the profile is
+    /// kept and nothing was signed or sent. What would be removed was printed.
+    #[error(
+        "this profile's publication is stuck beyond the re-sign window; what giving it up \
+         removes is listed above and nothing was changed: if you accept that loss, run the \
+         same command again with `--accept-data-loss`, then run `recover` again"
+    )]
+    StuckNeedsAcceptance,
     /// `recover --finish` ended with the profile removed: the node's list
     /// revokes this device's key, or the profile never sent anything. The
     /// device is not recovered; a plain `recover` on the same path makes a new
@@ -158,14 +203,14 @@ pub enum CommandError {
     #[error("the own-device notice stream of the profile was already taken")]
     NoticeStreamTaken,
     /// The seed would go to a standard output that is not a terminal and the
-    /// flag that allows it was not given (PS-409).
+    /// flag that allows it was not given.
     #[error(
         "standard output is not a terminal, so the recovery seed would be written to a file \
          or a pipe; run on a terminal, or pass --allow-non-terminal-seed-output"
     )]
     SeedOutputNotTerminal,
     /// Standard input is a terminal that cannot be read without echo here (a
-    /// Windows console): `create-identity` stops before any seed exists (PS-409).
+    /// Windows console): `create-identity` stops before any seed exists.
     #[error(
         "standard input is a terminal that this platform cannot read without echo, so the \
          seed question could not be answered here; nothing was created"
@@ -181,6 +226,110 @@ pub enum CommandError {
          was created"
     )]
     HiddenSeedUnsupported,
+    /// `verify` or `reconfirm` of a card whose account the profile holds no
+    /// contact of: the number is compared with the keys the profile pinned, so
+    /// the contact is added first. No number was read and nothing was written.
+    #[error(
+        "this profile holds no contact of the account of this card; add it first with \
+         `add-contact`"
+    )]
+    NotAContact,
+    /// The number did not match, the contact is not in the state the command
+    /// needs, or the trust state moved meanwhile (`verify`, `reconfirm`).
+    #[error(transparent)]
+    Trust(#[from] TrustError),
+    /// `revoke-device` names an id that no active key holds in the lists of this
+    /// device (absent, revoked, or revoked in the observed set). Nothing was
+    /// signed.
+    #[error(
+        "no active device {device} in the account: nothing was signed; `devices` lists the \
+         devices of the account"
+    )]
+    NoActiveDevice {
+        /// The id that was asked for.
+        device: u8,
+    },
+    /// The answer to the question of `revoke-device` was not exactly `yes`
+    /// (or the input ended, or the line was over its bound).
+    #[error("not revoked: the answer was not yes; nothing was signed")]
+    NotConfirmed,
+    /// The gate refused the password of a revocation. Nothing was signed. The
+    /// refusal of the key wraps is not kept: it would tell a wrong password
+    /// from an edited key file, and the line says only that the password is
+    /// wrong.
+    #[error("the password is wrong; nothing was signed")]
+    WrongPassword,
+    /// The gate of a signing command could not use the key (a key store that
+    /// cannot answer now, a lost key): never told as a wrong password. Nothing
+    /// was signed; the retry or restore line follows from the source.
+    #[error("nothing was signed")]
+    GateUnavailable(#[source] ProfileError),
+    /// Standard input is a terminal that cannot be read without echo here, so
+    /// the password of the revocation could not be typed without showing it.
+    #[error(
+        "standard input is a terminal that this platform cannot read without echo, so the \
+         password could not be typed here without showing it; nothing was signed"
+    )]
+    HiddenPasswordUnsupported,
+    /// The node of `--node` could not be reached, before the confirmation was
+    /// spent. Nothing was signed.
+    #[error("cannot reach the node; nothing was signed")]
+    NodeUnreachable(#[source] SdkError),
+    /// After the password: the revocation of another device was not confirmed
+    /// by a node. `kept` is the SDK's kept fact: when it is true the list is
+    /// kept on this device and `publish-device-list` publishes it; when it is
+    /// false nothing was kept and `revoke-device` is run again (spec section
+    /// 3.2, "A revocation that no node confirmed").
+    #[error("{}", sibling_not_published(*.device, *.kept))]
+    RevocationNotPublished {
+        /// The id that was revoked.
+        device: u8,
+        /// Whether a keep of the call returned `Ok` (the SDK's kept fact).
+        kept: bool,
+    },
+    /// After the password: the revocation of this device's own key was not
+    /// confirmed by a node. A removed device publishes nothing (ADR 0027
+    /// section 2.4), so a kept revocation names another device or the
+    /// recovery from the seed, never `publish-device-list`.
+    #[error("{}", own_not_published(*.device, *.kept))]
+    OwnRevocationNotPublished {
+        /// The id of this device.
+        device: u8,
+        /// Whether a keep of the call returned `Ok` (the SDK's kept fact).
+        kept: bool,
+    },
+    /// After the password: the device list that `publish-device-list` signs or
+    /// kept was not confirmed by a node. `kept` is the SDK's kept fact: whether
+    /// a keep of the call returned `Ok`.
+    #[error("{}", device_list_not_published(*.kept))]
+    DeviceListNotPublished {
+        /// Whether a keep of the call returned `Ok`.
+        kept: bool,
+    },
+    /// A linking command ended without a link (flow F06): the line says what
+    /// it left behind.
+    #[error(transparent)]
+    Linking(#[from] super::linking::LinkingFailure),
+    /// `forget-key-store-attempts` found a standard input that is not a terminal:
+    /// the yes of that command comes only from a person, so nothing was read
+    /// and no file of the path was opened.
+    #[error(
+        "standard input is not a terminal: forget-key-store-attempts takes its yes only from a \
+         person at a terminal, never from a pipe or a file; nothing was read or changed"
+    )]
+    ForgetNeedsTerminal,
+    /// The answer to the question of `forget-key-store-attempts` was not exactly
+    /// `yes` (or the input ended, or the line was over its bound).
+    #[error("nothing was forgotten: the answer was not yes")]
+    ForgetNotConfirmed,
+    /// The attempt list or the locator of the profile path could not be read, or a
+    /// write of `forget-key-store-attempts` failed: every entry of the call is
+    /// still in the list. The text names the kind of the failure and no path.
+    #[error(
+        "nothing was forgotten; the key store set-up list of this profile could not be read or \
+         written"
+    )]
+    ForgetAttemptsFailed(#[source] ProfileError),
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \
@@ -190,4 +339,71 @@ pub enum CommandError {
         /// The file.
         path: String,
     },
+}
+
+/// The text of a sibling's revocation that no node confirmed (spec section
+/// 3.2, "A revocation that no node confirmed"): kept, it names the command
+/// that publishes it; not kept, it says so.
+fn sibling_not_published(device: u8, kept: bool) -> String {
+    if kept {
+        format!(
+            "the revocation of device {device} is kept on this device and no node confirmed it: \
+             devices shows it revoked here, and nodes and contacts learn it only when a list \
+             that revokes it reaches them; run pigeon-cli publish-device-list --profile \
+             <PROFILE> --node <NODE> to publish it."
+        )
+    } else {
+        format!(
+            "the revocation of device {device} was not published and nothing was kept; run \
+             revoke-device again."
+        )
+    }
+}
+
+/// The text of this device's own revocation that no node confirmed: a removed
+/// device publishes nothing, so a kept one is finished from another device.
+fn own_not_published(device: u8, kept: bool) -> String {
+    if kept {
+        format!(
+            "the revocation of this device is kept here and no node confirmed it; this device \
+             now signs and sends nothing for the account, so revoke device {device} from \
+             another device of the account, or, if no other device is active, recover the \
+             account on another device with the recovery seed and revoke device {device} there."
+        )
+    } else {
+        "the revocation of this device was not published and nothing was kept; run revoke-device \
+         again."
+            .to_owned()
+    }
+}
+
+/// The text of a device list that `publish-device-list` could not get a node to
+/// confirm.
+const fn device_list_not_published(kept: bool) -> &'static str {
+    if kept {
+        "the device list is kept on this device and no node confirmed it; run \
+         publish-device-list again"
+    } else {
+        "nothing was kept; run publish-device-list again"
+    }
+}
+
+impl From<RecoveryError> for CommandError {
+    /// A node fault beyond the re-sign window is
+    /// [`CommandError::PublicationBeyondWindow`]; every other recovery error is
+    /// [`CommandError::Recovery`].
+    fn from(error: RecoveryError) -> Self {
+        let beyond_window = matches!(
+            &error,
+            RecoveryError::Profile(ProfileError::PublicationNodeFault {
+                cause: NodeFaultCause::BeyondWindow,
+                ..
+            })
+        );
+        if beyond_window {
+            Self::PublicationBeyondWindow(error)
+        } else {
+            Self::Recovery(error)
+        }
+    }
 }

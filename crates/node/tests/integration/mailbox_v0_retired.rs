@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `/pigeon/mailbox/0` is retired and removed (PS-585; ADR 0021 section 2.12):
+//! `/pigeon/mailbox/0` is retired and removed (ADR 0021 section 2.12):
 //! a dial to it fails because the node does not support the protocol, on an
 //! in-process node and on the `pigeon-node` binary alike, while the same
 //! connection serves `/pigeon/mailbox/1`.
@@ -11,11 +11,12 @@
 //! `UnsupportedProtocols`, and these tests would fail.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::io;
 
@@ -208,7 +209,7 @@ async fn a_dial_to_the_retired_mailbox_protocol_fails_as_unsupported_on_an_in_pr
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dial_to_the_retired_mailbox_protocol_fails_as_unsupported_on_the_node_binary() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let addr = node.listen_addr("/tcp/");
     assert_every_retired_request_is_unsupported(&addr).await;

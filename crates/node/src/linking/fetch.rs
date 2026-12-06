@@ -3,7 +3,7 @@
 //!
 //! A fetch is public to whoever knows the temporary account, changes nothing
 //! and is never single-use: only the per-connection request bucket of the
-//! protocol limits it (PS-128), because a racing observer who could spend the
+//! protocol limits it, because a racing observer who could spend the
 //! fetch would lock the user's own device out.
 
 use pigeon_proto::mailbox_v1::LinkingBundleBytes;

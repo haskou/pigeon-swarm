@@ -157,8 +157,8 @@ impl FactorSource for TestSource {
         self.presence
     }
 
-    /// A T0 adapter names its key at `create`, so no name of it is recorded
-    /// (holder SL-HOLD-PS967 T3): a wrong adapter for `prepare`, with no I/O.
+    /// A T0 adapter names its key at `create`, so no name of it is recorded:
+    /// a wrong adapter for `prepare`, with no I/O.
     fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
         Err(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
     }
@@ -226,8 +226,8 @@ pub(crate) enum StoreBehaviour {
     /// the second (a store that does not answer the same twice).
     ChangeOnSecondLoad,
     /// Stores the value but answers `create` with this error: a `CreateItem`
-    /// whose reply came past the bound and that the store ran anyway (holder
-    /// SL-HOLD-PS966 F1, the late landing).
+    /// whose reply came past the bound and that the store ran anyway (the late
+    /// landing).
     StallCreate(FactorSourceError),
     /// Stores the value but answers `create` as if it made a hardware key: a
     /// store that breaks the port contract and hands back no attempt.
@@ -235,16 +235,15 @@ pub(crate) enum StoreBehaviour {
     /// Stores the value but answers `create` with an attempt of another name,
     /// [`T1TestStore::OTHER_NAME`], on a profile lock of its own: a store that
     /// breaks the port contract and hands back an attempt the set-up did not
-    /// record (card PS-979). It holds no item under that name.
+    /// record. It holds no item under that name.
     AnswerAnotherName,
 }
 
-/// A counting `os-keychain` store for the T1 set-up tests (cards PS-211 and
-/// PS-966): it stands in for the OS credential store, not for cryptography. It
-/// counts the `create`, load and `remove` calls and keeps the one item it
-/// stored, so a test can prove that no item is left after a failure point,
-/// and that the item left by a stalled `create` is the one the recorded name
-/// removes.
+/// A counting `os-keychain` store for the T1 set-up tests: it stands in for the
+/// OS credential store, not for cryptography. It counts the `create`, load and
+/// `remove` calls and keeps the one item it stored, so a test can prove that no
+/// item is left after a failure point, and that the item left by a stalled
+/// `create` is the one the recorded name removes.
 pub(crate) struct T1TestStore {
     behaviour: StoreBehaviour,
     remove_fails: bool,
@@ -272,7 +271,7 @@ impl T1TestStore {
 
     /// A held profile lock in a new temporary directory: what an attempt the
     /// tests mint with `RecordedAttempt::for_tests` borrows (the tests write no
-    /// attempt list; holder SL-HOLD-PS967 7/6 item 3).
+    /// attempt list).
     pub(crate) fn held_lock() -> (tempfile::TempDir, ProfileLock) {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let lock = ProfileLock::acquire(&directory.path().join("profile.db")).expect("a lock");
@@ -427,7 +426,7 @@ impl FactorSource for T1TestStore {
     }
 }
 
-/// P12 (holder SL-HOLD-PS967 5/6): a T0 adapter names its key at `create`, so
+/// A T0 adapter names its key at `create`, so
 /// `prepare_locator` answers a wrong adapter and reaches neither the hardware nor
 /// a file. No product T0 adapter exists yet: this double carries the contract the
 /// T0 adapter cards inherit (ADR 0008 section 2.7).

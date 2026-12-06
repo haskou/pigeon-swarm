@@ -1,0 +1,11 @@
+error[E0451]: fields `_lock`, `path` and `role` of struct `KeyFileTarget` are private
+  --> tests/key_files_ui/fail/key_file_target_made_by_hand.rs:10:9
+   |
+ 9 |     KeyFileTarget {
+   |     ------------- in this type
+10 |         _lock: lock,
+   |         ^^^^^ private field
+11 |         path: PathBuf::from("profile.db.rootkey"),
+   |         ^^^^ private field
+12 |         role: TargetRole::Database,
+   |         ^^^^ private field

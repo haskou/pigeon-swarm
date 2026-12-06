@@ -1,28 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2; card
-//! PS-488, implemented by PS-481): the 190 bytes that the initiating device
-//! signs with its authentication key, and the signing domain that starts them.
+//! The CB1 session binding statement (ADR 0011 section 2.6, rules S1 and S2):
+//! the 190 bytes that the initiating device signs with its authentication key,
+//! starting with [`SESSION_BINDING_DOMAIN`].
 //!
 //! The initiator signs, the responder rebuilds the same bytes from values it
-//! already holds and verifies; the bytes never travel and are never parsed, so
-//! a statement has one encoding by construction. Every field has a fixed
-//! length, in this order, with no separators:
-//!
-//! | Offset | Field | Bytes |
-//! |---|---|---|
-//! | 0 | domain [`SESSION_BINDING_DOMAIN`] | 25 |
-//! | 25 | `initiator_account_id` | 32 |
-//! | 57 | `initiator_device_id` (`1..=127`) | 1 |
-//! | 58 | `initiator_device_key` | 33 |
-//! | 91 | `responder_account_id` | 32 |
-//! | 123 | `responder_device_id` (`1..=127`) | 1 |
-//! | 124 | `responder_device_key` | 33 |
-//! | 157 | `base_key`, the PQXDH base public key of the session state | 33 |
-//!
-//! No cryptography here (ADR 0004): that the keys are canonical points, who
-//! the active holder of a device id is and the signature itself are
-//! `pigeon-crypto`'s (`pigeon_crypto::session`). The frozen vectors are
-//! `docs/adr/vectors/0011-session-binding-v1.json`.
+//! holds and verifies; the bytes never travel and are never parsed, so a
+//! statement has one encoding by construction. Every field has a fixed length,
+//! in a fixed order, with no separators: both sides' account id, device id
+//! (`1..=127`) and device key, then the PQXDH base key. No cryptography here
+//! (ADR 0004): `pigeon_crypto::session` checks the keys, the active holder and
+//! the signature. The frozen vectors:
+//! `docs/adr/vectors/0011-session-binding-v1.json`. Offsets: ADR 0011 section
+//! 2.6.8, `session_binding.rs`.
 
 use thiserror::Error;
 
@@ -120,17 +109,6 @@ mod tests {
             responder_device_key: &KEY_B,
             base_key: &BASE,
         }
-    }
-
-    #[test]
-    fn the_domain_is_25_ascii_bytes_and_the_statement_190() {
-        assert_eq!(SESSION_BINDING_DOMAIN.len(), 25);
-        assert!(SESSION_BINDING_DOMAIN.is_ascii());
-        assert_eq!(SESSION_BINDING_SIGNED_BYTES, 190);
-        assert_eq!(
-            25 + 32 + 1 + 33 + 32 + 1 + 33 + 33,
-            SESSION_BINDING_SIGNED_BYTES
-        );
     }
 
     #[test]

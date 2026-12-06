@@ -10,47 +10,49 @@
 //! [`crate::own_list::sign_own_list`] with `OwnListChange::ListRecovering`, and
 //! this module signs the device's own bundle. The device id was chosen by the
 //! caller, once, as [`crate::device_id::lowest_free_device_id`] of the verified
-//! list, and is the id of the [`Account`] passed in.
+//! list, and is the id of the [`SigningDevice`] passed in.
 
 use pigeon_crypto::{
     clock::Clock,
-    device_auth::DeviceAuthKey,
     device_bundle::sign_device_bundle,
     prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id},
 };
 use pigeon_proto::directory::DeviceBundle;
 
-use crate::{account::Account, error::CoreError, registration::FIRST_VERSION};
+use crate::{account::SigningDevice, error::CoreError};
 
 /// A recovering device's bundle with the private halves that go with it. No
 /// `Debug`, `Clone` or `Serialize`: the private prekeys are secrets.
 pub struct RecoveryBundle {
     /// The device bundle (signed prekey, Kyber prekey, registration id),
-    /// signed by the device authentication key, at [`FIRST_VERSION`]: the key
-    /// is new, so no node holds a floor for it (ADR 0014 section 2.9).
+    /// signed by the device authentication key, at the version asked for
+    /// (the key is new, so no node holds a floor for it: ADR 0014 section 2.9).
     pub device_bundle: DeviceBundle,
     /// The private halves of the bundle's prekeys.
     pub private_prekeys: PrivatePrekeys,
 }
 
-/// Builds and signs the bundle of `account` as the device whose authentication
-/// key is `device_key`.
+/// Builds and signs the bundle of `device` at `version`: the one construction
+/// of a device bundle, for the first device of an account
+/// ([`crate::registration::first_records`]), for a recovering device and for a
+/// device being linked.
 ///
 /// # Errors
 /// [`CoreError`] when a key cannot be derived or a library refuses to sign.
 pub fn recovery_bundle(
-    account: &Account,
-    device_key: &DeviceAuthKey,
+    device: &SigningDevice<'_>,
+    version: u64,
     clock: &dyn Clock,
 ) -> Result<RecoveryBundle, CoreError> {
-    let identity = account.identity()?;
+    let identity = device.seed.identity()?;
     let (public_prekeys, private_prekeys) = generate_static_prekeys_with_registration_id(
         &identity,
-        account.device_id(),
-        account.registration_id(),
+        device.device_id,
+        device.registration_id,
         clock,
     )?;
-    let device_bundle = sign_device_bundle(device_key, FIRST_VERSION, &public_prekeys)?;
+    let device_bundle =
+        sign_device_bundle(device.device_key, &device.keys, version, &public_prekeys)?;
     Ok(RecoveryBundle {
         device_bundle,
         private_prekeys,

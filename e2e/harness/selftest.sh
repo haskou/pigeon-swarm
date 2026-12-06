@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the e2e check functions (checks.sh), PS-013.
+# Docker-free self-test of the e2e check functions (checks.sh).
 # Every check must (a) pass a good input and (b) FAIL each silent-pass case:
 # empty input, root among several processes, extra mounts, etc.
 #
@@ -80,7 +80,7 @@ expect_fail "user bare colon"  ck_user_ok ":65532"
 expect_fail "user trailing :"  ck_user_ok "65532:"
 expect_fail "user two colons"  ck_user_ok "65532:65532:65532"
 
-# ck_uids_ok (the reviewer's case: sort puts 0 first)
+# ck_uids_ok (includes the case where sort puts 0 first)
 grp uids
 expect_ok   "uids 65532"           ck_uids_ok "65532"
 expect_ok   "uids two non-root"    ck_uids_ok "65532 65533"
@@ -227,59 +227,164 @@ expect_fail "count empty"       ck_count_ok "" 0
 expect_fail "count text"        ck_count_ok "Error" 0
 
 # volume_leaks: the whole leak computation of run.sh, fed with RAW docker output.
-# before = `docker volume ls -q` before the run (ALL volumes), after = `docker
-# volume ls -q -f dangling=true` after teardown. Exit 0 no leak, 1 leaks (printed),
-# 2 malformed input.
+# before = `docker volume ls -q` before the run (ALL volumes); labelled = `docker
+# volume ls -q -f dangling=true -f label=<harness label>` and dangling = `docker
+# volume ls -q -f dangling=true`, both after teardown; prefixes = the run's own
+# name prefixes. A leak is a new dangling volume that is labelled, anonymous (64
+# hex digits) or named <prefix>-* / <prefix>_* (an implicit create). Exit 0 no
+# leak, 1 leaks (printed), 2 malformed input.
 grp volume_leaks
-# leaks_case <name> <want exit> <want printed> <before> <after>; stderr is part of
-# the captured text, so a case with exit 0/1 also proves nothing is said on stderr.
+# leaks_case <name> <want exit> <want printed> <before> <labelled> <dangling> [prefixes];
+# stderr is part of the captured text, so a case with exit 0/1 also proves nothing
+# is said on stderr.
 leaks_case() {
   lc_rc=0
-  lc_out=$(volume_leaks "$4" "$5" 2>&1) || lc_rc=$?
+  lc_out=$(volume_leaks "$4" "$5" "$6" "${7-$lk_prefixes}" 2>&1) || lc_rc=$?
   if [ "$lc_rc" -ne "$2" ]; then bad "$1: exit $lc_rc, expected $2 (output: $lc_out)"; return 0; fi
   if [ "$2" -eq 2 ]; then PASSED=$((PASSED + 1)); return 0; fi
   if [ "$lc_out" = "$3" ]; then PASSED=$((PASSED + 1)); else bad "$1: printed '$lc_out', expected '$3'"; fi
 }
 all_before="kept_in_use${nl}other"
-leaks_case "leak: nothing new"                   0 ""        "a${nl}b" "a${nl}b"
-leaks_case "leak: nothing dangling"              0 ""        "$all_before" ""
-leaks_case "leak: both empty"                    0 ""        "" ""
+lk_prefixes="pigeon-e2e pigeon-f01 pigeon-f08 pigeon-skeleton"
+anon64b='fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210'
+leaks_case "leak: nothing new"                   0 ""        "a${nl}b" "" "a${nl}b"
+leaks_case "leak: nothing dangling"              0 ""        "$all_before" "" ""
+leaks_case "leak: all empty"                     0 ""        "" "" ""
 # The dangling-only baseline bug: a volume that existed (in use) before the run and
-# only turned dangling during it is not a leak. A baseline built from the dangling
-# volumes alone would report it.
-leaks_case "leak: pre-existing, now dangling"    0 ""        "$all_before" "kept_in_use"
-leaks_case "leak: all pre-existing dangling"     0 ""        "$all_before" "other${nl}kept_in_use"
-leaks_case "leak: new anonymous volume"          1 "$anon64" "$all_before" "$anon64"
-leaks_case "leak: only the new of several"       1 "$anon64" "$all_before" "kept_in_use${nl}$anon64${nl}other"
-leaks_case "leak: two new, one per line"         1 "x1${nl}x2" "$all_before" "x1${nl}kept_in_use${nl}x2"
-leaks_case "leak: empty baseline, one dangling"  1 "x"       "" "x"
-leaks_case "leak: raw trailing newlines"         1 "x"       "kept_in_use${nl}" "kept_in_use${nl}x${nl}"
-leaks_case "leak: duplicate reported once"       1 "x"       "$all_before" "x${nl}x"
-leaks_case "leak: lookalike is not pre-existing" 1 "node1-data2" "node1-data" "node1-data2"
-leaks_case "leak: error text in before"          2 ""        "Error response from daemon: boom" ""
-leaks_case "leak: error text in after"           2 ""        "$all_before" "Cannot connect to the Docker daemon"
-leaks_case "leak: glob character"                2 ""        "$all_before" "*"
-leaks_case "leak: name with a space"             2 ""        "$all_before" "a b"
-leaks_case "leak: leading dash"                  2 ""        "$all_before" "-x"
+# only turned dangling during it is not a leak, labelled or not.
+leaks_case "leak: pre-existing, now dangling"    0 ""        "$all_before" "" "kept_in_use"
+leaks_case "leak: pre-existing labelled"         0 ""        "$all_before" "kept_in_use" "kept_in_use"
+leaks_case "leak: pre-existing anonymous"        0 ""        "$all_before${nl}$anon64" "" "$anon64"
+# A past false red: a named volume without the label, created mid-run by
+# another process on the shared daemon, is not the harness's.
+leaks_case "leak: unlabelled named created mid-run" 0 ""     "$all_before" "" "pigeon-target-other-tree"
+leaks_case "leak: unlabelled named next to pre-existing" 0 "" "$all_before" "" "kept_in_use${nl}pigeon-target-other-tree"
+# A leaked harness volume still fails and names itself.
+leaks_case "leak: new labelled volume"           1 "node1-data" "$all_before" "node1-data" "node1-data"
+leaks_case "leak: labelled with an unlabelled neighbour" 1 "node1-data" "$all_before" "node1-data" "pigeon-target-other-tree${nl}node1-data"
+leaks_case "leak: new anonymous volume"          1 "$anon64" "$all_before" "" "$anon64"
+leaks_case "leak: anonymous with an unlabelled neighbour" 1 "$anon64" "$all_before" "" "pigeon-target-other-tree${nl}$anon64"
+leaks_case "leak: labelled and anonymous"        1 "$anon64${nl}x1" "$all_before" "x1" "x1${nl}$anon64"
+leaks_case "leak: two labelled, one per line"    1 "x1${nl}x2" "$all_before" "x1${nl}x2" "x1${nl}kept_in_use${nl}x2"
+leaks_case "leak: empty baseline, one labelled"  1 "x"       "" "x" "x"
+leaks_case "leak: raw trailing newlines"         1 "x"       "kept_in_use${nl}" "x${nl}" "kept_in_use${nl}x${nl}"
+leaks_case "leak: duplicate reported once"       1 "x"       "$all_before" "x${nl}x" "x${nl}x"
+leaks_case "leak: lookalike is not pre-existing" 1 "node1-data2" "node1-data" "node1-data2" "node1-data2"
+leaks_case "leak: 63 hex digits is not anonymous" 0 ""       "$all_before" "" "${anon64#?}"
+leaks_case "leak: 65 hex digits is not anonymous" 0 ""       "$all_before" "" "${anon64}0"
+leaks_case "leak: 64 non-hex is not anonymous"   0 ""        "$all_before" "" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"
+leaks_case "leak: error text in before"          2 ""        "Error response from daemon: boom" "" ""
+leaks_case "leak: error text in labelled"        2 ""        "$all_before" "Error response from daemon: boom" ""
+leaks_case "leak: error text in dangling"        2 ""        "$all_before" "" "Cannot connect to the Docker daemon"
+leaks_case "leak: glob character"                2 ""        "$all_before" "" "*"
+leaks_case "leak: name with a space"             2 ""        "$all_before" "a b" ""
+leaks_case "leak: leading dash"                  2 ""        "$all_before" "" "-x"
+leaks_case "leak: two anonymous, sorted"         1 "$anon64${nl}$anon64b" "$all_before" "" "$anon64b${nl}$anon64"
+# An implicit create (-v name:/x, --mount) makes an unlabelled named volume: it is the
+# run's when its name starts with one of the run prefixes, and only then.
+leaks_case "leak: implicit create under a flow prefix"   1 "pigeon-f01-cache" "$all_before" "" "pigeon-f01-cache"
+leaks_case "leak: implicit create under the project"     1 "pigeon-e2e_node1-data" "$all_before" "" "pigeon-e2e_node1-data"
+leaks_case "leak: implicit create under the skeleton"    1 "pigeon-skeleton-x" "$all_before" "" "pigeon-skeleton-x"
+leaks_case "leak: prefix volume with an unlabelled neighbour" 1 "pigeon-f08-x" "$all_before" "" "pigeon-target-other-tree${nl}pigeon-f08-x"
+leaks_case "leak: prefix lookalike is another process's"  0 ""  "$all_before" "" "pigeon-f01x-data"
+leaks_case "leak: bare prefix is not a volume of the run" 0 ""  "$all_before" "" "pigeon-f01"
+leaks_case "leak: prefix in the middle is not a match"    0 ""  "$all_before" "" "x-pigeon-f01-data"
+leaks_case "leak: pre-existing prefix volume"             0 ""  "$all_before${nl}pigeon-f01-old" "" "pigeon-f01-old"
+leaks_case "leak: other tree volume stays green"          0 ""  "$all_before" "" "pigeon-target-another-tree"
+leaks_case "leak: empty prefix list"                      2 ""  "$all_before" "" "" ""
+leaks_case "leak: malformed prefix"                       2 ""  "$all_before" "" "" "pigeon-f01 *"
+leaks_case "leak: upper-case prefix"                      2 ""  "$all_before" "" "" "Pigeon-f01"
+leaks_case "leak: prefix with a dot"                      2 ""  "$all_before" "" "" "pigeon.f01"
+
+# ck_volume_creates_labelled: the live text of every script. The phrase is built from
+# parts so that no line of this file is a live create itself (the scan below reads it).
+dv="docker volume"
+dvc="$dv create"
+# shellcheck disable=SC2016 # the text of the argument, not an expansion
+lab='--label "$E2E_VOLUME_LABEL"'
+sp2="  "
+grp volume_creates
+expect_ok   "creates: labelled"                     ck_volume_creates_labelled "  $dvc $lab \"\$V\" >log 2>&1"
+expect_ok   "creates: labelled on a continuation"   ck_volume_creates_labelled "$dvc \\${nl}  $lab \"\$V\""
+expect_ok   "creates: label before the name, a continued line after" ck_volume_creates_labelled "$dvc $lab \"\$V\" >log 2>&1 \\${nl}  || die x"
+expect_ok   "creates: two labelled"                 ck_volume_creates_labelled "$dvc $lab a${nl}$dvc $lab b"
+expect_ok   "creates: bad create in a comment ignored" ck_volume_creates_labelled "$dvc $lab a${nl}# $dvc b"
+expect_ok   "creates: bad create in an indented comment ignored" ck_volume_creates_labelled "$dvc $lab a${nl}   # $dvc b"
+expect_fail "creates: no label"                     ck_volume_creates_labelled "$dvc \"\$V\""
+expect_fail "creates: one of two without label"     ck_volume_creates_labelled "$dvc $lab a${nl}$dvc b"
+expect_fail "creates: label only in a trailing comment" ck_volume_creates_labelled "$dvc a # $lab"
+expect_fail "creates: label only in a comment line" ck_volume_creates_labelled "# $lab${nl}$dvc a"
+expect_fail "creates: continuation without the label" ck_volume_creates_labelled "$dvc a \\${nl}  >log"
+expect_fail "creates: label of the next command"    ck_volume_creates_labelled "$dvc a${nl}echo $lab"
+expect_fail "creates: wrong label variable"         ck_volume_creates_labelled "$dvc --label \"\$OTHER\" a"
+expect_fail "creates: extra spaces in the words"    ck_volume_creates_labelled "docker${sp2}volume${sp2} create a"
+# A ` #` inside a string must hide neither the create nor its continuation (a labelled
+# create comes first, so a hidden one cannot be told from "no create found").
+expect_fail "creates: hash inside a string before the create" ck_volume_creates_labelled "$dvc $lab ok${nl}printf 'volume #%s\\n' 1; $dvc \"pigeon-f10-data\""
+expect_fail "creates: double-quoted hash before the create" ck_volume_creates_labelled "$dvc $lab ok${nl}echo \"a #b\"; $dvc x"
+expect_fail "creates: hash in a string, create on a continued line" ck_volume_creates_labelled "$dvc $lab ok${nl}echo \"a #b\" \\${nl}  && $dvc x"
+expect_fail "creates: hash then a continued create without label" ck_volume_creates_labelled "$dvc $lab ok${nl}echo \"a #b\"; $dvc x \\${nl}  >log"
+expect_ok   "creates: hash in a string, label present before it" ck_volume_creates_labelled "$dvc $lab x; echo \"a #b\""
+expect_fail "creates: none found"                   ck_volume_creates_labelled "echo hello"
+expect_fail "creates: empty text"                   ck_volume_creates_labelled ""
+expect_fail "creates: only a create in a comment"   ck_volume_creates_labelled "# $dvc $lab a"
+# The real tree: every script under e2e/ (generated output left out), plus a planted
+# unlabelled twin that must make the same scan red.
+E2E_TREE=$(cd "$HERE/.." && pwd -P)
+all_scripts=$(find "$E2E_TREE" \( -path "$E2E_TREE/artifacts" -o -path "$E2E_TREE/.cache" \) -prune -o -name '*.sh' -print | LC_ALL=C sort |
+  while IFS= read -r st_file; do cat "$st_file"; printf '\n'; done)
+expect_ok   "creates: every live create of e2e/**/*.sh carries the label" ck_volume_creates_labelled "$all_scripts"
+expect_fail "creates: the same tree plus an unlabelled create" ck_volume_creates_labelled "$all_scripts${nl}$dvc planted"
+
+# ck_compose_volumes_anchored: the volumes of compose.yml.
+grp compose_volumes
+cv_label="  labels: [\"\${E2E_VOLUME_LABEL:-$E2E_VOLUME_LABEL}\"]"
+cv_head="x-node: &node${nl}  image: x${nl}${nl}x-volume: &volume${nl}$cv_label${nl}${nl}volumes:"
+expect_ok   "compose: all on the anchor"            ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}  b-data: *volume"
+expect_ok   "compose: comments and a trailing comment" ck_compose_volumes_anchored "$cv_head${nl}  # note${nl}  a-data: *volume # why${nl}"
+expect_fail "compose: a volume without the anchor"  ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}  b-data:"
+expect_fail "compose: a volume with its own mapping" ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}  b-data: {}"
+expect_fail "compose: a volume on another anchor"   ck_compose_volumes_anchored "$cv_head${nl}  a-data: *other"
+expect_fail "compose: anchor name only in a comment" ck_compose_volumes_anchored "$cv_head${nl}  a-data:${nl}  # *volume"
+expect_fail "compose: anchor without the label line" ck_compose_volumes_anchored "x-volume: &volume${nl}  other: 1${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: label line only in a comment" ck_compose_volumes_anchored "x-volume: &volume${nl}  # $cv_label${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: another default label"        ck_compose_volumes_anchored "x-volume: &volume${nl}  labels: [\"\${E2E_VOLUME_LABEL:-other=x}\"]${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: label line outside the anchor" ck_compose_volumes_anchored "x-node: &node${nl}$cv_label${nl}x-volume: &volume${nl}  other: 1${nl}${nl}volumes:${nl}  a-data: *volume"
+expect_fail "compose: no anchor at all"             ck_compose_volumes_anchored "volumes:${nl}  a-data: *volume"
+expect_fail "compose: two anchors"                  ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}x-volume: &volume${nl}$cv_label"
+expect_fail "compose: no volumes key"               ck_compose_volumes_anchored "x-volume: &volume${nl}$cv_label"
+expect_fail "compose: empty volumes key"            ck_compose_volumes_anchored "$cv_head"
+expect_fail "compose: two volumes keys"             ck_compose_volumes_anchored "$cv_head${nl}  a-data: *volume${nl}volumes:${nl}  b-data:"
+expect_fail "compose: empty text"                   ck_compose_volumes_anchored ""
+expect_ok   "compose: the real e2e/compose.yml"     ck_compose_volumes_anchored "$(cat "$E2E_TREE/compose.yml")"
+expect_fail "compose: the real file plus an unanchored volume" ck_compose_volumes_anchored "$(cat "$E2E_TREE/compose.yml")${nl}  planted-data:"
 
 # ---------------------------------------------------------------- canary ----
-# The skeleton flow (PS-016) plants a payload and two seeds and scans disk, logs
+# The skeleton flow plants a payload and two seeds and scans disk, logs
 # and traffic for them. The scan is only worth something if it FINDS a planted
 # copy in every spelling a leak could take, and if it says "nothing proven" (2)
 # instead of "clean" (0) when it could not look.
 CAN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-canary-selftest.XXXXXX") || { echo "selftest: mktemp failed" >&2; exit 2; }
 # A trap that fires with 0 is an abort (every normal end calls `leave`, which
-# clears the trap): trap_exit_status maps it to 2 (PS-165).
+# clears the trap): trap_exit_status maps it to 2.
 # shellcheck disable=SC2154 # rc is assigned inside the trap text itself, which runs later
 trap 'rc=$?; rc=$(trap_exit_status "$rc"); rm -rf "$CAN_TMP"; exit "$rc"' EXIT
 leave() { rm -rf "$CAN_TMP"; trap - EXIT; exit "$1"; }
-SECRET='PS016-CANARY-0123456789abcdef'
-OTHER='PS016-SEEDLIKE-zyxwvutsrqponm'
+SECRET='SKELETON-CANARY-0123456789abcdef'
+OTHER='SKELETON-SEEDLIKE-zyxwvutsrqponm'
 # rc_of <cmd...>: the exit code of a command, its output discarded.
 # shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 rc_of() { ro_rc=0; "$@" >/dev/null 2>&1 || ro_rc=$?; return "$ro_rc"; }
 # shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 quiet() { "$@" >/dev/null; }
+# prints_only <want> <cmd...>: stdout of the command is <want>, stderr is empty.
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
+prints_only() {
+  po_want=$1; shift
+  po_got=$("$@" 2>"$CAN_TMP/po-err") || :
+  [ "$po_got" = "$po_want" ] || return 1
+  [ ! -s "$CAN_TMP/po-err" ]
+}
 # shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 is_rc() { want=$1; shift; got=0; rc_of "$@" || got=$?; [ "$got" -eq "$want" ]; }
 
@@ -288,13 +393,13 @@ variant_count() { canary_variants "$1" | wc -l | tr -d ' '; }
 expect_ok   "variants: eight spellings"      test "$(variant_count "$SECRET")" = 8
 expect_ok   "variants: raw first"            test "$(canary_variants "$SECRET" | sed -n 1p)" = "$SECRET"
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
-expect_ok   "variants: lower hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 50533031362d43414e4152592d30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: lower hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 534b454c45544f4e2d43414e4152592d30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
-expect_ok   "variants: upper hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 50533031362D43414E4152592D30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: upper hex present"    sh -c '. "$1"; canary_variants "$2" | grep -q -x 534B454C45544F4E2D43414E4152592D30313233343536373839616263646566' _ "$HERE/canary.sh" "$SECRET"
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
-expect_ok   "variants: decimal list present" sh -c '. "$1"; canary_variants "$2" | grep -q -x "80, 83, 48, 49, 54, 45, 67, 65, 78, 65, 82, 89, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102"' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: decimal list present" sh -c '. "$1"; canary_variants "$2" | grep -q -x "83, 75, 69, 76, 69, 84, 79, 78, 45, 67, 65, 78, 65, 82, 89, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102"' _ "$HERE/canary.sh" "$SECRET"
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
-expect_ok   "variants: hex list present"     sh -c '. "$1"; canary_variants "$2" | grep -q -x "50, 53, 30, 31, 36, 2d, 43, 41, 4e, 41, 52, 59, 2d, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 61, 62, 63, 64, 65, 66"' _ "$HERE/canary.sh" "$SECRET"
+expect_ok   "variants: hex list present"     sh -c '. "$1"; canary_variants "$2" | grep -q -x "53, 4b, 45, 4c, 45, 54, 4f, 4e, 2d, 43, 41, 4e, 41, 52, 59, 2d, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 61, 62, 63, 64, 65, 66"' _ "$HERE/canary.sh" "$SECRET"
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "variants: no empty line"        sh -c '. "$1"; ! canary_variants "$2" | grep -q "^$"' _ "$HERE/canary.sh" "$SECRET"
 expect_ok   "variants: too short is 2"       is_rc 2 canary_variants "short"
@@ -336,7 +441,7 @@ expect_ok   "scan: Debug hex list leak is 1"   is_rc 1 canary_scan "$CAN_TMP/pat
 expect_ok   "scan: leak of the second secret"  is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/second"
 expect_ok   "scan: a single file path"         is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw/sub/leak.log"
 expect_ok   "scan: leak only in the last path" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean" "$CAN_TMP/clean/a.txt" "$CAN_TMP/raw"
-expect_ok   "scan: names the leaking file"     test "$(canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw" 2>/dev/null)" = "$CAN_TMP/raw/sub/leak.log"
+expect_ok   "scan: names the leaking file"     prints_only "$CAN_TMP/raw/sub/leak.log" canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw"
 expect_ok   "scan: no paths is 2"              is_rc 2 canary_scan "$CAN_TMP/pat"
 expect_ok   "scan: missing path is 2"          is_rc 2 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean" "$CAN_TMP/does-not-exist"
 expect_ok   "scan: missing patterns is 2"      is_rc 2 canary_scan "$CAN_TMP/no-patterns" "$CAN_TMP/clean"
@@ -348,6 +453,219 @@ printf 'short\n' >"$CAN_TMP/short-patterns"
 expect_ok   "scan: short pattern is 2"         is_rc 2 canary_scan "$CAN_TMP/short-patterns" "$CAN_TMP/raw"
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "scan: unreadable tree is 2"       sh -c 'd="$1/locked"; mkdir -p "$d"; printf "%s" "$3" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan "$1/pat" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$SECRET"
+
+# Binary canaries: a derived key is bytes. BINHEX holds a NUL (the first
+# byte) and a newline (the second); the fixtures are written with printf octal
+# escapes of their own, so the cases do not lean on the function they test.
+BINHEX=000a4142434445464748494a4b4c4d4e4f505152
+BINHEX2=ff0d01020304050607080910111213141516171819
+# bin_fixture <file>: the bytes of BINHEX.
+# shellcheck disable=SC2329 # called by name below
+bin_fixture() { printf '\000\012ABCDEFGHIJKLMNOPQR' >"$1"; }
+
+grp canary_bytes_variants
+bv_count() { canary_bytes_variants "$1" | wc -l | tr -d ' '; }
+# shellcheck disable=SC2329 # called by name through expect_ok
+bv_has() { canary_bytes_variants "$1" | grep -q -x -F -- "$2"; }
+expect_ok   "bytes variants: seven text spellings"    test "$(bv_count "$BINHEX")" = 7
+expect_ok   "bytes variants: lower hex"               bv_has "$BINHEX" "$BINHEX"
+expect_ok   "bytes variants: upper hex"               bv_has "$BINHEX" 000A4142434445464748494A4B4C4D4E4F505152
+expect_ok   "bytes variants: upper-case input gives the same forms" test "$(canary_bytes_variants 000A4142434445464748494A4B4C4D4E4F505152)" = "$(canary_bytes_variants "$BINHEX")"
+expect_ok   "bytes variants: decimal list"            bv_has "$BINHEX" "0, 10, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82"
+expect_ok   "bytes variants: hex list"                bv_has "$BINHEX" "0, a, 41, 42, 43, 44, 45, 46, 47, 48, 49, 4a, 4b, 4c, 4d, 4e, 4f, 50, 51, 52"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "bytes variants: no empty line"           sh -c '. "$1"; ! canary_bytes_variants "$2" | grep -q "^$"' _ "$HERE/canary.sh" "$BINHEX"
+expect_ok   "bytes variants: empty is 2"              is_rc 2 canary_bytes_variants ""
+expect_ok   "bytes variants: not hex is 2"            is_rc 2 canary_bytes_variants 0123456789abcdef0123456789abcdeg
+expect_ok   "bytes variants: odd digits is 2"         is_rc 2 canary_bytes_variants 0123456789abcdef0123456789abcdef0
+expect_ok   "bytes variants: 15 bytes is 2"           is_rc 2 canary_bytes_variants 0123456789abcdef0123456789ab
+expect_ok   "bytes variants: 16 bytes is 0"           is_rc 0 canary_bytes_variants 0123456789abcdef0123456789abcdef
+expect_ok   "bytes variants: a refusal prints no secret" test -z "$(canary_bytes_variants 0123456789abcdef0123456789abcdeg 2>&1 | grep -F 0123456789abcdef)"
+# The text forms of the bytes are found by the ordinary scan, at every alignment.
+canary_bytes_patterns_file "$CAN_TMP/bpat" "$CAN_TMP/braw" "$BINHEX" "$BINHEX2" || bad "bytes patterns file"
+mkdir -p "$CAN_TMP/bclean" "$CAN_TMP/bhexlo" "$CAN_TMP/bhexup" "$CAN_TMP/bb64a" "$CAN_TMP/bb64b" "$CAN_TMP/bb64c" "$CAN_TMP/bdec" "$CAN_TMP/bhexlist" "$CAN_TMP/braw1" "$CAN_TMP/braw2" "$CAN_TMP/bnear" "$CAN_TMP/bsplit"
+printf 'nothing here\n' >"$CAN_TMP/bclean/a"; head -c 4096 /dev/zero >"$CAN_TMP/bclean/zeros"
+printf 'k=%s' "$BINHEX" >"$CAN_TMP/bhexlo/f"
+printf 'k=%s' 000A4142434445464748494A4B4C4D4E4F505152 >"$CAN_TMP/bhexup/f"
+{ printf 'ab'; bin_fixture /dev/stdout; printf 'cd'; } | base64 | tr -d '\n' >"$CAN_TMP/bb64a/f"
+{ printf 'a'; bin_fixture /dev/stdout; printf 'cd'; } | base64 | tr -d '\n' >"$CAN_TMP/bb64b/f"
+{ bin_fixture /dev/stdout; printf 'cd'; } | base64 | tr -d '\n' >"$CAN_TMP/bb64c/f"
+printf '[9, 0, 10, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 9]' >"$CAN_TMP/bdec/f"
+printf '[9, 0, a, 41, 42, 43, 44, 45, 46, 47, 48, 49, 4a, 4b, 4c, 4d, 4e, 4f, 50, 51, 52, 9]' >"$CAN_TMP/bhexlist/f"
+expect_ok   "bytes text forms: clean is 0"            is_rc 0 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bclean"
+expect_ok   "bytes text forms: lower hex is 1"        is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bhexlo"
+expect_ok   "bytes text forms: upper hex is 1"        is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bhexup"
+expect_ok   "bytes text forms: base64 alignment 2 is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bb64a"
+expect_ok   "bytes text forms: base64 alignment 1 is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bb64b"
+expect_ok   "bytes text forms: base64 alignment 0 is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bb64c"
+expect_ok   "bytes text forms: Debug decimal list is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bdec"
+expect_ok   "bytes text forms: Debug hex list is 1"   is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bhexlist"
+expect_ok   "bytes patterns: two secrets, fourteen lines" test "$(wc -l <"$CAN_TMP/bpat" | tr -d ' ')" = 14
+expect_ok   "bytes patterns: raw file has one line per secret" test "$(wc -l <"$CAN_TMP/braw" | tr -d ' ')" = 2
+expect_ok   "bytes patterns: no secrets is 2"         is_rc 2 canary_bytes_patterns_file "$CAN_TMP/x1" "$CAN_TMP/x2"
+expect_ok   "bytes patterns: a bad secret is 2"       is_rc 2 canary_bytes_patterns_file "$CAN_TMP/x1" "$CAN_TMP/x2" "$BINHEX" short
+expect_ok   "bytes patterns: no output file is 2"     is_rc 2 canary_bytes_patterns_file "" "" "$BINHEX"
+
+grp canary_scan_raw
+expect_ok   "raw pattern: spaced lower hex"           test "$(canary_bytes_raw_pattern "$BINHEX")" = "00 0a 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 52"
+{ head -c 64 /dev/zero; bin_fixture /dev/stdout; head -c 64 /dev/zero; } >"$CAN_TMP/braw1/leak.db"
+{ printf 'header\n'; printf '\377\015\001\002\003\004\005\006\007\010\011\020\021\022\023\024\025\026\027\030\031'; printf 'trailer'; } >"$CAN_TMP/braw2/leak.bin"
+# One byte off (0x52 became 0x53) and the right bytes with a gap in the middle.
+printf '\000\012ABCDEFGHIJKLMNOPQS' >"$CAN_TMP/bnear/near.bin"
+printf '\000\012ABCDEFGHIJ\000KLMNOPQR' >"$CAN_TMP/bsplit/split.bin"
+expect_ok   "raw scan: clean tree is 0"               is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean"
+expect_ok   "raw scan: bytes with a NUL and a newline are found" is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "raw scan: the second secret is found"    is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw2"
+expect_ok   "raw scan: one byte off is 0"             is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bnear"
+expect_ok   "raw scan: a gap in the middle is 0"      is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bsplit"
+expect_ok   "raw scan: names the leaking file"        prints_only "$CAN_TMP/braw1/leak.db" canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "raw scan: a single file path"            is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1/leak.db"
+expect_ok   "raw scan: leak only in the last path"    is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean" "$CAN_TMP/braw2"
+expect_ok   "raw scan: no paths is 2"                 is_rc 2 canary_scan_raw "$CAN_TMP/braw"
+expect_ok   "raw scan: missing path is 2"             is_rc 2 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean" "$CAN_TMP/does-not-exist"
+expect_ok   "raw scan: missing patterns is 2"         is_rc 2 canary_scan_raw "$CAN_TMP/no-raw-patterns" "$CAN_TMP/bclean"
+expect_ok   "raw scan: empty patterns is 2"           is_rc 2 canary_scan_raw "$CAN_TMP/empty-patterns" "$CAN_TMP/braw1"
+printf '%s\n' "$BINHEX" >"$CAN_TMP/unspaced-patterns"
+expect_ok   "raw scan: unspaced hex line is 2"        is_rc 2 canary_scan_raw "$CAN_TMP/unspaced-patterns" "$CAN_TMP/braw1"
+printf '00 0a 41 42\n' >"$CAN_TMP/short-raw-patterns"
+expect_ok   "raw scan: short line is 2"               is_rc 2 canary_scan_raw "$CAN_TMP/short-raw-patterns" "$CAN_TMP/braw1"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "raw scan: unreadable file is 2"          sh -c 'd="$1/rawlocked"; mkdir -p "$d"; printf "x" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan_raw "$3" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$CAN_TMP/braw"
+
+grp canary_scan_all
+expect_ok   "scan all: clean tree is 0"               is_rc 0 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/bclean"
+expect_ok   "scan all: a raw-only leak is 1"          is_rc 1 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "scan all: a text-only leak is 1"         is_rc 1 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/bhexup"
+expect_ok   "scan all: names the files of both kinds" prints_only "$CAN_TMP/bhexup/f${nl}$CAN_TMP/braw1/leak.db" canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1" "$CAN_TMP/bhexup"
+expect_ok   "scan all: a refused raw file is 2"       is_rc 2 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/empty-patterns" "$CAN_TMP/bclean"
+expect_ok   "scan all: a refused text file is 2"      is_rc 2 canary_scan_all "$CAN_TMP/empty-patterns" "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "scan all: no paths is 2"                 is_rc 2 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw"
+
+grp canary_blob
+# Two copies of a node's /data: a database with content, a file that never changes.
+mkdir -p "$CAN_TMP/blob-before" "$CAN_TMP/blob-after" "$CAN_TMP/blob-grown" "$CAN_TMP/blob-zero-grown" "$CAN_TMP/blob-wiped" "$CAN_TMP/blob-new-file" "$CAN_TMP/blob-over" "$CAN_TMP/blob-empty"
+head -c 4096 /dev/zero | tr '\000' 'h' >"$CAN_TMP/blob-before/store.db"
+head -c 2048 /dev/zero >>"$CAN_TMP/blob-before/store.db"
+printf 'status\n' >"$CAN_TMP/blob-before/node-status.txt"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-after/"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-grown/"
+head -c 5000 /dev/zero | tr '\000' 'b' >>"$CAN_TMP/blob-grown/store.db"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-zero-grown/"
+head -c 9000 /dev/zero >>"$CAN_TMP/blob-zero-grown/store.db"
+cp "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-wiped/"
+head -c 6144 /dev/zero >"$CAN_TMP/blob-wiped/store.db"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-new-file/"
+head -c 3000 /dev/zero | tr '\000' 'n' >"$CAN_TMP/blob-new-file/mailbox.db"
+# The new blob goes into the zeroed tail of the old size (an overwrite, no growth).
+{ head -c 4096 /dev/zero | tr '\000' 'h'; head -c 2048 /dev/zero | tr '\000' 'o'; } >"$CAN_TMP/blob-over/store.db"
+cp "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-over/"
+expect_ok   "blob: no change is zero new bytes"       test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-after")" = 0
+expect_ok   "blob: appended content is counted"       test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown")" = 5000
+expect_ok   "blob: appended zeros are not counted"    test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-zero-grown")" = 0
+expect_ok   "blob: overwritten zeros are counted"     test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-over")" = 2048
+expect_ok   "blob: a new file is counted"             test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-new-file")" = 3000
+expect_ok   "blob: a wiped store adds nothing"        test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-wiped")" = 0
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "blob: an unreadable file is 2"           sh -c 'd="$1/blob-locked"; mkdir -p "$d"; printf x >"$d/f"; chmod 000 "$d/f"; [ "$(id -u)" != 0 ] || { echo "an unreadable file cannot be proven as root" >&2; exit 1; }; rc=0; (. "$2"; canary_new_bytes "$1/blob-before" "$d") >/dev/null 2>"$1/blob-err" || rc=$?; chmod 600 "$d/f"; [ "$rc" = 2 ] || exit 1; grep -q "canary_new_bytes: cmp failed: cmp:" "$1/blob-err"' _ "$CAN_TMP" "$HERE/canary.sh"
+expect_ok   "blob: found at the minimum"              is_rc 0 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 5000
+expect_ok   "blob: found by overwrite"                is_rc 0 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-over" 2000
+expect_ok   "blob: one byte under the minimum is 1"   is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 5001
+expect_ok   "blob: nothing sent is 1"                 is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-after" 1000
+expect_ok   "blob: zero growth is not a blob (1)"     is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-zero-grown" 1000
+expect_ok   "blob: a deleted blob is 1"               is_rc 1 ck_blob_stored "$CAN_TMP/blob-grown" "$CAN_TMP/blob-wiped" 1000
+expect_ok   "blob: a missing before directory is 2"   is_rc 2 ck_blob_stored "$CAN_TMP/blob-none" "$CAN_TMP/blob-grown" 1000
+expect_ok   "blob: a missing after directory is 2"    is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-none" 1000
+expect_ok   "blob: an after directory with no file is 2" is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-empty" 1000
+expect_ok   "blob: minimum 0 is 2"                    is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 0
+expect_ok   "blob: no minimum is 2"                   is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown"
+expect_ok   "blob: a text minimum is 2"               is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 10k
+
+# What the confirm removed: the blob of the copy before the confirm (blob-grown)
+# is not in the copy after it (blob-before holds none of it).
+expect_ok   "blob removed: the stored copy over the confirmed one" is_rc 0 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-before" 5000
+expect_ok   "blob removed: one byte under the minimum is 1"      is_rc 1 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-before" 5001
+expect_ok   "blob removed: nothing confirmed away is 1"          is_rc 1 ck_blob_removed "$CAN_TMP/blob-after" "$CAN_TMP/blob-before" 1000
+expect_ok   "blob removed: unrelated churn that stays is 1"      is_rc 1 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-grown" 1000
+expect_ok   "blob removed: wiped by the confirm is found"        is_rc 0 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-wiped" 1000
+expect_ok   "blob removed: a missing directory is 2"             is_rc 2 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-none" 1000
+expect_ok   "blob removed: minimum 0 is 2"                       is_rc 2 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-before" 0
+
+grp canary_journal
+mkdir -p "$CAN_TMP/jr-clean/sub" "$CAN_TMP/jr-hot/sub" "$CAN_TMP/jr-other/sub"
+printf 'db\n' >"$CAN_TMP/jr-clean/mailbox.db"
+printf 'db\n' >"$CAN_TMP/jr-hot/mailbox.db"; printf 'j\n' >"$CAN_TMP/jr-hot/sub/mailbox.db-journal"
+printf 'db\n' >"$CAN_TMP/jr-other/mailbox.db"; printf 'x\n' >"$CAN_TMP/jr-other/journal.txt"; printf 'x\n' >"$CAN_TMP/jr-other/sub/db-journals"
+expect_ok   "journal: a clean copy is 0"                is_rc 0 ck_no_hot_journal "$CAN_TMP/jr-clean"
+expect_ok   "journal: a nested -journal file is 1"      is_rc 1 ck_no_hot_journal "$CAN_TMP/jr-hot"
+expect_ok   "journal: names the file"                   prints_only "$CAN_TMP/jr-hot/sub/mailbox.db-journal" ck_no_hot_journal "$CAN_TMP/jr-hot"
+expect_ok   "journal: look-alike names are 0"           is_rc 0 ck_no_hot_journal "$CAN_TMP/jr-other"
+expect_ok   "journal: a missing directory is 2"         is_rc 2 ck_no_hot_journal "$CAN_TMP/jr-none"
+expect_ok   "journal: no argument is 2"                 is_rc 2 ck_no_hot_journal
+
+grp canary_oracle
+# shellcheck disable=SC2034 # read by canary_derive_oracle
+CANARY_ORACLE="$HERE/derive_oracle.py"
+VEC_SRC="$HERE/../../crates/crypto/src/derive.rs"
+# oracle_row_ok <seed> <identity okm> <clamped key> <history key>: the oracle
+# reproduces the first three values of the row.
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
+oracle_row_ok() {
+  ora_out=$(canary_derive_oracle "$1") || return 1
+  [ "$(printf '%s\n' "$ora_out" | sed -n 1p)" = "$2" ] || return 1
+  [ "$(printf '%s\n' "$ora_out" | sed -n 2p)" = "$3" ] || return 1
+  [ "$(printf '%s\n' "$ora_out" | sed -n 3p)" = "$4" ]
+}
+vec_rows=$(canary_vector_rows "$VEC_SRC") || { bad "oracle: the vector table of derive.rs has no 3 complete rows"; vec_rows=""; }
+expect_ok   "oracle: the table of derive.rs has 3 rows"        test "$(printf '%s\n' "$vec_rows" | wc -l | tr -d ' ')" = 3
+vec_n=0
+while IFS=' ' read -r vr_seed vr_okm vr_key vr_hist; do
+  [ -n "$vr_seed" ] || continue
+  vec_n=$((vec_n + 1))
+  expect_ok "oracle: ADR 0001 2.4 vector $vec_n (identity output, clamped key, history key)" oracle_row_ok "$vr_seed" "$vr_okm" "$vr_key" "$vr_hist"
+  if [ "$vec_n" = 1 ]; then vec1_seed=$vr_seed; fi
+done <<EOF
+$vec_rows
+EOF
+expect_ok   "oracle: the CANARY_VECTOR_* constants are the oracle's values for CANARY_VECTOR_SEED" oracle_row_ok "$CANARY_VECTOR_SEED" "$CANARY_VECTOR_IDENTITY_OKM" "$CANARY_VECTOR_IDENTITY_KEY" "$CANARY_VECTOR_HISTORY_KEY"
+expect_ok   "oracle: CANARY_VECTOR_SEED is vector 1 of the table" test "$CANARY_VECTOR_SEED" = "${vec1_seed:-none}"
+expect_ok   "oracle: CANARY_VECTOR_SEED is the seed of the test mothers" grep -q -F "b\"$CANARY_VECTOR_SEED\"" "$HERE/../../crates/crypto/src/mothers.rs"
+# The identity-pq xi: the value `openssl kdf` computed for the seed of the
+# identity_pq known-answer tests (crates/crypto/tests/vectors/ml_dsa_87).
+PQ_SEED=0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr
+PQ_XI=$(sed -n 's/^xi = //p' "$HERE/../../crates/crypto/tests/vectors/ml_dsa_87/openssl_frozen.txt")
+expect_ok   "oracle: the xi of the identity_pq vectors (computed by openssl kdf)" test "$(canary_derive_oracle "$PQ_SEED" | sed -n 4p)" = "${PQ_XI:-none}"
+expect_ok   "oracle: four lines of 64 hex digits" test "$(canary_derive_oracle "$PQ_SEED" | grep -c -E '^[0-9a-f]{64}$')" = 4
+# A copy of the oracle without the clamping must fail vector 1: the check on the
+# clamped key has teeth (the clamping of vector 1 changes byte 31).
+sed 's/out\[31\] &= 127/out[31] \&= 255/' "$HERE/derive_oracle.py" >"$CAN_TMP/oracle-noclamp.py"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_fail "oracle: a copy that does not clamp is refused"  sh -c '. "$1"; CANARY_ORACLE="$2"; canary_derive_oracle "$3" | sed -n 2p | grep -q -x "$4"' _ "$HERE/canary.sh" "$CAN_TMP/oracle-noclamp.py" "$CANARY_VECTOR_SEED" "$CANARY_VECTOR_IDENTITY_KEY"
+sed 's/pigeon.history.v1/pigeon.history.v2/' "$HERE/derive_oracle.py" >"$CAN_TMP/oracle-label.py"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_fail "oracle: a copy with another label is refused"   sh -c '. "$1"; CANARY_ORACLE="$2"; canary_derive_oracle "$3" | sed -n 3p | grep -q -x "$4"' _ "$HERE/canary.sh" "$CAN_TMP/oracle-label.py" "$CANARY_VECTOR_SEED" "$CANARY_VECTOR_HISTORY_KEY"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "oracle: the patched copies were really patched" sh -c '! cmp -s "$1" "$2" && ! cmp -s "$1" "$3"' _ "$HERE/derive_oracle.py" "$CAN_TMP/oracle-noclamp.py" "$CAN_TMP/oracle-label.py"
+# Refusals: nothing on stdout, exit 2, no character of the input in the message.
+expect_ok   "oracle: a short seed is 2"          is_rc 2 canary_derive_oracle "abcdefghij"
+expect_ok   "oracle: an empty seed is 2"         is_rc 2 canary_derive_oracle ""
+expect_ok   "oracle: 63 characters is 2"         is_rc 2 canary_derive_oracle "${CANARY_VECTOR_SEED%?}"
+expect_ok   "oracle: 65 characters is 2"         is_rc 2 canary_derive_oracle "${CANARY_VECTOR_SEED}0"
+expect_ok   "oracle: an upper-case seed is 2"    is_rc 2 canary_derive_oracle "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ01"
+expect_ok   "oracle: a trailing space is 2"      is_rc 2 canary_derive_oracle "$CANARY_VECTOR_SEED "
+expect_ok   "oracle: two lines are 2"            is_rc 2 canary_derive_oracle "${CANARY_VECTOR_SEED}${nl}${CANARY_VECTOR_SEED}"
+expect_ok   "oracle: a refusal prints no seed"   test -z "$(canary_derive_oracle "${CANARY_VECTOR_SEED}0" 2>&1 | grep -F abcdefghijklmnop)"
+expect_ok   "oracle: the seed is read from standard input only (it ignores arguments)" test "$(printf '%s\n' "$CANARY_VECTOR_SEED" | python3 -I "$HERE/derive_oracle.py" "$PQ_SEED" | sed -n 1p)" = "$CANARY_VECTOR_IDENTITY_OKM"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "oracle: a missing script is 2"      sh -c '. "$1"; CANARY_ORACLE="$2"; canary_derive_oracle "$3" >/dev/null 2>&1; [ "$?" = 2 ]' _ "$HERE/canary.sh" "$CAN_TMP/no-such-oracle.py" "$CANARY_VECTOR_SEED"
+
+grp canary_vectors
+expect_ok   "vectors: an unreadable source is 2"         is_rc 2 canary_vector_rows "$CAN_TMP/no-such-source.rs"
+printf '    seed: "aaaa",\n    identity_okm: "bbbb",\n    clamped_key: "cccc",\n    history_okm: "dddd",\n' >"$CAN_TMP/one-row.rs"
+expect_ok   "vectors: a table of one row is 1"           is_rc 1 canary_vector_rows "$CAN_TMP/one-row.rs"
+expect_ok   "vectors: rows are in table order"           test "$(canary_vector_rows "$VEC_SRC" | cut -d' ' -f1 | sed -n 3p)" = 0000000000000000000000000000000000000000000000000000000000000000
+expect_ok   "vectors: a row keeps its own fields together" test "$(canary_vector_rows "$VEC_SRC" | sed -n 2p | cut -d' ' -f2)" = a5d3e33ee83b66cd7e06cf1022b965b9ec68f9af2cf9562c9ee3fed898683e7d
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "vectors: each constant is 32 bytes of hex"  sh -c 'for v in "$@"; do printf "%s" "$v" | grep -q -E "^[0-9a-f]{64}$" || exit 1; done' _ "$CANARY_VECTOR_IDENTITY_OKM" "$CANARY_VECTOR_IDENTITY_KEY" "$CANARY_VECTOR_HISTORY_KEY"
 
 grp listen_addr
 good_listen="LISTEN /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
@@ -365,6 +683,53 @@ expect_fail "listen: log text"                quiet node_listen_addr "INFO LISTE
 expect_fail "listen: no port"                 quiet node_listen_addr "$good_listen" ""
 expect_fail "listen: non-numeric port"        quiet node_listen_addr "$good_listen" "40.1"
 
+grp tcp_listen
+tcp1="LISTEN /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
+tcp2="LISTEN /ip4/172.18.0.5/tcp/4001/p2p/12D3KooWAbc123"
+tcp6="LISTEN /ip6/fd00::5/tcp/4001/p2p/12D3KooWAbc123"
+quic1="LISTEN /ip4/10.231.77.2/udp/4001/quic-v1/p2p/12D3KooWAbc123"
+cr=$(printf '\r')
+expect_ok   "tcp listen: one ip4 line"            ck_tcp_listen_ok "$tcp1"
+expect_ok   "tcp listen: two interfaces"          ck_tcp_listen_ok "$tcp1${nl}$tcp2"
+expect_ok   "tcp listen: an ip6 line"             ck_tcp_listen_ok "$tcp6"
+expect_ok   "tcp listen: a line ending in CR"     ck_tcp_listen_ok "$tcp1$cr"
+expect_fail "tcp listen: empty"                   ck_tcp_listen_ok ""
+expect_fail "tcp listen: one quic-v1 line"        ck_tcp_listen_ok "$quic1"
+expect_fail "tcp listen: tcp then quic-v1"        ck_tcp_listen_ok "$tcp1${nl}$quic1"
+expect_fail "tcp listen: quic-v1 then tcp"        ck_tcp_listen_ok "$quic1${nl}$tcp1"
+expect_fail "tcp listen: tcp then udp quic draft-29" ck_tcp_listen_ok "$tcp1${nl}LISTEN /ip4/10.231.77.2/udp/4001/quic/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: ip6 udp quic-v1"         ck_tcp_listen_ok "LISTEN /ip6/fd00::5/udp/4001/quic-v1/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: bare udp"                ck_tcp_listen_ok "$tcp1${nl}LISTEN /ip4/10.231.77.2/udp/4001/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: webrtc-direct"           ck_tcp_listen_ok "$tcp1${nl}LISTEN /ip4/10.231.77.2/udp/4001/webrtc-direct/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: tcp line then a quic-v1 line ending in CR" ck_tcp_listen_ok "$tcp1${nl}$quic1$cr"
+expect_fail "tcp listen: a compose log prefix"    ck_tcp_listen_ok "node1  | $tcp1"
+expect_fail "tcp listen: LISTEN without address"  ck_tcp_listen_ok "LISTEN"
+expect_fail "tcp listen: tcp without peer id"     ck_tcp_listen_ok "LISTEN /ip4/10.231.77.2/tcp/4001"
+expect_fail "tcp listen: an extra field"          ck_tcp_listen_ok "$tcp1 extra"
+expect_fail "tcp listen: a text line"             ck_tcp_listen_ok "$tcp1${nl}the node is up"
+expect_fail "tcp listen: a blank line between"    ck_tcp_listen_ok "$tcp1${nl}${nl}$tcp2"
+
+grp listen_env
+expect_ok   "listen env: one tcp"                 ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001"
+expect_ok   "listen env: two tcp"                 ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001,/ip6/::/tcp/4001"
+expect_fail "listen env: unset or empty"          ck_listen_env_tcp_ok ""
+expect_fail "listen env: tcp then quic-v1"        ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1"
+expect_fail "listen env: quic-v1 first"           ck_listen_env_tcp_ok "/ip4/0.0.0.0/udp/4001/quic-v1,/ip4/0.0.0.0/tcp/4001"
+expect_fail "listen env: udp only"                ck_listen_env_tcp_ok "/ip4/0.0.0.0/udp/4001"
+expect_fail "listen env: a trailing comma"        ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001,"
+expect_fail "listen env: a second line"           ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001${nl}/ip4/0.0.0.0/udp/4001/quic-v1"
+
+grp kept_profile
+kept_ok="the list the node serves revokes this device's key; the profile at /profile/a.db is kept: leave the file where it is and, with the same --profile and --node, settle it with \`recover --finish\` or \`recover --give-up\`, or with \`recover --resume\`"
+expect_ok   "kept profile: the current wording"   ck_kept_profile_refusal_ok "$kept_ok"
+expect_fail "kept profile: empty"                 ck_kept_profile_refusal_ok ""
+expect_fail "kept profile: the older wording"     ck_kept_profile_refusal_ok "the profile at /profile/a.db is unconfirmed and is kept; \`recover --finish\` or \`recover --give-up\`"
+expect_fail "kept profile: no way to settle"      ck_kept_profile_refusal_ok "the profile at /profile/a.db is kept: leave the file where it is"
+expect_fail "kept profile: only --finish"         ck_kept_profile_refusal_ok "the profile at /profile/a.db is kept: leave the file where it is; \`recover --finish\`"
+expect_fail "kept profile: a removal advice"      ck_kept_profile_refusal_ok "$kept_ok; remove the file"
+expect_fail "kept profile: recover again"         ck_kept_profile_refusal_ok "$kept_ok; recover again"
+expect_fail "kept profile: the profile is gone"   ck_kept_profile_refusal_ok "the profile was removed; \`recover --finish\` \`recover --give-up\`"
+
 grp payload_match
 expect_ok   "match: the line"                 ck_payload_match_ok "payload matches"
 expect_ok   "match: among other lines"        ck_payload_match_ok "log${nl}payload matches${nl}more"
@@ -376,7 +741,7 @@ expect_fail "match: upper case"               ck_payload_match_ok "PAYLOAD MATCH
 
 grp profile_files
 # A profile volume copy must hold both files with content before the canary scan
-# of the profile place means anything (PS-415).
+# of the profile place means anything.
 mkdir -p "$CAN_TMP/prof-ok" "$CAN_TMP/prof-nodb" "$CAN_TMP/prof-nokey" "$CAN_TMP/prof-emptydb" "$CAN_TMP/prof-emptykey" "$CAN_TMP/prof-empty" "$CAN_TMP/prof-other"
 printf 'db' >"$CAN_TMP/prof-ok/a.db";           printf 'key' >"$CAN_TMP/prof-ok/a.db.rootkey"
 printf 'db' >"$CAN_TMP/prof-ok/plain.db";       printf 'key' >"$CAN_TMP/prof-ok/plain.db.rootkey"
@@ -465,7 +830,7 @@ for f in "$HERE"/*.sh; do
 done
 if [ "$scanned" -lt 5 ]; then bad "andor scan: only $scanned scripts found in $HERE, expected at least 5"; fi
 # The flow scripts hold the same shell and obey the same rule: every .sh of a
-# flow directory, not only flow.sh (PS-407: F01's flow.sh is split into sourced
+# flow directory, not only flow.sh (F01's flow.sh is split into sourced
 # siblings, and code moved out of flow.sh must stay under the scan).
 flow_scripts=0
 for f in "$HERE"/../flows/*/*.sh; do
@@ -476,15 +841,15 @@ for f in "$HERE"/../flows/*/*.sh; do
 done
 if [ "$flow_scripts" -lt 9 ]; then bad "andor scan: only $flow_scripts flow scripts found, expected at least 9"; fi
 
-# EXIT trap status: an unbound-variable abort must not exit 0 (PS-165).
+# EXIT trap status: an unbound-variable abort must not exit 0.
 # trap_exit_status maps the trap's $? to the exit status. The end-to-end cases
 # run real scripts with `set -u` and an unbound variable under every shell
 # found here (macOS /bin/sh hands the trap 0; dash hands it 2). They assert
 # the exit status the contract demands and keep stderr: the shell's own message
-# and ours.
+# and the harness's.
 #
 # What the status must be depends on what the shell hands the EXIT trap after
-# the abort, which differs by shell AND by version (PS-407, found 2026-10-31):
+# the abort, which differs by shell AND by version (found 2026-10-31):
 #   hands 0  macOS bash 3.2, macOS /bin/sh  -> trap_exit_status maps it to 2
 #   hands 1  bash 5.2 (the ./dev image)     -> 1 is kept; it is not 0, so the abort
 #                                              is still red (bash 5 exits 1 itself)

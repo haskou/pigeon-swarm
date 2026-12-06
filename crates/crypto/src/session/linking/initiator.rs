@@ -9,17 +9,18 @@ use zeroize::Zeroizing;
 
 use super::error::ProvisioningError;
 use super::plaintext::ProvisioningPlaintext;
-use crate::account::AccountId;
-use crate::address::device_address;
+use crate::address::{protocol_address, temporary_device_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthKey;
 use crate::identity::IdentityPrivateKey;
+use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::VerifiedDeviceList;
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
 use crate::registration_id::RegistrationId;
 use crate::session::Session;
-use crate::session::binding::{Initiation, PendingBinding, Responder, SessionBinding};
+use crate::session::binding::{Initiation, PartyId, PendingBinding, Responder, SessionBinding};
+use crate::session::peer::own_account;
 use crate::session::provenance::Provenance;
 
 /// Where a provisioning session is in its one exchange.
@@ -53,37 +54,45 @@ impl ProvisioningSession {
     /// `target` is the only way to name the temporary device: it is built
     /// only from a `VerifiedLinkingBundle`, so the bundle's three signature
     /// checks passed on the bytes the session starts from. `own` is the
-    /// account identity, `own_device_id` this device and `registration_id` its
-    /// own (spec §3.2). The session is device-bound and remembers the target as
-    /// the responder of the CB1 binding (ADR 0025 §2.8.1, amending ADR 0011
-    /// §2.6 rule I1).
+    /// account identity, `own_keys` the account's keys (`RecordSigner::new`
+    /// over the own seed pair), `own_device_id` this device and
+    /// `registration_id` its own (spec §3.2). The session is device-bound to
+    /// the target's temporary id and device key, trusts only the target's
+    /// verified temporary identity key, and remembers the target as the
+    /// responder of the CB1 binding (ADR 0025 §2.8.1, amending ADR 0011 §2.6
+    /// rule I1).
     ///
     /// # Errors
     ///
     /// [`ProvisioningError::Crypto`] with [`crate::error::CryptoError::InvalidBundle`]
     /// if libsignal refuses the bundle, which a verified target never causes,
-    /// or [`crate::error::CryptoError::Internal`].
+    /// [`crate::error::CryptoError::UnpairedIdentityKeys`] if `own_keys` are not
+    /// the keys of `own`, or [`crate::error::CryptoError::Internal`].
     pub fn start(
         own: &IdentityPrivateKey,
+        own_keys: &AccountKeys,
         own_device_id: DeviceId,
         registration_id: RegistrationId,
         target: &VerifiedLinkingTarget,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ProvisioningError> {
-        let remote_address =
-            device_address(target.account_id(), target.device_key(), target.device_id())?;
+        let own_account = own_account(own, own_keys)?;
+        let remote_address = temporary_device_address(
+            target.temporary_id(),
+            target.device_key(),
+            target.device_id(),
+        )?;
         let mut session = Session::initiate_at(
             own,
-            own_device_id,
             registration_id,
-            target.account_id(),
+            protocol_address(&own_account, own_device_id)?,
             remote_address,
             target.public_bundle(),
             clock,
         )?;
         session.initiation = Some(Initiation {
             responder: Responder::from(target),
-            own_account: AccountId::of(&own.public_key()?),
+            own_account,
             own_device: own_device_id,
         });
         session.provenance = Provenance::started_from_linking_target(target);
@@ -187,7 +196,7 @@ impl PendingProvisioning<'_> {
 impl From<&VerifiedLinkingTarget> for Responder {
     fn from(target: &VerifiedLinkingTarget) -> Self {
         Self {
-            account_id: *target.account_id(),
+            party: PartyId::LinkingTemporary(*target.temporary_id()),
             device_id: target.device_id(),
             key: *target.device_key(),
         }

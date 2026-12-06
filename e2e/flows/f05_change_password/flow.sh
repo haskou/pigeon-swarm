@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F05 (docs/flows.yaml, PS-023, spec 7.2): change the local password, driven
+# Flow F05 (e2e/flows.yaml, spec 7.2): change the local password, driven
 # through the real `pigeon-cli` in containers against a real `pigeon-node`
-# container. The profile is on tier T2 (no key store is mounted: holder S7, the
+# container. The profile is on tier T2 (no key store is mounted: check S7 of F04, the
 # flows that run without the sidecar stay T2); the same change on a T1 profile, with
 # the factor of a real Secret Service, is a step of F04.
 #
@@ -38,6 +38,8 @@ F05_EMPTY_PASSWORD_TEXT='the password is empty'
 . e2e/flows/f04_unlock_with_factor/cli.sh
 # shellcheck source=../f04_unlock_with_factor/assertions.sh
 . e2e/flows/f04_unlock_with_factor/assertions.sh
+# shellcheck source=../../harness/flow_scan.sh
+. e2e/harness/flow_scan.sh
 # shellcheck source=../f04_unlock_with_factor/scan.sh
 . e2e/flows/f04_unlock_with_factor/scan.sh
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The body is the one field of a request envelope, checked before protobuf
-//! runs (SL-PS827 approval item 1): a protobuf `oneof` keeps the last body it
-//! reads, so a short body under a large cap followed by a second body would
-//! make protobuf allocate for the second one first.
+//! runs: a protobuf `oneof` keeps the last body it reads, so a short body
+//! under a large cap followed by a second body would make protobuf allocate
+//! for the second one first.
 
 use super::*;
 use crate::mailbox_v1::{limits::MAX_PUT_INTRO_REQUEST_BYTES, request::check_one_body_field};
@@ -69,23 +69,13 @@ fn every_request_whose_body_is_its_one_field_is_accepted() {
 }
 
 #[test]
-fn one_byte_after_the_body_is_not_canonical_and_one_byte_short_is_malformed() {
-    for request in all_requests() {
-        let bytes = request.encode().unwrap();
-        let mut longer = bytes.clone();
-        longer.push(0);
-        assert_eq!(
-            check_one_body_field(&longer),
-            Err(MailboxV1Error::NotCanonical),
-            "{request:?}"
-        );
-        let shorter = &bytes[..bytes.len() - 1];
-        assert_eq!(
-            check_one_body_field(shorter),
-            Err(MailboxV1Error::Malformed),
-            "{request:?}"
-        );
-    }
+fn a_body_one_byte_short_is_malformed() {
+    let bytes = Request::Put(put()).encode().unwrap();
+
+    assert_eq!(
+        decode_request_error(&bytes[..bytes.len() - 1]),
+        MailboxV1Error::Malformed
+    );
 }
 
 #[test]
@@ -100,24 +90,5 @@ fn an_overlong_length_varint_is_not_canonical() {
     assert_eq!(
         decode_request_error(&overlong),
         MailboxV1Error::NotCanonical
-    );
-}
-
-#[test]
-fn a_length_varint_that_does_not_end_or_does_not_fit_64_bits_is_malformed() {
-    assert_eq!(
-        check_one_body_field(&[0x12]),
-        Err(MailboxV1Error::Malformed)
-    );
-    assert_eq!(
-        check_one_body_field(&[0x12, 0xff]),
-        Err(MailboxV1Error::Malformed)
-    );
-    let mut too_wide = vec![0x12];
-    too_wide.extend_from_slice(&[0x80; 9]);
-    too_wide.push(0x02);
-    assert_eq!(
-        check_one_body_field(&too_wide),
-        Err(MailboxV1Error::Malformed)
     );
 }

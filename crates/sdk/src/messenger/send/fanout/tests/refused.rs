@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the fan-out refuses to do: a correspondent whose records do not prove
+//! the carried account, one that cannot be fetched, a device with no carried
+//! grant, a revoked device and a device that is new.
+
+use pigeon_core::registration::{FIRST_VERSION, network_ids};
+use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet, mothers};
+use pigeon_proto::directory::RecordKind;
+
+use super::{SEED_B, SEED_C, Scene, run};
+
+#[tokio::test]
+async fn a_doc_with_the_right_classical_key_and_a_foreign_pq_key_is_refused_before_anything_is_sent()
+ {
+    let scene = Scene::new(&[(SEED_B, 1)]);
+    let victim = &scene.correspondents[0];
+    // The classical key of the carried account with the ML-DSA-87 key of
+    // another seed: its keys hash to a third account (spec section 3.13.7).
+    let foreign = pigeon_core::account::Account::from_seed_bytes(
+        mothers::provisioning_e(),
+        pigeon_crypto::registration_id::RegistrationId::generate(),
+    )
+    .unwrap();
+    let conflicting = RecordSigner::conflicting_identity_doc_for_tests(
+        &victim.account.identity().unwrap(),
+        victim.account.keys().unwrap(),
+        &foreign.identity_pq().unwrap(),
+        FIRST_VERSION,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+    )
+    .unwrap();
+    scene
+        .mesh
+        .serve_record(victim.bytes(), RecordKind::IdentityDoc, conflicting);
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.sent(), 0);
+    assert_eq!(report.pending(), 1);
+    assert!(
+        scene
+            .profile
+            .contact_crypto(&victim.id())
+            .unwrap()
+            .is_none(),
+        "no contact row"
+    );
+    assert_eq!(
+        scene.mesh.asks_about(victim.bytes()),
+        1,
+        "only the IdentityDoc is asked: the account is compared before the list is fetched"
+    );
+    assert_eq!(scene.mesh.bundle_fetches(), 0);
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
+    assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 1);
+}
+
+#[tokio::test]
+async fn a_correspondent_the_node_does_not_hold_stays_pending_and_the_next_one_is_granted() {
+    let scene = Scene::new(&[(SEED_B, 1), (SEED_C, 1)]);
+    let (missing, held) = (&scene.correspondents[0], &scene.correspondents[1]);
+    scene.mesh.hide(missing.bytes());
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.pending(), 1);
+    assert_eq!(report.completed(), 1);
+    assert_eq!(scene.mesh.stored_in(missing.mailbox(1)).len(), 0);
+    assert_eq!(scene.mesh.stored_in(held.mailbox(1)).len(), 1);
+    let left = scene.profile.pending_fanouts().unwrap().records;
+    assert_eq!(left.len(), 1);
+    assert_eq!(*left[0].account(), missing.bytes());
+}
+
+#[tokio::test]
+async fn a_device_with_no_carried_grant_gets_no_bundle_fetch_no_intro_and_no_put() {
+    let mut scene = Scene::new(&[]);
+    let correspondent = scene.correspondent(SEED_B, 2, 1);
+    scene.carry_with_grants(&correspondent, &[1]);
+    scene.correspondents.push(correspondent);
+    let correspondent = &scene.correspondents[0];
+
+    let report = run(&scene).await;
+
+    assert_eq!(scene.mesh.stored_in(correspondent.mailbox(1)).len(), 1);
+    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 2), 0);
+    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(2)), 0);
+    assert_eq!(scene.mesh.intro_attempts(), 0);
+    assert_eq!(
+        report.completed(),
+        1,
+        "the device without a grant is healed by the intro path"
+    );
+    assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 0);
+}
+
+#[tokio::test]
+async fn a_device_the_served_list_revokes_gets_nothing() {
+    let scene = Scene::new(&[(SEED_B, 2)]);
+    let correspondent = &scene.correspondents[0];
+    let mut devices = Scene::devices_of(correspondent);
+    devices.revoke(&correspondent.key(2)).unwrap();
+    scene.serve_list(correspondent, FIRST_VERSION + 1, &devices);
+
+    let report = run(&scene).await;
+
+    assert_eq!(scene.mesh.stored_in(correspondent.mailbox(1)).len(), 1);
+    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(2)), 0);
+    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 2), 0);
+    assert_eq!(report.completed(), 1);
+}
+
+#[tokio::test]
+async fn a_device_that_is_new_in_the_list_and_has_no_carried_grant_is_skipped() {
+    let scene = Scene::new(&[(SEED_B, 1)]);
+    let correspondent = &scene.correspondents[0];
+    let mut devices: DeviceSet = Scene::devices_of(correspondent);
+    let newcomer = mothers::device_auth_public_key();
+    devices.add(DeviceId::new(3).unwrap(), newcomer).unwrap();
+    scene.serve_list(correspondent, FIRST_VERSION + 1, &devices);
+
+    let report = run(&scene).await;
+
+    assert_eq!(scene.mesh.stored_in(correspondent.mailbox(1)).len(), 1);
+    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 3), 0);
+    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(3)), 0);
+    assert_eq!(report.completed(), 1);
+}
+
+#[tokio::test]
+async fn the_own_account_in_a_record_is_settled_without_a_request() {
+    let scene = Scene::new(&[]);
+    scene
+        .profile
+        .plant_fanout(scene.account.account_id().unwrap().as_bytes())
+        .unwrap();
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.completed(), 1);
+    assert_eq!(scene.mesh.node_connections(), 0);
+    assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 0);
+}
+
+#[tokio::test]
+async fn a_damaged_fan_out_record_stays_pending_and_is_neither_read_nor_changed() {
+    let scene = Scene::new(&[(SEED_B, 1)]);
+    let good = &scene.correspondents[0];
+    let damaged = [0xEE_u8; 32];
+    let value = [0xFF_u8, 1, 2, 3];
+    scene
+        .profile
+        .plant_damaged_fanout(&damaged, &value)
+        .unwrap();
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.pending(), 1, "the damaged record is pending");
+    assert_eq!(report.completed(), 1, "the good record is served");
+    assert_eq!(scene.mesh.stored_in(good.mailbox(1)).len(), 1);
+    assert_eq!(
+        scene.mesh.asks_about(damaged),
+        0,
+        "nothing is asked about it"
+    );
+    assert_eq!(
+        scene.profile.stored_fanout(&damaged).unwrap().as_deref(),
+        Some(value.as_slice()),
+        "its stored bytes are neither overwritten nor deleted"
+    );
+    assert_eq!(scene.profile.pending_fanouts().unwrap().malformed, 1);
+}
+
+#[tokio::test]
+async fn a_held_grant_whose_key_does_not_open_sends_nothing_and_leaves_the_record_pending() {
+    let mut scene = Scene::new(&[]);
+    let correspondent = scene.correspondent(SEED_B, 1, 1);
+    scene
+        .profile
+        .add_correspondent_crypto(&correspondent.id())
+        .unwrap();
+    scene.profile.plant_fanout(&correspondent.bytes()).unwrap();
+    let (device_id, key) = correspondent.devices[0];
+    scene.hold_unopenable_grant(&correspondent, device_id, &key);
+    scene.correspondents.push(correspondent);
+    let correspondent = &scene.correspondents[0];
+
+    let report = run(&scene).await;
+
+    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(1)), 0);
+    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 1), 0);
+    assert_eq!(report.completed(), 0);
+    assert_eq!(report.pending(), 1);
+    assert_eq!(
+        scene.profile.pending_fanouts().unwrap().records.len(),
+        1,
+        "the record is not finished: the grant is held, its key unread"
+    );
+}
+
+#[tokio::test]
+async fn a_list_the_contact_rules_refuse_records_no_device_of_the_account() {
+    let scene = Scene::new(&[(SEED_B, 1), (SEED_C, 1)]);
+    let (victim, other) = (&scene.correspondents[0], &scene.correspondents[1]);
+    let device = victim
+        .profile
+        .published_records_crypto(&victim.id())
+        .unwrap()
+        .unwrap()
+        .device_list_crypto()
+        .active_device(DeviceId::new(1).unwrap())
+        .unwrap();
+    // The node answers for the victim with the list of another account: signed,
+    // but not by the victim.
+    scene.mesh.serve_record(
+        victim.bytes(),
+        RecordKind::DeviceList,
+        scene.mesh.record(other.bytes(), RecordKind::DeviceList),
+    );
+
+    let report = run(&scene).await;
+
+    assert_eq!(report.pending(), 1, "the victim stays pending");
+    assert!(
+        scene
+            .profile
+            .contact_crypto(&victim.id())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !scene.profile.list_fetched_for_a_test(&device),
+        "a list the rules refused recorded nothing"
+    );
+}

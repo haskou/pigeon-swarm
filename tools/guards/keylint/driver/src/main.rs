@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `keylint-driver`: the rustc driver of the key-type lint (PS-796, SL-PS785-h A6, SL-PS799 holder).
+//! `keylint-driver`: the rustc driver of the key-type lint.
 //!
 //! Cargo starts it as `RUSTC_WORKSPACE_WRAPPER`, so it sees every unit of every workspace member
 //! (`--workspace --all-targets`, every feature set). After rustc has type-checked a unit it applies the
-//! rules of this crate (one module per rule, so the cfg witness rule of PS-801 sits beside the key
-//! rule) and files a report for the unit. Findings are errors of the driver diagnostic context, not
-//! lints: `#[allow]`, `#[expect]` and the suppression of lints in external macros cannot hide them.
+//! rules of this crate (one module per rule) and files a report for the unit. Findings are errors
+//! of the driver diagnostic context, not lints: `#[allow]`, `#[expect]` and the suppression of lints
+//! in external macros cannot hide them.
 //!
 //! Fails closed: no `KEYLINT_ROOT` or `KEYLINT_REPORT_DIR`, an unreadable or empty key list, a key
 //! path that the unit's dependencies define but no longer resolve, an adapter module that cannot be
@@ -30,8 +30,7 @@ mod expansions;
 mod finder;
 mod item_files;
 mod keys;
-mod macro_origin;
-mod origin;
+mod rule;
 mod scan_bodies;
 mod scan_items;
 mod scope;
@@ -61,14 +60,7 @@ struct KeyLint {
 impl rustc_driver::Callbacks for KeyLint {
     fn after_analysis(&mut self, _compiler: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
         let outcome = keys::run(tcx, &self.settings, &self.unit);
-        self.unit.file_report(
-            tcx,
-            &self.settings,
-            outcome.violations,
-            outcome.adapter,
-            outcome.suppressions,
-            outcome.macros,
-        );
+        self.unit.file_report(tcx, &self.settings, outcome);
         Compilation::Continue
     }
 }

@@ -2,23 +2,24 @@
 //! The rounds of the publication of the own `DeviceList` (see the module
 //! documentation of [`super`] for the order they keep).
 
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 
 use pigeon_core::own_list::{OwnListChange, SignedOwnList, VerifiedOwnList, sign_own_list};
 use pigeon_crypto::{device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError};
-use pigeon_net::directory::{ErrorCode, RecordKind};
+use pigeon_proto::directory::RecordKind;
 
 use super::{
     OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject,
-    endings::{learn_result, read_back},
+    endings::{learn_kept_result, learn_result, read_back},
+    error::PublishFailure,
     fetch::fetch_served,
     operation::Work,
     plan::{KeepKind, Plan, plan},
     proof,
+    sent::{Sent, answered_within},
 };
 use crate::{
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
     port::DirectoryNode,
     profile::{
         Profile,
@@ -39,12 +40,40 @@ pub(crate) async fn publish_own_device_list<N: DirectoryNode>(
     subject: &OwnListSubject<'_>,
     operation: OwnListOperation<'_>,
 ) -> Result<OwnListOutcome, OwnListError> {
-    let mut run = Run::start(directory, profile, subject, operation).await?;
-    loop {
-        if let Some(outcome) = run.round(directory).await? {
-            return Ok(outcome);
+    publish_noting_the_keep(directory, profile, subject, operation)
+        .await
+        .map_err(|failure| failure.error)
+}
+
+/// [`publish_own_device_list`] for the flows that tell the user whether the
+/// signed list is kept: the one body of the rounds, and in the error the fact
+/// that a keep of this publication returned `Ok` (spec section 3.2, "A
+/// revocation that no node confirmed").
+///
+/// # Errors
+/// [`PublishFailure`]: the error of [`publish_own_device_list`] and the kept
+/// fact.
+pub(crate) async fn publish_noting_the_keep<N: DirectoryNode>(
+    directory: &mut DirectoryClient<N>,
+    profile: &Profile,
+    subject: &OwnListSubject<'_>,
+    operation: OwnListOperation<'_>,
+) -> Result<OwnListOutcome, PublishFailure> {
+    let mut run = Run::start(directory, profile, subject, operation)
+        .await
+        .map_err(|error| PublishFailure { error, kept: false })?;
+    // A round that goes on has signed a list, and `spend_budget` refuses the
+    // signing after `MAX_LISTING_ATTEMPTS` lists: the round after the last
+    // allowed one ends the publication. The loop holds the same bound itself,
+    // so the publication ends even if a round goes on without spending it.
+    for _ in 0..=MAX_LISTING_ATTEMPTS {
+        match run.round(directory).await {
+            Ok(Some(outcome)) => return Ok(outcome),
+            Ok(None) => {}
+            Err(error) => return Err(run.failure(error)),
         }
     }
+    Err(run.failure(OwnListError::VersionFloorNotReached))
 }
 
 /// One publication in progress.
@@ -64,19 +93,9 @@ struct Run<'a> {
     /// later round lists that key again as it is and no key a list merely
     /// holds (ADR 0025 2.8.4, A9 points 1 and 2).
     listed: Option<(DeviceAuthPublicKey, DeviceId)>,
-}
-
-/// How a request ended.
-enum Sent {
-    Accepted,
-    Stale {
-        reported: Option<u64>,
-    },
-    Conflict,
-    /// Another refusal of the node.
-    Refused(TransportError),
-    /// No answer: a failure on the wire, or the window ran out.
-    Unanswered(Option<TransportError>),
+    /// Whether a keep of this run returned `Ok`: set right after it, so every
+    /// error after the first keep says the list is kept (spec section 3.2).
+    kept: bool,
 }
 
 impl<'a> Run<'a> {
@@ -91,7 +110,7 @@ impl<'a> Run<'a> {
         // settles on what the node serves, so it is refused only when it would
         // sign.
         if !matches!(work, Work::Reconcile) {
-            profile.refuse_sending_when_removed()?;
+            let _ = profile.refuse_sending_when_removed()?;
         }
         let served = match seen.first() {
             Some(first) if !matches!(work, Work::Reconcile) => first.clone(),
@@ -109,7 +128,16 @@ impl<'a> Run<'a> {
             served,
             signed: 0,
             listed: None,
+            kept: false,
         })
+    }
+
+    /// `error` with the kept fact of this run.
+    const fn failure(&self, error: OwnListError) -> PublishFailure {
+        PublishFailure {
+            error,
+            kept: self.kept,
+        }
     }
 
     /// One round; `Some` when the publication is over.
@@ -124,13 +152,7 @@ impl<'a> Run<'a> {
         let base = self
             .profile
             .next_list_base(self.subject.account_id, &lists, listed_key)?;
-        let planned = plan(
-            &self.work,
-            base.devices(),
-            &self.served,
-            self.profile,
-            self.listed,
-        )?;
+        let planned = plan(&self.work, &base, &self.served, self.profile, self.listed)?;
         let (change, keep) = match planned {
             Plan::Settled { version } => return Ok(Some(OwnListOutcome::Settled { version })),
             Plan::KeyRevoked => return Ok(Some(OwnListOutcome::KeyRevoked)),
@@ -146,11 +168,14 @@ impl<'a> Run<'a> {
             }
             Plan::Sign(change, keep) => (change, keep),
         };
-        self.profile.refuse_sending_when_removed()?;
+        // The permit of the one request of this round. Taken before the
+        // signing, with no await until that request: see the comment there.
+        let permit = self.profile.refuse_sending_when_removed()?;
         self.check_window()?;
         self.spend_budget()?;
         let signed = self.sign(&base, change)?;
         self.keep(&signed, keep)?;
+        self.kept = true;
         self.remember_listing(change, &signed);
         // Read after the keep, so time spent signing and keeping counts
         // (LV10): no request starts at or after the deadline.
@@ -162,8 +187,9 @@ impl<'a> Run<'a> {
         // before the signing: a refusal between the keep and the request would
         // stop the list that removes this device, because its keep makes the
         // profile removed (ADR 0027 section 2.4).
-        let request = directory.publish_record(RecordKind::DeviceList, published.clone());
-        let sent = answered_within(remaining, request).await;
+        let request =
+            directory.publish_record_proto(RecordKind::DeviceList, published.clone(), permit);
+        let sent = answered_within(self.profile.timer(), remaining, request).await;
         self.answer(
             directory,
             &base,
@@ -177,11 +203,14 @@ impl<'a> Run<'a> {
     /// A recovery's listing never lists its key beside another key that holds
     /// its id and is not revoked (ADR 0025 2.8.4): the served list shows it.
     fn refuse_taken_id(&self) -> Result<(), OwnListError> {
-        let Work::Listing { device_key } = &self.work else {
+        let Work::Listing { device_key: own } = self.work else {
             return Ok(());
         };
-        let own = device_key.public_key().map_err(SdkError::from)?;
-        match self.served.devices().active_key(self.profile.device_id()) {
+        match self
+            .served
+            .devices()
+            .active_key(self.profile.crypto_device_id())
+        {
             Some(holder) if holder != own => Err(OwnListError::DeviceIdTaken),
             _ => Ok(()),
         }
@@ -210,15 +239,19 @@ impl<'a> Run<'a> {
     }
 
     /// The one call of the one signer.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`CoreError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
     fn sign(&self, base: &ListBase, change: OwnListChange) -> Result<SignedOwnList, OwnListError> {
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-401, PS-816): the one call of the one signer of an own DeviceList; the join is built by next_list_base from verified lists and the change by the closed operation set that carries the witness of its gate"
+            reason = "reviewed site: the one call of the one signer of an own DeviceList; the join is built by next_list_base from verified lists and the change by the closed operation set that carries the witness of its gate"
         )]
         let signed = sign_own_list(
             self.subject.account,
             base.join(),
-            base.offered_revoked(),
+            base.offered_tombstones(),
             change,
         );
         signed.map_err(|error| match error {
@@ -240,6 +273,7 @@ impl<'a> Run<'a> {
             OwnListChange::ListedAgain { key, device_id } => Some((key, device_id)),
             OwnListChange::Rejoin
             | OwnListChange::RevokeChosen(_)
+            | OwnListChange::RemoveThisDevice(_)
             | OwnListChange::RevokeOwn(_) => None,
         };
         if listed.is_some() {
@@ -247,7 +281,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Keeps the exact bytes in the profile before they leave (PS-478).
+    /// Keeps the exact bytes in the profile before they leave.
     fn keep(&self, signed: &SignedOwnList, kind: KeepKind) -> Result<(), OwnListError> {
         let profile = self.profile;
         let (account_id, doc) = (self.subject.account_id, self.subject.identity_doc_bytes);
@@ -259,10 +293,15 @@ impl<'a> Run<'a> {
             (KeepKind::Listing, _) if !profile.has_kept_records()? => {
                 profile.keep_first_unconfirmed_records(account_id, doc, intended.bytes())?;
             }
-            (KeepKind::Listing | KeepKind::Plain, _) => {
+            (KeepKind::Revocation, Work::Revoke(witness)) => {
+                profile.keep_revoking_records(account_id, doc, intended, witness)?;
+            }
+            (KeepKind::Listing, _) => {
                 profile.keep_published_records(account_id, doc, intended.bytes())?;
             }
-            (KeepKind::Joined | KeepKind::Offering, _) => {
+            // A revocation without its witness cannot be planned; if it were,
+            // the join keep refuses the revocation it records.
+            (KeepKind::Joined | KeepKind::Offering | KeepKind::Revocation, _) => {
                 profile.keep_joined_records(account_id, doc, intended)?;
             }
         }
@@ -298,17 +337,34 @@ impl<'a> Run<'a> {
             }
             Sent::Refused(error) => match &self.work {
                 Work::Linking { .. } => Err(OwnListError::Refused(error)),
-                _ => Err(error.into()),
+                Work::Revoke(_)
+                | Work::Listing { .. }
+                | Work::Finish
+                | Work::GiveUp
+                | Work::Reconcile => Err(error.into()),
             },
-            Sent::Unanswered(error) => match (&self.work, error) {
-                (Work::Linking { offered, .. }, _) => {
-                    learn_result(directory, self.profile, self.subject, offered.key())
-                        .await
-                        .map(Some)
+            Sent::Unanswered(error) => {
+                if let Work::Linking { offered, .. } = &self.work {
+                    return learn_result(
+                        directory,
+                        self.profile,
+                        self.subject,
+                        offered.key().as_crypto(),
+                    )
+                    .await
+                    .map(Some);
                 }
-                (_, Some(error)) => Err(error.into()),
-                (_, None) => Err(OwnListError::DeadlineOver),
-            },
+                // A revocation or a reconcile whose answer was lost may have
+                // been taken: one fetch decides, and signs nothing (spec
+                // section 3.2, "A revocation that no node confirmed").
+                let (profile, subject) = (self.profile, self.subject);
+                let result =
+                    learn_kept_result(directory, profile, subject, &self.work, base, published);
+                match result.await {
+                    Some(outcome) => Ok(Some(outcome)),
+                    None => Err(error.map_or(OwnListError::DeadlineOver, OwnListError::from)),
+                }
+            }
         }
     }
 
@@ -328,9 +384,7 @@ impl<'a> Run<'a> {
                 self.learn(fresh);
                 Ok(None)
             }
-            Work::Linking { .. } | Work::RevokeChosen(_) | Work::RevokeOwn | Work::Reconcile => {
-                Ok(Some(taken))
-            }
+            Work::Linking { .. } | Work::Revoke(_) | Work::Reconcile => Ok(Some(taken)),
         }
     }
 
@@ -353,32 +407,5 @@ impl<'a> Run<'a> {
     fn learn(&mut self, fresh: VerifiedOwnList) {
         self.seen.push(fresh.clone());
         self.served = fresh;
-    }
-}
-
-/// How `request` ended, waiting at most `window` when a linking bounds it.
-async fn answered_within<T>(
-    window: Option<Duration>,
-    request: impl Future<Output = Result<T, TransportError>>,
-) -> Sent {
-    let answer = match window {
-        Some(remaining) => match tokio::time::timeout(remaining, request).await {
-            Ok(answer) => answer,
-            Err(_) => return Sent::Unanswered(None),
-        },
-        None => request.await,
-    };
-    match answer {
-        Ok(_) => Sent::Accepted,
-        Err(TransportError::DirectoryRefused {
-            code: ErrorCode::Stale,
-            current,
-        }) => Sent::Stale { reported: current },
-        Err(TransportError::DirectoryRefused {
-            code: ErrorCode::Conflict,
-            ..
-        }) => Sent::Conflict,
-        Err(error @ TransportError::DirectoryRefused { .. }) => Sent::Refused(error),
-        Err(error) => Sent::Unanswered(Some(error)),
     }
 }

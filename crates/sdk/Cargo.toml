@@ -11,24 +11,32 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# ADR 0004: `sdk` wires `core` to the platform. `pigeon-crypto` is named for the
-# mailbox key, the write key and their proofs (ADR 0021), the device key of the
-# bundles and the injected `Clock`; `pigeon-proto` for the wire types of the
-# mailbox protocol. `libp2p` is the client-to-node transport (an adapter behind
-# the `port` traits), and the codecs it carries for `/pigeon/mailbox/1` and
-# `/pigeon/directory/0` come from `pigeon-net` (PS-161). `pigeon-store` supplies
-# the `DeviceState` that holds the
-# device's `registration_id` (spec section 3.2; ADR 0004 lists the edge).
-# `pigeon-platform` supplies the memory reading that the password unlock needs
-# (`profile`; ADR 0004 lists the edge). A mailbox id is no longer drawn: it is
-# the hash of the mailbox public key (ADR 0021 section 2.1), and the keys come
-# from `pigeon-crypto`.
+# ADR 0004: `sdk` wires `core` to the platform; the client-to-node transport is
+# `pigeon-libp2p-client`, behind the `port` traits (ADR 0028 section 2.4).
+# Why each dependency is here:
+#   libp2p-identity   the peer ids of nodes and contact cards
+#   multiaddr         the node addresses of the profile and of the linking code
+#   pigeon-core       the account, registration and linking rules this crate drives
+#   pigeon-crypto     the keys, proofs, signatures and the injected `Clock`
+#   pigeon-new-device the ports and the store-free errors of the new device's linking
+#   pigeon-platform   the clock, the timer, the key files and the memory reading of the unlock
+#   pigeon-proto      the wire types of the mailbox and directory protocols
+#   pigeon-store      the `DeviceState` and the sealed profile database
+#   thiserror         the error types
+#   tokio             the linking lock, the event channels, and the `select!`, `join!` and oneshot of the
+#                     own-list recheck driver and the rotation run
+#   tracing           the log events
+#   zeroize           the `Zeroizing` buffers of the linking code, the offer and the provisioning route, and
+#                     the `ZeroizeOnDrop` assertions of the secret-type tests
 [dependencies]
-libp2p = { workspace = true }
+libp2p-identity = { workspace = true }
+multiaddr = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
-pigeon-net = { workspace = true }
-pigeon-platform = { workspace = true }
+pigeon-new-device = { workspace = true }
+# `tokio-timer` is the native adapter of the `Timer` port: only this crate and
+# `pigeon-libp2p-client` enable it (ADR 0004 section 4).
+pigeon-platform = { workspace = true, features = ["tokio-timer"] }
 pigeon-proto = { workspace = true }
 pigeon-store = { workspace = true }
 thiserror = { workspace = true }
@@ -36,40 +44,86 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }
 
-# The fake nodes of the tests draw challenge nonces from `rand` (test code only).
 [dev-dependencies]
 # The key-file mode helpers of `pigeon-platform` (`permission_bits`,
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
-# under `[dependencies]` (PS-613; `tools/guards` rule `platform-test-support`).
-# The Argon2 group holder of `pigeon-crypto` (PS-832) exists only under its
+# under `[dependencies]` (`tools/guards` rule `platform-test-support`).
+# The Argon2 group holder of `pigeon-crypto` exists only under its
 # `test-support` feature outside crypto's own unit tests: this entry compiles it
 # into every test build of this package, also `cargo nextest run -p pigeon-sdk`,
 # so a test that derives outside the nextest group `argon2-heavy` fails.
 # Never under `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The crate itself with `test-support`: the integration binaries in `tests/` link
+# the library without `cfg(test)`, so this self dev-dependency compiles
+# the `_for_test` methods into them also in `cargo nextest run -p pigeon-sdk`
+# without `--features`. Cargo resolves it to this package; a product build never
+# activates dev-dependencies. A dev-only edge (ADR 0004 section 9, `tools/guards`
+# rule `direction`).
+pigeon-sdk = { path = ".", features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
-rand = { workspace = true }
+# `start_paused` and `advance` for the driver tests: a paused clock runs every tick of a
+# loop inside a sleep window, whatever the host load. Never under `[dependencies]`.
+tokio = { workspace = true, features = ["test-util"] }
+# Only the `Serialize` and `Deserialize` trait paths, for the compile-fail tests
+# and the not-implemented assertions of the secret types: no derive, no
+# `serde_json`, never a normal dependency.
+serde = { workspace = true }
 tempfile = { workspace = true }
-# The compile-fail tests of the linking state and of the reply seal (PS-730).
+# The compile-fail tests of the linking state and of the reply seal (ADR 0025
+# sections 2.8.4 and 2.8.5).
 trybuild = { workspace = true }
 
-# The negative controls of the device-list signer bans in `clippy.toml` (PS-816):
+# The negative controls of the device-list signer bans in `clippy.toml` (ADR 0027
+# section 2.3):
 # `examples/forbidden_device_list_signers.rs` is built only with this feature,
 # by `tests/clippy_disallowed.rs`, which runs clippy on it and counts the errors.
 # No dependency: it only keeps the example out of a plain `cargo build`.
 [features]
 lint-negative-controls = []
 
+# Exposes the `_for_test` methods, the one way to reach the device signing key,
+# the own mailboxes and the kept grants from outside the crate: the integration
+# tests play devices that sign and write with their own keys (ADR 0027 section
+# 2.4); the methods it exposes include `ProfileEnvironment::test_cost`, the one
+# way to lower the Argon2id cost (ADR 0002 section 2.3). The feature stays
+# empty: it never turns on the `test-support` of `pigeon-crypto`, which a test
+# crate names itself. A product build must never compile any of these methods,
+# so enable it from `[dev-dependencies]` or a test command line only;
+# `tools/guards` reports a product edge that enables it (`sdk-test-support`).
+test-support = []
+
 [[example]]
 name = "forbidden_device_list_signers"
 required-features = ["lint-negative-controls"]
 
-# The negative control of the `with_trusted_revocations` ban (PS-960). It sits
-# under `tests/` because the crypto scan of that function reads
-# `crates/sdk/examples` and admits calls only in `crates/sdk/src`; Cargo does
-# not discover `tests/clippy_controls/` by itself, so the path is explicit.
+# The negative control of the `with_trusted_revocations` and
+# `restricted_to_allowed_pairs` bans (`tests/clippy_disallowed.rs`). It sits under
+# `tests/clippy_controls/`, which Cargo does not discover by itself, so the path
+# is explicit.
 [[example]]
 name = "forbidden_trusted_revocations"
 path = "tests/clippy_controls/forbidden_trusted_revocations.rs"
+required-features = ["lint-negative-controls"]
+
+# The negative control of the seed bans (`Seed::from_provisioning`, `Seed::parse_typed` and
+# `Account::seed`, ADR 0001 section 2.5), registered by path like the one above.
+[[example]]
+name = "forbidden_seed_reads"
+path = "tests/clippy_controls/forbidden_seed_reads.rs"
+required-features = ["lint-negative-controls"]
+
+# The negative control of the root-key entry (`Unlocked::into_parts`),
+# registered by path like the ones above.
+[[example]]
+name = "forbidden_root_key"
+path = "tests/clippy_controls/forbidden_root_key.rs"
+required-features = ["lint-negative-controls"]
+
+# The negative control of the device-key entries (`DeviceState::auth_key` and
+# `DeviceAuthKey::sign`), registered by path like the ones above.
+[[example]]
+name = "forbidden_device_key"
+path = "tests/clippy_controls/forbidden_device_key.rs"
 required-features = ["lint-negative-controls"]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Every type the compiler assigned inside a body outside the adapter (SL-PS799 holder, RULE): the
+//! Every type the compiler assigned inside a body outside the adapter: the
 //! type of every expression, pattern, binding and local, the generic arguments recorded for every
 //! path and method call (`check::<PublicKey>(b)`, `TryInto::<PublicKey>::try_into`), the adjusted
 //! types and the pattern adjustments. A body is identified by its root owner, so closures, async
@@ -7,41 +7,37 @@
 
 use crate::finder::{Finder, Finding};
 use crate::keys::Reporter;
-use crate::scope::Scope;
+use crate::rule::Rule;
 use rustc_data_structures::fx::FxIndexSet;
 use rustc_hir::HirId;
 use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::{TyCtxt, TypingEnv};
 use rustc_span::Span;
 
-/// Scans the typeck results of every body owner outside the adapter, and the types every coroutine
+/// Scans the typeck results of every body owner the rule judges, and the types every coroutine
 /// holds across an await point.
-pub fn scan<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    finder: &Finder,
-    scope: &Scope,
-    reporter: &mut Reporter<'tcx>,
-) {
+pub fn scan<'tcx>(tcx: TyCtxt<'tcx>, rule: &impl Rule, reporter: &mut Reporter<'tcx>) {
     let mut roots: FxIndexSet<LocalDefId> = FxIndexSet::default();
     for owner in tcx.hir_body_owners() {
         let root = tcx.typeck_root_def_id(owner.to_def_id()).expect_local();
         roots.insert(root);
-        if tcx.is_coroutine(owner.to_def_id()) && !scope.is_inside(tcx, root) {
-            scan_coroutine_witness(tcx, finder, reporter, owner, root);
+        if tcx.is_coroutine(owner.to_def_id())
+            && let Some(finder) = rule.body_finder(tcx, root)
+        {
+            scan_coroutine_witness(tcx, (rule, finder), reporter, owner, root);
         }
     }
     for root in roots {
-        if scope.is_inside(tcx, root) {
-            continue;
+        if let Some(finder) = rule.body_finder(tcx, root) {
+            scan_body(tcx, (rule, finder), reporter, root);
         }
-        scan_body(tcx, finder, reporter, root);
     }
 }
 
-/// The types a coroutine keeps alive across `.await` (SL-PS799 holder: coroutine witness).
+/// The types a coroutine keeps alive across `.await` (the coroutine witness).
 fn scan_coroutine_witness<'tcx>(
     tcx: TyCtxt<'tcx>,
-    finder: &Finder,
+    (rule, finder): (&impl Rule, &Finder),
     reporter: &mut Reporter<'tcx>,
     coroutine: LocalDefId,
     root: LocalDefId,
@@ -53,14 +49,20 @@ fn scan_coroutine_witness<'tcx>(
         .skip_binder();
     match finder.check(tcx, typing_env, &witness.types) {
         Finding::Clean => {}
-        Finding::Key(key) => reporter.error(tcx.def_span(coroutine), format!("libsignal key type `{key}` outside crates/crypto/src/keys (held across an await point); hold the adapter newtype instead (PS-785, PS-796)")),
-        Finding::CannotNormalize(ty) => reporter.error(tcx.def_span(coroutine), format!("keylint: cannot normalize `{ty}` (held across an await point)")),
+        Finding::Key(key) => reporter.error(
+            tcx.def_span(coroutine),
+            rule.found(key, "held across an await point"),
+        ),
+        Finding::CannotNormalize(ty) => reporter.error(
+            tcx.def_span(coroutine),
+            rule.cannot_normalize(ty, "held across an await point"),
+        ),
     }
 }
 
 fn scan_body<'tcx>(
     tcx: TyCtxt<'tcx>,
-    finder: &Finder,
+    (rule, finder): (&impl Rule, &Finder),
     reporter: &mut Reporter<'tcx>,
     root: LocalDefId,
 ) {
@@ -80,8 +82,8 @@ fn scan_body<'tcx>(
         let span: Span = tcx.hir_span(hir_id);
         match finding {
             Finding::Clean => {}
-            Finding::Key(key) => reporter.error(span, format!("libsignal key type `{key}` outside crates/crypto/src/keys ({what}); hold the adapter newtype instead (PS-785, PS-796)")),
-            Finding::CannotNormalize(ty) => reporter.error(span, format!("keylint: cannot normalize `{ty}` ({what}), so it cannot be shown to be free of key types")),
+            Finding::Key(key) => reporter.error(span, rule.found(key, what)),
+            Finding::CannotNormalize(ty) => reporter.error(span, rule.cannot_normalize(ty, what)),
         }
     };
     for (local_id, ty) in typeck.node_types().items_in_stable_order() {

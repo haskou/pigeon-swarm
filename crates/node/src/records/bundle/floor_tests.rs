@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The floors of bundles and batches belong to a key and outlive its purge
-//! (ADR 0014 section 2.6, "The purge deletes the bytes and the keys, never the
-//! floors", amendment PS-369; card PS-372, F7): one row per (account, device
-//! authentication key), raised on every accepted write, kept when the key stops
-//! being the active holder, and deleted only with the account.
+//! The floors of bundles and batches belong to a key and outlive its purge (ADR
+//! 0014 section 2.6, "The purge deletes the bytes and the keys, never the
+//! floors"): one row per (account, device authentication key), raised on every
+//! accepted write, kept when the key stops being the active holder, and deleted
+//! only with the account.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 
 use super::test_support::{
-    Account, Device, Node, bundle_bytes, fresh_keys, revoking, set_of, standby_and_active,
+    Device, Node, bundle_bytes, fresh_keys, revoking, set_of, standby_and_active,
 };
 use super::{BundlePublishOutcome, BundleStore as _};
 use crate::records::delete_guard;
@@ -16,6 +16,7 @@ use crate::records::device_list::DeviceListStore as _;
 use crate::records::identity_doc::IdentityDocStore as _;
 use crate::records::prekeys::PrekeyPublishOutcome;
 use crate::records::refusal::Refusal;
+use pigeon_crypto::mothers::Account;
 
 /// What a floor row holds: the highest accepted bundle version and batch
 /// sequence, each absent until the key published one.
@@ -53,7 +54,7 @@ fn floor_of_account(node: &Node, account: &Account, device: &Device) -> Option<F
             "SELECT bundle_version, batch_sequence FROM device_floors
              WHERE account_id = ?1 AND device_key = ?2",
             rusqlite::params![
-                account.bytes().as_slice(),
+                account.account_id_bytes().as_slice(),
                 device.public.serialize().as_slice()
             ],
             |row| {
@@ -87,7 +88,7 @@ fn device_rows(node: &Node, device_id: u8) -> (i64, i64, i64) {
         node.raw()
             .query_row(
                 &format!("SELECT count(*) FROM {table} WHERE account_id = ?1 AND device_id = ?2"),
-                rusqlite::params![node.alice.bytes().as_slice(), device_id],
+                rusqlite::params![node.alice.account_id_bytes().as_slice(), device_id],
                 |row| row.get(0),
             )
             .unwrap()
@@ -248,7 +249,11 @@ fn removing_an_account_deletes_its_floor_rows() {
     assert_eq!(node.rows("device_floors", &node.alice), 1);
     assert_eq!(node.rows("device_floors", &node.bob), 1);
 
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
 
     assert_eq!(node.rows("device_floors", &node.alice), 0);
     assert_eq!(node.rows("device_floors", &node.bob), 1, "only its own");
@@ -311,7 +316,7 @@ fn floor_keys(node: &Node) -> Vec<Vec<u8>> {
         .prepare("SELECT device_key FROM device_floors WHERE account_id = ?1")
         .unwrap();
     statement
-        .query_map([node.alice.bytes().as_slice()], |row| row.get(0))
+        .query_map([node.alice.account_id_bytes().as_slice()], |row| row.get(0))
         .unwrap()
         .map(Result::unwrap)
         .collect()
@@ -355,7 +360,11 @@ fn floor_rows_are_bounded_by_the_join() {
 
     let keys = floor_keys(&node);
     assert_eq!(keys.len(), devices.len(), "one row per key");
-    let join = node.lists.join(&node.alice.bytes()).unwrap().unwrap();
+    let join = node
+        .lists
+        .join(&node.alice.account_id_bytes())
+        .unwrap()
+        .unwrap();
     for key in keys {
         let in_join = join
             .devices()

@@ -7,7 +7,7 @@
 //! (`starts_with`) compiles to one wide compare (a 4-byte and a 2-byte load, each xored with its part of
 //! the constant, or-ed, compared with zero): libFuzzer sees no edge per matched byte and no comparison
 //! hint that names a byte, so the seed `canar` has the features of a one-byte input, is reduced away at
-//! once, and the six bytes are never found (PS-1011). Here every matched byte is a feature of its own,
+//! once, and the six bytes are never found. Here every matched byte is a feature of its own,
 //! the seed keeps its five, and one inserted byte reaches the panic.
 #![no_main]
 

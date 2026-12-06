@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The class of every `StoreError` a receive can end with (the rule is in the
+//! module documentation of [`super`]).
+//!
+//! Permanent are the refusals of the contact rules that the blob (or the
+//! contact it names) decides: a stored or offered record of that one sender
+//! that never opens, a revoked-keys list that is full, a version that is not
+//! newer, a pin that changed, a prekey id outside its range, a session record
+//! that cannot be written for this blob. Everything else is local: a database or
+//! I/O fault, the protection of the file, malformed own records, a lost
+//! compare-and-swap (which the profile already turns into `Contended`), and
+//! every variant the receive path cannot reach: the chat history is written
+//! after the open and never fails it, and the outbox is written by sends only.
+
+use pigeon_store::error::{
+    BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
+    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SessionError,
+    StoreError,
+};
+
+use super::Refusal;
+
+/// The class of `error`.
+///
+/// One match with one arm per variant of every family and no wildcard, so a
+/// variant added to the store does not compile until it is classed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pattern per store error variant; a wildcard would class a new variant unseen"
+)]
+pub(super) fn of_store_error(error: StoreError) -> Refusal {
+    match error {
+        StoreError::Contact(
+            ContactError::ContactMalformed
+            | ContactError::ContactRevokedKeysFull
+            | ContactError::ContactNotNewer
+            | ContactError::ContactPinChanged,
+        )
+        | StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange)
+        | StoreError::Session(SessionError::SessionRecordNotWritten) => Refusal::Permanent,
+        StoreError::Session(
+            SessionError::SessionRecordChanged
+            | SessionError::SeenBaseKeyMalformed
+            | SessionError::SeenBaseKeyStored,
+        )
+        | StoreError::KeyFile(
+            KeyFileError::NoProfile
+            | KeyFileError::AlreadyExists
+            | KeyFileError::KeyFileWithoutDatabase
+            | KeyFileError::KeyFileMalformed
+            | KeyFileError::KeyFileVersionBelowFloor
+            | KeyFileError::KeyFileVersionUnknown
+            | KeyFileError::LocatorUnusable
+            | KeyFileError::KindMismatch
+            | KeyFileError::UnlockTokenMismatch
+            | KeyFileError::T1LocatorNeedsAnAttempt
+            | KeyFileError::AttemptListFull
+            | KeyFileError::AttemptListMalformed
+            | KeyFileError::AttemptAlreadyListed
+            | KeyFileError::AttemptNotListed
+            | KeyFileError::WrapOfAnotherKeyFile
+            | KeyFileError::KeyStoreNotReady
+            | KeyFileError::LockOfAnotherDatabase
+            | KeyFileError::InvalidPath,
+        )
+        | StoreError::Identity(
+            IdentityError::DeviceStateMalformed
+            | IdentityError::DeviceStateVanished
+            | IdentityError::DeviceStateMismatch
+            | IdentityError::AccountMismatch
+            | IdentityError::AccountRecordMalformed,
+        )
+        | StoreError::Prekey(
+            PrekeyError::PrekeyIdsMalformed
+            | PrekeyError::PrivatePrekeysDoNotOpen
+            | PrekeyError::PrivatePrekeysAlreadyHeld
+            | PrekeyError::PrivatePrekeysChanged
+            | PrekeyError::PrivatePrekeysNotForThisDevice
+            | PrekeyError::HeldPrekeysOverCap,
+        )
+        | StoreError::Contact(
+            ContactError::ContactChanged
+            | ContactError::CorrespondentMalformed
+            | ContactError::TrustMalformed
+            | ContactError::TrustChanged
+            | ContactError::FanoutRecordMalformed
+            | ContactError::FanoutChanged
+            | ContactError::ContactDeviceNoticesMalformed
+            | ContactError::ContactDeviceNoticesFull
+            | ContactError::ContactDeviceNoticesChanged
+            // Held profile rows are written and read by the profile calls, never by a blob.
+            | ContactError::ContactProfileMalformed
+            | ContactError::ContactProfileNotNewer
+            | ContactError::ContactProfileChanged,
+        )
+        | StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsMalformed
+            | OwnRecordError::OwnRecordsNotNewer
+            | OwnRecordError::OwnRecordsChanged
+            | OwnRecordError::OfferedKeysMalformed
+            | OwnRecordError::OfferedKeysFull
+            | OwnRecordError::OfferedKeysChanged
+            | OwnRecordError::OwnRecordsUnobserved
+            | OwnRecordError::OwnProfileMalformed
+            | OwnRecordError::OwnProfileNotNewer
+            | OwnRecordError::OwnProfileChanged,
+        )
+        | StoreError::Mailbox(
+            MailboxError::OwnMailboxMalformed
+            | MailboxError::OwnMailboxAlreadyExists
+            | MailboxError::OwnMailboxChanged
+            | MailboxError::OwnMailboxNotStored
+            | MailboxError::OwnMailboxWriteKeyNotNew
+            | MailboxError::OwnMailboxVersionExhausted
+            | MailboxError::MailboxKeyDoesNotOpen
+            | MailboxError::ReceivedGrantMalformed
+            | MailboxError::SenderAddressInvalid
+            | MailboxError::ReceivedGrantMailboxChanged
+            | MailboxError::ReceivedGrantConflict
+            | MailboxError::ReceivedGrantChanged,
+        )
+        | StoreError::BatchSequence(
+            BatchSequenceError::NodePeerIdInvalid
+            | BatchSequenceError::BatchSequenceMalformed
+            | BatchSequenceError::BatchSequenceNotHigher
+            | BatchSequenceError::BatchSequenceChanged,
+        )
+        | StoreError::History(
+            HistoryError::HistoryDamaged
+            | HistoryError::HistoryMalformed
+            | HistoryError::CursorOutOfRange
+            | HistoryError::HistoryCounterOverflow
+            | HistoryError::PageSizeOutOfRange,
+        )
+        | StoreError::Outbox(
+            OutboxError::OutboxFull(_)
+            | OutboxError::CopyInvalid
+            | OutboxError::AddressInvalid
+            | OutboxError::RecordMalformed
+            | OutboxError::Transition(_)
+            | OutboxError::NotAnEnding
+            | OutboxError::SequenceExhausted,
+        )
+        | StoreError::Protection(_)
+        | StoreError::Crypto(_)
+        | StoreError::KeyRefused
+        | StoreError::ReservedRecordName
+        | StoreError::NoEncryption
+        | StoreError::BackendPolicyNotApplied(_)
+        | StoreError::StorageMissingOrPresent
+        | StoreError::BackendFault(_)
+        | StoreError::ContainerAuthentication
+        | StoreError::RecordAuthentication
+        | StoreError::RecordSetAuthentication
+        | StoreError::Io(_)
+        | StoreError::ProfileFormat(
+            ProfileFormatError::Missing
+            | ProfileFormatError::Unknown
+            | ProfileFormatError::ReservedRecordName,
+        )
+        | StoreError::OwnDevice(
+            OwnDeviceError::ObservedSetMalformed
+            | OwnDeviceError::OwnDeviceNoticesMalformed
+            | OwnDeviceError::ObservedSetChanged
+            | OwnDeviceError::OwnDeviceNoticesChanged
+            | OwnDeviceError::OwnDeviceNoticesFull
+            | OwnDeviceError::RotationMarkMalformed
+            | OwnDeviceError::RotationMarkChanged
+            | OwnDeviceError::RotationMarkFull
+            | OwnDeviceError::RotationDeadlineInvalid
+            | OwnDeviceError::RotationRoundUnknown
+            | OwnDeviceError::RotationLinkRefused
+            | OwnDeviceError::NoticeChangeUnknown
+            | OwnDeviceError::NoticeChangeAnswered,
+        ) => Refusal::Retryable,
+    }
+}

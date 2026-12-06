@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-837: the command-line surface of the real `pigeon-node` binary stays
-//! byte-equal.
+//! The command-line surface of the real `pigeon-node` binary stays byte-equal.
 //!
 //! `tests/integration/snapshots/node_surface.txt` holds, for the node and its `health`
-//! subcommand, the long help, the short help, the `help <command>` form, the
-//! version, the text and exit code of each refusal of the parser (value-parser
-//! error, repeated single-valued flag, unknown flag), and, for every flag that
-//! reads an environment variable, the outcome of `pigeon-node health` with
-//! that variable set to a value the start-up validation or the parser refuses.
-//! `health` validates the configuration before it reads anything else, so a
-//! variable that reaches its flag shows as that flag's refusal; a variable
-//! bound to the wrong flag, or to none, shows as another text. The snapshot was
-//! recorded on the `clap` derive definition, before it was rewritten with the
-//! builder API; a change of the surface (a flag, a default, an environment
-//! variable, a value name, a help line or an error text) shows here as a changed
-//! section. To record the snapshot again on purpose, run the test with
-//! `PIGEON_RECORD_NODE_SURFACE=1`.
+//! subcommand, the long and short help, the `help <command>` form, the version, the
+//! text and exit code of each refusal of the parser (value-parser error, repeated
+//! single-valued flag, unknown flag), and, for every flag that reads an environment
+//! variable, the outcome of `pigeon-node health` with that variable set to a value the
+//! validation or the parser refuses. `health` validates the configuration before it reads
+//! anything else, so a variable that reaches its flag shows as that flag's refusal; a
+//! variable bound to the wrong flag, or to none, shows as another text. A change of the
+//! surface (a flag, a default, an environment variable, a value name, a help line or an
+//! error text) shows here as a changed section. To record the snapshot again on purpose,
+//! run the test with `PIGEON_RECORD_NODE_SURFACE=1`.
 
 use std::{
     fmt::Write as _,
@@ -120,6 +116,8 @@ fn parser_refusals() -> Vec<Case> {
         &["--max-challenges", "-1"],
         &["--max-parked-request-buckets", "4294967296"],
         &["--max-parked-request-buckets", "many"],
+        &["--max-streams-per-connection", "0"],
+        &["--max-streams-per-connection", "100"],
         &["--ipv4-prefix-bits", "256"],
         &["--ipv6-prefix-bits", "x"],
         &["--requests-per-second", "0"],
@@ -147,8 +145,14 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 67] = [
     ("PIGEON_LISTEN", "not-an-address"),
+    ("PIGEON_MAX_CLOCK_SKEW_SECS", "59"),
+    ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY", "0"),
+    ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_NAME_KEY", "0"),
+    ("PIGEON_MAX_HANDLE_RECORDS_PER_ACCOUNT", "183"),
+    ("PIGEON_MAX_HANDLE_SHARE_PERCENT", "51"),
+    ("PIGEON_RESERVED_HANDLE_NAMES", "Not-Canonical"),
     ("PIGEON_PEERS", "/ip4/10.0.0.1/tcp/1"),
     ("PIGEON_MAX_TOTAL_BYTES", "0"),
     ("PIGEON_MAX_BLOBS_PER_MAILBOX", "0"),
@@ -163,6 +167,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
     ("PIGEON_MAX_PENDING_INCOMING", "0"),
     ("PIGEON_MAX_CONNECTIONS_PER_PEER", "0"),
     ("PIGEON_MAX_INCOMING_PER_PREFIX", "0"),
+    ("PIGEON_MAX_STREAMS_PER_CONNECTION", "100"),
     ("PIGEON_IPV4_PREFIX_BITS", "0"),
     ("PIGEON_IPV6_PREFIX_BITS", "0"),
     ("PIGEON_REQUESTS_PER_SECOND", "0"),
@@ -194,6 +199,15 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
     ("PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS", "0"),
     ("PIGEON_MAX_DIRECTORY_JOBS", "0"),
     ("PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX", "0"),
+    ("PIGEON_MAX_MAILBOX_REGISTER_JOBS", "0"),
+    ("PIGEON_MAX_MAILBOX_WRITE_JOBS", "0"),
+    ("PIGEON_MAX_MAILBOX_READ_JOBS", "0"),
+    ("PIGEON_MAILBOX_READ_BUDGET_MIB", "0"),
+    ("PIGEON_MAILBOX_RESPONSE_BUDGET_MIB", "1"),
+    ("PIGEON_DIRECTORY_READ_BUDGET_MIB", "0"),
+    ("PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB", "0"),
+    ("PIGEON_REGISTER_BURST_PER_PREFIX", "0"),
+    ("PIGEON_REGISTERS_PER_HOUR_PER_PREFIX", "0"),
     ("PIGEON_STATUS_INTERVAL_SECS", "0"),
     ("PIGEON_STATUS_MAX_AGE_SECS", "1"),
     ("PIGEON_MAX_TOTAL_BYTES", "soon"),
@@ -201,8 +215,9 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
     ("PIGEON_IPV4_PREFIX_BITS", "256"),
 ];
 
-/// `PIGEON_DATA_DIR` is checked by `health::reads_the_data_directory_from_the_environment_like_the_image_does`:
-/// it has no start-up refusal to show here.
+/// `PIGEON_DATA_DIR` is checked by
+/// `health::reads_the_data_directory_from_the_environment_like_the_image_does`: it has no
+/// start-up refusal to show here.
 const ENVIRONMENT_CASES_ELSEWHERE: [&str; 1] = ["PIGEON_DATA_DIR"];
 
 /// The environment cases: each variable alone with a refused value, a list

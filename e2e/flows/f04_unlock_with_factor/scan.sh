@@ -1,41 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flows F04 and F05: the canary scan (card PS-023, user decision 2026-11-03, finding
-# F7: the F01 scan pattern, so a password or factor leak to a log or to disk fails
+# Flows F04 and F05: the canary scan (the F01 scan
+# pattern, so a password or factor leak to a log or to disk fails
 # the flows). Functions only, sourced by the flow.sh of both. The secrets are in
 # none of the node's disk and logs, the CLI's standard output and error, the profile
 # files and the captured traffic, after a control that finds a planted copy of each
 # kind of place; the seed is on the creation run's standard output by design, so
 # that place is scanned for the passwords and the T1 value only. F04 also scans for
 # the T1 value, read through the oracle: its 32 raw bytes, found by a binary-safe
-# search of every file (NUL and newline included), and its other spellings (holder S6).
+# search of every file (NUL and newline included), and its other spellings (check S6).
 #
-# Needs `pass`, `fail`, `die`, the functions of e2e/harness/canary.sh and of F01,
+# Needs `pass`, `fail`, `die`, the functions of e2e/harness/canary.sh, of
+# e2e/harness/flow_scan.sh (the shared scan_place, scan_control and
+# collect_run_output) and of F01,
 # and F01_DIR, F01_TMP, F01_PCAP, F04_SEEDS (the seeds the creation runs showed, spaces between),
+# F04_SHOWN_RUNS (the runs that showed them),
 # F01_PASSWORD, F04_NEW_PASSWORD and F04_ITEM_VALUE (empty for F05).
 
-# f04_scan_place <label> <name> <patterns file> <path>...: a hit is a failed
-# check, and so is a scan that cannot run. Where there is a T1 value, its raw bytes
-# are searched in every file too.
-f04_scan_place() {
-  sp4_label=$1; sp4_name=$2; sp4_patterns=$3; shift 3
-  sp4_rc=0
-  canary_scan "$sp4_patterns" "$@" >"$F01_DIR/scan-$sp4_name.txt" 2>"$F01_DIR/scan-$sp4_name.err" || sp4_rc=$?
-  if [ "$sp4_rc" -eq 0 ] && [ -n "$F04_ITEM_VALUE" ]; then
-    f04_raw_scan "$F04_ITEM_VALUE" "$@" >>"$F01_DIR/scan-$sp4_name.txt" 2>>"$F01_DIR/scan-$sp4_name.err" || sp4_rc=$?
-  fi
-  if [ "$sp4_rc" -eq 0 ]; then pass "$sp4_label canary: no secret in $sp4_name"
-  else cat "$F01_DIR/scan-$sp4_name.txt" "$F01_DIR/scan-$sp4_name.err" >&2; fail "$sp4_label canary: scan of $sp4_name returned $sp4_rc (1 = a secret was found in the files above)"; fi
-}
-
-# f04_scan_control <label> <name> <patterns file> <path>: the scan must find what
-# was planted in <path> (exit 1).
-f04_scan_control() {
-  sc4_label=$1; sc4_name=$2; sc4_patterns=$3; sc4_path=$4
-  sc4_rc=0
-  canary_scan "$sc4_patterns" "$sc4_path" >"$F01_DIR/control-$sc4_name.txt" 2>&1 || sc4_rc=$?
-  if [ "$sc4_rc" -eq 1 ]; then pass "$sc4_label canary control: the scan finds a planted secret in $sc4_name"
-  else fail "$sc4_label canary control: the scan returned $sc4_rc for a planted secret in $sc4_name (expected 1): it cannot be trusted"; fi
+# f04_item_scan <path>...: the SCAN_EXTRA of every place (flow_scan.sh): the raw bytes
+# of the T1 value, searched in every file too. F05 has no T1 value and no search.
+f04_item_scan() {
+  [ -z "$F04_ITEM_VALUE" ] || f04_raw_scan "$F04_ITEM_VALUE" "$@"
 }
 
 # f04_raw_control <label>: the raw scan must find the 32 raw bytes of the T1 value
@@ -63,22 +48,15 @@ f04_collect_run_output() {
   mkdir -p "$F01_TMP/cli-stdout" "$F01_TMP/cli-stderr" "$F01_TMP/seed-stdout"
   for cr4_run in $F04_RUNS; do
     case "$F04_SEED_RUNS" in
-      *" $cr4_run "*)
-        cp "$F01_DIR/$cr4_run/stdout" "$F01_TMP/seed-stdout/$cr4_run.stdout"
-        cp "$F01_DIR/$cr4_run/docker.stdout" "$F01_TMP/seed-stdout/$cr4_run.docker.stdout"
-        ;;
-      *)
-        cp "$F01_DIR/$cr4_run/stdout" "$F01_TMP/cli-stdout/$cr4_run.stdout"
-        cp "$F01_DIR/$cr4_run/docker.stdout" "$F01_TMP/cli-stdout/$cr4_run.docker.stdout"
-        ;;
+      *" $cr4_run "*) cr4_out=seed-stdout ;;
+      *) cr4_out=cli-stdout ;;
     esac
-    cp "$F01_DIR/$cr4_run/stderr" "$F01_TMP/cli-stderr/$cr4_run.stderr"
-    cp "$F01_DIR/$cr4_run/docker.stderr" "$F01_TMP/cli-stderr/$cr4_run.docker.stderr"
+    collect_run_output "$cr4_run" "$cr4_out" cli-stderr docker || die "F04: cannot collect the output of $cr4_run (reason above)"
   done
 }
 
-# f04_secret_patterns <seed patterns|password patterns>: writes the pattern files of
-# the scan to $F01_TMP: `patterns` (seed, passwords, T1 value) and
+# f04_secret_patterns: writes the pattern files of
+# the scan to $F01_TMP: `patterns` (seed forms, passwords, T1 value) and
 # `secret-patterns` (passwords and T1 value, for the places that show the seed by
 # design). The raw bytes of the T1 value are not in them: f04_raw_scan looks for those.
 f04_secret_patterns() {
@@ -89,9 +67,32 @@ f04_secret_patterns() {
     cat "$F01_TMP/value-patterns" >>"$F01_TMP/secret-patterns"
   fi
   cp "$F01_TMP/secret-patterns" "$F01_TMP/patterns"
-  for sp4_seed in $F04_SEEDS; do
-    canary_patterns_file "$F01_TMP/seed-patterns" "$sp4_seed" "$(f01_spaced_seed "$sp4_seed")" || die "F04: cannot build the seed patterns (reason above)"
-    cat "$F01_TMP/seed-patterns" >>"$F01_TMP/patterns"
+  # Every form of each shown seed (f01_seed_forms): the 80 characters with the
+  # check letters, the groups with their dashes, the 64 characters, in groups
+  # of four, and the lines of the grid as the CLI printed them.
+  for sp4_run in $F04_SHOWN_RUNS; do
+    sp4_forms=$(f01_seed_forms "$(cat "$F01_DIR/$sp4_run/stdout")") \
+      || die "F04: the seed forms of $sp4_run cannot be read from its standard output"
+    f01_form_patterns "$F01_TMP/patterns" "$sp4_forms" || die "F04: cannot build the seed patterns (reason above)"
+  done
+}
+
+# f04_forms_control <label>: every form of the first shown seed, planted alone
+# (f01_plant_forms), must be found by the scan; form n is line n of
+# f01_seed_forms, the grid lines included.
+f04_forms_control() {
+  fo4_label=$1
+  fo4_run=${F04_SHOWN_RUNS# }
+  fo4_run=${fo4_run%% *}
+  if [ -z "$fo4_run" ]; then
+    fail "$fo4_label canary control: no shown seed to plant its forms"
+    return 0
+  fi
+  fo4_forms=$(f01_seed_forms "$(cat "$F01_DIR/$fo4_run/stdout")") \
+    || die "F04: the seed forms of $fo4_run cannot be read from its standard output"
+  f01_plant_forms "$F01_TMP/control/seed-forms" "$fo4_forms" || die "F04: cannot plant the seed forms (reason above)"
+  for fo4_place in "$F01_TMP/control/seed-forms"/form-*; do
+    scan_control "$fo4_label" "seed-${fo4_place##*/}" "$F01_TMP/patterns" "$fo4_place"
   done
 }
 
@@ -109,21 +110,22 @@ f04_plant_controls() {
   else
     printf 'log line %s\n' "$F01_PASSWORD" >"$F01_TMP/control/logs/leaky.log"
   fi
-  f04_scan_control "$pc4_label" stdout "$F01_TMP/secret-patterns" "$F01_TMP/control/stdout"
-  f04_scan_control "$pc4_label" stderr "$F01_TMP/secret-patterns" "$F01_TMP/control/stderr"
-  f04_scan_control "$pc4_label" logs "$F01_TMP/secret-patterns" "$F01_TMP/control/logs"
-  f04_scan_control "$pc4_label" password "$F01_TMP/secret-patterns" "$F01_TMP/control/password"
+  scan_control "$pc4_label" stdout "$F01_TMP/secret-patterns" "$F01_TMP/control/stdout"
+  scan_control "$pc4_label" stderr "$F01_TMP/secret-patterns" "$F01_TMP/control/stderr"
+  scan_control "$pc4_label" logs "$F01_TMP/secret-patterns" "$F01_TMP/control/logs"
+  scan_control "$pc4_label" password "$F01_TMP/secret-patterns" "$F01_TMP/control/password"
   pc4_seed=${F04_SEEDS# }
   pc4_seed=${pc4_seed%% *}
   if [ -n "$pc4_seed" ]; then
     printf 'log line %s\n' "$(f01_spaced_seed "$pc4_seed")" >"$F01_TMP/control/logs/leaky-seed.log"
-    f04_scan_control "$pc4_label" seed-in-logs "$F01_TMP/patterns" "$F01_TMP/control/logs/leaky-seed.log"
+    scan_control "$pc4_label" seed-in-logs "$F01_TMP/patterns" "$F01_TMP/control/logs/leaky-seed.log"
   fi
+  f04_forms_control "$pc4_label"
   # The raw bytes of the T1 value, as a store dump or a core would hold them: all
   # 32, whatever they are, so the control runs for every value.
   if [ -n "$F04_ITEM_VALUE" ]; then f04_raw_control "$pc4_label"; fi
   if f01_plant_profile_copy "$F01_DIR/disk-profile" "$F01_TMP/control/profile" "$pc4_profile" "${F04_ITEM_VALUE:-$F01_PASSWORD}" 2>"$F01_DIR/control-profile-copy.err"; then
-    f04_scan_control "$pc4_label" profile-copy "$F01_TMP/secret-patterns" "$F01_TMP/control/profile"
+    scan_control "$pc4_label" profile-copy "$F01_TMP/secret-patterns" "$F01_TMP/control/profile"
   else
     cat "$F01_DIR/control-profile-copy.err" >&2
     fail "$pc4_label canary control: cannot make a profile copy for the planted secret (reason above)"
@@ -132,7 +134,7 @@ f04_plant_controls() {
     mkdir -p "$F01_TMP/control/traffic"
     cat "$F01_PCAP" >"$F01_TMP/control/traffic/capture.pcap"
     printf '%s' "${F04_ITEM_VALUE:-$F01_PASSWORD}" >>"$F01_TMP/control/traffic/capture.pcap"
-    f04_scan_control "$pc4_label" capture-copy "$F01_TMP/secret-patterns" "$F01_TMP/control/traffic"
+    scan_control "$pc4_label" capture-copy "$F01_TMP/secret-patterns" "$F01_TMP/control/traffic"
   else
     fail "$pc4_label canary control: there is no valid capture to plant a secret in (see the capture checks above)"
   fi
@@ -142,6 +144,10 @@ f04_plant_controls() {
 # a profile of the volume the plant control copies (its two files must be there).
 f04_scan() {
   s4_label=$1; s4_profile=$2
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_RAW_PATTERNS=""
+  # shellcheck disable=SC2034 # read by flow_scan.sh
+  SCAN_EXTRA=f04_item_scan
   f01_enabled || return 0
   if [ -z "$F01_TMP" ]; then return 0; fi
   if [ -z "$F04_SEEDS" ]; then
@@ -167,14 +173,14 @@ f04_scan() {
 
   f04_plant_controls "$s4_label" "$s4_profile"
 
-  f04_scan_place "$s4_label" seed-stdout "$F01_TMP/secret-patterns" "$F01_TMP/seed-stdout"
-  f04_scan_place "$s4_label" cli-stdout "$F01_TMP/patterns" "$F01_TMP/cli-stdout"
-  f04_scan_place "$s4_label" cli-stderr "$F01_TMP/patterns" "$F01_TMP/cli-stderr"
-  f04_scan_place "$s4_label" node-logs "$F01_TMP/patterns" "$F01_TMP/node-logs"
-  f04_scan_place "$s4_label" profile-files "$F01_TMP/patterns" "$F01_DIR/disk-profile"
-  f04_scan_place "$s4_label" node-disk "$F01_TMP/patterns" "$F01_DIR/disk/node"
+  scan_place "$s4_label" seed-stdout "$F01_TMP/secret-patterns" "$F01_TMP/seed-stdout"
+  scan_place "$s4_label" cli-stdout "$F01_TMP/patterns" "$F01_TMP/cli-stdout"
+  scan_place "$s4_label" cli-stderr "$F01_TMP/patterns" "$F01_TMP/cli-stderr"
+  scan_place "$s4_label" node-logs "$F01_TMP/patterns" "$F01_TMP/node-logs"
+  scan_place "$s4_label" profile-files "$F01_TMP/patterns" "$F01_DIR/disk-profile"
+  scan_place "$s4_label" node-disk "$F01_TMP/patterns" "$F01_DIR/disk/node"
   if [ -n "$F01_PCAP" ]; then
-    f04_scan_place "$s4_label" traffic "$F01_TMP/patterns" "$F01_PCAP"
+    scan_place "$s4_label" traffic "$F01_TMP/patterns" "$F01_PCAP"
   else
     fail "$s4_label canary: no valid capture, the traffic was not scanned"
   fi

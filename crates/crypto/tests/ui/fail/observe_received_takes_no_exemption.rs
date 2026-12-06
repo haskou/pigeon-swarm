@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-829 (review SL-PS804 M3, ADR 0027 section 2.3): a received own list has no
+// ADR 0027 section 2.3: a received own list has no
 // intended change. The received path takes none, so a relay cannot pass the
 // exemption a gated keep holds.
 use pigeon_crypto::identity_records::AccountKeys;

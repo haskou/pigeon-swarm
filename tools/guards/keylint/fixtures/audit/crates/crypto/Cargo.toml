@@ -15,9 +15,9 @@ libsignal-core = { path = "../../../stubs/libsignal-core" }
 pigeon-platform = { path = "../platform" }
 
 [dev-dependencies]
-# The crate itself with `test-support`, the same line as `crates/crypto/Cargo.toml` (PS-832): cargo unifies the
+# The crate itself with `test-support`, the same line as `crates/crypto/Cargo.toml`: cargo unifies the
 # feature into every run that builds a dev unit, so only a run of the library alone compiles the shipped
-# branch (PS-964).
+# branch.
 pigeon-crypto = { path = ".", features = ["test-support"] }
 
 [lints.rust]

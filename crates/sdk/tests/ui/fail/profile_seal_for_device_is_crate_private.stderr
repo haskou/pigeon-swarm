@@ -1,0 +1,16 @@
+error[E0624]: method `seal_for_device` is private
+ --> tests/ui/fail/profile_seal_for_device_is_crate_private.rs:6:22
+  |
+6 |       let _ = Profile::seal_for_device::<N>;
+  |                        ^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/sessions/device_send.rs
+  |
+  | /     pub(crate) async fn seal_for_device<N: DirectoryNode>(
+  | |         &self,
+  | |         account: &DeviceAccount,
+  | |         directory: &mut DirectoryClient<N>,
+... |
+  | |         queue: Option<&QueueCopy>,
+  | |     ) -> Result<Vec<u8>, SdkError> {
+  | |__________________________________- private method defined here

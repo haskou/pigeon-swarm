@@ -5,7 +5,7 @@
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::identity_records::device_list::DeviceSet;
-use crate::keys::test_support::with_group_order_added;
+use crate::keys::test_support::{real_kyber1024_pair_bytes, with_group_order_added};
 use crate::prekeys::generate_static_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
@@ -39,7 +39,8 @@ impl Fixture {
     }
 
     fn signed(&self, version: u64) -> DeviceBundle {
-        sign_device_bundle(&self.device_key, version, &self.bundle).expect("signed")
+        sign_device_bundle(&self.device_key, &self.alice.keys(), version, &self.bundle)
+            .expect("signed")
     }
 
     fn active(&self) -> RemoteDevice {
@@ -91,7 +92,13 @@ fn the_signer_leaves_the_one_time_prekey_out() {
         &clock_at_millis(1),
     )
     .expect("prekeys");
-    let bundle = sign_device_bundle(&fixture.device_key, 1, &with_one_time).expect("signed");
+    let bundle = sign_device_bundle(
+        &fixture.device_key,
+        &fixture.alice.keys(),
+        1,
+        &with_one_time,
+    )
+    .expect("signed");
     let verified = fixture.verify(&bundle).expect("verifies");
     assert!(
         !verified
@@ -161,7 +168,12 @@ fn a_bundle_of_another_account_or_identity_key_is_refused() {
         &clock_at_millis(1),
     )
     .expect("prekeys");
-    let bobs = sign_device_bundle(&fixture.device_key, 1, &bobs).expect("signed");
+    // The signer refuses a bundle whose identity key is not its own account's.
+    assert_eq!(
+        sign_device_bundle(&fixture.device_key, &fixture.alice.keys(), 1, &bobs).err(),
+        Some(DirectoryError::WrongAccount)
+    );
+    let bobs = sign_device_bundle(&fixture.device_key, &bob.keys(), 1, &bobs).expect("signed");
     assert_eq!(
         fixture.verify(&bobs).err(),
         Some(DirectoryError::WrongAccount)
@@ -286,6 +298,31 @@ fn values_that_break_a_structural_rule_are_refused_by_the_verifier() {
         fixture.verify(&bundle),
         Err(DirectoryError::Encoding(_))
     ));
+}
+
+/// ADR 0012 section 4 card PQ-15, the directory entry point: a real round-3
+/// `Kyber1024` prekey that the identity signed, in a bundle the active device
+/// key signed, is refused by the structure step, before any signature.
+#[test]
+fn a_bundle_with_a_signed_kyber1024_prekey_is_refused_as_an_invalid_kyber_key_type() {
+    let fixture = Fixture::new();
+    let mut bundle = fixture.signed(1);
+    assert_eq!(bundle.kyber_prekey.public_key[0], 0x0A);
+    let (kyber1024, _) = real_kyber1024_pair_bytes();
+    bundle.kyber_prekey.public_key.copy_from_slice(&kyber1024);
+    bundle.kyber_prekey.signature = fixture
+        .alice
+        .identity
+        .curve_key()
+        .sign(&kyber1024)
+        .expect("sign");
+    let bundle = fixture.re_signed(bundle);
+    assert_eq!(
+        fixture.verify(&bundle).err(),
+        Some(DirectoryError::Encoding(
+            pigeon_proto::directory::DirectoryEncodingError::InvalidKyberKeyType(0x08)
+        ))
+    );
 }
 
 #[test]

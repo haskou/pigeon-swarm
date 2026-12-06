@@ -4,8 +4,14 @@
 //! list, and the rotation mark of a published revocation (ADR 0027 sections
 //! 2.3 and 2.8; ADR 0021 section 2.6).
 
+use pigeon_store::error::{OwnRecordError, StoreError};
+
 use super::{Bench, MULTI_ROUND, OPS, Op};
-use crate::linking::Publish;
+use crate::{
+    error::{SdkError, StoreCause},
+    linking::Publish,
+    own_list::OwnListError,
+};
 
 const RECORDS: &str = "own.records.v1";
 
@@ -28,14 +34,24 @@ async fn the_list_is_kept_before_its_request_leaves_on_every_operation() {
 
 #[tokio::test]
 async fn a_damaged_kept_record_signs_nothing_and_sends_nothing() {
+    // One bench for every turn: a refusal changes no state, so the damaged
+    // record is what each operation meets.
+    let mut bench = Bench::with_second().await;
+    let before = bench.node.published().len();
+    bench.scene.damage(RECORDS, b"damaged");
     for op in OPS {
-        let mut bench = Bench::with_second().await;
-        let before = bench.node.published().len();
-        bench.scene.damage(RECORDS, b"damaged");
-
         let result = bench.run(op).await;
 
-        assert!(result.is_err(), "{op:?}");
+        assert!(
+            matches!(
+                result,
+                Err(OwnListError::Sdk(SdkError::Store(StoreCause(
+                    StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)
+                ))))
+            ),
+            "{op:?}: {:?}",
+            result.as_ref().err()
+        );
         assert_eq!(
             bench.node.published().len(),
             before,

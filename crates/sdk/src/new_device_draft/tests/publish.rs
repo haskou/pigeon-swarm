@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tail of the activation: the new device publishes its bundle and
-//! one-time prekeys (card PS-817). A real profile (`SQLCipher`, production
+//! one-time prekeys. A real profile (`SQLCipher`, production
 //! Argon2id), real signed records, real libsignal sessions; the only double is
 //! the directory connection, which keeps what it is given, records the requests
 //! in order and can lose one. The node's own answers to a retry (`Identical`)
-//! are proven against a real node in `crates/sdk/tests/linking_new_device`.
+//! are proven against a real node in `crates/libp2p-client/tests/it/linking_new_device`.
 
+mod exits;
 mod node;
 mod scene;
 mod stops;
@@ -14,13 +15,17 @@ use std::sync::Arc;
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use self::{
     node::Kind,
     scene::{Scene, sealed_for},
 };
 use crate::new_device_draft::publish::PublishKeysError;
-use crate::{error::SdkError, profile::pending_publication::PublicationState};
+use crate::{
+    error::{SdkError, StoreCause},
+    profile::pending_publication::PublicationState,
+};
 
 #[tokio::test]
 async fn the_listing_is_fetched_before_the_bundle_and_the_prekeys_are_sent() {
@@ -69,7 +74,9 @@ async fn the_largest_batch_is_published_and_one_above_it_is_refused_before_anyth
     let refused = scene.publish(MAX_ONE_TIME_PREKEYS_PER_PUBLISH + 1).await;
     assert!(matches!(
         refused,
-        Err(PublishKeysError::Sdk(SdkError::Core(_)))
+        Err(PublishKeysError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)
+        ))))
     ));
     assert!(matches!(
         scene.profile.publication_state().unwrap(),
@@ -169,6 +176,26 @@ async fn a_profile_of_another_device_sends_nothing() {
 }
 
 #[tokio::test]
+async fn facts_that_name_another_device_id_for_the_profile_send_and_keep_nothing() {
+    let mut scene = Scene::listed(2).await;
+    scene.facts_name_another_device_id();
+
+    let outcome = scene.publish(3).await;
+
+    assert!(matches!(
+        outcome,
+        Err(PublishKeysError::NotTheLinkedProfile)
+    ));
+    assert_eq!(scene.node.kinds(), Vec::<Kind>::new());
+    assert!(matches!(
+        scene.profile.publication_state().unwrap(),
+        PublicationState::Fresh
+    ));
+    assert_eq!(scene.profile.held_one_time_prekey_ids().unwrap().len(), 0);
+    assert!(scene.profile.used_prekey_ids().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_second_publication_is_refused_after_the_node_took_the_first() {
     let scene = Scene::listed(2).await;
     scene.publish(3).await.unwrap();
@@ -219,4 +246,40 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
         directory.into_node().requests.is_empty(),
         "nothing was sent"
     );
+}
+
+/// The signing step itself refuses, with no refusal of the publication before
+/// it, and makes no private key. The same call before the removal signs.
+#[test]
+fn linked_device_publication_signs_nothing_for_a_removed_device() {
+    use crate::{
+        new_device_draft::publish::{KeyFacts, build::build},
+        profile::own_observation::tests::{Scene as Removed, seed},
+    };
+    let scene = Removed::new();
+    let (seed, account_id, keys) = (seed(), scene.account_id(), scene.keys());
+    let facts = KeyFacts {
+        seed: &seed,
+        account_id: &account_id,
+        keys: &keys,
+        device_id: scene.own_id(),
+        device_key: scene.own_key(),
+        listed_version: 1,
+    };
+    let sign = || {
+        build(
+            &facts,
+            &scene.profile,
+            b"a node",
+            "/node",
+            scene.profile.check_room_for_publication(1).unwrap(),
+            1,
+            &SystemClock,
+        )
+    };
+    assert!(sign().is_ok(), "a listed device signs");
+
+    scene.remove_this_device();
+
+    assert_eq!(sign().err(), Some(SdkError::OwnDeviceRemoved));
 }

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The two payload types that only the handle owns: the plaintext of an outgoing message and the
+//! public view of the linking in progress.
+
+use pigeon_proto::payload_envelope::{TextError, text_body_length};
+use zeroize::Zeroizing;
+
+use crate::{linking::PendingLinking, linking_code::CheckCode};
+
+/// The plaintext of one outgoing message, wiped on drop. It has no `Debug`, `Display`, `Clone` or
+/// `Serialize`, so it is neither logged nor copied by accident (ADR 0028 section 2.9). It is
+/// strict UTF-8 of 1 to `MAX_TEXT_BYTES` bytes, the text room of the largest message, so the
+/// queue of a handle holds a bounded amount of plaintext and every queued text can be sent.
+pub struct OutgoingText(Zeroizing<Vec<u8>>);
+
+/// Why an [`OutgoingText`] was refused. It carries no byte of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OutgoingTextError {
+    /// The text is longer than the text room of the largest message (`MAX_TEXT_BYTES` bytes).
+    #[error("the text is longer than the largest message")]
+    TooLong,
+    /// The text has no byte.
+    #[error("the text is empty")]
+    Empty,
+    /// The bytes are not strict UTF-8.
+    #[error("the text is not valid UTF-8")]
+    NotUtf8,
+}
+
+impl From<TextError> for OutgoingTextError {
+    fn from(error: TextError) -> Self {
+        match error {
+            TextError::TooLarge => Self::TooLong,
+            TextError::Empty => Self::Empty,
+            TextError::NotUtf8 => Self::NotUtf8,
+        }
+    }
+}
+
+impl OutgoingText {
+    /// The plaintext `text`; the handle takes the buffer and wipes it once the send is done. A
+    /// text that is refused is wiped here.
+    ///
+    /// # Errors
+    /// [`OutgoingTextError::TooLong`] above `MAX_TEXT_BYTES` (checked before the bytes are
+    /// scanned); [`OutgoingTextError::Empty`]; [`OutgoingTextError::NotUtf8`].
+    pub fn new(text: Vec<u8>) -> Result<Self, OutgoingTextError> {
+        let text = Zeroizing::new(text);
+        text_body_length(&text)?;
+        Ok(Self(text))
+    }
+
+    /// The bytes to seal.
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// The linking in progress on this device, as a front end shows it. Public data: no key, no
+/// session and no code text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkingStatus {
+    account_number: CheckCode,
+    account_number_confirmed: bool,
+    holds_reply: bool,
+}
+
+impl LinkingStatus {
+    /// The status of `pending`.
+    pub(super) fn of(pending: &PendingLinking) -> Self {
+        Self {
+            account_number: pending.account_number(),
+            account_number_confirmed: pending.account_number_confirmed(),
+            holds_reply: pending.holds_reply(),
+        }
+    }
+
+    /// The account number the user compares with the new device (spec section 3.2, step 3).
+    #[must_use]
+    pub const fn account_number(&self) -> &CheckCode {
+        &self.account_number
+    }
+
+    /// Whether the user confirmed on this device that the account numbers match.
+    #[must_use]
+    pub const fn account_number_confirmed(&self) -> bool {
+        self.account_number_confirmed
+    }
+
+    /// Whether the reply of the new device is held, waiting for that confirmation.
+    #[must_use]
+    pub const fn holds_reply(&self) -> bool {
+        self.holds_reply
+    }
+}
+
+#[cfg(test)]
+mod tests;

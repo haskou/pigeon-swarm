@@ -4,15 +4,18 @@
 
 use prost::Message as _;
 
+use crate::identity_records::MAX_RECORD_BYTES;
+
 use super::limits::{
     DEVICE_BUNDLE_CONTENT_BYTES, KYBER_PREKEY_BYTES, MAX_DEVICE_BUNDLE_BYTES,
-    MAX_ONE_TIME_PREKEYS_PER_PUBLISH, MAX_PUBLISH_PREKEYS_REQUEST_BYTES, SIGNATURE_BYTES,
+    MAX_DIRECTORY_MESSAGE_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
+    MAX_PUBLISH_PREKEYS_REQUEST_BYTES, ML_KEM_1024_KEY_TYPE, SIGNATURE_BYTES, fits_record_field,
 };
 use super::*;
 
 fn bundle() -> DeviceBundle {
     let mut kyber = Box::new([0x22_u8; KYBER_PREKEY_BYTES]);
-    kyber[0] = 0x08;
+    kyber[0] = 0x0A;
     DeviceBundle {
         account_id: [0xa0; 32],
         device_id: 3,
@@ -242,7 +245,7 @@ fn a_bundle_without_one_of_its_prekeys_is_refused() {
 
 #[test]
 fn a_kyber_prekey_of_another_key_type_is_refused() {
-    for key_type in [0x00_u8, 0x05, 0x07, 0x09] {
+    for key_type in [0x00_u8, 0x05, 0x07, 0x09, 0x0B, 0xFF] {
         let mut message = bundle_wire();
         message.kyber_prekey.as_mut().expect("present").public_key[0] = key_type;
         assert_eq!(
@@ -250,6 +253,37 @@ fn a_kyber_prekey_of_another_key_type_is_refused() {
             Err(DirectoryEncodingError::InvalidKyberKeyType(key_type))
         );
     }
+}
+
+/// ADR 0012 section 4 card PQ-15: the round-3 `Kyber1024` type byte, which
+/// libsignal still reads, is refused by its own variant, on decode and on
+/// encode, and only the type byte differs from an accepted bundle.
+#[test]
+fn a_device_bundle_with_the_kyber1024_type_byte_is_invalid_kyber_key_type() {
+    let mut message = bundle_wire();
+    assert_eq!(
+        message.kyber_prekey.as_ref().expect("present").public_key[0],
+        ML_KEM_1024_KEY_TYPE
+    );
+    assert!(
+        DeviceBundle::decode(&message.encode_to_vec()).is_ok(),
+        "control"
+    );
+    message.kyber_prekey.as_mut().expect("present").public_key[0] = 0x08;
+    assert_eq!(
+        DeviceBundle::decode(&message.encode_to_vec()),
+        Err(DirectoryEncodingError::InvalidKyberKeyType(0x08))
+    );
+    let mut values = bundle();
+    values.kyber_prekey.public_key[0] = 0x08;
+    assert_eq!(
+        values.validate(),
+        Err(DirectoryEncodingError::InvalidKyberKeyType(0x08))
+    );
+    assert_eq!(
+        values.encode(),
+        Err(DirectoryEncodingError::InvalidKyberKeyType(0x08))
+    );
 }
 
 #[test]
@@ -427,23 +461,32 @@ fn a_batch_signed_for_one_node_differs_from_the_same_batch_for_another() {
     );
 }
 
+/// The wiring of the peer-id length rule; its case table is in `limits.rs`.
 #[test]
-fn a_node_peer_id_that_is_empty_or_past_255_bytes_is_refused() {
-    let batch = batch(1);
-    for length in [0_usize, 256] {
-        assert_eq!(
-            batch.signed_message(&vec![1; length]),
-            Err(DirectoryEncodingError::FieldLength {
-                field: DirectoryField::NodePeerId,
-                len: length
-            })
-        );
-    }
-    assert!(batch.signed_message(&[1; 255]).is_ok());
+fn a_batch_message_for_a_node_peer_id_of_256_bytes_is_refused() {
+    assert_eq!(
+        batch(1).signed_message(&[1; 256]),
+        Err(DirectoryEncodingError::FieldLength {
+            field: DirectoryField::NodePeerId,
+            len: 256
+        })
+    );
 }
 
 #[test]
 fn the_domains_are_the_registered_strings() {
     assert_eq!(DEVICE_BUNDLE_DOMAIN, b"pigeon.device-bundle.v1");
     assert_eq!(PREKEY_BATCH_DOMAIN, b"pigeon.prekey-batch.v1");
+}
+
+/// A record one byte over the one record cap, or one that fits the whole
+/// message cap but not the `record` field (refused at
+/// decode), does not fit.
+#[test]
+fn a_record_over_the_record_cap_does_not_fit() {
+    assert!(fits_record_field(0));
+    assert!(fits_record_field(MAX_RECORD_BYTES));
+    assert!(!fits_record_field(MAX_RECORD_BYTES + 1));
+    assert!(!fits_record_field(MAX_DIRECTORY_MESSAGE_BYTES));
+    assert!(!fits_record_field(usize::MAX));
 }

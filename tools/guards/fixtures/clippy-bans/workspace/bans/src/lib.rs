@@ -18,5 +18,8 @@
 pub mod argon2_methods;
 pub mod argon2_types;
 pub mod libsignal;
+pub mod libsignal_decrypt;
 pub mod libsignal_keys;
 pub mod ml_dsa_calls;
+pub mod pigeon_crypto_calls;
+pub mod rand_bans;

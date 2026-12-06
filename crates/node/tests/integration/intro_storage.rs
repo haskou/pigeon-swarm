@@ -6,27 +6,30 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::common;
 use crate::intro_common;
-use crate::linking_witness;
 
-use std::{fs, time::Duration};
+use std::{fs, num::NonZeroU64, time::Duration};
 
-use intro_common::{BUCKET, GOOD_PROOF, Harness, KIB, MIB, queue_key, requester, settings};
+use common::{linking::Temporary, mailbox_owner::seed_blob};
+use intro_common::{
+    BUCKET, GOOD_PROOF, Harness, KIB, MIB, names_of, queue_key, requester, settings,
+};
 use libp2p::PeerId;
-use linking_witness::Temporary;
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
     connection_gate::SourcePrefix,
     intro::{
-        IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester, ReserveOutcome,
-        ports::IntroQueueKeys as _,
+        ConfirmOutcome, IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester,
+        ReserveOutcome, ports::IntroQueueKeys as _,
     },
     store::{
-        MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut, StoreLimits,
+        MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut,
+        SqliteMailboxStore, StoreLimits,
     },
 };
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{ChallengePurpose, PutIntro, ReadIntro, ReserveIntro, limits::ACCOUNT_ID_BYTES},
 };
 
@@ -81,7 +84,7 @@ fn write_to(
 }
 
 /// A temporary account whose queue is open on the harness's service, through
-/// the witness of its real signed bundle (PS-615).
+/// the witness of its real signed bundle.
 fn open_temporary(harness: &Harness) -> Temporary {
     let temporary = Temporary::new();
     harness.service.open_linking_queue(&temporary.witness);
@@ -125,8 +128,9 @@ fn a_confirm_releases_the_share_and_a_write_is_accepted_again() {
     custodian_of_many(&harness);
     let who = requester(1);
     fill_share(&harness, &who);
-    let ids = read_ids(&harness, 1);
-    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids).unwrap(), 1);
+    let names = names_of(harness.read_names(1, 1));
+    assert_eq!(harness.confirm(1, 1, &names), ConfirmOutcome::Confirmed);
+    assert_eq!(read_ids(&harness, 1).len(), 0);
     assert_eq!(harness.service.prefix_bytes(who.prefix), 768 * KIB as u64);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::Stored);
 }
@@ -318,6 +322,7 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
     let mailboxes = MemoryMailboxStore::new(StoreLimits {
         max_total_bytes: 1 << 20,
         max_blobs_per_mailbox: 10,
+        mailbox_slots: None,
     });
     let (mailbox, blob) = (MailboxId::new([1; 32]), [0_u8; 1000]);
     let key = MailboxWriteKey::generate_for_tests().unwrap();
@@ -327,6 +332,54 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
             .put(&mailbox, &ProvenBlob::new(&blob, proof))
             .unwrap(),
         MailboxPut::Stored
+    );
+}
+
+/// `max_total_bytes` does not cover the intro queues (ADR 0021 section 2.7,
+/// "Storage of its own"): their bytes count neither against the node total nor
+/// against the byte cap of a mailbox. The mailbox side is the node's own store
+/// (the one that enforces the floor); the intro side is the service with its
+/// own database and budget. No code connects the two budgets, so this test is
+/// the proof that none ever starts to.
+#[test]
+fn intro_bytes_do_not_count_against_the_mailbox_byte_cap() {
+    let harness = Harness::new(settings(16 * MIB, MIB));
+    harness.custodian(1, 1);
+    assert_eq!(
+        harness.write(&requester(1), 1, 1, BUCKET),
+        PutOutcome::Stored
+    );
+    // Two slots over 4 MiB: each mailbox may hold 2 MiB, which is eight blobs
+    // of 256 KiB; the intro blob above comes on top of the node total.
+    let directory = tempfile::tempdir().unwrap();
+    let mib = u64::try_from(MIB).unwrap();
+    let mailboxes = SqliteMailboxStore::open(
+        &directory.path().join("mailboxes.db"),
+        StoreLimits {
+            max_total_bytes: 4 * mib,
+            max_blobs_per_mailbox: 100,
+            mailbox_slots: NonZeroU64::new(2),
+        },
+    )
+    .unwrap();
+    assert_eq!(mailboxes.mailbox_byte_cap(), 2 * mib);
+    for mailbox in [MailboxId::new([1; 32]), MailboxId::new([2; 32])] {
+        for n in 0..8_u8 {
+            assert_eq!(
+                seed_blob(&mailboxes, &mailbox, &vec![n; 256 * KIB]),
+                MailboxPut::Stored
+            );
+        }
+        assert_eq!(
+            seed_blob(&mailboxes, &mailbox, &[9; 1]),
+            MailboxPut::QuotaExceeded
+        );
+    }
+    // The mailboxes are at the node total; an intro write is still accepted.
+    harness.custodian(1, 2);
+    assert_eq!(
+        harness.write(&requester(2), 1, 2, BUCKET),
+        PutOutcome::Stored
     );
 }
 
@@ -436,13 +489,22 @@ fn a_confirm_of_the_restored_blobs_gives_the_allowance_back() {
     let harness = restarted_node(&path);
     let who = requester(10);
     assert!(is_held_to_one_largest_blob(&harness, &who, 2));
-    let ids = read_ids(&harness, 1);
-    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids[..2]).unwrap(), 2);
+    let names = harness.read_names(1, 1);
+    assert_eq!(names.len(), 4);
+    assert_eq!(
+        harness.confirm(1, 1, &names_of(names[..2].to_vec())),
+        ConfirmOutcome::Confirmed
+    );
+    assert_eq!(read_ids(&harness, 1).len(), 2);
     // Half of the restored bytes are gone: the allowance is 512 KiB, and the
     // prefix holds 256 KiB + 16 KiB (the refused write was not stored).
     assert_eq!(harness.write(&who, 1, 4, 256 * KIB), PutOutcome::Stored);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::QuotaExceeded);
-    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids[2..]).unwrap(), 2);
+    assert_eq!(
+        harness.confirm(1, 1, &names_of(names[2..].to_vec())),
+        ConfirmOutcome::Confirmed
+    );
+    assert_eq!(read_ids(&harness, 1).len(), 0);
     assert_eq!(harness.write(&who, 1, 5, 256 * KIB), PutOutcome::Stored);
 }
 
@@ -530,10 +592,10 @@ fn a_prefix_holds_at_most_the_cap_plus_256_kib_after_each_restart() {
 
 #[test]
 fn at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts() {
-    // ADR 0021 section 4, residual of the per-queue sub-cap (PS-516,
-    // SL-ASK-1101 Q1): at the divisor 4 each restart gives the same prefix
-    // another 256 KiB in the same queue, so after d - 1 = 3 restarts it holds
-    // the whole 1 MiB queue and nobody else can write there.
+    // ADR 0021 section 4, residual of the per-queue sub-cap: at the divisor 4
+    // each restart gives the same prefix another 256 KiB in the same queue,
+    // so after d - 1 = 3 restarts it holds the whole 1 MiB queue and nobody
+    // else can write there.
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("intro.db");
     let attacker = requester(7);
@@ -612,7 +674,7 @@ fn a_restart_drops_the_linking_rows_but_keeps_the_stranger_rows() {
             BUCKET as u64
         );
         // The binding is memory-only: it does not outlive this block, same as a
-        // restart (SL-PS499 review, finding 1).
+        // restart.
     }
     let harness = Harness::with_store(settings(16 * MIB, MIB), IntroStore::open(&path).unwrap());
     assert_eq!(harness.service.slice_bytes(QueueKind::Linking), 0);
@@ -660,7 +722,7 @@ fn no_source_prefix_is_in_any_file_of_the_data_directory_after_intro_writes() {
         format!("{v4}").into_bytes(),
         format!("{v6:x}").into_bytes(),
     ];
-    // Positive control (security-lead review, finding 4): a value known to be
+    // Positive control: a value known to be
     // on disk, so that the scan below is proven to actually read the file
     // bytes and not pass vacuously. The queue key of device 2 was just written.
     let known_on_disk = queue_key(1, 2).as_bytes().to_vec();

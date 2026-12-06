@@ -2,18 +2,19 @@
 //! The erase of the draft: each item by itself, all together, on drop, and
 //! for every handle that outlives the draft (ADR 0025 section 2.8.5, "Wipe").
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::clock::SystemClock;
-use zeroize::ZeroizeOnDrop;
 
-use super::{Drafted, drafted, drafter, network, seed};
+use super::{Drafted, drafted, drafter, seed};
+use crate::test_network::network;
 use crate::{
-    kdf_slots::exclusive_memory_lock,
-    linking::DeviceDrafter,
+    linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
     new_device_draft::secrets::{Secrets, locked},
+    test_type_probes::assert_wiped_on_drop,
 };
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{KeyFileError, StoreError};
 
 /// The secret items a draft is made of, by name.
 const ITEMS: [&str; 6] = [
@@ -88,14 +89,16 @@ fn held(secrets: &Secrets) -> Held {
 /// A draft with two mailboxes, one of them registered at a node.
 fn full() -> Drafted {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
-    let first = vault.create(&network(b"public"), &SystemClock).unwrap();
-    vault.create(&network(b"private"), &SystemClock).unwrap();
+    let vault = drafted.draft.mailboxes().vault();
+    let first = vault
+        .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
+        .unwrap();
+    vault
+        .create(&SdkNetworkId::from_proto(network(b"private")), &SystemClock)
+        .unwrap();
     vault.mark_registered(&first, "node-a").unwrap();
     drafted
 }
-
-fn zeroizes<T: ZeroizeOnDrop>(_: &T) {}
 
 /// The check that an erase is observable at all: a fresh draft holds every
 /// item, so the tests below do not pass on an empty draft.
@@ -106,15 +109,30 @@ fn a_new_draft_holds_every_item() {
 }
 
 /// Bound to the field types: a field that stops being a zeroizing type stops
-/// this test from compiling.
+/// this test from compiling. The destructuring names every field with no
+/// `..`, so a field added later must be classified here; the wrapped keys,
+/// the ids and the sealed mailbox and registration maps hold no plaintext
+/// secret.
 #[test]
 fn every_secret_item_zeroizes_on_drop() {
     let drafted = full();
     let secrets = locked(&drafted.items);
-    zeroizes(secrets.password.as_ref().unwrap());
-    zeroizes(secrets.root_key.as_ref().unwrap());
-    zeroizes(secrets.database_key.as_ref().unwrap());
-    zeroizes(secrets.device_key.as_ref().unwrap());
+    let Secrets {
+        password,
+        root_key,
+        wrapped_root_key: _,
+        database_key,
+        wrapped_database_key: _,
+        device_key,
+        registration_id: _,
+        account_id: _,
+        mailboxes: _,
+        registrations: _,
+    } = &*secrets;
+    assert_wiped_on_drop(password.as_ref().unwrap());
+    assert_wiped_on_drop(root_key.as_ref().unwrap());
+    assert_wiped_on_drop(database_key.as_ref().unwrap());
+    assert_wiped_on_drop(device_key.as_ref().unwrap());
 }
 
 #[test]
@@ -197,7 +215,7 @@ fn a_second_draft_erases_the_first() {
         draft,
         items,
     } = full();
-    let second = drafter.draft(&seed()).unwrap();
+    let second = drafter.draft(&ProvisionedSeed::new(&seed())).unwrap();
     assert_eq!(held(&locked(&items)), Held::nothing());
     assert_ne!(
         second.device_key(),
@@ -211,16 +229,34 @@ fn a_second_draft_erases_the_first() {
 #[test]
 fn a_vault_handle_that_outlives_the_erase_refuses_every_call() {
     let mut drafted = full();
-    let survivor = drafted.draft.mailboxes().clone();
-    let mailbox = survivor.load(&network(b"public")).unwrap().unwrap();
+    let survivor = drafted.draft.mailboxes().vault().clone();
+    let mailbox = survivor
+        .load(&SdkNetworkId::from_proto(network(b"public")))
+        .unwrap()
+        .unwrap();
     drafted.draft.erase();
     let clock: &dyn Clock = &SystemClock;
     let refused = |result: Result<(), StoreError>| {
-        assert!(matches!(result, Err(StoreError::NoProfile)), "{result:?}");
+        assert!(
+            matches!(result, Err(StoreError::KeyFile(KeyFileError::NoProfile))),
+            "{result:?}"
+        );
     };
-    refused(survivor.load(&network(b"public")).map(drop));
-    refused(survivor.create(&network(b"public"), clock).map(drop));
-    refused(survivor.create(&network(b"new"), clock).map(drop));
+    refused(
+        survivor
+            .load(&SdkNetworkId::from_proto(network(b"public")))
+            .map(drop),
+    );
+    refused(
+        survivor
+            .create(&SdkNetworkId::from_proto(network(b"public")), clock)
+            .map(drop),
+    );
+    refused(
+        survivor
+            .create(&SdkNetworkId::from_proto(network(b"new")), clock)
+            .map(drop),
+    );
     refused(survivor.rotate(&mailbox, clock).map(drop));
     refused(survivor.registered_version(&mailbox, "node-a").map(drop));
     refused(survivor.mark_registered(&mailbox, "node-a"));
@@ -244,16 +280,22 @@ fn a_drafter_that_outlived_a_wipe_cannot_make_another_draft() {
     let mut drafted = full();
     drafted.draft.erase();
 
-    let _slot = exclusive_memory_lock();
-    assert!(drafted.drafter.draft(&seed()).is_err());
+    assert!(
+        drafted
+            .drafter
+            .draft(&ProvisionedSeed::new(&seed()))
+            .is_err()
+    );
 }
 
 #[test]
 fn a_draft_that_a_newer_one_replaced_does_not_take_the_password_of_the_newer() {
     let drafted = full();
     let newer = {
-        let _slot = exclusive_memory_lock();
-        drafted.drafter.draft(&seed()).expect("a second draft")
+        drafted
+            .drafter
+            .draft(&ProvisionedSeed::new(&seed()))
+            .expect("a second draft")
     };
 
     drop(drafted.draft);

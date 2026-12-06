@@ -9,14 +9,13 @@ use crate::clock::tests::clock_at_millis;
 use crate::device::DeviceId;
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
 use crate::registration_id::RegistrationId;
-use crate::seed::Seed;
 use crate::session::Session;
 
 #[test]
 fn the_target_carries_the_account_of_the_bundle() {
     let identity = identity();
     let target = VerifiedLinkingTarget::from_verified_bundle(&signed(&identity)).expect("target");
-    assert_eq!(target.account_id(), &identity.account_id());
+    assert_eq!(target.temporary_id(), &identity.temporary_id());
 }
 
 #[test]
@@ -52,21 +51,19 @@ fn libsignal_starts_a_session_from_the_targets_bundle() {
     // temporary identity key and encapsulates to the Kyber prekey.
     let temporary = identity();
     let target = VerifiedLinkingTarget::from_verified_bundle(&signed(&temporary)).expect("target");
-    let own = Seed::from_provisioning(
-        b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-    )
-    .expect("seed")
-    .identity()
-    .expect("identity");
-    let mut session = Session::initiate_with_registration_id(
+    let own = crate::mothers::seed_a()
+        .expect("seed")
+        .identity()
+        .expect("identity");
+    let mut session = Session::initiate_unbound_for_test(
         &own,
+        &crate::mothers::account_keys_a().expect("keys"),
         DeviceId::new(1).expect("device"),
         RegistrationId::generate(),
-        target.account_id(),
+        target.temporary_id().as_bytes(),
         target.public_bundle(),
         Arc::new(clock_at_millis(CREATED_AT_MS)),
-    )
-    .expect("a session");
-    let first = session.encrypt(b"provisioning").expect("first message");
+    );
+    let first = session.encrypt_unguarded_for_test(b"provisioning");
     assert!(crate::session::starts_session(&first).expect("readable"));
 }

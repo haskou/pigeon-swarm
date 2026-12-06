@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cases `wasm_node.rs` and `wasm_browser.rs` both run: real libsignal
 //! cryptography on `wasm32-unknown-unknown`, through the public API only, no
-//! mocks (ADR 0005 section 2.2 gate G1, card PS-068). The bodies repeat what
+//! mocks (ADR 0005 section 2.2 gate G1). The bodies repeat what
 //! `session.rs` and `identity_vectors.rs` assert natively, so a difference between
 //! the targets is a wasm problem. On a native target `wasm_bindgen_test` leaves
 //! the cases out, which is why these files are harmless in `cargo test`.
 //!
 //! Three cases are not cryptography: they assert the platform capability and
 //! the password rule the key protection reads on the web build (ADR 0008
-//! section 2.9 rule 1, cards PS-307 and PS-233) and the browser readings of
-//! the suspend-counting monotonic clock (PS-233), which only a real `wasm32`
+//! section 2.9 rule 1) and the browser readings of
+//! the suspend-counting monotonic clock, which only a real `wasm32`
 //! build can show.
 //!
 //! This directory has a `mod.rs`, so cargo does not build it as a test target of
 //! its own; the two files above include it with `mod wasm_cases;`.
 
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::dual_signature::{dual_sign, dual_verify};
 use pigeon_crypto::local_protection::{MonotonicClock, PasswordRule};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
@@ -24,6 +25,7 @@ use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
 use pigeon_platform::monotonic::{SuspendCountingClock, UNREADABLE_READING_STEP};
+use pigeon_proto::identity_records::{IdentityDoc, IdentityRecordFields};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use crate::support::{Peer, SEED_V1, SEED_V2, clock, hex, identity_of};
@@ -95,14 +97,14 @@ fn the_web_build_has_no_no_password_mode() {
     );
 }
 
-/// Card PS-233: the web build requires the password (ADR 0008 section 2.5 D3),
+/// The web build requires the password (ADR 0008 section 2.5 D3),
 /// read through the re-export of the key protection.
 #[wasm_bindgen_test]
 fn the_web_build_requires_the_password() {
     assert_eq!(PasswordRule::CURRENT, PasswordRule::Mandatory);
 }
 
-/// Card PS-233: the production monotonic clock reads `performance.now()` in
+/// The production monotonic clock reads `performance.now()` in
 /// the browser and in Node (a failed reading would report at least
 /// `UNREADABLE_READING_STEP`) and advances.
 #[wasm_bindgen_test]
@@ -120,7 +122,7 @@ fn the_web_suspend_counting_clock_reads_the_platform_and_advances() {
     assert!(clock.now() < UNREADABLE_READING_STEP);
 }
 
-/// Card PS-493: a mailbox registration record is signed and verified with real
+/// A mailbox registration record is signed and verified with real
 /// `XEdDSA` on wasm, and a changed version breaks it (ADR 0021 section 2.3).
 #[wasm_bindgen_test]
 fn a_mailbox_registration_signs_and_verifies_and_a_changed_version_is_refused() {
@@ -142,4 +144,42 @@ fn a_mailbox_registration_signs_and_verifies_and_a_changed_version_is_refused() 
     )
     .expect("well-formed");
     assert!(changed.verify(&VersionFloor::Unset).is_err());
+}
+
+/// The ML-DSA-87 identity key signs and verifies on wasm32: its expanded
+/// signing key lives on the stack for one call, and the 1 MiB default wasm32
+/// linker stack (in linear memory, the same in the
+/// browser and in Node) holds it; `pigeon-crypto` builds at opt-level 1 in the
+/// dev profile for this reason (root `Cargo.toml`). A changed field is refused.
+#[wasm_bindgen_test]
+fn an_ml_dsa_87_sign_and_verify_fits_the_wasm32_stack() {
+    let seed = pigeon_crypto::mothers::seed_a().expect("seed");
+    let identity = seed.identity().expect("identity");
+    let identity_pq = seed.identity_pq().expect("identity pq");
+    let public = identity.public_key().expect("public");
+    let public_pq = identity_pq.public_key().expect("public pq");
+    let signature =
+        dual_sign(&identity, &identity_pq, IdentityDoc::DOMAIN, b"fields").expect("sign");
+    assert_eq!(
+        dual_verify(
+            &public,
+            &public_pq,
+            None,
+            IdentityDoc::DOMAIN,
+            b"fields",
+            &signature
+        ),
+        Ok(())
+    );
+    assert!(
+        dual_verify(
+            &public,
+            &public_pq,
+            None,
+            IdentityDoc::DOMAIN,
+            b"fielde",
+            &signature
+        )
+        .is_err()
+    );
 }

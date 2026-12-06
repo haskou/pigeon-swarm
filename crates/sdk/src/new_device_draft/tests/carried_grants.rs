@@ -6,8 +6,13 @@
 //! one transaction that builds the profile. Real keys, a real `SQLCipher`
 //! file, the production Argon2id.
 
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
-use pigeon_store::{database::Database, error::StoreError};
+use crate::identifiers::NetworkId as SdkNetworkId;
+use pigeon_core::linking::payload::{CarriedSender, ReceivedCarriedGrant};
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_store::{
+    database::Database,
+    error::{MailboxError, StoreError},
+};
 
 use super::{
     activation::{
@@ -17,8 +22,9 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
+    error::StoreCause,
     linking::{
-        GrantSender, ReceivedCarriedGrant,
+        GrantSender,
         test_support::{fresh_scalar, public_half_of, received_write_grant_of},
     },
     new_device_draft::{ActivationError, carried, secrets::locked},
@@ -28,17 +34,17 @@ use crate::{
     },
 };
 
-fn sender(byte: u8) -> GrantSender {
+pub(super) fn sender(byte: u8) -> GrantSender {
     GrantSender::from_parts([byte; 32], [byte ^ 0xFF; 32])
 }
 
-fn write_key() -> [u8; 32] {
+pub(super) fn write_key() -> [u8; 32] {
     fresh_scalar()
 }
 
 /// A grant of `sender_byte`'s device for the mailbox `[mailbox_byte; 32]` of
 /// `network_name`, at `version`, with `key`.
-fn carried(
+pub(super) fn carried(
     sender_byte: u8,
     network_name: &[u8],
     mailbox_byte: u8,
@@ -46,7 +52,7 @@ fn carried(
     key: &[u8; 32],
 ) -> ReceivedCarriedGrant {
     ReceivedCarriedGrant::new(
-        sender(sender_byte),
+        CarriedSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
         received_write_grant_of(
             network_name,
             &MailboxId::new([mailbox_byte; 32]),
@@ -56,13 +62,13 @@ fn carried(
     )
 }
 
-fn networks(names: &[&[u8]]) -> Vec<NetworkId> {
+pub(super) fn networks(names: &[&[u8]]) -> Vec<NetworkId> {
     names.iter().map(|name| network(name)).collect()
 }
 
 /// Activates a fresh draft with `grants` over an account that lists
 /// `account_networks`; the directory keeps the files of the outcome.
-fn activate_carrying(
+pub(super) fn activate_carrying(
     grants: &[ReceivedCarriedGrant],
     account_networks: &[NetworkId],
 ) -> (tempfile::TempDir, Result<Profile, ActivationError>) {
@@ -91,7 +97,7 @@ fn activation_stores_every_carried_grant_under_its_sender_and_network() {
     assert_eq!(held.len(), 2);
     let public = held
         .iter()
-        .find(|grant| grant.network_id() == &network(b"public"))
+        .find(|grant| grant.network_id() == SdkNetworkId::from_proto(network(b"public")))
         .expect("the public grant is stored");
     assert_eq!(public.sender(), &sender(2));
     assert_eq!(
@@ -110,7 +116,7 @@ fn activation_stores_every_carried_grant_under_its_sender_and_network() {
     );
     let private = held
         .iter()
-        .find(|grant| grant.network_id() == &network(b"private"))
+        .find(|grant| grant.network_id() == SdkNetworkId::from_proto(network(b"private")))
         .expect("the private grant is stored");
     assert_eq!(private.sender(), &sender(1));
     assert_eq!(private.received_grant().unwrap().registration_version(), 3);
@@ -190,9 +196,9 @@ fn a_grant_for_a_pair_that_the_store_refuses_rolls_the_whole_activation_back() {
 
     assert!(matches!(
         outcome,
-        Err(ActivationError::Step(
-            StoreError::ReceivedGrantMailboxChanged
-        ))
+        Err(ActivationError::Step(StoreCause(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMailboxChanged
+        ))))
     ));
     assert!(!database.exists());
     assert!(!key_file_path(&database).exists());
@@ -246,12 +252,14 @@ fn the_same_version_with_another_write_key_is_refused() {
 
     assert!(matches!(
         outcome,
-        Err(ActivationError::Step(StoreError::ReceivedGrantConflict))
+        Err(ActivationError::Step(StoreCause(StoreError::Mailbox(
+            MailboxError::ReceivedGrantConflict
+        ))))
     ));
     assert_eq!(names(&directory), Vec::<String>::new());
 }
 
-// ---- the overflow record (ADR 0025 section 2.8.6, "Counting"; PS-817 ac5) ----
+// ---- the overflow record (ADR 0025 section 2.8.6, "Counting") ----
 
 /// Activates a fresh draft that carries `grants` out of `total` the account
 /// holds.
@@ -343,7 +351,7 @@ fn the_activation_stores_the_version_of_the_listing_that_listed_the_device() {
 }
 
 /// A staging database with the keys of a draft, and the draft kept alive.
-fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted) {
+pub(super) fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted) {
     let draft = drafted();
     let database = {
         let secrets = locked(&draft.items);
@@ -356,7 +364,7 @@ fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted)
     (database, draft)
 }
 
-fn grant_records(database: &Database) -> Vec<String> {
+pub(super) fn grant_records(database: &Database) -> Vec<String> {
     database.names_with_prefix("grant.v1.").unwrap()
 }
 
@@ -373,9 +381,20 @@ fn a_grant_the_store_refuses_rolls_the_overflow_and_listing_records_back() {
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
-    let outcome = carried::store(&database, secrets.root_key().unwrap(), &grants, &records);
+    let outcome = carried::store(
+        &database,
+        secrets.root_key().unwrap(),
+        &grants,
+        &[],
+        &records,
+    );
 
-    assert_eq!(outcome, Err(StoreError::ReceivedGrantMailboxChanged));
+    assert_eq!(
+        outcome,
+        Err(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMailboxChanged
+        ))
+    );
     assert!(database.get(OVERFLOW_RECORD).unwrap().is_none());
     assert!(database.get(LISTED_RECORD).unwrap().is_none());
     assert_eq!(grant_records(&database), Vec::<String>::new());
@@ -392,9 +411,15 @@ fn a_record_that_cannot_be_written_rolls_the_grants_back() {
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
-    let outcome = carried::store(&database, secrets.root_key().unwrap(), &grants, &records);
+    let outcome = carried::store(
+        &database,
+        secrets.root_key().unwrap(),
+        &grants,
+        &[],
+        &records,
+    );
 
-    assert_eq!(outcome, Err(StoreError::DatabaseFile));
+    assert_eq!(outcome, Err(StoreError::StorageMissingOrPresent));
     assert_eq!(
         grant_records(&database),
         Vec::<String>::new(),
@@ -419,7 +444,14 @@ fn the_records_and_the_grants_are_stored_together_when_nothing_fails() {
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
-    carried::store(&database, secrets.root_key().unwrap(), &grants, &records).unwrap();
+    carried::store(
+        &database,
+        secrets.root_key().unwrap(),
+        &grants,
+        &[],
+        &records,
+    )
+    .unwrap();
 
     assert_eq!(grant_records(&database).len(), 2);
     assert!(database.get(LISTED_RECORD).unwrap().is_some());

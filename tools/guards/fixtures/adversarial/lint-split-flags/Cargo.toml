@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (SL-PS098): a flag and its lint name on different lines: a multi-line rustflags array and a `\` continuation.
-[workspace]
-resolver = "3"
-members = [
-    "crates/proto",
-]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The build-script rule (PS-376, ADR 0013 section 3.8 rule 8): Rust pulled
+//! The build-script rule (ADR 0013 section 3.8 rule 8): Rust pulled
 //! out of a build script's `OUT_DIR` with `include!` needs a row in
 //! `APPROVED_BUILD_SCRIPTS`. Workspaces: `fixtures/pass-generated-code`,
 //! `fixtures/bad-generated-code` and
@@ -113,15 +113,14 @@ fn includes_the_guard_cannot_place_are_source_scope_violations_not_passes() {
         .filter(|violation| violation.rule == Rule::SourceScope)
         .map(|violation| format!("{}: {}", violation.crate_name, violation.detail))
         .collect();
-    // core: the `$file` argument in a macro body, the two-part `concat!`, the
-    // `env!` of another variable, and the absolute path (outside the crate
-    // directory); net: the `OUT_DIR` include inside a `macro_rules!` body,
+    // core: the `$file` argument in a macro body, the two-part `concat!` and the
+    // `env!` of another variable; net: the `OUT_DIR` include inside a `macro_rules!` body,
     // which the guard does not follow.
     let core = scope
         .iter()
         .filter(|text| text.starts_with("pigeon-core: src/lib.rs:"))
         .count();
-    assert_eq!(core, 4, "{scope:#?}");
+    assert_eq!(core, 3, "{scope:#?}");
     let net: Vec<&String> = scope
         .iter()
         .filter(|text| text.starts_with("pigeon-net: "))
@@ -131,7 +130,7 @@ fn includes_the_guard_cannot_place_are_source_scope_violations_not_passes() {
         net[0].contains("inside a `macro_rules!` body"),
         "{scope:#?}"
     );
-    assert_eq!(scope.len(), 5, "{scope:#?}");
+    assert_eq!(scope.len(), 4, "{scope:#?}");
 }
 
 #[test]

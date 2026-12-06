@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The negative control of the zbus, rustix and nix bans of crates/platform/clippy.toml (PS-839, holder case G4;
-# PS-982, ruling SL-ASK-PS023 F1 and F3 and review SL-PS982 F-A: every read of the peer credentials that builds
-# a rustix `Pid`, through `SO_PEERCRED` or `SCM_CREDENTIALS`; every_secret_service_ban_fires_once): each entry fires on forbidden_zbus_calls.rs exactly as often as that
-# file names it, and the entries of the table and of clippy.toml are the same, both ways. The file is linted in
-# a crate of its own under a throwaway directory, with a copy of clippy.toml, the root Cargo.lock, the root
-# pins of zbus and nix and the root version of rustix with `net`: no member gains a feature that compiles code which must never build, and a negative control
-# neither writes the card's target folder nor reads the compiler cache (.studio/guides/mutation-controls.md). The two reviewed `expect` sites of the
-# library are the other half: `clippy -D warnings` of the clippy stage fails when they stop firing.
-#
-# A shell script and not a Rust test: a Rust test would hold the name of the lint tool in a string literal,
-# which the atom-strings table refuses without a reviewed row (tools/guards/src/clippycfg/atomstrings.rs).
+# The negative control of the zbus, rustix and nix bans of crates/platform/clippy.toml (every read of the peer
+# credentials that builds a rustix `Pid`, through `SO_PEERCRED` or `SCM_CREDENTIALS`;
+# every_secret_service_ban_fires_once): each entry fires on forbidden_zbus_calls.rs exactly as often as that file
+# names it, and the entries of the table and of clippy.toml are the same, both ways. The file is linted in a crate of
+# its own under a throwaway directory, with a copy of clippy.toml, the root Cargo.lock, the root pins of zbus and nix
+# and the root version of rustix with `net`: no member gains a feature that compiles code which must never build, and
+# a negative control neither writes the target folder of the tree nor reads the compiler
+# cache. The two `expect` sites of the library are the other half:
+# `clippy -D warnings` of the clippy stage fails when they stop firing.
 #
 # Sourced by run.sh and selftest.sh. Exit codes: 0 every ban fires, 1 a finding.
 
@@ -39,9 +37,17 @@ SS_BAN_ENTRIES=(
 )
 
 # ss_ban_table_matches_config <clippy.toml>: the zbus, rustix and nix entries of the file equal the table, both ways.
+# The `rustix::fs::` entries are left out: they are the file bans of the durability barrier (the `durability barrier file bans`
+# block of crates/platform/clippy.toml), whose control is the fixture member platform-file-bans of
+# every_platform_file_row_fires_exactly_once_on_its_planted_use in tools/guards/tests/clippy_bans.rs. The `rustix::rand::`
+# entries are left out too: they are the randomness bans, and the rustix of the control crate has the `net` feature only,
+# so they cannot fire here; their control is the fixture of tools/guards/tests/clippy_bans.rs
+# (the_fixture_reports_every_entry_exactly_once and every_spelling_of_a_randomness_ban_is_reported). Every other
+# rustix entry, and every zbus and nix entry, stays compared.
 ss_ban_table_matches_config() {
     local config=$1 entry listed wanted
-    listed=$(grep -oE 'path = "(zbus|rustix|nix)::[^"]+"' "$config" | sed -e 's/path = "//' -e 's/"$//' | LC_ALL=C sort || true)
+    listed=$(grep -oE 'path = "(zbus|rustix|nix)::[^"]+"' "$config" | sed -e 's/path = "//' -e 's/"$//' \
+        | grep -Ev '^rustix::(fs|rand)::' | LC_ALL=C sort || true)
     wanted=$(for entry in "${SS_BAN_ENTRIES[@]}"; do printf '%s\n' "${entry%:*}"; done | LC_ALL=C sort)
     if [[ -z $listed ]]; then
         echo "secret-service: $config has no zbus, rustix or nix entry" >&2

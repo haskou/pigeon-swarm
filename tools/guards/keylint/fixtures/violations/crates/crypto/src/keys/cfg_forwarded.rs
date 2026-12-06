@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A `cfg` predicate that reaches the compiler through a macro (SL-PS796-r4 N1). The shipped shape: a
+//! A `cfg` predicate that reaches the compiler through a macro. The shipped shape: a
 //! release or other-platform branch calls a macro written outside `src/keys`, and the body or the call
 //! shows no `cfg(...)` the closed set could judge. Every `cfg` or `cfg_attr` identifier in a token
 //! stream must be followed by a readable group, and no attribute in a macro body may start with `$`.

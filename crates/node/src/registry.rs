@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailbox registry: which signed registration record a node holds for a
-//! mailbox id, and the version floor that outlives it (ADR 0021 section 2.3).
+//! The mailbox registry: which signed registration record a node holds for a mailbox id, and
+//! the version floor that outlives it (ADR 0021 section 2.3, spec §4.5). A removed mailbox
+//! leaves a *tombstone* with its highest version, so a replayed older record cannot register it
+//! again with a rotated-away write key.
 //!
-//! Spec §4.5: a mailbox is registered with a record signed by its own mailbox
-//! key. The registry holds the record (mailbox key, write key, version,
-//! signature) of every registered mailbox, and for a mailbox whose registration
-//! was removed a *tombstone*: the highest version it ever had. Without the
-//! tombstone a replayed older record would register the mailbox again with an
-//! older write key, for example the one rotated away from a blocked contact.
-//!
-//! The rules of a record (keys canonical, version above the floor, equal
-//! version only with identical bytes, signature) are `pigeon-crypto`'s
-//! [`MailboxRegistration::verify`]; `decide` adds the node owner's admission
-//! policy and the mailbox quota. Every adapter calls `decide` inside its
-//! atomic step, so the rules exist once and the check, the quota count and the
-//! write cannot be split by a concurrent caller.
-//!
-//! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's
-//! registry; [`MemoryMailboxRegistry`] is for unit tests.
+//! The rules of a record are `pigeon-crypto`'s, in two steps kept apart: the signature
+//! (`verify_before_lock`, run by every adapter before it takes its lock) and the floor
+//! (`decide_verified`, applied under the lock with the admission policy and the quota, and
+//! again inside the write transaction, which is the decision that stores). The second step
+//! takes a [`VerifiedMailboxRegistration`], a type only `pigeon-crypto` mints. A refusal and a
+//! repeat open no write transaction; a new version of a held mailbox is bounded per prefix by
+//! the `Register` rate and per mailbox by its commit bucket (`MailboxCommitBuckets`).
+//! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's registry;
+//! [`MemoryMailboxRegistry`] is for unit tests.
 
 use std::{
     collections::HashMap,
@@ -26,11 +21,19 @@ use std::{
 
 use pigeon_crypto::{
     error::MailboxRegistrationError,
-    mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor},
+    mailbox_registration::{
+        MailboxRegistration, RegistrationOutcome, VerifiedMailboxRegistration, VersionFloor,
+    },
 };
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
-use crate::{registration::AdmissionPolicy, store::StoreError};
+use crate::{
+    registration::{
+        AdmissionPolicy,
+        rate::{MailboxCommitBuckets, commit_clock},
+    },
+    store::StoreError,
+};
 
 /// What the registry holds for a mailbox id, owned (the borrowed form is
 /// [`VersionFloor`]).
@@ -69,6 +72,10 @@ pub enum RegisterRefusal {
     /// The mailbox is new here and the registry already holds the most
     /// mailboxes allowed; nothing was removed to make room.
     QuotaExceeded,
+    /// The record would be stored, but its mailbox has used the commits its
+    /// bucket allows for now; it can be sent again later. Answered
+    /// `QUOTA_EXCEEDED` on the wire, as the owner's retry is the same.
+    CommitRate,
     /// The record breaks a rule of ADR 0021 section 2.3 (version floor, equal
     /// version with other bytes, signature).
     Record(MailboxRegistrationError),
@@ -88,7 +95,7 @@ pub enum RegisterOutcome {
     Refused(RegisterRefusal),
 }
 
-/// What [`decide`] says the adapter must do, inside its atomic step.
+/// What [`decide_verified`] says the adapter must do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decision {
     /// Store the record for an id the registry did not hold (a tombstone, if
@@ -102,61 +109,105 @@ pub(crate) enum Decision {
     Refuse(RegisterRefusal),
 }
 
-/// The accept rule of a registry, shared by every adapter: the record against
-/// the floor and the signature, then admission for an id that is not held.
+/// A record whose signature verified, with its mailbox id.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SignedRecord {
+    mailbox_id: MailboxId,
+    verified: VerifiedMailboxRegistration,
+}
+
+impl SignedRecord {
+    /// The mailbox id derived from the record's mailbox key.
+    pub(crate) const fn mailbox_id(&self) -> &MailboxId {
+        &self.mailbox_id
+    }
+
+    /// The record, whose signature verified.
+    pub(crate) fn record(&self) -> &MailboxRegistration {
+        self.verified.record()
+    }
+
+    /// The record in the form `decide_verified` takes.
+    pub(crate) const fn verified(&self) -> &VerifiedMailboxRegistration {
+        &self.verified
+    }
+}
+
+/// The signature step of the accept rule: every adapter runs it first, before
+/// it takes its lock, and returns the refusal as the outcome of the
+/// registration (ADR 0021 section 2.3).
+///
+/// The mailbox id is hashed first, on every path, so a refusal costs the hash
+/// of an accepted record as well as its one signature check, whatever the
+/// answer (ADR 0021 section 2.14). A bad signature returns here: no floor is
+/// read, no lock is taken and no transaction opens. The floor of a record with
+/// a good signature is checked afterwards by [`decide_verified`], so a record
+/// that fails both checks is refused for its signature; both are `DENIED` on
+/// the wire, and a prober learns nothing from the order.
+///
+/// # Errors
+/// The [`RegisterOutcome`] to return when the signature does not verify.
+pub(crate) fn verify_before_lock(
+    record: &MailboxRegistration,
+) -> Result<SignedRecord, RegisterOutcome> {
+    let mailbox_id = record.mailbox_id();
+    let verified = record
+        .verify_signature()
+        .map_err(|error| RegisterOutcome::Refused(RegisterRefusal::Record(error)))?;
+    Ok(SignedRecord {
+        mailbox_id,
+        verified,
+    })
+}
+
+/// The accept rule of a registry after the signature, shared by every adapter:
+/// the record against the floor, then admission for an id that is not held.
+/// It does no signature work.
 ///
 /// `count_registered` returns the number of mailboxes held right now. It is
-/// called at most once, and only when the record is valid, is a new version,
-/// is for an id that is not held, and the owner admits new mailboxes: every
-/// refusal before that point (bad signature, floor, repeat, closed node) and a
-/// new version of a held record cost no count, so no refusal has a term that
-/// grows with the number of mailboxes (ADR 0021 section 2.14). A record for an
-/// id that is held is never counted against the quota or the admission switch;
-/// a record for an id with only a tombstone is a new mailbox again.
+/// called at most once, and only when the record is a new version, is for an id
+/// that is not held, and the owner admits new mailboxes: every refusal before
+/// that point (floor, repeat, closed node) and a new version of a held record
+/// cost no count. A record refused for the quota pays the count too, but the
+/// adapter keeps it (`SQLite`: the count of the last read and the
+/// `data_version` it was read at, so the refusal runs no scan under the store
+/// lock, ADR 0021 section 2.14). A record for an id that is held is never
+/// counted against the quota or the admission switch; a record for an id with
+/// only a tombstone is a new mailbox again.
+///
+/// `has_commit_token` asks the commit bucket of the mailbox (the adapter's
+/// `MailboxCommitBuckets`, for the version of the record). It is pure, and
+/// called only for a decision to store (`Insert` or `Replace`) after
+/// admission: a repeat or a refusal never reads the bucket, so an empty bucket
+/// changes no other answer. `false` makes the decision
+/// [`RegisterRefusal::CommitRate`]. The adapter charges the bucket after the
+/// commit and marks a `CommitRate` refusal, both under its lock, never here.
 ///
 /// # Errors
 /// The error of `count_registered`, when it is called and fails.
-pub(crate) fn decide(
-    record: &MailboxRegistration,
+pub(crate) fn decide_verified(
+    verified: &VerifiedMailboxRegistration,
     floor: &StoredFloor,
     count_registered: impl FnOnce() -> Result<u64, StoreError>,
     admission: AdmissionPolicy,
+    has_commit_token: impl FnOnce() -> bool,
 ) -> Result<Decision, StoreError> {
-    Ok(match verify_with_constant_work(record, floor) {
-        Err(error) => Decision::Refuse(RegisterRefusal::Record(error)),
-        Ok(RegistrationOutcome::Repeat) => Decision::Keep,
+    let decision = match verified.check_floor(&floor.as_floor()) {
+        Err(error) => return Ok(Decision::Refuse(RegisterRefusal::Record(error))),
+        Ok(RegistrationOutcome::Repeat) => return Ok(Decision::Keep),
         Ok(RegistrationOutcome::Newer) => match floor {
             StoredFloor::Held(_) => Decision::Replace,
             StoredFloor::Unset | StoredFloor::Tombstone { .. } => {
                 admit_new(count_registered, admission)?
             }
         },
+    };
+    let stores = matches!(decision, Decision::Insert | Decision::Replace);
+    Ok(if stores && !has_commit_token() {
+        Decision::Refuse(RegisterRefusal::CommitRate)
+    } else {
+        decision
     })
-}
-
-/// [`MailboxRegistration::verify`] with the signature work of an accepted
-/// record in every case.
-///
-/// `pigeon-crypto` checks the version before the signature, so a record
-/// refused for the version floor, for a tombstone or for the held version with
-/// other bytes would return before any signature work, and a prober that knows
-/// only a mailbox public key could tell by the response time that the node
-/// holds or held that mailbox (ADR 0021 section 2.3). After such a refusal the
-/// signature is verified anyway against no floor and the result is dropped, so
-/// every refusal of a record costs one signature check, like an accepted one.
-/// The answer does not change: the refusal stays the version refusal.
-fn verify_with_constant_work(
-    record: &MailboxRegistration,
-    floor: &StoredFloor,
-) -> Result<RegistrationOutcome, MailboxRegistrationError> {
-    let verdict = record.verify(&floor.as_floor());
-    // `InvalidSignature` is left out: `verify` reports it only after the
-    // signature check ran, so that refusal already cost the signature work.
-    if verdict.is_err_and(|error| error != MailboxRegistrationError::InvalidSignature) {
-        // `black_box` keeps the discarded check from being optimised away.
-        std::hint::black_box(record.verify(&VersionFloor::Unset)).ok();
-    }
-    verdict
 }
 
 fn admit_new(
@@ -175,7 +226,7 @@ fn admit_new(
     })
 }
 
-/// What `decide` means for the caller of the port.
+/// What `decide_verified` means for the caller of the port.
 pub(crate) const fn outcome_of(decision: Decision) -> RegisterOutcome {
     match decision {
         Decision::Insert => RegisterOutcome::Registered,
@@ -188,9 +239,10 @@ pub(crate) const fn outcome_of(decision: Decision) -> RegisterOutcome {
 /// Port: the registration record of each mailbox and the floor behind it.
 pub trait MailboxRegistry: Send + Sync {
     /// Applies the accept rule of ADR 0021 section 2.3 to `record` and stores
-    /// it when it passes. The floor lookup, the signature check, the quota count
-    /// and the write are one atomic step, so concurrent callers cannot store
-    /// two records of one version or overshoot the quota.
+    /// it when it passes. The signature is checked first, before the adapter
+    /// takes any lock; the decision that stores the record, the quota count and
+    /// the write are one atomic step, so concurrent callers cannot store two
+    /// records of one version or overshoot the quota.
     ///
     /// # Errors
     /// [`StoreError`] when the backend fails; nothing was changed.
@@ -231,7 +283,7 @@ pub trait MailboxRegistry: Send + Sync {
 
     /// How many mailboxes are registered (tombstones are not counted). It is
     /// the number the quota of [`MailboxRegistry::register`] compares against,
-    /// so the node status can report `registered/max` (PS-151).
+    /// so the node status can report `registered/max`.
     ///
     /// # Errors
     /// [`StoreError`] when the backend fails.
@@ -248,6 +300,7 @@ pub struct MemoryMailboxRegistry {
 struct MemoryState {
     records: HashMap<MailboxId, MailboxRegistration>,
     tombstones: HashMap<MailboxId, u64>,
+    commits: MailboxCommitBuckets,
 }
 
 impl MemoryState {
@@ -285,13 +338,32 @@ impl MailboxRegistry for MemoryMailboxRegistry {
         record: &MailboxRegistration,
         admission: AdmissionPolicy,
     ) -> Result<RegisterOutcome, StoreError> {
-        let mut state = self.state();
-        let mailbox_id = record.mailbox_id();
-        let floor = state.floor(&mailbox_id);
-        let decision = decide(record, &floor, || Ok(state.records.len() as u64), admission)?;
+        let signed = match verify_before_lock(record) {
+            Ok(signed) => signed,
+            Err(refusal) => return Ok(refusal),
+        };
+        let mut guard = self.state();
+        let mailbox_id = *signed.mailbox_id();
+        let floor = guard.floor(&mailbox_id);
+        let MemoryState {
+            records,
+            tombstones,
+            commits,
+        } = &mut *guard;
+        let version = signed.record().version();
+        let decision = decide_verified(
+            signed.verified(),
+            &floor,
+            || Ok(records.len() as u64),
+            admission,
+            || commits.has_token(&mailbox_id, version, commit_clock()),
+        )?;
         if matches!(decision, Decision::Insert | Decision::Replace) {
-            state.tombstones.remove(&mailbox_id);
-            state.records.insert(mailbox_id, *record);
+            tombstones.remove(&mailbox_id);
+            records.insert(mailbox_id, *signed.record());
+            commits.charge(&mailbox_id, commit_clock());
+        } else if decision == Decision::Refuse(RegisterRefusal::CommitRate) {
+            commits.mark_refused(&mailbox_id, version);
         }
         Ok(outcome_of(decision))
     }

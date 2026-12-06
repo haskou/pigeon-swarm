@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-device notice (ADR 0027): how this device notices a change of its
-//! own account's `DeviceList` that it did not make.
+//! own account's `DeviceList` that it did not make. The list names no signer
+//! and every device holds the seed, so "this device signed it" means nothing.
 //!
-//! The `DeviceList` names no signer, every device holds the seed, and
-//! reconcile re-signs changes it did not make, so "this device signed it"
-//! means nothing. Instead each profile keeps the **observed set**
-//! ([`observed_set::ObservedSet`]): every device key any verified own list has
-//! shown it, with its state. Every own list that reaches the device, on any
-//! path, goes through one **observation step**
+//! Each profile keeps the observed set ([`observed_set::ObservedSet`]). Every
+//! own list, on any path, goes through one observation step
 //! ([`transition::ObservedTransition::observe_received`]): a cheap evidence
 //! test before any signature, both signatures only when the list would change
-//! the set or raise a notice, then each change is classified into a notice
-//! ([`notice::OwnDeviceNoticeKind`]) unless it is the **intended change** of a
-//! gated operation on this device, which only the signature of the list it
-//! belongs to mints ([`intended::IntendedDeviceList`]). Whether a
-//! list displaces this device is judged on that list alone against the fixed
-//! anchor of the profile ([`anchor::OwnDeviceAnchor`]: the own key, its
-//! listing id and the baseline tombstone set), which the baseline
-//! constructors fix with the first observed set.
-//!
-//! The observed set is used for notices only: it never feeds a signature, an
-//! authorisation, a session or a list this device publishes. This module has
-//! no I/O; `pigeon-store` persists the set and the notices, and every one of
-//! its writers takes the [`transition::ObservedTransition`] that only this
-//! module makes.
+//! the set or raise a notice, then each change classified into a notice
+//! ([`notice::OwnDeviceNoticeKind`]) unless it is the intended change that only
+//! the list's own signature mints ([`intended::IntendedDeviceList`]).
+//! Displacement is judged per list against the fixed anchor
+//! ([`anchor::OwnDeviceAnchor`]). The set is for notices only. No I/O: every
+//! writer of `pigeon-store` takes the [`transition::ObservedTransition`] only
+//! this module makes. Notes: ADR 0027 section 10.2, `observation.rs`.
 
 pub mod anchor;
 pub mod error;
@@ -46,5 +36,7 @@ mod displacement_tests;
 mod intended_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod revoked_tests;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The helpers the modules of the own records tests share: the real profile and the record encoder.
+
+use pigeon_store::contacts::SignedRecord;
+use pigeon_store::database::Database;
+use pigeon_store::own_records::{Observed, OwnRecords, load, replace};
+
+/// The name the store keeps the record under; pinned here so a rename is a
+/// visible format change.
+pub(crate) const RECORD_NAME: &str = "own.records.v1";
+
+pub(crate) use crate::shared::Profile;
+
+pub(crate) fn records(doc: (u64, &[u8]), list: (u64, &[u8])) -> OwnRecords {
+    OwnRecords::new(
+        SignedRecord::new(doc.0, doc.1.to_vec()).unwrap(),
+        SignedRecord::new(list.0, list.1.to_vec()).unwrap(),
+    )
+}
+
+pub(crate) fn assert_holds(database: &Database, doc: (u64, &[u8]), list: (u64, &[u8])) {
+    let held = load(database).unwrap().expect("own records");
+    assert_eq!(held.identity_doc().version(), doc.0);
+    assert_eq!(held.identity_doc().bytes(), doc.1);
+    assert_eq!(held.device_list().version(), list.0);
+    assert_eq!(held.device_list().bytes(), list.1);
+}
+
+/// The stored value of a well-formed record, to edit.
+pub(crate) fn encoded(doc: (u64, &[u8]), list: (u64, &[u8])) -> Vec<u8> {
+    let profile = Profile::new();
+    replace(
+        &profile.database,
+        None,
+        &records(doc, list),
+        Observed::NoBaseline,
+    )
+    .unwrap();
+    profile.database.get(RECORD_NAME).unwrap().unwrap().to_vec()
+}

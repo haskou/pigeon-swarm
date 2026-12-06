@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-864 (ADR 0021 section 2.5): the private bytes of a `ReceivedWriteKey` leave the type
+// ADR 0021 section 2.5: the private bytes of a `ReceivedWriteKey` leave the type
 // only through the export of a received grant and sealed as a `WrappedReceivedWriteKey`.
 // The crate-private accessors and constructor and the field are out of reach; there is no
 // bytes getter and no constructor from raw bytes.

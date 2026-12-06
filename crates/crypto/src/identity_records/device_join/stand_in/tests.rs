@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stand-in for a missing device list (PS-595): it goes through the real
+//! The stand-in for a missing device list: it goes through the real
 //! decoder with real keys, fails like a real damaged row, and belongs to no
 //! real account.
 
@@ -86,7 +86,7 @@ fn damaged_stand_ins() -> Vec<(&'static str, StandInDeviceJoin)> {
         ),
         ("extended", make(&|bytes| bytes.push(0))),
         ("empty", make(&Vec::clear)),
-        ("format byte", make(&|bytes| bytes[0] = 0x02)),
+        ("format byte", make(&|bytes| bytes[0] = 0x01)),
         ("account", make(&|bytes| bytes[1] ^= 0x01)),
         ("count", make(&|bytes| bytes[HEADER_BYTES - 1] = 4)),
         ("state byte", make(&|bytes| bytes[entry_start + 34] = 0x09)),

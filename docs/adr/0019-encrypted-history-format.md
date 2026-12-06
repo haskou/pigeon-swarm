@@ -1,52 +1,59 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Proposed** (2026-10-24). **Custom construction, flagged for security-lead review** (spec §9; handbook
-  "Custom constructions are flagged for security-lead review"): it composes standard parts (HKDF-SHA256, AES-256-GCM,
+- Status: **Accepted** (2026-12-05; proposed 2026-10-24). **Custom construction** (threat model section 3; a custom
+  construction is always flagged for review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
-  Pigeon's own. The review checklist is section 5.
-- Date: 2026-10-24 (revision r2 the same day, after the security-lead review: padding is a rule, section 2.11)
-- Author: CE-PS074 (crypto-engineer) · Reviewer: security-lead
-- Card: PS-074. Criteria: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block
-  format, with a test vector; (2) the history object header carries a key version and a cipher id (ADR 0012 PQ-6).
-- Spec: `docs/architecture/v1-design.md` §3.1 and the decision-log row "Seed and password KDF values" (the history
-  key), §3.2 step 2 (the seed reaches a new device), §3.4 invariants 3 and 5, §3.5 (recovery from the seed),
-  §4.4 (swarms: "account state and history, encrypted with a key derived from the seed"; every stored object has a
-  key in the DHT key space), §4.5 (padding buckets), §4.8 (what each actor can learn)
-- Inputs: ADR 0001 §2.3 (the `HistoryKey` root and the registry of `pigeon.` strings) and §2.4 (vector 1); ADR 0004
-  (only `crates/crypto` holds cryptographic libraries); ADR 0002 implementation record PS-021 (AES-256-GCM through
-  libsignal's `signal_crypto`); ADR 0012 AG1 to AG9, registry rows V1 and V13, §2.9, PQ-6, Q1; ADR 0013 §3.2, §3.3,
+  Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
+  item and is recorded there. Format version 1 is built in `crates/crypto/src/history` (header,
+  seal, open, the padded-plaintext type and the vector tests). No code outside `crates/crypto` calls it, no history
+  object is uploaded, and the synchronisation is not built yet (sections 2.11 and 7). The local chat history of the SDK
+  (ADR 0028 section 2.10) is a different thing: it lives in the profile database and does not use this format.
+- Date: 2026-10-24
+- This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
+  a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
+- Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
+  device (ADR 0025 section 10 step 2); invariants 3 and 5 on secrets (ADR 0001 section 2.7.2); recovery from the seed
+  (ADR 0001 section 2.5.2); padding buckets (ADR 0021 section 2.0); what each actor can learn
+  ([threat model section 2](../security/threat-model.md#2-attacker-classes))
+- Inputs: ADR 0001 section 2.4.1 (the `HistoryKey` root and vector 1) and section 2.3.1 (the registry of `pigeon.` strings); ADR 0004
+  (only `crates/crypto` holds cryptographic libraries); ADR 0002 section 2.7.1, the wrap (AES-256-GCM through
+  libsignal's `signal_crypto`); ADR 0012 section 10.1 (AG1 to AG9), section 10.2 (rows V1 and V13), section 10.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
-- Non-goals: product code (implementation is follow-up F1); the history synchronisation protocol (where objects
-  live in the DHT, how a device lists them, deletion, the payload schema); a spec edit (section 8 proposes text for
-  the producer).
+- Where the values are: **the values of this page are in this ADR.** Three are also held elsewhere: the two registry
+  rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section 3.3) and row V13 (ADR 0012
+  section 10.2). Format version 1 is implemented in `crates/crypto/src/history`.
+- Non-goals: the history synchronisation protocol (where objects live in the DHT, how a device lists them, deletion,
+  the payload schema).
 
 ## 1. Context
 
-ADR 0001 §2.3 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 64 ASCII seed bytes, info = "pigeon.history.v1",
+ADR 0001 section 2.4.1 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 64 ASCII seed bytes, info = "pigeon.history.v1",
 L = 32)` and calls it a **root**: "the cipher, the object format and any sub-keys are fixed by the later history-format
 ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then it must not be used directly as an
-AEAD key". Spec §4.4 stores "account state and history, encrypted with a key derived from the seed" in the swarms, and
-§3.5 recovers them on a new device from the seed alone. ADR 0012 row V13 and PQ-6 require the object header to name a
+AEAD key". Account state and history are to be stored in the swarms, encrypted with a key derived from the seed (not built yet; the
+design of the synchronisation is not published yet; the design is planned for milestone M2.0c and the build for M2.10),
+and recovery ([ADR 0001 section 2.5.2](0001-seed-and-identity-derivation.md#252-recovery)) reads them on a new device from
+the seed alone. ADR 0012 section 10.2 row V13 and item PQ-6 (ADR 0012 section 4) require the object header to name a
 key version and a cipher id inside the authenticated bytes, with floors, a frozen vector and a downgrade test.
 
 Properties the format must have:
 
-1. **Only the account decrypts.** Every device of the account holds the seed (spec §3.2 step 2), so every device can
-   read and write; no node can (spec §3.4 invariant 5).
+1. **Only the account decrypts.** Every device of the account holds the seed (ADR 0025 section 10 step 2), so every device can
+   read and write; no node can (ADR 0001 section 2.7.2 invariant 5).
 2. **Recovery from the seed alone.** No random value that is not stored in the object itself may be needed to read
    it: a new device has the seed and the objects, nothing else.
 3. **Many objects for life under one root.** An account writes history objects for years; the nonce scheme must not
    run into a birthday bound.
 4. **Large objects.** Truncation, reordering, splicing between objects and extension must be detected.
 5. **Agility.** A new cipher or a new history key (`pigeon.history.v2`) is introduced by re-encryption with the same
-   seed and without a new account (ADR 0012 §2.4, §2.9).
+   seed and without a new account (ADR 0012 section 10.4; ADR 0012 §2.9).
 6. **Canonical bytes.** One plaintext, under one object id, has exactly one encoding; anything else is refused before
-   any key derivation or AEAD work (handbook engineering rules).
+   any key derivation or AEAD work (a rule of the project).
 7. **No exact length on the wire.** A swarm node sees the length of what it stores; every history object's plaintext is
-   padded before sealing (section 2.11), so the length a node sees is a padded one. The padding scheme is an open spec
-   value, and no object leaves the device before it is decided.
+   padded before sealing (section 2.11), so the length a node sees is a padded one. The padding scheme is an open
+   value (section 2.11), and no object leaves the device before it is decided.
 
 ## 2. Decision
 
@@ -54,7 +61,7 @@ Properties the format must have:
 
 ```
 HistoryKey_k   = HKDF-SHA256(salt = none, IKM = seed (64 ASCII bytes), info = root label of key version k, 32)
-                 key version 1: root label "pigeon.history.v1"  (ADR 0001 §2.3, unchanged)
+                 key version 1: root label "pigeon.history.v1"  (ADR 0001 section 2.4.1)
 object_id      = 32 bytes, fresh per encryption, hedged (ADR 0013 §3.2; section 2.4)
 header         = format_version (1) ‖ cipher_id (1) ‖ key_version (1) ‖ object_id (32)          35 bytes
 object_key     = HKDF-Expand(PRK = HistoryKey_k, info = "pigeon.history.object-key.v1" ‖ 0x00 ‖ header, 32)
@@ -70,15 +77,14 @@ also inside the HKDF `info` of the object key.
 
 **Cipher id 1 = AES-256-GCM** (NIST SP 800-38D; 96-bit nonce, 128-bit tag), through libsignal's own implementation
 `signal_crypto::Aes256GcmEncryption` / `Aes256GcmDecryption` at the pinned commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`
-(tag `v0.105.4`, ADR 0001 §2.8), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
-the root-key and database-key wraps (ADR 0002 record PS-021). Cipher id 1 names the whole suite, not only the block
+(tag `v0.105.4`, ADR 0001 section 2.8.1), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
+the root-key and database-key wraps (ADR 0002 section 2.7.1). Cipher id 1 names the whole suite, not only the block
 cipher: AES-256-GCM, the object key of section 2.3, the nonce of section 2.4 and the 65 536-byte chunk of section 2.6.
-A change to any of them is a new cipher id (ADR 0012 AG2).
+A change to any of them is a new cipher id (ADR 0012 section 10.1 AG2).
 
 Why AES-256-GCM:
 
-- It is already in the crate, through libsignal, so no new cryptographic dependency enters the graph (ADR 0004; the
-  handbook allows only libsignal, OpenMLS or crates fixed by an ADR). ADR 0012 F13 and its inventory row "History and
+- It is already in the crate, through libsignal, so no new cryptographic dependency enters the graph (ADR 0004; the project allows only libsignal, OpenMLS or crates fixed by an ADR). ADR 0012 F13 and its inventory row "History and
   account state in swarms" already assume it.
 - A 256-bit key leaves about 128 bits against Grover (ADR 0012 §2.9); no post-quantum change is needed.
 - `signal_crypto` is built on RustCrypto `aes` 0.9.3 and `ghash` 0.6.0 (read in `rust/crypto/src/aes_gcm.rs` at
@@ -97,7 +103,7 @@ label, and the content purpose derives one key per object from the header:
 
 | Level | Value | Derivation | Label (HKDF `info` prefix) | Bytes |
 |---|---|---|---|---|
-| Root | `HistoryKey_k` | HKDF-SHA256 over the seed, no salt (ADR 0001 §2.3) | `pigeon.history.v1` for key version 1 | 17 |
+| Root | `HistoryKey_k` | HKDF-SHA256 over the seed, no salt (ADR 0001 section 2.4.1) | `pigeon.history.v1` for key version 1 | 17 |
 | Purpose "object content" | `object_key` (one per object) | `HKDF-Expand(PRK = HistoryKey_k, info = label ‖ 0x00 ‖ header, L = 32)` | `pigeon.history.object-key.v1` | 28 |
 
 Rules:
@@ -110,9 +116,9 @@ Rules:
    Putting the header in the `info` binds the key to the cipher id and the key version as well as to the object id:
    the same object key is never used under two ciphers or two key versions.
 3. **A new purpose under `HistoryKey_k` gets a new label** `pigeon.history.<purpose>.v<N>` with the same shape
-   (`HKDF-Expand(HistoryKey_k, label ‖ 0x00 ‖ fixed-length context)`), registered in ADR 0001 §2.3 [A4] and in this
+   (`HKDF-Expand(HistoryKey_k, label ‖ 0x00 ‖ fixed-length context)`), registered in ADR 0001 section 2.3.1 and in this
    table by addendum. The expected next one is the locator of objects in the DHT key space, which belongs to the
-   history synchronisation card (F4); this ADR does not fix it.
+   history synchronisation work (F4); this ADR does not fix it.
 4. **Key versions.** A key version is a `u8` mapped to a root label by this table, never computed from the number:
 
    | Key version | Root label | State |
@@ -120,16 +126,16 @@ Rules:
    | 0 | — | reserved, never valid (below every floor) |
    | 1 | `pigeon.history.v1` | current |
 
-   Rotation (ADR 0012 V1 and V13) is a new row (`2` = `pigeon.history.v2`, the **same seed**), introduced by an ADR
+   Rotation (ADR 0012 section 10.2 V1 and V13) is a new row (`2` = `pigeon.history.v2`, the **same seed**), introduced by an ADR
    that says why. Writers then write the new version, a background rewrite re-encrypts every live object (a new
    object id each, section 2.4), readers keep both roots, and the floor rises when the window of section 2.9 closes.
    There is nothing to store: every `HistoryKey_k` is re-derived from the seed.
 5. **No per-epoch keys.** Every epoch key would be derivable from the seed by every device, by design (property 2), so
    epochs would give no forward secrecy and no exclusion of a revoked device; they would only add state. The
    per-object key already gives key separation between objects.
-6. **Revocation does not rotate the history key.** A revoked device kept the seed (spec §3.2 step 3: "the seed cannot
+6. **Revocation does not rotate the history key.** A revoked device kept the seed (ADR 0025 section 10 step 3: "the seed cannot
    be recalled") and can derive `pigeon.history.v2` as well as v1. Only a new account (a new seed) cuts it off. This
-   is a property of spec §3.5, stated in section 2.10.
+   is a property of ADR 0001 section 2.5.2, stated in section 2.10, and it is the residual that the threat model records in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
 
 ### 2.4 The object id and the nonces
 
@@ -139,7 +145,7 @@ a retry: always a new id) and is never the logical name of the content. The chun
 index (section 2.6), which is unique inside one object, and the object key is unique per object id, so no
 (key, nonce) pair is ever used twice as long as object ids do not repeat.
 
-**How the object id is made** (a new row of ADR 0013 §3.3, proposed in section 8 as row 22). It is hedged per
+**How the object id is made** (row 22 of the inventory of ADR 0013 section 3.3; ADR 0013 §3.3). It is hedged per
 ADR 0013 §3.2, bound to the plaintext as an AEAD nonce is (ADR 0013 goal G2):
 
 ```
@@ -188,7 +194,7 @@ Why each part:
 | 3 | 32 | `object_id` | any | Fresh per encryption (section 2.4) |
 
 **Every header byte is authenticated twice**: all 35 bytes are the AES-GCM additional data of every chunk, and all 35
-bytes are in the HKDF `info` of the object key (section 2.3 rule 2). This satisfies ADR 0012 AG1 (the version is
+bytes are in the HKDF `info` of the object key (section 2.3 rule 2). This satisfies ADR 0012 section 10.1 AG1 (the version is
 inside the bytes its own authenticator covers) and PQ-6 item 1 (key version and cipher id inside the AAD). Changing
 any header bit gives a different object key **and** a different AAD; the vector run checked all 280 single-bit flips
 of vector A's header and every one fails the tag check, both with the key re-derived from the edited header and with
@@ -199,8 +205,7 @@ the reader does not accept (section 2.7). That early read is only a parser selec
 authentication above (AG1).
 
 No other field: the plaintext length is implied by the object length (section 2.6), and the kind of payload
-(history segment, account state) is **inside** the plaintext, defined by the payload schema of the synchronisation
-card, so a node cannot read it (section 2.10). There is no reserved byte: a change is a new format version (AG2).
+(history segment, account state) is **inside** the plaintext, defined by the payload schema of the synchronisation work, so a node cannot read it (section 2.10). There is no reserved byte: a change is a new format version (AG2).
 
 ### 2.6 Chunk format
 
@@ -262,12 +267,11 @@ Size limits:
 - **Format ceiling: `2^32 − 1` plaintext bytes** (so at most 65 536 chunks; the `u32` length in the hedged `X` of
   section 2.4 sets it). It is a property of the format, not a product limit.
 - **Product cap: a validated configuration value** passed by the caller on every read and write, at most the format
-  ceiling; there is no default inside `crates/crypto` (handbook: configurable values live in validated files). The
-  value is not in the spec; it belongs to the synchronisation card (open point O1). The object size that a transport
+  ceiling; there is no default inside `crates/crypto` (a rule of the project: configurable values live in validated files). The
+  value is open (O1); it belongs to the synchronisation work. The object size that a transport
   may accept before reading the body follows from it:
   `max_object_len(cap) = 35 + cap + 16 · max(1, ceil(cap / 65536))`, checked by the transport before it downloads or
-  allocates (handbook engineering rule: "everything that arrives from the network is validated with size limits before
-  it is processed"; the spec has no such sentence in §4.4). The cap applies to the **padded** plaintext (section 2.11).
+  allocates (a rule of the project: "everything that arrives from the network is validated with size limits before it is processed"). The cap applies to the **padded** plaintext (section 2.11).
 
 Errors are one typed `thiserror` enum in `crates/crypto` (the names above), with no secret data and no echo of input
 bytes.
@@ -280,16 +284,16 @@ bytes.
    newest, AG4).
 3. Build the header, derive `object_key`, seal the chunks of section 2.6.
 4. **Write check:** open the object just written with the same reader before it leaves the device, as the wraps do
-   (ADR 0002 §2.5 step 5). A fault while sealing would otherwise lose history silently.
+   (ADR 0002 section 2.5.1 step 5). A fault while sealing would otherwise lose history silently.
 
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
-Secret types (spec §3.4 invariant 3, ADR 0001 §2.7): `HistoryKey` already is one. `object_key` is a new crate-private
-secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter, held in the
-locked-allocation port where `HistoryKey` is (ADR 0001 §2.7 rule 11). Plaintext buffers inside the crate are
-`Zeroizing`.
+Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
+secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Neither key is held in
+locked memory yet: the locked-allocation port of ADR 0001 section 2.7.1 rule 11 is not built yet
+(`crates/crypto/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
 
-### 2.9 Floors, coexistence window and downgrade (ADR 0012 AG1 to AG9)
+### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 
 | Rule | How this format meets it |
 |---|---|
@@ -298,14 +302,14 @@ locked-allocation port where `HistoryKey` is (ADR 0001 §2.7 rule 11). Plaintext
 | AG3 every verifier has a floor | `MIN_FORMAT_VERSION = 1`, `MIN_CIPHER_ID = 1`, `MIN_KEY_VERSION = 1`, constants next to the newest values with a compile-time `MIN ≤ NEWEST` assertion, as in `database_key.rs`. Raising one is a decision-log row and a release note |
 | AG4 writers write the newest, readers read the window | Writers use `FORMAT_VERSION = 1`, `CIPHER_ID = 1`, `KEY_VERSION = 1`; readers accept `[MIN, NEWEST]` of each |
 | AG5 negotiation never unauthenticated | No negotiation: only the account writes and reads its own objects |
-| AG6 format ratchet | No per-account ratchet: during a window objects of both versions are legitimately live until the rewrite reaches them, so "refuse v1 once v2 was seen" would refuse genuine objects. Downgrade is covered instead by the floor, by references that name the object id (step 6 of 2.7: a node cannot answer a reference with an older object) and by the synchronisation card's ratchet on its root object (O3). ADR 0012 §2.3 classes V13 as "data at rest", which has no ratchet |
+| AG6 format ratchet | No per-account ratchet: during a window objects of both versions are legitimately live until the rewrite reaches them, so "refuse v1 once v2 was seen" would refuse genuine objects. Downgrade is covered instead by the floor, by references that name the object id (step 6 of 2.7: a node cannot answer a reference with an older object) and by the synchronisation work's ratchet on its root object (O3). ADR 0012 section 10.3 classes V13 as "data at rest", which has no ratchet |
 | AG7 hybrid before replacement | Not applicable: symmetric only |
 | AG8 cost budgeted | Overhead per object: 35 + 16 · n bytes (51 bytes for an object of up to 64 KiB). CPU: one HKDF-Expand (one HMAC-SHA256 call over 65 bytes), one HMAC pass over the plaintext for the hedged object id, then AES-256-GCM |
 | AG9 frozen vector and downgrade test | Section 3 (frozen vectors A to E) and the tests of F1 below |
 
-**Coexistence window:** ADR 0012 Q1 (user decision 2026-10-23) lists history among the **local formats: readable for
+**Coexistence window:** ADR 0012 section 10.3 (Q1, decided on 2026-10-23) lists history among the **local formats: readable for
 24 months**. History objects sit on nodes, but only the account writes and reads them and the rewrite is local to the
-account, so ADR 0012 §2.3 classes them with data at rest; the window is 24 months from the release that starts
+account, so ADR 0012 section 10.3 classes them with data at rest; the window is 24 months from the release that starts
 writing the new version.
 
 **A version retired because it is broken is the exception.** If a cipher id, a key version or a format version is
@@ -317,7 +321,7 @@ floor rises only when the fix can ship that way (a device that still holds the p
 makes no promise to recover objects that exist only under the broken value). Raising a floor stays a decision-log row
 (AG3).
 
-**Downgrade tests the implementing card must have** (PQ-6 item 2 and the PQ-5 pattern):
+**Downgrade tests the implementation must have** (PQ-6 item 2 and the PQ-5 pattern):
 
 1. The frozen vectors A to D open to their plaintexts, and the writer reproduces them byte for byte with the object id
    and plaintext of the vector (a test-only entry that takes the object id).
@@ -335,16 +339,16 @@ makes no promise to recover objects that exist only under the broken value). Rai
    the type itself, which holds a `core::convert::Infallible` field in every build except `cfg(test)`, so no value of it
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
-   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/history_padded.rs`
-   until PS-775 derives it from the manifest tags.
+   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/it/history_padded.rs`
+   until a check derives it from the manifest tags (not built yet).
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
 **Who can decrypt and write:** whoever holds the seed. That is every device of the account (each received the seed
-when it was linked, spec §3.2 step 2), **including a revoked device**, which keeps its copy; and anyone who has the
+when it was linked, ADR 0025 section 10 step 2), **including a revoked device**, which keeps its copy; and anyone who has the
 written seed. Nothing else: the object key depends on `HistoryKey_k`, which depends only on the seed. A node never
-holds a key (spec §3.4 invariant 5). Revoking a device does not cut its history access, and no key rotation can
-(section 2.3 rule 6); only a new account does (spec §3.5). Integrity holds against everyone without the seed: a node
+holds a key (ADR 0001 section 2.7.2 invariant 5). Revoking a device does not cut its history access, and no key rotation can
+(section 2.3 rule 6); only a new account does (ADR 0001 section 2.5.2). Integrity holds against everyone without the seed: a node
 cannot forge, edit, truncate or splice an object; a holder of the seed can of course write valid objects.
 
 **What a swarm node sees** (metadata), from the format itself:
@@ -354,7 +358,7 @@ cannot forge, edit, truncate or splice an object; a holder of the seed can of co
 | `format_version`, `cipher_id`, `key_version` | The same for every account on one release; a key version above 1 says the account has been through a rotation |
 | `object_id` | 32 random bytes; it identifies the stored blob but links it to nothing else |
 | The **padded** object length | `padded_plaintext_len = len − 35 − 16·n`. Every plaintext is padded inside itself before sealing (section 2.11), so the node learns the padded size, not the exact one; how much the padded size hides depends on the padding scheme, which is an open spec value (O2). Until it is decided no object is sent to a node |
-| Everything the transport and the storage protocol show | The DHT key (locator) under which the object is stored, when it was written and read, the IP and `PeerId` of the writer and the readers, and whatever the write authorisation reveals. These are decided by the synchronisation card (F4), not here |
+| Everything the transport and the storage protocol show | The DHT key (locator) under which the object is stored, when it was written and read, the IP and `PeerId` of the writer and the readers, and whatever the write authorisation reveals. These are decided by the synchronisation work (F4), not here |
 
 **Not visible:** the plaintext, the kind of payload (it is inside the plaintext), any key, the seed, and the
 `AccountId` (the format carries no account-specific byte; two objects of the same account share nothing in their
@@ -363,15 +367,14 @@ headers except the version bytes everyone shares).
 ### 2.11 Padding (a rule of the format; the scheme is an open decision)
 
 **Rule.** The plaintext of **every** history object is padded **inside the plaintext** before it is sealed, so the node
-sees a padded size and not the exact one (spec §4.8). Padding is part of the plaintext, not of the container: the
+sees a padded size and not the exact one (threat model section 2). Padding is part of the plaintext, not of the container: the
 header, the chunking, the nonces, the tags and every vector in section 3 are unchanged, and the wire format does not
 change. This is a rule, not a recommendation:
 
 1. The writer of section 2.8 accepts only an already padded plaintext. In `crates/crypto` that is a type with no
    constructor from raw bytes outside the padding function, and the type is uninhabited in every build except
    `cfg(test)` (it holds a `core::convert::Infallible` field; section 2.9 test 6), so the compiler proves there is no
-   value and no other way in. The padding function that closes open decision O2 replaces that field by the real gate,
-   in the change that reviewers read. The vectors of section 3 seal fixed byte strings and test the container only; their
+   value and no other way in. The padding function that closes open decision O2 replaces that field by the real gate. The vectors of section 3 seal fixed byte strings and test the container only; their
    plaintexts are the "padded plaintext" of those tests.
 2. The padding must be **canonical and removable**: one logical payload has one padded form, the reader checks the
    padding bytes (for example all zero) and the length field before it hands anything out, and refuses anything else as
@@ -380,29 +383,109 @@ change. This is a rule, not a recommendation:
 3. The cap of section 2.7 and `max_object_len` count the padded size.
 4. The hedged object id of section 2.4 is computed over the padded plaintext.
 
-**Open decision (spec value, not decided here): the padding scheme and its bucket values.** The spec has no value for
-history objects: the buckets of §4.5 (4, 16, 64, 256 KiB) are sizes of the stored mailbox blob and are decided for
-messages only. The history synchronisation ADR (F4) must decide it with the producer or the user and record it in the
-spec decision log. Options it may weigh, listed without a choice: the mailbox buckets of §4.5 (4, 16, 64, 256 KiB; a
+**Open decision (value, not decided here): the padding scheme and its bucket values.** No value exists for history
+objects: the buckets of ADR 0021 section 2.0 (4, 16, 64, 256 KiB) are sizes of the stored mailbox blob and are decided
+for messages only. The decision is planned for milestone M2.0b and is recorded in this section; the history
+synchronisation design (F4) uses it. Options it may weigh, listed without a choice: the mailbox buckets of ADR 0021
+section 2.0 (4, 16, 64, 256 KiB; a
 history object larger than 256 KiB then needs another rule); a geometric bucket list of its own; Padmé (Ristenpart et al.),
 whose overhead is at most about 12 % and falls as the size grows; a fixed object size with the payload split across
 objects. Each trades overhead against how much of the size distribution a node can still observe.
 
-**No history object may be sent to a node before that decision is recorded.** F1 (the `history` module) builds the
-format and does not upload; F4 (synchronisation) and any later card that stores a history object on a node are blocked
+**No history object may be sent to a node before that decision is recorded.** F1 (the `history` module, built) builds the
+format and does not upload; F4 (synchronisation) and any later work that stores a history object on a node are blocked
 on the padding decision. A sender that cannot pad must not send.
 
-## 3. Test vectors (normative; frozen, ADR 0012 AG9)
+### 2.12 Module notes: the history of `crates/crypto`
+
+Each note holds the longer text of the module doc of the named file; the module doc keeps the purpose, the invariants and the anchor, and points here. These notes are the module docs as of 2026-11-30; where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
+
+**Module notes: `crates/crypto/src/history.rs`.**
+
+The header of an encrypted history object (ADR 0019 sections 2.5, 2.7 and 2.9).
+
+```text
+offset  length  field            values
+0       1       format_version   1 (0 reserved)
+1       1       cipher_id        1 = AES-256-GCM, 64 KiB STREAM chunks (0 reserved)
+2       1       key_version      1 = pigeon.history.v1 (0 reserved)
+3       32      object_id        any, fresh per encryption
+```
+
+`HistoryHeader` is the only way to hold these 35 bytes. It has private
+fields and no `Default`, and its two constructors (`HistoryHeader::parse`
+and `HistoryHeader::from_parts`) run the floor and the newest-value checks
+of ADR 0019 section 2.9, so a value that exists has passed them. Whatever
+derives a key from the header (`crates/crypto/src/history/keys.rs`) must take
+a `&HistoryHeader`, which makes it impossible to reach a key derivation with
+an unparsed or refused header (ADR 0019 section 2.7 step 9, ADR 0012 AG3 and
+AG4). This module itself derives nothing and names no hash, KDF or AEAD.
+
+The three version bytes are read here only to refuse what this build does not
+accept; the security decision is the authentication of the same bytes in the
+AAD and in the HKDF `info` (ADR 0019 section 2.5, ADR 0012 AG1).
+
+**Module notes: `crates/crypto/src/history/open.rs`.**
+
+Reading a history object (ADR 0019 section 2.7).
+
+The order of the checks is the security property: everything that can be
+decided from the bytes alone is decided first, and no key is derived until
+all of it passed.
+
+1. empty input: `Malformed`; 2. the format version on byte 0 alone; 3. fewer
+   than 35 bytes: `Malformed`; 4. the cipher id; 5. the key version (steps 1
+   to 5 are `HistoryHeader::parse`);
+6. the expected object id, if the caller has one;
+7. the body length against the canonical chunk layout, on the **full** object
+   length (`parse` ignores the bytes after the header);
+8. the plaintext length against the caller's cap and the format ceiling;
+9. only now: derive the keys and open the chunks in order, one
+   `AuthenticationFailed` for every chunk and every cause;
+10. the plaintext is returned only after every chunk, the final one included,
+    verified. `Aes256GcmDecryption::decrypt` writes the plaintext before the
+    tag is checked, so the buffer is a `Zeroizing` one that is wiped before
+    any error leaves.
+
+**Module notes: `crates/crypto/src/history/padded.rs`.**
+
+The padded plaintext, the only thing the history writer accepts (ADR 0019
+section 2.11 rule 1).
+
+Padding is a rule of the format: every history object is padded inside its
+plaintext before it is sealed, so a swarm node sees a padded size and not the
+exact one. `PaddedPlaintext` makes the rule a type. Its buffer is private
+to this module, it has no `Default`, no `From` or `Into` from bytes, strings
+or vectors, no `Deserialize`, and no `Debug`, `Display`, `Clone` or
+`Serialize`; so no code outside this module can build one.
+
+**Outside `cfg(test)` the type is uninhabited.** It holds a
+`core::convert::Infallible` field, so no value of it exists in a product
+build, whatever code is written in this module or in a cargo feature: the
+compiler refuses to build the missing field. A test build holds `()` there
+instead, which is what lets `for_test_vector` build one. The padding
+function replaces the uninhabited field by the real gate (ADR 0019 section 2.11 rule 1).
+
+**There is no production constructor yet, and that is intended.** The padding
+scheme and its bucket values are an open spec value (ADR 0019 section 2.11,
+O2). The padding function belongs in
+this module and is the only code that may call a private constructor.
+Until then the writer is unreachable from product code, which is what ADR
+0019 asks: "a sender that cannot pad must not send". The vector tests build
+one through a `#[cfg(test)]` constructor that does not exist in any other
+build and is not behind a cargo feature.
+
+## 3. Test vectors (normative; frozen, AG9)
 
 The full vectors, the per-chunk nonces and tags, and the negative cases are in
-`docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is ADR 0001 vector 1, `HK` and `R` are fixed
+`docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is vector 1 of ADR 0001 section 2.4.1, `HK` and `R` are fixed
 byte sequences; none of them is an account.
 
 Common values:
 
 ```
-seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01      (ADR 0001 vector 1)
-HistoryKey_1  aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637      (= ADR 0001 vector 1 "history OKM")
+seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01      (ADR 0001 section 2.4.1 vector 1)
+HistoryKey_1  aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637      (= ADR 0001 section 2.4.1 vector 1 "history OKM")
 ```
 
 Object id of vector A, by the hedged derivation of section 2.4:
@@ -462,18 +545,17 @@ verify and the 232-byte chunk read as final chunk 2 fails.
 **How the vectors were computed** (section 10 has the command):
 
 - Generator: a throwaway Rust program on the product stack, `hkdf` 0.13.0, `sha2` 0.11.1 and `signal-crypto` at
-  libsignal `b2a5c30` (`Aes256GcmEncryption`), built through `./dev` with `CARGO_TARGET_DIR=/tmp/ce-ps074-target`.
+  libsignal `b2a5c30` (`Aes256GcmEncryption`), built through `./dev` with a `CARGO_TARGET_DIR` under the container's `/tmp`.
   It also implements the reader of section 2.7 and checks every negative case of the vector file (the two extension cases included), two more bit-flip
   variants of the version bytes, the 280 header flips, and that vector E's tags do verify.
 - Independent oracle: Python 3 standard library HKDF (RFC 5869, checked on RFC 5869 A.1) **and** host OpenSSL 3.6.3
   `openssl kdf … HKDF` (`EXTRACT_AND_EXPAND` for `HistoryKey_1` and the object id, `EXPAND_ONLY` for each object key);
   AES-256-GCM from OpenSSL `enc -aes-256-ecb` (the hash key `H` and `E(K, J0)`) and `enc -aes-256-ctr` (the keystream
   from `J0 + 1`) with GHASH written in the oracle (SP 800-38D §6.3), checked on the NIST CAVP vector that `seal.rs`
-  uses. No libsignal, RustCrypto or `hkdf` code in the oracle. Result: 60 of 60 comparisons equal (history key,
-  hedged object id, and header, object key, length and SHA-256 of A to D, full bytes of A and B; and for the two
-  extension objects their length and SHA-256 and, with the oracle's own tag check, the first chunk that fails: chunk 0
-  for C, chunk 2 for D). Negative control: an oracle planted with the final flag always `0x00` gives 18 mismatches,
-  among them the extension checks.
+  uses. No libsignal, RustCrypto or `hkdf` code in the oracle. It compares the history key, the hedged object id, and
+  the header, object key, length and SHA-256 of A to D, the full bytes of A and B; and for the two extension objects
+  their length and SHA-256 and, with the oracle's own tag check, the first chunk that fails (chunk 0 for C, chunk 2
+  for D).
 
 HKDF cross-check with OpenSSL alone (host, no other tool):
 
@@ -491,24 +573,21 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 
 ## 4. Consequences
 
-- `HistoryKey` gets its first and only direct use, as the PRK of the object-key derivation; ADR 0001's "vector tests
-  only until the history card" for `HISTORY_LABEL` ends with F1.
-- Two new `pigeon.` strings must be registered (ADR 0001 §2.3 [A4], kind "HKDF info"):
+- `HistoryKey` has one direct use, as the PRK of the object-key derivation (`crates/crypto/src/history/keys.rs`).
+- Two new `pigeon.` strings are registered (ADR 0001 section 2.3.1, kind "HKDF info"):
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
-  (34 bytes, hedged derivation). Registering them is outside this card's paths (F2).
-- One new random value joins ADR 0013's inventory (proposed row 22, section 8).
-- The synchronisation card inherits four duties: locators, references that carry the object id, padding, and a rollback
+  (34 bytes, hedged derivation).
+- One new random value joins ADR 0013's inventory (row 22, ADR 0013 section 3.3).
+- The synchronisation work inherits four duties: locators, references that carry the object id, padding, and a rollback
   ratchet for unreferenced root objects (O2, O3, F4). Padding is a blocking one: no history object is sent to a node
   before the scheme is decided (section 2.11).
 - Cipher id 1 has no streaming writer (section 2.4): a writer holds the whole padded plaintext in memory, bounded by the
   product cap.
 - Recovery reads history with nothing but the seed: every value needed is either derived from it or stored in the
   object.
-- A revoked device keeps reading and writing history until the account is replaced (section 2.10); this is the
-  existing limitation of spec §3.2 step 3 and §3.5, not a new one, and the security documentation should say it
-  where it describes revocation.
+- A revoked device keeps reading and writing history until the account is replaced (section 2.10); this is the existing limitation of ADR 0025 section 10 step 3 and ADR 0001 section 2.5.2, not a new one, and the threat model says it as a residual in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
 
-## 5. Review checklist of the custom construction (for the security lead)
+## 5. Review checklist of the custom construction
 
 1. Expand-only HKDF with `HistoryKey_k` as PRK (RFC 5869 §3.3), `info = label ‖ 0x00 ‖ 35-byte header`: unique parse,
    binding of cipher id and key version into the key.
@@ -522,6 +601,28 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 8. Metadata of section 2.10 (padded size only), the padding rule of section 2.11 and the block on sending before the
    scheme is decided, and that a revoked device keeps access (no rotation can change it).
 9. The decision not to ratchet versions per account (section 2.9, AG6) and to rely on referenced object ids.
+
+**Review record (2026-12-05).** Every item was checked against `crates/crypto/src/history` (format version 1), its
+unit tests, `crates/crypto/tests/it/history_header.rs`, `crates/crypto/tests/it/history_padded.rs`, the compile-fail
+cases `crates/crypto/tests/ui/fail/padded_plaintext_*.rs` and the vector file. No item fails.
+
+| Item | Result | Evidence |
+|---|---|---|
+| 1 | Pass | `keys.rs`, `ObjectKey::expand`: `Hkdf::<Sha256>::from_prk(HistoryKey_k)` and `expand_multi_info` over the label, `0x00` and the 35 header bytes; the label holds no `0x00` and the header has a fixed length, so the 64-byte `info` has one parse. `ObjectKey::derive` takes a `&HistoryHeader` only (`pq6_tests.rs`, `the_object_key_entry_takes_a_parsed_header_only`). The root label comes from the table in `keys.rs`, `root_label`, never from the number. The object keys of vectors A to D equal the oracle values (`vector_tests.rs`, `the_object_keys_of_vectors_a_to_d_are_the_ones_of_the_file`) |
+| 2 | Pass | `seal.rs`, `seal_hedged`: one `object_id::fresh` per call, and the only public writer is `seal_object` (the entry that takes an object id exists under `cfg(test)` only). `chunks.rs`, `chunk_nonce`: seven zero bytes, the `u32` BE index, the final flag. `chunks.rs`, `check_plaintext_len` keeps the plaintext at most `2^32 − 1` bytes for the writer and the reader, so at most 65 536 chunks per key. Tests: `seal_tests.rs`, `the_same_plaintext_sealed_twice_gives_two_different_objects`; `chunks.rs`, `the_nonce_is_seven_zero_bytes_the_big_endian_index_and_the_final_flag` |
+| 3 | Pass | `chunks.rs`, `BodyLayout::from_body_len` refuses the three shapes of section 2.7 step 7; `a_body_length_is_accepted_exactly_when_some_plaintext_seals_to_it` compares every body length up to two full chunks plus 40 bytes with the set the writer can produce. `vector_tests.rs`, `vector_e_is_malformed_before_any_key_derivation_although_its_tags_verify` (the derivation counter does not move). Truncation and extension: `the_extension_objects_of_the_file_fail_authentication` and the `negative` cases run by `tests/it/history_header.rs` |
+| 4 | Pass | `seal.rs`, `seal_chunks` and `open.rs`, `open_chunks` pass the 35 header bytes as the AAD of every chunk. `pq6_tests.rs`, `every_header_bit_flip_fails_the_aead_in_all_560_runs` (280 flips, each with the re-derived key and with the original key, after an unedited control that opens); `tests/it/history_header.rs`, `the_280_header_flips_are_refused_by_the_public_reader` |
+| 5 | Pass | `open.rs`, `check_before_any_key` runs steps 1 to 8 (`HistoryHeader::parse`, the expected object id, `BodyLayout`, the cap) before `Seed::history_key`. `pq6_tests.rs`, `no_key_is_derived_for_any_object_refused_before_step_nine`, with its positive control `the_derivation_counter_counts_a_successful_open_and_a_failed_tag`. Every failed tag gives `AuthenticationFailed`; no variant of `error.rs` carries an input byte (`tests/it/history_header.rs`, `the_errors_name_the_problem_and_carry_no_input_byte`) |
+| 6 | Pass | `open.rs`, `open_chunks`: one `Zeroizing` buffer, reserved once to the exact plaintext length (no reallocation leaves a copy), decrypted in place, returned only after the final chunk's `verify_tag`; any error drops and wipes it. `seal.rs`, `seal_chunks` builds the cipher before a chunk is copied in, into a buffer reserved to the exact object length; the write check reads back into a `Zeroizing` buffer. Both keys hold a `Secret` (a box of `Zeroizing`), bound to the field types by `keys.rs`, `field_type_bindings`; neither has `Debug`, `Display`, `Clone` or `Serialize`. The object key's bytes leave the type only through `ObjectKey::expose`, which is `pub(super)` and feeds the AEAD; the type cannot be named outside the `history` module, so the privacy rule of the compiler, not a `trybuild` case, is what keeps it inside (F1) |
+| 7 | Pass | `object_id.rs`, `fresh` calls `random::hedged_pieces` with `X` = the length-prefixed whole padded plaintext and the 19-byte `context` (three version bytes, the process start time, the counter); `R` comes from `draw_nonzero_r`, which aborts on an all-zero value. `seal_tests.rs`, `under_a_constant_r_the_object_id_follows_the_plaintext_the_key_and_the_context` and `two_seals_under_a_planted_constant_r_still_get_distinct_ids_from_the_counter`; the oracle value of vector A in `vector_tests.rs`, `the_object_id_of_vector_a_is_the_hedged_derivation_of_the_file` |
+| 8 | Pass | `padded.rs`: `PaddedPlaintext` holds an `Infallible` field outside `cfg(test)`, checked by the probe `match padded.never {}` and by the compile-fail cases, so `seal_object` cannot be called in a product build and no history object can be made or sent. No crate outside `crates/crypto` calls the module (the chat history of ADR 0028 section 2.10 is another store). The node sees the header and the padded length only (section 2.10). A revoked device keeps access: every key version derives from the seed alone (`keys.rs`, `root_label`), the residual of threat model section 2.6 |
+| 9 | Pass | `open.rs`, `open_object` takes the expected object id and refuses another one with `ObjectIdMismatch` before any key (step 6). The floors are `VersionWindow` constants in `history.rs`; a floor of `0` or above the newest value does not compile (`tests/ui/fail/version_window_floor_zero.rs`, `version_window_floor_above_newest.rs`). There is no per-account ratchet; the ratchet of root objects belongs to the synchronisation design (O3, F4) |
+
+Checks that apply to every custom construction: every refusal that the bytes and the caller's inputs decide costs no
+key derivation, and the plaintext buffer is allocated only after the cap check, at most the size of the object already
+held; there is no other entry (no transport, relay or outbound path calls the module yet, and the writer has no value to
+seal); no secret reaches an error, a log, the environment or the disk; every hashed or keyed input has one encoding (the
+fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
 
 ## 6. Alternatives rejected
 
@@ -542,46 +643,30 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 
 Open points (not decided here):
 
-- **O1. Product cap on the plaintext of one history object.** Not in the spec. The format takes it as a required,
-  validated configuration value (section 2.7). The synchronisation card proposes it; the producer or the user decides
-  it and the spec decision log records it. It does not change this format.
-- **O2. Padding scheme and bucket values for history objects. Open spec value; blocks sending.** Padding itself is a
+- **O1. Product cap on the plaintext of one history object.** Open. The format takes it as a required,
+  validated configuration value (section 2.7). The synchronisation work proposes it, and it is recorded with the padding decision (milestone M2.0b). It does not change this format.
+- **O2. Padding scheme and bucket values for history objects. Open value; blocks sending.** Padding itself is a
   rule (section 2.11): every plaintext is padded inside itself, so the wire format does not change. The scheme and the
-  values are not in the spec and are not chosen here; the options are listed in section 2.11. The history
-  synchronisation ADR (F4) decides it with the producer or the user and records it in the spec decision log. No history
-  object may be sent to a node before that.
+  values are not chosen here; the options are listed in section 2.11. The decision is planned for milestone M2.0b and is
+  recorded in section 2.11. No history object may be sent to a node before that.
 - **O3. Rollback of unreferenced objects.** An object reached by a reference is pinned by its object id (step 6 of
-  section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation
-  card puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
-  trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 AG6 does).
+  section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation work puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
+  trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 section 10.1 AG6 does).
 
-Follow-up cards (proposed):
+Follow-up work:
 
-| # | Title | Owner | Reviewer | Points |
-|---|---|---|---|---|
-| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the object-key secret type and for the padded-plaintext-only writer entry (section 2.11); no upload | crypto-engineer | security-lead | 5 |
-| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 §2.3 [A4] and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point ADR 0012 row V13 at this ADR (may be folded into F1 if its paths include those files) | crypto-engineer | security-lead | 1 |
-| F4 | History synchronisation ADR: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | sdk-engineer with crypto-engineer | security-lead | 3 |
+| # | Title | State |
+|---|---|---|
+| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
+| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
+| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
 
-## 8. Proposed text for other documents (for the producer; not edited here)
+## 8. What other documents hold of this ADR
 
-**Status:** card PS-382 applied the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and ADR 0012 row V13. The spec §4.8 row below is still pending (PS-383).
+The two registry rows `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1`
+in ADR 0001 section 2.3.1, row 22 in ADR 0013 section 3.3 and row V13 in ADR 0012 section 10.2. The threat model section 2 row below is still pending (it waits for the synchronisation design, F4).
 
-**ADR 0001 §2.3 [A4] registry**, two rows:
-
-| String | Bytes | Kind | Input it separates | Defined in | Use |
-|---|---|---|---|---|---|
-| `pigeon.history.object-key.v1` | 28 | HKDF info | HKDF-Expand of `HistoryKey` (PRK), `info = label ‖ 0x00 ‖ header (35)` | not yet in code (F1) | Per-object key of an encrypted history object (ADR 0019 §2.3) |
-| `pigeon.random.history-object-id.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` ‖ u32 BE len ‖ plaintext | not yet in code (F1) | Object id of an encrypted history object (ADR 0019 §2.4; ADR 0013 row 22) |
-
-**ADR 0013 §3.3, row 22:** History object id | 32 | not in code | — | Hedged, bound to the plaintext | `HK` / u32 BE
-len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE
-process start time (ms) ‖ u64 BE process counter | F1.
-
-**ADR 0012 §2.2, row V13:** "(format fixed by PS-074)" becomes "(format fixed by ADR 0019: format version, cipher id
-and key version bytes at offsets 0 to 2, all in the AAD and the object-key `info`)".
-
-**Spec §4.8, a row:** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
+**threat model section 2, a row (not applied yet):** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
 padded before sealing; the scheme is an open decision, ADR 0019 §2.11), its version bytes, its storage key, and when and from where it is written and read | The content and its kind, any key, the
 account it belongs to (unless the storage protocol reveals it, ADR 0019 §2.10).
 
@@ -604,32 +689,16 @@ account it belongs to (unless the storage protocol reveals it, ADR 0019 §2.10).
 Versions: libsignal `v0.105.4` (commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`, `signal-crypto` 0.1.0), `hkdf`
 0.13.0, `sha2` 0.11.1, Rust 1.99.1 in the `./dev` image, OpenSSL 3.6.3 and Python 3 on the host.
 
-The programs are in the repository under `internal/adr-vectors/0019/` (studio-internal, gitignored like `spikes/`
-and excluded from `just reuse`; never imported by any product crate): `main.rs` generator, `build.sh` container side,
-`make_json.py`, `oracle.py`, `reproduce.sh`. From the repository root, with an output directory of your own outside the
-repository:
+The programs are kept outside the public tree (never imported by any product crate): `main.rs` generator, `build.sh` container side,
+`make_json.py`, `oracle.py`, `reproduce.sh`. A maintainer who has them runs, from the repository root, with an output directory of its own outside the repository:
 
 ```sh
-sh internal/adr-vectors/0019/reproduce.sh "$PWD" <your output dir>
+sh <vector programs>/reproduce.sh "$PWD" <your output dir>
 ```
 
-It runs the generator through `./dev` with `CARGO_TARGET_DIR=/tmp/ce-ps074-target` inside the container and
+It runs the generator through `./dev` with a `CARGO_TARGET_DIR` under the container's `/tmp` and
 `--offline` (it writes to no shared volume and to nothing in the repository), rebuilds the vector file in the output
 directory and compares it byte for byte with `docs/adr/vectors/0019-history-v1.json`, then runs the oracle. Expected
 output: the generator's last line `done=ok`, "vector file: identical", "oracle: 60 PASS, ALL PASS". Cold build
 (`signal-crypto` with `libsignal-core` and their RustCrypto dependencies; the container's `/tmp` is fresh on every
-run, so every run is cold): about 6 to 10 seconds for the whole script on the studio machine (measured 2026-10-24).
-
-## 11. Compliance with the card
-
-| Criterion | Where |
-|---|---|
-| 1. The cipher | Section 2.2 (cipher id 1 = AES-256-GCM through `signal_crypto` at `b2a5c30`) |
-| 1. The labels of the subkeys derived from `pigeon.history.v1` | Section 2.3 (`pigeon.history.object-key.v1`, rules for further purposes, key-version table) and section 2.4 (`pigeon.random.history-object-id.v1`) |
-| 1. The block format | Section 2.6 (65 536-byte STREAM chunks, final flag, canonical form) and section 2.7 (parse order and size limits) |
-| 1. With a test vector | Section 3 and `docs/adr/vectors/0019-history-v1.json` (vectors A to E, 26 negative cases including extension), reproduced in section 10 |
-| 2. Header carries a key version and a cipher id (ADR 0012 PQ-6) | Section 2.5 (offsets 1 and 2, inside the AAD and the HKDF `info`); PQ-6 item 2 tests in section 2.9; PQ-6 item 3 vector in section 3 |
-
-## 12. Amendments
-
-None yet to this ADR. Card PS-382 (CE-PS382, 2026-10-24) applied the proposed text of section 8 to the other documents: the two ADR 0001 [A4] rows (amendment A16), ADR 0013 row 22 and ADR 0012 row V13. The spec §4.8 row stays pending (PS-383).
+run, so every run is cold).

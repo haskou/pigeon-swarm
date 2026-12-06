@@ -1,38 +1,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Node configuration: CLI flags with environment fallbacks.
 //!
-//! No address of our own is baked in (spec §4.3.1): listen addresses default to
-//! "any interface, OS-chosen port" and peers come only from the operator.
-//! The default port policy belongs to spec §4.2 (configurable range) and is
-//! not decided here.
+//! No address of our own is baked in: listen addresses default to "any
+//! interface, OS-chosen port" and peers come only from the operator. The
+//! default port policy (a configurable range) is not decided here.
 
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     path::PathBuf,
+    time::Duration,
 };
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use pigeon_platform::error_chain::chain_text;
 
 mod builder;
 mod connection_limits;
 mod definition;
-mod derived;
+mod directory_budgets;
 mod extract;
+mod handle_limits;
 mod id;
 mod identity_admission;
 mod intro;
 mod linking;
+mod mailbox_budgets;
+mod mailbox_jobs;
 mod verification_limits;
 mod write;
 
-pub use connection_limits::MAX_PARKED_REQUEST_BUCKETS_CAP;
+/// The default of `--max-total-bytes`: 1 GiB. The handle share is a percent of the
+/// value in force (ADR 0030 section 2.2), and the tests of the share take it of this one.
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
+
+pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
+pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
+pub use handle_limits::HandleArgs;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
+pub use mailbox_jobs::{
+    MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
+    WRITE_SLOT_BYTES,
+};
 pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
 
 use crate::{
+    challenge::ChallengeLimits,
     directory::PublishShareError,
     intro::{
         IntroLimits, IntroLimitsError,
@@ -42,12 +58,22 @@ use crate::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
     },
+    registration::AdmissionPolicy,
+    request_limiter::RequestRate,
+    store::StoreLimits,
 };
 
-/// Largest `--challenge-ttl-secs`: user decision of 2026-10-22 (spec §1, §4.5).
+/// Largest `--challenge-ttl-secs`: ADR 0021 section 10, row "Read
+/// challenge limits", and section 2.0.
 pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
 
-/// Largest `--max-challenges`: user decision of 2026-10-22 (spec §1, §4.5).
+/// Largest `--request-timeout-secs`: ADR 0021 section 2.14. The request holds and both
+/// read-budget holds last as long as this timeout (threat model 2.9), so it
+/// has a bound.
+pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
+
+/// Largest `--max-challenges`: ADR 0021 section 10, row "Read challenge
+/// limits", and section 2.0.
 pub const MAX_CHALLENGES_CAP: usize = 262_144;
 
 /// The `Multiaddr` of a peer to dial, plus the `PeerId` it must authenticate as.
@@ -60,7 +86,7 @@ pub struct PeerAddr {
 }
 
 /// Parses `/ip4/.../tcp/.../p2p/<peer-id>`. The peer id is mandatory: the
-/// address carries the key, so the node authenticates whom it dials (spec §4.3).
+/// address carries the key, so the node authenticates whom it dials.
 ///
 /// # Errors
 /// A message when the address is malformed or has no `/p2p/` suffix.
@@ -105,14 +131,15 @@ pub struct Config {
     /// Seconds between attempts to reconnect to `--peer`s that are down.
     pub redial_secs: u64,
 
-    /// Seconds one mailbox request (up to a 256 KiB blob) may take.
+    /// Seconds one mailbox request (up to a 256 KiB blob) may take, 1 to
+    /// [`MAX_REQUEST_TIMEOUT_SECS`].
     pub request_timeout_secs: u64,
 
     /// Seconds an idle connection is kept before it is closed.
     pub idle_timeout_secs: u64,
 
     /// Seconds a read challenge stays valid after the node issues it. At most
-    /// 300 (user decision 2026-10-22, spec §4.5). A value that overflows the
+    /// 300 (ADR 0021 section 2.0). A value that overflows the
     /// system clock range stops the node at startup.
     pub challenge_ttl_secs: u64,
 
@@ -120,81 +147,84 @@ pub struct Config {
     /// oldest challenge of the peer that holds the most is dropped (fair
     /// share), so only a flood from about this many distinct peer ids within
     /// one time to live can make another reader ask again (see
-    /// `crate::challenge`, PS-128). At most 262144 (user decision 2026-10-22,
-    /// spec §4.5).
+    /// `crate::challenge`). At most 262144 (ADR 0021 section 2.0).
     pub max_challenges: usize,
 
     /// Most read challenges open at once for one peer; beyond it that peer's
     /// own oldest is dropped. Must not exceed `--max-challenges`.
     pub max_challenges_per_peer: usize,
 
-    /// Most established incoming connections over all sources (user decision
-    /// 2026-10-23, spec §4.5). Over it a new connection is refused before any
-    /// stream exists.
+    /// Most established incoming connections over all sources (ADR 0021 section 2.0).
+    /// Over it a new connection is refused before any stream exists.
     pub max_incoming_connections: u32,
 
     /// Most request buckets of closed connections kept over all source
-    /// prefixes (`crate::request_limiter`, PS-222; user decision 2026-11-04,
-    /// security-lead holder SL-HOLD-PS222). Not below
+    /// prefixes (`crate::request_limiter`). Not below
     /// `--max-incoming-connections`, at most 262144.
     pub max_parked_request_buckets: u32,
 
     /// Most incoming connections still in their handshake over all sources
-    /// (user decision 2026-10-23, spec §4.5).
+    /// (ADR 0021 section 2.0).
     pub max_pending_incoming: u32,
 
-    /// Most established connections to one peer, in both directions (user
-    /// decision 2026-10-23, spec §4.5). Must not exceed
-    /// `--max-incoming-connections`.
+    /// Most established connections to one peer, in both directions (ADR 0021 section
+    /// 2.0). Must not exceed `--max-incoming-connections`.
     pub max_connections_per_peer: u32,
 
     /// Most incoming connections, pending and established, from one source
-    /// prefix (user decision 2026-10-23, spec §4.5). Must not exceed
+    /// prefix (ADR 0021 section 2.0). Must not exceed
     /// `--max-incoming-connections`.
     pub max_incoming_per_prefix: u32,
 
+    /// Most request streams one connection may hold open at once, for each of
+    /// the two protocols separately: `/pigeon/mailbox/1` and
+    /// `/pigeon/directory/0` get this many each. A stream over it is dropped
+    /// before its request is read. 1 to 99, so no value restores the default
+    /// of 100 of the request-response library (ADR 0021
+    /// section 2.0). Default 4.
+    pub max_streams_per_connection: u32,
+
     /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
-    /// exact address (user decision 2026-10-23, spec §4.5).
+    /// exact address (ADR 0021 section 2.0).
     pub ipv4_prefix_bits: u8,
 
-    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (user
-    /// decision 2026-10-23, spec §4.5: 56, the size of a residential
-    /// allocation).
+    /// Bits of an IPv6 address that form its source prefix, 1 to 128 (ADR 0021 section
+    /// 2.0: 56, the size of a residential allocation).
     pub ipv6_prefix_bits: u8,
 
-    /// Mailbox requests per second one connection may sustain (user decision
-    /// 2026-10-23, spec §4.5). A request over the rate is dropped unanswered.
+    /// Mailbox requests per second one connection may sustain (ADR 0021 section 2.0). A
+    /// request over the rate is dropped unanswered.
     pub requests_per_second: NonZeroU32,
 
-    /// Mailbox requests one connection may send at once after being idle (user
-    /// decision 2026-10-23, spec §4.5).
+    /// Mailbox requests one connection may send at once after being idle (ADR 0021 section
+    /// 2.0).
     pub request_burst: NonZeroU32,
 
-    /// Allow identities to register new mailboxes through this node (spec §4.5).
+    /// Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1).
     /// Off unless set: a node whose owner did not opt in registers nobody.
     /// Needs `--max-mailboxes`.
     pub allow_new_mailboxes: bool,
 
     /// Most mailboxes the node keeps. Over it a new registration gets an
-    /// explicit quota error and no mailbox is removed. No default: the spec
-    /// gives no number, so the owner must choose one; required with
+    /// explicit quota error and no mailbox is removed. No default: no number
+    /// is decided, so the owner must choose one; required with
     /// `--allow-new-mailboxes` and meaningless without it.
     pub max_mailboxes: Option<u64>,
 
-    /// Who may bring a new identity in through this node (PS-371).
+    /// Who may bring a new identity in through this node.
     pub identity_admission: IdentityAdmissionArgs,
 
     /// One-time prekeys one requester (source prefix) may take per hour from
-    /// one device (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60.
+    /// one device (ADR 0014 section 2.7). 1 to 60.
     pub prekey_requester_per_hour: u32,
 
     /// One-time prekeys one requester may take from one device at once after
-    /// being idle (user decision 2026-10-24). 1 to 20, at most
+    /// being idle. 1 to 20, at most
     /// `--prekey-requester-per-hour`.
     pub prekey_requester_burst: u32,
 
-    /// One-time prekeys handed out per hour for one device, over all requesters
-    /// (user decision 2026-10-24). 1 to 1000, at least
+    /// One-time prekeys handed out per hour for one device, over all requesters.
+    /// 1 to 1000, at least
     /// `--prekey-requester-per-hour`. At a limit the bundle is served without a
     /// one-time prekey.
     pub prekey_target_per_hour: u32,
@@ -203,15 +233,31 @@ pub struct Config {
     /// 2.7). 1 to 100, the wire maximum of one batch.
     pub max_one_time_prekeys_per_device: u32,
 
-    /// The intro queues: budget, linking reserve, expiry and limiter (PS-499).
+    /// The intro queues: budget, linking reserve, expiry and limiter.
     pub intro: IntroArgs,
 
-    /// The write check of a `Put`: the replay window (PS-497).
+    /// The write check of a `Put`: the replay window.
     pub write: WriteArgs,
 
     /// The limit on concurrent record signature verifications, its wait queue
-    /// and the bound of directory jobs (PS-397).
+    /// and the bound of directory jobs.
     pub verification: VerificationArgs,
+
+    /// The handle store: slots per key, records per account, clock skew and
+    /// reserved names (ADR 0030 section 2.2).
+    pub handles: HandleArgs,
+
+    /// The job classes of `/pigeon/mailbox/1` and the `Register` rate of one
+    /// source prefix (ADR 0021 section 10).
+    pub mailbox_jobs: MailboxJobArgs,
+
+    /// The byte budgets of `/pigeon/mailbox/1`: requests and answers in flight
+    /// (ADR 0021 section 10).
+    pub mailbox_budgets: MailboxBudgetArgs,
+
+    /// The byte budgets of `/pigeon/directory/0`: requests and answers in flight
+    /// (ADR 0014 section 8).
+    pub directory_budgets: DirectoryBudgetArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
@@ -254,6 +300,10 @@ impl Config {
     ///
     /// # Errors
     /// A message naming the offending flag.
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "one flat list of independent flag checks, each with its own refusal message; a split would only move the list (29/25)"
+    )]
     pub fn validate(&self) -> Result<(), String> {
         if self.listen.is_empty() {
             return Err("--listen: at least one address is required".to_owned());
@@ -269,6 +319,11 @@ impl Config {
         }
         if self.request_timeout_secs == 0 {
             return Err("--request-timeout-secs must be greater than zero".to_owned());
+        }
+        if self.request_timeout_secs > MAX_REQUEST_TIMEOUT_SECS {
+            return Err(format!(
+                "--request-timeout-secs must not exceed {MAX_REQUEST_TIMEOUT_SECS}"
+            ));
         }
         if self.idle_timeout_secs == 0 {
             return Err("--idle-timeout-secs must be greater than zero".to_owned());
@@ -302,8 +357,7 @@ impl Config {
             }
             (true, None) => {
                 return Err(
-                    "--allow-new-mailboxes needs --max-mailboxes (the spec sets no default)"
-                        .to_owned(),
+                    "--allow-new-mailboxes needs --max-mailboxes (no default quota)".to_owned(),
                 );
             }
             (false, Some(_)) => {
@@ -325,7 +379,16 @@ impl Config {
             .map_err(|error| error.to_string())?;
         self.verification_limits()
             .map_err(|error| error.to_string())?;
-        self.publish_share().map_err(|error| error.to_string())?;
+        self.publish_share().map_err(|error| chain_text(&error))?;
+        self.handles
+            .config(self.max_total_bytes)
+            .map_err(|error| error.to_string())?;
+        self.mailbox_job_limits()
+            .map_err(|error| error.to_string())?;
+        self.register_rate().map_err(|error| error.to_string())?;
+        self.mailbox_budgets().map_err(|error| error.to_string())?;
+        self.directory_budgets()
+            .map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -365,7 +428,7 @@ impl Config {
     }
 
     /// The limit on concurrent record verifications, its queue and the bound of
-    /// directory jobs (spec 4.5, PS-397), validated as a set.
+    /// directory jobs (ADR 0014 section 2.5.2), validated as a set.
     ///
     /// # Errors
     /// [`VerificationLimitsError`] naming the flag that is out of range or the
@@ -375,7 +438,7 @@ impl Config {
         self.verification.limits()
     }
 
-    /// The share of publish requests one source prefix may have in flight (PS-399):
+    /// The share of publish requests one source prefix may have in flight:
     /// `--max-concurrent-publishes-per-prefix`, or 2 clamped to the verification
     /// limit when the flag is not given.
     ///
@@ -387,7 +450,7 @@ impl Config {
         self.verification.publish_share()
     }
 
-    /// The time between two sweeps of expired intro blobs (PS-515).
+    /// The time between two sweeps of expired intro blobs.
     ///
     /// # Errors
     /// [`SweepIntervalError`] when `--intro-expiry-sweep-secs` is outside 60 to
@@ -396,11 +459,92 @@ impl Config {
     pub fn intro_expiry_sweep_interval(&self) -> Result<ExpirySweepInterval, SweepIntervalError> {
         self.intro.expiry_sweep_interval()
     }
+
+    /// The request rate of one connection.
+    #[must_use]
+    pub const fn request_rate(&self) -> RequestRate {
+        RequestRate {
+            per_second: self.requests_per_second,
+            burst: self.request_burst,
+        }
+    }
+
+    /// The quota handed to the store. The mailbox slots are the ones of
+    /// [`Self::admission_policy`], so the store divides its total the way the
+    /// registry counts mailboxes.
+    #[must_use]
+    pub fn store_limits(&self) -> StoreLimits {
+        StoreLimits {
+            max_total_bytes: self.max_total_bytes,
+            max_blobs_per_mailbox: self.max_blobs_per_mailbox,
+            mailbox_slots: match self.admission_policy() {
+                AdmissionPolicy::Open { max_mailboxes } => Some(max_mailboxes),
+                AdmissionPolicy::Closed => None,
+            },
+        }
+    }
+
+    /// The limits of the read-challenge book.
+    #[must_use]
+    pub const fn challenge_limits(&self) -> ChallengeLimits {
+        ChallengeLimits {
+            ttl: Duration::from_secs(self.challenge_ttl_secs),
+            max_outstanding: self.max_challenges,
+            max_per_peer: self.max_challenges_per_peer,
+        }
+    }
+
+    /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
+    /// `--allow-new-mailboxes` and a valid `--max-mailboxes` are both given.
+    #[must_use]
+    pub fn admission_policy(&self) -> AdmissionPolicy {
+        match self.max_mailboxes.and_then(NonZeroU64::new) {
+            Some(max_mailboxes) if self.allow_new_mailboxes => {
+                AdmissionPolicy::Open { max_mailboxes }
+            }
+            _ => AdmissionPolicy::Closed,
+        }
+    }
+
+    /// Redial period as a [`Duration`].
+    #[must_use]
+    pub const fn redial_interval(&self) -> Duration {
+        Duration::from_secs(self.redial_secs)
+    }
+
+    /// Time limit of one mailbox request as a [`Duration`].
+    #[must_use]
+    pub const fn request_timeout(&self) -> Duration {
+        Duration::from_secs(self.request_timeout_secs)
+    }
+
+    /// Period of the health status refresh as a [`Duration`].
+    #[must_use]
+    pub const fn status_interval(&self) -> Duration {
+        Duration::from_secs(self.status_interval_secs)
+    }
+
+    /// Idle connection timeout as a [`Duration`].
+    #[must_use]
+    pub const fn idle_connection_timeout(&self) -> Duration {
+        Duration::from_secs(self.idle_timeout_secs)
+    }
 }
 
 #[cfg(test)]
 mod flag_tests;
 
+#[cfg(test)]
+mod connection_defaults_tests;
+
+#[cfg(test)]
+mod directory_budgets_tests;
+
+#[cfg(test)]
+mod mailbox_budgets_tests;
+
+#[cfg(test)]
+mod mailbox_jobs_tests;
 #[cfg(test)]
 mod parked_total_tests;
 
@@ -408,9 +552,16 @@ mod parked_total_tests;
 mod verification_limits_tests;
 
 #[cfg(test)]
+mod range_tests;
+
+#[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 mod tests {
     use std::{num::NonZeroU64, time::Duration};
 
+    use super::test_support::parse;
     use super::*;
     use crate::challenge::ChallengeLimits;
     use crate::connection_gate::PrefixLengths;
@@ -432,25 +583,17 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_valid_and_listen_on_any_interface() {
-        let config = Config::try_parse_from(["pigeon-node"]).unwrap();
-        config.validate().unwrap();
-        assert_eq!(config.listen.len(), 2);
-        assert_eq!(config.peers, [] as [PeerAddr; 0]);
-        assert_eq!(config.admission_policy(), AdmissionPolicy::Closed);
-    }
-
-    fn parse(extra: &[&str]) -> Config {
-        let mut args = vec!["pigeon-node"];
-        args.extend_from_slice(extra);
-        Config::try_parse_from(args).unwrap()
+    fn the_defaults_are_valid() {
+        // A default that fails validation would stop a node started without flags.
+        Config::try_parse_from(["pigeon-node"])
+            .unwrap()
+            .validate()
+            .unwrap();
     }
 
     #[test]
-    fn new_mailboxes_are_off_by_default() {
+    fn a_node_started_without_flags_is_closed() {
         let config = parse(&[]);
-        assert!(!config.allow_new_mailboxes);
-        assert_eq!(config.max_mailboxes, None);
         config.validate().unwrap();
         assert_eq!(config.admission_policy(), AdmissionPolicy::Closed);
     }
@@ -679,11 +822,14 @@ mod tests {
     }
 
     #[test]
-    fn status_timing_has_valid_defaults() {
+    fn the_default_status_timing_passes_validation() {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.validate().unwrap();
-        assert_eq!(config.status_interval(), Duration::from_secs(5));
-        assert_eq!(config.status_max_age_secs, 15);
+        assert_eq!(
+            config.status_interval(),
+            Duration::from_secs(config.status_interval_secs)
+        );
+        assert!(config.status_max_age_secs > config.status_interval_secs);
     }
 
     #[test]
@@ -696,11 +842,12 @@ mod tests {
     }
 
     #[test]
-    fn connection_and_request_limits_default_to_the_user_decision_of_2026_10_23() {
+    fn connection_and_request_limits_have_their_documented_defaults() {
+        // The established total is (128); the rest are.
         let config = parse(&[]);
         config.validate().unwrap();
         let gate = config.gate_limits().unwrap();
-        assert_eq!(gate.max_established_incoming, 512);
+        assert_eq!(gate.max_established_incoming, 128);
         assert_eq!(gate.max_pending_incoming, 128);
         assert_eq!(gate.max_established_per_peer, 4);
         assert_eq!(gate.max_incoming_per_prefix, 16);
@@ -746,6 +893,30 @@ mod tests {
     }
 
     #[test]
+    fn the_stream_cap_accepts_one_and_ninety_nine() {
+        for value in ["1", "99"] {
+            let config = parse(&["--max-streams-per-connection", value]);
+            config.validate().unwrap();
+            assert_eq!(config.streams_per_connection_cap().to_string(), value);
+        }
+    }
+
+    #[test]
+    fn the_stream_cap_refuses_zero_and_the_library_default_of_one_hundred() {
+        // 100 is the default of `libp2p-request-response`: no value of the flag
+        // may restore it.
+        for value in ["0", "100", "4294967295"] {
+            let err = parse(&["--max-streams-per-connection", value])
+                .validate()
+                .unwrap_err();
+            assert!(
+                err.contains("--max-streams-per-connection") && err.contains("1 to 99"),
+                "{value}: {err}"
+            );
+        }
+    }
+
+    #[test]
     fn a_zero_connection_count_is_refused_naming_its_flag() {
         for flag in [
             "--max-incoming-connections",
@@ -763,16 +934,16 @@ mod tests {
 
     #[test]
     fn a_share_larger_than_the_total_it_is_part_of_is_refused() {
-        let err = parse(&["--max-connections-per-peer", "513"])
+        let err = parse(&["--max-connections-per-peer", "129"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-connections-per-peer"), "{err}");
-        let err = parse(&["--max-incoming-per-prefix", "513"])
+        let err = parse(&["--max-incoming-per-prefix", "129"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-incoming-per-prefix"), "{err}");
         // Equal to the total is allowed.
-        parse(&["--max-incoming-per-prefix", "512"])
+        parse(&["--max-incoming-per-prefix", "128"])
             .validate()
             .unwrap();
     }

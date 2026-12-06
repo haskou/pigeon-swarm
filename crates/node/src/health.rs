@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-node health`: is the node on this data directory alive, listening
-//! and able to write to its store? (PS-099)
+//! and able to write to its store?
 //!
 //! The decision is a pure function over the published [`NodeStatus`]
 //! ([`judge`]); [`check`] adds the file read. The command exits 0 only when
@@ -34,8 +34,8 @@ pub enum Unhealthy {
     #[error("the status file is oversized or not text")]
     StatusInvalid,
     /// The file is not a valid status.
-    #[error("the status file is malformed: {0}")]
-    StatusMalformed(StatusParseError),
+    #[error("the status file is malformed")]
+    StatusMalformed(#[source] StatusParseError),
     /// The node has not refreshed the status for too long.
     #[error("the status is {age_secs}s old (limit {max_age_secs}s): the node is stuck or gone")]
     Stale {
@@ -88,7 +88,7 @@ pub fn check(data_dir: &Path, now_unix_secs: u64, max_age_secs: u64) -> Result<(
 }
 
 /// Like [`check`], and hands back the healthy status so the caller can show
-/// its admission and mailbox counts (PS-151).
+/// its admission and mailbox counts.
 ///
 /// # Errors
 /// [`Unhealthy`], with the reason, for any way the node can fail the check.

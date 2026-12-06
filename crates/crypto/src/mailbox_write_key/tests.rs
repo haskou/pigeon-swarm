@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Behaviour of the write key with real keys.
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
+use crate::test_support::assert_zeroize_on_drop;
 
 fn key() -> MailboxWriteKey {
     MailboxWriteKey::generate_for_tests().expect("key")
@@ -14,8 +13,7 @@ fn key() -> MailboxWriteKey {
 
 #[test]
 fn a_write_key_is_zeroize_on_drop_heap_storage() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(MailboxWriteKey) -> CurveScalar = |key| key.0;
+    const _: fn(MailboxWriteKey) -> CurveScalar = |MailboxWriteKey(scalar)| scalar;
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<MailboxWriteKey>();

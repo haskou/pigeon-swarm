@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A derive or attribute macro that names a generator trait: refused, since
-//! the guard cannot see the `impl` it writes (PS-367).
+//! the guard cannot see the `impl` it writes.
 
 #[derive(Debug, RngCore)]
 struct Plain;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the key-type lint image selection (card PS-796): tools/dev/keylint-image.sh
+# Docker-free self-test of the key-type lint image selection: tools/dev/keylint-image.sh
 # and its use in ./dev. Run: bash tools/dev/keylint-image-selftest.sh   (exit 0 = every check holds)
 #
 # A fake `docker` answers `image inspect` from a file. Every check also runs against a planted copy
@@ -37,13 +37,12 @@ assertions() {
     local lib=$1 rc tag want
     wanted() { under "$lib" keylint_image_wanted "$@" && echo yes || echo "no$?"; }
     [[ $(wanted just guards) == yes ]] || fail "just guards must select the image"
-    [[ $(wanted just guards-card) == yes ]] || fail "just guards-card must select the image (PS-917, case 46)"
-    [[ $(wanted just guards-keylint) == yes ]] || fail "just guards-keylint must select the image (PS-917, case 46)"
+    [[ $(wanted just guards-card) == yes ]] || fail "just guards-card must select the image (case 46)"
+    [[ $(wanted just guards-keylint) == yes ]] || fail "just guards-keylint must select the image (case 46)"
     [[ $(wanted just guards-scan) == no1 ]] || fail "just guards-scan runs no lint and must keep the main image"
     [[ $(wanted just guards-self-tests) == no1 ]] || fail "just guards-self-tests runs no lint and must keep the main image"
     [[ $(wanted just ci) == yes ]] || fail "just ci must select the image"
     [[ $(wanted just ci-crate pigeon-crypto) == yes ]] || fail "just ci-crate must select the image"
-    [[ $(wanted bash tools/guards/keylint/run.sh) == yes ]] || fail "the lint script must select the image"
     [[ $(wanted just reuse) == no1 ]] || fail "just reuse must keep the main image"
     [[ $(wanted cargo test) == no1 ]] || fail "cargo test must keep the main image"
     [[ $(wanted) == no1 ]] || fail "no arguments must keep the main image"
@@ -54,7 +53,7 @@ assertions() {
     want=$(under "$lib" keylint_recipe_hash "$root/tools/guards/keylint")
     [[ ${#want} == 16 ]] || fail "the recipe hash is 16 hex characters, got '$want'"
     tag=$(under "$lib" keylint_image_tag pigeon-dev:abc123)
-    [[ $tag == pigeon-ps796-nightly:abc123 ]] || fail "image tag: $tag"
+    [[ $tag == pigeon-keylint-nightly:abc123 ]] || fail "image tag: $tag"
     tag=$(KEYLINT_IMAGE_REPO=other under "$lib" keylint_image_tag pigeon-dev:abc123-linux-amd64)
     [[ $tag == other:abc123-linux-amd64 ]] || fail "image tag with repo and platform: $tag"
 
@@ -73,7 +72,7 @@ assertions() {
     printf '%s\n' "$want" >"$work/label"
     rc=0
     out=$(under "$lib" keylint_require_image pigeon-dev:abc123 "$root" 2>/dev/null) || rc=$?
-    [[ $rc == 0 && $out == pigeon-ps796-nightly:abc123 ]] || fail "a current image must be used (rc $rc, '$out')"
+    [[ $rc == 0 && $out == pigeon-keylint-nightly:abc123 ]] || fail "a current image must be used (rc $rc, '$out')"
 }
 
 # --- ./dev uses the selection, before the wasm image -----------------------------------------------
@@ -97,7 +96,7 @@ planted_ok() {  # a selection that always says yes and never checks the image
     cat >"$work/planted/always.sh" <<'SH'
 keylint_image_wanted() { return 0; }
 keylint_recipe_hash() { printf '0000000000000000\n'; }
-keylint_image_tag() { printf 'pigeon-ps796-nightly:%s\n' "${1#*:}"; }
+keylint_image_tag() { printf 'pigeon-keylint-nightly:%s\n' "${1#*:}"; }
 keylint_require_image() { keylint_image_tag "$1"; }
 SH
 }

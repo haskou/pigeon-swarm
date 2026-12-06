@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one way to open the database of the directory records (PS-370): every
-//! record store opens the file through [`RecordDatabase::open`], which creates
-//! every table and every guard trigger in one fixed order, so the file never
-//! depends on which store the node opened first.
+//! The one way to open the database of the directory records: every record store opens
+//! the file through [`RecordDatabase::open`], which creates every table and guard
+//! trigger in one fixed order, so the file never depends on which store opened first.
 //!
-//! **Deletion is a helper's job (PS-767, decision D6 amended).** Every
-//! connection runs `PRAGMA recursive_triggers = ON`, so a `REPLACE` fires the
-//! same `DELETE` triggers as a plain `DELETE`; the guards, the helper flag and
-//! the lock that keeps a connection from switching them off are in
-//! [`super::delete_guard`].
+//! **Deletion is a helper's job.** Every connection runs `PRAGMA recursive_triggers =
+//! ON`, so a `REPLACE` fires the same `DELETE` triggers as a plain `DELETE`; the
+//! guards, the helper flag and the lock are in [`super::delete_guard`].
 //!
-//! **Two connections, so reads do not queue behind writes.** SQLite lets one
-//! writer at a time into the file; a write that waits for the lock (up to
-//! [`BUSY_TIMEOUT`], behind a slow publisher on another handle or another
-//! process) holds the mutex of its connection while it waits. A fetch does not
-//! need that lock (WAL readers never wait for a writer), so reads go through
-//! their own read-only connection and mutex and are served while a write waits.
+//! **Two connections, so reads do not queue behind writes.** SQLite lets one writer at
+//! a time in; a write that waits for the lock (up to [`BUSY_TIMEOUT`]) holds the mutex
+//! of its connection. A fetch does not need that lock (WAL readers never wait), so reads
+//! go through their own read-only connection and mutex.
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -81,10 +76,10 @@ impl RecordDatabase {
         let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         create_schema(&transaction)?;
         transaction.commit()?;
-        connection_lock::lock_writer(&writer)?;
-        let reader = connect(path)?;
+        connection_lock::lock_writer(&mut writer)?;
+        let mut reader = connect(path)?;
         reader.execute_batch("PRAGMA query_only = ON;")?;
-        connection_lock::lock_reader(&reader)?;
+        connection_lock::lock_reader(&mut reader)?;
         Ok(Self {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
@@ -99,7 +94,7 @@ impl RecordDatabase {
 
     /// The connection for writes. Hold it for the transaction only. The test
     /// build tells `probe::writer_held` once the mutex is held; the product
-    /// build above has no such call (PS-679).
+    /// build above has no such call.
     #[cfg(test)]
     pub(super) fn writer(&self) -> MutexGuard<'_, Connection> {
         let connection = lock(&self.writer);
@@ -134,12 +129,13 @@ fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
 }
 
 /// Every table and trigger, in the one order of the file: the `IdentityDoc` that
-/// the others are guarded by with the count of identities admitted through this
-/// node (PS-371), the `Profile`, the `DeviceList` with the triggers of both, the
+/// the others are guarded by, the handle records, the count of identities
+/// admitted through this node, the `Profile`, the `DeviceList` with the triggers of both, the
 /// bundle and prekey tables with their own, then the delete flag and the guards of
-/// every table (PS-767).
+/// every table.
 fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
     RecordTable::IdentityDoc.create(connection)?;
+    super::handle_entry::create_table(connection)?;
     super::identity_doc::create_admitted_table(connection)?;
     RecordTable::Profile.create(connection)?;
     device_list::create_table(connection)?;

@@ -4,10 +4,13 @@
 //! order of the ADR, sign the join and publish it with the `STALE` rounds of
 //! LV15, read again, until a verified served list settles the key. The rounds
 //! are the shared publication of the own list
-//! ([`crate::own_list::publish_own_device_list`], card PS-816); the decision
-//! of each round is `own_list::plan`.
+//! ([`crate::own_list::publish_own_device_list`], ADR 0025 section 2.8.4, A9,
+//! and ADR 0027); the decision of each round is `own_list::plan`.
 
-use pigeon_core::account::Account;
+use pigeon_core::{
+    account::Account,
+    own_list::standing::{Standing, standing_of},
+};
 use pigeon_crypto::{
     account::AccountId, error::RecordError, identity_records::identity_doc::VerifiedIdentityDoc,
 };
@@ -17,15 +20,12 @@ use super::super::{
 };
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{RecordCause, SdkError},
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, fetch_served, publish_own_device_list,
     },
     port::{DirectoryConnector, DirectoryNode},
-    profile::{
-        Profile,
-        own_records::{Standing, standing_of},
-    },
+    profile::Profile,
 };
 
 /// What the rounds of the decision ended with.
@@ -63,12 +63,13 @@ impl Unfinished {
             identity_doc,
             identity_doc_bytes,
             list: _,
+            environment: _,
         } = candidate;
         Self {
             account: Account::for_device(
                 seed,
-                profile.device_id(),
-                profile.device().registration_id(),
+                profile.crypto_device_id(),
+                profile.signer().registration_id(),
             ),
             account_id,
             node_address,
@@ -86,15 +87,22 @@ impl Unfinished {
         Ok(DirectoryClient::new(node))
     }
 
-    pub(super) fn context<'a>(&'a self, profile: &'a Profile) -> ListingContext<'a> {
-        ListingContext {
+    /// The listing context of `profile`.
+    ///
+    /// # Errors
+    /// [`SdkError::Crypto`] when the derived device key is not canonical.
+    pub(super) fn context<'a>(
+        &'a self,
+        profile: &'a Profile,
+    ) -> Result<ListingContext<'a>, SdkError> {
+        Ok(ListingContext {
             account: &self.account,
             account_id: &self.account_id,
             keys: self.identity_doc.keys(),
-            device_key: profile.device().auth_key(),
+            device_key: profile.signer().public_key()?,
             profile,
             identity_doc_bytes: &self.identity_doc_bytes,
-        }
+        })
     }
 }
 
@@ -108,6 +116,10 @@ impl Unfinished {
 /// when a refusal is not explained by a newer verified served list;
 /// [`RecoveryError::DeviceListMissing`] and [`RecoveryError::DeviceList`] for
 /// the served list; [`RecoveryError::Sdk`] for the profile and the transport.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`OwnListError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+)]
 pub(in crate::recovery) async fn settle<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
@@ -134,7 +146,7 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
         OwnListOutcome::KeyRevoked => Ok(Settled::KeyRevoked),
         // The rounds end on a served list that settles the key.
         OwnListOutcome::Published { .. } | OwnListOutcome::Settled { .. } => {
-            Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into())
+            Err(SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState)).into())
         }
     }
 }
@@ -149,9 +161,13 @@ pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
 ) -> Result<(), RecoveryError> {
-    let own_key = context.device_key.public_key().map_err(SdkError::from)?;
+    let own_key = context.device_key;
     let served = fetch_served(directory, context.profile, &context.subject()).await?;
-    match standing_of(served.devices(), context.profile.device_id(), &own_key) {
+    match standing_of(
+        served.devices(),
+        context.profile.crypto_device_id(),
+        &own_key,
+    ) {
         Standing::Absent => Ok(()),
         Standing::Revoked | Standing::Shared | Standing::Alone => {
             Err(RecoveryError::LeftoverIsListed)

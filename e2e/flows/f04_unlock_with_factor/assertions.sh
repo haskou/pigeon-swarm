@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04 and F05: the texts the CLI must show and the checks on one run (card
-# PS-023). Functions only, sourced by the flow.sh of both flows. Needs `pass`,
+# Flow F04 and F05: the texts the CLI must show and the checks on one run.
+# Functions only, sourced by the flow.sh of both flows. Needs `pass`,
 # `fail` and the helpers of parse.sh and cli.sh. The texts are the ones of ADR 0008
 # section 2.3 (the table and rule 1) and of the CLI (crates/cli/src/profile.rs and
 # credentials.rs), written out here on purpose: a changed text must fail the flow,
@@ -93,4 +93,55 @@ f04_check_profile_t2() {
   else
     fail "$c24_label: $c24_file has a locator-10: the profile is not T2 ($c24_dir)"
   fi
+}
+
+# The PASS lines that prove the canary scan and its controls ran. The exit code of
+# a run is 0 whenever no check failed, so a control whose call was deleted, or
+# skipped by a condition, printed nothing and nothing complained. This is the
+# closed list of what a run of F04 must print, each exactly once, in the words of
+# scan.sh and probe.sh; a new control is added here in the same change.
+f04_required_passes() {
+  cat <<'LIST'
+F04: a container with the flags of a CLI run sees the bus socket but no sidecar process, no process root of the keyring home and no other environment (S3)
+F04: the S3 probe control: with the sidecar's pid namespace shared the probe sees its daemons, keyring home and environments
+F04 canary: the profile files are collected and scanned with the disk
+F04 canary control: the scan finds a planted secret in stdout
+F04 canary control: the scan finds a planted secret in stderr
+F04 canary control: the scan finds a planted secret in logs
+F04 canary control: the scan finds a planted secret in password
+F04 canary control: the scan finds a planted secret in seed-in-logs
+F04 canary control: the raw scan finds the planted raw bytes of the T1 value
+F04 canary control: the raw scan does not find another value
+F04 canary control: the scan finds a planted secret in profile-copy
+F04 canary control: the scan finds a planted secret in capture-copy
+F04 canary: no secret in seed-stdout
+F04 canary: no secret in cli-stdout
+F04 canary: no secret in cli-stderr
+F04 canary: no secret in node-logs
+F04 canary: no secret in profile-files
+F04 canary: no secret in node-disk
+F04 canary: no secret in traffic
+LIST
+}
+
+# f04_missing_passes <ledger>: prints every line of [f04_required_passes] that the
+# ledger (one printed PASS text per line, written by `pass` of run.sh) does not hold
+# exactly once, and exits 1 when there is one; 2 when the ledger cannot be read, so
+# an unreadable ledger never passes.
+f04_missing_passes() {
+  mp4_ledger=$1
+  [ -r "$mp4_ledger" ] || { echo "f04_missing_passes: cannot read '$mp4_ledger'" >&2; return 2; }
+  mp4_bad=0
+  mp4_required=$(f04_required_passes) || return 2
+  while IFS= read -r mp4_line; do
+    [ -n "$mp4_line" ] || continue
+    mp4_count=$(grep -c -x -F -e "$mp4_line" "$mp4_ledger" || true)
+    if [ "$mp4_count" != 1 ]; then
+      printf '%s (printed %s times)\n' "$mp4_line" "$mp4_count"
+      mp4_bad=1
+    fi
+  done <<REQUIRED
+$mp4_required
+REQUIRED
+  [ "$mp4_bad" -eq 0 ]
 }

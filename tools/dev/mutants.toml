@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# cargo-mutants configuration of the group run (docs/dev.md, "Group-run mutants"). `just mutants` passes it to cargo-mutants with `--config tools/dev/mutants.toml`
+# (the recipe never passes `--no-config`). It lives here and not in `.cargo/` because the clippy-cfg guard refuses every entry of a `.cargo` folder.
+# `tools/` is a gate path (.forgejo/gate-paths.txt): an exclusion shrinks what is proved, so a change of this file is reviewed like a change of the gate.
+#
+# The grammar is closed and checked by `ms_config_check` of tools/dev/mutants-scope.sh, before any mutant stage: the one key
+# `exclude_re`, one single-quoted regex per line, and above every entry a comment line
+#     # reason: <why no test can tell this mutant apart from the code> (card PS-<number>)
+# A mutant name matches an entry as cargo-mutants prints it (`src/file.rs:12:5: replace f -> bool with true`). No other key is allowed
+# (`examine_*`, `exclude_globs`, `skip_calls`, a timeout key): each would shrink the scope in silence.
+exclude_re = [
+    # reason: the wasm32-only compile assertion of the Timer bound; cfg(target_arch = "wasm32") code is never built on the native test target, so no test can reach it (card PS-1648)
+    'crates/platform/src/timer\.rs:[0-9]+:[0-9]+: replace <impl Timer for std::rc::Rc<\(\)>>::sleep -> TimerSleep with Default::default\(\)',
+]

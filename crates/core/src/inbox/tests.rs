@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The established path of the inbox: a message that is not a first message is
-//! opened on the stored record a bound first message made (PS-484). The test
-//! reads that record back through the sessions port to play Bob's reply. Real
-//! libsignal sessions and real signed records; the sessions table is an
-//! in-memory map behind the same port the `SQLCipher` table implements.
+//! opened on the stored record a bound first message made. The test reads that
+//! record back through the sessions port to play Bob's reply. Real libsignal
+//! sessions and real signed records; the sessions table is an in-memory map
+//! behind the same port the `SQLCipher` table implements.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::{
+    account::claim::ClaimedPqKeyHash,
     device_auth::DeviceAuthKey,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    error::CryptoError,
+    identity_records::{
+        AccountKeys,
+        device_list::{RemoteDevice, VerifiedDeviceList},
+        identity_doc::VerifiedIdentityDoc,
+    },
+    mothers,
     registration_id::RegistrationId,
     session::{
         Session,
         record::{ExportedSessionRecord, SessionStoreFailure},
+        seen_base_key::{SeenBaseKey, SeenBaseKeys},
         stored::StoredSessions,
     },
 };
@@ -21,11 +29,15 @@ use pigeon_crypto::{
 use super::*;
 use crate::{
     frame,
+    inbox::ReceivingDevice,
     registration::{first_records, network_ids},
 };
 
-const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
+mod kind_rule;
+
+/// Alice is test account A, Bob test account B (`pigeon_crypto::mothers`).
+const ALICE_SEED: &[u8; 64] = mothers::provisioning_a();
+const BOB_SEED: &[u8; 64] = mothers::provisioning_b();
 
 struct TestClock;
 
@@ -41,7 +53,7 @@ fn clock() -> Arc<dyn Clock> {
 
 /// The sessions table in memory, behind the port of the real one.
 #[derive(Default)]
-struct MemorySessions(HashMap<String, Vec<u8>>);
+struct MemorySessions(std::collections::HashMap<String, Vec<u8>>);
 
 impl SessionRecordStore for MemorySessions {
     fn read_record(
@@ -51,7 +63,7 @@ impl SessionRecordStore for MemorySessions {
         let stored = self.0.get(address.as_str());
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-881): the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+            reason = "reviewed site: the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6)"
         )]
         let record = stored
             .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone())));
@@ -68,6 +80,17 @@ impl SessionRecordStore for MemorySessions {
     }
 }
 
+/// The seen-base-key table in memory, behind the port of the real one: the
+/// base keys the test committed.
+#[derive(Default)]
+struct MemorySeen(Vec<SeenBaseKey>);
+
+impl SeenBaseKeys for MemorySeen {
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        Ok(self.0.contains(base_key))
+    }
+}
+
 /// One device with its published records, verified as a receiver verifies them.
 struct Device {
     account: Account,
@@ -76,6 +99,8 @@ struct Device {
     list_bytes: Vec<u8>,
     list: VerifiedDeviceList,
     remote: RemoteDevice,
+    /// `remote` with the verified keys of its account.
+    peer: SessionPeer,
     bundle: pigeon_crypto::device_bundle::VerifiedDeviceBundle,
     private: Option<PrivatePrekeys>,
 }
@@ -94,6 +119,7 @@ fn device(seed: &[u8; 64]) -> Device {
     .unwrap();
     let list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
     let remote = list.active_device(account.device_id()).unwrap();
+    let peer = SessionPeer::new(doc.keys(), &remote).unwrap();
     let bundle = pigeon_crypto::device_bundle::VerifiedDeviceBundle::verify(
         &records.device_bundle,
         doc.keys(),
@@ -107,15 +133,35 @@ fn device(seed: &[u8; 64]) -> Device {
         list_bytes: records.device_list,
         list,
         remote,
+        peer,
         bundle,
         private: Some(records.private_prekeys),
     }
 }
 
-/// Alice's session with Bob and its first message, already framed and sealed.
+/// `text` as the one text entry of a payload envelope of version 1, the
+/// payload every device-bound message carries (`crate::payload`): the text
+/// body is the text version byte, then the text.
+fn text_envelope(text: &[u8]) -> Vec<u8> {
+    let mut envelope = vec![1, 0x01];
+    envelope.extend_from_slice(&u32::try_from(1 + text.len()).unwrap().to_be_bytes());
+    envelope.push(0x01);
+    envelope.extend_from_slice(text);
+    envelope
+}
+
+/// Alice's session with Bob and its first message of a text, already framed and
+/// sealed.
 fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
+    first_message_with(alice, bob, &text_envelope(b"first"))
+}
+
+/// Alice's session with Bob and a first message that carries `payload` (a
+/// payload envelope, built by hand), already framed and sealed.
+fn first_message_with(alice: &Device, bob: &Device, payload: &[u8]) -> (Session, Vec<u8>) {
     let mut session = Session::initiate_to_device_with_registration_id(
         &alice.account.identity().unwrap(),
+        alice.account.keys().unwrap(),
         alice.account.device_id(),
         alice.account.registration_id(),
         &bob.remote,
@@ -131,7 +177,7 @@ fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
         pending.binding(),
         &alice.doc_bytes,
         &alice.list_bytes,
-        b"first",
+        payload,
     )
     .unwrap();
     let ciphertext = pending
@@ -141,12 +187,19 @@ fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
 }
 
 fn envelope_of(sender: &Device, ciphertext: Vec<u8>) -> Vec<u8> {
+    let keys = sender.account.keys().unwrap();
     Envelope {
-        sender_identity: sender.account.identity().unwrap().public_key().unwrap(),
+        sender_identity: *keys.identity_public_key(),
+        sender_claim: claim_of(keys),
         sender_device: sender.account.device_id(),
         ciphertext,
     }
     .encode()
+}
+
+/// The claim an honest sender with `keys` writes: its own `pq_key_hash`.
+fn claim_of(keys: &AccountKeys) -> ClaimedPqKeyHash {
+    ClaimedPqKeyHash::from_bytes(*keys.pq_key_hash().as_bytes())
 }
 
 /// Bob's inbox and sessions table after he bound Alice's first message, and
@@ -154,15 +207,27 @@ fn envelope_of(sender: &Device, ciphertext: Vec<u8>) -> Vec<u8> {
 /// ratchet message. Bob's reply is sealed on the stored record (provenance
 /// `0x01`: `Session::encrypt` does not read it, the sdk gate does).
 fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
-    let alice = device(ALICE_SEED);
-    let mut bob = device(BOB_SEED);
+    established_between(ALICE_SEED, BOB_SEED, &text_envelope(b"first"))
+}
+
+/// [`established`] for the accounts of `alice_seed` and `bob_seed` (one seed
+/// twice is two devices of one account) and a first message of `first_payload`.
+fn established_between(
+    alice_seed: &[u8; 64],
+    bob_seed: &[u8; 64],
+    first_payload: &[u8],
+) -> (Device, Device, Inbox, MemorySessions, Session) {
+    let alice = device(alice_seed);
+    let mut bob = device(bob_seed);
     let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
     let mut sessions = MemorySessions::default();
-    let (mut at_alice, first) = first_message(&alice, &bob);
+    let mut seen = MemorySeen::default();
+    let (mut at_alice, first) = first_message_with(&alice, &bob, first_payload);
     let identity = bob.account.identity().unwrap();
     let bound = {
         let held = StoredSessions::new(
             &identity,
+            bob.account.keys().unwrap(),
             bob.account.device_id(),
             bob.account.registration_id(),
             &sessions,
@@ -170,16 +235,21 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
         );
         inbox
             .begin_first_message(
-                &identity,
-                bob.auth_key.public_key().unwrap(),
+                &ReceivingDevice::new(
+                    &identity,
+                    bob.account.keys().unwrap(),
+                    bob.auth_key.public_key().unwrap(),
+                ),
                 &first,
                 None,
                 &held,
+                &seen,
             )
             .unwrap()
-            .bind(&alice.remote)
+            .bind(&alice.peer)
             .unwrap()
     };
+    seen.0.extend(bound.fresh_state());
     bound.commit(&mut sessions).unwrap();
 
     let stored = sessions
@@ -188,9 +258,10 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
         .unwrap();
     let mut at_bob = Session::import_record(
         &identity,
+        bob.account.keys().unwrap(),
         bob.account.device_id(),
         bob.account.registration_id(),
-        &alice.remote,
+        &alice.peer,
         stored,
         clock(),
     )
@@ -204,28 +275,179 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
 #[test]
 fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
-    let padded = padding::pad(b"after the reply").unwrap();
+    let padded = padding::pad_ratchet(&text_envelope(b"after the reply")).unwrap();
     let ciphertext = at_alice.encrypt(&padded).unwrap();
     assert!(!session::starts_session(&ciphertext).unwrap());
     let sealed = envelope_of(&alice, ciphertext);
 
     let opened = inbox
-        .open_established(&bob.account, &sealed, &alice.remote, &mut sessions)
+        .open_established(
+            &bob.account,
+            &sealed,
+            &alice.peer,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
         .unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"after the reply");
     assert_eq!(opened.spent_one_time_prekey, None);
+    assert!(!opened.is_control());
+    assert_eq!(opened.provenance(), SessionProvenance::BoundNotConfirmed);
+}
+
+#[test]
+fn a_raw_payload_on_the_established_path_is_refused_and_the_record_is_kept() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    let before = sessions.0.get(address.as_str()).cloned();
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(b"a raw payload").unwrap())
+        .unwrap();
+    let sealed = envelope_of(&alice, ciphertext);
+
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &alice.peer,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
+
+    assert!(matches!(refused, Err(CoreError::PayloadEnvelope(_))));
+    assert!(before.is_some());
+    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
 }
 
 #[test]
 fn the_established_path_refuses_a_sender_the_envelope_does_not_name() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
-    let ciphertext = at_alice.encrypt(&padding::pad(b"x").unwrap()).unwrap();
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(&text_envelope(b"x")).unwrap())
+        .unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&bob.account, &sealed, &bob.remote, &mut sessions);
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &bob.peer,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
 
     assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
+}
+
+/// Alice's next ratchet message on the established session, in an envelope
+/// whose header `edit` changes; the envelope is otherwise Alice's own.
+fn established_blob_with(
+    alice: &Device,
+    at_alice: &mut Session,
+    edit: impl FnOnce(&mut Envelope),
+) -> Vec<u8> {
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(&text_envelope(b"edited header")).unwrap())
+        .unwrap();
+    let mut envelope = Envelope::decode(&envelope_of(alice, ciphertext)).unwrap();
+    edit(&mut envelope);
+    envelope.encode()
+}
+
+/// The peek names the classical identity key the envelope carries beside the
+/// account, and a foreign claim changes the account but not the key: the
+/// caller that tests for its own account compares `account_id`, never the key.
+#[test]
+fn a_peek_names_the_identity_key_of_the_envelope_and_the_account_its_claim_makes() {
+    let alice = device(ALICE_SEED);
+    let bob = device(BOB_SEED);
+    let (_, honest) = first_message(&alice, &bob);
+    let mut foreign = Envelope::decode(&honest).unwrap();
+    foreign.sender_claim = claim_of(&mothers::account_keys_b().unwrap());
+
+    let own = Inbox::peek_sender(&honest).unwrap();
+    let claimed_foreign = Inbox::peek_sender(&foreign.encode()).unwrap();
+
+    let alice_keys = alice.account.keys().unwrap();
+    assert_eq!(own.identity_key, *alice_keys.identity_public_key());
+    assert_eq!(own.account_id, *alice_keys.account_id());
+    assert_eq!(claimed_foreign.identity_key, own.identity_key);
+    assert_ne!(claimed_foreign.account_id, own.account_id);
+}
+
+/// The identity key and the device id are Alice's, the claim is Bob's
+/// `pq_key_hash`: the two name another account than Alice's, so the open
+/// stops before the record is read, while the same ciphertext under Alice's
+/// own claim opens (the session would decrypt it).
+#[test]
+fn an_established_blob_whose_claim_names_another_account_is_refused_with_sender_mismatch() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    let before = sessions.0.get(address.as_str()).cloned();
+    let foreign = claim_of(&mothers::account_keys_b().unwrap());
+    let sealed = established_blob_with(&alice, &mut at_alice, |envelope| {
+        envelope.sender_claim = foreign;
+    });
+
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &alice.peer,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
+
+    assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
+    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
+    let mut honest = Envelope::decode(&sealed).unwrap();
+    honest.sender_claim = claim_of(alice.account.keys().unwrap());
+    let opened = inbox
+        .open_established(
+            &bob.account,
+            &honest.encode(),
+            &alice.peer,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
+        .unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"edited header");
+}
+
+/// The identity key and the claim name Alice's account, the device id is 2,
+/// a device Alice's account does not hold: the open stops before the record
+/// of Alice's device 1 is read, while the same ciphertext under device 1
+/// opens.
+#[test]
+fn an_established_blob_of_another_device_id_of_the_same_account_is_refused_with_sender_mismatch() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    let before = sessions.0.get(address.as_str()).cloned();
+    let sealed = established_blob_with(&alice, &mut at_alice, |envelope| {
+        envelope.sender_device = DeviceId::new(2).unwrap();
+    });
+    assert_eq!(alice.remote.device_id().get(), 1);
+
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &alice.peer,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
+
+    assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
+    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
+    let mut honest = Envelope::decode(&sealed).unwrap();
+    honest.sender_device = alice.remote.device_id();
+    let opened = inbox
+        .open_established(
+            &bob.account,
+            &honest.encode(),
+            &alice.peer,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
+        .unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"edited header");
 }
 
 #[test]
@@ -234,7 +456,100 @@ fn an_unpadded_plaintext_on_the_established_path_is_refused() {
     let ciphertext = at_alice.encrypt(b"not padded").unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&bob.account, &sealed, &alice.remote, &mut sessions);
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &alice.peer,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
 
     assert!(matches!(refused, Err(CoreError::Padding(_))));
+}
+
+/// A sessions table over `inner` whose reads, or whose writes, fail: a fault of
+/// the store, whatever the cause (the database is busy, the file is not
+/// readable).
+struct FailingSessions<'inner> {
+    inner: &'inner mut MemorySessions,
+    reads_fail: bool,
+    writes_fail: bool,
+}
+
+impl SessionRecordStore for FailingSessions<'_> {
+    fn read_record(
+        &self,
+        address: &SessionRecordAddress,
+    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
+        if self.reads_fail {
+            return Err(SessionStoreFailure);
+        }
+        self.inner.read_record(address)
+    }
+
+    fn write_record(
+        &mut self,
+        address: &SessionRecordAddress,
+        record: &[u8],
+    ) -> Result<(), SessionStoreFailure> {
+        if self.writes_fail {
+            return Err(SessionStoreFailure);
+        }
+        self.inner
+            .0
+            .insert(address.as_str().to_owned(), record.to_vec());
+        Ok(())
+    }
+}
+
+/// A store that fails is a store failure and nothing else, so the receiver can
+/// keep the blob (it is not decided by the blob bytes): the record is not
+/// advanced by the open that failed, and the same message opens afterwards.
+#[test]
+fn a_store_fault_on_the_established_path_is_a_store_failure_and_the_record_is_kept() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    let before = sessions.0.get(address.as_str()).cloned();
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(&text_envelope(b"after the fault")).unwrap())
+        .unwrap();
+    let sealed = envelope_of(&alice, ciphertext);
+
+    for (reads_fail, writes_fail) in [(true, false), (false, true)] {
+        let mut faulty = FailingSessions {
+            inner: &mut sessions,
+            reads_fail,
+            writes_fail,
+        };
+        let refused = inbox.open_established(
+            &bob.account,
+            &sealed,
+            &alice.peer,
+            &mut faulty,
+            BlobSource::Mailbox,
+        );
+
+        assert_eq!(
+            refused.err(),
+            Some(CoreError::SessionRecord(SessionRecordError::StoreFailed)),
+            "reads fail: {reads_fail}, writes fail: {writes_fail}"
+        );
+        assert!(before.is_some());
+        assert_eq!(
+            sessions.0.get(address.as_str()).cloned(),
+            before,
+            "the record is byte-equal to what it was"
+        );
+    }
+
+    let opened = inbox
+        .open_established(
+            &bob.account,
+            &sealed,
+            &alice.peer,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
+        .unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"after the fault");
 }

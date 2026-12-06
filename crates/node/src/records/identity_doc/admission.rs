@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who may bring a new identity into a network through this node (spec §4.5,
-//! ADR 0014 sections 2.4 and 2.7, card PS-371).
+//! ADR 0014 sections 2.4 and 2.7).
 //!
 //! A first `IdentityDoc` of an unknown account, submitted by a client, needs the
 //! owner's "allow new identities", a free place under `max_identities`, and a
@@ -26,7 +26,7 @@ pub enum AdmissionRefusal {
     /// `REGISTRATION_CLOSED`: the owner does not allow new identities.
     RegistrationClosed,
     /// `NETWORK_NOT_LISTED`: the document lists none of the networks this node
-    /// serves (ADR 0014 section 2.4, amendment PS-353).
+    /// serves (ADR 0014 section 2.4).
     NetworkNotListed,
     /// `QUOTA_EXCEEDED`: the node already holds `max_identities` identities
     /// that entered through it.
@@ -91,7 +91,7 @@ impl IdentityAdmission {
     /// # Errors
     /// [`AdmissionRefusal::RegistrationClosed`] or
     /// [`AdmissionRefusal::NetworkNotListed`].
-    pub(super) fn judge_document(
+    pub(in crate::records) fn judge_document(
         &self,
         listed: &[NetworkId],
     ) -> Result<NonZeroU64, AdmissionRefusal> {
@@ -114,6 +114,6 @@ impl IdentityAdmission {
 }
 
 /// Whether `admitted` identities fill a quota of `max_identities`.
-pub(super) const fn is_full(admitted: u64, max_identities: NonZeroU64) -> bool {
+pub(in crate::records) const fn is_full(admitted: u64, max_identities: NonZeroU64) -> bool {
     admitted >= max_identities.get()
 }

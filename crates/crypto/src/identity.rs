@@ -132,15 +132,15 @@ impl IdentityPublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The `ZeroizeOnDrop` marker above is hand-written, so this test binds
     /// the field type: if the field stops being a `Secret<[u8; 32]>` (and so
     /// stops being wiped by `Secret`'s zeroizing block) this does not compile.
     #[test]
     fn identity_private_key_is_zeroize_on_drop_heap_storage() {
-        const _: fn(IdentityPrivateKey) -> CurvePrivateKey = |key| key.0;
+        const _: fn(IdentityPrivateKey) -> CurvePrivateKey =
+            |IdentityPrivateKey(private_key)| private_key;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<IdentityPrivateKey>();
         assert_eq!(PRIVATE_KEY_LEN, 32);

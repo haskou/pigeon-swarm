@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The boot tag of a T1 name (ADR 0008 section 2.10; holder SL-HOLD-PS966 F3, H4
-//! and note 5/4 item 5).
+//! The boot tag of a T1 name (ADR 0008 section 2.10).
 //!
 //! A `CreateItem` that the store has not run yet waits in a socket queue, and every
 //! queue dies with the boot: a name prepared in another boot can no longer land.
@@ -13,7 +12,8 @@
 use std::fs::File;
 use std::io::Read as _;
 
-use crate::keystore::{FactorSourceError, TemporaryReason};
+use super::locator::ItemName;
+use crate::keystore::{FactorSourceError, KeyLocator, NameBoot, TemporaryReason};
 
 /// Where the kernel names the current boot.
 const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
@@ -88,6 +88,30 @@ impl BootTag {
         Self(digits)
     }
 }
+
+/// See [`crate::keystore::boot_of_t1_name`]: the boot of `locator`, judged against
+/// the boot this process runs in. A boot id that cannot be read is no boot.
+pub(in crate::keystore) fn boot_of_t1_name(locator: &KeyLocator) -> NameBoot {
+    name_boot(locator.bytes(), BootTag::of_this_boot().ok().as_ref())
+}
+
+/// The boot of the name `locator` against `this_boot`. Only the one canonical
+/// encoding of a T1 locator has a boot field ([`ItemName::from_locator`]); any other
+/// bytes, and a missing boot of this process, are [`NameBoot::Unknown`], never
+/// [`NameBoot::AnotherBoot`].
+fn name_boot(locator: &[u8], this_boot: Option<&BootTag>) -> NameBoot {
+    let (Some(name), Some(this_boot)) = (ItemName::from_locator(locator), this_boot) else {
+        return NameBoot::Unknown;
+    };
+    if name.is_from_boot(this_boot) {
+        NameBoot::ThisBoot
+    } else {
+        NameBoot::AnotherBoot
+    }
+}
+
+#[cfg(test)]
+mod name_boot_tests;
 
 #[cfg(test)]
 mod tests {

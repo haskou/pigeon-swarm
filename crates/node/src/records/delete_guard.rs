@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What keeps a record row from being deleted or re-keyed outside the removal
-//! and purge helpers (PS-767, decision D6 amended), enforced by the database
-//! and not by reading the source.
+//! What keeps a record row from being deleted or re-keyed outside the removal and purge
+//! helpers, enforced by the database and not by reading the source.
 //!
-//! - **Guard triggers.** Every table of the file except the flag table gets a
-//!   `BEFORE DELETE` trigger and a `BEFORE UPDATE OF <primary key>` trigger that
-//!   abort unless the flag row is set. The tables are read from the schema when
-//!   the file is opened, so a table added later is guarded without a list to
-//!   update. A `REPLACE`, an `INSERT OR REPLACE`, an `UPDATE OR REPLACE` and a
+//! - **Guard triggers.** Every table of the file except the flag table gets a `BEFORE
+//!   DELETE` and a `BEFORE UPDATE OF <primary key>` trigger that abort unless the flag row
+//!   is set. The tables are read from the schema at open, so a new table is guarded without
+//!   a list to update. Changing a primary key moves a row without a delete, which is why
+//!   that has its own trigger. `REPLACE`, `INSERT OR REPLACE`, `UPDATE OR REPLACE` and a
 //!   column-level `ON CONFLICT REPLACE` all delete through the delete trigger
-//!   (the connection runs with `recursive_triggers` on, [`super::database`]);
-//!   changing a primary key moves a row without a delete, which is why that has
-//!   its own trigger.
-//! - **The flag.** [`with_deletes`] inserts the flag row inside the caller's
-//!   transaction, runs the body and deletes the row again whatever the body
-//!   returns, so a committed transaction never holds it and a rolled back one
-//!   loses it with the rows. The flag is a regular table: a SQLite trigger
-//!   cannot read a `TEMP` table.
-//! - **The lock.** [`super::connection_lock`] makes the connection refuse the
-//!   statements that would switch the guards off at run time, and the writes to
-//!   the flag table and the quota counter that the guards cannot see.
+//!   (`recursive_triggers` is on, [`super::database`]).
+//! - **The flag.** [`with_deletes`] inserts the flag row inside the caller's transaction,
+//!   runs the body and deletes the row whatever the body returns, so a committed transaction
+//!   never holds it. It is a regular table because a trigger cannot read a `TEMP` table.
+//! - **The lock.** [`super::connection_lock`] refuses the statements that switch the guards
+//!   off, and the writes to the flag table and quota counter that they cannot see.
 
 use rusqlite::Connection;
 

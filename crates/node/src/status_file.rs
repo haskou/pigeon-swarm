@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The status file on disk: the only I/O of the health mechanism (PS-099).
+//! The status file on disk: the only I/O of the health mechanism.
 //!
 //! The node replaces the file atomically (write a temporary file, then
 //! rename), so `health` never reads a half-written status. Reads are bounded

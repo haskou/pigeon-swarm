@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cases 21 to 25 of the holder note SL-HOLD-PS868 (card PS-868).
+//! The user file through the barrier and its temporary names.
 
 use std::fs;
 use std::io;
@@ -44,7 +44,7 @@ fn a_user_file_named_like_a_file_beside_a_profile_is_refused_and_the_file_stays(
     for tail in TAILS {
         for spelling in [tail.to_owned(), mixed_case(tail)] {
             let path = directory.path().join(format!("profile.db{spelling}"));
-            fs::write(&path, b"a file of the profile").unwrap();
+            crate::test_files::write(&path, b"a file of the profile").unwrap();
 
             assert!(refused(write_user_file(&path, b"a card")), "{spelling}");
             assert_eq!(fs::read(&path).unwrap(), b"a file of the profile");
@@ -60,8 +60,8 @@ fn a_user_file_named_like_a_file_beside_a_profile_is_refused_and_the_file_stays(
 fn a_user_file_at_a_database_with_a_lock_sidecar_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    fs::write(&database, b"the database").unwrap();
-    fs::write(directory.path().join("profile.db.lock"), b"").unwrap();
+    crate::test_files::write(&database, b"the database").unwrap();
+    crate::test_files::write(directory.path().join("profile.db.lock"), b"").unwrap();
 
     assert!(refused(write_user_file(&database, b"a card")));
 
@@ -73,16 +73,16 @@ fn a_user_file_at_a_database_with_a_lock_sidecar_is_refused() {
 fn a_symlink_to_a_file_beside_a_profile_is_refused_and_its_target_stays() {
     let directory = tempfile::tempdir().unwrap();
     let key_file = directory.path().join("profile.db.rootkey");
-    fs::write(&key_file, b"the key file").unwrap();
+    crate::test_files::write(&key_file, b"the key file").unwrap();
     let database = directory.path().join("profile.db");
-    fs::write(&database, b"the database").unwrap();
-    fs::write(directory.path().join("profile.db.lock"), b"").unwrap();
+    crate::test_files::write(&database, b"the database").unwrap();
+    crate::test_files::write(directory.path().join("profile.db.lock"), b"").unwrap();
     for (name, target) in [
         ("to-key-file.out", &key_file),
         ("to-database.out", &database),
     ] {
         let link = directory.path().join(name);
-        std::os::unix::fs::symlink(target, &link).unwrap();
+        crate::test_files::symlink(target, &link).unwrap();
 
         assert!(refused(write_user_file(&link, b"a card")), "{name}");
 
@@ -98,7 +98,7 @@ fn a_dangling_symlink_is_refused_and_no_file_appears() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing.out");
     let link = directory.path().join("dangling.out");
-    std::os::unix::fs::symlink(&missing, &link).unwrap();
+    crate::test_files::symlink(&missing, &link).unwrap();
 
     assert!(refused(write_user_file(&link, b"a card")));
 
@@ -123,4 +123,44 @@ fn an_ordinary_path_is_written_and_an_earlier_card_is_replaced() {
         write_user_file(&path, b"the second card").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"the second card", "{name}");
     }
+}
+
+/// The user file goes through the
+/// barrier, and its temporary is a name only this call creates. A file of the
+/// user that is named like a temporary of the card (`<card>.tmp`,
+/// `<card>.tmp-<n>`) is never removed or changed, and the write leaves no file
+/// of its own beside the card.
+#[test]
+fn a_user_file_write_changes_no_file_beside_it() {
+    use std::io::Write as _;
+
+    let directory = tempfile::tempdir().unwrap();
+    let card = directory.path().join("card.bin");
+    let mut planted = vec!["card.bin.tmp".to_owned()];
+    planted.extend((0..8).map(|number| format!("card.bin.tmp-{number}")));
+    for name in &planted {
+        let mut file = crate::key_files::create_new_private(&directory.path().join(name)).unwrap();
+        file.write_all(name.as_bytes()).unwrap();
+    }
+
+    write_user_file(&card, b"the card").unwrap();
+    write_user_file(&card, b"the second card").unwrap();
+
+    assert_eq!(fs::read(&card).unwrap(), b"the second card");
+    for name in &planted {
+        assert_eq!(
+            fs::read(directory.path().join(name)).unwrap(),
+            name.as_bytes(),
+            "{name}"
+        );
+    }
+    let mut left: Vec<String> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    let mut expected = planted.clone();
+    expected.push("card.bin".to_owned());
+    expected.sort();
+    assert_eq!(left, expected);
 }

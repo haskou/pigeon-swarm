@@ -8,14 +8,20 @@
 //! opened again on every read. A mailbox is read as an in-memory
 //! [`OwnMailbox`], which the store functions refuse (`OwnMailboxNotStored`), so
 //! nothing here can reach a database by mistake. After the draft is erased the
-//! vault holds nothing and every call fails with [`StoreError::NoProfile`].
+//! vault holds nothing and every call fails with [`KeyFileError::NoProfile`](pigeon_store::error::KeyFileError::NoProfile).
 
 use pigeon_crypto::{clock::Clock, mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_store::{
+    error::{MailboxError, StoreError},
+    own_mailboxes::OwnMailbox,
+};
 
 use super::secrets::{Registration, SealedMailbox, Secrets, Shared, locked};
-use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, sealed};
+use crate::{
+    identifiers::NetworkId as SdkNetworkId,
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault},
+};
 
 /// The mailbox keys of one draft.
 pub(super) struct MemoryVault {
@@ -34,7 +40,7 @@ fn find<'a>(secrets: &'a Secrets, network: &NetworkId) -> Option<&'a SealedMailb
 }
 
 /// The stored mailbox that `mailbox` was read from, or
-/// [`StoreError::OwnMailboxChanged`] when it is no longer that one (the
+/// [`MailboxError::OwnMailboxChanged`] when it is no longer that one (the
 /// compare of the store's compare-and-swap).
 fn current<'a>(
     secrets: &'a Secrets,
@@ -44,13 +50,12 @@ fn current<'a>(
         .mailboxes
         .get(mailbox.network())
         .filter(|sealed| sealed.is(mailbox))
-        .ok_or(StoreError::OwnMailboxChanged)
+        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
 }
 
-impl sealed::Sealed for MemoryVault {}
-
 impl MailboxVault for MemoryVault {
-    fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+    fn load(&self, network: &SdkNetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+        let network = network.as_proto();
         let secrets = locked(&self.shared);
         let root_key = secrets.root_key()?;
         find(&secrets, network)
@@ -58,7 +63,8 @@ impl MailboxVault for MemoryVault {
             .transpose()
     }
 
-    fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+    fn create(&self, network: &SdkNetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+        let network = network.as_proto();
         let mut secrets = locked(&self.shared);
         let root_key = secrets.root_key()?;
         if let Some(existing) = find(&secrets, network) {
@@ -83,7 +89,7 @@ impl MailboxVault for MemoryVault {
         let write_key = MailboxWriteKey::generate(root_key, clock)?;
         let advanced = current(&secrets, mailbox)?.advanced(root_key, &write_key)?;
         let opened = advanced.open(root_key, mailbox.network())?;
-        // The records of the version it leaves go with the step (PS-569).
+        // The records of the version it leaves go with the step.
         let network = mailbox.network();
         secrets
             .registrations
@@ -104,7 +110,7 @@ impl MailboxVault for MemoryVault {
         match secrets.registrations.get(&key) {
             None => Ok(None),
             Some(record) if record.mailbox_id == mailbox.mailbox_id() => Ok(Some(record.version)),
-            Some(_) => Err(StoreError::OwnMailboxMalformed),
+            Some(_) => Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed)),
         }
     }
 

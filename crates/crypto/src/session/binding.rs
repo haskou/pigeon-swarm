@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The CB1 session binding (ADR 0011 section 2.6, card PS-481): a signature by
-//! the initiating device's authentication key over the 190 bytes that name the
+//! The CB1 session binding (ADR 0011 section 2.6): a signature by the
+//! initiating device's authentication key over the 190 bytes that name the
 //! session state it started, so the responder can reply on that very state.
 //!
-//! Two sides, both here:
-//!
-//! - **Initiator** (rules I1 to I4): [`Session::session_binding`] is step one
-//!   and [`PendingBinding::seal`] step two. The pending value holds the session
-//!   mutably between the two, so the record cannot change in between, and the
-//!   seal checks that the sealed message names the signed base key before the
-//!   stored record moves.
-//! - **Responder** (rules V1 to V5): `UnboundFirstMessage::bind` in
-//!   `first_message` calls the crate-private `verify_for_responder`.
-//!
-//! The statement is `pigeon_proto::session_binding::session_binding_signed_bytes`,
-//! rebuilt from authenticated values by the verifier and never parsed. The
-//! signature is `XEdDSA` through [`DeviceAuthKey::sign`] and
-//! [`DeviceAuthPublicKey::verify`]; nothing new is signed, derived or drawn
-//! (ADR 0013 does not change). The signature is a transferable proof that the
-//! initiator's device started a session with the responder's device
-//! ("Deniability of contact" in the ADR): it is never logged, stored or
-//! forwarded, which is why it has its own type.
+//! Initiator (I1 to I4): [`Session::session_binding`] then
+//! [`PendingBinding::seal`], which holds the session mutably and checks the
+//! signed base key before the record moves. Responder (V1 to V5):
+//! `UnboundFirstMessage::bind` calls `verify_for_responder`. The statement is
+//! `pigeon_proto::session_binding::session_binding_signed_bytes`, rebuilt by
+//! the verifier from authenticated values, never parsed; `XEdDSA` through
+//! [`DeviceAuthKey::sign`] and [`DeviceAuthPublicKey::verify`], nothing new
+//! drawn (ADR 0013). The signature is a transferable proof of contact
+//! ("Deniability of contact"), so it has its own type and is never logged,
+//! stored or forwarded. Notes: ADR 0011 section 2.6.8, `session/binding.rs`.
 
 use std::fmt;
 
@@ -41,6 +33,7 @@ use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature
 use crate::error::{CryptoError, internal, map_protocol_error};
 use crate::framing;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
+use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use crate::keys::{CurvePublicKey, message as key_message, signature_scalar_is_canonical};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
@@ -86,7 +79,7 @@ pub enum BindingError {
 ///
 /// A type of its own because [`DeviceAuthSignature`] derives `Debug` and prints
 /// its 64 bytes: a `{:?}` of a frame or error struct would put a transferable
-/// proof of contact in a log (PS-490 finding F8). `Debug` here prints no bytes;
+/// proof of contact in a log. `Debug` here prints no bytes;
 /// there is no `Serialize` and no `Display`. Not secret, but never stored or
 /// forwarded once checked.
 #[derive(Clone)]
@@ -126,13 +119,36 @@ pub(super) struct Initiation {
     pub(super) own_device: DeviceId,
 }
 
+/// The id a binding statement names for one party: an account, or the
+/// linking temporary identity of a device being provisioned (ADR 0025
+/// §2.8.1). Both fill the same 32-byte field. Crate-private and with no
+/// conversion either way, so a temporary id never passes for an `AccountId`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PartyId {
+    /// An account, from verified state.
+    Account(AccountId),
+    /// A linking temporary identity, from a verified linking bundle or the
+    /// temporary identity itself.
+    LinkingTemporary(LinkingTemporaryId),
+}
+
+impl PartyId {
+    /// The 32 bytes of the statement field.
+    fn as_bytes(&self) -> &[u8; 32] {
+        match self {
+            Self::Account(account) => account.as_bytes(),
+            Self::LinkingTemporary(temporary) => temporary.as_bytes(),
+        }
+    }
+}
+
 /// The responder fields of a binding statement: the device a session was
 /// started with. Made only from a [`RemoteDevice`] (a verified `DeviceList`)
 /// or from a `VerifiedLinkingTarget` (a verified linking bundle, ADR 0025
 /// §2.8.1 amending ADR 0011 §2.6), the two verified sources rule I1 accepts.
 #[derive(Clone, Copy)]
 pub(super) struct Responder {
-    pub(super) account_id: AccountId,
+    pub(super) party: PartyId,
     pub(super) device_id: DeviceId,
     pub(super) key: DeviceAuthPublicKey,
 }
@@ -140,19 +156,21 @@ pub(super) struct Responder {
 impl From<&RemoteDevice> for Responder {
     fn from(device: &RemoteDevice) -> Self {
         Self {
-            account_id: *device.account_id(),
+            party: PartyId::Account(*device.account_id()),
             device_id: device.device_id(),
             key: *device.key(),
         }
     }
 }
 
-/// The two devices and the base key that a statement names.
+/// The two devices and the base key that a statement names. The initiator is
+/// always an account's device (it holds a `DeviceList`); the responder may be
+/// a temporary device.
 struct Parties<'a> {
     initiator_account: &'a AccountId,
     initiator_device: DeviceId,
     initiator_key: &'a DeviceAuthPublicKey,
-    responder_account: &'a AccountId,
+    responder: &'a PartyId,
     responder_device: DeviceId,
     responder_key: &'a DeviceAuthPublicKey,
     base_key: &'a [u8; BASE_KEY_BYTES],
@@ -164,7 +182,7 @@ fn statement(parties: &Parties<'_>) -> Result<[u8; SESSION_BINDING_SIGNED_BYTES]
         initiator_account_id: parties.initiator_account.as_bytes(),
         initiator_device_id: parties.initiator_device.get(),
         initiator_device_key: &parties.initiator_key.serialize(),
-        responder_account_id: parties.responder_account.as_bytes(),
+        responder_account_id: parties.responder.as_bytes(),
         responder_device_id: parties.responder_device.get(),
         responder_device_key: &parties.responder_key.serialize(),
         base_key: parties.base_key,
@@ -181,7 +199,9 @@ fn statement(parties: &Parties<'_>) -> Result<[u8; SESSION_BINDING_SIGNED_BYTES]
 pub(super) fn verify_for_responder(
     binding: &SessionBinding,
     initiator: &RemoteDevice,
-    responder: (&AccountId, DeviceId, &DeviceAuthPublicKey),
+    responder: &PartyId,
+    responder_device: DeviceId,
+    responder_key: &DeviceAuthPublicKey,
     base_key: &CurvePublicKey,
 ) -> Result<(), BindingError> {
     if !signature_scalar_is_canonical(&binding.0) {
@@ -192,9 +212,9 @@ pub(super) fn verify_for_responder(
         initiator_account: initiator.account_id(),
         initiator_device: initiator.device_id(),
         initiator_key: initiator.key(),
-        responder_account: responder.0,
-        responder_device: responder.1,
-        responder_key: responder.2,
+        responder,
+        responder_device,
+        responder_key,
         base_key: &base_key,
     })?;
     verify_statement(initiator.key(), &bytes, binding)
@@ -232,7 +252,7 @@ impl Session {
     /// device's id in it. The age check uses the session's injected clock and
     /// libsignal's public
     /// `has_usable_sender_chain(now, NotStale)`, so a stale start is refused
-    /// before anything is signed (PS-490 F7); no copy of libsignal's 30 days
+    /// before anything is signed; no copy of libsignal's 30 days
     /// lives here. Core puts [`PendingBinding::binding`] into the first-message
     /// frame and passes the padded plaintext to [`PendingBinding::seal`].
     ///
@@ -279,7 +299,7 @@ impl Session {
             initiator_account: &initiation.own_account,
             initiator_device: initiation.own_device,
             initiator_key: &own_key,
-            responder_account: &initiation.responder.account_id,
+            responder: &initiation.responder.party,
             responder_device: initiation.responder.device_id,
             responder_key: &initiation.responder.key,
             base_key: &base_key,

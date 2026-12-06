@@ -1,0 +1,11 @@
+error[E0603]: module `payload` is private
+ --> tests/ui/fail/linking_payload_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::payload::write_payload;
+  |                          ^^^^^^^ private module
+  |
+note: the module `payload` is defined here
+ --> src/linking.rs
+  |
+  |     CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
+  |                                                      ^^^^^^^

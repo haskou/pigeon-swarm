@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): a line that is not an entry.
+# Guard fixture: a line that is not an entry.
 # The guard must stop with an error, not pass.
 [workspace]
 resolver = "3"

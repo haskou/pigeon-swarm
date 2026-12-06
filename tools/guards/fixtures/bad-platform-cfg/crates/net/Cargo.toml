@@ -6,8 +6,5 @@ edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
-[dependencies]
-pigeon-platform = { path = "../platform" }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = "0.29"

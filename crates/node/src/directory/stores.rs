@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opening the record stores at node start-up (ADR 0014 sections 2.4, 2.7 and
-//! 2.10; cards PS-370, PS-371, PS-353).
-//!
-//! The four stores share one database file, `directory.db` in the data
-//! directory, and each opens it through the one helper of the records
-//! (`RecordDatabase::open`: WAL, `synchronous = FULL`, every table and guard
-//! trigger in one fixed order). They are wired as the records module documents:
-//! the `IdentityDoc` store is the `AccountKeyLookup` of the others and the
-//! `DeviceList` store purges bundles, and the intro queues when the node serves
-//! them, through one [`CombinedPurge`].
+//! Opening the record stores at node start-up (ADR 0014 sections 2.4, 2.7 and 2.10).
+//! The five stores share one database file, `directory.db` in the data directory, and
+//! each opens it through the one helper of the records (`RecordDatabase::open`). They
+//! are wired as the records module documents: the `IdentityDoc` store is the
+//! `AccountKeyLookup` of the others and the `DeviceList` store purges bundles, and the
+//! intro queues when the node serves them, through one [`CombinedPurge`].
 //!
 //! The policy for first documents is [`IdentityAdmissionArgs::policy`], never
-//! `policy_or_closed`: a configuration that does not make a policy stops the
-//! node here instead of opening it closed in silence.
+//! `policy_or_closed`: a configuration that does not make a policy stops the node here
+//! instead of opening it closed in silence.
 //!
 //! [`IdentityAdmissionArgs::policy`]: crate::config::IdentityAdmissionArgs::policy
 
@@ -22,6 +18,7 @@ use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_crypto::signature_gate::VerificationGate;
+use pigeon_platform::clock::SystemClock;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::publish_shares::{PublishShareError, PublishShares};
@@ -31,6 +28,7 @@ use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
 use crate::records::RecordStoreError;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
+use crate::records::handle_entry::{HandleConfigError, HandleStoreSetup, SqliteHandleStore};
 use crate::records::identity_doc::{
     IdentityAdmission, IdentityDocStore as _, SqliteIdentityDocStore,
 };
@@ -46,26 +44,30 @@ pub const DIRECTORY_DB_FILE: &str = "directory.db";
 #[derive(Debug, thiserror::Error)]
 pub enum DirectoryOpenError {
     /// The flags of the admission of new identities do not make a policy.
-    #[error("invalid admission of new identities: {0}")]
+    #[error("invalid admission of new identities")]
     Admission(#[from] IdentityAdmissionError),
     /// The one-time prekey limits are out of range.
-    #[error("invalid one-time prekey limits: {0}")]
+    #[error("invalid one-time prekey limits")]
     Limits(#[from] PrekeyLimitsError),
     /// The limit on concurrent record verifications, its queue or the job bound
     /// is out of range.
-    #[error("invalid record verification limits: {0}")]
+    #[error("invalid record verification limits")]
     Verification(#[from] VerificationLimitsError),
     /// The share of publishes per source prefix is out of range.
-    #[error("invalid share of publishes per source prefix: {0}")]
+    #[error("invalid share of publishes per source prefix")]
     PublishShare(#[from] PublishShareError),
+    /// The handle limits, the clock skew or the reserved names are refused.
+    #[error("invalid handle limits")]
+    Handles(#[from] HandleConfigError),
     /// The database could not be opened or set up.
-    #[error("cannot open the directory records: {0}")]
+    #[error("cannot open the directory records")]
     Store(#[from] RecordStoreError),
 }
 
-/// The four record stores of a node, on one file.
+/// The five record stores of a node, on one file.
 pub struct DirectoryStores {
     identity_docs: Arc<SqliteIdentityDocStore>,
+    handles: Arc<SqliteHandleStore>,
     device_lists: Arc<SqliteDeviceListStore>,
     profiles: Arc<SqliteProfileStore>,
     bundles: Arc<SqliteBundleStore>,
@@ -73,19 +75,20 @@ pub struct DirectoryStores {
     /// when the node serves intro queues.
     purge: Arc<CombinedPurge>,
     /// The one map of publishes in flight per source prefix, shared by every
-    /// service of this node (PS-399).
+    /// service of this node.
     shares: PublishShares,
 }
 
 impl DirectoryStores {
-    /// Opens the stores at `path` for the node `node_peer_id` (the peer id a
-    /// batch of one-time prekeys must be signed for, ADR 0014 section 2.6 rule
-    /// 3), with `admission` for the first documents that clients submit, the
-    /// validated `limits` and the node's one verification `gate`: every store
-    /// takes the same `Arc`, so a publish through any of them draws on one limit
-    /// (PS-397, built once in [`DirectoryStores::open_for`]). `publishes_per_prefix`
-    /// is the validated share of publishes one source prefix may have in flight
-    /// ([`publish_share`](super::publish_shares::publish_share), PS-399): the one
+    /// Opens the stores at `path` for the node `node_peer_id` (the peer id a batch
+    /// of one-time prekeys must be signed for, ADR 0014 section 2.6 rule 3), with
+    /// `admission` for the first documents that clients submit, the validated
+    /// `limits`, the `handles` setup (limits, reserved names, clock skew and the
+    /// clock) and the node's one verification `gate`: every store takes the same
+    /// `Arc`, so a publish through any of them draws on one limit (built once in
+    /// [`DirectoryStores::open_for`]). `publishes_per_prefix` is the validated
+    /// share of publishes one source prefix may have in flight
+    /// ([`publish_share`](super::publish_shares::publish_share)): the one
     /// map that counts them is built here, so every service of this node shares it.
     ///
     /// # Errors
@@ -95,12 +98,20 @@ impl DirectoryStores {
         node_peer_id: &PeerId,
         admission: IdentityAdmission,
         limits: PrekeyLimits,
+        handles: HandleStoreSetup,
         gate: &Arc<VerificationGate>,
         publishes_per_prefix: NonZeroUsize,
     ) -> Result<Self, RecordStoreError> {
+        let handle_admission = admission.clone();
         let identity_docs = Arc::new(SqliteIdentityDocStore::open_with_admission(
             path,
             admission,
+            gate.clone(),
+        )?);
+        let handles = Arc::new(SqliteHandleStore::open(
+            path,
+            handle_admission,
+            handles,
             gate.clone(),
         )?);
         let profiles = Arc::new(SqliteProfileStore::open(
@@ -125,6 +136,7 @@ impl DirectoryStores {
         )?);
         Ok(Self {
             identity_docs,
+            handles,
             device_lists,
             profiles,
             bundles,
@@ -145,9 +157,13 @@ impl DirectoryStores {
         let limits = config.prekey_limits()?;
         let verification = config.verification_limits()?;
         let publishes_per_prefix = config.publish_share()?;
+        let handles = HandleStoreSetup {
+            config: config.handles.config(config.max_total_bytes)?,
+            clock: Arc::new(SystemClock),
+        };
         #[expect(
             clippy::disallowed_methods,
-            reason = "the one gate of a node, built here from validated configuration (PS-397, SL-HOLD-PS397 H3); a store that built its own would have its own limit"
+            reason = "the one gate of a node, built here from validated configuration; a store that built its own would have its own limit"
         )]
         let gate = VerificationGate::new(verification.limit(), verification.queue());
         let path = config.data_dir.join(DIRECTORY_DB_FILE);
@@ -156,6 +172,7 @@ impl DirectoryStores {
             node_peer_id,
             admission,
             limits,
+            handles,
             &Arc::new(gate),
             publishes_per_prefix,
         )?)
@@ -168,7 +185,7 @@ impl DirectoryStores {
     }
 
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence-only
-    /// query that copies no record (PS-632).
+    /// query that copies no record.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the database fails.
@@ -182,7 +199,7 @@ impl DirectoryStores {
     /// Adds the intro queues of `service` to the one purge hook of the
     /// `DeviceList` store: a key that stops being the active holder of its id
     /// loses its queue, inside the join's transaction and again after its
-    /// commit (PS-515).
+    /// commit.
     ///
     /// # Errors
     /// [`IntroPurgeAlreadyBound`] when a service was bound before.
@@ -211,6 +228,7 @@ impl DirectoryStores {
             self.device_lists.clone(),
             self.profiles.clone(),
             self.bundles.clone(),
+            self.handles.clone(),
             self.shares.clone(),
         )
     }

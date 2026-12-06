@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The base workspace of the suppression-site fixtures (PS-833): every row file of the table
+# The base workspace of the suppression-site fixtures: every row file of the table
 # `fixtures/tables/suppressions.txt` with its one reviewed suppression, silent. Each case of
 # `fixtures/suppression-cases/` is laid over a copy of it and plants one escape.
 [workspace]

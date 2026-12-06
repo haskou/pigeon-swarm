@@ -15,18 +15,19 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pigeon_crypto::identity_records::AccountKeys;
-use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
 use pigeon_crypto::signature_gate::{Slot, VerificationGate};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
 
 use self::publication::IdentityDocPublication;
-use super::{IdentityAdmission, IdentityDocStore, account_of, admitted, peek};
+use super::{IdentityAdmission, IdentityDocStore, admitted, peek};
 use crate::records::RecordStoreError;
 use crate::records::bundle;
 use crate::records::database::RecordDatabase;
 use crate::records::delete_guard;
 use crate::records::device_list::{self, AccountKeyLookup};
+use crate::records::handle_entry;
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{self, RecordPublishOutcome, RecordTable, StoredRecord};
 use crate::records::write_path;
@@ -34,7 +35,8 @@ use crate::store::lock;
 
 /// How many accounts' verified keys are kept in memory. A performance bound,
 /// not a rule: when it is reached the cache is emptied and a lookup verifies
-/// the stored document again. A key is 2 KiB, so this is about 8 MiB.
+/// the stored document again. A key is about 2.6 KiB (ML-DSA-87, 2 592
+/// bytes), so this is about 11 MiB.
 const KEY_CACHE_ENTRIES: usize = 4096;
 
 /// The keys verified from the stored documents, and how many accounts were
@@ -66,7 +68,7 @@ pub struct SqliteIdentityDocStore {
     database: RecordDatabase,
     /// The node's one verification gate, shared by every record store.
     gate: Arc<VerificationGate>,
-    /// Who may bring a first document in through a client (PS-371).
+    /// Who may bring a first document in through a client.
     admission: IdentityAdmission,
     /// Taken for an instant, never while the database is read or written.
     verified_keys: Mutex<KeyCache>,
@@ -112,7 +114,7 @@ impl SqliteIdentityDocStore {
     }
 
     /// The database of this store, for tests that run a statement on the
-    /// connection the store uses (the delete guards of PS-767). Never part of
+    /// connection the store uses. Never part of
     /// the product API.
     #[cfg(test)]
     pub(in crate::records) fn database_for_tests(&self) -> &RecordDatabase {
@@ -123,13 +125,14 @@ impl SqliteIdentityDocStore {
     /// is a signature check, so it takes the permit of the request. A document
     /// that does not verify, or that is not the account's, is an error, never "no
     /// keys"; a full gate is [`RecordStoreError::VerificationsBusy`], never
-    /// `CorruptRecord` (PS-397, holder note E5).
+    /// `CorruptRecord`.
     fn verify_stored(
         stored: &StoredRecord,
         account_id: &[u8; ACCOUNT_ID_BYTES],
         slot: &mut Slot<'_>,
     ) -> Result<AccountKeys, RecordStoreError> {
-        let account = account_of(&stored.record).map_err(|_| RecordStoreError::CorruptRecord)?;
+        let account =
+            account_of_doc(&stored.record).map_err(|_| RecordStoreError::CorruptRecord)?;
         if account.as_bytes() != account_id {
             return Err(RecordStoreError::CorruptRecord);
         }
@@ -247,6 +250,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
             // The records that depend on the document go first and in the same
             // transaction: a failure of any delete keeps all of them. The place
             // of the account is freed by the delete of its document (a trigger).
+            handle_entry::remove_account_records(&transaction, account_id)?;
             bundle::delete_account(&transaction, account_id)?;
             device_list::delete_row(&transaction, account_id)?;
             versioned::delete(&transaction, RecordTable::Profile, account_id)?;

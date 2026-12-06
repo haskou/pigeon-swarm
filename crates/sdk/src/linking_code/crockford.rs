@@ -4,16 +4,16 @@
 //! alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, the last symbol padded with
 //! zero bits, no check symbol.
 //!
-//! This is an encoding, not a primitive (spec section 3.6.4 uses the same
-//! alphabet for account numbers). It is strict where the code needs one text
-//! per payload: a whole symbol of padding is refused, and so is any padding
-//! bit that is not zero. Letters fold only by case; `I`, `L`, `O` and `U` are
-//! outside the alphabet and are refused, never read as another symbol.
+//! This is an encoding, not a primitive (ADR 0025 section 10 step 3 uses
+//! the same alphabet for account numbers). It is strict where the code needs
+//! one text per payload: a whole symbol of padding is refused, and so is any
+//! padding bit that is not zero. Letters fold only by case; `I`, `L`, `O` and
+//! `U` are outside the alphabet and are refused, never read as another symbol.
 //!
 //! The linking code carries a secret nonce, so every buffer this module hands
 //! back is a [`Zeroizing`] one, allocated once at its final size: `Zeroizing`
 //! wipes only the allocation it holds, and a buffer that grew would leave the
-//! abandoned copies behind (PS-960, SL-HOLD-PS960 H5 and H7).
+//! abandoned copies behind.
 
 use zeroize::Zeroizing;
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-image"
-description = "Pure-Rust image codec (WebP, PNG, JPEG decode; WebP and PNG encode); a leaf crate."
+description = "Pure-Rust image codec (strict check and decode of received lossy WebP); a leaf crate."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,9 @@ publish.workspace = true
 workspace = true
 
 # ADR 0017 section 2.8 and ADR 0004 section 7: a leaf with no internal
-# dependency. The codec crates (`image-webp`, `png`, `zune-jpeg`, `zenwebp`)
-# are added here, and only here, by the cards of ADR 0017 F2 and F3; the
-# architecture guard refuses them in every other crate (`Rule::CodecDependency`).
+# dependency. The codec crates (`image-webp`, and any later codec) are added
+# here, and only here; the architecture guard refuses them in every other crate
+# (`[codec-dependency]` of `tools/guards/metadata_check.py`).
 [dependencies]
 # ADR 0017 section 2.2: the WebP decoder of the received path, pinned exactly
 # (IC10). `#![forbid(unsafe_code)]`; its two dependencies are `byteorder-lite`
@@ -25,5 +25,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 # Property tests of the validator: arbitrary and mutated bytes never panic and
-# a mutated invalid input is never accepted (card PS-337; ADR 0017 section 7).
+# a mutated invalid input is never accepted (ADR 0017 section 7).
 proptest = { version = "1.7", default-features = false, features = ["std"] }

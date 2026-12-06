@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-832): the two dev-only edges of ADR 0004 section 9, each
-# under [dev-dependencies] with exactly the `test-support` feature, pass.
+# Guard fixture: the three dev-only edges of ADR 0004 section 9 (`cli` to
+# `crypto`, and the self edges of `crypto` and `sdk`), each under
+# [dev-dependencies] with exactly the `test-support` feature, pass.
 [workspace]
 resolver = "3"
 members = [
     "crates/crypto",
     "crates/cli",
+    "crates/sdk",
 ]

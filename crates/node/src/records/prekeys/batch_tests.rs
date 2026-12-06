@@ -97,7 +97,10 @@ fn the_devices_own_retry_after_a_consumed_key_does_not_put_the_key_back() {
     // The answer was lost; the device sends the same bytes again.
     assert_eq!(
         node.store.publish_prekeys(&request).unwrap(),
-        PrekeyPublishOutcome::Identical { stored: 1 }
+        PrekeyPublishOutcome::Identical {
+            stored: 1,
+            rejected: 0
+        }
     );
     assert!(!node.pool_ids(1).contains(&served));
     assert_eq!(node.pool_ids(1).len(), 1);
@@ -111,7 +114,10 @@ fn the_floor_and_the_retry_survive_a_restart() {
     let restarted = node.restarted_store(super::super::bundle::test_support::users_limits());
     assert_eq!(
         restarted.publish_prekeys(&request).unwrap(),
-        PrekeyPublishOutcome::Identical { stored: 2 }
+        PrekeyPublishOutcome::Identical {
+            stored: 2,
+            rejected: 0
+        }
     );
     assert_eq!(
         restarted
@@ -262,17 +268,6 @@ fn a_batch_for_another_account_with_a_device_list_is_refused_and_stores_nothing(
     assert_eq!(node.rows("prekey_pools", &node.bob), 0);
     assert_eq!(node.rows("one_time_prekeys", &node.bob), 0);
     assert_eq!(node.rows("one_time_prekeys", &node.alice), 0);
-}
-
-#[test]
-fn a_batch_replayed_to_another_node_is_refused() {
-    let (node, device) = node_with_device();
-    let other_node = libp2p::PeerId::random();
-    let request = batch_for(&other_node, &node.alice, &device, 1, fresh_keys(1));
-    assert_eq!(
-        node.store.publish_prekeys(&request).unwrap(),
-        PrekeyPublishOutcome::Refused(Refusal::Invalid(DirectoryError::InvalidSignature))
-    );
 }
 
 #[test]

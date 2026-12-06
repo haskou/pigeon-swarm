@@ -13,13 +13,15 @@
 //! inside each operation: a profile cannot be opened, and so no key can sign,
 //! with a wrong password, whatever the gate says. In the no-password mode the
 //! platform unlocks the profile key and presence is the only check there is.
-//! The card that makes the gate a type shared by all the link and revoke
-//! operations is PS-401, which may replace this value.
 
 use super::error::RecoveryError;
 
 /// What the check in front of a signature of a `DeviceList` answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three answers of the recovery gate (password verified, presence confirmed, refused): a new one has to break every caller"
+)]
 pub enum GateResult {
     /// The client says the user typed the password. The operation unlocks the
     /// profile with the password again; this value proves nothing by itself.

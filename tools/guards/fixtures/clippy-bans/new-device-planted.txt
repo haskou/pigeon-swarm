@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The paths planted in `workspace/new-device/src/forms.rs`, one per line: the test compares them with
+# the rows of the new-device block of `crates/new-device/clippy.toml` in both directions (a row without a
+# plant and a plant without a row each fail) and requires each to be reported exactly once by the real linter.
+std::fs::canonicalize
+std::fs::copy
+std::fs::create_dir
+std::fs::create_dir_all
+std::fs::exists
+std::fs::hard_link
+std::fs::metadata
+std::fs::read
+std::fs::read_dir
+std::fs::read_link
+std::fs::read_to_string
+std::fs::remove_dir
+std::fs::remove_dir_all
+std::fs::remove_file
+std::fs::rename
+std::fs::set_permissions
+std::fs::soft_link
+std::fs::symlink_metadata
+std::fs::write
+std::os::unix::fs::chown
+std::os::unix::fs::chroot
+std::os::unix::fs::fchown
+std::os::unix::fs::lchown
+std::os::unix::fs::symlink
+std::path::Path::canonicalize
+std::path::Path::exists
+std::path::Path::is_dir
+std::path::Path::is_file
+std::path::Path::is_symlink
+std::path::Path::metadata
+std::path::Path::read_dir
+std::path::Path::read_link
+std::path::Path::symlink_metadata
+std::path::Path::try_exists
+std::fs::DirBuilder
+std::fs::DirEntry
+std::fs::File
+std::fs::FileTimes
+std::fs::FileType
+std::fs::Metadata
+std::fs::OpenOptions
+std::fs::Permissions
+std::fs::ReadDir
+std::process::Child
+std::process::Command
+pigeon_crypto::seed::Seed
+pigeon_crypto::seed::Seed::from_provisioning
+pigeon_crypto::seed::Seed::parse_typed
+pigeon_core::account::Account::seed
+pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes

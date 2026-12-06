@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/open_or_link_takes_no_core_account.rs:8:32
+  |
+8 |     let _ = inbox.open_or_link(account, blob).await;
+  |                   ------------ ^^^^^^^ expected `&DeviceAccount`, found `&Account`
+  |                   |
+  |                   arguments to this method are incorrect
+  |
+  = note: expected reference `&DeviceAccount`
+             found reference `&pigeon_core::account::Account`
+note: method defined here
+ --> src/profile/linking_route.rs
+  |
+  |     pub async fn open_or_link(
+  |                  ^^^^^^^^^^^^

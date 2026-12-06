@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a pinned node contains (PS-833 rule A1 and the digest of SL-PS833-holder A1): the HIR of the
+//! What a pinned node contains, and what its digest covers: the HIR of the
 //! covered node is walked, every span in it must be the node's own source text or come from the
 //! standard library (`std`, `core`, `alloc` macros read from the sysroot) or from the desugarings of
 //! `?`, `.await`, `for` and ranges; and every definition a path or method call resolves to is collected so the
@@ -9,7 +9,7 @@
 //! while the node's text and digest stay the same; refusing the macro closes that. `include!` and its
 //! siblings load code the digest never read, so they are refused even though they are standard macros.
 
-use crate::origin::is_sysroot_macro;
+use crate::expansions::is_sysroot_macro;
 use pigeon_keylint_support::suppressions::node_digest;
 use rustc_attr_ir::LangItem;
 use rustc_hir::def::Res;
@@ -27,10 +27,10 @@ use std::collections::BTreeSet;
 /// The macros of the standard library that load a file at compile time.
 const INCLUDE_MACROS: [&str; 3] = ["include", "include_str", "include_bytes"];
 
-/// The core range types and the constructor of `a..=b` that the desugaring of a range may resolve to
-/// (SL-PS833 Q2 condition (i)): `a..b` is a struct literal of `Range`, `a..=b` is a call of
-/// `RangeInclusive::new`. Every other definition inside the desugared part is refused; the operands keep
-/// their own spans and are audited like any other code.
+/// The core range types and the constructor of `a..=b` that the desugaring of a range may resolve to:
+/// `a..b` is a struct literal of `Range`, `a..=b` is a call of `RangeInclusive::new`. Every other
+/// definition inside the desugared part is refused; the operands keep their own spans and are audited
+/// like any other code.
 const RANGE_LANG_ITEMS: [LangItem; 7] = [
     LangItem::Range,
     LangItem::RangeFrom,
@@ -177,7 +177,7 @@ impl Walker<'_> {
     /// Records one resolved definition as `<crate name>::<definition path>`. `def_path_str` prints no
     /// crate name for the local crate, so a local `crate::foo::bar` and an extern `foo::bar` would give
     /// the same text and a deleted `use crate::foo;` outside the node could swap one for the other under
-    /// an unchanged digest (SL-PS833 F2). The verbose path keeps the impl disambiguators.
+    /// an unchanged digest. The verbose path keeps the impl disambiguators.
     fn resolve(&mut self, definition: rustc_hir::def_id::DefId) {
         let crate_name = self.tcx.crate_name(definition.krate);
         let path = self.tcx.def_path(definition).to_string_no_crate_verbose();

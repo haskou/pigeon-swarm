@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Probes that a key newtype implements no trait that would let a value be
-//! built, read or printed around its canonical parser (PS-785, plan D8
-//! escape E11). The newtypes are `pub(crate)`, so the probe runs inside the
-//! crate instead of in a compile-fail case outside the crate.
+//! built, read or printed around its canonical parser. The newtypes are
+//! `pub(crate)`, so the probe runs inside the crate instead of in a
+//! compile-fail case outside the crate.
 //!
 //! This module lives beside `keys`, not inside it: the key adapter defines no
-//! macro (PS-796 criterion 16, `tools/guards/keylint`), and the probe is a
+//! macro (`tools/guards/keylint`), and the probe is a
 //! `macro_rules!` that only the tests use.
 //!
 //! `implements!(Type: Bound)` is `true` exactly when `Type: Bound` holds. It
@@ -15,13 +15,12 @@
 //! on `false`.
 
 use crate::keys::{CurvePrivateKey, CurvePublicKey, KemPublicKey, KemSecretKey};
-use std::marker::PhantomData;
 use std::ops::Deref;
 
 /// Whether `$type` implements the bound `$($bound)+`, decided at compile time.
 macro_rules! implements {
     ($type:ty: $($bound:tt)+) => {{
-        struct Probe<T>(PhantomData<T>);
+        struct Probe<T>(std::marker::PhantomData<T>);
         #[allow(dead_code, reason = "unused when the bound holds")]
         trait Fallback {
             fn holds(&self) -> bool {
@@ -35,9 +34,11 @@ macro_rules! implements {
                 true
             }
         }
-        Probe::<$type>(PhantomData).holds()
+        Probe::<$type>(std::marker::PhantomData).holds()
     }};
 }
+
+pub(crate) use implements;
 
 #[test]
 fn the_probe_sees_a_trait_that_is_implemented() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the limit on concurrent record signature verifications (spec
-//! 4.5, card PS-397): `--max-concurrent-record-verifications`,
+//! The flags of the limit on concurrent record signature verifications (ADR 0014 section 2.5.2):
+//! `--max-concurrent-record-verifications`,
 //! `--max-queued-record-verifications` and `--max-directory-jobs`, validated as
 //! a set at start-up. The sizes, defaults and ranges are in
 //! [`crate::records::verification_gate`].
@@ -39,27 +39,27 @@ static DEFAULT_DIRECTORY_JOBS_TEXT: LazyLock<String> =
 #[derive(Clone, Debug)]
 pub struct VerificationArgs {
     /// Most record signature checks that run at once, over everything the node
-    /// verifies for the directory (spec 4.5, user rule 2026-11-04). 1 to 256.
-    /// Default: half of the available parallelism rounded up, at most 64, and 1
-    /// when the node cannot tell.
+    /// verifies for the directory (ADR 0014 section 2.5.2). 1 to 256. Default: half of the
+    /// available parallelism rounded up, at most 64, and 1 when the node cannot
+    /// tell.
     pub max_concurrent_record_verifications: Option<u32>,
 
     /// Requests that wait for a verification place when every one is taken, in
-    /// arrival order (user decision 2026-10-24, spec 4.5). A request that finds
+    /// arrival order (ADR 0014 section 2.5.2). A request that finds
     /// the queue full is dropped unanswered. 1 to 1024; zero is refused.
     pub max_queued_record_verifications: u32,
 
     /// Directory requests in flight on the blocking pool for each of two
     /// classes, publishes and fetches, so queued request memory is bounded
-    /// (spec 4.5). A request over its class bound is dropped unanswered, as one
+    /// (ADR 0014 section 2.5.2). A request over its class bound is dropped unanswered, as one
     /// over the rate is. Must exceed the verification limit plus the queue.
     /// 1 to 2048.
     pub max_directory_jobs: u32,
 
     /// Publish requests one source prefix may have in flight, from admission until
-    /// the answer is taken (spec 4.5, user rule 2026-11-04, card PS-399). At least
-    /// 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that
-    /// limit when it is smaller.
+    /// the answer is taken (ADR 0014 section 2.5.2). At least 1 and at most
+    /// `--max-concurrent-record-verifications`. Default: 2, or that limit when it
+    /// is smaller.
     pub max_concurrent_publishes_per_prefix: Option<u32>,
 }
 
@@ -73,7 +73,7 @@ impl VerificationArgs {
                 "MAX_CONCURRENT_RECORD_VERIFICATIONS",
                 "PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS",
                 "Most record signature checks that run at once, over everything the node \
-                 verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. \
+                 verifies for the directory (ADR 0014 section 2.5.2). 1 to 256. \
                  Default: half of the available parallelism rounded up, at most 64, and 1 \
                  when the node cannot tell",
             )
@@ -84,7 +84,7 @@ impl VerificationArgs {
                 "MAX_QUEUED_RECORD_VERIFICATIONS",
                 "PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS",
                 "Requests that wait for a verification place when every one is taken, in \
-                 arrival order (user decision 2026-10-24, spec §4.5). A request that finds the \
+                 arrival order (ADR 0014 section 2.5.2). A request that finds the \
                  queue full is dropped unanswered. 1 to 1024; zero is refused",
             )
             .value_parser(value_parser!(u32))
@@ -95,7 +95,8 @@ impl VerificationArgs {
                 "MAX_DIRECTORY_JOBS",
                 "PIGEON_MAX_DIRECTORY_JOBS",
                 "Directory requests in flight for each of two classes, publishes and fetches, \
-                 so queued request memory is bounded (spec §4.5). A request over its class bound \
+                 so queued request memory is bounded (ADR 0014 section 2.5.2). A request over \
+                 its class bound \
                  is dropped unanswered, as one over the rate is. Must exceed \
                  `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. \
                  1 to 2048",
@@ -108,7 +109,7 @@ impl VerificationArgs {
                 "MAX_CONCURRENT_PUBLISHES_PER_PREFIX",
                 "PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX",
                 "Publish requests one source prefix may have in flight, from admission until the \
-                 answer is taken (spec §4.5). A publish over the share is dropped \
+                 answer is taken (ADR 0014 section 2.5.2). A publish over the share is dropped \
                  unanswered before it takes a job or a place in the verification queue. At least 1 \
                  and at most `--max-concurrent-record-verifications`. Default: 2, or that limit \
                  when it is smaller",

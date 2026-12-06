@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::MacroRng`] (PS-376, ADR 0013 section 3.8 rule 8): no procedural
+//! [`Rule::MacroRng`] (ADR 0013 section 3.8 rule 8): no procedural
 //! macro package that has `rand_core` in its own dependency closure may be in
 //! the resolved closure of a workspace member, unless it is listed in
 //! [`APPROVED_MACRO_PACKAGES`].
@@ -54,8 +54,10 @@
 //! - A procedural macro that spells the trait without depending on
 //!   `rand_core`, relying on a `rand` or `rand_core` that the caller names, is
 //!   not caught here. The caller then has to name the generator crate in its
-//!   own manifest: `rand` 0.10 is allowed in product crates, so this stays a
-//!   review item for a new procedural-macro package in `Cargo.lock`.
+//!   own manifest. No member but `pigeon-crypto` names `rand` or `rand_core`
+//!   (the `deny.toml` rows), so this holds only for `pigeon-crypto`'s `rand`
+//!   0.9, and a new procedural-macro package in `Cargo.lock` stays a review
+//!   item.
 //! - Only the dependency closure is read, not what a listed macro generates.
 
 use crate::closure::Graph;
@@ -84,8 +86,8 @@ pub struct ApprovedMacroPackage {
 }
 
 /// Every procedural-macro package of the real workspace that has `rand_core`
-/// in its closure. Starts with what the lock holds today (PS-376); an
-/// addition is reviewed by the technical director and the security lead.
+/// in its closure. Starts with what the lock holds today; an addition is
+/// a security review point.
 pub const APPROVED_MACRO_PACKAGES: &[ApprovedMacroPackage] = &[ApprovedMacroPackage {
     package: "hax-lib-macros",
     version: "0.3.7",
@@ -185,7 +187,7 @@ fn path_to(
 /// means at least one dependency entry of it leads to a `rand_core` package.
 /// A package that only *is named* like `rand_core` does not count: a macro
 /// called `rand_core_derive` is checked exactly like `evil-derive` (the name
-/// is not a safe harbour, PS-376 rework), while a `rand_core_derive` with no
+/// is not a safe harbour), while a `rand_core_derive` with no
 /// dependency below it has nothing to name the trait with.
 fn reaches_beyond_itself(graph: &Graph<'_>, reaches: &[bool], package: usize) -> bool {
     graph.edges()[package]
@@ -278,7 +280,7 @@ fn check_packages(
             Rule::MacroRng,
             &candidate.member,
             format!(
-                "Cargo.lock: procedural-macro package {} {} has rand_core in its dependency closure ({rand_core}) and is reached from here ({}); a macro can write an impl of a generator trait that the source scan never sees (ADR 0013 section 3.8 rule 8, PS-376): review the package, then list it in APPROVED_MACRO_PACKAGES (tools/guards/src/macrorng.rs) with a reason and a source",
+                "Cargo.lock: procedural-macro package {} {} has rand_core in its dependency closure ({rand_core}) and is reached from here ({}); a macro can write an impl of a generator trait that the source scan never sees (ADR 0013 section 3.8 rule 8): review the package, then list it in APPROVED_MACRO_PACKAGES (tools/guards/src/macrorng.rs) with a reason and a source",
                 package.name,
                 package.version,
                 candidate.member_path.join(" -> ")

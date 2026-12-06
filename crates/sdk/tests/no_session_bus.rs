@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The test runs of this crate see no session bus (card PS-959, holder
-//! SL-HOLD-PS959-r2 H15 and N1).
+//! The test runs of this crate see no session bus.
 //!
 //! The integration tests of the crate go through the product path, whose T1
 //! store is `os_keychain_source()`: no test can hand a profile another store. So
@@ -19,7 +18,7 @@ fn a_test_run_outside_the_session_sees_no_session_bus() {
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "the premise of every product-path test of the crate: the T1 store of the product answers Absent outside a session (card PS-959, holder SL-HOLD-PS959-r2 N1)"
+        reason = "the premise of every product-path test of the crate: the T1 store of the product answers Absent outside a session"
     )]
     let answered = store.available();
 

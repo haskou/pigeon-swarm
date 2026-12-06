@@ -12,10 +12,11 @@ use thiserror::Error;
 
 use crate::factor::FactorError;
 use crate::kdf::KdfError;
+use crate::seed::SeedGroups;
 
 mod protocol;
 
-pub(crate) use protocol::{internal, map_protocol_error};
+pub(crate) use protocol::{internal, map_protocol_error, session_below_floor};
 
 /// Why a curve public key was refused (ADR 0001 section 2.9).
 ///
@@ -58,9 +59,20 @@ pub enum SeedError {
     /// A typed seed has fewer than 64 seed characters once the separators are skipped.
     #[error("the typed seed has fewer than 64 seed characters")]
     TooShort,
-    /// A typed seed has a 65th seed character; nothing is truncated.
-    #[error("the typed seed has more than 64 seed characters")]
+    /// A typed seed has an 81st seed character; nothing is truncated.
+    #[error("the typed seed has more than 80 seed characters")]
     TooLong,
+    /// A typed seed has 65 to 79 seed characters: more than the plain form
+    /// (64), fewer than the form with check letters (80); nothing is truncated.
+    #[error("the typed seed has more than 64 and fewer than 80 seed characters")]
+    BetweenForms,
+    /// A typed seed of 80 characters whose check letter fails in `groups`
+    /// (spec §3.13.1). Every group is checked; a wrong letter is not corrected.
+    #[error("the check letter does not match in the seed groups {groups} (counted from 1)")]
+    CheckMismatch {
+        /// The failing groups, by index only: never a character or a letter.
+        groups: SeedGroups,
+    },
 }
 
 /// A [`crate::creation::PendingSeed`] was already shown once (ADR 0001 section
@@ -117,8 +129,8 @@ pub enum CryptoError {
     /// A plaintext or ciphertext past the size limit; nothing was processed.
     #[error("the message is larger than the allowed size")]
     MessageTooLarge,
-    /// An `XEdDSA` or ML-DSA-65 signature failed verification or has the
-    /// wrong length, or an ML-DSA-65 public key has the wrong length
+    /// An `XEdDSA` or ML-DSA-87 signature failed verification or has the
+    /// wrong length, or an ML-DSA-87 public key has the wrong length
     /// (`IdentityPqPublicKey::from_bytes`: a key that cannot have signed).
     #[error("the signature is not valid")]
     InvalidSignature,
@@ -126,10 +138,14 @@ pub enum CryptoError {
     /// 255 bytes or not graphic ASCII, no space (ADR 0012 section 2.8).
     #[error("the signing domain is malformed")]
     InvalidDomain,
-    /// The ML-DSA-65 identity key differs from the one pinned for this
+    /// The ML-DSA-87 identity key differs from the one pinned for this
     /// account; a pinned key is never replaced (ADR 0012 section 2.8).
     #[error("the post-quantum identity key changed for a pinned account")]
     PinnedKeyChanged,
+    /// The ML-DSA-87 identity key was not derived from the seed of the
+    /// identity key it was given with; nothing was signed (ADR 0012 section 2.8).
+    #[error("the post-quantum identity key is not paired with the identity key")]
+    UnpairedIdentityKeys,
     /// The injected clock reports a time before the Unix epoch.
     #[error("the clock is before the Unix epoch")]
     ClockBeforeEpoch,
@@ -137,14 +153,35 @@ pub enum CryptoError {
     /// without the CB1 binding or open one without `bind` (ADR 0011 2.6, I1, V5).
     #[error("a session-starting message needs the session binding")]
     BindingRequired,
-    /// A secret was offered to a session that is not `0x02` send-ready, and
-    /// nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021 section 2.5).
+    /// A session record's current state is not established with PQXDH or has no
+    /// SPQR state: the post-quantum floor (ADR 0012 section 10.5, Session floor). Nothing
+    /// was decrypted or stored, and the stored record is unchanged.
+    #[error("the session is below the post-quantum floor")]
+    SessionBelowFloor,
+    /// A secret was offered to a session that is not `0x02` send-ready, or
+    /// `Session::encrypt` was called on a session that holds no record yet
+    /// (the responder step ran and no first message was opened yet, so no state
+    /// to seal with); nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021
+    /// section 2.5).
     #[error("the session is not send-ready")]
     SessionNotSendReady,
     /// The session store could not be read. Never an empty answer: an empty
     /// answer would let a replayed first message replace a live session.
     #[error("the session store could not be read")]
     SessionStoreFailed,
+    /// A one-time prekey batch would take the held private prekeys above
+    /// `MAX_HELD_ONE_TIME_PREKEYS` (spec section 4.5); nothing was added.
+    #[error("the held prekeys would exceed the one-time prekey cap")]
+    TooManyOneTimePrekeys,
+    /// A one-time prekey batch repeats an id that is held or that it holds
+    /// twice; nothing was added.
+    #[error("the one-time prekey batch repeats an id")]
+    DuplicateOneTimePrekeyId,
+    /// A rotation of the signed and Kyber prekeys was asked while the pair of
+    /// the previous rotation is still held (one retired pair, ADR 0014 section
+    /// 2.6.1); nothing changed.
+    #[error("a retired prekey pair is still held")]
+    RetiredPrekeysHeld,
     /// Any other failure inside libsignal or the system random source.
     #[error("an internal cryptographic operation failed")]
     Internal,
@@ -181,7 +218,7 @@ pub enum LocalProtectionError {
     #[error("the wrapped root key is malformed")]
     Malformed,
     /// The format version of a stored wrap is below the reader's floor (ADR
-    /// 0012 AG3): this build no longer reads it. Raised for the wrapped root
+    /// 0012 AG3): this build does not read it. Raised for the wrapped root
     /// key (row V4) and for the wrapped database key. Final; nothing
     /// was derived or opened.
     #[error("the stored wrap has a format version this build no longer reads")]
@@ -217,8 +254,8 @@ pub enum LocalProtectionError {
     WrongPasswordOrFactor,
     /// A re-wrap onto another kind was given a wrapped database key that the
     /// root key just opened does not open: the two come from different
-    /// profiles, or the file was edited (card PS-973, holder SL-HOLD-PS973 H2
-    /// s3). Checked before the key store is asked anything; nothing was stored.
+    /// profiles, or the file was edited. Checked before the key store is asked
+    /// anything; nothing was stored.
     #[error("the database key belongs to another root key")]
     DatabaseKeyOfAnotherRootKey,
     /// The private prekeys to seal hold more one-time prekeys than the
@@ -230,6 +267,11 @@ pub enum LocalProtectionError {
     /// canonical encoding. Nothing was sealed.
     #[error("two held one-time prekeys have the same id")]
     DuplicateOneTimePrekeyId,
+    /// A stored record of the client store does not match its record tag, or
+    /// a stored tag or record-set sum does not have its exact length (ADR 0002
+    /// section 2.12). Nothing of the record was returned.
+    #[error("a stored record does not match its tag")]
+    RecordTagMismatch,
     /// The keystore factor could not be made: key loss or a temporary
     /// failure (ADR 0008 section 2.3 rule 1). No wrap was written or opened.
     #[error(transparent)]
@@ -240,12 +282,12 @@ pub enum LocalProtectionError {
 }
 
 /// Why an identity record (`IdentityDoc`, `DeviceList`, `Profile`, spec
-/// §3.1) was refused, or could not be built (card PS-020). Carries no key,
-/// signature, name or image byte.
+/// §3.1) was refused, or could not be built. Carries no key, signature, name
+/// or image byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum RecordError {
     /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
-    #[error("identity record refused: {0}")]
+    #[error("identity record refused")]
     Encoding(#[from] RecordEncodingError),
     /// A key in the record is not a canonical public key (ADR 0001 section 2.9).
     #[error("a key in the identity record is not canonical")]
@@ -268,6 +310,10 @@ pub enum RecordError {
     /// The record's ML-DSA identity key is not the one pinned for the account.
     #[error("the PQ identity key differs from the pinned one")]
     PinnedKeyChanged,
+    /// The ML-DSA-87 identity key given to a signer was not derived from the
+    /// seed of its identity key; no signer was made (ADR 0012 section 2.8).
+    #[error("the PQ identity key is not paired with the identity key")]
+    UnpairedIdentityKeys,
     /// The version cannot be raised any further.
     #[error("the record version cannot be raised further")]
     VersionExhausted,
@@ -293,20 +339,22 @@ pub enum RecordError {
     /// valid, or another account's state).
     #[error("the stored device list join is not valid")]
     InvalidJoinState,
-    /// A library refused to sign; nothing about the input.
+    /// A library refused to sign, a contact's reload state (a set holding a
+    /// pin) was given to the signer, or an internal invariant of the pinned
+    /// view broke; nothing about the input.
     #[error("internal error while signing an identity record")]
     Internal,
 }
 
 /// Why a device bundle or a batch of one-time prekeys (ADR 0014 section 2.6)
-/// was refused, or could not be built (card PS-310). Carries no key, id or
-/// signature byte. A node answers [`DirectoryError::DeviceNotActive`] with
+/// was refused, or could not be built. Carries no key, id or signature byte.
+/// A node answers [`DirectoryError::DeviceNotActive`] with
 /// `DEVICE_NOT_ACTIVE` and every other variant with `INVALID` (ADR 0014
 /// section 2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum DirectoryError {
     /// Size, protobuf, canonical form or a structural rule (`pigeon-proto`).
-    #[error("directory message refused: {0}")]
+    #[error("directory message refused")]
     Encoding(#[from] DirectoryEncodingError),
     /// A key is not in its canonical form (ADR 0001 section 2.9), a Kyber
     /// key has the wrong length or type byte, or a one-time prekey id is
@@ -339,11 +387,11 @@ pub enum DirectoryError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MailboxRegistrationError {
     /// The mailbox public key is not in canonical form (ADR 0001 section 2.9).
-    #[error("the mailbox public key is not valid: {0}")]
-    MailboxKey(IdentityKeyError),
+    #[error("the mailbox public key is not valid")]
+    MailboxKey(#[source] IdentityKeyError),
     /// The write public key is not in canonical form (ADR 0001 section 2.9).
-    #[error("the write public key is not valid: {0}")]
-    WriteKey(IdentityKeyError),
+    #[error("the write public key is not valid")]
+    WriteKey(#[source] IdentityKeyError),
     /// The signature is not exactly 64 bytes, has a scalar `s >= L`, or does
     /// not verify under the mailbox key.
     #[error("the registration signature is not valid")]
@@ -369,6 +417,35 @@ pub enum MailboxRegistrationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T6: every variant of `SeedError` carries a position, a set of group
+    /// indexes or nothing; a new field of another type fails this match.
+    #[test]
+    fn no_seed_error_carries_a_character() {
+        fn fields(error: SeedError) -> (Option<usize>, Option<SeedGroups>) {
+            match error {
+                SeedError::InvalidCharacter { index } => (Some(index), None),
+                SeedError::CheckMismatch { groups } => (None, Some(groups)),
+                SeedError::WrongLength
+                | SeedError::TooShort
+                | SeedError::TooLong
+                | SeedError::BetweenForms => (None, None),
+            }
+        }
+        assert_eq!(fields(SeedError::TooLong), (None, None));
+        assert_eq!(
+            SeedError::BetweenForms.to_string(),
+            "the typed seed has more than 64 and fewer than 80 seed characters"
+        );
+        let mut groups = SeedGroups::EMPTY;
+        groups.insert(2);
+        let error = SeedError::CheckMismatch { groups };
+        assert_eq!(fields(error), (None, Some(groups)));
+        assert_eq!(
+            error.to_string(),
+            "the check letter does not match in the seed groups 3 (counted from 1)"
+        );
+    }
 
     #[test]
     fn error_messages_carry_no_input_data() {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored-account check of a linking publish over the directory (PS-632):
+//! The stored-account check of a linking publish over the directory:
 //! it asks the `IdentityDoc` store whether a document exists, never fetches the
 //! record, and fails closed when the store cannot answer.
 
@@ -16,7 +16,8 @@ use crate::intro::CombinedPurge;
 use crate::linking::{DirectoryStoredAccounts, StoredAccounts as _, StoredAccountsError};
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
-use crate::records::identity_doc::{IdentityDocStore, SqliteIdentityDocStore};
+use crate::records::handle_entry::{HandleStoreSetup, SqliteHandleStore};
+use crate::records::identity_doc::{IdentityAdmission, IdentityDocStore, SqliteIdentityDocStore};
 use crate::records::profile::SqliteProfileStore;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
 
@@ -89,6 +90,15 @@ fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir
             device_lists.clone(),
             &PeerId::random(),
             users_limits(),
+            gate.clone(),
+        )
+        .unwrap(),
+    );
+    let handles = Arc::new(
+        SqliteHandleStore::open(
+            &path,
+            IdentityAdmission::Closed,
+            HandleStoreSetup::for_tests(),
             gate,
         )
         .unwrap(),
@@ -98,6 +108,7 @@ fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir
         device_lists,
         profiles,
         bundles,
+        handles,
         PublishShares::new(ROOMY_SHARE),
     );
     (service, files)

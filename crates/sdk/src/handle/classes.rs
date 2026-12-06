@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The class of every type that crosses the channel of the handle: the one list the review holds.
+//! A type that is not here cannot be put in a slot; the rules are in `wire.rs`.
+
+use std::time::Duration;
+
+use pigeon_core::handle_publication::Published as WantedUsername;
+use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
+
+use super::{
+    delivery::{Handed, Ticket},
+    error::HandleError,
+    history::{HistoryCursor, HistoryPage},
+    limits::HistoryPageSize,
+    linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    payload::{LinkingStatus, OutgoingText},
+    receivers::ReceiverId,
+    typed_number::TypedSafetyNumber,
+    username_status::UsernameStatus,
+    wire::{wire_public, wire_secret},
+};
+use crate::{
+    ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, NetworkId, NodeRoles, OwnProfile,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    error::TransportError,
+    identifiers::{AccountId, DeviceId},
+    linking::{ProvisioningReceipt, ReplyEvent},
+    messenger::{
+        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+    },
+    own_recheck::NetworkNodes,
+    profile::username::{AccountHandle, HandleLookup, UsernameOutcome},
+};
+
+// Public: each has `Debug`, which `wire_public!` asserts.
+wire_public!(AccountHandle);
+wire_public!(AccountId);
+wire_public!(AddedContact);
+wire_public!(DeliveryState);
+wire_public!(DeviceId);
+wire_public!(LinkConfirmation);
+wire_public!(ContactCard);
+wire_public!(ContactProfileFetch);
+wire_public!(ContactTrust);
+wire_public!(Duration);
+wire_public!(HandleError);
+wire_public!(HandleLookup);
+wire_public!(HandleName);
+wire_public!(HandleSuffix);
+wire_public!(HistoryCursor);
+wire_public!(HistoryPageSize);
+wire_public!(LinkedView);
+wire_public!(LinkingStatus);
+wire_public!(MessageId);
+wire_public!(NetworkId);
+wire_public!(NetworkNodes);
+wire_public!(NodeRoles);
+wire_public!(OfferId);
+wire_public!(OfferStarted);
+wire_public!(OwnProfile);
+wire_public!(PendingRotation);
+wire_public!(ProfileEdit);
+wire_public!(ProvisioningReceipt);
+wire_public!(PublicProfile);
+wire_public!(ReceiverId);
+wire_public!(RecheckSettings);
+wire_public!(ReplyEvent);
+wire_public!(ResendReport);
+wire_public!(RotationRunReport);
+wire_public!(SafetyNumber);
+wire_public!(SendReport);
+wire_public!(TransportError);
+wire_public!(UsernameOutcome);
+wire_public!(UsernameStatus);
+wire_public!(WantedUsername);
+wire_public!(bool);
+
+// Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
+// message, the two secrets of the linking commands and the number a user typed. None has `Debug` or
+// `Display`, which `wire_secret!` asserts.
+wire_secret!(GatePassword);
+wire_secret!(Handed);
+wire_secret!(HistoryPage);
+wire_secret!(InboxOutcome);
+wire_secret!(LinkingCodeText);
+wire_secret!(OutgoingText);
+wire_secret!(Ticket);
+wire_secret!(TypedSafetyNumber);

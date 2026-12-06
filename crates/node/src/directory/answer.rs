@@ -1,44 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the node answers for each outcome of a record store (ADR 0014 section
-//! 2.2, `ErrorCode`). Every variant of every outcome type maps to one answer;
-//! the `match` expressions have no catch-all arm, so a new outcome does not
-//! compile until it is mapped here.
+//! What the node answers for each outcome of a record store (ADR 0014 section 2.2,
+//! `ErrorCode`). Every variant of every outcome maps to one answer, with no catch-all
+//! arm, so a new outcome does not compile until it is mapped here.
 //!
 //! | Outcome | Answer |
 //! |---|---|
 //! | accepted, byte-identical retry | the success response with the version (or pool size) |
-//! | `Stale { current }` | `STALE` with `current` |
-//! | `Conflict` | `CONFLICT` |
-//! | `UnknownAccount` | `UNKNOWN_ACCOUNT` |
-//! | `DeviceNotActive` | `DEVICE_NOT_ACTIVE` |
-//! | `Invalid`, `FormatRefused` | `INVALID` |
-//! | `RegistrationClosed` | `REGISTRATION_CLOSED` |
-//! | `QuotaExceeded` | `QUOTA_EXCEEDED` |
-//! | `NetworkNotListed` | `NETWORK_NOT_LISTED` (10, amendment PS-353) |
-//! | a failure of the store ([`RecordStoreError`]) | `INTERNAL` |
-//! | the verification gate is full ([`RecordStoreError::VerificationsBusy`]) | no answer: the stream ends with no bytes, nothing is logged as an error (spec 4.5) |
+//! | `Stale`, `Conflict`, `UnknownAccount`, `DeviceNotActive` | `STALE` (with `current`), `CONFLICT`, `UNKNOWN_ACCOUNT`, `DEVICE_NOT_ACTIVE` |
+//! | `Invalid`, `FormatRefused` (a format below the account's ratchet: a code of its own would show that the ratchet exists, ADR 0014 section 2.9.1) | `INVALID` |
+//! | `RegistrationClosed`, `QuotaExceeded`, `NetworkNotListed` | `REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, `NETWORK_NOT_LISTED` |
+//! | a handle record | `PublishHandle` with the typed outcome (stored, already held, stale, a full key, the account cap, the share, the identity limit, or the refused step); nothing is evicted |
+//! | a store failure ([`RecordStoreError`]) | `INTERNAL` |
+//! | the verification gate is full | no answer: the stream ends with no bytes (spec 4.5) |
 //! | nothing stored for a fetch | `NOT_FOUND` |
-//!
-//! `FormatRefused` is `INVALID`: the record is in a signing-domain format below
-//! the account's ratchet (ADR 0014 section 2.9), which is a signature domain
-//! the node does not accept, and the answer teaches nothing more. PS-261 may
-//! give it a code of its own.
 
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use crate::records::bundle::BundlePublishOutcome;
 use crate::records::device_list::PublishOutcome;
+use crate::records::handle_entry::{HandlePage, HandlePublishOutcome};
 use crate::records::identity_doc::AdmissionRefusal;
 use crate::records::prekeys::PrekeyPublishOutcome;
 use crate::records::{RecordPublishOutcome, RecordStoreError, Refusal};
 
 /// The wire code of [`AdmissionRefusal::NetworkNotListed`] (a first document
-/// that lists no network this node serves): `NETWORK_NOT_LISTED`, value 10,
-/// decided by the technical director (ADR 0014 sections 2.2 and 2.4, amendment
-/// PS-353). An earlier reader maps the unknown value to `UNSPECIFIED`.
+/// that lists no network this node serves): `NETWORK_NOT_LISTED`, value 10
+/// (ADR 0014 sections 2.2 and 2.4). An
+/// earlier reader maps the unknown value to `UNSPECIFIED`.
 pub const NETWORK_NOT_LISTED_CODE: ErrorCode = ErrorCode::NetworkNotListed;
 
-/// The code of a refused first `IdentityDoc` (PS-371).
+/// The code of a refused first `IdentityDoc`.
 #[must_use]
 pub const fn admission_code(refusal: AdmissionRefusal) -> ErrorCode {
     match refusal {
@@ -74,6 +65,23 @@ pub fn record_outcome(outcome: RecordPublishOutcome) -> DirectoryResponse {
     }
 }
 
+/// The answer to a published handle record: the typed outcome, as the wire
+/// carries it (spec 3.6.4, "Typed outcomes").
+#[must_use]
+pub const fn handle_outcome(outcome: HandlePublishOutcome) -> DirectoryResponse {
+    DirectoryResponse::PublishHandle(outcome)
+}
+
+/// The answer to a lookup or a search: the page as stored.
+#[must_use]
+pub fn handle_page(page: HandlePage) -> DirectoryResponse {
+    DirectoryResponse::FetchHandles {
+        records: page.records,
+        next_after: page.next_after,
+        key_capacity: page.key_capacity,
+    }
+}
+
 /// The answer to a published `DeviceList`.
 #[must_use]
 pub fn device_list_outcome(outcome: PublishOutcome) -> DirectoryResponse {
@@ -104,18 +112,15 @@ pub fn bundle_outcome(outcome: BundlePublishOutcome) -> DirectoryResponse {
 }
 
 /// The answer to a published batch of one-time prekeys. A byte-identical retry
-/// repeats the pool size and reports no rejected key (ADR 0014 section 2.6
-/// rule 3).
+/// repeats the rejected count of the original batch and the pool size now (ADR
+/// 0014 section 2.6 rule 3).
 #[must_use]
 pub fn prekey_outcome(outcome: PrekeyPublishOutcome) -> DirectoryResponse {
     match outcome {
-        PrekeyPublishOutcome::Stored { stored, rejected } => {
+        PrekeyPublishOutcome::Stored { stored, rejected }
+        | PrekeyPublishOutcome::Identical { stored, rejected } => {
             DirectoryResponse::PublishPrekeys { stored, rejected }
         }
-        PrekeyPublishOutcome::Identical { stored } => DirectoryResponse::PublishPrekeys {
-            stored,
-            rejected: 0,
-        },
         PrekeyPublishOutcome::Stale { current } => DirectoryResponse::stale(current),
         PrekeyPublishOutcome::Refused(refusal) => DirectoryResponse::error(refusal_code(refusal)),
     }
@@ -125,7 +130,7 @@ pub fn prekey_outcome(outcome: PrekeyPublishOutcome) -> DirectoryResponse {
 /// that is dropped because the verification gate is full, `INTERNAL` for any
 /// other failure. A full gate is a load shed, not a fault: it is never
 /// `INTERNAL` (which would log an error for every dropped request) and says
-/// nothing about the record (spec 4.5, PS-397).
+/// nothing about the record (spec 4.5).
 #[must_use]
 pub fn store_result(
     result: Result<DirectoryResponse, RecordStoreError>,

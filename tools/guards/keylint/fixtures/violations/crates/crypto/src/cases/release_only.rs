@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Code that exists only in the release profile (PS-796 criterion 15). No dev-profile run compiles it, so
-//! only the release runs of `run.sh` can report it: a line marked `KEY-RELEASE` is reported by the
+//! Code that exists only in the release profile. No dev-profile run compiles it, so
+//! only the release passes of the plan can report it: a line marked `KEY-RELEASE` is reported by the
 //! release run and by no other.
 
 use libsignal_core::curve::{KeyPair, PublicKey};

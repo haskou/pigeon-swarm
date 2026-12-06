@@ -39,12 +39,12 @@ fn is_cfg_test(attribute: &Attribute) -> bool {
 }
 
 /// The `cfg` of the one Cargo feature that gates public items for tests:
-/// `test-support` of `pigeon-crypto` (PS-611), normalized by [`compact`].
+/// `test-support` of `pigeon-crypto`, normalized by [`compact`].
 const TEST_SUPPORT_CFG: &str = "cfg(feature=\"test-support\")";
 
 /// The same gate widened to the crate's own unit tests, in this one spelling
-/// (PS-832: the Argon2 group holder runs in `cfg(test)` and in the feature
-/// build). It compiles in the feature build, so it is the `test-support` gate.
+/// (the Argon2 group check runs in `cfg(test)` and in the feature build). It
+/// compiles in the feature build, so it is the `test-support` gate.
 const TEST_OR_TEST_SUPPORT_CFG: &str = "cfg(any(test,feature=\"test-support\"))";
 
 /// Whether `attribute` is the `test-support` gate. Its items are public in the

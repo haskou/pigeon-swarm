@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-444: removing a spent one-time prekey from the private prekeys. Real
+//! Removing a spent one-time prekey from the private prekeys. Real
 //! libsignal prekeys and sessions, no stand-ins. The reseal under a real root
-//! key (Argon2id, AES-256-GCM) is in `tests/prekey_removal.rs`: the root key
+//! key (Argon2id, AES-256-GCM) is in `tests/it/prekey_removal.rs`: the root key
 //! cannot be made outside `local_protection` here without its password KDF.
 
 use std::sync::Arc;
@@ -104,7 +104,7 @@ fn a_removal_survives_the_encoding_and_the_plaintext_shrinks() {
     assert_eq!(reread.one_time_prekey_ids(), [ids[0], ids[1], ids[3]]);
 }
 
-/// The receive flow of PS-433 with real sessions: read the id, open, remove;
+/// The receive flow with real sessions: read the id, open, remove;
 /// the set that is left no longer opens the same first message, so a replay of
 /// it is refused.
 #[test]

@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&IdentityPqKey`
 note: `IdentityPqKey` does not implement `PartialEq`
  --> src/identity_pq.rs
   |
-  | pub struct IdentityPqKey(Secret<[u8; XI_LEN]>);
+  | pub struct IdentityPqKey {
   | ^^^^^^^^^^^^^^^^^^^^^^^^ `IdentityPqKey` is defined in another crate

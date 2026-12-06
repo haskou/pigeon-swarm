@@ -17,7 +17,7 @@ use pigeon_node::store::{MailboxStore, ProvenBlob, PutOutcome};
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{Get, Put, RegistrationRecord, Request, WriteProof},
 };
 

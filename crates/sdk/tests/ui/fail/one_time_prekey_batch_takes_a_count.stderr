@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/one_time_prekey_batch_takes_a_count.rs:8:66
+  |
+8 |     let _ = one_time_prekey_batch(signer, private, b"a node", 1, 7, &|_| false);
+  |             ---------------------                                ^ expected `PublicationRoom`, found integer
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: function defined here
+ --> $WORKSPACE/crates/core/src/registration.rs
+  |
+  | pub fn one_time_prekey_batch(
+  |        ^^^^^^^^^^^^^^^^^^^^^

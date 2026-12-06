@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-750: only a `DeviceAuthKey` can be sealed for the store. The temporary
+// Only a `DeviceAuthKey` can be sealed for the store. The temporary
 // device key of a linking invitation has no wrap of its own, and the device
 // key wrap does not accept it.
 use pigeon_crypto::device_auth::DeviceAuthKey;

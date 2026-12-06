@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-async fn open(m: &CiphertextMessage) -> Result<Zeroizing<Vec<u8>>, SignalProtocolError> {
-    Ok(Zeroizing::new(libsignal_protocol::message_decrypt(m, &remote, &local, &mut s, &mut i, &mut p, &sp, &mut k, &mut rng).await?))
-}

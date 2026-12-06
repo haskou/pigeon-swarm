@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: `use pigeon_platform::key_files as kf`.
+//! A spelling of a banned file call: `use pigeon_platform::key_files as kf`.
 
 use pigeon_platform::key_files as kf;
 use pigeon_platform::key_files::KeyFileTarget;

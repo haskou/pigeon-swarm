@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The macro-package rule (PS-376, ADR 0013 section 3.8 rule 8): a
+//! The macro-package rule (ADR 0013 section 3.8 rule 8): a
 //! procedural-macro package with `rand_core` in its own dependency closure,
 //! inside the closure of a workspace member, is refused unless
 //! `APPROVED_MACRO_PACKAGES` names it. The workspaces are hand-written
@@ -9,6 +9,9 @@
 //! cannot be resolved offline here. The unit tests of the walk are in
 //! `src/macrorng/tests.rs`; the list is checked against the real workspace in
 //! `tests/approved_lists.rs`.
+
+#[path = "support/stub_tree.rs"]
+mod stub_tree;
 
 use pigeon_guards::{DependencyMetadata, Error, Options, Report, Rule, check_workspace};
 use std::path::{Path, PathBuf};
@@ -25,7 +28,6 @@ fn run_with(fixture: &str, kinds: DependencyMetadata) -> Result<Report, Error> {
         &fixture_directory(fixture).join("Cargo.toml"),
         &Options {
             dependency_metadata: kinds,
-            ..Options::default()
         },
     )
 }
@@ -146,7 +148,7 @@ fn every_way_to_bring_a_macro_into_a_member_ends_in_the_same_lock_walk() {
     );
     assert!(text.contains("hyphen-derive -> rand-core"), "{text}");
     // Macros whose own name looks like `rand_core` are checked like any other
-    // (the PS-376 rework escape): the path ends at the real `rand_core`.
+    // (a lookalike name must not pass): the path ends at the real `rand_core`.
     for lookalike in ["rand_core_derive", "rand-core-macros"] {
         let needle = format!(
             "{lookalike} 1.0.0 has rand_core in its dependency closure ({lookalike} -> rand_core)"
@@ -199,22 +201,16 @@ fn a_workspace_with_nothing_that_reaches_rand_core_needs_no_metadata() {
 
 #[test]
 fn the_binary_reads_the_metadata_file_and_exits_with_the_rule_result() {
-    let bin = env!("CARGO_BIN_EXE_pigeon-guards");
+    // The binary also runs the metadata check, which needs a tree that cargo resolves offline.
     for (fixture, exit_code) in [("pass-macro-rng", 0), ("bad-macro-rng", 1)] {
-        let output = Command::new(bin)
-            .arg("--manifest-path")
-            .arg(fixture_directory(fixture).join("Cargo.toml"))
-            .arg("--dependency-metadata")
-            .arg(fixture_directory(fixture).join("dependency-metadata.json"))
-            .arg("--no-file-size")
-            .output()
-            .expect("run pigeon-guards");
-        assert_eq!(
-            output.status.code(),
-            Some(exit_code),
-            "{fixture}:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let run = stub_tree::Tree::fixture(fixture).guard_binary(&[]);
+        assert_eq!(run.code, exit_code, "{fixture}:\n{}", run.text());
+        // The metadata check runs too: the exit code alone could come from either half.
+        if exit_code == 0 {
+            assert!(run.stdout.contains("metadata check: OK"), "{}", run.text());
+        } else {
+            assert!(run.stderr.contains("[macro-rng]"), "{}", run.text());
+        }
     }
 }
 
@@ -226,7 +222,6 @@ fn the_binary_exits_with_two_when_the_metadata_cannot_be_had() {
         .arg(fixture_directory("bad-macro-rng").join("Cargo.toml"))
         .arg("--dependency-metadata")
         .arg(fixture_directory("bad-macro-rng").join("no-such-file.json"))
-        .arg("--no-file-size")
         .output()
         .expect("run pigeon-guards");
     assert_eq!(missing.status.code(), Some(2));
@@ -235,7 +230,6 @@ fn the_binary_exits_with_two_when_the_metadata_cannot_be_had() {
     let cargo = Command::new(bin)
         .arg("--manifest-path")
         .arg(fixture_directory("bad-macro-rng").join("Cargo.toml"))
-        .arg("--no-file-size")
         .output()
         .expect("run pigeon-guards");
     assert_eq!(cargo.status.code(), Some(2));

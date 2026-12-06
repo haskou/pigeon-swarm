@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 store rows of the root `deny.toml` (PS-839, ADR 0008 section 2.3 rule 5,
-//! holder cases G1 to G3): no store crate and no `libdbus` reaches a build, and
+//! The T1 store rows of the root `deny.toml` (ADR 0008 section 2.3 rule 5):
+//! no store crate and no `libdbus` reaches a build, and
 //! `zbus` stays below `pigeon-platform`. The policy is run, as in
 //! `tests/deny_rng_bans.rs`: `cargo deny check bans` on scratch workspaces of path
 //! stubs named after the packages, with a positive control so that a broken harness
 //! cannot report "banned" for every input.
 
-use pigeon_guards::{Options, Rule, check_workspace};
+#[path = "support/policy_without_allow.rs"]
+mod policy_without_allow;
+#[path = "support/stub_tree.rs"]
+mod stub_tree;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -39,7 +43,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("td-ps839-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("td-store-ban-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Self(path)
@@ -74,14 +78,7 @@ impl Scratch {
             "{}",
             String::from_utf8_lossy(&lock.stderr)
         );
-        Command::new("cargo")
-            .args(["deny", "--manifest-path"])
-            .arg(&manifest)
-            .arg("--config")
-            .arg(root_policy())
-            .args(["check", "bans"])
-            .output()
-            .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+        policy_without_allow::check_bans(&manifest, &root_policy())
     }
 }
 
@@ -196,50 +193,32 @@ fn crypto_rust_on_the_secret_service_crate_is_refused_by_deny() {
     assert!(report.contains(&banned_line("fastrand")), "{report}");
 }
 
-/// The transitive-crypto rule names native toolkits, not `RustCrypto` crates, so
-/// it answers for the `crypto-openssl` form of the same crate: a stub with a
-/// native toolkit below it, in a workspace with a hand-written lock as in
-/// `fixtures/bad-transitive-direct`.
+/// The transitive-crypto rule of the metadata check names native toolkits, not `RustCrypto` crates,
+/// so it answers for the `crypto-openssl` form of the same crate: a stub with a native toolkit
+/// below it, in a workspace whose hand-written lock gives the stub registry its packages.
 #[test]
 fn a_native_toolkit_below_the_secret_service_crate_is_refused_by_transitive_crypto() {
-    let scratch = Scratch::new("transitive");
-    let member = scratch.0.join("crates/platform");
-    fs::create_dir_all(member.join("src")).expect("create crate directory");
-    fs::write(member.join("src/lib.rs"), "").expect("write lib.rs");
-    fs::write(
-        member.join("Cargo.toml"),
-        "[package]\nname = \"pigeon-platform\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[dependencies]\ndbus-secret-service = \"4\"\n",
-    )
-    .expect("write Cargo.toml");
-    fs::write(
-        scratch.0.join("Cargo.toml"),
-        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/platform\"]\n",
-    )
-    .expect("write the workspace manifest");
-    fs::write(
-        scratch.0.join("Cargo.lock"),
-        "version = 4\n\n[[package]]\nname = \"pigeon-platform\"\nversion = \"0.0.0\"\ndependencies = [\n \"dbus-secret-service\",\n]\n\n[[package]]\nname = \"dbus-secret-service\"\nversion = \"4.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\ndependencies = [\n \"openssl-sys\",\n]\n\n[[package]]\nname = \"openssl-sys\"\nversion = \"0.9.117\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
-    )
-    .expect("write the lockfile");
-
-    let report = check_workspace(
-        &scratch.0.join("Cargo.toml"),
-        &Options {
-            require_all_members: false,
-            ..Options::default()
-        },
-    )
-    .expect("the guard runs");
-
-    let found: Vec<&str> = report
-        .violations
-        .iter()
-        .filter(|violation| violation.rule == Rule::TransitiveCrypto)
-        .map(|violation| violation.detail.as_str())
-        .collect();
-    assert_eq!(found.len(), 1, "{found:?}");
+    let tree = stub_tree::Tree::empty();
+    tree.write("crates/platform/src/lib.rs", "")
+        .write(
+            "crates/platform/Cargo.toml",
+            "[package]\nname = \"pigeon-platform\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[dependencies]\ndbus-secret-service = \"4\"\n",
+        )
+        .write(
+            "Cargo.toml",
+            "[workspace]\nresolver = \"3\"\nmembers = [\"crates/platform\"]\n",
+        )
+        .write(
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"pigeon-platform\"\nversion = \"0.0.0\"\ndependencies = [\n \"dbus-secret-service\",\n]\n\n[[package]]\nname = \"dbus-secret-service\"\nversion = \"4.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\ndependencies = [\n \"openssl-sys\",\n]\n\n[[package]]\nname = \"openssl-sys\"\nversion = \"0.9.117\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+        );
+    let run = tree.metadata_check(&[]);
+    assert_eq!(run.code, 1, "{}", run.text());
     assert!(
-        found[0].contains("pigeon-platform -> dbus-secret-service -> openssl-sys"),
-        "{found:?}"
+        run.stderr.contains(
+            "[transitive-crypto] pigeon-platform: Cargo.lock: native cryptographic toolkit openssl-sys 0.9.117 is in the dependency closure (pigeon-platform -> dbus-secret-service -> openssl-sys)"
+        ),
+        "{}",
+        run.text()
     );
 }

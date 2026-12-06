@@ -14,7 +14,8 @@ pub(super) fn mailbox_arguments() -> [Arg; 2] {
             "allow-new-mailboxes",
             "ALLOW_NEW_MAILBOXES",
             "PIGEON_ALLOW_NEW_MAILBOXES",
-            "Allow identities to register new mailboxes through this node (spec §4.5). Off \
+            "Allow identities to register new mailboxes through this node (ADR 0021 section \
+             2.3.1). Off \
              unless set: a node whose owner did not opt in registers nobody. Needs \
              `--max-mailboxes`",
         )
@@ -25,7 +26,7 @@ pub(super) fn mailbox_arguments() -> [Arg; 2] {
             "MAX_MAILBOXES",
             "PIGEON_MAX_MAILBOXES",
             "Most mailboxes the node keeps. Over it a new registration gets an explicit quota \
-             error and no mailbox is removed. No default: the spec gives no number, so the \
+             error and no mailbox is removed. No default: no number is decided, so the \
              owner must choose one; required with `--allow-new-mailboxes` and meaningless \
              without it",
         )
@@ -42,7 +43,7 @@ pub(super) fn prekey_arguments() -> [Arg; 4] {
             "PREKEY_REQUESTER_PER_HOUR",
             "PIGEON_PREKEY_REQUESTER_PER_HOUR",
             "One-time prekeys one requester (source prefix) may take per hour from one device \
-             (user decision 2026-10-24, ADR 0014 section 2.7). 1 to 60",
+             (ADR 0014 section 2.7). 1 to 60",
         )
         .value_parser(value_parser!(u32))
         .default_value("10"),
@@ -51,8 +52,8 @@ pub(super) fn prekey_arguments() -> [Arg; 4] {
             "prekey-requester-burst",
             "PREKEY_REQUESTER_BURST",
             "PIGEON_PREKEY_REQUESTER_BURST",
-            "One-time prekeys one requester may take from one device at once after being idle \
-             (user decision 2026-10-24). 1 to 20, at most `--prekey-requester-per-hour`",
+            "One-time prekeys one requester may take from one device at once after being \
+             idle. 1 to 20, at most `--prekey-requester-per-hour`",
         )
         .value_parser(value_parser!(u32))
         .default_value("5"),
@@ -61,9 +62,10 @@ pub(super) fn prekey_arguments() -> [Arg; 4] {
             "prekey-target-per-hour",
             "PREKEY_TARGET_PER_HOUR",
             "PIGEON_PREKEY_TARGET_PER_HOUR",
-            "One-time prekeys handed out per hour for one device, over all requesters (user \
-             decision 2026-10-24). 1 to 1000, at least `--prekey-requester-per-hour`. At a \
-             limit the bundle is served without a one-time prekey",
+            "One-time prekeys handed out per hour for one device, over all requesters. 1 to \
+             1000, at least \
+             `--prekey-requester-per-hour`. At a limit the bundle is served without a \
+             one-time prekey",
         )
         .value_parser(value_parser!(u32))
         .default_value("200"),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The order of the checks for a prekey batch (ADR 0014 section 2.5, "Order for
-//! a prekey batch", PS-330): account and writer, the one signature, the
+//! a prekey batch"): account and writer, the one signature, the
 //! sequence floor and the byte-identical retry, and only then the key forms.
 //! `key_form_checks` is the counting seam: it counts the batches that reached
 //! the expensive check of a key's curve point.
@@ -54,7 +54,7 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
     // (state planted: no honest batch with a bad key is ever stored).
     let holder = node
         .lists
-        .active_device(&node.alice.bytes(), device.device_id())
+        .active_device(&node.alice.account_id_bytes(), device.device_id())
         .unwrap()
         .unwrap();
     let digest = *VerifiedPrekeyBatch::verify_signature_gated(
@@ -67,10 +67,10 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
     .body_digest();
     node.raw()
         .execute(
-            "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest)
-             VALUES (?1, 1, ?2, ?3)",
+            "INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+             VALUES (?1, 1, ?2, ?3, 0)",
             params![
-                node.alice.bytes().as_slice(),
+                node.alice.account_id_bytes().as_slice(),
                 device.public.serialize().as_slice(),
                 digest.as_slice()
             ],
@@ -78,7 +78,7 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
         .unwrap();
     device_floors::raise_batch_sequence(
         &node.raw(),
-        &node.alice.bytes(),
+        &node.alice.account_id_bytes(),
         &device.public.serialize(),
         7,
     )
@@ -87,7 +87,10 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
     let before = key_form_checks::count();
     assert_eq!(
         node.store.publish_prekeys(&request).unwrap(),
-        PrekeyPublishOutcome::Identical { stored: 0 }
+        PrekeyPublishOutcome::Identical {
+            stored: 0,
+            rejected: 0
+        }
     );
     assert_eq!(key_form_checks::count(), before);
 }
@@ -135,7 +138,11 @@ fn an_unknown_account_wins_over_a_bad_key() {
     let (node, device) = node_with_device();
     let before = key_form_checks::count();
     let request = node.batch_with_unchecked_keys(&device, 1, vec![bad_key()]);
-    assert!(node.docs.remove_account(&node.alice.bytes()).unwrap());
+    assert!(
+        node.docs
+            .remove_account(&node.alice.account_id_bytes())
+            .unwrap()
+    );
     assert_eq!(
         node.store.publish_prekeys(&request).unwrap(),
         PrekeyPublishOutcome::Refused(Refusal::UnknownAccount)
@@ -165,7 +172,7 @@ fn a_batch_signed_for_another_node_is_refused_before_any_key_form_check() {
     let other_node = libp2p::PeerId::random();
     let request = {
         let mut batch = PrekeyBatch {
-            account_id: node.alice.bytes(),
+            account_id: node.alice.account_id_bytes(),
             device_id: 1,
             sequence: 1,
             one_time_prekeys: vec![bad_key()],
@@ -187,7 +194,7 @@ fn a_batch_signed_for_another_node_is_refused_before_any_key_form_check() {
 fn a_hundred_keys_without_the_device_key_cost_no_key_form_check() {
     let (node, _device) = node_with_device();
     let batch = PrekeyBatch {
-        account_id: node.alice.bytes(),
+        account_id: node.alice.account_id_bytes(),
         device_id: 1,
         sequence: 1,
         one_time_prekeys: vec![bad_key(); 100],

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial guard fixture (PS-376): every spelling of Rust pulled in from a build script.
+# Adversarial guard fixture: every spelling of Rust pulled in from a build script.
 # GeneratedCode: net (std::include!, a nested module in another file, the same file twice),
 # node (core::include!), proto (listed, but the build script is tools/make.rs and not the row's
 # build.rs), image (a build script and a call of a macro that is not in this crate: nothing visible

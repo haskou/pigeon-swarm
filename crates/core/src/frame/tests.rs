@@ -142,6 +142,18 @@ fn a_record_over_its_limit_is_refused_before_it_is_sliced() {
 }
 
 #[test]
+fn a_record_in_the_old_gap_below_the_message_cap_is_refused() {
+    for len in [MAX_RECORD_BYTES + 1, 64 * 1024] {
+        let record = vec![5_u8; len];
+        assert_eq!(
+            encode(&binding(), &record, &[1], b"x").err(),
+            Some(FrameError::RecordTooLarge),
+            "record of {len} bytes"
+        );
+    }
+}
+
+#[test]
 fn a_record_at_its_limit_is_accepted() {
     let record = vec![5_u8; MAX_RECORD_BYTES];
     let frame = encode(&binding(), &record, &[1], b"x").unwrap();

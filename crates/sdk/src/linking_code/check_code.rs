@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The check code of a linking (ADR 0025 section 2.4, "Check code"; spec section
-//! 3.2): the first 10 bytes of the temporary `AccountId` in Crockford base32,
-//! 16 symbols shown in 4 groups of 4.
+//! The check code of a linking (ADR 0025 section 9.3, "Check code"): the first
+//! 10 bytes of the bundle fingerprint in Crockford base32, 16 symbols shown in
+//! 4 groups of 4. The account number of the account being linked is the same
+//! form over its `AccountId`.
 //!
-//! The existing device computes it from the `AccountId` it **derived** from the
-//! bundle it fetched and verified (E5), never from the account the code names.
-//! The new device shows the same 80 bits. A code of an attacker's own (its own
-//! account, fingerprint and node together) differs here, so the user's
+//! The existing device computes it from the bundle it fetched and verified (E4,
+//! E5), never from the code text; the new device from the bundle the node
+//! accepted. It covers every byte of the bundle, so another bundle shows another
+//! code, also one signed with the same temporary identity key, and the user's
 //! comparison is what stops it (ADR 0025 section 2.7, E8).
 
-use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::{
+    account::{ACCOUNT_ID_LEN, AccountId},
+    identity_records::linking_bundle::verified::VerifiedLinkingBundle,
+};
 
 use super::crockford;
 
-/// The bytes of the account id that the check code shows: 80 bits.
+/// The bytes of the fingerprint or account id that a code shows: 80 bits.
 pub const CHECK_CODE_BYTES: usize = 10;
 
 /// The symbols of the check code: `ceil(8 * 10 / 5)`, with no padding bit.
@@ -22,20 +26,37 @@ pub const CHECK_CODE_SYMBOLS: usize = 16;
 /// The symbols per group of the display form.
 const GROUP_SYMBOLS: usize = 4;
 
-/// The check code of one temporary account. Public data.
+/// The check code of one linking bundle, or the account number of one account.
+/// Public data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckCode([u8; CHECK_CODE_SYMBOLS]);
 
 impl CheckCode {
-    /// The check code of `account_id`.
+    /// The account number of `account_id`: what both devices show for the
+    /// account being linked.
     #[must_use]
-    pub fn of(account_id: &AccountId) -> Self {
-        Self::of_account_bytes(account_id.as_bytes())
+    pub(crate) fn of_crypto(account_id: &AccountId) -> Self {
+        Self::of_hash_bytes(account_id.as_bytes())
     }
 
-    /// The check code of the account whose id is `account_bytes`.
-    fn of_account_bytes(account_bytes: &[u8; ACCOUNT_ID_LEN]) -> Self {
-        let prefix = account_bytes.get(..CHECK_CODE_BYTES).unwrap_or_default();
+    /// The account number of `account_id`: what both devices show for the
+    /// account being linked.
+    #[must_use]
+    pub fn of(account_id: &crate::identifiers::AccountId) -> Self {
+        Self::of_crypto(account_id.as_crypto())
+    }
+
+    /// The check code of `bundle` (ADR 0025 section 9.3). It takes the verified
+    /// bundle only, so a fingerprint that came with a pasted code cannot be
+    /// shown as one.
+    #[must_use]
+    pub(crate) fn of_bundle(bundle: &VerifiedLinkingBundle) -> Self {
+        Self::of_hash_bytes(bundle.fingerprint().as_bytes())
+    }
+
+    /// The code of the 32-byte hash `hash_bytes`.
+    fn of_hash_bytes(hash_bytes: &[u8; ACCOUNT_ID_LEN]) -> Self {
+        let prefix = hash_bytes.get(..CHECK_CODE_BYTES).unwrap_or_default();
         let mut symbols = [b'0'; CHECK_CODE_SYMBOLS];
         for (slot, symbol) in symbols.iter_mut().zip(crockford::encode(prefix).bytes()) {
             *slot = symbol;
@@ -82,12 +103,38 @@ const fn is_separator(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
+
     use super::*;
+
+    const VECTORS: &str = include_str!("../../../crypto/tests/vectors/linking_bundle_v1.txt");
+
+    /// The frozen bundle of the vector file of `pigeon-crypto`.
+    fn frozen_bundle() -> VerifiedLinkingBundle {
+        let hex = VECTORS
+            .lines()
+            .find_map(|line| line.strip_prefix("bundle="))
+            .expect("the bundle entry");
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+            .collect();
+        let bundle = LinkingBundle::parse(&bytes).expect("parses");
+        VerifiedLinkingBundle::verify(bundle).expect("the frozen bundle verifies")
+    }
+
+    #[test]
+    fn the_check_code_of_the_frozen_bundle_is_the_first_ten_bytes_of_its_fingerprint() {
+        assert_eq!(
+            CheckCode::of_bundle(&frozen_bundle()).to_display_text(),
+            "B53H STT7 3EJV Z5DS"
+        );
+    }
 
     fn check_code_of(first_bytes: [u8; CHECK_CODE_BYTES]) -> CheckCode {
         let mut bytes = [0_u8; ACCOUNT_ID_LEN];
         bytes[..CHECK_CODE_BYTES].copy_from_slice(&first_bytes);
-        CheckCode::of_account_bytes(&bytes)
+        CheckCode::of_hash_bytes(&bytes)
     }
 
     #[test]
@@ -105,7 +152,7 @@ mod tests {
         let mut bytes = [0_u8; ACCOUNT_ID_LEN];
         bytes[..CHECK_CODE_BYTES].copy_from_slice(&[7; CHECK_CODE_BYTES]);
         bytes[CHECK_CODE_BYTES] = 0xFF;
-        assert_eq!(CheckCode::of_account_bytes(&bytes), first);
+        assert_eq!(CheckCode::of_hash_bytes(&bytes), first);
     }
 
     #[test]

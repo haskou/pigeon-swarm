@@ -1,60 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLCipher` database and its fixed policy (spec §3.3, ADR 0006 section
-//! 2.3; pragma set decided by the producer on PS-021, decision D1).
+//! The profile database: a handle over a record backend that keeps the record
+//! tags, the record-set sum, the reserved names and the format record above
+//! it, once for every backend (ADR 0028 section 2.1, ADR 0002 section 2.12).
 //!
-//! | Pragma | Value | Why |
-//! |---|---|---|
-//! | `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
-//! | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (ADR 0006 M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped (review SL-R-PS021 finding 1) |
-//! | `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
-//! | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
-//! | `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (ADR 0006 section 2.3) |
-//! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
-//! | `synchronous` | `EXTRA` | a committed change survives power loss: `EXTRA` also syncs the directory after the rollback journal is deleted, so a committed revocation, ratchet advance or secret deletion cannot come back as the journal's old pages (SL-POWERLOSS F-P5, PS-882). Reads back as `3` |
-//! | `fullfsync` | `ON` | on macOS `SQLite` asks for `F_FULLFSYNC`, because plain `fsync` there does not flush the drive's cache. On other platforms the flag is stored and reads back as `1` but changes nothing (SL-POWERLOSS F-P5, PS-882) |
-//!
-//! Order on every open: memory security (proved by a `MemorySecurityOn`
-//! value, which the key step requires), the key, the `cipher_version` check,
-//! the rest of the policy. Every value is set and read back; a value that does not read back
-//! as set fails the open ([`StoreError::PolicyNotApplied`]), and an empty
-//! `cipher_version` (a plain `SQLite`) fails it before any data is written.
+//! [`RecordBackend`] is the port, thirteen operations over rows and one head;
+//! `SQLCipher` is its one implementation (module `sqlcipher`, with its policy
+//! of spec section 3.3, ADR 0002 section 2.11.1). Every row carries its own tag
+//! ([`StoreError::RecordAuthentication`], module `rows`) and the store a keyed
+//! sum of them ([`StoreError::RecordSetAuthentication`], module
+//! `record_set`); the record keys come from the database key and never reach
+//! a backend. Order on every open: the backend's connect, the record-set
+//! check, the format record. The set of backends is closed: a product caller
+//! opens a profile through [`Database::create`] and [`Database::open`].
 
 use std::path::Path;
-use std::sync::OnceLock;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::local_protection::record_tag::RecordKeys;
 use pigeon_platform::key_files::create_new_private;
-use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ffi};
 use zeroize::Zeroizing;
 
+use self::reserved::Access;
+use self::rows::Rows;
+use self::sqlcipher::SqlCipherBackend;
 use crate::error::StoreError;
-use crate::sessions::refuse_reserved_name;
 
+mod backend;
+#[cfg(test)]
+mod conformance;
+mod profile_format;
+mod record_set;
+mod reserved;
+mod rows;
+mod sqlcipher;
 mod transaction;
 
-pub(crate) use self::transaction::RecordWriter;
+#[cfg(test)]
+mod attach_tests;
+
+pub use self::backend::{RawHead, RawRow, RecordBackend, SetScan, TAG_LEN};
+pub(crate) use self::transaction::RawRecords;
 pub use self::transaction::Transaction;
 
-/// `SQLCipher`'s process-wide memory wiping, applied before any key.
-const MEMORY_SECURITY: (&str, &str, &str) = ("cipher_memory_security", "ON", "1");
-
-/// The policy, in the order it is applied after the key. `(pragma, value set,
-/// value read back)`.
-const POLICY: &[(&str, &str, &str)] = &[
-    ("cipher_log_level", "NONE", "NONE"),
-    ("secure_delete", "ON", "1"),
-    ("journal_mode", "DELETE", "delete"),
-    ("temp_store", "MEMORY", "2"),
-    ("synchronous", "EXTRA", "3"),
-    ("fullfsync", "ON", "1"),
-];
-
-/// The table of every record (one name, one value).
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;";
-
-/// An open, keyed `SQLCipher` database with the policy applied.
+/// An open database: its backend and the record keys of its rows (derived
+/// from the database key at the open, dropped with it).
 pub struct Database {
-    connection: Connection,
+    backend: Box<dyn RecordBackend>,
+    keys: RecordKeys,
+}
+
+// A `Database` moves to the thread that uses it; it is not shared.
+const _: fn() = || {
+    const fn moves_between_threads<T: Send>() {}
+    moves_between_threads::<Database>();
+};
+
+/// What an open does with the store: a creation makes it and writes the head
+/// of the empty set, an open requires it and checks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tables {
+    /// A new, empty store of a new profile.
+    Create,
+    /// The store of an existing profile.
+    Require,
 }
 
 impl Database {
@@ -62,7 +70,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DatabaseFile`] when the file already exists, and the
+    /// [`StoreError::StorageMissingOrPresent`] when the file already exists, and the
     /// errors of [`Database::open`]; after such an error the new, empty file
     /// is removed again.
     pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
@@ -70,50 +78,91 @@ impl Database {
         // fails here instead of keying someone else's file. An empty file is
         // an empty database for SQLite.
         // Owner-only (0600 on unix), like the key files next to it: defence in
-        // depth for a database whose key an attacker cannot get (PS-248,
-        // ADR 0008 section 2.10).
+        // depth for a database whose key an attacker cannot get (ADR 0008
+        // section 2.10).
         create_new_private(path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
+            std::io::ErrorKind::AlreadyExists => StoreError::StorageMissingOrPresent,
             _ => StoreError::from(error),
         })?;
-        Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE).inspect_err(|_| {
-            // The file is the one created just above and holds no data yet:
-            // remove it so that a retry of the creation can work. Its own
-            // removal error must not hide the open error.
-            let _ = std::fs::remove_file(path);
-        })
+        SqlCipherBackend::connect(path, key, Tables::Create)
+            .and_then(|backend| Self::with_backend(Box::new(backend), key, Tables::Create))
+            .inspect_err(|_| {
+                // The file is the one created just above and holds no data
+                // yet: remove it so that a retry of the creation can work. Its
+                // own removal error must not hide the open error.
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "reviewed site: removes the empty file this call created when its first connect fails"
+                )]
+                let _ = std::fs::remove_file(path);
+            })
     }
 
     /// Opens the database of an existing profile.
     ///
     /// # Errors
     ///
-    /// [`StoreError::DatabaseFile`] when the file is missing,
-    /// [`StoreError::WrongDatabaseKey`], [`StoreError::NotSqlcipher`],
-    /// [`StoreError::PolicyNotApplied`] or [`StoreError::Sqlite`].
+    /// [`StoreError::StorageMissingOrPresent`] when the file is missing,
+    /// [`StoreError::KeyRefused`], [`StoreError::NoEncryption`],
+    /// [`StoreError::BackendPolicyNotApplied`], [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], and
+    /// [`StoreError::RecordSetAuthentication`] when the file lacks a table or
+    /// its head, when its pages fail `PRAGMA quick_check`, when the tags of
+    /// its rows do not sum to its head, or when its rows are not in strictly
+    /// increasing name order (some of its pages come from an older copy of
+    /// the file), and [`StoreError::ProfileFormat`] when it has no format
+    /// record or one this build does not write (nothing is migrated).
     pub fn open(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
         if !path.is_file() {
-            return Err(StoreError::DatabaseFile);
+            return Err(StoreError::StorageMissingOrPresent);
         }
-        Self::connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        let backend = SqlCipherBackend::connect(path, key, Tables::Require)?;
+        Self::with_backend(Box::new(backend), key, Tables::Require)
     }
 
-    fn connect(path: &Path, key: &DatabaseKey, flags: OpenFlags) -> Result<Self, StoreError> {
-        let memory_security = enable_memory_security()?;
-        let connection =
-            Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        let keyed = check_memory_security(&connection)
-            .and_then(|()| apply_key(&connection, key, memory_security))
-            .and_then(|()| check_sqlcipher(&connection))
-            .and_then(|()| apply_policy(&connection))
-            // Creating the schema reads page 1 at the latest: a wrong key fails
-            // here if no pragma above touched the file.
-            .and_then(|()| connection.execute_batch(SCHEMA).map_err(StoreError::from));
-        match keyed {
-            Ok(()) => Ok(Self { connection }),
-            // SQLCipher reports a page that does not decrypt as "not a database".
-            Err(StoreError::Sqlite(ffi::SQLITE_NOTADB)) => Err(StoreError::WrongDatabaseKey),
-            Err(error) => Err(error),
+    /// The database over `backend`, the one constructor that takes a backend
+    /// (ADR 0028 section 2.1): it derives the record keys from `key` and gives
+    /// the key to no backend. [`Tables::Create`] writes the head of the empty
+    /// set, checks the record set and writes the format record;
+    /// [`Tables::Require`] checks the record set and requires the format
+    /// record. Crate-private: the set of backends is closed, and no caller
+    /// outside this crate can name it (ADR 0028 section 2.1).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Protection`] when the record keys cannot be derived, the
+    /// errors of the backend, [`StoreError::RecordSetAuthentication`] when the
+    /// record set does not check (a store that is not empty at a creation
+    /// included), and [`StoreError::ProfileFormat`] as for [`Database::open`].
+    pub(crate) fn with_backend(
+        backend: Box<dyn RecordBackend>,
+        key: &DatabaseKey,
+        tables: Tables,
+    ) -> Result<Self, StoreError> {
+        let database = Self {
+            backend,
+            keys: key.record_keys()?,
+        };
+        match tables {
+            Tables::Create => {
+                database.transaction(|transaction| record_set::start(transaction.rows.backend))?;
+                record_set::verify(database.backend.as_ref(), &database.keys)?;
+                database.transaction(|transaction| profile_format::write(&transaction.rows))?;
+            }
+            Tables::Require => {
+                record_set::verify(database.backend.as_ref(), &database.keys)?;
+                profile_format::require(&database.rows())?;
+            }
+        }
+        Ok(database)
+    }
+
+    /// The rows, for a read outside a transaction; every change goes through
+    /// [`Database::transaction`].
+    fn rows(&self) -> Rows<'_> {
+        Rows {
+            backend: self.backend.as_ref(),
+            keys: &self.keys,
         }
     }
 
@@ -122,28 +171,33 @@ impl Database {
     /// # Errors
     ///
     /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
+    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the row it replaces does not match its tag (nothing is written).
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
-        refuse_reserved_name(name)?;
-        put_on(&self.connection, name, value)
+        reserved::refuse(name, Access::Write)?;
+        self.transaction(|transaction| transaction.rows.put(name, value))
     }
 
     /// Stores `value` under `name` only when no value is stored there yet.
     /// Returns `true` when this call inserted it and `false` when a value was
     /// already there (which is left untouched).
     ///
-    /// One statement, so the check and the insert are atomic across handles
-    /// and processes on the same file: of two callers racing on a missing
-    /// name, exactly one gets `true` (`SQLite` serializes writers; a busy
-    /// writer waits for the driver's default busy timeout).
+    /// One backend write transaction, which takes the write lock at once, so
+    /// the check and the insert are atomic across handles and processes on the
+    /// same store: of two callers racing on a missing name, exactly one gets
+    /// `true` (on `SQLCipher` a busy writer waits for the driver's default busy
+    /// timeout).
     ///
     /// # Errors
     ///
     /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
+    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        refuse_reserved_name(name)?;
-        put_if_absent_on(&self.connection, name, value)
+        reserved::refuse(name, Access::Write)?;
+        self.transaction(|transaction| transaction.rows.put_if_absent(name, value))
     }
 
     /// Replaces the value under `name` by `value` only if the stored value is
@@ -151,53 +205,47 @@ impl Database {
     /// call replaced it and `false` when the name is missing or holds another
     /// value (which is left untouched).
     ///
-    /// One statement, so the comparison and the write are atomic across
-    /// handles and processes on the same file: of two callers that both read
-    /// `expected`, exactly one gets `true`.
+    /// One backend write transaction, so the comparison and the write are
+    /// atomic across handles and processes on the same store: of two callers
+    /// that both read `expected`, exactly one gets `true`.
     ///
     /// # Errors
     ///
     /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
+    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
+    /// when the stored row does not match its tag (nothing is written).
     pub fn replace_if(
         &self,
         name: &str,
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
-        refuse_reserved_name(name)?;
-        replace_if_on(&self.connection, name, expected, value)
+        reserved::refuse(name, Access::Write)?;
+        self.transaction(|transaction| transaction.rows.replace_if(name, expected, value))
     }
 
-    /// The value under `name`, in a zeroizing buffer (records may be secrets).
+    /// The value under `name`, in a zeroizing buffer (records may be secrets),
+    /// returned only after its tag verified.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row does not match its
+    /// tag (nothing is returned).
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-        let value = self
-            .connection
-            .query_row("SELECT value FROM records WHERE name = ?1", [name], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })
-            .optional()?;
-        Ok(value.map(Zeroizing::new))
+        self.rows().get(name)
     }
 
     /// The names of the records whose name starts with `prefix`, in name
-    /// order. Names are not secret.
+    /// order. Names are not secret, and no tag is checked here: a caller reads
+    /// a value through [`Database::get`], which checks it.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`].
     pub fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        let mut statement = self.connection.prepare(
-            "SELECT name FROM records WHERE substr(name, 1, length(?1)) = ?1 ORDER BY name",
-        )?;
-        let names = statement
-            .query_map([prefix], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(names)
+        self.backend.names_with_prefix(prefix)
     }
 
     /// Removes the value under `name` (overwritten with zeros on disk by
@@ -205,218 +253,45 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the chat history (its rows go only together, with the conversation) or
+    /// of the outbox (its rows end only by the table of the outbox),
+    /// [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`],
+    /// [`StoreError::RecordAuthentication`] when the row does not match its
+    /// tag, [`StoreError::RecordSetAuthentication`] when the backend removed
+    /// no row where one was read (nothing is removed either way).
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
-        self.connection
-            .execute("DELETE FROM records WHERE name = ?1", [name])?;
-        Ok(())
-    }
-
-    /// The value of `pragma` as text, for the policy checks and the tests.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlite`].
-    pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
-        read_pragma(&self.connection, pragma)
+        reserved::refuse(name, Access::Delete)?;
+        <Self as RawRecords>::delete(self, name).map(drop)
     }
 }
 
-/// The statement of [`Database::put`], on any connection state (also inside a
-/// [`Transaction`]). It checks no name: the callers are [`Database::put`], which
-/// refuses the sessions namespace first, and the crate-private `RecordWriter`.
-fn put_on(connection: &Connection, name: &str, value: &[u8]) -> Result<(), StoreError> {
-    connection.execute(
-        "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-        (name, value),
-    )?;
-    Ok(())
-}
-
-/// The statement of [`Database::put_if_absent`], on any connection state (also
-/// inside a [`Transaction`]).
-fn put_if_absent_on(connection: &Connection, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-    let inserted = connection.execute(
-        "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
-        (name, value),
-    )?;
-    Ok(inserted == 1)
-}
-
-/// The statement of [`Database::replace_if`], on any connection state (also
-/// inside a [`Transaction`]).
-fn replace_if_on(
-    connection: &Connection,
-    name: &str,
-    expected: &[u8],
-    value: &[u8],
-) -> Result<bool, StoreError> {
-    let replaced = connection.execute(
-        "UPDATE records SET value = ?3 WHERE name = ?1 AND value = ?2",
-        (name, expected, value),
-    )?;
-    Ok(replaced == 1)
-}
-
-/// Proof that `SQLCipher`'s process-wide memory security is on; the key step
-/// takes one, so no key reaches `SQLCipher` before it (review SL-R-PS021
-/// finding 1).
-#[derive(Debug, Clone, Copy)]
-struct MemorySecurityOn(());
-
-/// Switches `cipher_memory_security` on once per process, on a throwaway
-/// in-memory connection that never holds a key, and reads it back.
-fn enable_memory_security() -> Result<MemorySecurityOn, StoreError> {
-    static ENABLED: OnceLock<Result<(), StoreError>> = OnceLock::new();
-    let enabled = ENABLED.get_or_init(|| {
-        let throwaway = Connection::open_in_memory()?;
-        set_and_check(&throwaway, MEMORY_SECURITY)
-    });
-    (*enabled).map(|()| MemorySecurityOn(()))
-}
-
-/// The setting is global, so a new connection must already read it as on.
-fn check_memory_security(connection: &Connection) -> Result<(), StoreError> {
-    set_and_check(connection, MEMORY_SECURITY)
-}
-
-/// The key statement; only after memory security is on.
-fn apply_key(
-    connection: &Connection,
-    key: &DatabaseKey,
-    _memory_security: MemorySecurityOn,
-) -> Result<(), StoreError> {
-    key.with_sqlcipher_key_statement(|statement| {
-        connection
-            .execute_batch(statement)
-            .map_err(StoreError::from)
-    })
-}
-
-/// A non-empty `cipher_version`: the linked library is `SQLCipher`. A
-/// failing query is reported as itself, not hidden (code review CR-PS021).
-fn check_sqlcipher(connection: &Connection) -> Result<(), StoreError> {
-    if read_pragma(connection, "cipher_version")?.is_empty() {
-        Err(StoreError::NotSqlcipher)
-    } else {
-        Ok(())
-    }
-}
-
-fn apply_policy(connection: &Connection) -> Result<(), StoreError> {
-    POLICY
-        .iter()
-        .try_for_each(|setting| set_and_check(connection, *setting))
-}
-
-/// Sets one pragma and reads it back. `journal_mode` returns a row and the
-/// others none, so the statement runs as a batch and is read separately.
-fn set_and_check(
-    connection: &Connection,
-    (pragma, value, expected): (&'static str, &str, &str),
-) -> Result<(), StoreError> {
-    connection.execute_batch(&format!("PRAGMA {pragma} = {value};"))?;
-    if read_pragma(connection, pragma)?.eq_ignore_ascii_case(expected) {
-        Ok(())
-    } else {
-        Err(StoreError::PolicyNotApplied(pragma))
-    }
-}
-
-fn read_pragma(connection: &Connection, pragma: &'static str) -> Result<String, StoreError> {
-    let value = connection
-        .query_row(&format!("PRAGMA {pragma};"), [], |row| {
-            row.get::<_, rusqlite::types::Value>(0)
-        })
-        .optional()?;
-    Ok(match value {
-        Some(rusqlite::types::Value::Text(text)) => text,
-        Some(rusqlite::types::Value::Integer(number)) => number.to_string(),
-        Some(_) | None => String::new(),
-    })
+/// The bounds `(first, end)` of the names that start with `prefix`, as
+/// `first <= name < end`: the one computation of the end of a name range.
+/// `end` is the least string above every name that starts with `prefix`:
+/// trailing U+10FFFF characters are dropped and the last remaining character
+/// becomes the next scalar value (a prefix that ends in `.` ends in `/`). A
+/// prefix with no such string (the empty one, or one made only of U+10FFFF)
+/// gives an empty range, so a read, a sum or a delete over it touches nothing.
+pub(crate) fn range_of_prefix(prefix: &str) -> (String, String) {
+    let end = sqlcipher::prefix_end(prefix).unwrap_or_else(|| prefix.to_owned());
+    (prefix.to_owned(), end)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Review SL-R-PS021 finding 1: the process-wide setting is on before any
-    /// key exists: a fresh connection that was never keyed already reads it
-    /// as on. The key step itself cannot run without the `MemorySecurityOn`
-    /// proof (a compile-time order), and `connect` checks it again first.
-    #[test]
-    fn memory_security_is_on_before_any_key_statement() {
-        let proof = enable_memory_security().expect("SQLCipher accepts the setting");
-        let never_keyed = Connection::open_in_memory().expect("in-memory");
-        assert_eq!(
-            read_pragma(&never_keyed, "cipher_memory_security").expect("read"),
-            "1"
-        );
-        let _: fn(&Connection, &DatabaseKey, MemorySecurityOn) -> Result<(), StoreError> =
-            apply_key;
-        let _ = proof;
+impl Database {
+    /// The `SQLCipher` backend below a database this crate opened, for the
+    /// tests that read pragmas or plant rows and pages.
+    pub(super) fn sqlcipher(&self) -> &SqlCipherBackend {
+        let backend: &dyn std::any::Any = self.backend.as_ref();
+        backend
+            .downcast_ref::<SqlCipherBackend>()
+            .expect("a database of Database::create or Database::open")
     }
 
-    #[test]
-    fn the_memory_security_setting_is_not_part_of_the_after_key_policy() {
-        assert!(
-            POLICY
-                .iter()
-                .all(|(pragma, _, _)| *pragma != MEMORY_SECURITY.0)
-        );
-    }
-
-    /// The policy entry of `pragma`, as `(set, read back)`.
-    fn policy_entry(pragma: &str) -> (&'static str, &'static str) {
-        POLICY
-            .iter()
-            .find(|(name, _, _)| *name == pragma)
-            .map_or_else(
-                || panic!("{pragma} is not in POLICY"),
-                |(_, value, read_back)| (*value, *read_back),
-            )
-    }
-
-    /// A value that reads back differently from what the policy expects
-    /// refuses the open (`PolicyNotApplied`): the same check `apply_policy`
-    /// runs on every open, driven here with a wrong expectation for the
-    /// pragma, so a pragma that would not read back as set cannot pass.
-    fn mismatch_is_refused(pragma: &'static str) {
-        let (value, _) = policy_entry(pragma);
-        let connection = Connection::open_in_memory().expect("in-memory");
-        let refused = set_and_check(&connection, (pragma, value, "not-the-read-back"));
-        assert!(
-            matches!(refused, Err(StoreError::PolicyNotApplied(name)) if name == pragma),
-            "{pragma}: {refused:?}"
-        );
-    }
-
-    /// Power loss (SL-POWERLOSS F-P5): `EXTRA` also syncs the directory after
-    /// the rollback journal is deleted, so a committed change cannot come back
-    /// as the journal's old pages. `SQLite` reads `EXTRA` back as `3`.
-    #[test]
-    fn synchronous_is_extra_in_the_policy_and_reads_back_as_three() {
-        assert_eq!(policy_entry("synchronous"), ("EXTRA", "3"));
-        let connection = Connection::open_in_memory().expect("in-memory");
-        set_and_check(&connection, ("synchronous", "EXTRA", "3")).expect("accepted");
-    }
-
-    #[test]
-    fn a_synchronous_value_that_does_not_read_back_refuses_the_open() {
-        mismatch_is_refused("synchronous");
-    }
-
-    /// `fullfsync` makes `SQLite` ask macOS for `F_FULLFSYNC`; on other
-    /// platforms the flag is stored and read back but has no effect.
-    #[test]
-    fn fullfsync_is_on_in_the_policy_and_reads_back_as_one() {
-        assert_eq!(policy_entry("fullfsync"), ("ON", "1"));
-        let connection = Connection::open_in_memory().expect("in-memory");
-        set_and_check(&connection, ("fullfsync", "ON", "1")).expect("accepted");
-    }
-
-    #[test]
-    fn a_fullfsync_value_that_does_not_read_back_refuses_the_open() {
-        mismatch_is_refused("fullfsync");
+    /// The keyed connection of [`Database::sqlcipher`], with no check.
+    pub(super) fn connection(&self) -> &rusqlite::Connection {
+        self.sqlcipher().connection()
     }
 }

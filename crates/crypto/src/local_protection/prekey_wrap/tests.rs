@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-420: the private prekeys sealed under the root key. Real
+//! The private prekeys sealed under the root key. Real
 //! AES-256-GCM, real libsignal prekeys, no stand-ins.
 
 use std::sync::Arc;
@@ -12,11 +12,10 @@ use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
 use crate::keys::test_support::{
     kyber_record_halves, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
+    real_kyber1024_pair_bytes,
 };
 use crate::prekey_batch::generate_one_time_prekeys;
-use crate::prekeys::{
-    FIXED_PLAINTEXT_LEN, MAX_HELD_ONE_TIME_PREKEYS, MAX_PLAINTEXT_LEN, MAX_PREKEY_ID,
-};
+use crate::prekeys::{FIXED_PLAINTEXT_LEN, MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
 use crate::seed::Seed;
 use crate::test_directory::{DevicePeer, Offer, SEED_V1, SEED_V2, offer_holding};
 
@@ -27,21 +26,22 @@ const SIGNED_PRIVATE_AT: usize = 109;
 const KYBER_AT: usize = 141;
 const KYBER_PUBLIC_AT: usize = KYBER_AT + 12;
 const KYBER_SECRET_AT: usize = KYBER_AT + 12 + 1569 + 64;
-const COUNT_AT: usize = 4955;
-const FIRST_ONE_TIME_AT: usize = 4956;
+pub(super) const RETIRED_AT: usize = 4955;
+const COUNT_AT: usize = 4956;
+const FIRST_ONE_TIME_AT: usize = 4957;
 
-fn identity() -> IdentityPrivateKey {
+pub(super) fn identity() -> IdentityPrivateKey {
     Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
         .expect("seed")
         .identity()
         .expect("identity")
 }
 
-fn registration_id() -> RegistrationId {
+pub(in crate::local_protection) fn registration_id() -> RegistrationId {
     RegistrationId::new(4242).expect("valid")
 }
 
-fn device() -> DeviceId {
+pub(in crate::local_protection) fn device() -> DeviceId {
     DeviceId::new(2).expect("valid")
 }
 
@@ -51,7 +51,7 @@ fn clock() -> Arc<FixedClock> {
 
 /// Real prekeys for device 2 holding `one_time` one-time prekeys (at least
 /// one: the first is the one the offer carries).
-fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
+pub(in crate::local_protection) fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
     offer_holding(
         &identity(),
         device(),
@@ -61,7 +61,7 @@ fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
     )
 }
 
-fn plaintext_of(prekeys: &PrivatePrekeys) -> Vec<u8> {
+pub(super) fn plaintext_of(prekeys: &PrivatePrekeys) -> Vec<u8> {
     prekeys.encode().expect("encodes").to_vec()
 }
 
@@ -69,14 +69,17 @@ fn seal_it(root_key: &RootKey, prekeys: &PrivatePrekeys) -> Vec<u8> {
     prekeys.seal(root_key).expect("seal")
 }
 
-fn open_it(root_key: &RootKey, sealed: &[u8]) -> Result<PrivatePrekeys, LocalProtectionError> {
+pub(in crate::local_protection) fn open_it(
+    root_key: &RootKey,
+    sealed: &[u8],
+) -> Result<PrivatePrekeys, LocalProtectionError> {
     PrivatePrekeys::open(root_key, sealed, registration_id(), device())
 }
 
 /// A record in the real wire layout around an arbitrary plaintext, sealed
 /// with the real AEAD under the right key and AAD: what a writer with a bug
 /// (or a newer one) could have stored. Only the plaintext is the test's.
-fn sealed_around(root_key: &RootKey, plaintext: &[u8]) -> Vec<u8> {
+pub(super) fn sealed_around(root_key: &RootKey, plaintext: &[u8]) -> Vec<u8> {
     seal_prekey_plaintext_for_tests(
         root_key,
         registration_id(),
@@ -156,18 +159,6 @@ fn another_registration_id_or_device_id_does_not_open_them() {
 }
 
 #[test]
-fn an_edit_of_any_byte_is_refused() {
-    let root_key = RootKey::generate(None);
-    let (_, prekeys) = prekeys_holding(2);
-    let sealed = seal_it(&root_key, &prekeys);
-    for index in 0..sealed.len() {
-        let mut edited = sealed.clone();
-        edited[index] ^= 0x01;
-        assert!(open_it(&root_key, &edited).is_err(), "edit at byte {index}");
-    }
-}
-
-#[test]
 fn the_stored_form_holds_no_private_key_and_differs_per_seal() {
     let root_key = RootKey::generate(None);
     let (_, prekeys) = prekeys_holding(2);
@@ -183,30 +174,6 @@ fn the_stored_form_holds_no_private_key_and_differs_per_seal() {
         assert!(!first.windows(secret.len()).any(|window| window == secret));
     }
     assert_eq!(first.len(), OVERHEAD_LEN + plaintext.len());
-}
-
-#[test]
-fn the_version_is_checked_before_the_length_and_before_any_decryption() {
-    let root_key = RootKey::generate(None);
-    let (_, prekeys) = prekeys_holding(1);
-    let sealed = seal_it(&root_key, &prekeys);
-    let empty = Some(LocalProtectionError::Malformed);
-    assert_eq!(open_it(&root_key, &[]).err(), empty);
-    for (version, error) in [
-        (0, LocalProtectionError::FormatVersionBelowFloor),
-        (2, LocalProtectionError::FormatVersionUnknown),
-        (255, LocalProtectionError::FormatVersionUnknown),
-    ] {
-        assert_eq!(
-            open_it(&root_key, &[version, 1, 2]).err(),
-            Some(error),
-            "short record, version {version}"
-        );
-        let mut edited = sealed.clone();
-        edited[0] = version;
-        assert_eq!(open_it(&root_key, &edited).err(), Some(error));
-    }
-    assert_eq!(open_it(&root_key, &[1, 2, 3]).err(), empty);
 }
 
 #[test]
@@ -239,7 +206,10 @@ fn the_cap_of_one_hundred_one_time_prekeys_is_sealed_and_one_more_is_refused() {
     let root_key = RootKey::generate(None);
     let (_, mut prekeys) = prekeys_holding(MAX_HELD_ONE_TIME_PREKEYS);
     let sealed = seal_it(&root_key, &prekeys);
-    assert_eq!(sealed.len(), OVERHEAD_LEN + MAX_PLAINTEXT_LEN);
+    assert_eq!(
+        sealed.len(),
+        OVERHEAD_LEN + FIXED_PLAINTEXT_LEN + MAX_HELD_ONE_TIME_PREKEYS * 69
+    );
     let opened = open_it(&root_key, &sealed).expect("open at the cap");
     assert_eq!(
         opened.one_time_prekey_ids().len(),
@@ -247,7 +217,9 @@ fn the_cap_of_one_hundred_one_time_prekeys_is_sealed_and_one_more_is_refused() {
     );
     let held = prekeys.one_time_prekey_ids();
     let (_, one_more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).expect("batch");
-    prekeys.add_one_time_prekeys(one_more);
+    // Written past the merge, which refuses it, so the seal's own refusal is
+    // the one under test.
+    prekeys.one_time.extend(one_more.0);
     assert_eq!(
         prekeys.seal(&root_key).err(),
         Some(LocalProtectionError::TooManyOneTimePrekeys)
@@ -287,7 +259,7 @@ fn a_sealed_plaintext_that_is_not_canonical_is_refused_after_the_tag() {
     let canonical = plaintext_of(&prekeys);
     assert!(open_it(&root_key, &sealed_around(&root_key, &canonical)).is_ok());
 
-    let edits: [Edit; 9] = [
+    let edits: [Edit; 11] = [
         ("signed public key type byte", 12, |_| 0x06),
         (
             "signed private key not clamped",
@@ -305,6 +277,8 @@ fn a_sealed_plaintext_that_is_not_canonical_is_refused_after_the_tag() {
         ),
         ("Kyber public key type byte", KYBER_PUBLIC_AT, |_| 0x07),
         ("Kyber secret key type byte", KYBER_SECRET_AT, |_| 0x07),
+        ("retired byte 1 without a retired pair", RETIRED_AT, |_| 1),
+        ("retired byte 2", RETIRED_AT, |_| 2),
         ("count one below the length", COUNT_AT, |_| 1),
         ("count above the cap", COUNT_AT, |_| 101),
         (
@@ -344,7 +318,7 @@ fn malformed(result: Result<PrivatePrekeys, LocalProtectionError>) -> bool {
     result.err() == Some(LocalProtectionError::Malformed)
 }
 
-/// PS-425: libsignal pairs any two valid keys, so a canonical plaintext whose
+/// Libsignal pairs any two valid keys, so a canonical plaintext whose
 /// private key belongs to another public key must be refused at open, for the
 /// signed and the one-time prekey. The control writes the key's own bytes back.
 #[test]
@@ -399,7 +373,7 @@ fn a_curve_public_key_that_the_private_key_does_not_derive_is_refused() {
     }
 }
 
-/// PS-425: the Kyber public key stored beside the secret key must be the one
+/// The Kyber public key stored beside the secret key must be the one
 /// the secret key embeds. Real keys of another pair on either side, and one
 /// flipped bit on either side, are refused; the control opens.
 #[test]
@@ -453,7 +427,31 @@ fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
     }
 }
 
-/// PS-426: a changed `dk_PKE` or `H(ek)` byte leaves the embedded public key
+/// ADR 0012 section 4 card PQ-15, stale state: sealed prekeys whose Kyber prekey
+/// is a real round-3 `Kyber1024` pair (type byte `0x08` on both halves), sealed
+/// with the real key and AAD, do not open into usable prekeys; the same plaintext
+/// with its own ML-KEM-1024 pair opens.
+#[test]
+fn sealed_prekeys_with_a_kyber1024_pair_do_not_open() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    assert_eq!(canonical[KYBER_PUBLIC_AT], 0x0A);
+    assert!(
+        open_it(&root_key, &sealed_around(&root_key, &canonical)).is_ok(),
+        "control"
+    );
+    let (public, secret) = real_kyber1024_pair_bytes();
+    let mut stale = canonical.clone();
+    stale[KYBER_PUBLIC_AT..KYBER_PUBLIC_AT + 1569].copy_from_slice(&public);
+    stale[KYBER_SECRET_AT..KYBER_SECRET_AT + 3169].copy_from_slice(&secret);
+    assert!(malformed(open_it(
+        &root_key,
+        &sealed_around(&root_key, &stale)
+    )));
+}
+
+/// A changed `dk_PKE` or `H(ek)` byte leaves the embedded public key
 /// intact but breaks the decapsulation round-trip, so it is refused after the
 /// tag.
 #[test]

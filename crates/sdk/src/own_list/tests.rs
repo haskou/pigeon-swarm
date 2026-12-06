@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one publication of the own `DeviceList` on a real profile (`SQLCipher`
 //! at its production cost) with real signatures, over a scripted directory
-//! node (card PS-816, cases 1 to 20). One harness drives the operations that
+//! node. One harness drives the operations that
 //! sign from an active device (a linking, a reconcile, the revocation of
 //! another device and of the own key); the recovery's listing has its own
 //! tests in `keep`.
@@ -9,6 +9,7 @@
 //! `RevokeOwn` ends the device (its key is revoked in the list it keeps), so
 //! the tests that need a second round use [`MULTI_ROUND`].
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
@@ -20,8 +21,8 @@ use pigeon_crypto::{
 };
 
 use super::{
-    LinkingWindow, OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, fetch_served,
-    publish_own_device_list,
+    LinkingWindow, OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, PublishFailure,
+    fetch_served, publish_noting_the_keep, publish_own_device_list,
 };
 use crate::{
     directory::DirectoryClient,
@@ -33,11 +34,16 @@ use crate::{
     recovery::TypedSeedProof,
 };
 
+mod compaction;
+mod dropped_below_floor;
 mod floor;
 mod keep;
+mod kept_result;
 mod listed;
+mod offered_elsewhere;
 mod proof;
 mod refusals;
+mod revoked;
 mod served;
 mod window;
 
@@ -186,7 +192,7 @@ impl Bench {
     ) -> Result<OwnListOutcome, OwnListError> {
         let profile = &self.scene.profile;
         let subject = self.fixture.subject();
-        let offered = OfferedListing::for_test(key);
+        let offered = OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key));
         let fetched = fetch_served(&mut self.directory, profile, &subject).await?;
         let held = held_list(profile, &self.fixture, &self.first);
         let window = LinkingWindow {
@@ -225,7 +231,7 @@ impl Bench {
             &subject,
             OwnListOperation::RecoveryListing {
                 proof,
-                device_key: self.scene.profile.device().auth_key(),
+                device_key: self.scene.own_key(),
                 first: &first,
             },
         )
@@ -256,11 +262,23 @@ impl Bench {
         if op == Op::Linking {
             return self.link(new_key()).await;
         }
+        self.run_noting_the_keep(op)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    /// Runs `op` once, an operation that is not a linking, and keeps the kept
+    /// fact of the failure.
+    pub(super) async fn run_noting_the_keep(
+        &mut self,
+        op: Op,
+    ) -> Result<OwnListOutcome, PublishFailure> {
         let spent = self.spent();
         let received = self.received();
         let second = self.second.expect("the bench needs a second device");
         let operation = match op {
             Op::Reconcile => OwnListOperation::Reconcile {
+                spent,
                 received: &received,
             },
             Op::RevokeDevice => OwnListOperation::DeviceRevocation(spent, second),
@@ -268,7 +286,7 @@ impl Bench {
             Op::Linking => unreachable!("handled above"),
         };
         let subject = self.fixture.subject();
-        publish_own_device_list(
+        publish_noting_the_keep(
             &mut self.directory,
             &self.scene.profile,
             &subject,
@@ -303,7 +321,7 @@ impl Bench {
     /// The bytes of the list the profile kept.
     pub(super) fn kept_bytes(&self) -> Vec<u8> {
         self.profile()
-            .published_records(&self.fixture.account_id)
+            .published_records_crypto(&self.fixture.account_id)
             .unwrap()
             .unwrap()
             .device_list_bytes()
@@ -342,8 +360,8 @@ impl Bench {
 
 /// The list the profile kept, or `first` when it holds none that reads.
 fn held_list(profile: &Profile, fixture: &Fixture, first: &[u8]) -> VerifiedOwnList {
-    match profile.published_records(&fixture.account_id) {
-        Ok(Some(records)) => records.kept_list().clone(),
+    match profile.published_records_crypto(&fixture.account_id) {
+        Ok(Some(records)) => records.core_list().clone(),
         _ => VerifiedOwnList::verify(first.to_vec(), &fixture.keys).unwrap(),
     }
 }
@@ -352,4 +370,54 @@ async fn wait_for_publishes(node: &ListNode, count: usize) {
     while node.published().len() < count {
         tokio::task::yield_now().await;
     }
+}
+
+/// A key the own observed set holds and the join lacks (a list the profile
+/// observed but never adopted listed it and revoked it) is not listed by a
+/// linking: the planner refuses it with `DeviceKeyKnown` before anything is
+/// signed, kept or sent (spec §3.10.4 point 1).
+#[tokio::test]
+async fn a_linking_of_a_key_only_the_observed_set_holds_is_refused_before_signing() {
+    let mut bench = Bench::new();
+    let offered = new_key();
+    let mut devices = bench.scene.first_devices();
+    devices.add(device(2), offered).unwrap();
+    devices.revoke(&offered).unwrap();
+    let observed_only = bench.scene.list(2, &devices);
+    bench
+        .profile()
+        .observe_received_own_list(
+            &bench.fixture.account_id,
+            &bench.fixture.keys,
+            &observed_only,
+        )
+        .unwrap();
+    assert!(
+        bench.held().devices().status(&offered).is_none(),
+        "the join lacks it"
+    );
+    let kept = bench.kept_bytes();
+
+    let refused = bench.link(offered).await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(OwnListError::Signing(
+                pigeon_core::error::CoreError::Record(
+                    pigeon_crypto::error::RecordError::DeviceKeyKnown
+                )
+            ))
+        ),
+        "refused as a key listed already: {:?}",
+        refused.as_ref().err()
+    );
+    assert_eq!(bench.kept_bytes(), kept, "nothing was kept");
+    assert_eq!(
+        bench.node.published(),
+        Vec::<Vec<u8>>::new(),
+        "no request left"
+    );
+    // Control: a key no list showed is linked from the same state.
+    assert!(bench.link(new_key()).await.is_ok());
 }

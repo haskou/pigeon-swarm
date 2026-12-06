@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record stores and the node's one verification gate (spec 4.5, card
-//! PS-397; holder cases 7 to 39 of SL-HOLD-PS397).
+//! The record stores and the node's one verification gate (spec 4.5).
 //!
 //! A gate is **full** when every permit is held and the queue has no free
 //! place: a request that needs a signature check is then dropped

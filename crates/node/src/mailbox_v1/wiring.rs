@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The production wiring of `/pigeon/mailbox/1`: the one function that `main`
 //! and the end-to-end tests both call, so a test runs the wiring of the binary
-//! and not a lookalike (PS-527, PS-515).
+//! and not a lookalike.
 
 use std::sync::Arc;
 
@@ -9,8 +9,8 @@ use libp2p::PeerId;
 use pigeon_crypto::clock::Clock;
 
 use super::{
-    MailboxV1Service, WriteParts, WriteService, WriteSetupError,
-    replay::{NoConfirms, ReplayWindowError},
+    ConfirmParts, ConfirmService, ConfirmSetupError, MailboxV1Service, WriteParts, WriteService,
+    WriteSetupError, replay::ReplayWindowError,
 };
 use crate::{
     challenge::{ChallengeBook, ChallengeSetupError},
@@ -34,10 +34,10 @@ use crate::{
 #[derive(Debug, thiserror::Error)]
 pub enum MailboxV1WiringError {
     /// The challenge limits do not fit the clock.
-    #[error("cannot set up the challenge book: {0}")]
+    #[error("cannot set up the challenge book")]
     Challenges(#[from] ChallengeSetupError),
     /// The intro limits are refused.
-    #[error("invalid intro limits: {0}")]
+    #[error("invalid intro limits")]
     IntroLimits(#[from] IntroLimitsError),
     /// The intro queues could not be opened.
     #[error(transparent)]
@@ -54,10 +54,13 @@ pub enum MailboxV1WiringError {
     /// The stand-in write key could not be made.
     #[error(transparent)]
     WriteSetup(#[from] WriteSetupError),
+    /// The stand-in mailbox key of the confirm could not be made.
+    #[error(transparent)]
+    ConfirmSetup(#[from] ConfirmSetupError),
 }
 
 /// What `/pigeon/mailbox/1` is made of: the service for the node, and the intro
-/// service that the expiry sweep and the linking code (PS-024) also use.
+/// service that the expiry sweep and the linking code also use.
 pub struct MailboxV1Parts {
     /// The service the node answers requests with.
     pub service: MailboxV1Service,
@@ -68,12 +71,17 @@ pub struct MailboxV1Parts {
 /// Builds the service of `/pigeon/mailbox/1`: `Register` under the owner's
 /// admission policy (closed unless `--allow-new-mailboxes`), `Get` under the
 /// mailbox key, `Put` under the write proof within `--put-replay-window-secs`,
-/// the intro requests over the intro queues, and the device-linking requests
-/// over the in-memory linking registry (ADR 0025 §2.6), all over the one
-/// challenge book that `--challenge-*` and `--max-challenges*` size.
+/// `ConfirmMailbox` under the mailbox key within the same window, the intro
+/// requests (`ConfirmIntro` included) over the intro queues, and the
+/// device-linking requests over the in-memory linking registry (ADR 0025
+/// §2.6), all over the one challenge book that `--challenge-*` and
+/// `--max-challenges*` size.
 ///
-/// Nothing is confirmed on a node yet (PS-162 adds the confirm), so the confirm
-/// floor and the confirmed set read as empty ([`NoConfirms`]).
+/// The confirm floor and the confirmed set are the store's own tables
+/// (`SqliteMailboxStore` is the [`ConfirmState`](super::replay::ConfirmState)),
+/// so the write check reads, and a confirm changes, the state that survives a
+/// restart, in the file and under the lock of the blobs it deletes (ADR 0021
+/// section 2.8, audit A02).
 ///
 /// # Errors
 /// [`MailboxV1WiringError`] when a limit is refused or the intro database cannot
@@ -100,8 +108,8 @@ pub fn build(
     }
     .open()?;
     // The temporary bundles of device linking (ADR 0025 §2.6). The mode is an
-    // internal setting: a public node serves linking; PS-073 passes `Private`
-    // for the nodes of a private network (ND1).
+    // internal setting: a public node serves linking; a private network
+    // node passes `Private` (ND1).
     let linking = Arc::new(LinkingService::new(LinkingParts {
         clock: clock.clone(),
         challenges: challenges.clone(),
@@ -116,12 +124,19 @@ pub fn build(
         },
     }));
     let reads = MailboxReadAuth::new(store.clone(), challenges)?;
+    let window = config.write.replay_window()?;
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
         store: store.clone(),
-        confirms: Arc::new(NoConfirms),
+        confirms: store.clone(),
         clock: clock.clone(),
-        window: config.write.replay_window()?,
+        window,
+    })?;
+    let confirms = ConfirmService::new(ConfirmParts {
+        registry: store.clone(),
+        confirms: store.clone(),
+        clock: clock.clone(),
+        window,
     })?;
     let service = MailboxV1Service::new(
         RegistrationService::new(store.clone(), config.admission_policy()),
@@ -130,13 +145,14 @@ pub fn build(
         store.clone(),
     )
     .serving_intro(intro.clone())
-    .serving_linking(linking);
+    .serving_linking(linking)
+    .serving_confirms(Arc::new(confirms));
     Ok(MailboxV1Parts { service, intro })
 }
 
 /// How many source prefixes the publish rate of the linking bundles tracks:
-/// `--max-incoming-connections` (ND5, ADR 0025 row 2026-10-31). It is not the
-/// total of parked request buckets (`--max-parked-request-buckets`, PS-222),
+/// `--max-incoming-connections` (ND5, ADR 0025 section 2.6.6). It is not the
+/// total of parked request buckets (`--max-parked-request-buckets`),
 /// which the operator may set far higher, and not a new setting.
 fn linking_bucket_cap(config: &Config) -> usize {
     usize::try_from(config.max_incoming_connections).unwrap_or(usize::MAX)

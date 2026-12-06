@@ -7,5 +7,8 @@
     reason = "throwaway fixture, never run; only the disallowed-* lints matter"
 )]
 
+// Loads every locked version of the randomness crates, so the unit resolves each randomness entry.
+use randomness_versions as _;
+
 pub mod forms;
 pub mod spellings;

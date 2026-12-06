@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sealed seed (PS-826): it opens only under its own root key and account,
-//! every edit is refused, and the post-tag account check refuses a record whose
-//! AAD names another account than its seed derives.
+//! The sealed seed: it opens only under its own root key and account, and
+//! the post-tag account check refuses a record whose AAD names another account
+//! than its seed derives. The rules all wraps share: `wrap_table_tests`.
 
 use super::*;
-use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+use crate::random::tests::{counting, derive_with, with_planted_r};
+use crate::test_support::nonce_context;
 
 /// A canonical seed (64 bytes of `[0-9a-z]`), the seed input of
 /// `tests/vectors/hedge_kat_openssl.sh`. A test value, not the seed of any
@@ -84,20 +85,7 @@ fn another_account_id_does_not_open_it() {
     );
 }
 
-#[test]
-fn an_edit_of_any_byte_is_refused() {
-    let root_key = RootKey::generate(None);
-    let sealed = sealed_under(&root_key);
-    for index in 0..SealedSeed::LEN {
-        let mut edited = sealed.to_bytes();
-        edited[index] ^= 0x01;
-        let result = SealedSeed::from_bytes(&edited)
-            .and_then(|edited| edited.open(&root_key, account(SEED_TEXT).as_bytes()));
-        assert!(result.is_err(), "edit at byte {index}");
-    }
-}
-
-/// The post-tag check (mutation control M1 of PS-826): a record whose AAD
+/// The post-tag check: a record whose AAD
 /// names account B but whose plaintext is the seed of account A passes the
 /// tag when opened for B, and only the account check refuses it.
 #[test]
@@ -124,33 +112,6 @@ fn a_plaintext_that_is_not_a_canonical_seed_is_refused() {
             Some(LocalProtectionError::Malformed)
         );
     }
-}
-
-#[test]
-fn the_version_is_checked_before_the_length() {
-    let sealed = sealed_under(&RootKey::generate(None));
-    assert_eq!(
-        SealedSeed::from_bytes(&[]).err(),
-        Some(LocalProtectionError::Malformed)
-    );
-    assert_eq!(
-        SealedSeed::from_bytes(&[0, 1, 2]).err(),
-        Some(LocalProtectionError::FormatVersionBelowFloor)
-    );
-    assert_eq!(
-        SealedSeed::from_bytes(&[2, 1, 2]).err(),
-        Some(LocalProtectionError::FormatVersionUnknown)
-    );
-    let bytes = sealed.to_bytes();
-    assert_eq!(
-        SealedSeed::from_bytes(&bytes[..92]).err(),
-        Some(LocalProtectionError::Malformed)
-    );
-    let longer = [bytes.as_slice(), &[0]].concat();
-    assert_eq!(
-        SealedSeed::from_bytes(&longer).err(),
-        Some(LocalProtectionError::Malformed)
-    );
 }
 
 #[test]
@@ -213,35 +174,10 @@ fn the_aad_is_purpose_then_version_then_the_account_id() {
     assert_eq!(seed_aad(1, &id).as_slice(), expected.as_slice());
 }
 
-fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-    [
-        random::length_prefix(associated_data)
-            .expect("short")
-            .as_slice(),
-        associated_data,
-    ]
-    .concat()
-}
-
 fn nonce_of(sealed: &SealedSeed) -> [u8; NONCE_LEN] {
     let mut nonce = [0_u8; NONCE_LEN];
     nonce.copy_from_slice(&sealed.to_bytes()[1..HEADER_LEN]);
     nonce
-}
-
-/// ADR 0013 rule 3.8.2: the row 29 derivation against the OpenSSL known
-/// answer (`tests/vectors/hedge_kat_openssl.sh`, `R` = a0.., `HK` = 60..,
-/// `X` = the 64 seed bytes, AAD for the account id e0..).
-#[test]
-fn the_nonce_derivation_matches_its_openssl_known_answer() {
-    let nonce: [u8; NONCE_LEN] = derive_with(
-        &counting::<32>(0xa0),
-        random::SEED_NONCE_DOMAIN,
-        &counting::<32>(0x60),
-        SEED_TEXT,
-        &[&nonce_context(&seed_aad(1, &counting::<32>(0xe0)))],
-    );
-    assert_eq!(nonce, kat::<NONCE_LEN>("seed-nonce"));
 }
 
 /// Wiring: the nonce in a record is the hedged derivation of the root key's
@@ -263,32 +199,4 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_seed_and_aad() {
         ))],
     );
     assert_eq!(nonce_of(&sealed), expected);
-}
-
-/// ADR 0013 section 3.2 at the record level: a generator stuck on one `R`
-/// repeats a nonce only for the same seed and root key (then the whole
-/// record is the same, which leaks nothing).
-#[test]
-fn a_constant_generator_repeats_a_nonce_only_for_the_same_input() {
-    let root_key = RootKey::generate(None);
-    let other_root = RootKey::generate(None);
-    let (same_1, same_2, another_seed, another_root) = with_planted_r([0x77; 32], || {
-        (
-            sealed_under(&root_key),
-            sealed_under(&root_key),
-            SealedSeed::seal(&seed(OTHER_SEED_TEXT), &root_key).expect("seal"),
-            sealed_under(&other_root),
-        )
-    });
-    assert_eq!(
-        same_1.to_bytes(),
-        same_2.to_bytes(),
-        "same input, same record"
-    );
-    assert_ne!(nonce_of(&same_1), nonce_of(&another_seed), "another seed");
-    assert_ne!(
-        nonce_of(&same_1),
-        nonce_of(&another_root),
-        "another root key"
-    );
 }

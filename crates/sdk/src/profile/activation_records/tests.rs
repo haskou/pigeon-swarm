@@ -1,35 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two records of the activation (card PS-817): the layouts, the strict
-//! readers and the report of grants that are still arriving. A real profile
-//! (`SQLCipher`, production Argon2id).
+//! The two records of the activation (ADR 0025 sections 2.8.5 and 2.8.6): the
+//! layouts, the strict readers and the report of the grants the provisioning
+//! left out, whose count stays open because this version sends no overflow
+//! batch. A real profile (`SQLCipher`, production Argon2id).
 
 use super::{
-    ActivationRecords, FORMAT, GrantsPending, LISTED_RECORD, OVERFLOW_LEN, OVERFLOW_RECORD,
-    OverflowCount,
+    ActivationRecords, FORMAT, GrantsPending, LISTED_LEN, LISTED_RECORD, ListedVersion,
+    OVERFLOW_LEN, OVERFLOW_RECORD, OverflowCount,
 };
-use crate::{
-    kdf_slots::{KdfSlot, exclusive_memory_lock},
-    profile::{Profile, ProfileError},
-};
+use crate::profile::{Profile, ProfileError, StoredRecord};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"activation records test password";
 const INITIATOR: [u8; 32] = [0x3C; 32];
 
 struct Disk {
     _directory: tempfile::TempDir,
-    _slot: KdfSlot,
     profile: Profile,
 }
 
 fn disk() -> Disk {
-    let slot = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&directory.path().join("profile.db"), PASSWORD, SEED).unwrap();
     Disk {
         _directory: directory,
-        _slot: slot,
         profile,
     }
 }
@@ -55,6 +50,62 @@ fn the_overflow_record_is_forty_one_bytes_in_the_layout_of_the_adr() {
     assert_eq!(record[33..37], [1, 2, 3, 4], "expected, big endian");
     assert_eq!(record[37..41], [0, 0, 0, 0], "received starts at zero");
     assert_eq!(OverflowCount::decode(&record), Some(count));
+}
+
+#[test]
+fn the_listed_record_is_nine_bytes_in_the_layout_of_the_adr() {
+    let record = ListedVersion(0x0102_0304_0506_0708).encode();
+
+    assert_eq!(record.len(), 9);
+    assert_eq!(record.len(), LISTED_LEN);
+    assert_eq!(
+        record,
+        [1, 1, 2, 3, 4, 5, 6, 7, 8],
+        "format, then BE version"
+    );
+    assert_eq!(
+        ListedVersion::decode(&record),
+        Some(ListedVersion(0x0102_0304_0506_0708))
+    );
+}
+
+#[test]
+fn the_listed_record_of_version_one_is_read_and_version_zero_is_refused() {
+    assert_eq!(
+        ListedVersion::decode(&[FORMAT, 0, 0, 0, 0, 0, 0, 0, 1]),
+        Some(ListedVersion(1))
+    );
+    assert_eq!(
+        ListedVersion::decode(&[FORMAT, 0, 0, 0, 0, 0, 0, 0, 0]),
+        None
+    );
+}
+
+#[test]
+fn a_listed_record_of_another_length_or_format_is_not_decoded() {
+    assert_eq!(ListedVersion::decode(&[]), None);
+    assert_eq!(ListedVersion::decode(&[FORMAT, 0, 0, 0, 0, 0, 0, 1]), None);
+    assert_eq!(
+        ListedVersion::decode(&[FORMAT, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
+        None
+    );
+    assert_eq!(ListedVersion::decode(&[2, 0, 0, 0, 0, 0, 0, 0, 1]), None);
+}
+
+#[test]
+fn the_activation_writes_the_listed_record_of_its_version() {
+    let disk = disk();
+    let records = ActivationRecords::of(0x0102, INITIATOR, 0, 0);
+
+    disk.profile
+        .database
+        .transaction(|transaction| records.write(transaction))
+        .unwrap();
+
+    assert_eq!(
+        disk.profile.stored_record(LISTED_RECORD),
+        Some(vec![FORMAT, 0, 0, 0, 0, 0, 0, 1, 2])
+    );
 }
 
 #[test]
@@ -187,7 +238,9 @@ fn a_listing_version_record_that_is_not_exactly_the_layout_is_refused() {
         assert!(
             matches!(
                 disk.profile.listing_seen_at_activation(),
-                Err(ProfileError::ListingVersionMalformed)
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::ListingVersion
+                ))
             ),
             "{shape}"
         );

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Outside the fixture workspace on purpose, like `producer`: a member that names this crate makes its
+# unit load every locked version of the randomness crates with the features that define the banned items,
+# so no entry of the list resolves in a crate that lacks it. `tests/clippy_bans.rs` holds these pins equal
+# to the repository lock. Its own `[workspace]` keeps cargo from looking for the one of `tools/guards`.
+[package]
+name = "randomness-versions"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rand09 = { package = "rand", version = "=0.9.5" }
+rand10 = { package = "rand", version = "=0.10.3" }
+rand_core06 = { package = "rand_core", version = "=0.6.4", features = ["getrandom"] }
+rand_core09 = { package = "rand_core", version = "=0.9.5", features = ["os_rng"] }
+rand_core10 = { package = "rand_core", version = "=0.10.1" }
+rand_pcg = "=0.10.2"
+getrandom02 = { package = "getrandom", version = "=0.2.17" }
+getrandom03 = { package = "getrandom", version = "=0.3.4" }
+getrandom04 = { package = "getrandom", version = "=0.4.3", features = ["sys_rng"] }
+rustix038 = { package = "rustix", version = "=0.38.44", features = ["rand"] }
+rustix = { version = "=1.1.6", features = ["rand"] }
+libc = "=0.2.191"
+
+[workspace]

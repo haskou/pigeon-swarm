@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The validated settings of the outbox: every value, its default and its
+//! allowed range in one place. [`OutboxSettings::new`] checks every range and
+//! every relation between values, so no caller holds a setting that was not
+//! checked; [`OutboxSettings::default`] gives the defaults. No other constant
+//! of the outbox exists in the code.
+
+use std::time::Duration;
+
+use super::{MAX_QUEUED_VALUE_BYTES, timing::MIN_ATTEMPT_DELAY};
+
+const MIB: u64 = 1024 * 1024;
+
+/// One value that [`OutboxSettings::new`] checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboxValue {
+    /// The wait before the second attempt.
+    FirstDelay,
+    /// The integer by which the wait grows.
+    Factor,
+    /// The longest wait between two attempts.
+    MaxDelay,
+    /// The share of a wait that jitter may take away, in percent.
+    JitterPercent,
+    /// Queued copies per peer device address.
+    PerDevice,
+    /// Queued copies per account.
+    PerAccount,
+    /// Queued copies in total.
+    Total,
+    /// Queued bytes in total.
+    Bytes,
+    /// Terminal records in total.
+    TerminalTotal,
+    /// How long a terminal record is kept.
+    TerminalRetention,
+    /// The longest age of a queued copy.
+    MaxAge,
+}
+
+/// Which cap refuses a new queued copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapKind {
+    /// Copies queued for one peer device address.
+    Device,
+    /// Copies queued for one account.
+    Account,
+    /// Copies queued in total.
+    Total,
+    /// Bytes queued in total.
+    Bytes,
+}
+
+/// A relation between two values that a set of settings breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboxRelation {
+    /// The per-device cap is above the per-account cap.
+    PerDeviceAbovePerAccount,
+    /// Twice the per-account cap is above the total cap: one account could
+    /// hold more than half of the outbox.
+    PerAccountAboveHalfTotal,
+    /// The first delay is above the longest delay.
+    FirstDelayAboveMaxDelay,
+}
+
+/// Why a set of settings is refused. No variant carries a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OutboxSettingsError {
+    /// A value is outside its allowed range.
+    #[error("an outbox setting is outside its allowed range")]
+    OutOfRange(OutboxValue),
+    /// Two values break the relation the outbox needs between them.
+    #[error("two outbox settings break the relation between them")]
+    Relation(OutboxRelation),
+}
+
+/// The raw values of the outbox, before [`OutboxSettings::new`] checks them.
+/// `Default` holds the defaults of the product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutboxValues {
+    /// The wait before the second attempt on one address. Default 30 s,
+    /// allowed 5 s to 10 min.
+    pub first_delay: Duration,
+    /// The integer factor of the wait. Default 2, allowed 2 to 4.
+    pub factor: u32,
+    /// The longest wait between two attempts. Default 16 min, allowed the first
+    /// delay to 1 h.
+    pub max_delay: Duration,
+    /// The share of a wait that jitter may take away, in percent. Default 50,
+    /// allowed 10 to 50.
+    pub jitter_percent: u8,
+    /// Queued copies per peer device address. Default 256, allowed 16 to 1024.
+    pub per_device: u32,
+    /// Queued copies per account. Default 512, allowed the per-device cap to
+    /// half the total.
+    pub per_account: u32,
+    /// Queued copies in total. Default 4096, allowed twice the per-account cap
+    /// to 16384.
+    pub total: u32,
+    /// Queued bytes in total, counted as stored value lengths of the queued
+    /// copies. Default 64 MiB, allowed sixteen of the largest stored copies
+    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 512 MiB.
+    pub bytes: u64,
+    /// Terminal records in total. Default 4096, allowed 256 to 16384.
+    pub terminal_total: u32,
+    /// How long a terminal record is kept. Default 7 days, allowed 1 h to 30
+    /// days.
+    pub terminal_retention: Duration,
+    /// The longest age of a queued copy. Default 7 days, allowed 1 h to 30
+    /// days.
+    pub max_age: Duration,
+}
+
+impl Default for OutboxValues {
+    fn default() -> Self {
+        Self {
+            first_delay: Duration::from_secs(30),
+            factor: 2,
+            max_delay: Duration::from_mins(16),
+            jitter_percent: 50,
+            per_device: 256,
+            per_account: 512,
+            total: 4096,
+            bytes: 64 * MIB,
+            terminal_total: 4096,
+            terminal_retention: Duration::from_hours(7 * 24),
+            max_age: Duration::from_hours(7 * 24),
+        }
+    }
+}
+
+/// The outbox settings, each value inside its range and every relation held.
+/// Built only by [`OutboxSettings::new`] or [`OutboxSettings::default`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OutboxSettings {
+    values: OutboxValues,
+}
+
+impl OutboxSettings {
+    /// The settings of `values`.
+    ///
+    /// The ranges are checked first, in the order of the fields, then the
+    /// relations.
+    ///
+    /// # Errors
+    /// [`OutboxSettingsError::OutOfRange`] for the first value outside its
+    /// range; [`OutboxSettingsError::Relation`] for two values that break a
+    /// relation.
+    pub fn new(values: OutboxValues) -> Result<Self, OutboxSettingsError> {
+        check_ranges(&values)?;
+        check_relations(&values)?;
+        Ok(Self { values })
+    }
+
+    /// The wait before the second attempt.
+    #[must_use]
+    pub const fn first_delay(&self) -> Duration {
+        self.values.first_delay
+    }
+
+    /// The integer factor of the wait.
+    #[must_use]
+    pub const fn factor(&self) -> u32 {
+        self.values.factor
+    }
+
+    /// The longest wait between two attempts.
+    #[must_use]
+    pub const fn max_delay(&self) -> Duration {
+        self.values.max_delay
+    }
+
+    /// The share of a wait that jitter may take away, in percent.
+    #[must_use]
+    pub const fn jitter_percent(&self) -> u8 {
+        self.values.jitter_percent
+    }
+
+    /// The most queued copies of one peer device address.
+    #[must_use]
+    pub const fn per_device(&self) -> u32 {
+        self.values.per_device
+    }
+
+    /// The most queued copies of one account.
+    #[must_use]
+    pub const fn per_account(&self) -> u32 {
+        self.values.per_account
+    }
+
+    /// The most queued copies in total.
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.values.total
+    }
+
+    /// The most queued bytes in total, as stored value lengths.
+    #[must_use]
+    pub const fn bytes(&self) -> u64 {
+        self.values.bytes
+    }
+
+    /// The most terminal records in total.
+    #[must_use]
+    pub const fn terminal_total(&self) -> u32 {
+        self.values.terminal_total
+    }
+
+    /// How long a terminal record is kept.
+    #[must_use]
+    pub const fn terminal_retention(&self) -> Duration {
+        self.values.terminal_retention
+    }
+
+    /// The longest age of a queued copy.
+    #[must_use]
+    pub const fn max_age(&self) -> Duration {
+        self.values.max_age
+    }
+}
+
+/// An inclusive range of one value, with the reason it is that range in the
+/// docs of [`OutboxValues`].
+struct Bounds<T> {
+    min: T,
+    max: T,
+}
+
+impl<T: PartialOrd> Bounds<T> {
+    fn check(&self, value: &T, which: OutboxValue) -> Result<(), OutboxSettingsError> {
+        if self.min <= *value && *value <= self.max {
+            Ok(())
+        } else {
+            Err(OutboxSettingsError::OutOfRange(which))
+        }
+    }
+}
+
+fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
+    Bounds {
+        min: MIN_ATTEMPT_DELAY,
+        max: Duration::from_mins(10),
+    }
+    .check(&values.first_delay, OutboxValue::FirstDelay)?;
+    Bounds { min: 2, max: 4 }.check(&values.factor, OutboxValue::Factor)?;
+    Bounds {
+        min: MIN_ATTEMPT_DELAY,
+        max: Duration::from_hours(1),
+    }
+    .check(&values.max_delay, OutboxValue::MaxDelay)?;
+    Bounds { min: 10, max: 50 }.check(&values.jitter_percent, OutboxValue::JitterPercent)?;
+    Bounds { min: 16, max: 1024 }.check(&values.per_device, OutboxValue::PerDevice)?;
+    Bounds { min: 16, max: 8192 }.check(&values.per_account, OutboxValue::PerAccount)?;
+    Bounds {
+        min: 32,
+        max: 16_384,
+    }
+    .check(&values.total, OutboxValue::Total)?;
+    Bounds {
+        min: 16 * MAX_QUEUED_VALUE_BYTES as u64,
+        max: 512 * MIB,
+    }
+    .check(&values.bytes, OutboxValue::Bytes)?;
+    Bounds {
+        min: 256,
+        max: 16_384,
+    }
+    .check(&values.terminal_total, OutboxValue::TerminalTotal)?;
+    let day_range = Bounds {
+        min: Duration::from_hours(1),
+        max: Duration::from_hours(30 * 24),
+    };
+    day_range.check(&values.terminal_retention, OutboxValue::TerminalRetention)?;
+    day_range.check(&values.max_age, OutboxValue::MaxAge)
+}
+
+fn check_relations(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
+    let broken = if values.per_device > values.per_account {
+        Some(OutboxRelation::PerDeviceAbovePerAccount)
+    } else if u64::from(values.per_account) * 2 > u64::from(values.total) {
+        Some(OutboxRelation::PerAccountAboveHalfTotal)
+    } else if values.first_delay > values.max_delay {
+        Some(OutboxRelation::FirstDelayAboveMaxDelay)
+    } else {
+        None
+    };
+    broken.map_or(Ok(()), |relation| {
+        Err(OutboxSettingsError::Relation(relation))
+    })
+}
+
+#[cfg(test)]
+mod tests;

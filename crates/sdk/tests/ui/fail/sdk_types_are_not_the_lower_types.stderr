@@ -1,0 +1,727 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:12:5
+   |
+11 | ) -> pigeon_store::contact_device_notices::ContactDeviceNotice {
+   |      --------------------------------------------------------- expected `pigeon_store::contact_device_notices::ContactDeviceNotice` because of return type
+12 |     v
+   |     ^ expected `ContactDeviceNotice`, found `pigeon_sdk::ContactDeviceNotice`
+   |
+   = note: `pigeon_sdk::ContactDeviceNotice` and `ContactDeviceNotice` have similar names, but are actually distinct types
+note: `pigeon_sdk::ContactDeviceNotice` is defined in crate `pigeon_sdk`
+  --> src/profile/directory/contact_device_notices.rs
+   |
+   | pub struct ContactDeviceNotice(StoreContactDeviceNotice);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `ContactDeviceNotice` is defined in crate `pigeon_store`
+  --> $WORKSPACE/crates/store/src/contact_device_notices.rs
+   |
+   | pub struct ContactDeviceNotice {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:18:5
+   |
+17 | ) -> pigeon_store::contact_device_notices::ContactDevicesRemoved {
+   |      ----------------------------------------------------------- expected `pigeon_store::contact_device_notices::ContactDevicesRemoved` because of return type
+18 |     v
+   |     ^ expected `ContactDevicesRemoved`, found `pigeon_sdk::ContactDevicesRemoved`
+   |
+   = note: `pigeon_sdk::ContactDevicesRemoved` and `ContactDevicesRemoved` have similar names, but are actually distinct types
+note: `pigeon_sdk::ContactDevicesRemoved` is defined in crate `pigeon_sdk`
+  --> src/profile/directory/contact_device_notices.rs
+   |
+   | pub struct ContactDevicesRemoved(StoreContactDevicesRemoved);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `ContactDevicesRemoved` is defined in crate `pigeon_store`
+  --> $WORKSPACE/crates/store/src/contact_device_notices.rs
+   |
+   | pub struct ContactDevicesRemoved {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:22:5
+   |
+21 | fn _t3(v: pigeon_sdk::StoredNotice) -> pigeon_store::own_device_notices::StoredNotice {
+   |                                        ---------------------------------------------- expected `pigeon_store::own_device_notices::StoredNotice` because of return type
+22 |     v
+   |     ^ expected `StoredNotice`, found `pigeon_sdk::StoredNotice`
+   |
+   = note: `pigeon_sdk::StoredNotice` and `StoredNotice` have similar names, but are actually distinct types
+note: `pigeon_sdk::StoredNotice` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/own_observation/notices.rs
+   |
+   | pub struct StoredNotice {
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+note: `StoredNotice` is defined in crate `pigeon_store`
+  --> $WORKSPACE/crates/store/src/own_device_notices/stored.rs
+   |
+   | pub struct StoredNotice {
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:26:5
+   |
+25 | fn _t4(v: pigeon_sdk::NoticeId) -> pigeon_store::own_device_notices::NoticeId {
+   |                                    ------------------------------------------ expected `pigeon_store::own_device_notices::NoticeId` because of return type
+26 |     v
+   |     ^ expected `NoticeId`, found `pigeon_sdk::NoticeId`
+   |
+   = note: `pigeon_sdk::NoticeId` and `NoticeId` have similar names, but are actually distinct types
+note: `pigeon_sdk::NoticeId` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/own_observation/notices.rs
+   |
+   | pub struct NoticeId(StoreNoticeId);
+   | ^^^^^^^^^^^^^^^^^^^
+note: `NoticeId` is defined in crate `pigeon_store`
+  --> $WORKSPACE/crates/store/src/own_device_notices/stored.rs
+   |
+   | pub struct NoticeId(pub(super) u64);
+   | ^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:30:5
+   |
+29 | fn _t5(v: pigeon_sdk::ChangeId) -> pigeon_store::own_device_notices::ChangeId {
+   |                                    ------------------------------------------ expected `pigeon_store::own_device_notices::ChangeId` because of return type
+30 |     v
+   |     ^ expected `ChangeId`, found `pigeon_sdk::ChangeId`
+   |
+   = note: `pigeon_sdk::ChangeId` and `ChangeId` have similar names, but are actually distinct types
+note: `pigeon_sdk::ChangeId` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/own_observation/notices.rs
+   |
+   | pub struct ChangeId(StoreChangeId);
+   | ^^^^^^^^^^^^^^^^^^^
+note: `ChangeId` is defined in crate `pigeon_store`
+  --> $WORKSPACE/crates/store/src/own_device_notices/stored.rs
+   |
+   | pub struct ChangeId(pub(super) u64);
+   | ^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:36:5
+   |
+35 | ) -> pigeon_crypto::identity_records::device_list::observation::notice::NoticeAnswer {
+   |      ------------------------------------------------------------------------------- expected `pigeon_crypto::identity_records::device_list::observation::notice::NoticeAnswer` because of return type
+36 |     v
+   |     ^ expected `NoticeAnswer`, found `pigeon_sdk::NoticeAnswer`
+   |
+   = note: `pigeon_sdk::NoticeAnswer` and `NoticeAnswer` have similar names, but are actually distinct types
+note: `pigeon_sdk::NoticeAnswer` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/own_observation/notices.rs
+   |
+   | pub enum NoticeAnswer {
+   | ^^^^^^^^^^^^^^^^^^^^^
+note: `NoticeAnswer` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/identity_records/device_list/observation/notice.rs
+   |
+   | pub enum NoticeAnswer {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:42:5
+   |
+41 | ) -> pigeon_crypto::identity_records::device_list::observation::notice::NoticeAnswerState {
+   |      ------------------------------------------------------------------------------------ expected `pigeon_crypto::identity_records::device_list::observation::notice::NoticeAnswerState` because of return type
+42 |     v
+   |     ^ expected `NoticeAnswerState`, found `pigeon_sdk::NoticeAnswerState`
+   |
+   = note: `pigeon_sdk::NoticeAnswerState` and `NoticeAnswerState` have similar names, but are actually distinct types
+note: `pigeon_sdk::NoticeAnswerState` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/own_observation/notices.rs
+   |
+   | pub enum NoticeAnswerState {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `NoticeAnswerState` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/identity_records/device_list/observation/notice.rs
+   |
+   | pub enum NoticeAnswerState {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:48:5
+   |
+47 | ) -> pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind {
+   |      -------------------------------------------------------------------------------------- expected `pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind` because of return type
+48 |     v
+   |     ^ expected `OwnDeviceNoticeKind`, found `pigeon_sdk::OwnDeviceNoticeKind`
+   |
+   = note: `pigeon_sdk::OwnDeviceNoticeKind` and `OwnDeviceNoticeKind` have similar names, but are actually distinct types
+note: `pigeon_sdk::OwnDeviceNoticeKind` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/own_observation/notices.rs
+   |
+   | pub enum OwnDeviceNoticeKind {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `OwnDeviceNoticeKind` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/identity_records/device_list/observation/notice.rs
+   |
+   | pub enum OwnDeviceNoticeKind {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:52:5
+   |
+51 | fn _t9(v: pigeon_sdk::DeviceId) -> pigeon_crypto::device::DeviceId {
+   |                                    ------------------------------- expected `pigeon_crypto::device::DeviceId` because of return type
+52 |     v
+   |     ^ expected `pigeon_crypto::device::DeviceId`, found `pigeon_sdk::DeviceId`
+   |
+   = note: `pigeon_sdk::DeviceId` and `pigeon_crypto::device::DeviceId` have similar names, but are actually distinct types
+note: `pigeon_sdk::DeviceId` is defined in crate `pigeon_sdk`
+  --> src/identifiers/device.rs
+   |
+   | pub struct DeviceId(CryptoDeviceId);
+   | ^^^^^^^^^^^^^^^^^^^
+note: `pigeon_crypto::device::DeviceId` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/device.rs
+   |
+   | pub struct DeviceId(u8);
+   | ^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:56:5
+   |
+55 | fn _t10(v: pigeon_sdk::RegistrationId) -> pigeon_crypto::registration_id::RegistrationId {
+   |                                           ---------------------------------------------- expected `pigeon_crypto::registration_id::RegistrationId` because of return type
+56 |     v
+   |     ^ expected `RegistrationId`, found `pigeon_sdk::RegistrationId`
+   |
+   = note: `pigeon_sdk::RegistrationId` and `RegistrationId` have similar names, but are actually distinct types
+note: `pigeon_sdk::RegistrationId` is defined in crate `pigeon_sdk`
+  --> src/identifiers/device.rs
+   |
+   | pub struct RegistrationId(CryptoRegistrationId);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `RegistrationId` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/registration_id.rs
+   |
+   | pub struct RegistrationId(u32);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:60:5
+   |
+59 | fn _t11(v: pigeon_sdk::DeviceFingerprint) -> pigeon_crypto::device_fingerprint::DeviceFingerprint {
+   |                                              ---------------------------------------------------- expected `pigeon_crypto::device_fingerprint::DeviceFingerprint` because of return type
+60 |     v
+   |     ^ expected `DeviceFingerprint`, found `pigeon_sdk::DeviceFingerprint`
+   |
+   = note: `pigeon_sdk::DeviceFingerprint` and `DeviceFingerprint` have similar names, but are actually distinct types
+note: `pigeon_sdk::DeviceFingerprint` is defined in crate `pigeon_sdk`
+  --> src/identifiers/device_key.rs
+   |
+   | pub struct DeviceFingerprint(CryptoDeviceFingerprint);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `DeviceFingerprint` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/device_fingerprint.rs
+   |
+   | pub struct DeviceFingerprint([u8; DEVICE_FINGERPRINT_LEN]);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:64:5
+   |
+63 | fn _t12(v: pigeon_sdk::SafetyNumber) -> pigeon_crypto::safety_number::SafetyNumber {
+   |                                         ------------------------------------------ expected `pigeon_crypto::safety_number::SafetyNumber` because of return type
+64 |     v
+   |     ^ expected `SafetyNumber`, found `pigeon_sdk::SafetyNumber`
+   |
+   = note: `pigeon_sdk::SafetyNumber` and `SafetyNumber` have similar names, but are actually distinct types
+note: `pigeon_sdk::SafetyNumber` is defined in crate `pigeon_sdk`
+  --> src/identifiers/safety_number.rs
+   |
+   | pub struct SafetyNumber(CryptoSafetyNumber);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+note: `SafetyNumber` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/safety_number.rs
+   |
+   | pub struct SafetyNumber(String);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:68:5
+   |
+67 | fn _t13(v: pigeon_sdk::DeviceAuthPublicKey) -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
+   |                                                ----------------------------------------------- expected `pigeon_crypto::device_auth::DeviceAuthPublicKey` because of return type
+68 |     v
+   |     ^ expected `DeviceAuthPublicKey`, found `pigeon_sdk::DeviceAuthPublicKey`
+   |
+   = note: `pigeon_sdk::DeviceAuthPublicKey` and `DeviceAuthPublicKey` have similar names, but are actually distinct types
+note: `pigeon_sdk::DeviceAuthPublicKey` is defined in crate `pigeon_sdk`
+  --> src/identifiers/device_key.rs
+   |
+   | pub struct DeviceAuthPublicKey(CryptoDeviceAuthPublicKey);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `DeviceAuthPublicKey` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/device_auth.rs
+   |
+   | pub struct DeviceAuthPublicKey(CurvePublicKey);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:72:5
+   |
+71 | fn _t14(v: pigeon_sdk::UnlockBudget) -> pigeon_crypto::kdf::UnlockBudget {
+   |                                         -------------------------------- expected `pigeon_crypto::kdf::UnlockBudget` because of return type
+72 |     v
+   |     ^ expected `pigeon_crypto::kdf::UnlockBudget`, found `pigeon_sdk::UnlockBudget`
+   |
+   = note: `pigeon_sdk::UnlockBudget` and `pigeon_crypto::kdf::UnlockBudget` have similar names, but are actually distinct types
+note: `pigeon_sdk::UnlockBudget` is defined in crate `pigeon_sdk`
+  --> src/profile/environment/unlock_budget.rs
+   |
+   | pub struct UnlockBudget(CryptoUnlockBudget);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+note: `pigeon_crypto::kdf::UnlockBudget` is defined in crate `pigeon_crypto`
+  --> $WORKSPACE/crates/crypto/src/kdf.rs
+   |
+   | pub struct UnlockBudget(Duration);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:76:5
+   |
+75 | fn _t15(v: pigeon_sdk::NetworkId) -> pigeon_proto::identity_records::NetworkId {
+   |                                      ----------------------------------------- expected `pigeon_proto::identity_records::NetworkId` because of return type
+76 |     v
+   |     ^ expected `NetworkId`, found `pigeon_sdk::NetworkId`
+   |
+   = note: `pigeon_sdk::NetworkId` and `NetworkId` have similar names, but are actually distinct types
+note: `pigeon_sdk::NetworkId` is defined in crate `pigeon_sdk`
+  --> src/identifiers/network.rs
+   |
+   | pub struct NetworkId(ProtoNetworkId);
+   | ^^^^^^^^^^^^^^^^^^^^
+note: `NetworkId` is defined in crate `pigeon_proto`
+  --> $WORKSPACE/crates/proto/src/identity_records/fields.rs
+   |
+   | pub struct NetworkId(Vec<u8>);
+   | ^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:80:5
+   |
+79 | fn _t16(v: pigeon_sdk::VerifiedOwnList) -> pigeon_core::own_list::VerifiedOwnList {
+   |                                            -------------------------------------- expected `pigeon_core::own_list::VerifiedOwnList` because of return type
+80 |     v
+   |     ^ expected `pigeon_core::own_list::VerifiedOwnList`, found `pigeon_sdk::VerifiedOwnList`
+   |
+   = note: `pigeon_sdk::VerifiedOwnList` and `pigeon_core::own_list::VerifiedOwnList` have similar names, but are actually distinct types
+note: `pigeon_sdk::VerifiedOwnList` is defined in crate `pigeon_sdk`
+  --> src/verified_own_list.rs
+   |
+   | pub struct VerifiedOwnList(CoreVerifiedOwnList);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `pigeon_core::own_list::VerifiedOwnList` is defined in crate `pigeon_core`
+  --> $WORKSPACE/crates/core/src/own_list.rs
+   |
+   | pub struct VerifiedOwnList {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:84:5
+   |
+83 | fn _t17(v: pigeon_sdk::SizeClass) -> pigeon_core::payload::SizeClass {
+   |                                      ------------------------------- expected `pigeon_core::payload::SizeClass` because of return type
+84 |     v
+   |     ^ expected `pigeon_core::payload::SizeClass`, found `pigeon_sdk::SizeClass`
+   |
+   = note: `pigeon_sdk::SizeClass` and `pigeon_core::payload::SizeClass` have similar names, but are actually distinct types
+note: `pigeon_sdk::SizeClass` is defined in crate `pigeon_sdk`
+  --> src/size_class.rs
+   |
+   | pub enum SizeClass {
+   | ^^^^^^^^^^^^^^^^^^
+note: `pigeon_core::payload::SizeClass` is defined in crate `pigeon_core`
+  --> $WORKSPACE/crates/core/src/payload.rs
+   |
+   | pub enum SizeClass {
+   | ^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:88:5
+   |
+87 | fn _t18(v: pigeon_sdk::RotationDelay) -> pigeon_core::rotation::RotationDelay {
+   |                                          ------------------------------------ expected `pigeon_core::rotation::RotationDelay` because of return type
+88 |     v
+   |     ^ expected `pigeon_core::rotation::RotationDelay`, found `pigeon_sdk::RotationDelay`
+   |
+   = note: `pigeon_sdk::RotationDelay` and `pigeon_core::rotation::RotationDelay` have similar names, but are actually distinct types
+note: `pigeon_sdk::RotationDelay` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/rotation_schedule/delay.rs
+   |
+   | pub struct RotationDelay(CoreRotationDelay);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+note: `pigeon_core::rotation::RotationDelay` is defined in crate `pigeon_core`
+  --> $WORKSPACE/crates/core/src/rotation.rs
+   |
+   | pub struct RotationDelay {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:92:5
+   |
+91 | fn _t19(v: pigeon_sdk::RotationDelayError) -> pigeon_core::rotation::RotationDelayError {
+   |                                               ----------------------------------------- expected `pigeon_core::rotation::RotationDelayError` because of return type
+92 |     v
+   |     ^ expected `RotationDelayError`, found `pigeon_sdk::RotationDelayError`
+   |
+   = note: `pigeon_sdk::RotationDelayError` and `RotationDelayError` have similar names, but are actually distinct types
+note: `pigeon_sdk::RotationDelayError` is defined in crate `pigeon_sdk`
+  --> src/profile/devices/rotation_schedule/delay.rs
+   |
+   | pub enum RotationDelayError {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `RotationDelayError` is defined in crate `pigeon_core`
+  --> $WORKSPACE/crates/core/src/rotation.rs
+   |
+   | pub enum RotationDelayError {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:96:5
+   |
+95 | fn _t20(v: pigeon_sdk::error::GrantRefusal) -> pigeon_core::grants::gate::GrantRefusal {
+   |                                                --------------------------------------- expected `pigeon_core::grants::gate::GrantRefusal` because of return type
+96 |     v
+   |     ^ expected `pigeon_core::grants::gate::GrantRefusal`, found `pigeon_sdk::error::GrantRefusal`
+   |
+   = note: `pigeon_sdk::error::GrantRefusal` and `pigeon_core::grants::gate::GrantRefusal` have similar names, but are actually distinct types
+note: `pigeon_sdk::error::GrantRefusal` is defined in crate `pigeon_sdk`
+  --> src/error.rs
+   |
+   | pub enum GrantRefusal {
+   | ^^^^^^^^^^^^^^^^^^^^^
+note: `pigeon_core::grants::gate::GrantRefusal` is defined in crate `pigeon_core`
+  --> $WORKSPACE/crates/core/src/grants/gate.rs
+   |
+   | pub enum GrantRefusal {
+   | ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:100:5
+    |
+ 99 | fn _t21(v: pigeon_sdk::error::AlreadyDisplayedCause) -> pigeon_crypto::error::AlreadyDisplayed {
+    |                                                         -------------------------------------- expected `AlreadyDisplayed` because of return type
+100 |     v
+    |     ^ expected `AlreadyDisplayed`, found `AlreadyDisplayedCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:104:5
+    |
+103 | fn _t22(v: pigeon_sdk::error::ConfirmCause) -> pigeon_crypto::error::ConfirmError {
+    |                                                ---------------------------------- expected `ConfirmError` because of return type
+104 |     v
+    |     ^ expected `ConfirmError`, found `ConfirmCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:108:5
+    |
+107 | fn _t23(v: pigeon_sdk::error::CoreCause) -> pigeon_core::error::CoreError {
+    |                                             ----------------------------- expected `CoreError` because of return type
+108 |     v
+    |     ^ expected `CoreError`, found `CoreCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:112:5
+    |
+111 | fn _t24(v: pigeon_sdk::error::CryptoCause) -> pigeon_crypto::error::CryptoError {
+    |                                               --------------------------------- expected `CryptoError` because of return type
+112 |     v
+    |     ^ expected `CryptoError`, found `CryptoCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:118:5
+    |
+117 | ) -> pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError {
+    |      -------------------------------------------------------------------------- expected `LinkingBundleError` because of return type
+118 |     v
+    |     ^ expected `LinkingBundleError`, found `LinkingBundleCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:122:5
+    |
+121 | fn _t26(v: pigeon_sdk::error::PasswordCause) -> pigeon_crypto::error::PasswordError {
+    |                                                 ----------------------------------- expected `PasswordError` because of return type
+122 |     v
+    |     ^ expected `PasswordError`, found `PasswordCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:126:5
+    |
+125 | fn _t27(v: pigeon_sdk::error::PeerBundleCause) -> pigeon_crypto::error::DirectoryError {
+    |                                                   ------------------------------------ expected `DirectoryError` because of return type
+126 |     v
+    |     ^ expected `DirectoryError`, found `PeerBundleCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:130:5
+    |
+129 | fn _t28(v: pigeon_sdk::RecordKind) -> pigeon_proto::directory::RecordKind {
+    |                                       ----------------------------------- expected `pigeon_proto::directory::RecordKind` because of return type
+130 |     v
+    |     ^ expected `pigeon_proto::directory::RecordKind`, found `pigeon_sdk::RecordKind`
+    |
+    = note: `pigeon_sdk::RecordKind` and `pigeon_proto::directory::RecordKind` have similar names, but are actually distinct types
+note: `pigeon_sdk::RecordKind` is defined in crate `pigeon_sdk`
+   --> src/identifiers/record_kind.rs
+    |
+    | pub enum RecordKind {
+    | ^^^^^^^^^^^^^^^^^^^
+note: `pigeon_proto::directory::RecordKind` is defined in crate `pigeon_proto`
+   --> $WORKSPACE/crates/proto/src/directory/kind.rs
+    |
+    | pub enum RecordKind {
+    | ^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:134:5
+    |
+133 | fn _t29(v: pigeon_sdk::error::ProtectionCause) -> pigeon_crypto::error::LocalProtectionError {
+    |                                                   ------------------------------------------ expected `LocalProtectionError` because of return type
+134 |     v
+    |     ^ expected `LocalProtectionError`, found `ProtectionCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:140:5
+    |
+139 | ) -> pigeon_crypto::session::linking::error::ProvisioningError {
+    |      --------------------------------------------------------- expected `ProvisioningError` because of return type
+140 |     v
+    |     ^ expected `ProvisioningError`, found `ProvisioningCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:144:5
+    |
+143 | fn _t31(v: pigeon_sdk::error::RecordCause) -> pigeon_crypto::error::RecordError {
+    |                                               --------------------------------- expected `RecordError` because of return type
+144 |     v
+    |     ^ expected `RecordError`, found `RecordCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:148:5
+    |
+147 | fn _t32(v: pigeon_sdk::error::RegistrationCause) -> pigeon_crypto::error::MailboxRegistrationError {
+    |                                                     ---------------------------------------------- expected `MailboxRegistrationError` because of return type
+148 |     v
+    |     ^ expected `MailboxRegistrationError`, found `RegistrationCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:152:5
+    |
+151 | fn _t33(v: pigeon_sdk::error::SeedCause) -> pigeon_crypto::error::SeedError {
+    |                                             ------------------------------- expected `SeedError` because of return type
+152 |     v
+    |     ^ expected `SeedError`, found `SeedCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:156:5
+    |
+155 | fn _t34(v: pigeon_sdk::error::StoreCause) -> pigeon_store::error::StoreError {
+    |                                              ------------------------------- expected `StoreError` because of return type
+156 |     v
+    |     ^ expected `StoreError`, found `StoreCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:160:5
+    |
+159 | fn _t35(v: pigeon_sdk::error::IdentityKeyCause) -> pigeon_crypto::error::IdentityKeyError {
+    |                                                    -------------------------------------- expected `IdentityKeyError` because of return type
+160 |     v
+    |     ^ expected `IdentityKeyError`, found `IdentityKeyCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:164:5
+    |
+163 | fn _t36(v: pigeon_sdk::error::KdfCause) -> pigeon_crypto::kdf::KdfError {
+    |                                            ---------------------------- expected `KdfError` because of return type
+164 |     v
+    |     ^ expected `KdfError`, found `KdfCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:170:5
+    |
+169 | ) -> pigeon_proto::identity_records::RecordEncodingError {
+    |      --------------------------------------------------- expected `RecordEncodingError` because of return type
+170 |     v
+    |     ^ expected `RecordEncodingError`, found `RecordEncodingCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:174:5
+    |
+173 | fn _t38(v: pigeon_sdk::AccountId) -> pigeon_crypto::account::AccountId {
+    |                                      --------------------------------- expected `pigeon_crypto::account::AccountId` because of return type
+174 |     v
+    |     ^ expected `pigeon_crypto::account::AccountId`, found `pigeon_sdk::AccountId`
+    |
+    = note: `pigeon_sdk::AccountId` and `pigeon_crypto::account::AccountId` have similar names, but are actually distinct types
+note: `pigeon_sdk::AccountId` is defined in crate `pigeon_sdk`
+   --> src/identifiers/account.rs
+    |
+    | pub struct AccountId(CryptoAccountId);
+    | ^^^^^^^^^^^^^^^^^^^^
+note: `pigeon_crypto::account::AccountId` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/account.rs
+    |
+    | pub struct AccountId([u8; ACCOUNT_ID_LEN]);
+    | ^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:178:5
+    |
+177 | fn _t39(v: pigeon_sdk::IdentityPublicKey) -> pigeon_crypto::identity::IdentityPublicKey {
+    |                                              ------------------------------------------ expected `pigeon_crypto::identity::IdentityPublicKey` because of return type
+178 |     v
+    |     ^ expected `IdentityPublicKey`, found `pigeon_sdk::IdentityPublicKey`
+    |
+    = note: `pigeon_sdk::IdentityPublicKey` and `IdentityPublicKey` have similar names, but are actually distinct types
+note: `pigeon_sdk::IdentityPublicKey` is defined in crate `pigeon_sdk`
+   --> src/identifiers/account.rs
+    |
+    | pub struct IdentityPublicKey(CryptoIdentityPublicKey);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `IdentityPublicKey` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity.rs
+    |
+    | pub struct IdentityPublicKey(CurvePublicKey);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:182:5
+    |
+181 | fn _t40(v: pigeon_sdk::IdentityPqPublicKey) -> pigeon_crypto::identity_pq::IdentityPqPublicKey {
+    |                                                ----------------------------------------------- expected `pigeon_crypto::identity_pq::IdentityPqPublicKey` because of return type
+182 |     v
+    |     ^ expected `IdentityPqPublicKey`, found `pigeon_sdk::IdentityPqPublicKey`
+    |
+    = note: `pigeon_sdk::IdentityPqPublicKey` and `IdentityPqPublicKey` have similar names, but are actually distinct types
+note: `pigeon_sdk::IdentityPqPublicKey` is defined in crate `pigeon_sdk`
+   --> src/identifiers/account.rs
+    |
+    | pub struct IdentityPqPublicKey(CryptoIdentityPqPublicKey);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `IdentityPqPublicKey` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_pq.rs
+    |
+    | pub struct IdentityPqPublicKey(Box<[u8; PQ_PUBLIC_KEY_LEN]>);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:186:5
+    |
+185 | fn _t41(v: pigeon_sdk::AccountKeys) -> pigeon_crypto::identity_records::AccountKeys {
+    |                                        -------------------------------------------- expected `pigeon_crypto::identity_records::AccountKeys` because of return type
+186 |     v
+    |     ^ expected `AccountKeys`, found `pigeon_sdk::AccountKeys`
+    |
+    = note: `pigeon_sdk::AccountKeys` and `AccountKeys` have similar names, but are actually distinct types
+note: `pigeon_sdk::AccountKeys` is defined in crate `pigeon_sdk`
+   --> src/identifiers/account.rs
+    |
+    | pub struct AccountKeys(CryptoAccountKeys);
+    | ^^^^^^^^^^^^^^^^^^^^^^
+note: `AccountKeys` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_records.rs
+    |
+    | pub struct AccountKeys {
+    | ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:192:5
+    |
+191 | ) -> pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId {
+    |      --------------------------------------------------------------------------------- expected `pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId` because of return type
+192 |     v
+    |     ^ expected `LinkingTemporaryId`, found `pigeon_sdk::LinkingTemporaryId`
+    |
+    = note: `pigeon_sdk::LinkingTemporaryId` and `LinkingTemporaryId` have similar names, but are actually distinct types
+note: `pigeon_sdk::LinkingTemporaryId` is defined in crate `pigeon_sdk`
+   --> src/identifiers/linking_id.rs
+    |
+    | pub struct LinkingTemporaryId(CryptoLinkingTemporaryId);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `LinkingTemporaryId` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_records/linking_bundle/temporary_id.rs
+    |
+    | pub struct LinkingTemporaryId([u8; LINKING_TEMPORARY_ID_LEN]);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:198:5
+    |
+197 | ) -> pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc {
+    |      ------------------------------------------------------------------ expected `pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc` because of return type
+198 |     v
+    |     ^ expected `VerifiedIdentityDoc`, found `pigeon_sdk::VerifiedIdentityDoc`
+    |
+    = note: `pigeon_sdk::VerifiedIdentityDoc` and `VerifiedIdentityDoc` have similar names, but are actually distinct types
+note: `pigeon_sdk::VerifiedIdentityDoc` is defined in crate `pigeon_sdk`
+   --> src/identifiers/records.rs
+    |
+    | pub struct VerifiedIdentityDoc {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `VerifiedIdentityDoc` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_records/identity_doc.rs
+    |
+    | pub struct VerifiedIdentityDoc {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:204:5
+    |
+203 | ) -> pigeon_crypto::identity_records::device_list::VerifiedDeviceList {
+    |      ---------------------------------------------------------------- expected `pigeon_crypto::identity_records::device_list::VerifiedDeviceList` because of return type
+204 |     v
+    |     ^ expected `VerifiedDeviceList`, found `pigeon_sdk::VerifiedDeviceList`
+    |
+    = note: `pigeon_sdk::VerifiedDeviceList` and `VerifiedDeviceList` have similar names, but are actually distinct types
+note: `pigeon_sdk::VerifiedDeviceList` is defined in crate `pigeon_sdk`
+   --> src/identifiers/records.rs
+    |
+    | pub struct VerifiedDeviceList(CryptoVerifiedDeviceList);
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: `VerifiedDeviceList` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_records/device_list.rs
+    |
+    | pub struct VerifiedDeviceList {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:208:5
+    |
+207 | fn _t45(v: pigeon_sdk::DeviceSet) -> pigeon_crypto::identity_records::device_list::DeviceSet {
+    |                                      ------------------------------------------------------- expected `pigeon_crypto::identity_records::device_list::DeviceSet` because of return type
+208 |     v
+    |     ^ expected `DeviceSet`, found `pigeon_sdk::DeviceSet`
+    |
+    = note: `pigeon_sdk::DeviceSet` and `DeviceSet` have similar names, but are actually distinct types
+note: `pigeon_sdk::DeviceSet` is defined in crate `pigeon_sdk`
+   --> src/identifiers/records.rs
+    |
+    | pub struct DeviceSet(CryptoDeviceSet);
+    | ^^^^^^^^^^^^^^^^^^^^
+note: `DeviceSet` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_records/device_list.rs
+    |
+    | pub struct DeviceSet {
+    | ^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:212:5
+    |
+211 | fn _t46(v: pigeon_sdk::RemoteDevice) -> pigeon_crypto::identity_records::device_list::RemoteDevice {
+    |                                         ---------------------------------------------------------- expected `pigeon_crypto::identity_records::device_list::RemoteDevice` because of return type
+212 |     v
+    |     ^ expected `RemoteDevice`, found `pigeon_sdk::RemoteDevice`
+    |
+    = note: `pigeon_sdk::RemoteDevice` and `RemoteDevice` have similar names, but are actually distinct types
+note: `pigeon_sdk::RemoteDevice` is defined in crate `pigeon_sdk`
+   --> src/identifiers/records.rs
+    |
+    | pub struct RemoteDevice(CryptoRemoteDevice);
+    | ^^^^^^^^^^^^^^^^^^^^^^^
+note: `RemoteDevice` is defined in crate `pigeon_crypto`
+   --> $WORKSPACE/crates/crypto/src/identity_records/device_list.rs
+    |
+    | pub struct RemoteDevice {
+    | ^^^^^^^^^^^^^^^^^^^^^^^

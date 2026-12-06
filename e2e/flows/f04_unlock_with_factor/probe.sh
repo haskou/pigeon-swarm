@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04: the S3 probe (card PS-023, holder S3, ruling SL-ASK-PS023: no
+# Flow F04: the S3 probe (check S3: no
 # pid-namespace sharing). Functions only, sourced by flow.sh after cli.sh. A
 # container with the flags of a CLI run (f04_cli_flags: the same function the runs
 # use) must see the bus socket and nothing of the sidecar: no process, no process

@@ -16,3 +16,30 @@ pub fn wrong_generator_for_this_crate() {
 pub fn seeded_from_the_os_inside_the_site() -> StdRng {
     StdRng::from_os_rng()
 }
+
+pub fn a_third_function_of_the_site() {
+    let _ = argon2::password_hash::rand_core::OsRng;
+    let _ = rand09::rngs::OsRng;
+    let _ = rand09::rand_core::OsRng;
+}
+
+pub fn a_fourth_function_with_a_nested_fn() {
+    let _ = rand09::rngs::OsRng;
+    fn nested() {
+        let _ = rand09::rngs::OsRng;
+    }
+}
+
+struct Source;
+
+impl Source {
+    fn try_fill(&mut self) {
+        let _ = rand09::rngs::OsRng;
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        let _ = rand09::rngs::OsRng;
+    }
+}

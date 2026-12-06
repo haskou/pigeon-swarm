@@ -4,6 +4,8 @@
 //! in review live in `tests/adversarial.rs`.
 
 mod common;
+#[path = "support/stub_tree.rs"]
+mod stub_tree;
 
 use pigeon_guards::{Options, Report, Rule, check_workspace};
 use std::collections::BTreeSet;
@@ -17,24 +19,18 @@ fn manifest(fixture: &str) -> PathBuf {
         .join("Cargo.toml")
 }
 
-fn run(fixture: &str, require_all_members: bool) -> Report {
-    check_workspace(
-        &manifest(fixture),
-        &Options {
-            require_all_members,
-            ..Options::default()
-        },
-    )
-    .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))
+fn run(fixture: &str) -> Report {
+    check_workspace(&manifest(fixture), &Options::default())
+        .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))
 }
 
 /// `(rule, crate)` of every violation, and the violations as text. The
-/// draw-site rule (PS-242) is left out: these fixtures name the OS generator
+/// draw-site rule is left out: these fixtures name the OS generator
 /// in files that are not draw sites to test the other rules, and the draw
 /// sites have their own tests in `tests/draw_sites.rs`. The generator-trait
-/// rule (PS-243) is left out for the same reason (`tests/rng_impls.rs`), and
-/// so are the macro-package and build-script rules of PS-376 (`tests/macro_rng.rs`,
-/// `tests/generated_code.rs`) and the clippy-cfg rule of PS-845 (`tests/clippy_cfg.rs`).
+/// rule is left out for the same reason (`tests/rng_impls.rs`), and so are
+/// the macro-package and build-script rules (`tests/macro_rng.rs`,
+/// `tests/generated_code.rs`) and the clippy-cfg rule (`tests/clippy_cfg.rs`).
 fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
     let pairs = report
         .violations
@@ -72,99 +68,29 @@ fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
 
 #[test]
 fn pass_fixture_keeps_every_rule() {
-    let report = run("pass", true);
+    let report = run("pass");
     let (_, text) = summary(&report);
     assert!(
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 13);
-    assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
+    assert_eq!(report.members.len(), 15);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
-    // leaf's `lib.rs`, and the two approved draw sites (crypto's `random`, node's
-    // `nonce_source`).
-    // Proto's build script is the one the generated-code rule lists (PS-376).
-    assert_eq!(report.files_scanned, 20);
-    // The workspace manifest and the 13 member manifests; the fixture has no
+    // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
+    // `nonce_source`, which is no draw site any more.
+    // Proto's build script is the one the generated-code rule lists.
+    assert_eq!(report.files_scanned, 22);
+    // The workspace manifest and the 15 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 14);
-}
-
-#[test]
-fn direction_violation_fails() {
-    let report = run("bad-direction", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::Direction, "pigeon-crypto"),
-            (Rule::Direction, "pigeon-node")
-        ],
-        "{text}"
-    );
-    assert!(
-        text.contains("pigeon-crypto: depends on pigeon-core (normal)"),
-        "{text}"
-    );
-    assert!(
-        text.contains("pigeon-node: depends on pigeon-sdk (dev)"),
-        "{text}"
-    );
-}
-
-#[test]
-fn crypto_outside_crypto_crate_fails() {
-    let report = run("bad-crypto", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::Crypto, "pigeon-core"),
-            (Rule::Crypto, "pigeon-core"),
-            (Rule::Crypto, "pigeon-net"),
-            (Rule::Crypto, "pigeon-net")
-        ],
-        "{text}"
-    );
-    assert!(text.contains("library sha2 (normal)"), "{text}");
-    assert!(text.contains("library subtle (normal)"), "{text}");
-    assert!(
-        text.contains("library ed25519-dalek (as `dalek`)"),
-        "{text}"
-    );
-    assert!(text.contains("library libp2p-noise (normal)"), "{text}");
-}
-
-#[test]
-fn codec_libraries_outside_the_image_crate_fail_and_the_image_crate_may_hold_them() {
-    let report = run("bad-codec-dependency", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::CodecDependency, "pigeon-core"),
-            (Rule::CodecDependency, "pigeon-node"),
-            (Rule::CodecDependency, "pigeon-store"),
-        ],
-        "{text}"
-    );
-    for needle in [
-        "pigeon-core: depends on image-codec library png (normal)",
-        "pigeon-node: depends on image-codec library image-webp (dev)",
-        "pigeon-store: depends on image-codec library flate2 (build)",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // pigeon-image names png, zenwebp and zune-jpeg in the same fixture.
-    assert!(!text.contains("] pigeon-image:"), "{text}");
+    assert_eq!(report.lint_files_checked, 16);
 }
 
 #[test]
 fn platform_cfg_outside_platform_fails() {
-    let report = run("bad-platform-cfg", false);
+    let report = run("bad-platform-cfg");
     let (pairs, text) = summary(&report);
-    let expected: Vec<(Rule, &str)> = [("pigeon-client", 3), ("pigeon-net", 3), ("pigeon-sdk", 1)]
+    let expected: Vec<(Rule, &str)> = [("pigeon-client", 2), ("pigeon-net", 2), ("pigeon-sdk", 1)]
         .iter()
         .flat_map(|(crate_name, count)| {
             std::iter::repeat_n((Rule::PlatformCfg, *crate_name), *count)
@@ -172,13 +98,11 @@ fn platform_cfg_outside_platform_fails() {
         .collect();
     assert_eq!(pairs, expected, "{text}");
     for needle in [
-        // apps/client: source and manifest.
+        // apps/client: source (its manifest half is a case of `tests/metadata_check.rs`).
         "pigeon-client: src/main.rs:4: platform cfg `#[cfg(target_os = \"macos\")]`",
         "pigeon-client: src/main.rs:8: platform cfg `if cfg!(windows) {`",
-        "pigeon-client: Cargo.toml: target-specific dependency winapi (normal) under [target.'cfg(windows)']",
-        // Any other member: library source, manifest, build script.
+        // Any other member: library source and build script.
         "pigeon-sdk: src/lib.rs:4: platform cfg `#[cfg(unix)]`",
-        "pigeon-net: Cargo.toml: target-specific dependency nix (normal) under [target.'cfg(target_os = \"linux\")']",
         "pigeon-net: build.rs:5: build-time platform probe `let os = std::env::var(\"CARGO_CFG_TARGET_OS\")",
         "pigeon-net: build.rs:7: build-time platform probe `println!(\"cargo::rustc-cfg=linux_like\");`",
     ] {
@@ -189,58 +113,14 @@ fn platform_cfg_outside_platform_fails() {
 }
 
 #[test]
-fn require_all_members_flags_missing_crates() {
-    let report = run("bad-platform-cfg", true);
-    let missing = report
-        .violations
-        .iter()
-        .filter(|violation| violation.rule == Rule::Membership)
-        .count();
-    assert_eq!(missing, 9, "13 crates of spec §2.1, fixture has 4");
-}
-
-#[test]
-fn path_dependency_outside_workspace_fails() {
-    let report = run("bad-path-dep", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::Direction, "pigeon-sdk"),
-            (Rule::PathDep, "pigeon-core"),
-            (Rule::PathDep, "pigeon-sdk"),
-            (Rule::LocalPackage, "hash-helper"),
-            (Rule::LocalPackage, "pigeon-spike-s1")
-        ],
-        "{text}"
-    );
-    assert!(
-        text.contains("pigeon-core: path dependency on hash-helper (normal)"),
-        "{text}"
-    );
-    assert!(
-        text.contains("pigeon-sdk: path dependency on pigeon-spike-s1 (dev)"),
-        "{text}"
-    );
-    assert!(
-        text.contains("hash-helper: Cargo.lock:11: local package hash-helper 0.0.0 (no source)"),
-        "{text}"
-    );
-}
-
-#[test]
 fn sources_outside_crate_dir_fail() {
-    let report = run("bad-sources", false);
+    let report = run("bad-sources");
     let (pairs, text) = summary(&report);
     assert_eq!(
         pairs,
         vec![
             (Rule::PlatformCfg, "pigeon-sdk"),
             (Rule::SourceScope, "pigeon-cli"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
-            (Rule::SourceScope, "pigeon-sdk"),
             (Rule::SourceScope, "pigeon-sdk")
         ],
         "{text}"
@@ -248,83 +128,21 @@ fn sources_outside_crate_dir_fail() {
     for needle in [
         "pigeon-sdk: src/.gen/hidden.rs:4: platform cfg `#[cfg(windows)]`",
         "pigeon-cli: target `pigeon` (bin) has its source",
-        "pigeon-sdk: src/lib.rs:4: #[path] mod pulls in \"../../../outside/escape.rs\", outside",
-        "pigeon-sdk: src/lib.rs:7: include! pulls in \"../../../outside/inc.rs\", outside",
-        "pigeon-sdk: src/lib.rs:9: include_str! pulls in \"../../../outside/data.txt\", outside",
-        "pigeon-sdk: src/lib.rs:13: include!: inside a `macro_rules!` body",
-        "pigeon-sdk: src/lib.rs:24: include_str! pulls in \"$CARGO_MANIFEST_DIR/../../outside/data.txt\", outside",
+        "pigeon-sdk: src/lib.rs:6: include!: inside a `macro_rules!` body",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // The outside file holds `#[cfg(unix)]`: reported as out of scope, not scanned.
-    assert!(!text.contains("escape.rs:"), "{text}");
-}
-
-#[test]
-fn crypto_naming_rand_0_10_fails() {
-    let report = run("bad-crypto-rand", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::CryptoRand, "pigeon-crypto"),
-            (Rule::CryptoRand, "pigeon-crypto"),
-            (Rule::CryptoRand, "pigeon-crypto"),
-            // `rand10` is also a rename other than `rand09` (PS-145).
-            (Rule::CryptoRename, "pigeon-crypto"),
-        ],
-        "{text}"
-    );
-    for needle in [
-        // `rand = "0.10"`.
-        "pigeon-crypto: Cargo.toml: depends on rand `^0.10` (normal)",
-        // `rand = { workspace = true }` with the workspace `rand` at 0.10.
-        "pigeon-crypto: Cargo.toml: depends on rand `^0.10.3` (build)",
-        // `rand10 = { package = "rand", version = "0.10.3" }`.
-        "pigeon-crypto: Cargo.toml: depends on rand `^0.10.3` as `rand10` (dev)",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // pigeon-node uses the same workspace `rand` 0.10, which ADR 0001 rule 9
-    // allows outside pigeon-crypto.
-    assert!(!text.contains("pigeon-node"), "{text}");
-}
-
-#[test]
-fn crypto_renaming_a_dependency_fails() {
-    let report = run("bad-crypto-rename", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::CryptoRename, "pigeon-crypto"); 3],
-        "{text}"
-    );
-    for needle in [
-        // `signal = { package = "libsignal-protocol", .. }`.
-        "pigeon-crypto: Cargo.toml: renames libsignal-protocol as `signal` (normal)",
-        // `lp = { workspace = true }` with the workspace key renamed.
-        "pigeon-crypto: Cargo.toml: renames libsignal-protocol as `lp` (build)",
-        // `r = { package = "rand", .. }`: rand under another alias than `rand09`.
-        "pigeon-crypto: Cargo.toml: renames rand as `r` (dev)",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // `rand09 = { workspace = true }` is the allowed rename, and pigeon-node's
-    // `json` rename is outside this rule.
-    assert!(
-        !text.contains("as `rand09`") && !text.contains("pigeon-node"),
-        "{text}"
-    );
+    // The target outside the crate holds no scanned source.
+    assert!(!text.contains("cli_main.rs:"), "{text}");
 }
 
 #[test]
 fn platform_test_support_outside_dev_dependencies_fails() {
-    let report = run("bad-platform-test-support", false);
+    let report = run("bad-platform-test-support");
     let (pairs, text) = summary(&report);
     assert_eq!(
         pairs,
         vec![
-            (Rule::PlatformCfg, "pigeon-sdk"),
             (Rule::PlatformTestSupport, "pigeon-net"),
             (Rule::PlatformTestSupport, "pigeon-net"),
             (Rule::PlatformTestSupport, "pigeon-sdk"),
@@ -353,7 +171,7 @@ fn platform_test_support_outside_dev_dependencies_fails() {
 
 #[test]
 fn crypto_test_support_outside_dev_dependencies_fails() {
-    let report = run("bad-crypto-test-support", false);
+    let report = run("bad-crypto-test-support");
     let (pairs, text) = summary(&report);
     assert_eq!(
         pairs,
@@ -373,97 +191,33 @@ fn crypto_test_support_outside_dev_dependencies_fails() {
 }
 
 #[test]
-fn the_dev_only_crypto_edges_pass_as_dev_dependencies_with_test_support_alone() {
-    // ADR 0004 section 9 (PS-832): `cli -> crypto` and `crypto -> crypto`.
-    let report = run("pass-dev-only-crypto-edges", false);
-    let (pairs, text) = summary(&report);
-    assert!(pairs.is_empty(), "{text}");
-}
-
-#[test]
-fn a_dev_only_edge_as_a_product_edge_or_with_another_feature_fails() {
-    // Negative control of ADR 0004 section 9: the cli edge under
-    // [dependencies] and [build-dependencies], a cli dev edge with one other
-    // feature, the crypto self edge with a second feature and with no feature
-    // (in a target table, so `platform-cfg` fires too), and a dev edge the
-    // section does not list. The build edge enables `test-support` outside
-    // [dev-dependencies], which `crypto-test-support` reports as well.
-    let report = run("bad-dev-only-crypto-edges", false);
-    let (pairs, text) = summary(&report);
-    let mut sorted: Vec<(String, String)> = pairs
-        .iter()
-        .map(|(rule, name)| ((*name).to_owned(), rule.to_string()))
-        .collect();
-    sorted.sort();
-    let expected: Vec<(String, String)> = [
-        ("pigeon-cli", "crypto-test-support"),
-        ("pigeon-cli", "direction"),
-        ("pigeon-cli", "direction"),
-        ("pigeon-cli", "direction"),
-        ("pigeon-client", "direction"),
-        ("pigeon-crypto", "direction"),
-        ("pigeon-crypto", "direction"),
-        ("pigeon-crypto", "platform-cfg"),
-    ]
-    .iter()
-    .map(|(name, rule)| ((*name).to_owned(), (*rule).to_owned()))
-    .collect();
-    assert_eq!(sorted, expected, "{text}");
-    for needle in [
-        "pigeon-cli: depends on pigeon-crypto (normal, features []): ADR 0004 section 9 allows this edge only under [dev-dependencies] with features = [\"test-support\"]",
-        "pigeon-cli: depends on pigeon-crypto (build, features [test-support]): ADR 0004 section 9",
-        "pigeon-cli: depends on pigeon-crypto (dev, features [extra]): ADR 0004 section 9",
-        "pigeon-crypto: depends on pigeon-crypto (dev, features [test-support, extra]): ADR 0004 section 9",
-        "pigeon-crypto: depends on pigeon-crypto (dev, features []): ADR 0004 section 9",
-        "pigeon-client: depends on pigeon-crypto (dev), against spec §2.2",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-}
-
-#[test]
-fn rand_0_9_outside_crypto_fails() {
-    let report = run("bad-rand09-outside-crypto", false);
+fn sdk_test_support_outside_dev_dependencies_fails() {
+    // Negative control of the device-key accessor of `pigeon-sdk`: a normal
+    // entry and a feature forward enable it; the self dev edge of the sdk and
+    // the dev entry of apps/client pass.
+    let report = run("bad-sdk-test-support");
     let (pairs, text) = summary(&report);
     assert_eq!(
         pairs,
-        vec![
-            (Rule::Rand09OutsideCrypto, "pigeon-cli"),
-            (Rule::Rand09OutsideCrypto, "pigeon-core"),
-            (Rule::Rand09OutsideCrypto, "pigeon-net"),
-            (Rule::Rand09OutsideCrypto, "pigeon-node"),
-            (Rule::Rand09OutsideCrypto, "pigeon-platform"),
-            (Rule::Rand09OutsideCrypto, "pigeon-sdk"),
-        ],
+        vec![(Rule::SdkTestSupport, "pigeon-libp2p-client"); 2],
         "{text}"
     );
     for needle in [
-        // `rand09 = { workspace = true }`.
-        "pigeon-node: Cargo.toml: depends on rand `^0.9.4` as `rand09` (normal)",
-        // `rand = "0.9"` in `[dev-dependencies]`.
-        "pigeon-sdk: Cargo.toml: depends on rand `^0.9` (dev)",
-        // An optional `rand09` behind a feature still counts.
-        "pigeon-core: Cargo.toml: depends on rand `^0.9.4` as `rand09` (normal)",
-        // A target-specific entry is refused here too (the platform-cfg
-        // rule exempts pigeon-platform).
-        "pigeon-platform: Cargo.toml: depends on rand `^0.9.4` as `rand09` (normal)",
-        // A loose requirement is not proven to be 0.10.
-        "pigeon-cli: Cargo.toml: depends on rand `>=0.9` (normal)",
-        // `rand_nine = { package = "rand", version = "0.9.4" }`.
-        "pigeon-net: Cargo.toml: depends on rand `^0.9.4` as `rand_nine` (build)",
+        // `[dependencies]` entry naming the feature.
+        "pigeon-libp2p-client: Cargo.toml: enables pigeon-sdk feature `test-support` (normal)",
+        // Feature forward of the same feature.
+        "pigeon-libp2p-client: Cargo.toml: feature `fast` forwards `pigeon-sdk/test-support`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // pigeon-crypto names the same `rand09` key, which is the one crate
-    // that may.
-    assert!(!text.contains("pigeon-crypto: "), "{text}");
+    assert!(!text.contains("pigeon-client"), "{text}");
 }
 
 #[test]
 fn thread_rng_randomness_outside_crypto_fails() {
-    let report = run("bad-security-random", false);
+    let report = run("bad-security-random");
     let (pairs, text) = summary(&report);
-    let expected: Vec<(Rule, &str)> = [("pigeon-net", 2), ("pigeon-node", 9)]
+    let expected: Vec<(Rule, &str)> = [("pigeon-net", 2), ("pigeon-node", 10)]
         .iter()
         .flat_map(|(crate_name, count)| {
             std::iter::repeat_n((Rule::SecurityRandom, *crate_name), *count)
@@ -480,19 +234,20 @@ fn thread_rng_randomness_outside_crypto_fails() {
         "pigeon-node: src/lib.rs:25: allow(non-security-random) comment without a reason",
         "pigeon-node: src/lib.rs:26: `rand::random` draws from `ThreadRng`",
         "pigeon-node: src/lib.rs:34: allow(non-security-random) comment with no flagged random-number use",
+        // A file that only `#[cfg(test)] mod tests;` reaches is no test file by where it lies: it
+        // is scanned like product code.
+        "pigeon-node: src/tests.rs:5: `rand::random` draws from `ThreadRng`",
         // A manifest rename of rand is followed, and a glob import refused.
         "pigeon-net: src/lib.rs:5: `r10::random` draws from `ThreadRng`",
         "pigeon-net: src/lib.rs:8: glob `use` from rand",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // The allowed use (line 31), `#[cfg(test)]` code, `src/tests.rs`,
-    // `tests/` and the clean pigeon-crypto (scanned since PS-236) are not
-    // reported.
+    // The allowed use (line 31), `#[cfg(test)]` items, `tests/` and the clean pigeon-crypto
+    // are not reported.
     for absent in [
         "src/lib.rs:31:",
         "src/lib.rs:48:",
-        "tests.rs",
         "integration.rs",
         "] pigeon-crypto:",
     ] {
@@ -502,7 +257,7 @@ fn thread_rng_randomness_outside_crypto_fails() {
 
 #[test]
 fn every_forbidden_randomness_form_in_crypto_fails_and_the_os_forms_pass() {
-    let report = run("bad-security-random-crypto", false);
+    let report = run("bad-security-random-crypto");
     let (pairs, text) = summary(&report);
     // Line 46 holds two findings: the `SmallRng` name and `seed_from_u64`.
     let lines = [
@@ -551,7 +306,7 @@ fn every_forbidden_randomness_form_in_crypto_fails_and_the_os_forms_pass() {
 
 #[test]
 fn non_os_and_seeded_generators_outside_crypto_fail_and_os_forms_pass() {
-    let report = run("bad-security-random-nonos", false);
+    let report = run("bad-security-random-nonos");
     let (pairs, text) = summary(&report);
     // Line 12 holds two findings: the `Xoshiro` name and `seed_from_u64`.
     let lines = [
@@ -594,10 +349,10 @@ fn non_os_and_seeded_generators_outside_crypto_fail_and_os_forms_pass() {
 
 #[test]
 fn lint_suppression_outside_the_allowed_places_fails() {
-    let report = run("bad-lint-suppression", false);
+    let report = run("bad-lint-suppression");
     let (pairs, text) = summary(&report);
     let expected: Vec<(Rule, &str)> = [
-        ("(workspace)", 36),
+        ("(workspace)", 1),
         ("pigeon-crypto", 17),
         ("pigeon-platform", 2),
         ("pigeon-proto", 1),
@@ -614,30 +369,13 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "(workspace): Cargo.toml:16: `workspace.lints.clippy.style` is set to `allow`",
         "pigeon-crypto: crates/crypto/Cargo.toml:15: `lints.rust.warnings` is set to `allow`",
         "pigeon-proto: crates/proto/Cargo.toml:11: `lints.clippy.disallowed_types` is set to `allow`",
-        // Flags in the justfile and in a CI script.
-        "(workspace): justfile:8: `-A clippy::disallowed_methods`",
-        "(workspace): tools/dev/ci.sh:4: `-A warnings`",
-        // The cap with its level in a variable, and in the encoded variable (PS-918, SL-PS913 item 1;
-        // the encoded form is decoded, so its words read like the plain ones).
-        "(workspace): justfile:12: `--cap-lints $LEVEL`",
-        "(workspace): justfile:16: `--cap-lints ${LEVEL}`",
-        "(workspace): justfile:20: `--cap-lints allow`",
-        // The cap in the Dockerfiles of the wasm, key-type lint and refactor images and of
-        // the CLI end-to-end image, and in the scripts under `tools/dev/wasm` and
-        // `tools/guards/keylint` (PS-918, SL-ASK-M11).
-        "(workspace): tools/dev/wasm/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): tools/guards/keylint/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): tools/refactor/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): e2e/cli/Dockerfile:4: `--cap-lints allow`",
-        "(workspace): tools/dev/wasm/check.sh:4: `--cap-lints ${LEVEL:-allow}`",
-        "(workspace): tools/guards/keylint/check.sh:4: `--cap-lints ${LEVEL:-allow}`",
         // The file `kdf/derivation.rs` has a row: a group is refused even
         // there, and so are the methods (it may suppress `disallowed_types`
         // only).
         "pigeon-crypto: src/kdf/derivation.rs:13: `allow(clippy::all)`",
         "pigeon-crypto: src/kdf/derivation.rs:9: `expect(clippy::disallowed_methods)`",
         // The old file row `src/kdf.rs` and the directory row `src/kdf` are
-        // gone (PS-833): the module file and a sibling file are refused.
+        // gone: the module file and a sibling file are refused.
         "pigeon-crypto: src/kdf.rs:8: `allow(clippy::disallowed_types)`",
         "pigeon-crypto: src/kdf/other.rs:6: `allow(clippy::disallowed_types)`",
         // Outside kdf: the inner attribute and every form.
@@ -650,48 +388,13 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/outside.rs:25: `allow(clippy::style)`",
         "pigeon-crypto: src/outside.rs:26: `allow(warnings)`",
         "pigeon-crypto: src/outside.rs:32: `allow(clippy::disallowed_types)`",
-        // The bare group names rustc reads as `clippy::style` and `clippy::all` (SL-PS833 F1).
+        // The bare group names rustc reads as `clippy::style` and `clippy::all`.
         "pigeon-crypto: src/outside.rs:38: `allow(style)`",
         "pigeon-crypto: src/outside.rs:41: `allow(all)`",
         "pigeon-crypto: src/outside.rs:44: `expect(style)`",
         // pigeon-platform may expect `disallowed_methods` in clock.rs only.
         "pigeon-platform: src/clock.rs:11: `allow(clippy::disallowed_types)`",
         "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // SL-PS918 items 1-5: `deny` lifts the forbid, `--force-warn`, the text forms of the unit
-    // separator, shell metacharacters and quote or backslash joins are findings too.
-    for needle in [
-        "(workspace): justfile:24: `--cap-lints deny`",
-        "(workspace): justfile:28: `--force-warn clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:32: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:34: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:36: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:40: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:41: `--allow warnings` lowers a guarded lint",
-        "(workspace): justfile:42: `-A warnings` lowers a guarded lint",
-        "(workspace): justfile:46: `--cap-lints allow`",
-        "(workspace): justfile:48: `--cap-lints allow`",
-        "(workspace): justfile:50: `--cap-lints allow`",
-        // SL-PS918 round 2: any numeric escape in either hex case, and the joined spelling of a
-        // flag that is not the cap (the second pass runs the whole flag check).
-        "(workspace): justfile:54: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:56: `--allow clippy::all` lowers a guarded lint",
-        "(workspace): justfile:60: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:61: `--allow clippy::all` lowers a guarded lint",
-        "(workspace): tools/dev/ci.sh:5: `--cap-lints allow`",
-        // SL-PS918 round 3: the indent after a continuation, a redirection between a flag and
-        // its value, and a quote inside the name of the negative-control feature.
-        "(workspace): justfile:65: `--cap-lints allow`",
-        "(workspace): justfile:67: `--allow clippy::all` lowers a guarded lint",
-        "(workspace): justfile:72: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:73: `--cap-lints allow`",
-        "(workspace): justfile:77: `lint-negative-controls` is named in a build file",
-        // SL-PS918 round 4: a redirection sign inside a string or escaped by a backslash.
-        "(workspace): justfile:81: `-A clippy::disallowed_types` lowers a guarded lint",
-        "(workspace): justfile:82: `--cap-lints allow`",
-        "(workspace): justfile:83: `-A clippy::all` lowers a guarded lint",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
@@ -705,131 +408,8 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     ] {
         assert!(!text.contains(allowed), "`{allowed}` reported:\n{text}");
     }
-    // The workspace manifest, three member manifests, the justfile, one script, two scripts
-    // below `tools/dev/wasm` and `tools/guards/keylint`, and four Dockerfiles.
-    assert_eq!(report.lint_files_checked, 12, "{text}");
-}
-
-#[test]
-fn the_allowed_sqlcipher_path_passes_and_is_walked() {
-    let report = run("pass-store-sqlcipher", false);
-    let (_, text) = summary(&report);
-    assert!(report.violations.is_empty(), "{text}");
-    // Store and node each walk rusqlite -> libsqlite3-sys -> openssl-sys ->
-    // openssl-src: 5 states each (the member and the four packages).
-    assert_eq!(report.closure_packages_checked, 10, "{text}");
-}
-
-#[test]
-fn names_next_to_the_codec_patterns_are_not_codec_libraries() {
-    // PS-362: a pattern with `*` is a prefix, any other is the whole name
-    // (ADR 0017 section 4), in every dependency form.
-    let report = run("pass-codec-lookalikes", false);
-    let (_, text) = summary(&report);
-    assert!(report.violations.is_empty(), "{text}");
-}
-
-#[test]
-fn two_members_with_their_own_entries_on_one_gateway_both_pass() {
-    let report = run("pass-two-members-one-gateway", false);
-    let (_, text) = summary(&report);
-    assert!(report.violations.is_empty(), "{text}");
-    assert_eq!(report.closure_packages_checked, 10, "{text}");
-}
-
-#[test]
-fn the_features_table_cannot_enable_the_sqlcipher_feature_in_another_crate() {
-    for (fixture, value) in [
-        (
-            "bad-transitive-feature-table",
-            "rusqlite/bundled-sqlcipher-vendored-openssl",
-        ),
-        (
-            "bad-transitive-feature-table-weak",
-            "sql?/bundled-sqlcipher-vendored-openssl",
-        ),
-    ] {
-        let report = run(fixture, false);
-        let (pairs, text) = summary(&report);
-        assert_eq!(
-            pairs,
-            vec![(Rule::TransitiveCrypto, "pigeon-node")],
-            "{fixture}: {text}"
-        );
-        let needle =
-            format!("pigeon-node: Cargo.toml: feature `sqlcipher` of [features] enables `{value}`");
-        assert!(
-            text.contains(&needle),
-            "{fixture}: missing `{needle}` in:\n{text}"
-        );
-    }
-}
-
-#[test]
-fn a_direct_openssl_dependency_fails_even_beside_the_allowed_path() {
-    let report = run("bad-transitive-direct", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::Crypto, "pigeon-store"),
-            (Rule::TransitiveCrypto, "pigeon-store")
-        ],
-        "{text}"
-    );
-    for needle in [
-        "pigeon-store: depends on cryptographic library openssl (normal)",
-        "pigeon-store: Cargo.lock: native cryptographic toolkit openssl 0.10.80 is in the dependency closure (pigeon-store -> openssl)",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // The allowed path below rusqlite is not reported.
-    assert!(!text.contains("rusqlite ->"), "{text}");
-}
-
-#[test]
-fn another_crate_pulling_openssl_through_a_wrapper_fails_and_store_stays_allowed() {
-    let report = run("bad-transitive-indirect", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::TransitiveCrypto, "pigeon-node")],
-        "{text}"
-    );
-    assert!(
-        text.contains("native cryptographic toolkit openssl-sys 0.9.117 is in the dependency closure (pigeon-node -> dbhelper -> openssl-sys)"),
-        "{text}"
-    );
-}
-
-#[test]
-fn another_crate_enabling_the_sqlcipher_feature_fails() {
-    let report = run("bad-transitive-feature", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::TransitiveCrypto, "pigeon-node")],
-        "{text}"
-    );
-    assert!(
-        text.contains("pigeon-node: Cargo.toml: enables feature `bundled-sqlcipher-vendored-openssl` of rusqlite (normal), which links openssl-src, openssl-sys; only pigeon-store may"),
-        "{text}"
-    );
-}
-
-#[test]
-fn without_an_allow_list_the_sqlcipher_path_is_refused() {
-    let report = run("bad-transitive-no-exception", false);
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::TransitiveCrypto, "pigeon-store")],
-        "{text}"
-    );
-    assert!(
-        text.contains("(pigeon-store -> rusqlite -> libsqlite3-sys -> openssl-sys)"),
-        "{text}"
-    );
+    // The workspace manifest and the three member manifests.
+    assert_eq!(report.lint_files_checked, 4, "{text}");
 }
 
 /// What the `pigeon-guards` binary must do on one fixture workspace.
@@ -861,18 +441,21 @@ const fn fails_with(fixture: &'static str, rule: &'static str) -> BinaryExpectat
 
 /// Every workspace fixture directly under `fixtures/`. A new directory
 /// needs a row here; [`every_fixture_directory_has_a_binary_expectation`]
-/// fails until it has one. This is the only exit-code table: `tests/edges.rs`
-/// checks the `edge-*` fixtures through the library, not the binary.
+/// fails until it has one. This is the only exit-code table of the binary: `tests/metadata_check.rs`
+/// checks the dependency-policy rules of the `edge-*` and other fixtures through the script alone.
 const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("pass"),
     passes("edge-crypto-platform"),
     passes("edge-node-platform"),
     passes("edge-core-image"),
     passes("edge-platform-win32"),
+    passes("edge-new-device"),
+    passes("edge-store-core"),
     fails_with("bad-direction", "direction"),
     fails_with("bad-platform-edges", "direction"),
     fails_with("bad-image-edges", "direction"),
     fails_with("bad-win32-edges", "direction"),
+    fails_with("bad-new-device-edges", "direction"),
     fails_with("bad-unsafe-leaf-member-table", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-root-lowered", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-table", "unsafe-leaf"),
@@ -886,7 +469,6 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-path-dep", "path-dep"),
     fails_with("bad-sources", "source-scope"),
     fails_with("bad-crypto-rand", "crypto-rand"),
-    fails_with("bad-rand09-outside-crypto", "rand09-outside-crypto"),
     fails_with("bad-crypto-rename", "crypto-rename"),
     fails_with("bad-security-random", "security-random"),
     fails_with("bad-security-random-nonos", "security-random"),
@@ -899,6 +481,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-generated-code", "generated-code"),
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-crypto-test-support", "crypto-test-support"),
+    fails_with("bad-sdk-test-support", "sdk-test-support"),
     passes("pass-dev-only-crypto-edges"),
     fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),
@@ -916,8 +499,16 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold
-/// more of them; `tests/adversarial.rs` runs the ones inside.
-const FIXTURE_CONTAINERS: &[&str] = &["adversarial", "bad-crypto-exceptions", "clippy-bans"];
+/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates`, `key-recipes` and `census`
+/// are the exceptions: probe sources and data files that their own tests read, not workspaces.
+const FIXTURE_CONTAINERS: &[&str] = &[
+    "adversarial",
+    "bad-crypto-exceptions",
+    "census",
+    "clippy-bans",
+    "key-recipes",
+    "lint-gates",
+];
 
 fn fixtures_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
@@ -1006,37 +597,24 @@ fn identical_lists_compare_equal() {
 
 #[test]
 fn binary_exit_codes() {
-    let bin = env!("CARGO_BIN_EXE_pigeon-guards");
     for expectation in BINARY_EXPECTATIONS {
-        let mut command = Command::new(bin);
-        // A workspace with registry packages keeps a trimmed copy of
-        // `cargo metadata` next to it (it cannot be resolved offline here).
-        let kinds = fixtures_root()
-            .join(expectation.fixture)
-            .join("dependency-metadata.json");
-        if kinds.is_file() {
-            command.arg("--dependency-metadata").arg(&kinds);
-        }
-        let output = command
-            .arg("--manifest-path")
-            .arg(manifest(expectation.fixture))
-            // The fixtures hold no `tools/refactor/loc.py`; the file-size rule
-            // has its own tests in `tests/file_size.rs`.
-            .arg("--no-file-size")
-            .output()
-            .expect("run pigeon-guards");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        // The binary runs the Rust rules, then the metadata check, which needs a tree that cargo
+        // resolves offline: a scratch copy with the stub registry of `tests/support`.
+        let run = stub_tree::Tree::fixture(expectation.fixture).guard_binary(&[]);
         assert_eq!(
-            output.status.code(),
-            Some(expectation.exit_code),
-            "{}:\n{stderr}",
-            expectation.fixture
+            run.code,
+            expectation.exit_code,
+            "{}:\n{}",
+            expectation.fixture,
+            run.text()
         );
         if let Some(rule) = expectation.rule {
             assert!(
-                stderr.contains(&format!("guards: [{rule}] ")),
-                "{}: no [{rule}] violation reported:\n{stderr}",
-                expectation.fixture
+                run.stderr.contains(&format!("guards: [{rule}] "))
+                    || run.stderr.contains(&format!("metadata check: [{rule}] ")),
+                "{}: no [{rule}] violation reported:\n{}",
+                expectation.fixture,
+                run.stderr
             );
         }
     }
@@ -1052,7 +630,6 @@ fn binary_exits_with_two_when_the_check_cannot_run() {
     let status = Command::new(env!("CARGO_BIN_EXE_pigeon-guards"))
         .arg("--manifest-path")
         .arg(manifest(fixture))
-        .arg("--no-file-size")
         .output()
         .expect("run pigeon-guards")
         .status;

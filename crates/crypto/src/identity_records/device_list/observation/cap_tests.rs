@@ -11,11 +11,11 @@ use super::anchor::OwnDeviceAnchor;
 use super::notice::OwnDeviceNotice;
 use super::notice::OwnDeviceNoticeKind::{DeviceAdded, ObservationFull, SiblingRemoved};
 use super::observed_set::{ObservedKeyState, ObservedSet};
-use super::tests::{
-    Owner, Place, corrupt_classical, corrupt_post_quantum, key_ordered, new_key, raised,
-};
+use super::tests::{Owner, Place, key_ordered, raised};
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
+use crate::mothers::device_auth_public_key;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::device;
 
 /// An owner whose observed set is `filler + 2` keys: the own key (id 1), a
@@ -30,8 +30,10 @@ struct Full {
 impl Full {
     fn with_filler(filler_count: usize) -> Self {
         let owner = Owner::new();
-        let sibling = new_key();
-        let filler: Vec<_> = (0..filler_count).map(|_| new_key()).collect();
+        let sibling = device_auth_public_key();
+        let filler: Vec<_> = (0..filler_count)
+            .map(|_| device_auth_public_key())
+            .collect();
         let mut places = vec![(1, owner.own, false), (2, sibling, false)];
         places.extend(filler.iter().map(|key| (3, *key, true)));
         let observed = owner.baseline(&places);
@@ -88,7 +90,7 @@ fn at_the_cap_every_arrival_order_raises_each_revocation_of_a_held_key_and_obser
     // One key of room: which new key the set holds depends on the order, the
     // revocation and `ObservationFull` are raised in every order.
     let full = Full::with_filler(MAX_DEVICE_ENTRIES - 3);
-    let (first, second) = (new_key(), new_key());
+    let (first, second) = (device_auth_public_key(), device_auth_public_key());
     let carries_first = full.list(10, false, 0, &[(4, first, false)]);
     let carries_second_and_revokes = full.list(11, true, 0, &[(5, second, false)]);
     for order in [
@@ -112,7 +114,7 @@ fn at_the_cap_every_arrival_order_raises_each_revocation_of_a_held_key_and_obser
     // Already full: a revocation is applied and raised, the unheld key is
     // covered by `ObservationFull`.
     let full = Full::at_the_cap();
-    let unheld = new_key();
+    let unheld = device_auth_public_key();
     let list = full.list(7, true, 1, &[(4, unheld, false)]);
     let transition = full.owner.observe(&list, &full.observed);
     let kinds: Vec<_> = raised(&transition)
@@ -128,26 +130,32 @@ fn at_the_cap_every_arrival_order_raises_each_revocation_of_a_held_key_and_obser
 #[test]
 fn at_the_cap_a_replayed_list_with_an_unheld_key_verifies_no_signature_and_raises_nothing() {
     let full = Full::at_the_cap();
-    let raising = full.list(11, false, 1, &[(4, new_key(), false)]);
+    let raising = full.list(11, false, 1, &[(4, device_auth_public_key(), false)]);
     let observed = full
         .owner
         .observe(&raising, &full.observed)
         .observed()
         .clone();
     assert_eq!(observed.observation_full_version(), Some(11));
-    let lower = full.list(9, false, 1, &[(5, new_key(), false)]);
-    let equal = full.list(11, false, 1, &[(5, new_key(), false)]);
+    let lower = full.list(9, false, 1, &[(5, device_auth_public_key(), false)]);
+    let equal = full.list(11, false, 1, &[(5, device_auth_public_key(), false)]);
     let cases = [
         ("replay", raising.clone()),
-        ("replay, XEdDSA corrupted", corrupt_classical(&raising)),
-        ("replay, ML-DSA corrupted", corrupt_post_quantum(&raising)),
+        (
+            "replay, XEdDSA corrupted",
+            flipped_device_list(&raising, SignatureHalf::Classical),
+        ),
+        (
+            "replay, ML-DSA corrupted",
+            flipped_device_list(&raising, SignatureHalf::PostQuantum),
+        ),
         (
             "other unheld key, lower version, corrupted",
-            corrupt_classical(&lower),
+            flipped_device_list(&lower, SignatureHalf::Classical),
         ),
         (
             "other unheld key, same version, corrupted",
-            corrupt_classical(&equal),
+            flipped_device_list(&equal, SignatureHalf::Classical),
         ),
     ];
     for (case, bytes) in cases {
@@ -162,13 +170,13 @@ fn at_the_cap_a_replayed_list_with_an_unheld_key_verifies_no_signature_and_raise
 #[test]
 fn at_the_cap_a_higher_version_with_an_unheld_key_raises_observation_full_again() {
     let full = Full::at_the_cap();
-    let raising = full.list(11, false, 1, &[(4, new_key(), false)]);
+    let raising = full.list(11, false, 1, &[(4, device_auth_public_key(), false)]);
     let observed = full
         .owner
         .observe(&raising, &full.observed)
         .observed()
         .clone();
-    let higher = full.list(12, false, 1, &[(5, new_key(), false)]);
+    let higher = full.list(12, false, 1, &[(5, device_auth_public_key(), false)]);
     verification_count::take();
     let transition = full.owner.observe(&higher, &observed);
     assert_eq!(verification_count::take(), ONE_DUAL_VERIFY);
@@ -198,9 +206,10 @@ fn at_the_cap_an_unheld_larger_key_under_the_listing_id_is_covered_by_observatio
     assert_eq!(kinds, vec![ObservationFull]);
     assert_eq!(transition.observed().status(&unheld), None);
     verification_count::take();
-    let replay = full
-        .owner
-        .observe(&corrupt_classical(&list), transition.observed());
+    let replay = full.owner.observe(
+        &flipped_device_list(&list, SignatureHalf::Classical),
+        transition.observed(),
+    );
     assert_eq!(verification_count::take(), NONE);
     assert!(replay.changes_nothing());
     assert_eq!(replay.notices(), []);
@@ -212,8 +221,10 @@ fn a_forged_activation_list_near_the_cap_raises_observation_full_and_keeps_only_
     // leaves one out and adds a key revoked under the listing id, which the
     // set has no room for once this device's own key is in.
     let owner = Owner::new();
-    let existing = new_key();
-    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES - 2).map(|_| new_key()).collect();
+    let existing = device_auth_public_key();
+    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES - 2)
+        .map(|_| device_auth_public_key())
+        .collect();
     let mut provisioning = vec![(1, existing, false)];
     provisioning.extend(filler.iter().map(|key| (3, *key, true)));
     let unheld = key_ordered(&owner.own, true);

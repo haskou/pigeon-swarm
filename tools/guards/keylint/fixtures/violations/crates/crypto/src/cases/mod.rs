@@ -14,3 +14,4 @@ mod macro_literals;
 pub(crate) mod macros;
 mod nodes;
 mod release_only;
+mod struct_literals;

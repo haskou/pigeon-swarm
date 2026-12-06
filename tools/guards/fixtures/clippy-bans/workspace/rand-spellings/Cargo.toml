@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# One file per spelling of a banned randomness item; see
+# tests/clippy_bans.rs, `every_spelling_of_a_randomness_ban_is_reported`.
+[package]
+name = "rand-spellings"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# The same versions and features as the `bans` member: the locked ones.
+[dependencies]
+rand09 = { package = "rand", version = "=0.9.5" }
+rand10 = { package = "rand", version = "=0.10.3" }
+rand_core06 = { package = "rand_core", version = "=0.6.4", features = ["getrandom"] }
+rand_core09 = { package = "rand_core", version = "=0.9.5", features = ["os_rng"] }
+rand_core10 = { package = "rand_core", version = "=0.10.1" }
+getrandom02 = { package = "getrandom", version = "=0.2.17" }
+getrandom03 = { package = "getrandom", version = "=0.3.4" }
+getrandom04 = { package = "getrandom", version = "=0.4.3", features = ["sys_rng"] }
+rand_pcg = "=0.10.2"
+rustix038 = { package = "rustix", version = "=0.38.44", features = ["rand"] }
+rustix = { version = "=1.1.6", features = ["rand"] }
+libc = "=0.2.191"
+# The generator census paths of tests/clippy_bans/randomness.rs: the locked versions, with the features of `pigeon-crypto`.
+# `argon2` has its default features here: libsignal-account-keys turns them on in the real graph (`password-hash`, `rand`).
+argon2 = { version = "=0.5.3", features = ["zeroize"] }
+# `crypto-common` re-exports `getrandom` under its `getrandom` feature, which `aes-gcm-siv` turns on in the real graph.
+crypto-common = { version = "=0.2.2", features = ["getrandom"] }
+hkdf = "=0.13.0"
+hmac = "=0.13.0"
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
+sha2 = "=0.11.1"
+shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }
+
+# The unit kinds beside the library: an integration test and an example, each in the spellings folder
+# so that the test finds its hit by the file.
+[[test]]
+name = "integration_unit"
+path = "src/spellings/integration_unit.rs"
+
+[[example]]
+name = "example_unit"
+path = "src/spellings/example_unit.rs"

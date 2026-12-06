@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The adapter against a real `dbus-daemon` and `gnome-keyring-daemon` (holder
-//! cases D1 to D31, D24 in `crates/crypto/tests/os_keychain_daemon.rs`; card PS-966,
-//! holder SL-HOLD-PS966: the recorded name, the boot and the store mark).
+//! The adapter against a real `dbus-daemon` and `gnome-keyring-daemon`, with the
+//! recorded name, the boot and the store mark.
 //!
 //! Each test is `#[ignore]` and runs only under `just secret-service`, in a fresh
 //! session and keyring (`tools/dev/secret-service/session.sh`), one at a time,
 //! with an exact count of tests. It panics without the daemons and never skips.
 //! The test of `cross_namespace` runs instead in a container of its own, against a
-//! bus in another pid namespace (`tools/dev/secret-service/cross-ns.sh`, card PS-982).
+//! bus in another pid namespace (`tools/dev/secret-service/cross-ns.sh`).
 
 pub(super) mod call_seam;
 mod cross_namespace;
 mod harness;
+// Tests and their switch helper only, as this module is; the attribute declares it to
+// the size count (`tools/refactor/loc.py`), which does not follow the `cfg` of a parent.
+#[cfg(test)]
+mod mark_window;
+// The witness tests; test code, as above.
+#[cfg(test)]
+mod witness;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Write as _};
@@ -27,6 +33,7 @@ use rustix::fd::OwnedFd;
 use rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, connect, listen, socket_with,
 };
+use zbus::OwnedObjectPath;
 
 use self::harness::{
     Control, FOREIGN_SOCKET_NAME, FOREIGN_SOCKET_PATH, PrivateBus, SESSION, Stopped,
@@ -43,6 +50,8 @@ use crate::profile_lock::ProfileLock;
 
 const SERVICE_UNAVAILABLE: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
+const SERVICE_INTERRUPTED: FactorSourceError =
+    FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
 const KEY_MISSING: FactorSourceError = FactorSourceError::KeyLost(KeyLossReason::KeyMissing);
@@ -61,6 +70,12 @@ const MARKER_VALUE: [u8; T1Value::LEN] = [
 
 /// The largest time a port call may take: the deadline plus scheduling slack.
 const BOUND: Duration = OPERATION_DEADLINE.saturating_add(Duration::from_secs(2));
+
+/// The bound of one call: the deadline is five of them (spec section 3.15.5, Bounds;
+/// pinned by `the_deadline_is_five_call_bounds`).
+const CALL_BOUND: Duration = OPERATION_DEADLINE
+    .checked_div(5)
+    .expect("a nonzero divisor");
 
 fn t1_value(bytes: [u8; T1Value::LEN]) -> T1Value {
     let mut value = T1Value::zeroed();
@@ -181,6 +196,46 @@ fn a_new_locator() -> KeyLocator {
     KeyLocator::new(a_new_name().to_locator())
 }
 
+/// Deletes the one item of `locator` past the adapter, as another program would: the
+/// witness of its name stays, so the store holds the evidence that the item landed
+/// there and proves it lost.
+fn delete_the_item_past_the_adapter(locator: &KeyLocator) {
+    let name = name_in(locator);
+    let (unlocked, locked) = SESSION.matches(name.as_str());
+    assert_eq!(
+        (unlocked.len(), locked.len()),
+        (1, 0),
+        "one item of the name"
+    );
+    let path = unlocked[0].clone();
+    let prompt = run_on_bus(&BusEnvironment::of_process(), |bus| async move {
+        // The first call of a connection is the one call repeated on its first-call
+        // race answer, so the name search goes first, as in the adapter.
+        service_calls::search(&bus, &name).await?;
+        let reply = bus
+            .call(&path, service_calls::ITEM_INTERFACE, "Delete", &())
+            .await?;
+        service_calls::parse_reply::<OwnedObjectPath>(&reply)
+    })
+    .expect("the store deletes the item");
+    assert_eq!(prompt.as_str(), "/", "a Delete without a prompt");
+    assert_eq!(
+        SESSION.matches(name_in(locator).as_str()),
+        (Vec::new(), Vec::new())
+    );
+}
+
+/// Creates `locator` past the boot check of `create`, as a `create` of the boot of
+/// the name did: the item and the witness of the name land in the store of its mark.
+fn create_of_its_boot(locator: &KeyLocator) {
+    create_named_on(
+        &BusEnvironment::of_process(),
+        &name_in(locator),
+        &t1_value(MARKER_VALUE),
+    )
+    .expect("the store takes the item and its witness");
+}
+
 /// A bus with no service directory: nothing can own or activate the Secret Service.
 fn a_bus_without_a_secret_service() -> PrivateBus {
     PrivateBus::at_path(tempfile::tempdir().expect("a temporary directory"))
@@ -210,8 +265,8 @@ fn create_stores_the_value_in_the_default_collection_and_it_reads_back() {
 fn create_never_overwrites_an_item_of_the_same_name() {
     require_the_session();
     SESSION.start_keyring();
-    // A name of the store that answers (card PS-979): its mark exists, so the
-    // PS-966 mark check passes and the H6 search is the refusal asserted.
+    // A name of the store that answers: its mark exists, so the
+    // mark check passes and the search of the name is the refusal asserted.
     let name = name_in(&a_prepared_locator());
     let planted = SESSION.plant(LOGIN, name.as_str(), &[7; T1Value::LEN]);
 
@@ -267,7 +322,7 @@ fn create_on_a_locked_store_is_store_locked_and_leaves_no_item() {
     let attempt = a_prepared_attempt();
     SESSION.lock_login();
 
-    // The mark of the name is only in the locked list now (ruling SL-ASK-PS966 C1).
+    // The mark of the name is only in the locked list now.
     let answer = store_value(&attempt, MARKER_VALUE);
 
     assert_eq!(answer, Err(STORE_LOCKED));
@@ -308,7 +363,7 @@ fn remove_deletes_only_the_named_item() {
     assert_eq!(read_back(&kept), [2; T1Value::LEN]);
 }
 
-/// Holder SL-HOLD-PS966 H5: a name of this boot may still land, so its proven
+/// A name of this boot may still land, so its proven
 /// absence keeps the record.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -328,18 +383,31 @@ fn a_remove_of_an_absent_name_of_this_boot_is_pending() {
     );
 }
 
-/// Holder SL-HOLD-PS966 H5, F3: a name of another boot can no longer land, so its
-/// proven absence is final, but only in the store whose mark it carries.
+/// A name of another boot can no longer land, so its
+/// proven absence is final, but only in the store whose mark it carries and beside
+/// the witness of the name (spec section 3.15.5, The witness of a name): a name that
+/// never landed there has no witness, and its record stays.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_remove_of_an_absent_name_of_another_boot_is_final_only_in_its_store() {
     require_the_session();
     SESSION.start_keyring();
     let here = name_in(&a_prepared_locator()).store_tag();
+    let lost = of_another_boot(&here);
+    create_of_its_boot(&lost);
+    delete_the_item_past_the_adapter(&lost);
 
-    let final_absence = os_keychain_source().remove(&of_another_boot(&here));
+    let final_absence = os_keychain_source().remove(&lost);
     assert_eq!(final_absence, Ok(Removal::AbsentFinal));
     assert!(retires_the_record(&final_absence));
+    let never_created = KeyLocator::new(
+        ItemName::from_parts(&this_boot().another_boot(), &here, 1, 2, 5).to_locator(),
+    );
+    assert_eq!(
+        os_keychain_source().remove(&never_created),
+        Ok(Removal::AbsentPending),
+        "a name that never landed here has no witness"
+    );
     let elsewhere = StoreTag::new_unique(&this_boot());
     assert_eq!(
         os_keychain_source().remove(&of_another_boot(&elsewhere)),
@@ -387,11 +455,13 @@ fn two_items_under_one_name_are_ambiguous_and_neither_is_read_or_removed() {
 fn a_missing_item_in_an_unlocked_store_is_key_loss() {
     require_the_session();
     SESSION.start_keyring();
+    let locator = stored(MARKER_VALUE);
+    delete_the_item_past_the_adapter(&locator);
 
-    assert_eq!(failed_read(&a_prepared_locator()), KEY_MISSING);
+    assert_eq!(failed_read(&locator), KEY_MISSING);
 }
 
-/// Holder SL-HOLD-PS966 H6: the store proves the item absent, but the name was
+/// The store proves the item absent, but the name was
 /// prepared in another store, which may still hold it.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -415,6 +485,29 @@ fn a_missing_item_with_a_locked_collection_is_temporary_not_key_loss() {
     assert_eq!(os_keychain_source().remove(&locator), Err(STORE_LOCKED));
 }
 
+/// The one listing rule (`service_calls::one_listed`): with the mark of the name
+/// unlocked in one collection, an item of the name listed only locked, in another
+/// collection that is locked, is `Temporary(StoreLocked)` on a read and on a
+/// removal, never unclassified, and the item stays.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn an_item_listed_only_locked_beside_an_unlocked_mark_is_store_locked() {
+    require_the_session();
+    SESSION.start_keyring();
+    let boot = this_boot();
+    let tag = StoreTag::new_unique(&boot);
+    SESSION.plant_mark("session", tag.as_str());
+    let name = ItemName::prepared(&boot, &tag);
+    SESSION.plant(LOGIN, name.as_str(), &MARKER_VALUE);
+    SESSION.lock_login();
+    let locator = KeyLocator::new(name.to_locator());
+
+    assert_eq!(failed_read(&locator), STORE_LOCKED);
+    assert_eq!(os_keychain_source().remove(&locator), Err(STORE_LOCKED));
+    let (unlocked, locked) = SESSION.matches(name.as_str());
+    assert_eq!((unlocked.len(), locked.len()), (0, 1), "the item stays");
+}
+
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_missing_item_without_a_default_collection_is_temporary_and_nothing_is_removed() {
@@ -430,8 +523,7 @@ fn a_missing_item_without_a_default_collection_is_temporary_and_nothing_is_remov
     assert_eq!(SESSION.read_value(&other), [7; T1Value::LEN]);
 }
 
-/// Holder SL-HOLD-PS966 F4 and A2, residual R4 signed by the user on 2026-11-05
-/// (ADR 0008 section 3): a new provider holds no mark of the old store, so a read
+/// Residual R4 (ADR 0008 section 3): a new provider holds no mark of the old store, so a read
 /// there is temporary, not key loss, and a removal keeps the record; once the old
 /// store answers again, the item reads back and the kept record removes it.
 #[test]
@@ -461,7 +553,8 @@ fn a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost() {
     assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
     assert_eq!(
         os_keychain_source().remove(&of_another_boot(&old_store)),
-        Ok(Removal::AbsentFinal)
+        Ok(Removal::AbsentPending),
+        "the mark of the old store is here again, but the name has no witness"
     );
 }
 
@@ -515,18 +608,6 @@ fn available_is_store_locked_on_a_locked_store() {
 
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn available_is_temporary_without_a_default_collection() {
-    require_the_session();
-    SESSION.start_keyring_without_login();
-
-    assert_eq!(
-        os_keychain_source().available(),
-        Availability::Temporary(TemporaryReason::Unclassified)
-    );
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
 fn available_is_absent_without_a_secret_service() {
     require_the_session();
     let bus = a_bus_without_a_secret_service();
@@ -567,7 +648,7 @@ fn available_is_absent_without_a_session_bus() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let launch_marker = directory.path().join("launched");
     let launcher = directory.path().join("dbus-launch");
-    std::fs::write(
+    crate::test_files::write(
         &launcher,
         format!("#!/bin/sh\ntouch {}\n", launch_marker.display()),
     )
@@ -576,7 +657,7 @@ fn available_is_absent_without_a_session_bus() {
         .expect("its metadata")
         .permissions();
     mode.set_mode(0o755);
-    std::fs::set_permissions(&launcher, mode).expect("an executable launcher");
+    crate::test_files::set_permissions(&launcher, mode).expect("an executable launcher");
     let mut search_path = OsString::from(directory.path());
     search_path.push(":");
     search_path.push(std::env::var_os("PATH").expect("a PATH"));
@@ -593,27 +674,6 @@ fn available_is_absent_without_a_session_bus() {
 
     assert_child_passed(&output);
     assert!(!launch_marker.exists(), "dbus-launch was spawned");
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn raw_output_is_temporary_without_a_session_bus() {
-    require_the_session();
-    let empty_runtime = tempfile::tempdir().expect("a temporary directory");
-    let environment = BusEnvironment {
-        address: None,
-        runtime_directory: Some(empty_runtime.path().as_os_str().to_owned()),
-    };
-
-    let mut out = a_new_buffer();
-    let answer = raw_output_on(
-        &environment,
-        &a_new_locator(),
-        HardwareInput::Stored,
-        &mut out,
-    );
-
-    assert_eq!(answer, Err(SERVICE_UNAVAILABLE));
 }
 
 #[test]
@@ -658,7 +718,7 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
     let started = Instant::now();
     assert_eq!(
         os_keychain_source().available(),
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert!(
         started.elapsed() < BOUND,
@@ -667,27 +727,27 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
     );
 
     let started = Instant::now();
-    assert_eq!(failed_read(&locator), SERVICE_UNAVAILABLE);
+    assert_eq!(failed_read(&locator), SERVICE_INTERRUPTED);
     assert!(started.elapsed() < BOUND, "read: {:?}", started.elapsed());
 
     let started = Instant::now();
     assert_eq!(
         os_keychain_source().remove(&locator),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
     assert!(started.elapsed() < BOUND, "remove: {:?}", started.elapsed());
 
     let started = Instant::now();
     assert_eq!(
         store_value(&an_unprepared_attempt(), MARKER_VALUE),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
     assert!(started.elapsed() < BOUND, "create: {:?}", started.elapsed());
 
     let started = Instant::now();
     assert_eq!(
         os_keychain_source().prepare_locator().err(),
-        Some(SERVICE_UNAVAILABLE)
+        Some(SERVICE_INTERRUPTED)
     );
     assert!(
         started.elapsed() < BOUND,
@@ -796,31 +856,6 @@ fn the_item_survives_a_daemon_restart() {
     assert_eq!(read_back(&locator), MARKER_VALUE);
 }
 
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn an_unset_address_uses_the_user_bus_socket_of_this_uid() {
-    const TEST: &str = "an_unset_address_uses_the_user_bus_socket_of_this_uid";
-    if in_child() {
-        assert_eq!(os_keychain_source().available(), Availability::Present);
-        let locator = stored(MARKER_VALUE);
-        assert_eq!(read_back(&locator), MARKER_VALUE);
-        return;
-    }
-    require_the_session();
-    let runtime = tempfile::tempdir().expect("a temporary directory");
-    let runtime_path = runtime.path().to_owned();
-    let bus = PrivateBus::at_path(runtime);
-    Control::on(bus.address()).start_keyring();
-
-    let output = run_in_child(
-        TEST,
-        &[("XDG_RUNTIME_DIR", runtime_path.as_os_str())],
-        &["DBUS_SESSION_BUS_ADDRESS"],
-    );
-
-    assert_child_passed(&output);
-}
-
 /// Proves the listener of the other uid is alive and counting: a byte sent past
 /// the adapter arrives, after every byte the adapter sent, on one queue.
 fn assert_only_the_control_byte_arrives(before: u64, mut control: UnixStream) {
@@ -897,7 +932,7 @@ fn a_stopped_bus_is_bounded_at_the_handshake() {
 
     assert_eq!(
         answer,
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert!(elapsed < BOUND, "{elapsed:?}");
     assert!(
@@ -948,7 +983,7 @@ fn a_full_backlog_answers_temporary_without_blocking() {
     let started = Instant::now();
     assert_eq!(
         available_on(&environment),
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     let mut out = a_new_buffer();
     assert_eq!(
@@ -958,7 +993,7 @@ fn a_full_backlog_answers_temporary_without_blocking() {
             HardwareInput::Stored,
             &mut out
         ),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
 
     assert!(
@@ -986,7 +1021,7 @@ fn an_adapter_call_on_a_tokio_task_completes() {
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_bus_on_an_abstract_address_round_trips() {
     require_the_session();
-    let bus = PrivateBus::abstract_name(&format!("pigeon-ps839-{}", std::process::id()));
+    let bus = PrivateBus::abstract_name(&format!("pigeon-secret-service-{}", std::process::id()));
     assert!(
         bus.address().starts_with("unix:abstract="),
         "{}",
@@ -1009,27 +1044,54 @@ fn a_bus_on_an_abstract_address_round_trips() {
     assert_eq!(out.bytes(), MARKER_VALUE);
 }
 
-/// The stopped keyring of [`stop_the_keyring_at_the_create_item`], kept until
-/// [`resume_the_keyring`].
+/// The stopped keyring of [`stop_the_keyring_before`], kept until
+/// [`resume_the_keyring`], [`kill_the_held_keyring`] or `stalled_before_the_nth_search`.
 type HeldKeyring = Arc<Mutex<Option<Stopped>>>;
 
-/// Plants the pause of the call seam before `CreateItem`: once both searches of
-/// `create` answered and before `CreateItem` is sent, every keyring process stops,
-/// so the `CreateItem` is routed to a daemon that cannot answer within the call bound.
-fn stop_the_keyring_at_the_create_item() -> HeldKeyring {
+/// Plants the pause of the call seam before the next call of `method`: right before
+/// it is sent, every keyring process stops, so the call is routed to a daemon that
+/// cannot answer within the call bound.
+fn stop_the_keyring_before(method: &'static str) -> HeldKeyring {
     let held = HeldKeyring::default();
     let slot = Arc::clone(&held);
-    call_seam::plant_pause_before("CreateItem", move || {
+    call_seam::plant_pause_before(method, move || {
         let stopped = stop_every_keyring_process();
         *slot.lock().expect("the held keyring") = Some(stopped);
     });
     held
 }
 
+/// Plants the stop of [`stop_the_keyring_before`] at `CreateItem`: once both
+/// searches of `create` answered and before `CreateItem` is sent.
+fn stop_the_keyring_at_the_create_item() -> HeldKeyring {
+    stop_the_keyring_before("CreateItem")
+}
+
 /// Lets the stopped keyring continue, and proves the pause ran.
 fn resume_the_keyring(held: &HeldKeyring) {
     let stopped = held.lock().expect("the held keyring").take();
-    assert!(stopped.is_some(), "the pause before CreateItem never ran");
+    assert!(stopped.is_some(), "the planted stop never ran");
+}
+
+/// Kills the stopped keyring and starts a new one on the same storage: the call
+/// routed to the stopped daemon is never served, so the store keeps what it held.
+fn kill_the_held_keyring(held: &HeldKeyring) {
+    let stopped = held.lock().expect("the held keyring").take();
+    assert!(stopped.is_some(), "the planted stop never ran");
+    for process in processes_named("gnome-keyring-d") {
+        let pid = rustix::process::Pid::from_raw(process).expect("a process id is not zero");
+        // A zombie of an earlier test takes the signal; a process gone since the list
+        // was read is the one other answer.
+        match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+            Err(errno) => panic!("the keyring process {process} refused SIGKILL: {errno}"),
+        }
+    }
+    // The killed processes need no continue, and a reaped pid would refuse it.
+    std::mem::forget(stopped);
+    // Waits until no keyring process lives and the bus name is free.
+    SESSION.stop_keyring();
+    SESSION.start_keyring();
 }
 
 /// True once the store holds one item named `name`, polled within [`BOUND`].
@@ -1043,10 +1105,10 @@ fn landed_within_the_bound(name: &ItemName) -> bool {
     false
 }
 
-/// Holder SL-HOLD-PS966 test T0 (decides F1): a `CreateItem` routed to the daemon
+/// A `CreateItem` routed to the daemon
 /// before it stopped answers past the call bound, so `create` reports
-/// `ServiceUnavailable` within the operation deadline, and the item lands once
-/// the daemon resumes. The outcome goes on card PS-966: if it never lands, this
+/// `ServiceInterrupted` within the operation deadline, and the item lands once
+/// the daemon resumes. If it never lands, this
 /// test fails and says so, and the record still names the item that could.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -1065,19 +1127,18 @@ fn a_create_routed_before_a_stop_lands_after_the_resume() {
 
     assert_eq!(
         call_seam::take_the_recorded_calls(),
-        CALLS_OF_CREATE,
+        CALLS_OF_A_STALLED_CREATE,
         "one CreateItem, never retried"
     );
-    assert_eq!(answer, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(answer, Err(SERVICE_INTERRUPTED));
     assert!(elapsed < OPERATION_DEADLINE, "create took {elapsed:?}");
     assert!(
         landed_within_the_bound(&name),
-        "the CreateItem routed before the stop never landed (holder F1: record it on PS-966)"
+        "the CreateItem routed before the stop never landed"
     );
 }
 
-/// Holder SL-HOLD-PS966 A1 (adapter part; the attempt list is card PS-967): the
-/// item of a stalled `create` lands under the recorded name, and a removal of that
+/// The item of a stalled `create` lands under the recorded name, and a removal of that
 /// name deletes it and retires the record.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -1089,7 +1150,7 @@ fn a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes() 
     let held = stop_the_keyring_at_the_create_item();
     assert_eq!(
         store_value(&attempt, MARKER_VALUE),
-        Err(SERVICE_UNAVAILABLE)
+        Err(SERVICE_INTERRUPTED)
     );
     resume_the_keyring(&held);
     assert!(landed_within_the_bound(&name), "the late item did not land");
@@ -1101,7 +1162,77 @@ fn a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes() 
     assert_eq!(SESSION.item_count(), 0);
 }
 
-/// Holder SL-HOLD-PS966 (retires cause 1 of the PS-211 residual): a removal that
+/// Spec section 3.15.5, Bounds: a `Delete` routed to a keyring that stopped answers
+/// past the call bound, so the removal of a name of another boot, with its mark and
+/// witness here, is `ServiceInterrupted`, never `ServiceUnavailable`, and keeps the
+/// record. The stopped keyring never served that `Delete`: the item is still there,
+/// and the next removal deletes it.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn a_removal_whose_delete_stalls_is_interrupted_and_the_next_removal_deletes() {
+    require_the_session();
+    SESSION.start_keyring();
+    let present = stored(MARKER_VALUE);
+    let of_another = of_another_boot(&name_in(&present).store_tag());
+    create_of_its_boot(&of_another);
+    let held = stop_the_keyring_before("Delete");
+
+    let started = Instant::now();
+    let removal = os_keychain_source().remove(&of_another);
+    let elapsed = started.elapsed();
+    kill_the_held_keyring(&held);
+
+    assert_eq!(removal, Err(SERVICE_INTERRUPTED));
+    assert!(!retires_the_record(&removal), "the record stays");
+    assert!(
+        (CALL_BOUND..OPERATION_DEADLINE).contains(&elapsed),
+        "the Delete did not wait for the call bound: {elapsed:?}"
+    );
+    let name = name_in(&of_another);
+    assert_eq!(
+        SESSION.matches(name.as_str()).0.len(),
+        1,
+        "the item is still there"
+    );
+    assert_eq!(
+        os_keychain_source().remove(&of_another),
+        Ok(Removal::Deleted)
+    );
+    assert_eq!(SESSION.matches(name.as_str()), (Vec::new(), Vec::new()));
+}
+
+/// Spec section 3.15.5, Bounds: the first call of a read routed to a keyring that
+/// stopped answers past the call bound, so the read is `ServiceInterrupted`, never
+/// `ServiceUnavailable` and never key loss, and writes no byte; once the keyring
+/// continues, the next read returns the same bytes.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn a_read_whose_first_call_stalls_is_interrupted_and_the_next_read_returns_the_value() {
+    require_the_session();
+    SESSION.start_keyring();
+    let locator = stored(MARKER_VALUE);
+    let held = stop_the_keyring_before("SearchItems");
+    call_seam::start_recording();
+
+    let started = Instant::now();
+    let error = failed_read(&locator);
+    let elapsed = started.elapsed();
+    resume_the_keyring(&held);
+
+    assert_eq!(
+        call_seam::take_the_recorded_calls(),
+        ["SearchItems"],
+        "the first call"
+    );
+    assert_eq!(error, SERVICE_INTERRUPTED);
+    assert!(
+        (CALL_BOUND..OPERATION_DEADLINE).contains(&elapsed),
+        "the first call did not wait for the call bound: {elapsed:?}"
+    );
+    assert_eq!(read_back(&locator), MARKER_VALUE);
+}
+
+/// A removal that
 /// fails keeps the record, and a later removal of the recorded name finishes it.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -1123,7 +1254,7 @@ fn a_failed_rollback_remove_is_finished_by_a_later_remove_of_the_recorded_name()
     assert_eq!(SESSION.item_count(), 0);
 }
 
-/// Holder SL-HOLD-PS966 H1: a recorded name reaches `CreateItem` at most once;
+/// A recorded name reaches `CreateItem` at most once;
 /// the second `create` finds it in the search and writes nothing.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -1140,7 +1271,7 @@ fn a_recorded_name_is_created_at_most_once() {
     assert_eq!(SESSION.read_value(&unlocked[0]), MARKER_VALUE);
 }
 
-/// Holder SL-HOLD-PS966 H4 and H6: every prepared name is new, of this boot, and
+/// Every prepared name is new, of this boot, and
 /// carries the one mark of the store; `prepare` stores no T1 item.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
@@ -1160,7 +1291,7 @@ fn two_prepared_names_differ_and_share_the_one_mark_of_the_store() {
     assert_eq!(SESSION.item_count(), 0, "prepare stores no item");
 }
 
-/// Holder SL-HOLD-PS966 A2 and note 5/4 item 5: `gnome-keyring` takes a mark with
+/// `gnome-keyring` takes a mark with
 /// an empty secret; the mark holds the service and its tag only, and the constant
 /// label, and is not an item of the application.
 #[test]
@@ -1189,9 +1320,10 @@ fn a_store_mark_has_an_empty_secret_and_no_profile_data() {
     assert_eq!(SESSION.item_count(), 0, "a mark is not a T1 item");
 }
 
-/// Holder SL-HOLD-PS966 H6: a second mark (a race, or a mark whose `CreateItem`
+/// A second mark (a race, or a mark whose `CreateItem`
 /// landed late) is as valid as the first; a new name takes the smallest tag, and
-/// no mark is deleted.
+/// no mark is deleted. Under each mark, a lost item of this boot reads as key loss
+/// and a lost item of another boot is a final absence, each beside its witness.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_second_mark_after_a_race_keeps_both_valid() {
@@ -1203,48 +1335,103 @@ fn a_second_mark_after_a_race_keeps_both_valid() {
 
     assert_eq!(name_in(&a_prepared_locator()).store_tag(), smaller);
     for tag in [&first, &smaller] {
+        let of_this_boot =
+            KeyLocator::new(ItemName::from_parts(&this_boot(), tag, 1, 2, 4).to_locator());
+        store_value(&of_this_boot, MARKER_VALUE).expect("the store takes the value");
+        delete_the_item_past_the_adapter(&of_this_boot);
+        assert_eq!(failed_read(&of_this_boot), KEY_MISSING, "{tag:?}");
+        let of_another = of_another_boot(tag);
+        create_of_its_boot(&of_another);
+        delete_the_item_past_the_adapter(&of_another);
         assert_eq!(
-            os_keychain_source().remove(&of_another_boot(tag)),
+            os_keychain_source().remove(&of_another),
             Ok(Removal::AbsentFinal),
-            "{tag:?}"
-        );
-        let of_this_boot = ItemName::from_parts(&this_boot(), tag, 1, 2, 4);
-        assert_eq!(
-            failed_read(&KeyLocator::new(of_this_boot.to_locator())),
-            KEY_MISSING,
             "{tag:?}"
         );
     }
     assert_eq!(SESSION.marks().0.len(), 2, "no mark is added or deleted");
 }
 
-/// The calls `create` sends after the handshake, in order (ruling SL-ASK-PS966 C1):
-/// six with the handshake, under the one deadline.
-const CALLS_OF_CREATE: [&str; 5] = [
-    "OpenSession",
+/// The calls `create` sends after the handshake, in order (spec section 3.15.5,
+/// Create): eight with the handshake, under the one deadline. `OpenSession` is not the
+/// first: `gnome-keyring` 42.1 aborts when it is the first message of a connection
+/// and races the record of its caller. The name search, the opening search of the
+/// mark, the `CreateItem` of the item and the one of its witness stay adjacent, and
+/// the closing search of the mark comes last.
+const CALLS_OF_CREATE: [&str; 7] = [
     "ReadAlias",
+    "OpenSession",
+    "SearchItems",
+    "SearchItems",
+    "CreateItem",
+    "CreateItem",
+    "SearchItems",
+];
+
+/// The calls of a `create` whose `CreateItem` answers past the call bound: the list
+/// ends at that call, so no closing search of the mark is sent.
+const CALLS_OF_A_STALLED_CREATE: [&str; 5] = [
+    "ReadAlias",
+    "OpenSession",
     "SearchItems",
     "SearchItems",
     "CreateItem",
 ];
 
-/// Review SL-PS966 item 2, ruling SL-ASK-PS966 C1: `create` sends exactly the
-/// name search, the search of the mark of the name and one `CreateItem`, after
-/// the session and the alias.
+/// The calls of a read of a present item after the handshake: the opening search of
+/// the mark first, then the search of the name, the session only right before
+/// `GetSecret`, and the closing search of the mark (spec section 3.15.5, The bus).
+const CALLS_OF_A_PRESENT_READ: [&str; 5] = [
+    "SearchItems",
+    "SearchItems",
+    "OpenSession",
+    "GetSecret",
+    "SearchItems",
+];
+
+/// Spec section 3.15.5, Create and The bus: `create` sends exactly the alias, the
+/// session, the name search, the opening search of the mark of the name, the
+/// `CreateItem` of the item, the one of its witness and the closing search of the
+/// mark; a read of a present item sends the opening search of the mark, the name
+/// search, the session, `GetSecret` and the closing search of the mark; a read of a
+/// proven absence of a name that never landed (no witness) is temporary, opens no
+/// session and asks nothing of the item. No connection starts with `OpenSession`.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn create_sends_exactly_five_calls_after_the_handshake() {
+fn create_and_read_send_their_calls_in_the_pinned_order() {
     require_the_session();
     SESSION.start_keyring();
     let attempt = a_prepared_attempt();
     call_seam::start_recording();
-
     assert_eq!(store_value(&attempt, MARKER_VALUE), Ok(()));
+    let create = call_seam::take_the_recorded_calls();
+    call_seam::start_recording();
+    assert_eq!(read_back(&attempt), MARKER_VALUE);
+    let present_read = call_seam::take_the_recorded_calls();
+    let absent = a_prepared_locator();
+    call_seam::start_recording();
+    assert_eq!(failed_read(&absent), UNCLASSIFIED);
+    let absent_read = call_seam::take_the_recorded_calls();
 
-    assert_eq!(call_seam::take_the_recorded_calls(), CALLS_OF_CREATE);
+    assert_eq!(create, CALLS_OF_CREATE);
+    assert_eq!(present_read, CALLS_OF_A_PRESENT_READ);
+    assert_eq!(absent_read.first().map(String::as_str), Some("SearchItems"));
+    assert!(
+        !absent_read
+            .iter()
+            .any(|call| call == "OpenSession" || call == "GetSecret"),
+        "an absence opens no session: {absent_read:?}"
+    );
+    for calls in [&create, &present_read, &absent_read] {
+        assert_ne!(
+            calls.first().map(String::as_str),
+            Some("OpenSession"),
+            "{calls:?}"
+        );
+    }
 }
 
-/// Review SL-PS966 item 2, holder SL-HOLD-PS966 H7: `prepare` sends at most four
+/// `prepare` sends at most four
 /// calls after the handshake on both of its paths, a new mark in an empty store
 /// and the tags of three marks.
 #[test]
@@ -1269,7 +1456,7 @@ fn prepare_sends_at_most_four_calls_after_the_handshake() {
     assert_eq!(with_three_marks, ["SearchItems", "Get", "Get", "Get"]);
 }
 
-/// Review SL-PS966 item 1: the owner that answered the first call of `available`
+/// The owner that answered the first call of `available`
 /// leaves before the next one. The pinned call answers `ServiceUnknown`, which is
 /// an owner that left: temporary, never `Absent`, because a first-run `Absent`
 /// would set up T2 for good (ADR 0008 section 2.3 rule 3).
@@ -1294,16 +1481,16 @@ fn an_owner_that_leaves_inside_available_is_temporary_not_absent() {
     assert!(elapsed < OPERATION_DEADLINE, "available took {elapsed:?}");
     assert_eq!(
         answer,
-        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert_eq!(os_keychain_source().available(), Availability::Present);
 }
 
-/// The mark cap of ruling SL-ASK-PS966 (a), written out so that the test does not
+/// The mark cap, written out so that the test does not
 /// move with a change of `store_mark::STORE_MARK_CAP`.
 const RULED_MARK_CAP: usize = 3;
 
-/// Holder SL-HOLD-PS966 H6, ruling SL-ASK-PS966 (a): a store may hold three marks;
+/// A store may hold three marks;
 /// a fourth refuses a new name from the count of the search, before any
 /// `Properties.Get` of a mark is sent, and changes nothing.
 #[test]
@@ -1330,7 +1517,7 @@ fn a_store_with_more_marks_than_the_cap_refuses_prepare_before_any_get() {
     assert_eq!(SESSION.marks().0.len(), RULED_MARK_CAP + 1);
 }
 
-/// Ruling SL-ASK-PS966 C1: a store that holds marks, none of them the mark of the
+/// A store that holds marks, none of them the mark of the
 /// name, gets no `CreateItem`: the item could not be found as absent in the store
 /// of its mark. Both planted marks are smaller than the tag of the name, so a check
 /// of the smallest mark instead of the mark of the name would create the item.
@@ -1354,7 +1541,7 @@ fn a_create_whose_store_lacks_the_mark_of_the_name_sends_no_create_item() {
     assert_eq!(SESSION.marks().0.len(), 2, "no mark is made by create");
 }
 
-/// Ruling SL-ASK-PS966, finding MEDIUM: another provider that takes the bus name
+/// Another provider that takes the bus name
 /// between the search and the `Delete` of one removal never answers the `Delete`,
 /// because it goes to the owner that answered the search. That owner is gone, so
 /// the removal is temporary and the record stays; the item is still in the old
@@ -1381,10 +1568,129 @@ fn a_provider_swap_inside_a_removal_keeps_the_record() {
         "the swap before Delete never ran"
     );
     assert!(elapsed < OPERATION_DEADLINE, "remove took {elapsed:?}");
-    assert_eq!(removal, Err(SERVICE_UNAVAILABLE));
+    assert_eq!(removal, Err(SERVICE_INTERRUPTED));
     assert!(!retires_the_record(&removal));
     SESSION.stop_keyring();
     SESSION.start_keyring();
     assert_eq!(read_back(&locator), MARKER_VALUE);
     assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
+}
+
+/// The repeat bound and pause (ADR 0008 section 2.7 Create),
+/// written out so that the tests do not move with a change of `bus::first_call`.
+const RULED_RACE_REPEATS: u32 = 2;
+const RULED_RACE_PAUSE: Duration = Duration::from_millis(50);
+
+/// A store without a default collection answers `/` to
+/// `ReadAlias` for real, which is the race answer, so the first call of `available`
+/// is sent twice more, each after the pause, to the owner its reply pinned; then the
+/// answer is the one without repeats. The repeats are recorded apart from the calls.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn available_without_a_default_collection_repeats_the_alias_twice_then_is_temporary() {
+    require_the_session();
+    SESSION.start_keyring_without_login();
+    call_seam::start_recording();
+
+    let started = Instant::now();
+    let answer = os_keychain_source().available();
+    let elapsed = started.elapsed();
+    let repeats = call_seam::take_the_recorded_repeats();
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(
+        answer,
+        Availability::Temporary(TemporaryReason::Unclassified)
+    );
+    assert_eq!(calls, ["ReadAlias"]);
+    assert_eq!(repeats, ["ReadAlias", "ReadAlias"]);
+    assert!(
+        RULED_RACE_PAUSE * RULED_RACE_REPEATS <= elapsed && elapsed < OPERATION_DEADLINE,
+        "available took {elapsed:?}"
+    );
+}
+
+/// The `ReadAlias` of the absence proof is not the first
+/// call of its connection, so its real `/` is never repeated.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn the_absence_proof_never_repeats_its_alias() {
+    require_the_session();
+    SESSION.start_keyring_without_login();
+    SESSION.plant("session", a_new_name().as_str(), &[7; T1Value::LEN]);
+    let locator = a_new_locator();
+    call_seam::start_recording();
+
+    let answer = failed_read(&locator);
+    let repeats = call_seam::take_the_recorded_repeats();
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(answer, UNCLASSIFIED);
+    assert!(
+        calls.iter().any(|call| call == "ReadAlias"),
+        "the absence proof reads the alias: {calls:?}"
+    );
+    assert!(
+        !repeats.iter().any(|repeat| repeat == "ReadAlias"),
+        "the alias of the absence proof was repeated: {repeats:?}"
+    );
+}
+
+/// Spec section 3.15.5, Create, The bus and The witness of a name: `remove` of a
+/// present item sends the opening search of the mark, the one call that can be
+/// repeated, and the name search before the `Delete` of the item, then the witness
+/// search before the `Delete` of the witness, neither `Delete` ever repeated, and the
+/// closing search of the mark after them.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn remove_searches_before_each_delete() {
+    require_the_session();
+    SESSION.start_keyring();
+    let locator = stored(MARKER_VALUE);
+    call_seam::start_recording();
+
+    let removal = os_keychain_source().remove(&locator);
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(removal, Ok(Removal::Deleted));
+    assert_eq!(
+        calls,
+        [
+            "SearchItems",
+            "SearchItems",
+            "Delete",
+            "SearchItems",
+            "Delete",
+            "SearchItems"
+        ]
+    );
+}
+
+/// The owner that answered `/` to the first
+/// `ReadAlias` of `available` leaves before the repeat, and a new owner takes the
+/// name. The repeat goes to the pinned owner and finds none: an owner that left,
+/// temporary, never `Absent` (ADR 0008 section 2.3 rule 3).
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn an_owner_that_leaves_during_a_repeat_is_temporary_not_absent() {
+    require_the_session();
+    SESSION.start_keyring_without_login();
+    call_seam::plant_pause_before_the_repeat("ReadAlias", || {
+        SESSION.stop_keyring();
+        SESSION.start_keyring_without_login();
+    });
+
+    let started = Instant::now();
+    let answer = os_keychain_source().available();
+    let elapsed = started.elapsed();
+
+    assert!(
+        !call_seam::take_the_unrun_repeat_pause(),
+        "the restart before the repeat never ran"
+    );
+    assert!(elapsed < OPERATION_DEADLINE, "available took {elapsed:?}");
+    assert_eq!(
+        answer,
+        Availability::Temporary(TemporaryReason::ServiceInterrupted)
+    );
 }

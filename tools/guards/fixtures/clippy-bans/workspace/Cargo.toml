@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Fixture of tests/clippy_bans.rs (PS-748): a workspace that plants one use of
+# Fixture of tests/clippy_bans.rs: a workspace that plants one use of
 # every entry of tools/guards/clippy-bans.toml. The test copies this folder to a
 # scratch directory, writes the Cargo.lock (the repository lock plus these
 # packages, so every package is at the version the pin table reviews) and the
 # clippy.toml (rendered from the list), and runs clippy on it.
 [workspace]
 resolver = "3"
-members = ["bans", "build-script", "never-spelled", "file-bans", "sdk-clock"]
+members = ["bans", "build-script", "never-spelled", "file-bans", "sdk-clock", "new-device", "seed-bans", "platform-file-bans", "store-file-bans", "rand-spellings"]

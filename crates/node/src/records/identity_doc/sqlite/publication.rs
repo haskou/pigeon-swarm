@@ -1,30 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write decision of the `IdentityDoc` store: one received document seen
-//! through [`Publication`] (see
-//! [`write_path`](crate::records::write_path)). Moved out of `sqlite.rs`
-//! unchanged to keep that file under the size limit (PS-974).
+//! through [`Publication`] (see [`write_path`](crate::records::write_path)).
+//! It decides whether the document is accepted, refused or invalid, counts the
+//! quota of a first document under the write lock, and names the row to store.
 
 use std::num::NonZeroU64;
 
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::AccountKeys;
-use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
 use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 use rusqlite::{Connection, Transaction};
 
 use super::SqliteIdentityDocStore;
-use crate::records::RecordStoreError;
-use crate::records::device_list::RecordFormat;
 use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::{
-    AdmissionRefusal, IdentityAdmission, account_of, admitted, peek, refusal_before_a_signature,
+    AdmissionRefusal, IdentityAdmission, admitted, peek, refusal_before_a_signature,
 };
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{
     self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
 };
 use crate::records::write_path::{Decided, Publication};
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// A decision to store: the keys that were verified, the version and the format.
 #[derive(Debug)]
@@ -70,8 +69,12 @@ impl IdentityDocPublication<'_> {
             Ok(max_identities) => max_identities,
             Err(refusal) => return Ok(Some(RecordPublishOutcome::Refused(refusal))),
         };
-        let admitted = admitted::count(&self.store.database.reader())?;
-        Ok(over_quota(admitted, max_identities))
+        let reader = self.store.database.reader();
+        // A place already held (by a handle record) is not taken again.
+        if admitted::is_counted(&reader, &self.header.account_id)? {
+            return Ok(None);
+        }
+        Ok(over_quota(admitted::count(&reader)?, max_identities))
     }
 }
 
@@ -114,7 +117,11 @@ impl Publication for IdentityDocPublication<'_> {
         {
             return Ok(Decided::Answer(refusal));
         }
-        let account = match account_of(self.record) {
+        // The account the document's two keys name: a lookup key, not a proof.
+        // `refusal_before_a_signature` refuses a document that names another
+        // one, and the verifier recomputes it before any signature (spec
+        // section 3.13.7, ADR 0014 section 2.5).
+        let account = match account_of_doc(self.record) {
             Ok(account) => account,
             Err(error) => return Ok(Decided::Answer(RecordPublishOutcome::Invalid(error))),
         };
@@ -129,8 +136,7 @@ impl Publication for IdentityDocPublication<'_> {
         // not from the cache, which a removal can empty at any time). A forged
         // classical signature therefore stops at the first check and never
         // costs the ML-DSA check of the stored document, which anyone could
-        // otherwise make the node run under a permit on every request (SL
-        // review of PS-397, F2).
+        // otherwise make the node run under a permit on every request.
         let pinned_pq = match row {
             Some(stored) => Some(pinned_post_quantum_key(stored)?),
             None => None,
@@ -150,8 +156,7 @@ impl Publication for IdentityDocPublication<'_> {
         };
         // Then the stored document, so the write stays fail closed on a stored
         // row that does not verify. Both verifications of this request share
-        // the one slot: one permit, never a second wait while the first is held
-        // (holder note E9).
+        // the one slot: one permit, never a second wait while the first is held.
         if let Some(stored) = row {
             let _ = SqliteIdentityDocStore::verify_stored(stored, &self.header.account_id, slot)?;
         }
@@ -170,11 +175,13 @@ impl Publication for IdentityDocPublication<'_> {
         // the one under the lock: there are no keys from elsewhere to re-check.
         // What it cannot know is the count, which other first documents move:
         // for a first document from a client the place is counted here, under
-        // the write lock, so two of them cannot both take the last one (PS-371).
+        // the write lock, so two of them cannot both take the last one.
         let Some(admission) = self.admission else {
             return Ok(None);
         };
-        if admitted::has_document(connection, &self.header.account_id)? {
+        if admitted::has_document(connection, &self.header.account_id)?
+            || admitted::is_counted(connection, &self.header.account_id)?
+        {
             return Ok(None);
         }
         // A closed node refused every first document in `decide`, which runs

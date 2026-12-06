@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A write that was decided outside the locks and is overtaken before it takes
-//! the write lock is decided again on the row it finds (PS-370; ADR 0014
-//! section 2.5 step 6). Without that, a decision made on an older row would
-//! overwrite the newer record and lower the floor.
+//! the write lock is decided again on the row it finds (ADR 0014 section 2.5
+//! step 6). Without that, a decision made on an older row would overwrite the
+//! newer record and lower the floor.
 //!
 //! The overtaking write is published from the probe hook, which runs after the
 //! first write read its row and before it decides.
@@ -31,7 +31,7 @@ fn once_when_deciding(overtake: impl Fn() + 'static) -> probe::Installed {
 fn a_device_list_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor() {
     let node = Node::new();
     let (first, second) = (Device::new(1), Device::new(2));
-    let overtaking = node.alice.list(2, &set_of(&[&first, &second]));
+    let overtaking = node.alice.device_list(2, &set_of(&[&first, &second]));
     let _hook = once_when_deciding({
         let (lists, overtaking) = (node.lists.clone(), overtaking.clone());
         move || {
@@ -44,12 +44,12 @@ fn a_device_list_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor
 
     let outcome = node
         .lists
-        .publish(&node.alice.list(1, &set_of(&[&first])))
+        .publish(&node.alice.device_list(1, &set_of(&[&first])))
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::Stale { current: 2 });
     assert_eq!(
-        node.lists.fetch(&node.alice.bytes()).unwrap(),
+        node.lists.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(overtaking)
     );
 }
@@ -75,7 +75,7 @@ fn a_profile_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor() {
 
     assert_eq!(outcome, RecordPublishOutcome::Stale { current: 2 });
     assert_eq!(
-        profiles.fetch(&node.alice.bytes()).unwrap(),
+        profiles.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(overtaking)
     );
 }
@@ -83,7 +83,7 @@ fn a_profile_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor() {
 #[test]
 fn an_identity_doc_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor() {
     let node = Node::new();
-    let overtaking = node.alice.doc(3);
+    let overtaking = node.alice.doc(3, &[]);
     let _hook = once_when_deciding({
         let (docs, overtaking) = (node.docs.clone(), overtaking.clone());
         move || {
@@ -94,11 +94,11 @@ fn an_identity_doc_overtaken_before_the_lock_is_stale_and_does_not_lower_the_flo
         }
     });
 
-    let outcome = node.docs.publish(&node.alice.doc(2)).unwrap();
+    let outcome = node.docs.publish(&node.alice.doc(2, &[])).unwrap();
 
     assert_eq!(outcome, RecordPublishOutcome::Stale { current: 3 });
     assert_eq!(
-        node.docs.fetch(&node.alice.bytes()).unwrap(),
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(overtaking)
     );
 }

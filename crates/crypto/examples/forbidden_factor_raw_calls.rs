@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control for the factor `disallowed-methods` of `clippy.toml` (card
-//! PS-863): calls the raw output of a factor source and reads its bytes, so clippy
+//! Negative control for the factor `disallowed-methods` of `clippy.toml`: calls
+//! the raw output of a factor source and reads its bytes, so clippy
 //! must report exactly one `disallowed_methods` error per call (2).
 //! `tests/clippy_disallowed.rs` runs it and fails on any other count. Never part of
 //! a normal build (it needs the `lint-negative-controls` feature) and never run.

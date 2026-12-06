@@ -12,10 +12,12 @@ publish.workspace = true
 workspace = true
 
 # ADR 0004: `cli` reaches everything through `sdk`, plus `platform` for process
-# hardening (`harden_process`), the `SSLKEYLOGFILE` refusal and the system clock.
-# It names no crypto type: the seed travels as bytes into `pigeon_sdk::Account`.
+# hardening (`harden_process`), the `SSLKEYLOGFILE` refusal and the system clock, and
+# `libp2p-client` for the adapter it hands to `sdk` (ADR 0028 section 2.4).
+# It names no crypto type: the seed travels as bytes into `pigeon_sdk::DeviceAccount`.
 [dependencies]
 clap = { workspace = true }
+pigeon-libp2p-client = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-sdk = { workspace = true }
 thiserror = { workspace = true }
@@ -25,12 +27,20 @@ tracing-subscriber = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-# The Argon2 group holder of `pigeon-crypto` (PS-832) exists only under its
+# The Argon2 group holder of `pigeon-crypto` exists only under its
 # `test-support` feature outside crypto's own unit tests: this entry compiles it
 # into every test build of this package, also `cargo nextest run -p pigeon-cli`,
-# so a test that derives outside the nextest group `argon2-heavy` fails.
-# A dev-only edge (ADR 0004 section 9): never under `[dependencies]` and with no
+# so a test that derives outside the nextest group `argon2-heavy` fails. A
+# dev-only edge (ADR 0004 section 9): never under `[dependencies]` and with no
 # other feature (`tools/guards` rules `direction` and `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# `data_dir::private_tempdir` of `pigeon-platform` (a data directory the node accepts)
+# exists only with `test-support`; enabled here, never under `[dependencies]` (`tools/guards`
+# rule `platform-test-support`).
+pigeon-platform = { workspace = true, features = ["test-support"] }
+# The `_for_test` accessors of the SDK (the mailboxes of a profile, the rows of a device list):
+# a dev-only edge (ADR 0004 section 9), never under `[dependencies]` (`tools/guards` rule
+# `sdk-test-support`).
+pigeon-sdk = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }

@@ -1,62 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Monotonic time for durations and deadlines: the [`MonotonicClock`] port and
-//! its platform adapter [`SuspendCountingClock`] (card PS-233).
+//! Monotonic time for durations and deadlines: the [`MonotonicClock`] port and its platform adapter
+//! [`SuspendCountingClock`] (the reasons and the sources: ADR 0004 section 4).
 //!
-//! [`MonotonicClock`] moved here from `pigeon-crypto`, which re-exports it as
-//! `pigeon_crypto::local_protection::MonotonicClock`, the same way as
-//! [`crate::clock::Clock`] (ADR 0004 section 4): the adapter needs platform
-//! `cfg`, which only this crate may have, and it must implement the port.
+//! [`SuspendCountingClock`] reads, per target:
+//! - **Linux and Android**: `CLOCK_BOOTTIME`, through `rustix`.
+//! - **macOS, iOS and the other Apple targets**: `CLOCK_MONOTONIC`, through `rustix`.
+//! - **Windows**: `std::time::Instant`, which is `QueryPerformanceCounter` there.
+//! - **The browser (`wasm32`)**: the larger of the `performance.now()` time and the `Date.now()`
+//!   wall time since the clock started.
 //!
-//! A deadline measured on a clock that stops while the machine sleeps
-//! outlives the suspend: a laptop closed for an hour with a pending linking
-//! (ADR 0025 section 2.8.4, value LV10) or with a new device waiting for its
-//! device list (section 2.8.5, value LV12, "measured on a monotonic clock that
-//! counts the time the device is suspended") would wake up still inside its
-//! window. `std::time::Instant` is such a clock on Linux, Android, macOS and
-//! iOS (`CLOCK_MONOTONIC` and `CLOCK_UPTIME_RAW`). [`SuspendCountingClock`]
-//! reads, per target:
-//!
-//! - **Linux and Android**: `CLOCK_BOOTTIME`, "identical to `CLOCK_MONOTONIC`,
-//!   except that it also includes any time that the system is suspended"
-//!   (`clock_gettime(2)`), through `rustix`.
-//! - **macOS, iOS and the other Apple targets**: `CLOCK_MONOTONIC`, which on
-//!   Apple "will continue to increment while the system is asleep" (Apple
-//!   `Libc`, `clock_gettime(3)`). `Libc` computes it as the calendar time minus
-//!   the boot time, and the kernel moves the boot time by the same amount when
-//!   the calendar is set (`xnu`, `clock_set_calendar_microtime`), so setting
-//!   the device clock does not move it. `mach_continuous_time` also counts
-//!   sleep, but only through an `unsafe` foreign call, which this crate forbids
-//!   (`unsafe_code = "forbid"` in the root `Cargo.toml`); `rustix` reads
-//!   `CLOCK_MONOTONIC` safely. Apple's `CLOCK_UPTIME_RAW`, the one `std` uses,
-//!   "does not increment while the system is asleep".
-//! - **Windows**: `std::time::Instant`, which is `QueryPerformanceCounter`
-//!   there. Microsoft documents that it returns "the total number of ticks
-//!   that have occurred since the Windows operating system was started,
-//!   including the time when the machine was in a sleep state such as standby,
-//!   hibernate, or connected standby" ("Acquiring high-resolution time
-//!   stamps"). `QueryInterruptTime` counts sleep too, but only through an
-//!   `unsafe` foreign call.
-//! - **The browser (`wasm32`)**: no browser API promises to count a suspend
-//!   (the High Resolution Time specification leaves it open and engines
-//!   differ), so a reading is the larger of the `performance.now()` time and
-//!   the `Date.now()` wall time since the clock started. A deadline therefore
-//!   ends at the first of the monotonic deadline and a wall-clock deadline
-//!   taken at start: a wall clock moved forward can only end it earlier, and
-//!   one moved back never extends it, because the monotonic part still counts.
-//!
-//! Every other target fails to compile: a clock that silently stops during a
-//! suspend must not ship.
-//!
-//! Two rules hold on every target, whatever the source does:
-//!
-//! - the reported time never decreases (a high-water mark), so a wall clock
-//!   that jumps forward and then back on the web cannot reopen a deadline it
-//!   already ended;
-//! - a reading that cannot be taken (on the web: no `performance` object)
-//!   fails closed. From then on every read reports
-//!   [`UNREADABLE_READING_STEP`] more than the read before, so every deadline
-//!   open at that point ends at the next read instead of waiting on a clock
-//!   that does not run.
+//! Every other target fails to compile: a clock that silently stops during a suspend must not ship.
+//! Two rules hold on every target:
+//! - the reported time never decreases (a high-water mark);
+//! - a reading that cannot be taken fails closed: every read reports [`UNREADABLE_READING_STEP`]
+//!   more than the read before, so every deadline open at that point ends at the next read.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -65,7 +22,7 @@ mod source;
 #[cfg(test)]
 mod tests;
 
-/// The seal of [`MonotonicClock`] (PS-765, holder SL-HOLD-PS765 H1): the module is
+/// The seal of [`MonotonicClock`]: the module is
 /// private, so no crate outside this one can name `Sealed`, and a `MonotonicClock`
 /// impl outside it fails with E0277 (the supertrait is missing) whatever the
 /// spelling: a `use` rename, a nested path, a `macro_rules!` or a procedural
@@ -83,14 +40,14 @@ mod sealed {
 /// and the deadlines of device linking (ADR 0025 sections 2.8.4 and 2.8.5,
 /// values LV10 and LV12).
 ///
-/// The trait is sealed (PS-765): the only product implementation is
+/// The trait is sealed: the only product implementation is
 /// [`SuspendCountingClock`], and the only other one is the test double
 /// `ManualMonotonicClock`, which exists under `cfg(test)` or the
 /// `test-support` feature and never in a product build. A deadline must never
 /// be measured on a clock that stops while the device is suspended, and the
-/// compiler now refuses a clock written anywhere else. A target that needs
+/// compiler refuses a clock written anywhere else. A target that needs
 /// another source adds it to this crate; a host cannot pass its own clock (ADR
-/// 0004 section 4, holder SL-HOLD-PS765, criterion 4).
+/// 0004 section 4).
 pub trait MonotonicClock: Send + Sync + sealed::Sealed {
     /// Time since an arbitrary fixed origin; never decreases.
     fn now(&self) -> Duration;
@@ -143,7 +100,7 @@ impl MonotonicClock for SuspendCountingClock {
 /// `platform-test-support`); a product artifact carries no `ManualMonotonicClock`
 /// symbol (`tools/dev/product-artifact-check.sh`). Clones share one time, so a
 /// test keeps a handle, gives a clone to the code under test and advances the
-/// handle (PS-765, holder SL-HOLD-PS765 H2). Not a secret.
+/// handle. Not a secret.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone)]
 pub struct ManualMonotonicClock {

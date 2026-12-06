@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A file the user names that is not a file of a profile (card PS-868, holder
-//! decision SL-HOLD-PS868 A4, criterion 2): the contact card a command writes at
-//! `--card-out`.
+//! A file the user names that is not a file of a profile: the contact card a
+//! command writes at `--card-out`. A plain write at a typed path could land on
+//! a profile's key file, locator, `SQLite` sidecar, staging database or
+//! database, and lose the profile without a message.
 //!
-//! A plain truncating write at a path the user typed can land on a file this
-//! crate keeps next to a profile database: the key file `<db>.rootkey`, a
-//! locator, a `SQLite` sidecar, the staging database, or the database itself. The
-//! user would lose a profile without a message. [`write_user_file`] refuses
-//! those targets before any file operation: the name is resolved first (a link
-//! is followed, a dangling link is refused), so the check judges the file that
-//! would really be written. The rule for the name is the one list of
-//! [`crate::profile_lock`]'s `reserved_names` (no second table).
+//! [`write_user_file`] refuses those targets before any file operation, on the
+//! resolved name (a link is followed, a dangling link refused), by the one list
+//! of [`crate::profile_lock`]'s `reserved_names`. The write is the key files'
+//! replace through the one barrier: a fresh exclusive owner-only temporary
+//! `<file>.tmp-<n>` beside the file (an existing name is skipped, never
+//! touched), synced, renamed, the directory synced; a failed sync or rename
+//! removes that temporary. Nothing else is created or removed. Notes: ADR 0008
+//! section 2.10.2, `key_files/user_file.rs`.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::{replace, write_unique_temporary};
 use crate::profile_lock::{LOCK_SUFFIX, reserved_names};
 
 /// Writes `bytes` to `path`, replacing what is there, unless the file that
@@ -28,11 +30,14 @@ use crate::profile_lock::{LOCK_SUFFIX, reserved_names};
 /// ends in the tail of a file beside a profile (`.lock`, `.rootkey`,
 /// `.locator-<kk>`, `-wal`, `-shm`, `-journal`, `.creating`, `.tmp`,
 /// `.tmp-<n>`, any ASCII case) and a path with a `<path>.lock` beside it (a
-/// profile database); otherwise the error of the file system.
+/// profile database); otherwise the error of the file system or of the barrier
+/// (see the module documentation); a failed file sync or rename removes the
+/// temporary again.
 pub fn write_user_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let resolved = resolve(path)?;
     refuse_a_file_of_a_profile(&resolved)?;
-    fs::write(resolved, bytes)
+    let temporary = write_unique_temporary(&resolved, bytes)?;
+    replace(&temporary, &resolved)
 }
 
 /// The file `path` names with every link followed; a file that is not there yet
@@ -77,3 +82,33 @@ fn refused(reason: &'static str) -> io::Error {
 
 #[cfg(test)]
 mod tests;
+
+/// The failure path of the barrier move: a replace that fails leaves nothing of
+/// its own beside the file.
+#[cfg(test)]
+mod failure_tests {
+    use std::fs;
+    use std::io;
+
+    use super::write_user_file;
+
+    /// A directory at the resolved name: the temporary is written beside it,
+    /// the rename onto a directory fails, and that temporary is removed again.
+    #[test]
+    fn a_user_file_whose_replace_fails_leaves_no_temporary_beside_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let card = directory.path().join("card.bin");
+        crate::test_files::create_dir(&card).unwrap();
+
+        let error = write_user_file(&card, b"the card").unwrap_err();
+
+        // The rename's own error (`EISDIR`), not a refusal of the name.
+        assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
+        assert!(fs::symlink_metadata(&card).unwrap().is_dir());
+        let left: Vec<String> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["card.bin"]);
+    }
+}

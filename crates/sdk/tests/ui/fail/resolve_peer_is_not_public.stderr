@@ -1,0 +1,20 @@
+error[E0432]: unresolved imports `pigeon_sdk::peer::PeerPins`, `pigeon_sdk::peer::ResolvedPeer`, `pigeon_sdk::peer::resolve_peer`
+ --> tests/ui/fail/resolve_peer_is_not_public.rs:8:24
+  |
+8 | use pigeon_sdk::peer::{PeerPins, ResolvedPeer, resolve_peer};
+  |                        ^^^^^^^^  ^^^^^^^^^^^^  ^^^^^^^^^^^^ no `resolve_peer` in `peer`
+  |                        |         |
+  |                        |         no `ResolvedPeer` in `peer`
+  |                        no `PeerPins` in `peer`
+
+error[E0603]: module `peer` is private
+ --> tests/ui/fail/resolve_peer_is_not_public.rs:8:17
+  |
+8 | use pigeon_sdk::peer::{PeerPins, ResolvedPeer, resolve_peer};
+  |                 ^^^^ private module
+  |
+note: the module `peer` is defined here
+ --> src/lib.rs
+  |
+  | mod peer;
+  | ^^^^^^^^

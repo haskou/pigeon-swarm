@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Checks behind `just wasm` (card PS-068). Sourced by wasm-test.sh and by
+# Checks behind `just wasm`. Sourced by wasm-test.sh and by
 # selftest.sh, which proves each check with a planted bug. A check prints one
 # line to stderr and returns 1 when it fails; none of them reads the network or
 # starts a browser, so the self-test needs no Docker.

@@ -1,36 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lifetimes of the temporary bundles: what ends an invitation, and the one
-//! step that deletes it (ADR 0025 §2.6.3).
+//! The lifetimes of the temporary bundles: what ends an invitation, and the one step that
+//! deletes it (ADR 0025 §2.6.3). An invitation ends at the end of the delivery grace, at a
+//! `CloseLinking`, or at a restart. [`Lifetimes`] holds what those ends need in one place,
+//! shared by the linking service and the periodic sweep: the registry of live bundles, the
+//! publish buckets, the intro queues and the clock.
 //!
-//! An invitation ends at the end of the delivery grace, at a `CloseLinking`, or
-//! at a restart (a restart forgets the memory and `IntroService::new` deletes
-//! the rows). [`Lifetimes`] holds what those ends need in one place, shared by
-//! the linking service and by the periodic sweep of the node:
+//! **One locked step.** [`Lifetimes::expire`] and the close handler delete, under the registry
+//! lock, the entry with its prefix count ([`Registry`]), then the binding, every blob and every
+//! writer's share of the queue ([`Lifetimes::delete_queue`]), so a racing request sees the
+//! invitation whole or gone. Lock order: registry, intro.
 //!
-//! - the registry of live bundles and the publish buckets, each behind its own
-//!   lock;
-//! - the intro queues the bindings and the blobs live in;
-//! - the node's clock.
-//!
-//! **One locked step.** [`Lifetimes::expire`] and the close handler take the
-//! registry lock and delete, still holding it, the entry with its prefix count
-//! ([`Registry`]), then the binding, every blob and every writer's share of that
-//! queue ([`Lifetimes::delete_queue`], which takes the intro lock once). A
-//! racing publish, close, fetch or sweep sees the invitation whole or gone,
-//! never a bundle without its queue or a queue without its bundle. The lock order
-//! is always registry, then intro.
-//!
-//! **The sweep.** [`LinkingService::new`] registers the lifetimes with the intro
-//! service ([`PeriodicExpiry`]), whose periodic `expire` the node runs on a
-//! timer, so the end of a grace needs no request to be reached (ADR 0025 §2.6.3,
-//! "Expiry is swept periodically and checked lazily on every linking and intro
-//! request").
+//! **The sweep.** [`LinkingService::new`] registers the lifetimes with the intro service
+//! ([`PeriodicExpiry`]), so a grace ends without a request.
 //!
 //! [`LinkingService::new`]: super::LinkingService::new
 
 use std::{sync::Arc, sync::Mutex, time::UNIX_EPOCH};
 
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::verified::LINKING_DEVICE_ID};
+use pigeon_platform::error_chain::chain_text;
 
 use super::{rate::PublishRates, registry::AccountKey, registry::Registry};
 use crate::{
@@ -96,7 +84,7 @@ impl Lifetimes {
     /// unreadable until the restart deletes the rows (ADR 0025 §2.6.7).
     pub(super) fn delete_queue(&self, account: &AccountKey) {
         if let Err(error) = self.intro.close_linking_queue(account, LINKING_DEVICE_ID) {
-            tracing::error!(%error, "cannot delete the blobs of a linking queue");
+            tracing::error!(error = %chain_text(&error), "cannot delete the blobs of a linking queue");
         }
     }
 }

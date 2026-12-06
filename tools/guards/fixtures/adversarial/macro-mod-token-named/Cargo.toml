@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (CR-PS011-r4 N1b): `mod x` passed to a macro whose body
+# Adversarial fixture: `mod x` passed to a macro whose body
 # appends the `;`, inside `mod node_modules { … }`. rustc reads
 # src/node_modules/x.rs, a directory the walk skips.
 [workspace]

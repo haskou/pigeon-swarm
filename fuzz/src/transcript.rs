@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What one connection of the fake bus saw: each client frame, decoded into the call it is, next to the
-//! reply the client received for it. The oracles read only this (holder note 3/6), never a seam of the
-//! adapter.
+//! What one connection of the fake bus saw: each client frame, decoded into the call it is, next to
+//! the reply the client received for it. The oracles read only this, never a seam of the adapter.
 //!
 //! A reply that the fake bus injected is paired with a call the way a client pairs it: the first frame
 //! of the injected bytes that is a return or an error whose reply serial is the serial of the call.

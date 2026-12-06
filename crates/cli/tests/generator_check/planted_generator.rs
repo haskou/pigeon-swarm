@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A planted bad random generator for `tests/generator_check.rs` (PS-934).
+//! A planted bad random generator for `tests/generator_check.rs`.
 //!
 //! This file is not a cargo target. The test compiles it with plain `rustc` into
 //! a shared object and loads it into the real `pigeon-cli` binary with
@@ -7,7 +7,7 @@
 //! it. The object shadows the C library's `getrandom`, which is where the
 //! `getrandom` crate reads the operating-system generator on Linux.
 //!
-//! The mode comes from the environment variable `PIGEON_PS934_PLANT_MODE`:
+//! The mode comes from the environment variable `PIGEON_PLANT_MODE`:
 //!
 //! - `zero`: every byte is zero;
 //! - `constant`: every byte is `0xa5`, so two blocks are equal;
@@ -15,7 +15,7 @@
 //! - `counter`: distinct, non-zero bytes on every call (the control: a healthy
 //!   generator, so the plant alone stops nothing).
 //!
-//! `PIGEON_PS934_PLANT_DUMPABLE_OUT`, when set, names a file created by the
+//! `PIGEON_PLANT_DUMPABLE_OUT`, when set, names a file created by the
 //! first call of any kind with the value of `prctl(PR_GET_DUMPABLE)` at that
 //! moment, to show that no draw happens before the hardening.
 
@@ -45,7 +45,7 @@ fn record_dumpable_once() {
     if FIRST_CALL_SEEN.swap(true, Ordering::SeqCst) {
         return;
     }
-    let Some(path) = std::env::var_os("PIGEON_PS934_PLANT_DUMPABLE_OUT") else {
+    let Some(path) = std::env::var_os("PIGEON_PLANT_DUMPABLE_OUT") else {
         return;
     };
     let dumpable = unsafe { prctl(PR_GET_DUMPABLE, 0 as c_ulong, 0 as c_ulong, 0 as c_ulong) };
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn getrandom(buffer: *mut c_void, length: usize, _flags: c
     if length == 0 {
         return 0;
     }
-    let mode = std::env::var("PIGEON_PS934_PLANT_MODE").unwrap_or_default();
+    let mode = std::env::var("PIGEON_PLANT_MODE").unwrap_or_default();
     if mode == "failing" {
         unsafe { *__errno_location() = EIO };
         return -1;

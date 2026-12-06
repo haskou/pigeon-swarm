@@ -1,71 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The registry of domain-separation prefixes signed with the device auth key
-//! or with the account identity key (ADR 0001 §2.3, addenda A4 and A5), and the
-//! tests that keep it complete.
+//! or with the account identity key (spec section 3.13.10, rules A4 and A5),
+//! and the tests that keep it complete. Compiled for tests only.
 //!
-//! A signed message is `domain || fields`, and the domain carries no length.
-//! If one domain were a prefix of another, the bytes signed for the longer one
-//! would also start with the shorter one, and the domain would no longer name
-//! one purpose. The tests here fail when two registered domains are
-//! prefix-related or equal, across both keys. An identity-key domain must also
-//! not start with a libsignal key type byte, because the identity key also
-//! signs serialized prekeys (ADR 0001 §2.3 [A5]).
-//!
+//! A signed message is `domain || fields` with no length, so the tests fail
+//! when two registered domains are prefix-related or equal, across all keys; an
+//! identity-key domain must not start with a libsignal key type byte (A5).
 //! [`DEVICE_AUTH_SIGNING_DOMAINS`], [`IDENTITY_KEY_SIGNING_DOMAINS`],
 //! [`NODE_KEY_SIGNING_DOMAINS`], [`MAILBOX_KEY_SIGNING_DOMAINS`] and
 //! [`MAILBOX_WRITE_KEY_SIGNING_DOMAINS`] are the single places a domain is
-//! registered. A new domain cannot bypass them:
-//! `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
-//! under `crates/` and `apps/` for string literals that start with `pigeon.`
-//! and fails on any that is in no list, and `the_adr_registry_matches_the_code`
-//! fails when the ADR 0001 table and the lists differ. This file is left out of
-//! the scan, so its fixtures cannot register anything.
-//!
-//! A string that is designed (in the spec and the ADR) but not yet written in
-//! the code is listed in [`DESIGNED_NOT_YET_IN_CODE`] as well as in its kind's
-//! list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
-//! fails as soon as the code defines it, so the card that implements it must
-//! take it off that list and change the ADR row's "Defined in" cell.
-//!
-//! Known escapes (follow-up fixtures, per the handbook rule for guards): a
-//! literal built with `concat!` or from separate tokens, and a domain written
-//! as a byte array.
-//!
-//! The module is compiled for tests only: nothing at run time reads the list.
-//!
-//! Submodules (ADR 0011): `cross_protocol` proves that no registered domain
-//! collides with a libsignal signing context or decodes as protobuf, and
-//! `adr_0011` keeps the ADR 0011 record table equal to the identity-key list.
+//! registered: `every_pigeon_literal_in_the_workspace_is_registered` and
+//! `the_spec_registry_matches_the_code` (ADR 0001 section 2.3.1) hold them;
+//! [`DESIGNED_NOT_YET_IN_CODE`] lists designed strings. Submodules
+//! `cross_protocol` and `spec_identity_domains` (ADR 0011). The scan and its
+//! known escapes: ADR 0011 section 2.6.8, `signing_domains.rs`.
 
-mod adr_0011;
 mod cross_protocol;
+mod spec_identity_domains;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
-use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
+use crate::handle_entry::{HANDLE_ENTRY_DOMAIN, HANDLE_INDEX_KEY_PREFIX, HANDLE_NAME_KEY_PREFIX};
+use crate::identity_records::{
+    DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN, RETIRED_DEVICE_LIST_DOMAIN,
+    RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
+};
 use crate::mailbox_v1::{
-    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
-    MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
+    LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
+    MAILBOX_READ_DOMAIN,
 };
 use crate::session_binding::SESSION_BINDING_DOMAIN;
 
-/// Every domain prefix signed with the device auth key. Adding a signing
-/// domain is one line here, naming the `pigeon-proto` constant that the
-/// message builder uses, plus one row in the ADR 0001 §2.3 [A4] table.
-/// [A14] The third and fourth are the static part of a device bundle and a
-/// batch of one-time prekeys (ADR 0014 §2.6), defined in `crate::directory`
-/// (PS-310). [A20] The fifth is the CB1 session binding (ADR 0011 §2.6,
-/// PS-488), defined in `crate::session_binding` (PS-481). [A21] The first two
-/// are retired (ADR 0021 §2.10): they stay registered because old signatures
-/// exist, and nothing signs them any more (PS-501 removed the last message
-/// builders, in `crate::challenge`). The sixth is the intro-queue read proof
-/// (ADR 0021 §2.7), defined in `crate::mailbox_v1` (PS-494). The seventh is the
-/// close proof of a device-linking invitation, signed by the temporary device
-/// key (ADR 0025 §2.6.5, PS-594). [A29] The eighth is the confirm of the
-/// temporary intro queue, signed by the same key (ADR 0025 §2.8.3, PS-827).
+/// Every domain prefix signed with the device auth key. Adding a signing domain
+/// is one line here, naming the `pigeon-proto` constant that the message
+/// builder uses, plus one row in the registry table (ADR 0001 §2.3.1). [A14]
+/// The third and fourth are the static part of a device bundle and a batch of
+/// one-time prekeys (ADR 0014 §2.6), defined in `crate::directory`. [A20] The
+/// fifth is the CB1 session binding (ADR 0011 §2.6), defined in
+/// `crate::session_binding`. [A21] The first two are retired (ADR 0021 §2.10):
+/// they stay registered because old signatures exist, and nothing signs them
+/// any more (removed the last message builders, in `crate::challenge`). The
+/// sixth is the intro-queue read proof (ADR 0021 §2.7), defined in
+/// `crate::mailbox_v1`. The seventh is the close proof of a device-linking
+/// invitation, signed by the temporary device key (ADR 0025 §2.6.5). [A29] The
+/// eighth is the confirm of the temporary intro queue, signed by the same key
+/// (ADR 0025 §2.8.3). [A32] The ninth is the confirm of a device's own intro
+/// queue, signed by its device auth key and bound to one node (ADR 0021 §2.7,
+/// §2.10).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
@@ -75,48 +60,58 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     INTRO_READ_DOMAIN,
     LINKING_CLOSE_DOMAIN,
     LINKING_CONFIRM_DOMAIN,
+    INTRO_CONFIRM_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox
 /// libsignal key pair, never the device auth key; ADR 0021 §2.1): the
-/// registration record (§2.3) and the read proof (§2.4). Both are defined in
-/// `mailbox_v1/domains.rs` (PS-493, PS-494).
-const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_KEYS_DOMAIN, MAILBOX_READ_DOMAIN];
+/// registration record (§2.3), the read proof (§2.4) and, [A32], the mailbox
+/// confirm (§2.8, §2.10). All are defined in `mailbox_v1/domains.rs`.
+const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
+    MAILBOX_KEYS_DOMAIN,
+    MAILBOX_READ_DOMAIN,
+    MAILBOX_CONFIRM_DOMAIN,
+];
 
 /// [A21] Every domain prefix signed with a mailbox write key `WK` (ADR 0021
-/// §2.1): the write proof of `Put` (§2.5), defined in `mailbox_v1/domains.rs`
-/// (PS-494).
+/// §2.1): the write proof of `Put` (§2.5), defined in
+/// `mailbox_v1/domains.rs`.
 const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 
-/// Every domain prefix signed with the account identity key (ADR 0001 §2.3
+/// Every domain prefix signed with the account identity key (spec §3.13.10
 /// [A5]). The identity key is a different key from every device auth key
 /// (`crates/crypto/src/device_auth.rs`), so a signature by one never verifies
 /// under the other; the domains are still kept prefix-free against the device
 /// auth domains, because it costs nothing and holds if keys are ever shared.
-/// One domain per record the identity key signs (ADR 0011 §2.2). Each one is
-/// written out here until the card that implements its record defines it in
-/// `pigeon-proto` (PS-157 for `HandleEntry`, PS-042 for the governance log,
-/// the MLS binding card for the binding certificate); then its line names that
-/// constant. PS-020 defined `IdentityDoc`, `DeviceList` and `Profile` in
-/// `crate::identity_records`. PS-594 defined the linking bundle, signed by the
-/// temporary identity key of a device-linking invitation (ADR 0025 §2.3), in
-/// `crate::mailbox_v1`.
+/// One domain per record the identity key signs (ADR 0011 §2.2). A record that
+/// `pigeon-proto` does not define yet (the governance log, the MLS binding
+/// certificate, the account seal) is written out here, and its line names the
+/// constant once it is defined. `HandleEntry` is defined in
+/// `crate::handle_entry`; `IdentityDoc`, `DeviceList` and `Profile` in
+/// `crate::identity_records`; the linking bundle,
+/// signed by the temporary identity key of a device-linking invitation (ADR
+/// 0025 §2.3), in `crate::mailbox_v1`. \[A34\] The three retired `.v1` domains
+/// of the first identity-record layout stay registered, never signed again.
 const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
-    b"pigeon.handle-entry.v1",
+    HANDLE_ENTRY_DOMAIN,
     IDENTITY_DOC_DOMAIN,
     DEVICE_LIST_DOMAIN,
     PROFILE_DOMAIN,
+    RETIRED_IDENTITY_DOC_DOMAIN,
+    RETIRED_DEVICE_LIST_DOMAIN,
+    RETIRED_PROFILE_DOMAIN,
     b"pigeon.governance-op.v1",
     b"pigeon.mls-binding.v1",
     LINKING_BUNDLE_DOMAIN,
+    b"pigeon.account-seal.v1",
 ];
 
 /// [A19] Every domain prefix signed with a node's per-network libp2p identity
 /// key (Ed25519, the key behind its `PeerId` in that network, ADR 0003 §3.1).
 /// That key also signs the libp2p handshakes and envelopes listed in
 /// [`LIBP2P_SIGNING_CONTEXTS`], so a domain here must not be prefix-related to
-/// any of them. The sealed rendezvous record's envelope (ADR 0010 §2.3.5) is
-/// written out until PS-030 defines it in `pigeon-proto`.
+/// any of them. The sealed rendezvous record's envelope (ADR 0010 §2.3) is
+/// written out until `pigeon-proto` defines it.
 const NODE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.rendezvous-envelope.v1"];
 
 /// [A19] The fixed prefix of every message libp2p signs with a node identity
@@ -137,33 +132,45 @@ const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
     b"\x11libp2p-relay-rsvp",
 ];
 
-/// The `pigeon.` strings that are not signing domains: HKDF infos (ADR 0001
-/// §2.3), the `AccountId` hash prefix (§2.9) and the username index-key hash
-/// prefixes (spec §3.6.4, [A5]). The first three are defined in `pigeon-crypto`,
+/// The `pigeon.` strings that are not signing domains: HKDF infos (spec §3.13.2),
+/// the `AccountId` hash prefix (§3.13.7) and the username index-key hash prefixes
+/// (ADR 0001 §2.3.1, [A5]). The first three are defined in `pigeon-crypto`,
 /// which this crate cannot depend on, so they are written out here; the scan
-/// proves each one still exists in the code. [A7] The local-protection labels
-/// (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the unlock and factor HKDF infos,
-/// the RFC 9380 `hash_to_curve` DSTs of the peer points and the fixed inputs
-/// the TPM adapters MAC or sign. Until the factor module (PS-210) exists they are
-/// written only in `crates/crypto/tests/factor_vectors.rs`.
+/// proves each one still exists in the code. The two index-key prefixes are
+/// defined in `crate::handle_entry`, where `pigeon-crypto` reads them. [A7]
+/// The local-protection labels (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the
+/// unlock and factor HKDF infos, the RFC 9380 `hash_to_curve` DSTs of the peer
+/// points and the fixed inputs the TPM adapters MAC or sign. They are defined
+/// in `pigeon-crypto` (`factor_construction.rs` and `kdf/combine.rs`); the
+/// vectors of `crates/crypto/tests/it/factor_vectors.rs` write the factor ones
+/// out too.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
-    // ADR 0012 section 2.8 (PS-265): the ML-DSA-65 identity key seed.
+    // Spec §3.13.2: the seed ξ of the ML-DSA-87 identity key.
+    (b"pigeon.identity-pq.v2", Kind::HkdfInfo),
+    // [A12] Withdrawn with the ML-DSA-65 identity key (spec §3.13.2): stays
+    // registered so no other purpose takes the name; never derived again.
     (b"pigeon.identity-pq.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.3 (F1): the per-object key of encrypted history.
     (b"pigeon.history.object-key.v1", Kind::HkdfInfo),
+    // Spec §3.13.7: the `AccountId`, committing to both identity keys, and the
+    // hash of the ML-DSA-87 identity key it commits to.
+    (b"pigeon.account-id.v2", Kind::HashPrefix),
+    (b"pigeon.identity-pq-key-hash.v1", Kind::HashPrefix),
+    // Spec §3.13.7: the classical-only formula, kept only for the linking
+    // temporary id (ADR 0025), never for an `AccountId`.
     (b"pigeon.account-id.v1", Kind::HashPrefix),
-    // [A13] ADR 0011 section 2.6, decision S2 (PS-020): the device part of a
+    // [A13] ADR 0011 section 2.6, decision S2: the device part of a
     // libsignal address name.
     (b"pigeon.device-address.v1", Kind::HashPrefix),
-    // [A28] ADR 0001 section 2.10 (PS-811): the short fingerprint of a device
-    // key, shown on the Devices rows and in the own-device notices.
+    // [A28] spec §3.13.8: the short fingerprint of a device key,
+    // shown on the Devices rows and in the own-device notices.
     (b"pigeon.device-fingerprint.v1", Kind::HashPrefix),
-    (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
-    (b"pigeon.handle-name-key.v1", Kind::HashPrefix),
+    (HANDLE_INDEX_KEY_PREFIX, Kind::HashPrefix),
+    (HANDLE_NAME_KEY_PREFIX, Kind::HashPrefix),
     // [A14] The swarm keys of the identity records and of the device bundle
-    // (ADR 0014 section 2.3, PS-308).
+    // (ADR 0014 section 2.3).
     (b"pigeon.identity-doc-key.v1", Kind::HashPrefix),
     (b"pigeon.device-list-key.v1", Kind::HashPrefix),
     (b"pigeon.profile-key.v1", Kind::HashPrefix),
@@ -184,25 +191,25 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
         Kind::HardwareInput,
     ),
     (b"pigeon.store.sqlcipher.v1", Kind::AeadAssociatedData),
-    // [A17] The AAD label of the wrapped device auth key (PS-117).
+    // [A17] The AAD label of the wrapped device auth key.
     (b"pigeon.store.device-auth-key.v1", Kind::AeadAssociatedData),
-    // [A18] The AAD label of the sealed private prekeys (PS-420).
+    // [A18] The AAD label of the sealed private prekeys.
     (b"pigeon.store.private-prekeys.v1", Kind::AeadAssociatedData),
-    // [A23] The AAD labels of the sealed mailbox key and write key (PS-510).
+    // [A23] The AAD labels of the sealed mailbox key and write key.
     (b"pigeon.store.mailbox-key.v1", Kind::AeadAssociatedData),
     (
         b"pigeon.store.mailbox-write-key.v1",
         Kind::AeadAssociatedData,
     ),
-    // [A30] The AAD label of a received write key sealed under the root key
-    // (PS-864): its own kind, so a received record never opens as an own key.
+    // [A30] The AAD label of a received write key sealed under the root key:
+    // its own kind, so a received record never opens as an own key.
     (
         b"pigeon.store.received-write-key.v1",
         Kind::AeadAssociatedData,
     ),
-    // [A27] The AAD label of the sealed seed (PS-826).
+    // [A27] The AAD label of the sealed seed.
     (b"pigeon.store.seed.v1", Kind::AeadAssociatedData),
-    // [A10] The hedged-randomness infos of ADR 0013 section 3.3 (card PS-234).
+    // [A10] The hedged-randomness infos of ADR 0013 section 3.3.
     (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.wrap-salt.v1", Kind::HkdfInfo),
@@ -211,101 +218,126 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.database-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.device-auth-key.v1", Kind::HkdfInfo),
     // [A21] Withdrawn by ADR 0021 §2.9 (the id is derived, not drawn): stays
-    // registered so no other card takes the name; never defined in code.
+    // registered so no other purpose takes the name; never defined in code.
     (b"pigeon.random.mailbox-id.v1", Kind::HkdfInfo),
     // [A21] ADR 0021 §2.9 (ADR 0013 rows 26 and 27): the hedged mailbox key
     // and write key.
     (b"pigeon.random.mailbox-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.mailbox-write-key.v1", Kind::HkdfInfo),
     // [A23] The hedged AES-GCM nonces of the sealed mailbox key and write key
-    // (ADR 0013 row 28; PS-510).
+    // (ADR 0013 row 28).
     (b"pigeon.random.mailbox-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.mailbox-write-key-nonce.v1", Kind::HkdfInfo),
     // [A30] ADR 0013 row 30: the hedged AES-GCM nonce of a sealed received write
-    // key (PS-864).
+    // key.
     (b"pigeon.random.received-write-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.4 (F1): the id of an encrypted history object.
     (b"pigeon.random.history-object-id.v1", Kind::HkdfInfo),
-    // [A17] ADR 0013 row 23: the hedged wrap nonce of the device auth key (PS-238).
+    // [A17] ADR 0013 row 23: the hedged wrap nonce of the device auth key.
     (b"pigeon.random.device-auth-key-nonce.v1", Kind::HkdfInfo),
-    // [A18] ADR 0013 row 24: the hedged seal nonce of the private prekeys (PS-238).
+    // [A18] ADR 0013 row 24: the hedged seal nonce of the private prekeys.
     (b"pigeon.random.private-prekeys-nonce.v1", Kind::HkdfInfo),
-    // [A27] ADR 0013 row 29: the hedged seal nonce of the sealed seed (PS-826).
+    // [A27] ADR 0013 row 29: the hedged seal nonce of the sealed seed.
     (b"pigeon.random.seed-nonce.v1", Kind::HkdfInfo),
-    // [A19] ADR 0010 section 2.3.3 and 2.3.4 (PS-188): the per-epoch name,
-    // seal and nonce keys of the sealed rendezvous record, and its hedged
-    // nonce (ADR 0013 row 25).
-    // [A21] ADR 0021 §2.1 and §2.7: the mailbox id and the intro queue key.
+    // [A10] ADR 0013 rows 32 to 34: the hedged uniform draws of the rotation
+    // delay (spec §4.5.7) and of the own-list re-check interval and node (ADR
+    // 0027 O1), one domain per `UniformUse` (`pigeon-crypto` `random/uniform.rs`).
+    (b"pigeon.random.rotation-delay.v1", Kind::HkdfInfo),
+    (b"pigeon.random.recheck-interval.v1", Kind::HkdfInfo),
+    (b"pigeon.random.recheck-node.v1", Kind::HkdfInfo),
+    // ADR 0013 row 36: the hedged uniform draw of the jitter of the wait before
+    // a queued copy is sent again (`UniformUse::OutboxRetryJitter`).
+    (b"pigeon.random.outbox-retry-jitter.v1", Kind::HkdfInfo),
+    // [A19] ADR 0010 section 2.3: the per-epoch name, seal and
+    // nonce keys of the sealed rendezvous record, and its hedged nonce (ADR
+    // 0013 row 25). [A21] ADR 0021 §2.1 and §2.7: the mailbox id and the
+    // intro queue key.
     (b"pigeon.mailbox-id.v1", Kind::HashPrefix),
     (b"pigeon.intro-queue-key.v1", Kind::HashPrefix),
-    // [A4] ADR 0025 §2.4 (PS-594): the fingerprint of a linking code.
+    // [A4] ADR 0025 §2.4: the fingerprint of a linking code.
     (b"pigeon.linking-fingerprint.v1", Kind::HashPrefix),
     (b"pigeon.rendezvous.name-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.seal-key.v1", Kind::HkdfInfo),
     (b"pigeon.rendezvous.nonce-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.rendezvous-nonce.v1", Kind::HkdfInfo),
+    // ADR 0002 section 2.12: the record tag key and the record-set key of the
+    // client store, two HKDF expands of the database key
+    // (`pigeon-crypto` `local_protection/record_tag.rs`).
+    (b"pigeon.store.record-tag.v1", Kind::HkdfInfo),
+    (b"pigeon.store.record-set.v1", Kind::HkdfInfo),
 ];
 
-/// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
-/// ADR 0011 §2.2, ADR 0006 §2.4) but no code defines yet. Each one is also in
-/// its kind's list above. The card that writes one in the code (named in the
-/// doc of [`IDENTITY_KEY_SIGNING_DOMAINS`]; PS-157 for the three handle
-/// strings) removes it here.
+/// Registered strings that the design fixes (ADR 0001 §2.3.1 and spec §3.13.10
+/// [A5], ADR 0011 §2.2, ADR 0006 §2.4) but no code defines yet. Each one is
+/// also in its kind's list above. The change that writes one in the code removes
+/// it here.
 const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
-    "pigeon.handle-entry.v1",
-    "pigeon.handle-index-key.v1",
-    "pigeon.handle-name-key.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
-    // [A10] ADR 0013: PS-235 defined the first six, PS-238 the device auth
-    // key and PS-211 the T1 value (`pigeon-crypto` `random.rs`); PS-239 and
-    // PS-240 follow.
+    "pigeon.account-seal.v1",
+    // [A10] ADR 0013: its first six domains, the device auth key and the T1
+    // value (`pigeon-crypto` `random.rs`) are in code, not in this list. The
+    // three below are not in code yet; their rows, with the work that adds
+    // each, are in the inventory of ADR 0013 section 3.3 (rows 10 to 12).
     "pigeon.random.mailbox-id.v1",
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.challenge-nonce.v1",
-    // [A17] and [A18] ADR 0013 rows 23 and 24: PS-238 defined both hedged
-    // nonces in `pigeon-crypto` ([A25]), so they left this list.
-    // [A14] ADR 0014: PS-309 defines the four swarm-key prefixes in
-    // `pigeon-proto`; PS-310 defined the two signing domains.
+    // [A17] and [A18] ADR 0013 rows 23 and 24: both hedged nonces are defined
+    // in `pigeon-crypto` ([A25]), so they are not in this list.
+    // [A14] ADR 0014: the four swarm-key prefixes below are not defined in
+    // `pigeon-proto` yet; its two signing domains are, so they are not listed.
     "pigeon.identity-doc-key.v1",
     "pigeon.device-list-key.v1",
     "pigeon.profile-key.v1",
     "pigeon.device-bundle-key.v1",
-    // [A19] ADR 0010 section 2.3 (PS-188): PS-030 defines all five.
+    // [A19] ADR 0010 section 2.3: `pigeon-proto` defines none of the five yet.
     "pigeon.rendezvous.name-key.v1",
     "pigeon.rendezvous.seal-key.v1",
     "pigeon.rendezvous.nonce-key.v1",
     "pigeon.random.rendezvous-nonce.v1",
     "pigeon.rendezvous-envelope.v1",
-    // [A21] ADR 0021 section 2.10 (PS-492): PS-493 defined the registration
-    // domain in `pigeon-proto` and the mailbox id prefix and the two hedged
-    // infos in `pigeon-crypto`; PS-494 defined the read, write and intro-read
-    // proof domains in `pigeon-proto`; PS-555 defined the intro queue key in
-    // `pigeon-crypto` (`intro_queue_key.rs`), so it left this list.
+    // [A21] ADR 0021 section 2.10: the registration domain and the read,
+    // write and intro-read proof domains are defined in `pigeon-proto`; the
+    // mailbox id prefix, the two hedged infos and the intro queue key
+    // (`intro_queue_key.rs`) in `pigeon-crypto`, so none is in this list.
     // `pigeon.random.mailbox-id.v1` above is withdrawn: it stays here for good.
+    // [A12] The ML-DSA-65 identity key seed label, withdrawn when the identity
+    // key moved to ML-DSA-87 (spec §3.13.2): it stays here for good.
+    "pigeon.identity-pq.v1",
 ];
 
-/// The first byte of every serialized libsignal public key the identity key
-/// signs: `0x05` (`KeyType::Djb`, `rust/core/src/curve.rs`, signed prekeys) and
-/// `0x08` (`KeyType::Kyber1024`, `rust/protocol/src/kem.rs`, Kyber prekeys),
-/// libsignal `b2a5c30` (spec §3.6.4). An identity-key domain never starts
-/// with one, so no signed record can be read as a signed key.
-const LIBSIGNAL_KEY_TYPE_BYTES: &[u8] = &[0x05, 0x08];
+/// The first byte of every serialized libsignal public key that the identity
+/// key can sign, at libsignal `b2a5c30` (ADR 0001 §2.3.1): `0x05`
+/// (`KeyType::Djb`, `rust/core/src/curve.rs`, signed prekeys) and the three KEM
+/// types of `rust/protocol/src/kem.rs` for Kyber prekeys, `0x07`
+/// (`KeyType::Kyber768`, cargo feature `kyber768`, off), `0x08`
+/// (`KeyType::Kyber1024`, always built and read) and `0x0A`
+/// (`KeyType::MLKEM1024`, cargo feature `mlkem1024`, the one Pigeon generates;
+/// ADR 0012 section 4).
+///
+/// This is a collision deny set, not the accept set of the Kyber prekey
+/// (`directory::limits::ML_KEM_1024_KEY_TYPE`): a byte stays here as long as
+/// libsignal can parse a key that starts with it, whatever Pigeon generates.
+/// An identity-key domain never starts with one, so no signed record can be
+/// read as a signed key.
+const LIBSIGNAL_KEY_TYPE_BYTES: &[u8] = &[0x05, 0x07, 0x08, 0x0A];
 
-/// The value of the ADR table's "Defined in" cell for a string in
-/// [`DESIGNED_NOT_YET_IN_CODE`] (followed by the card that will define it).
-const ADR_NOT_YET_IN_CODE: &str = "not yet in code";
+/// The value of the registry table's "Defined in" cell for a string in
+/// [`DESIGNED_NOT_YET_IN_CODE`]; a note may follow, such as the crate that
+/// will define it.
+const NOT_YET_IN_CODE: &str = "not yet in code";
 
 /// The common start of every registered string.
 const PIGEON_PREFIX: &str = "pigeon.";
 
-/// Where the ADR table sits, relative to the workspace root.
-const ADR_PATH: &str = "docs/adr/0001-seed-and-identity-derivation.md";
-const ADR_TABLE_START: &str = "<!-- pigeon-string-registry:start -->";
-const ADR_TABLE_END: &str = "<!-- pigeon-string-registry:end -->";
+/// The file that holds the registry table between the two markers below (ADR 0001
+/// §2.3.1), relative to the workspace root.
+const REGISTRY_PATH: &str = "docs/adr/0001-seed-and-identity-derivation.md";
+const REGISTRY_TABLE_START: &str = "<!-- pigeon-string-registry:start -->";
+const REGISTRY_TABLE_END: &str = "<!-- pigeon-string-registry:end -->";
 
 /// The workspace directories whose `.rs` files are scanned (every workspace member lives in one).
 const SCANNED_DIRS: &[&str] = &["crates", "apps"];
@@ -316,7 +348,7 @@ const SKIPPED_DIR_NAMES: &[&str] = &["target", "node_modules"];
 /// This file, relative to the workspace root.
 const THIS_FILE: &str = "crates/proto/src/signing_domains.rs";
 
-/// What a `pigeon.` string separates, as written in the ADR table's Kind column.
+/// What a `pigeon.` string separates, as written in the registry table's Kind column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     HkdfInfo,
@@ -333,13 +365,13 @@ enum Kind {
     HashToCurveDst,
     /// [A7] Fixed message a hardware key MACs or signs (ADR 0008 §2.8).
     HardwareInput,
-    /// [A9] Purpose string at the start of an AEAD's associated data (PS-021:
-    /// the database key wrapped under the root key).
+    /// [A9] Purpose string at the start of an AEAD's associated data (the
+    /// database key wrapped under the root key).
     AeadAssociatedData,
 }
 
 impl Kind {
-    fn from_adr_cell(cell: &str) -> Option<Self> {
+    fn from_table_cell(cell: &str) -> Option<Self> {
         match cell {
             "HKDF info" => Some(Self::HkdfInfo),
             "hash prefix" => Some(Self::HashPrefix),
@@ -596,9 +628,9 @@ fn workspace_literals() -> Vec<(String, String)> {
     found
 }
 
-/// One data row of the ADR table.
+/// One data row of the registry table.
 #[derive(Debug, PartialEq, Eq)]
-struct AdrRow {
+struct RegistryRow {
     string: String,
     bytes: usize,
     kind: Kind,
@@ -606,17 +638,19 @@ struct AdrRow {
     defined_in: String,
 }
 
-/// The rows between the ADR table markers. Fails on missing or repeated
+/// The rows between the registry table markers. Fails on missing or repeated
 /// markers, lines that are not table rows, malformed cells, unknown kinds,
 /// repeated strings, and an empty table.
-fn parse_adr_table(markdown: &str) -> Result<Vec<AdrRow>, String> {
-    if markdown.matches(ADR_TABLE_START).count() != 1
-        || markdown.matches(ADR_TABLE_END).count() != 1
+fn parse_registry_table(markdown: &str) -> Result<Vec<RegistryRow>, String> {
+    if markdown.matches(REGISTRY_TABLE_START).count() != 1
+        || markdown.matches(REGISTRY_TABLE_END).count() != 1
     {
         return Err("the table markers must appear exactly once each".to_owned());
     }
-    let (_, after_start) = markdown.split_once(ADR_TABLE_START).unwrap_or_default();
-    let Some((table, _)) = after_start.split_once(ADR_TABLE_END) else {
+    let (_, after_start) = markdown
+        .split_once(REGISTRY_TABLE_START)
+        .unwrap_or_default();
+    let Some((table, _)) = after_start.split_once(REGISTRY_TABLE_END) else {
         return Err("the end marker comes before the start marker".to_owned());
     };
     let lines: Vec<&str> = table
@@ -629,8 +663,11 @@ fn parse_adr_table(markdown: &str) -> Result<Vec<AdrRow>, String> {
     let mut rows = Vec::new();
     // The first two lines are the header and the `|---|` separator.
     for line in &lines[2..] {
-        let row = parse_adr_row(line)?;
-        if rows.iter().any(|seen: &AdrRow| seen.string == row.string) {
+        let row = parse_registry_row(line)?;
+        if rows
+            .iter()
+            .any(|seen: &RegistryRow| seen.string == row.string)
+        {
             return Err(format!("`{}` is listed twice", row.string));
         }
         rows.push(row);
@@ -638,7 +675,7 @@ fn parse_adr_table(markdown: &str) -> Result<Vec<AdrRow>, String> {
     Ok(rows)
 }
 
-fn parse_adr_row(line: &str) -> Result<AdrRow, String> {
+fn parse_registry_row(line: &str) -> Result<RegistryRow, String> {
     let cells: Vec<&str> = line
         .trim()
         .strip_prefix('|')
@@ -666,8 +703,8 @@ fn parse_adr_row(line: &str) -> Result<AdrRow, String> {
     let bytes = bytes_cell
         .parse()
         .map_err(|_| format!("byte count is not a number: {line}"))?;
-    let kind = Kind::from_adr_cell(kind_cell).ok_or_else(|| format!("unknown kind: {line}"))?;
-    Ok(AdrRow {
+    let kind = Kind::from_table_cell(kind_cell).ok_or_else(|| format!("unknown kind: {line}"))?;
+    Ok(RegistryRow {
         string: string.to_owned(),
         bytes,
         kind,
@@ -679,7 +716,7 @@ fn parse_adr_row(line: &str) -> Result<AdrRow, String> {
 mod tests {
     use super::*;
 
-    // The rule itself (ADR 0001 §2.3 [A4]).
+    // The rule itself (spec §3.13.10 [A4]).
 
     #[test]
     fn no_two_signing_domains_are_prefix_related() {
@@ -688,6 +725,32 @@ mod tests {
             named.is_empty(),
             "prefix-related signing domains: {named:?}"
         );
+    }
+
+    /// The identifier and seed labels of spec §3.13.7 and §3.13.2, live and
+    /// withdrawn, are prefix-free against each other (one label never reads as
+    /// the start of another).
+    #[test]
+    fn the_account_id_and_identity_key_labels_are_prefix_free() {
+        let labels: &[&[u8]] = &[
+            b"pigeon.account-id.v1",
+            b"pigeon.account-id.v2",
+            b"pigeon.identity.v1",
+            b"pigeon.identity-pq.v1",
+            b"pigeon.identity-pq.v2",
+            b"pigeon.identity-pq-key-hash.v1",
+        ];
+        for label in labels {
+            assert!(
+                registered_strings()
+                    .iter()
+                    .any(|(string, _)| string.as_bytes() == *label),
+                "not registered: {}",
+                String::from_utf8_lossy(label)
+            );
+        }
+        let named = named_prefix_related_pairs(labels);
+        assert!(named.is_empty(), "prefix-related labels: {named:?}");
     }
 
     #[test]
@@ -726,45 +789,6 @@ mod tests {
             collisions.is_empty(),
             "node-key domains that collide with libp2p: {collisions:?}"
         );
-    }
-
-    #[test]
-    fn the_node_key_list_registers_the_rendezvous_envelope_domain() {
-        // [A19] ADR 0010 §2.3.5: the only message Pigeon signs with the
-        // per-network node key.
-        assert_eq!(
-            NODE_KEY_SIGNING_DOMAINS,
-            [b"pigeon.rendezvous-envelope.v1".as_slice()]
-        );
-    }
-
-    #[test]
-    fn the_identity_list_registers_one_domain_per_signed_record() {
-        // ADR 0011 §2.2: `HandleEntry`, `IdentityDoc`, `DeviceList`,
-        // `Profile`, the governance-log operation, the MLS binding certificate.
-        assert_eq!(
-            IDENTITY_KEY_SIGNING_DOMAINS,
-            [
-                b"pigeon.handle-entry.v1".as_slice(),
-                b"pigeon.identity-doc.v1",
-                b"pigeon.device-list.v1",
-                b"pigeon.profile.v1",
-                b"pigeon.governance-op.v1",
-                b"pigeon.mls-binding.v1",
-                b"pigeon.linking-bundle.v1",
-            ]
-        );
-    }
-
-    #[test]
-    fn the_handle_index_key_prefixes_are_registered_as_hash_prefixes() {
-        let registered = registered_strings();
-        for prefix in ["pigeon.handle-index-key.v1", "pigeon.handle-name-key.v1"] {
-            assert!(
-                registered.contains(&(prefix.to_owned(), Kind::HashPrefix)),
-                "`{prefix}`"
-            );
-        }
     }
 
     #[test]
@@ -835,104 +859,6 @@ mod tests {
         assert!(follows_the_segmented_label_form(b"pigeon.unlock.v1"));
     }
 
-    #[test]
-    fn the_device_auth_list_registers_the_session_binding_domain() {
-        // [A20] ADR 0011 §2.6, CB1: signed by the initiator's device auth
-        // key, prefix-free against every other domain of every key.
-        // Defined in code since PS-481 (`crate::session_binding`).
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&SESSION_BINDING_DOMAIN));
-        assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.session-binding.v1"));
-    }
-
-    #[test]
-    fn the_device_auth_list_registers_the_intro_read_domain() {
-        // [A21] ADR 0021 §2.7: the intro-queue read proof is signed by the
-        // device auth key, not by a mailbox key.
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&INTRO_READ_DOMAIN));
-        assert_eq!(INTRO_READ_DOMAIN, b"pigeon.intro-read.v1");
-        // Defined in code since PS-494 (`crate::mailbox_v1`).
-        assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.intro-read.v1"));
-    }
-
-    #[test]
-    fn the_linking_strings_are_registered_under_their_kinds() {
-        // [A4] ADR 0025 §2.12 (PS-594): the bundle is signed by the temporary
-        // identity key, the close proof by the temporary device key, and the
-        // fingerprint prefix is a hash prefix (defined in `pigeon-crypto`).
-        assert!(IDENTITY_KEY_SIGNING_DOMAINS.contains(&LINKING_BUNDLE_DOMAIN));
-        assert!(!DEVICE_AUTH_SIGNING_DOMAINS.contains(&LINKING_BUNDLE_DOMAIN));
-        assert_eq!(LINKING_BUNDLE_DOMAIN, b"pigeon.linking-bundle.v1");
-        assert_eq!(LINKING_BUNDLE_DOMAIN.len(), 24);
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&LINKING_CLOSE_DOMAIN));
-        assert!(!IDENTITY_KEY_SIGNING_DOMAINS.contains(&LINKING_CLOSE_DOMAIN));
-        assert_eq!(LINKING_CLOSE_DOMAIN, b"pigeon.linking-close.v1");
-        assert_eq!(LINKING_CLOSE_DOMAIN.len(), 23);
-        let fingerprint = "pigeon.linking-fingerprint.v1";
-        assert_eq!(fingerprint.len(), 29);
-        assert!(registered_strings().contains(&(fingerprint.to_owned(), Kind::HashPrefix)));
-        for string in [
-            "pigeon.linking-bundle.v1",
-            fingerprint,
-            "pigeon.linking-close.v1",
-        ] {
-            assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&string), "{string}");
-        }
-    }
-
-    #[test]
-    fn the_mailbox_key_lists_register_their_domains() {
-        // [A21] ADR 0021 §2.10: two domains for `MK`, one for `WK`; each key
-        // signs only its own list.
-        assert_eq!(
-            MAILBOX_KEY_SIGNING_DOMAINS,
-            [
-                b"pigeon.mailbox-keys.v1".as_slice(),
-                b"pigeon.mailbox-read.v1"
-            ]
-        );
-        assert_eq!(
-            MAILBOX_WRITE_KEY_SIGNING_DOMAINS,
-            [b"pigeon.mailbox-put.v1".as_slice()]
-        );
-        // PS-493 defined the registration domain; PS-494 the other two.
-        for domain in [
-            "pigeon.mailbox-keys.v1",
-            "pigeon.mailbox-read.v1",
-            "pigeon.mailbox-put.v1",
-        ] {
-            assert!(
-                !DESIGNED_NOT_YET_IN_CODE.contains(&domain),
-                "`{domain}` is defined in code"
-            );
-        }
-    }
-
-    #[test]
-    fn the_mailbox_hash_prefixes_and_hedged_infos_are_registered_with_their_kinds() {
-        // [A21] ADR 0021 §2.9 and §2.10.
-        let registered = registered_strings();
-        for (string, kind) in [
-            ("pigeon.mailbox-id.v1", Kind::HashPrefix),
-            ("pigeon.intro-queue-key.v1", Kind::HashPrefix),
-            ("pigeon.random.mailbox-key.v1", Kind::HkdfInfo),
-            ("pigeon.random.mailbox-write-key.v1", Kind::HkdfInfo),
-            // Withdrawn, but registered for good so no card takes the name.
-            ("pigeon.random.mailbox-id.v1", Kind::HkdfInfo),
-        ] {
-            assert!(
-                registered.contains(&(string.to_owned(), kind)),
-                "`{string}`"
-            );
-        }
-    }
-
-    #[test]
-    fn the_list_registers_the_get_and_register_proof_domains() {
-        // [A21] Retired by ADR 0021 §2.10, but still registered and in code.
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.mailbox-get.v1".as_slice()));
-        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&b"pigeon.mailbox-register.v1".as_slice()));
-    }
-
     // Planted-bug controls for the rule.
 
     const RETIRED_PROOF_NAMES: [&str; 4] = [
@@ -990,7 +916,7 @@ mod tests {
 
     #[test]
     fn no_code_path_uses_the_retired_get_and_register_proof_domains() {
-        // ADR 0001 [A21]: the two device-key mailbox domains stay registered as
+        // Spec §3.13.10 [A21]: the two device-key mailbox domains stay registered as
         // retired; only the files in RETIRED_PROOF_ALLOWED may name them.
         let root = workspace_root();
         let mut found = Vec::new();
@@ -1057,8 +983,8 @@ mod tests {
     fn a_domain_that_starts_with_a_key_type_byte_is_reported() {
         for bad in [
             b"\x05pigeon.handle-entry.v1".as_slice(),
-            b"\x08",
             b"\x05",
+            b"\x07",
             b"",
         ] {
             assert!(starts_with_a_key_type_byte(bad), "{bad:?}");
@@ -1066,10 +992,31 @@ mod tests {
         for good in [
             b"pigeon.handle-entry.v1".as_slice(),
             b"\x06pigeon",
-            b"\x07",
+            b"\x09",
+            b"\x0B",
             b"p\x05",
+            b"p\x0A",
         ] {
             assert!(!starts_with_a_key_type_byte(good), "{good:?}");
+        }
+    }
+
+    /// Negative control of the deny set for the ML-KEM-1024 type byte, the one
+    /// Pigeon generates (ADR 0012 section 4).
+    #[test]
+    fn a_domain_starting_with_the_mlkem1024_type_byte_is_refused() {
+        for bad in [b"\x0A".as_slice(), b"\x0Apigeon.handle-entry.v1"] {
+            assert!(starts_with_a_key_type_byte(bad), "{bad:?}");
+        }
+    }
+
+    /// Negative control of the deny set for the round-3 Kyber1024 type byte:
+    /// Pigeon no longer generates it, but libsignal still parses it, so it
+    /// stays denied.
+    #[test]
+    fn a_domain_starting_with_the_kyber1024_type_byte_is_refused() {
+        for bad in [b"\x08".as_slice(), b"\x08pigeon.handle-entry.v1"] {
+            assert!(starts_with_a_key_type_byte(bad), "{bad:?}");
         }
     }
 
@@ -1135,7 +1082,7 @@ mod tests {
         assert!(follows_the_label_form(b"pigeon.mailbox-get.v12"));
     }
 
-    // Enforcement: the code and the ADR cannot drift from the lists.
+    // Enforcement: the code and the spec cannot drift from the lists.
 
     #[test]
     fn every_pigeon_literal_in_the_workspace_is_registered() {
@@ -1146,7 +1093,7 @@ mod tests {
             .collect();
         assert!(
             unregistered.is_empty(),
-            "register these in signing_domains.rs and ADR 0001 §2.3 [A4]: {unregistered:?}"
+            "register these in signing_domains.rs and the registry table (ADR 0001 §2.3.1): {unregistered:?}"
         );
     }
 
@@ -1183,7 +1130,7 @@ mod tests {
             .collect();
         assert!(
             found.is_empty(),
-            "now in the code: take these off DESIGNED_NOT_YET_IN_CODE and fix the ADR \"Defined in\" cell: {found:?}"
+            "now in the code: take these off DESIGNED_NOT_YET_IN_CODE and fix the registry \"Defined in\" cell: {found:?}"
         );
     }
 
@@ -1215,7 +1162,15 @@ mod tests {
                 "pigeon.mailbox-register.v1",
             ),
             ("crates/crypto/src/derive.rs", "pigeon.identity.v1"),
-            ("crates/crypto/src/account.rs", "pigeon.account-id.v1"),
+            ("crates/crypto/src/account.rs", "pigeon.account-id.v2"),
+            (
+                "crates/crypto/src/account.rs",
+                "pigeon.identity-pq-key-hash.v1",
+            ),
+            (
+                "crates/crypto/src/identity_records/linking_bundle/temporary_id.rs",
+                "pigeon.account-id.v1",
+            ),
         ] {
             assert!(
                 literals.contains(&(path.to_owned(), string.to_owned())),
@@ -1225,40 +1180,40 @@ mod tests {
     }
 
     #[test]
-    fn the_adr_registry_matches_the_code() {
-        let markdown = fs::read_to_string(workspace_root().join(ADR_PATH)).unwrap();
-        let rows = parse_adr_table(&markdown).unwrap();
+    fn the_spec_registry_matches_the_code() {
+        let markdown = fs::read_to_string(workspace_root().join(REGISTRY_PATH)).unwrap();
+        let rows = parse_registry_table(&markdown).unwrap();
         let registered = registered_strings();
         for row in &rows {
             assert_eq!(
                 row.bytes,
                 row.string.len(),
-                "byte count of `{}` in the ADR",
+                "byte count of `{}` in the registry",
                 row.string
             );
             assert!(
                 registered.contains(&(row.string.clone(), row.kind)),
-                "ADR row {row:?} is not in the lists (or has another kind)"
+                "registry row {row:?} is not in the lists (or has another kind)"
             );
         }
         for (string, kind) in &registered {
             assert!(
                 rows.iter()
                     .any(|row| row.string == *string && row.kind == *kind),
-                "`{string}` ({kind:?}) is registered but has no ADR row"
+                "`{string}` ({kind:?}) is registered but has no registry row"
             );
         }
     }
 
     #[test]
-    fn the_adr_marks_exactly_the_designed_strings_as_not_yet_in_code() {
-        let markdown = fs::read_to_string(workspace_root().join(ADR_PATH)).unwrap();
-        for row in parse_adr_table(&markdown).unwrap() {
+    fn the_spec_marks_exactly_the_designed_strings_as_not_yet_in_code() {
+        let markdown = fs::read_to_string(workspace_root().join(REGISTRY_PATH)).unwrap();
+        for row in parse_registry_table(&markdown).unwrap() {
             let designed = DESIGNED_NOT_YET_IN_CODE.contains(&row.string.as_str());
             assert_eq!(
-                row.defined_in.starts_with(ADR_NOT_YET_IN_CODE),
+                row.defined_in.starts_with(NOT_YET_IN_CODE),
                 designed,
-                "ADR \"Defined in\" cell of `{}`: {}",
+                "registry \"Defined in\" cell of `{}`: {}",
                 row.string,
                 row.defined_in
             );
@@ -1300,7 +1255,10 @@ mod tests {
 
     #[test]
     fn the_walk_skips_output_dirs_only_at_a_crate_root() {
-        let root = std::env::temp_dir().join(format!("pigeon-ps131-walk-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "pigeon-signing-domains-walk-{}",
+            std::process::id()
+        ));
         let crate_dir = root.join("crate");
         let files = [
             ("crate/Cargo.toml", ""),
@@ -1340,79 +1298,89 @@ mod tests {
         assert_eq!(literals, ["pigeon.x.v1"]);
     }
 
-    // Planted-bug controls for the ADR parser.
+    // Planted-bug controls for the registry parser.
 
-    fn adr(rows: &str) -> String {
+    fn registry_table(rows: &str) -> String {
         format!(
-            "text\n{ADR_TABLE_START}\n| String | Bytes | Kind | Input | Defined in | Use |\n|---|---|---|---|---|---|\n{rows}{ADR_TABLE_END}\n"
+            "text\n{REGISTRY_TABLE_START}\n| String | Bytes | Kind | Input | Defined in | Use |\n|---|---|---|---|---|---|\n{rows}{REGISTRY_TABLE_END}\n"
         )
     }
 
     #[test]
-    fn the_adr_parser_reads_rows() {
-        let rows = parse_adr_table(&adr(
-            "| `pigeon.a.v1` | 11 | HKDF info | i | d | x |\n| `pigeon.b.v1` | 11 | signing domain (device auth key) | i | not yet in code (PS-1) | y \\|\\| z |\n",
+    fn the_registry_parser_reads_rows() {
+        let rows = parse_registry_table(&registry_table(
+            "| `pigeon.a.v1` | 11 | HKDF info | i | d | x |\n| `pigeon.b.v1` | 11 | signing domain (device auth key) | i | not yet in code | y \\|\\| z |\n",
         ))
         .unwrap();
         assert_eq!(
             rows,
             [
-                AdrRow {
+                RegistryRow {
                     string: "pigeon.a.v1".to_owned(),
                     bytes: 11,
                     kind: Kind::HkdfInfo,
                     defined_in: "d".to_owned(),
                 },
-                AdrRow {
+                RegistryRow {
                     string: "pigeon.b.v1".to_owned(),
                     bytes: 11,
                     kind: Kind::SigningDomain,
-                    defined_in: "not yet in code (PS-1)".to_owned(),
+                    defined_in: "not yet in code".to_owned(),
                 },
             ]
         );
     }
 
     #[test]
-    fn the_adr_parser_fails_loudly_on_malformed_input() {
+    fn the_registry_parser_fails_loudly_on_malformed_input() {
         let one_row = "| `pigeon.a.v1` | 11 | HKDF info | i | d | x |\n";
         let cases = [
             ("no markers", "no table here".to_owned()),
             (
                 "start marker twice",
-                format!("{ADR_TABLE_START}\n{}", adr(one_row)),
+                format!("{REGISTRY_TABLE_START}\n{}", registry_table(one_row)),
+            ),
+            (
+                "end marker twice",
+                format!("{}{REGISTRY_TABLE_END}\n", registry_table(one_row)),
             ),
             (
                 "markers swapped",
-                format!("{ADR_TABLE_END}\n{one_row}{ADR_TABLE_START}\n"),
+                format!("{REGISTRY_TABLE_END}\n{one_row}{REGISTRY_TABLE_START}\n"),
             ),
-            ("empty table", adr("")),
+            ("empty table", registry_table("")),
             (
                 "unknown kind",
-                adr("| `pigeon.a.v1` | 11 | signing key | i | d | x |\n"),
+                registry_table("| `pigeon.a.v1` | 11 | signing key | i | d | x |\n"),
             ),
             (
                 "no backticks",
-                adr("| pigeon.a.v1 | 11 | HKDF info | i | d | x |\n"),
+                registry_table("| pigeon.a.v1 | 11 | HKDF info | i | d | x |\n"),
             ),
             (
                 "not a pigeon string",
-                adr("| `other.a.v1` | 11 | HKDF info | i | d | x |\n"),
+                registry_table("| `other.a.v1` | 11 | HKDF info | i | d | x |\n"),
             ),
             (
                 "byte count not a number",
-                adr("| `pigeon.a.v1` | eleven | HKDF info | i | d | x |\n"),
+                registry_table("| `pigeon.a.v1` | eleven | HKDF info | i | d | x |\n"),
             ),
-            ("too few cells", adr("| `pigeon.a.v1` | 11 |\n")),
+            ("too few cells", registry_table("| `pigeon.a.v1` | 11 |\n")),
             (
                 "no \"Defined in\" cell",
-                adr("| `pigeon.a.v1` | 11 | HKDF info | i |\n"),
+                registry_table("| `pigeon.a.v1` | 11 | HKDF info | i |\n"),
             ),
-            ("prose inside the table", adr("a sentence\n")),
-            ("duplicate row", adr(&format!("{one_row}{one_row}"))),
+            ("prose inside the table", registry_table("a sentence\n")),
+            (
+                "duplicate row",
+                registry_table(&format!("{one_row}{one_row}")),
+            ),
         ];
         for (name, markdown) in cases {
-            assert!(parse_adr_table(&markdown).is_err(), "{name} was accepted");
+            assert!(
+                parse_registry_table(&markdown).is_err(),
+                "{name} was accepted"
+            );
         }
     }
 }

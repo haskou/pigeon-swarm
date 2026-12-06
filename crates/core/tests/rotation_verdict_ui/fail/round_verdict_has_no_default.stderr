@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `RoundVerdict` in the current scope
+ --> tests/rotation_verdict_ui/fail/round_verdict_has_no_default.rs:6:19
+  |
+6 |     RoundVerdict::default()
+  |                   ^^^^^^^ associated function or constant not found in `RoundVerdict`

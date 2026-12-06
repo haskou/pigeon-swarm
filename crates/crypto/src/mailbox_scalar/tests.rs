@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The hedged generation of ADR 0013 rows 26 and 27, with real HKDF-SHA-256 and
-//! real X25519 keys. The known answers are in the frozen vector file, made by
-//! `internal/adr-vectors/0021/` and checked there by an independent oracle
-//! (Python `hmac`/`hashlib` HKDF and OpenSSL X25519); nothing is computed by
+//! real X25519 keys. The known answers are in the frozen vector file, made by a
+//! generator kept outside the public tree and checked there by an independent
+//! oracle (Python `hmac`/`hashlib` HKDF and OpenSSL X25519); nothing is computed by
 //! the code under test and then compared with itself.
 
 use serde_json::Value;
-use zeroize::ZeroizeOnDrop;
 
 use crate::keys::CurvePrivateKey;
 
@@ -17,6 +16,7 @@ use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, crea
 use crate::password::Password;
 use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::random::tests::{counting, derive_with, with_planted_r};
+use crate::test_support::assert_zeroize_on_drop;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
@@ -54,8 +54,7 @@ fn context_of(entry: &Value) -> ProcessContext {
 
 #[test]
 fn the_scalar_is_zeroize_on_drop_heap_storage() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(CurveScalar) -> CurvePrivateKey = |scalar| scalar.0;
+    const _: fn(CurveScalar) -> CurvePrivateKey = |CurveScalar(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_eq!(size_of::<CurveScalar>(), size_of::<usize>());
@@ -129,6 +128,7 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("mailbox key wiring").expect("a valid test password");
     let (root_key, _wrapped) = create_password_only(&password, &environment).expect("root key");

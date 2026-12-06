@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The attempt list on real files under a real profile lock (holder SL-HOLD-PS967
-//! note 5/6, cases P1 to P10; P3 as amended by note 7/6 item 4).
+//! The attempt list on real files under a real profile lock.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,7 +63,6 @@ fn encoded(version: u8, count: u8, entries: &[(u8, Vec<u8>)]) -> Vec<u8> {
     bytes
 }
 
-/// P1, mutant m5.
 #[test]
 fn the_attempt_list_has_one_encoding_and_a_size_bound() {
     let long = vec![7_u8; MAX_NAME_LEN];
@@ -105,12 +103,11 @@ fn the_attempt_list_has_one_encoding_and_a_size_bound() {
     }
 }
 
-/// P2.
 #[test]
 fn a_list_file_above_the_bound_is_refused_before_parsing() {
     let (_directory, mut lock, list) = locked_profile();
     let oversized = vec![1_u8; ATTEMPT_LIST_MAX_LEN + 1];
-    fs::write(&list, &oversized).expect("plant");
+    crate::test_files::write(&list, &oversized).expect("plant");
 
     assert_eq!(record(&mut lock, 1), Err(RecordAttemptError::Malformed));
     assert_eq!(
@@ -122,7 +119,7 @@ fn a_list_file_above_the_bound_is_refused_before_parsing() {
     assert_eq!(fs::read(&list).expect("kept"), oversized);
 }
 
-/// P3 (note 7/6 item 4), mutant m1: the removal of the stale temporary fails (a
+/// The removal of the stale temporary fails (a
 /// directory, also for root), so the write fails and no attempt is minted.
 #[test]
 fn a_failed_list_write_mints_no_attempt() {
@@ -131,7 +128,7 @@ fn a_failed_list_write_mints_no_attempt() {
     let before = fs::read(&list).expect("the list");
     let mut temporary = list.as_os_str().to_owned();
     temporary.push(".tmp");
-    fs::create_dir(PathBuf::from(temporary)).expect("a directory at the temporary");
+    crate::test_files::create_dir(PathBuf::from(temporary)).expect("a directory at the temporary");
 
     let recorded = record_attempt(lock.sibling_target(SiblingFile::AttemptList), prepared(2));
 
@@ -142,7 +139,6 @@ fn a_failed_list_write_mints_no_attempt() {
     assert_eq!(fs::read(&list).expect("kept"), before);
 }
 
-/// P4, mutant m3.
 #[test]
 fn a_second_attempt_keeps_the_first_entry() {
     let (_directory, mut lock, list) = locked_profile();
@@ -166,7 +162,6 @@ fn a_second_attempt_keeps_the_first_entry() {
     );
 }
 
-/// P5, mutant m4.
 #[test]
 fn a_full_attempt_list_refuses_a_new_attempt() {
     let (_directory, mut lock, list) = locked_profile();
@@ -180,7 +175,7 @@ fn a_full_attempt_list_refuses_a_new_attempt() {
     assert_eq!(record(&mut lock, 3), Err(RecordAttemptError::Duplicate));
 }
 
-/// Review SL-PS967 item 3, mutant sl3: a prepared name of 0 or of more than 4096
+/// A prepared name of 0 or of more than 4096
 /// bytes is refused before the write, whether the list is absent or holds an
 /// entry, and the file stays as it was.
 #[test]
@@ -207,12 +202,11 @@ fn a_prepared_name_outside_the_length_bound_is_refused_with_nothing_written() {
     }
 }
 
-/// P6, mutant m6.
 #[test]
 fn a_malformed_attempt_list_is_refused_and_kept_byte_for_byte() {
     let (_directory, mut lock, list) = locked_profile();
     let malformed = encoded(1, 2, &[e(1, b"a"), e(1, b"a")]);
-    fs::write(&list, &malformed).expect("plant");
+    crate::test_files::write(&list, &malformed).expect("plant");
 
     assert_eq!(record(&mut lock, 1), Err(RecordAttemptError::Malformed));
     assert_eq!(fs::read(&list).expect("kept"), malformed);
@@ -224,7 +218,6 @@ fn a_malformed_attempt_list_is_refused_and_kept_byte_for_byte() {
     assert_eq!(fs::read(&list).expect("kept"), malformed);
 }
 
-/// P7, mutant m7.
 #[test]
 fn the_raw_mutators_refuse_the_attempt_list_target() {
     let (_directory, mut lock, list) = locked_profile();
@@ -246,7 +239,6 @@ fn the_raw_mutators_refuse_the_attempt_list_target() {
     assert_eq!(fs::read(&list).expect("kept"), before);
 }
 
-/// P8.
 #[test]
 fn record_attempt_refuses_a_target_of_another_role() {
     let (directory, mut lock, _list) = locked_profile();
@@ -271,7 +263,7 @@ fn record_attempt_refuses_a_target_of_another_role() {
     assert_eq!(after, before, "no file appears");
 }
 
-/// P9: the last entry takes the file and its temporaries with it; an absent list
+/// The last entry takes the file and its temporaries with it; an absent list
 /// and a name that is not listed change nothing.
 #[test]
 fn retiring_the_last_entry_removes_the_file() {
@@ -287,7 +279,7 @@ fn retiring_the_last_entry_removes_the_file() {
     let mut temporary = list.as_os_str().to_owned();
     temporary.push(".tmp-3");
     let temporary = PathBuf::from(temporary);
-    fs::write(&temporary, b"left by a crash").expect("plant");
+    crate::test_files::write(&temporary, b"left by a crash").expect("plant");
 
     retire(&mut lock, &[name(2)]).expect("the last goes");
 
@@ -296,7 +288,6 @@ fn retiring_the_last_entry_removes_the_file() {
     retire(&mut lock, &[]).expect("an absent list is a sweep");
 }
 
-/// P10.
 #[cfg(unix)]
 #[test]
 fn the_attempt_list_file_is_owner_only() {

@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The closed set of operations that publish the own `DeviceList`, each with
-//! the witness of its own gate carried by type (card PS-816, H3).
+//! the witness of its own gate carried by type.
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    identity_records::AccountKeys,
-    local_protection::MonotonicClock,
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
+    identity_records::AccountKeys, local_protection::MonotonicClock,
 };
 
 use crate::{
@@ -40,6 +37,66 @@ pub(crate) struct LinkingWindow<'a> {
     pub(crate) deadline: Deadline,
 }
 
+/// The witness of the keep of a revocation the user confirmed (ADR 0027
+/// section 2.3, rows "Revoking a device" and "A standby device revoking its
+/// own key"): it names the one key the keep may find revoked as
+/// the intended change of the operation, besides the failure-rule tombstones.
+///
+/// Only [`OwnListOperation::spend`] makes one, from the [`SpentAuthorization`]
+/// the operation carries; the fields are private, and it has no `Debug`,
+/// `Clone`, `Copy` or `Default`, so a received path and a signing path that
+/// skipped the password confirmation cannot pass one to the keep.
+pub(crate) struct RevocationWitness {
+    revokes: Revokes,
+}
+
+/// Which key the witness stands for.
+enum Revokes {
+    /// The key of another device the user chose.
+    Sibling(DeviceAuthPublicKey),
+    /// The own key of the profile: the user removes this device.
+    ThisDevice,
+}
+
+impl RevocationWitness {
+    /// Spends `spent` for `subject` and makes the witness of the revocation of
+    /// `revokes`.
+    fn spend(
+        spent: SpentAuthorization,
+        subject: &OwnListSubject<'_>,
+        revokes: Revokes,
+    ) -> Result<Self, super::OwnListError> {
+        spend_authorization(spent, subject)?;
+        Ok(Self { revokes })
+    }
+
+    /// The key the revocation revokes: the chosen key of another device, or
+    /// `own_key`, the device key of this profile.
+    pub(crate) const fn key<'a>(
+        &'a self,
+        own_key: &'a DeviceAuthPublicKey,
+    ) -> &'a DeviceAuthPublicKey {
+        match &self.revokes {
+            Revokes::Sibling(key) => key,
+            Revokes::ThisDevice => own_key,
+        }
+    }
+
+    /// Whether this is the removal of this device.
+    pub(crate) const fn removes_this_device(&self) -> bool {
+        matches!(self.revokes, Revokes::ThisDevice)
+    }
+
+    /// A witness for the unit tests of the keep: the revocation of `key`, or
+    /// of this device's own key for `None`. The product has no such call.
+    #[cfg(test)]
+    pub(crate) fn for_test(key: Option<DeviceAuthPublicKey>) -> Self {
+        Self {
+            revokes: key.map_or(Revokes::ThisDevice, Revokes::Sibling),
+        }
+    }
+}
+
 /// What a publication of the own `DeviceList` does.
 pub(crate) enum OwnListOperation<'a> {
     /// Step four of a linking: lists the key of `offered`, inside the LV10
@@ -66,7 +123,7 @@ pub(crate) enum OwnListOperation<'a> {
         /// The typed seed.
         proof: TypedSeedProof,
         /// The device key to list.
-        device_key: &'a DeviceAuthKey,
+        device_key: DeviceAuthPublicKey,
         /// The list the node served when the recovery began.
         first: &'a VerifiedOwnList,
     },
@@ -75,10 +132,12 @@ pub(crate) enum OwnListOperation<'a> {
     RecoveryFinish(TypedSeedProof),
     /// A recovery that gives up: always ends with its key revoked.
     RecoveryGiveUp(TypedSeedProof),
-    /// Reconcile: publishes the join of the served list, the lists in
-    /// `received` and the kept list when it differs from the served list.
-    /// Adds nothing but the offered tombstones.
+    /// Reconcile, behind the gate of spec section 3.2: publishes the join of
+    /// the served list, the lists in `received` and the kept list unless
+    /// nothing is left to sign. Adds nothing but the offered tombstones.
     Reconcile {
+        /// The authorization the caller spent for this account and device.
+        spent: SpentAuthorization,
         /// The lists of the account the caller received that verify.
         received: &'a [VerifiedOwnList],
     },
@@ -96,7 +155,10 @@ pub(crate) enum OwnListOutcome {
         device_id: Option<DeviceId>,
     },
     /// Nothing was published: the node already serves what the operation
-    /// wants (reconcile of an equal join, a key revoked already).
+    /// wants (reconcile with nothing left to sign; a revocation of a key the
+    /// served list shows revoked, when no offered key is recorded, the served
+    /// list holds the devices of the join and the kept list is the served one
+    /// or older: otherwise the join is signed).
     Settled {
         /// The version of the served list.
         version: u64,
@@ -117,10 +179,10 @@ pub(super) enum Work<'a> {
         offered: &'a OfferedListing,
         window: LinkingWindow<'a>,
     },
-    RevokeChosen(DeviceAuthPublicKey),
-    RevokeOwn,
+    /// A revocation the user confirmed, of another device or of this one.
+    Revoke(RevocationWitness),
     Listing {
-        device_key: &'a DeviceAuthKey,
+        device_key: DeviceAuthPublicKey,
     },
     Finish,
     GiveUp,
@@ -144,12 +206,12 @@ impl<'a> OwnListOperation<'a> {
                 vec![fetched.clone(), held.clone()],
             )),
             Self::DeviceRevocation(spent, key) => {
-                spend_authorization(spent, subject)?;
-                Ok((Work::RevokeChosen(key), Vec::new()))
+                let witness = RevocationWitness::spend(spent, subject, Revokes::Sibling(key))?;
+                Ok((Work::Revoke(witness), Vec::new()))
             }
             Self::OwnKeyRevocation(spent) => {
-                spend_authorization(spent, subject)?;
-                Ok((Work::RevokeOwn, Vec::new()))
+                let witness = RevocationWitness::spend(spent, subject, Revokes::ThisDevice)?;
+                Ok((Work::Revoke(witness), Vec::new()))
             }
             Self::RecoveryListing {
                 proof,
@@ -167,7 +229,10 @@ impl<'a> OwnListOperation<'a> {
                 spend_proof(proof, subject)?;
                 Ok((Work::GiveUp, Vec::new()))
             }
-            Self::Reconcile { received } => Ok((Work::Reconcile, received.to_vec())),
+            Self::Reconcile { spent, received } => {
+                spend_authorization(spent, subject)?;
+                Ok((Work::Reconcile, received.to_vec()))
+            }
         }
     }
 }

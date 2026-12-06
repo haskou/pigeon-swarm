@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The per-request stream caps of the linking requests (PS-618, ADR 0025
-//! section 2.5, SL-T610 cases B9, C2, C3 and C8).
+//! The per-request stream caps of the linking requests (ADR 0025 section
+//! 2.5).
 //!
 //! A linking request is an envelope whose first byte is the tag of its body, so
 //! the reader knows its cap from one byte and stops there: a publish stream of
@@ -79,11 +79,11 @@ fn stream_of(first_byte: u8, total: usize) -> Vec<u8> {
 /// What the node codec reads from `bytes`, and how many bytes it took.
 async fn node_reads(bytes: Vec<u8>) -> (WireRequest, u64) {
     let mut wire = Cursor::new(bytes);
-    let read = MailboxV1Codec
+    let read = node_codec()
         .read_request(&protocol(), &mut wire)
         .await
         .unwrap();
-    (read, wire.position())
+    (wire_of(read), wire.position())
 }
 
 /// The error a decode failure of the response side carries.
@@ -194,9 +194,15 @@ async fn a_linking_request_at_its_exact_size_is_read_whole_and_accepted() {
 
 #[tokio::test]
 async fn every_other_first_byte_keeps_the_overall_request_cap() {
-    // B9: the cap of the linking tags does not leak to any other first byte.
+    // B9: the tight caps of the table (linking requests and confirms) do not
+    // leak to any other first byte; the request cap stays the largest kind.
+    let tight: Vec<u8> = caps::TIGHT_REQUEST_CAPS
+        .iter()
+        .map(|(tag, _)| *tag)
+        .collect();
+    assert_eq!(tight, [PUBLISH_TAG, FETCH_TAG, CLOSE_TAG, 0x5a, 0x62, 0x6a]);
     for first_byte in 0..=u8::MAX {
-        if [PUBLISH_TAG, FETCH_TAG, CLOSE_TAG].contains(&first_byte) {
+        if tight.contains(&first_byte) {
             continue;
         }
         let (read, taken) = node_reads(stream_of(first_byte, MAX_REQUEST_BYTES * 2)).await;
@@ -214,7 +220,7 @@ async fn a_put_at_the_overall_cap_is_still_read_whole() {
     // B9: a `Put` is the message that sets MAX_REQUEST_BYTES; its first byte
     // (field 1) is not a linking tag, so the largest legal one is not cut short.
     let request = Request::Put(pigeon_proto::mailbox_v1::Put {
-        mailbox_id: pigeon_proto::mailbox::MailboxId::new([3; 32]),
+        mailbox_id: pigeon_proto::mailbox_id::MailboxId::new([3; 32]),
         blob: vec![0xA5; pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES],
         replica: false,
         proof: pigeon_proto::mailbox_v1::WriteProof {
@@ -235,7 +241,7 @@ async fn an_unknown_field_before_a_publish_body_falls_back_to_the_overall_cap() 
     // C3: the first byte is not a linking tag, so the reader takes the overall
     // cap; the whole message is read (it is shorter) and the decoder refuses
     // it from its first byte, a field before the body, before protobuf reads
-    // it (SL-PS827 item 1), as `Refused`, never as a stream error.
+    // it, as `Refused`, never as a stream error.
     let publish_bytes = publish().encode().unwrap();
     let unknown_field = |length: usize| {
         let mut field = vec![0x7A, 0x80 | u8::try_from(length & 0x7F).unwrap()];
@@ -309,7 +315,10 @@ async fn a_fetch_response_of_one_thousand_nine_hundred_six_bytes_is_refused_by_t
                 .read_response(&protocol(), &mut wire)
                 .await
         } else {
-            MailboxV1Codec.read_response(&protocol(), &mut wire).await
+            node_codec()
+                .read_response(&protocol(), &mut wire)
+                .await
+                .map(Answer::into_response)
         }
         .unwrap_err();
         assert!(
@@ -333,8 +342,10 @@ async fn a_fetch_response_at_its_cap_is_read_whole_and_one_over_is_refused() {
     let response = Response::FetchLinkingBundle {
         bundle: LinkingBundleBytes::new([0x5A; LINKING_BUNDLE_BYTES]),
     };
+    // Padded with field 16 (a two-byte tag), unknown to the response envelope:
+    // field 15 is the intro confirm response (ADR 0021 section 2.12).
     let mut at_cap = response.encode().unwrap();
-    at_cap.extend_from_slice(&[0x7A, 16]);
+    at_cap.extend_from_slice(&[0x82, 0x01, 15]);
     at_cap.resize(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, 0);
     let mut wire = Cursor::new(at_cap);
     let error = MailboxV1ClientCodec

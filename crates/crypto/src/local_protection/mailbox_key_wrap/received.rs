@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The received write key sealed under the root key for the `SQLCipher` store
-//! (ADR 0013 row 30, ADR 0001 \[A30\], card PS-864). The layout, the seal and the
+//! (ADR 0013 row 30, ADR 0001 \[A30\]). The layout, the seal and the
 //! hedged nonce are the ones of the parent module; the kind has its own label
 //! and its own nonce domain, so a record of a received key never opens as an
 //! own write key, nor the other way round, under one root key, mailbox id and
@@ -11,7 +11,7 @@
 //! nonce: `HK` and `R` stay secret, and a repeated `R` with the same scalar and
 //! AAD gives the same nonce only over the same plaintext (ADR 0013 row 30).
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::RootKey;
 use super::super::format::{NONCE_LEN, SEALED_LEN};

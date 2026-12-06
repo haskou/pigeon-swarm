@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The change of the local password through `Profile::change_password` (card
-//! PS-023, flow F05; holder SL-HOLD-PS959 H1): the dispatch by the kind of the key
-//! file, the proof of the current password and factor, and the guarantee that a
-//! failure writes nothing and removes nothing.
+//! The change of the local password through `Profile::change_password` (flow
+//! F05): the dispatch by the kind of the key file, the proof of the current
+//! password and factor, and the guarantee that a failure writes nothing and
+//! removes nothing.
 //!
 //! Real files under a real profile lock, the real Argon2id, HKDF and wraps; the
 //! T1 store is the counting store of `test_environment`, installed on the thread
 //! of the test. A file-system double is used only to fail the one write.
 
+use crate::profile::environment::ProfileEnvironment;
+use crate::profile::environment::kdf_cost_of_this_build;
 use std::path::Path;
 
 use pigeon_crypto::{
@@ -15,13 +17,18 @@ use pigeon_crypto::{
     password::Password,
 };
 use pigeon_platform::keystore::{Availability, FactorSourceError, KeyLossReason, TemporaryReason};
+use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{KeyFile, KeyFiles, PlatformFiles};
 
+use crate::error::{PasswordCause, ProtectionCause, StoreCause};
+
 use super::super::{
-    key_protection::{KeyStoreClass, rewrap_root_key},
+    key_protection::{KeyStoreClass, PasswordChange, rewrap_root_key},
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
+use super::helpers::kind_on_disk;
 use super::*;
+use crate::test_files::sibling;
 
 const NEW_PASSWORD: &str = "a different long passphrase 42";
 const T1_KIND: u8 = 0x10;
@@ -35,30 +42,6 @@ const LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::
 const KEY_FILE: &str = ".rootkey";
 /// The suffix of the T1 locator, `<db>.locator-10`.
 const T1_LOCATOR: &str = ".locator-10";
-
-fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}{suffix}", path.display()))
-}
-
-/// The bytes of every file of the profile directory but its lock file.
-fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
-    file_names(directory)
-        .into_iter()
-        .map(|name| {
-            let bytes = std::fs::read(directory.join(&name)).unwrap();
-            (name, bytes)
-        })
-        .collect()
-}
-
-fn kind_on_disk(path: &Path) -> u8 {
-    KeyFiles::new(path, &PlatformFiles)
-        .unwrap()
-        .read_for_unlock()
-        .unwrap()
-        .0
-        .factor_kind()
-}
 
 /// A T2 profile: the unit store answers `Absent`.
 fn t2_profile(path: &Path) -> Profile {
@@ -95,7 +78,9 @@ fn open_with(
     path: &Path,
     password: &str,
 ) -> Result<Profile, ProfileError> {
-    with_key_store(store, || Profile::open(path, password.as_bytes()))
+    with_key_store(store, || {
+        Profile::open_existing_in(path, password.as_bytes(), &ProfileEnvironment::for_open())
+    })
 }
 
 fn is_raw_output(call: &StoreCall) -> bool {
@@ -113,9 +98,9 @@ fn is_remove(call: &StoreCall) -> bool {
 fn is_wrong_password_or_factor(result: &Result<Profile, ProfileError>) -> bool {
     matches!(
         result,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     )
 }
 
@@ -123,7 +108,6 @@ fn is_wrong_password_or_factor(result: &Result<Profile, ProfileError>) -> bool {
 
 #[test]
 fn a_changed_password_opens_the_profile_with_the_new_password() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -133,7 +117,12 @@ fn a_changed_password_opens_the_profile_with_the_new_password() {
         .change_password(PASSWORD.as_bytes(), NEW_PASSWORD.as_bytes())
         .unwrap();
     drop(profile);
-    let reopened = Profile::open(&path, NEW_PASSWORD.as_bytes()).unwrap();
+    let reopened = Profile::open_existing_in(
+        &path,
+        NEW_PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap();
 
     assert_eq!(
         public_key_of(&reopened),
@@ -145,7 +134,6 @@ fn a_changed_password_opens_the_profile_with_the_new_password() {
 
 #[test]
 fn a_changed_password_refuses_the_old_password() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -155,70 +143,110 @@ fn a_changed_password_refuses_the_old_password() {
         .unwrap();
     drop(profile);
 
-    let refused = Profile::open(&path, PASSWORD.as_bytes());
+    let refused =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
     assert!(is_wrong_password_or_factor(&refused));
 }
 
+/// A change that is refused for its current password or its new password
+/// writes nothing, and where the current password is the one that failed the
+/// old password still opens the profile.
 #[test]
-fn a_wrong_current_password_changes_nothing() {
-    let _memory = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
+fn a_refused_change_changes_nothing() {
+    /// One refused change: what it passes, what refuses it, and whether the
+    /// old password still opens the profile afterwards.
+    struct Case {
+        name: &'static str,
+        current: &'static [u8],
+        new: &'static [u8],
+        is_expected: fn(&ProfileError) -> bool,
+        still_opens: bool,
+    }
+    let cases = [
+        Case {
+            name: "a_wrong_current_password_changes_nothing",
+            current: b"not the password",
+            new: NEW_PASSWORD.as_bytes(),
+            is_expected: |error| {
+                matches!(
+                    error,
+                    ProfileError::Protection(ProtectionCause(
+                        LocalProtectionError::WrongPasswordOrFactor
+                    ))
+                )
+            },
+            still_opens: true,
+        },
+        Case {
+            name: "a_new_password_that_cannot_be_set_changes_nothing",
+            current: PASSWORD.as_bytes(),
+            new: b"",
+            is_expected: |error| {
+                matches!(
+                    error,
+                    ProfileError::Password(PasswordCause(PasswordError::Empty))
+                )
+            },
+            still_opens: false,
+        },
+        Case {
+            name: "a_new_password_that_is_not_utf8_changes_nothing",
+            current: PASSWORD.as_bytes(),
+            new: &[0xff, 0xfe],
+            is_expected: |error| matches!(error, ProfileError::PasswordEncoding),
+            still_opens: false,
+        },
+        Case {
+            name: "a_current_password_that_is_not_utf8_changes_nothing",
+            current: &[0xff, 0xfe],
+            new: NEW_PASSWORD.as_bytes(),
+            is_expected: |error| matches!(error, ProfileError::PasswordEncoding),
+            still_opens: true,
+        },
+    ];
+    for Case {
+        name: case,
+        current,
+        new,
+        is_expected,
+        still_opens,
+    } in cases
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = database_path(&directory);
+        let mut profile = t2_profile(&path);
+        let before = files_of(directory.path());
 
-    let refused = profile.change_password(b"not the password", NEW_PASSWORD.as_bytes());
+        let refused = profile.change_password(current, new);
 
-    assert!(matches!(
-        refused,
-        Err(ProfileError::Protection(
-            LocalProtectionError::WrongPasswordOrFactor
-        ))
-    ));
-    assert_eq!(files_of(directory.path()), before);
-    drop(profile);
-    assert!(Profile::open(&path, PASSWORD.as_bytes()).is_ok());
-}
-
-#[test]
-fn a_new_password_that_cannot_be_set_changes_nothing() {
-    let _memory = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
-
-    let refused = profile.change_password(PASSWORD.as_bytes(), b"");
-
-    assert!(matches!(
-        refused,
-        Err(ProfileError::Password(PasswordError::Empty))
-    ));
-    assert_eq!(files_of(directory.path()), before);
-}
-
-#[test]
-fn a_new_password_that_is_not_utf8_changes_nothing() {
-    let _memory = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
-
-    let refused = profile.change_password(PASSWORD.as_bytes(), &[0xff, 0xfe]);
-
-    assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
-    assert_eq!(files_of(directory.path()), before);
+        assert!(
+            refused.as_ref().err().is_some_and(is_expected),
+            "{case}: {:?}",
+            refused.err()
+        );
+        assert_eq!(files_of(directory.path()), before, "{case}");
+        if still_opens {
+            drop(profile);
+            assert!(
+                Profile::open_existing_in(
+                    &path,
+                    PASSWORD.as_bytes(),
+                    &ProfileEnvironment::for_open()
+                )
+                .is_ok(),
+                "{case}: the old password still opens the profile"
+            );
+        }
+    }
 }
 
 #[test]
 fn a_failed_key_file_write_keeps_the_old_password_valid() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
     let before = files_of(directory.path());
-    let failing = WritesFail::new(true);
+    let failing = Forwarding(WritesFail::new(true));
 
     let failed = profile.change_password_in(
         PASSWORD.as_bytes(),
@@ -227,13 +255,25 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
         &Environment::without_raise(),
     );
 
-    assert!(matches!(failed, Err(ProfileError::Store(_))));
+    assert!(
+        matches!(
+            failed,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(
+                std::io::ErrorKind::Other
+            ))))
+        ),
+        "{failed:?}"
+    );
     assert_eq!(files_of(directory.path()), before);
     drop(profile);
-    assert!(Profile::open(&path, PASSWORD.as_bytes()).is_ok());
-    assert!(is_wrong_password_or_factor(&Profile::open(
+    assert!(
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+            .is_ok()
+    );
+    assert!(is_wrong_password_or_factor(&Profile::open_existing_in(
         &path,
-        NEW_PASSWORD.as_bytes()
+        NEW_PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open()
     )));
 }
 
@@ -241,7 +281,6 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
 
 #[test]
 fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -276,7 +315,6 @@ fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator(
 
 #[test]
 fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -294,7 +332,6 @@ fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
 
 #[test]
 fn a_t1_change_with_a_wrong_password_changes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -304,9 +341,9 @@ fn a_t1_change_with_a_wrong_password_changes_nothing() {
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     ));
     assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.count(is_remove), 0);
@@ -314,7 +351,6 @@ fn a_t1_change_with_a_wrong_password_changes_nothing() {
 
 #[test]
 fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong_password() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -326,9 +362,9 @@ fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     ));
     assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.count(is_remove), 0);
@@ -336,7 +372,6 @@ fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong
 
 #[test]
 fn a_temporary_store_at_a_change_writes_nothing_removes_nothing_and_says_retry() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -354,7 +389,6 @@ fn a_temporary_store_at_a_change_writes_nothing_removes_nothing_and_says_retry()
 
 #[test]
 fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -372,7 +406,6 @@ fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
 
 #[test]
 fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -382,8 +415,25 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Password(PasswordError::Empty))
+        Err(ProfileError::Password(PasswordCause(PasswordError::Empty)))
     ));
+    assert_eq!(store.calls(), calls_before);
+}
+
+#[test]
+fn a_t1_current_password_that_is_not_utf8_asks_the_store_nothing_and_changes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let (mut profile, store) = t1_profile(&path);
+    let before = files_of(directory.path());
+    let calls_before = store.calls();
+
+    let refused = with_key_store(&store, || {
+        profile.change_password(&[0xff, 0xfe], NEW_PASSWORD.as_bytes())
+    });
+
+    assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
+    assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.calls(), calls_before);
 }
 
@@ -392,7 +442,7 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
 /// The key file and locator of a T1 profile at `path`, for the dispatch tests
 /// that call the re-wrap without any file write.
 fn key_file_and_locator_of(path: &Path) -> (KeyFile, Option<pigeon_store::key_files::Locator>) {
-    KeyFiles::new(path, &PlatformFiles)
+    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap()
@@ -407,7 +457,6 @@ fn passwords() -> (Password, Password) {
 
 #[test]
 fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (profile, store) = t1_profile(&path);
@@ -420,7 +469,10 @@ fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
         rewrap_root_key(
             &key_file,
             None,
-            (&current, &new),
+            &PasswordChange {
+                current: &current,
+                new: &new,
+            },
             &Environment::without_raise(),
         )
     })
@@ -433,7 +485,6 @@ fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
 
 #[test]
 fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     drop(t2_profile(&path));
@@ -447,7 +498,10 @@ fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
         rewrap_root_key(
             &key_file,
             None,
-            (&current, &new),
+            &PasswordChange {
+                current: &current,
+                new: &new,
+            },
             &Environment::without_raise(),
         )
     })
@@ -456,9 +510,9 @@ fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::Factor(
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
             pigeon_crypto::factor::FactorError::Temporary(TemporaryReason::WrongAdapter)
-        ))
+        )))
     ));
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }

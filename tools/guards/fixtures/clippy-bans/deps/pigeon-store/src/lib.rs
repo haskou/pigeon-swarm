@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The item path of `pigeon_store` that `crates/*/clippy.toml` bans (PS-868).
+//! The item path of `pigeon_store` that `crates/*/clippy.toml` bans.
 
 /// `pigeon_store::database`.
 pub mod database {

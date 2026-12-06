@@ -3,10 +3,9 @@
 //! is `RIFF`, a size field, `WEBP`, one `VP8 ` chunk, a zero pad byte when the
 //! chunk size is odd, and nothing else.
 //!
-//! Ported from the PS-303 harness parser (`riff.rs`), which was throwaway code.
-//! The two changes: the pad byte error is split in "missing" and "not zero",
-//! and the size arithmetic uses checked conversions so it is exact on 32-bit
-//! targets such as `wasm32`.
+//! The pad byte error is split in "missing" and "not zero", and the size
+//! arithmetic uses checked conversions so it is exact on 32-bit targets such as
+//! `wasm32`.
 
 use super::error::ReceivedWebpError as Error;
 

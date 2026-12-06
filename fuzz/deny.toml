@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # cargo-deny policy of the fuzz harness workspace (fuzz/, docs/security/fuzzing.md), run by
-# `just fuzz-check` (tools/dev/fuzz/check.sh). The [licenses] section is the root one plus one exception:
-# NCSA for `libfuzzer-sys` only. Sources: crates.io only. Duplicate versions warn: the workspace is not a
-# product, and its zbus closure is pinned equal to the product one by tools/dev/fuzz/checks.sh.
+# `just fuzz-check` (tools/dev/fuzz/check.sh). The [licenses] section is the root one plus one
+# exception: NCSA for `libfuzzer-sys` only (the `sqlcipher-src` exception is the root one). Sources:
+# crates.io and the two git repositories the root allows. Duplicate versions warn: the workspace is
+# not a product, and its zbus closure is pinned equal to the product one by tools/dev/fuzz/checks.sh.
 
 [graph]
 all-features = true
@@ -10,13 +11,17 @@ all-features = true
 [advisories]
 unmaintained = "workspace"
 yanked = "warn"
+# The same entry as the root deny.toml. An ignore entry that no longer matches the lock
+# fails the check, so it goes in the same change that drops the affected version.
+unused-ignored-advisory = "deny"
+# Every ignored advisory needs an ID, a reason and a tracked follow-up.
 ignore = []
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under
 # AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
 # SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
-# Adding a licence here needs a technical-director review.
+# A licence is added here only after its terms are checked against AGPL-3.0-only.
 allow = [
     "AGPL-3.0-only",
     "GPL-3.0-only",
@@ -45,6 +50,12 @@ confidence-threshold = 0.93
 # The list is written ahead of the dependencies that will need it.
 unused-allowed-license = "allow"
 
+# `sqlcipher-src`: the same exception as the root `deny.toml`, with its reason there (the SQLCipher and
+# SQLite sources of `pigeon-store`, which `pigeon-sdk` brings in for the decoder targets).
+[[licenses.exceptions]]
+crate = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
+
 # libFuzzer (LLVM) is under NCSA. Allowed for the fuzz harness only: it is a test tool, never linked
 # into a product artefact, and NCSA is a permissive licence compatible with AGPL-3.0-only.
 [[licenses.exceptions]]
@@ -65,3 +76,9 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The same two repositories as the root `deny.toml`: libsignal at the pinned revision of
+# `pigeon-crypto`, and the spqr crate libsignal-protocol pulls from Signal's repository.
+allow-git = [
+    "https://github.com/signalapp/libsignal",
+    "https://github.com/signalapp/SparsePostQuantumRatchet",
+]

@@ -8,12 +8,12 @@
 //! [`MailboxReadAuth`](crate::read_auth::MailboxReadAuth) is the reader of
 //! `/pigeon/mailbox/1`, under the mailbox key (`pigeon.mailbox-read.v1`,
 //! ADR 0021 section 2.4). The `DenyAll` implementation that served the retired
-//! `/pigeon/mailbox/0` is gone with it (PS-585).
+//! `/pigeon/mailbox/0` is gone with it.
 
 use std::fmt;
 
 use libp2p::PeerId;
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
 /// What the port is told about one `Get`.
 ///

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (CR-PS011-r3 #3): `include!` inside a `macro_rules!`
+# Adversarial fixture: `include!` inside a `macro_rules!`
 # body in src/a/b/c/m.rs, invoked from src/lib.rs. rustc resolves the path
 # from the invocation (src/), so "../../../x.rs" is the workspace root's
 # x.rs; the guard resolved it from src/a/b/c/ (the decoy src/x.rs).

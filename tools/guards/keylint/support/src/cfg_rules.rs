@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The closed set of `cfg` predicates the key adapter may use (PS-796 criterion 11, SL-PS785-rescope):
+//! The closed set of `cfg` predicates the key adapter may use:
 //! `test`, the feature `test-support`, and `pigeon_keys_audit` in one fixed place, combined with `all`,
 //! `any` and `not`. Any other predicate (`debug_assertions`, `target_os`, another feature, an
 //! unreadable form) makes a branch of the adapter that only some builds compile, and a branch that the
 //! four analysed units (default or all features, normal or `--test`) do not all see is a branch the
 //! lint cannot vouch for. The default-feature workspace runs are unified with `test-support` through the
 //! dev-dependency of the crate on itself; the shipped branch `not(feature = "test-support")` is compiled by
-//! the audit pass of the library alone and by the product rows (PS-964).
+//! the audit pass of the library alone and by the product rows.
 //!
 //! The driver turns the token stream of every `cfg(...)`, `cfg_attr(...)` and `cfg!(...)` it finds in a
 //! file of `src/keys` (parsed with the compiler's parser, every branch, also macro bodies) into text and
@@ -167,7 +167,7 @@ pub enum Follower {
     Other,
 }
 
-/// Positive rule for the identifiers `cfg` and `cfg_attr` (PS-796 SL-PS796-r4 N1): in every token stream
+/// Positive rule for the identifiers `cfg` and `cfg_attr`: in every token stream
 /// of `src/keys` (attribute arguments, macro arguments, `macro_rules!` bodies and matchers) each one must
 /// be directly followed by a parenthesis group the closed set can read (`cfg!(...)` only for `cfg`).
 /// Anything else is an error, because the predicate arrives from somewhere this lint cannot read: a
@@ -236,7 +236,7 @@ pub fn is_audit_gate(predicate: &Predicate) -> bool {
     matches!(predicate, Predicate::Not(inner) if **inner == Predicate::Name(AUDIT_ATOM.to_owned()))
 }
 
-/// The lints the gate may switch off, and nothing else (the `disallowed-*` rows of PS-785).
+/// The lints the gate may switch off, and nothing else (the `disallowed-*` rows of `crates/crypto/clippy.toml`).
 pub const GATE_LINTS: [&str; 2] = ["clippy::disallowed_types", "clippy::disallowed_methods"];
 
 /// Judges the rest of a `cfg_attr` (the text after its first top-level comma): exactly one

@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The short fingerprint of a device key (ADR 0001 section 2.10, card PS-811).
+//! The short fingerprint of a device key (ADR 0001 section 2.10): the first 10
+//! bytes of `SHA-256("pigeon.device-fingerprint.v1" ||
+//! device_auth_public_key)`, written as 16 Crockford base32 symbols
+//! `XXXX-XXXX-XXXX-XXXX`.
 //!
-//! ```text
-//! DeviceFingerprint = first 10 bytes of SHA-256("pigeon.device-fingerprint.v1" || device_auth_public_key (33))
-//! text              = 16 Crockford base32 symbols, written XXXX-XXXX-XXXX-XXXX
-//! ```
-//!
-//! Every own-device notice names the key it is about by its device id and this
-//! fingerprint, and every row of the Devices list shows the fingerprint of its
-//! key (ADR 0027 section 2.4), so the user finds the device a notice names by
-//! reading that device's own row. 80 bits make a rogue key that shows the
-//! fingerprint of a chosen honest device a second preimage of about 2^80 work
-//! (ADR 0001 section 2.10 rule 3).
-//!
-//! The only input is a validated [`DeviceAuthPublicKey`] (ADR 0001 section 2.9
-//! point 4): a second encoding of a point is refused by
-//! [`DeviceAuthPublicKey::from_serialized`] before it can be hashed, so one
-//! device key has one fingerprint. The text is display only; code compares
-//! keys, never fingerprints.
+//! Every own-device notice and every row of the Devices list name a key by it
+//! (ADR 0027 section 2.4); 80 bits make a rogue key that shows a chosen
+//! device's fingerprint a second preimage of about 2^80 work (ADR 0001 section
+//! 2.10 rule 3). The only input is a validated [`DeviceAuthPublicKey`]
+//! ([`DeviceAuthPublicKey::from_serialized`] refuses a second encoding), so one
+//! key has one fingerprint. The text is display only; code compares keys, never
+//! fingerprints. Notes: ADR 0001 section 2.7.4, `device_fingerprint.rs`.
 
 use std::fmt;
 use std::fmt::Write as _;
@@ -41,7 +34,7 @@ pub const DEVICE_FINGERPRINT_LEN: usize = 10;
 pub const DEVICE_FINGERPRINT_SYMBOLS: usize = 16;
 
 /// Crockford's base32 alphabet in value order: no `I`, `L`, `O`, `U` (the
-/// alphabet of the handle suffix, spec section 3.6.4).
+/// alphabet of the handle suffix; ADR 0001 section 2.10.1 rule 4).
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// Bits carried by one symbol.
@@ -53,8 +46,8 @@ const SYMBOL_MASK: u8 = 0x1f;
 /// Bits in one byte.
 const BITS_PER_BYTE: usize = 8;
 
-/// Symbols in one written group, as the handle suffix is written (spec
-/// section 3.6.4).
+/// Symbols in one written group, as the handle suffix is written (ADR 0001
+/// section 2.10.1 rule 4).
 const SYMBOLS_PER_GROUP: usize = 4;
 
 /// Separator between two groups of the text.

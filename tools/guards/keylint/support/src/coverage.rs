@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Unit coverage (SL-PS799 holder, FAIL CLOSED): every workspace member times every target (library,
+//! Unit coverage, fail closed: every workspace member times every target (library,
 //! binaries, tests including the library compiled with `--test`, benches, examples, build scripts)
 //! must file a report in a fresh directory for each feature set. Cargo skips a unit it considers
 //! fresh and then never starts the driver; a missing report is therefore a failure, not a pass.
 
 use crate::report::{AdapterSites, UnitReport};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 /// Which features a `cargo check` run enables.
@@ -16,7 +16,7 @@ pub enum FeatureMode {
     All,
     /// No feature flag: each member's `default` feature and what it enables. The run is still unified: it
     /// builds the dev units, and a member's dev-dependency on itself (`pigeon-crypto` with `test-support`)
-    /// switches that feature on, so the run does not compile `cfg(not(feature = "test-support"))` (PS-964).
+    /// switches that feature on, so the run does not compile `cfg(not(feature = "test-support"))`.
     Default,
 }
 
@@ -42,6 +42,10 @@ pub enum CoverageError {
     /// The metadata text is not the JSON `cargo metadata` prints.
     #[error("cargo metadata output is malformed: {0}")]
     Metadata(String),
+    /// The unit graph text is not the JSON `cargo check --unit-graph` prints, or holds a unit this
+    /// helper cannot judge (`unit_graph`).
+    #[error("cargo unit graph is not usable: {0}")]
+    Graph(String),
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, CoverageError> {
@@ -98,23 +102,56 @@ fn modes(kind: &str, test_harness: bool) -> Vec<Option<bool>> {
     }
 }
 
-/// The names of the workspace members in `metadata` (the output of `cargo metadata --no-deps`), sorted.
-///
-/// # Errors
-/// The metadata is not the expected shape.
-pub fn member_names(metadata: &str) -> Result<Vec<String>, CoverageError> {
+/// A workspace member as `cargo metadata` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberPackage {
+    /// Cargo package name.
+    pub(crate) name: String,
+    /// The folder of the manifest, with its trailing `/`: the base of every entry path.
+    pub(crate) root: String,
+}
+
+/// The workspace members of `metadata` (the output of `cargo metadata --no-deps`), by package id. The id
+/// is the one a unit graph names its packages by, so the two texts are joined on it, never on a name.
+pub(crate) fn member_packages(
+    metadata: &str,
+) -> Result<BTreeMap<String, MemberPackage>, CoverageError> {
     let document: Value = serde_json::from_str(metadata)
         .map_err(|error| CoverageError::Metadata(error.to_string()))?;
     let members: BTreeSet<&str> = array(&document, "workspace_members")?
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    let mut names = BTreeSet::new();
+    let mut found = BTreeMap::new();
     for package in array(&document, "packages")? {
-        if members.contains(text(package, "id")?) {
-            names.insert(text(package, "name")?.to_owned());
+        let id = text(package, "id")?;
+        if !members.contains(id) {
+            continue;
         }
+        let manifest = text(package, "manifest_path")?;
+        let root = manifest
+            .strip_suffix("Cargo.toml")
+            .ok_or_else(|| CoverageError::Metadata(format!("manifest path `{manifest}`")))?;
+        found.insert(
+            id.to_owned(),
+            MemberPackage {
+                name: text(package, "name")?.to_owned(),
+                root: root.to_owned(),
+            },
+        );
     }
+    Ok(found)
+}
+
+/// The names of the workspace members in `metadata` (the output of `cargo metadata --no-deps`), sorted.
+///
+/// # Errors
+/// The metadata is not the expected shape.
+pub fn member_names(metadata: &str) -> Result<Vec<String>, CoverageError> {
+    let names: BTreeSet<String> = member_packages(metadata)?
+        .into_values()
+        .map(|member| member.name)
+        .collect();
     Ok(names.into_iter().collect())
 }
 
@@ -384,7 +421,6 @@ mod tests {
             violations,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
         }
     }
 
@@ -445,7 +481,6 @@ mod either_mode_tests {
             violations: 0,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
         }
     }
 
@@ -487,7 +522,6 @@ mod adapter_site_tests {
                 seen: seen.iter().map(|site| (*site).to_owned()).collect(),
             }),
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
         }
     }
 

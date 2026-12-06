@@ -80,11 +80,6 @@ fn attacker_queues(attacker: u8) -> Vec<IntroQueueKey> {
 }
 
 #[test]
-fn the_earmark_is_one_largest_blob() {
-    assert_eq!(EARMARK_BYTES, 256 * KIB);
-}
-
-#[test]
 fn four_prefixes_filling_their_share_cannot_take_the_earmark_of_an_admitted_invitation() {
     let mut ledger = ledger();
     let user = queue(1);

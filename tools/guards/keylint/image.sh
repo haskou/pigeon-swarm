@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Builds the derived analysis image of the key-type lint driver (PS-796) and prints its tag.
+# Builds the derived analysis image of the key-type lint driver and prints its tag.
 #
-#   bash tools/guards/keylint/image.sh           # prints pigeon-ps796-nightly:<./dev image tag>
+#   bash tools/guards/keylint/image.sh           # prints pigeon-keylint-nightly:<./dev image tag>
 #   ./dev just guards                            # uses it by itself
 #
 # The tag is the tag of the ./dev image. `./dev just guards` (also `ci`, `ci-crate`) selects this image

@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The publish rate of `PublishLinkingBundle` (ADR 0025 §2.6.1 step 6, §2.6.6,
-//! card PS-616): a token bucket per source prefix.
+//! The publish rate of `PublishLinkingBundle` (ADR 0025 §2.6.1 step 6, §2.6.6): a
+//! token bucket per source prefix.
 //!
-//! **One token per publish that got past the cheap checks.** The handler takes
-//! the token at step 6 and spends it whatever the later steps answer, so a
-//! requester pays for every bundle that costs the node more than a length and
-//! time check; the three signatures of step 12 are never reached without a
-//! token. Steps 1 to 5 spend none.
+//! **One token per publish that got past the cheap checks.** The handler takes it at
+//! step 6 and spends it whatever the later steps answer; the three signatures of step
+//! 12 are never reached without a token. Steps 1 to 5 spend none.
 //!
-//! **The map is bounded (ND5).** Only a bucket that is not full is tracked: a
-//! full bucket is the same as no bucket, so a bucket that would be full again
-//! is dropped. At the cap a new source prefix is refused rather than admitted by
-//! evicting the oldest bucket: an attacker rotating prefixes could otherwise
-//! evict a victim's bucket and reset the victim's limit, which would defeat the
-//! rate in exactly the case it matters. The cap is `--max-incoming-connections`
-//! (the total of parked request buckets has its own setting since PS-222), not
-//! a new setting.
+//! **The map is bounded (ND5).** Only a bucket that is not full is tracked. At the cap
+//! a new source prefix is refused rather than admitted by evicting the oldest bucket,
+//! which would let an attacker rotating prefixes reset a victim's limit. The cap is
+//! `--max-incoming-connections`, not a new setting.
 //!
-//! **Integer arithmetic.** A bucket holds *units*: one token is
-//! [`UNITS_PER_TOKEN`] and every millisecond adds `per_hour` units, so the
-//! refill is exact at any rate in the range, never drifts and never rounds.
-//! The clock only moves forward here: a step backwards refills nothing and
-//! does not rewind the bucket.
+//! **Integer arithmetic.** A bucket holds *units*: one token is [`UNITS_PER_TOKEN`]
+//! and every millisecond adds `per_hour` units, so the refill never drifts. The clock
+//! only moves forward: a step backwards refills nothing.
 
 use std::collections::HashMap;
 

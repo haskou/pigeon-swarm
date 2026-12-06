@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the publish rate of device linking (ADR 0025 section 2.6.6,
-//! card PS-616): `--linking-publish-per-hour` and `--linking-publish-burst`.
+//! The flags of the publish rate of device linking (ADR 0025 section 2.6.6):
+//! `--linking-publish-per-hour` and `--linking-publish-burst`.
 //!
 //! Both are validated at start-up by [`Config::validate`]: a value out of range,
 //! or a burst above the hourly rate, stops the node before it opens anything.

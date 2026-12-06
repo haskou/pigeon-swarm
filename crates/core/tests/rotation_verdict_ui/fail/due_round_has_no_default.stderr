@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `DueRound` in the current scope
+ --> tests/rotation_verdict_ui/fail/due_round_has_no_default.rs:6:15
+  |
+6 |     DueRound::default()
+  |               ^^^^^^^ associated function or constant not found in `DueRound`

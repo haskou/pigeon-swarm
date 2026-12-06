@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Struct literals of a key type between the tokens of a macro (PS-439): `assert!`, `vec!`, a
+//! Struct literals of a key type between the tokens of a macro: `assert!`, `vec!`, a
 //! standard macro around the `kem` pair, a literal through a type alias, `Self` in an impl of the pair
 //! type, a pass-through `pass!` macro, and a field value built by `try_into`.
 //!

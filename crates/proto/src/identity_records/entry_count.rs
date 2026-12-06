@@ -1,56 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the decoder counts from the bytes of an identity record before
-//! protobuf runs (PS-838): how many entries the repeated field of an
-//! `IdentityDoc` or a `DeviceList` holds.
+//! protobuf runs: the entries of every repeated field (spec §3.10.1 step 1).
 //!
 //! Why: protobuf collects every entry of a `repeated` field into a `Vec`
-//! before any cap applies, and an empty entry costs two bytes on the wire but a
-//! whole item in memory (a `Vec<u8>` for a network id, a `DeviceEntry` for a
-//! device). A [`MAX_RECORD_BYTES`](super::limits::MAX_RECORD_BYTES) record of
-//! empty entries would make protobuf allocate about 32 000 items, and the
-//! count is checked only after that. Walking the tags first, with the count
-//! checked before the next entry is read, bounds the work to [`MAX_NETWORKS`]
-//! or [`MAX_DEVICE_ENTRIES`] whatever the bytes say.
+//! before any cap applies, and an empty entry costs one or two bytes on the
+//! wire but a whole item in memory. A [`MAX_RECORD_BYTES`](super::limits::MAX_RECORD_BYTES)
+//! record of empty entries would make protobuf allocate tens of thousands of
+//! items before the cap is checked. Walking the tags first, with each count
+//! checked before the next entry is read, bounds the work to the caps
+//! whatever the bytes say.
 //!
-//! Only top-level fields are walked: the contents of an entry are protobuf's
-//! to read. A body the walk cannot read (a varint that does not end, a length
-//! that runs past the body) is refused here and never handed to protobuf.
+//! Only top-level fields are walked, and the values of a packed field: the
+//! contents of an entry are protobuf's to read. A body the walk cannot read
+//! is refused here and never handed to protobuf.
 
 use super::device_fields::DeviceList;
 use super::error::{RecordEncodingError, RecordField};
 use super::fields::IdentityDoc;
-use super::limits::{MAX_DEVICE_ENTRIES, MAX_NETWORKS};
+use super::limits::{MAX_CAPABILITIES, MAX_DEVICE_ENTRIES, MAX_EXTENSIONS, MAX_NETWORKS};
 use super::profile_fields::Profile;
-use crate::one_body::split_length_delimited;
+use crate::one_body::{skip_varint, split_length_delimited};
 
-/// Tag of `IdentityDoc.network_ids` (field 5, wire type 2).
-const NETWORK_ID_TAG: u8 = (5 << 3) | 2;
-/// Tag of `DeviceList.devices` (field 3, wire type 2).
-const DEVICE_ENTRY_TAG: u8 = (3 << 3) | 2;
-/// Tag of `version` (field 2, wire type 0) in both records: the only top-level
-/// varint either message has.
-const VERSION_TAG: u8 = 2 << 3;
-/// Most bytes a protobuf varint has (it holds 64 bits, seven per byte).
-const MAX_VARINT_BYTES: usize = 10;
-
-/// The top-level tags of `IdentityDoc` other than `version` and the counted
-/// `network_ids`, each wire type 2: `account_id` (1), `identity_public_key`
-/// (3), `identity_pq_public_key` (4), `classical_signature` (6) and
-/// `post_quantum_signature` (7).
-const IDENTITY_DOC_SINGULAR_TAGS: &[u8] = &[
-    (1 << 3) | 2,
-    (3 << 3) | 2,
-    (4 << 3) | 2,
-    (6 << 3) | 2,
-    (7 << 3) | 2,
-];
-
-/// The top-level tags of `DeviceList` other than `version` and the counted
-/// `devices`, each wire type 2: `account_id` (1), `classical_signature` (4) and
-/// `post_quantum_signature` (5).
-const DEVICE_LIST_SINGULAR_TAGS: &[u8] = &[(1 << 3) | 2, (4 << 3) | 2, (5 << 3) | 2];
-
-/// The repeated field a record is counted by: its tag, its cap and the field a
+/// A repeated field whose entries the walk counts: its cap and the field a
 /// refusal names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CountedList {
@@ -58,22 +29,20 @@ pub(super) enum CountedList {
     NetworkIds,
     /// `DeviceList.devices`, capped at [`MAX_DEVICE_ENTRIES`].
     Devices,
+    /// The packed `capabilities` of every record, capped at [`MAX_CAPABILITIES`].
+    Capabilities,
+    /// The `extensions` of every record, capped at [`MAX_EXTENSIONS`].
+    Extensions,
 }
 
 impl CountedList {
-    /// The tag the walk counts, read from the message definition.
-    const fn tag(self) -> u8 {
-        match self {
-            Self::NetworkIds => NETWORK_ID_TAG,
-            Self::Devices => DEVICE_ENTRY_TAG,
-        }
-    }
-
-    /// The cap the spec sets for the list.
+    /// The cap the spec sets for the list (spec §3.10.3).
     const fn cap(self) -> usize {
         match self {
             Self::NetworkIds => MAX_NETWORKS,
             Self::Devices => MAX_DEVICE_ENTRIES,
+            Self::Capabilities => MAX_CAPABILITIES,
+            Self::Extensions => MAX_EXTENSIONS,
         }
     }
 
@@ -82,80 +51,177 @@ impl CountedList {
         match self {
             Self::NetworkIds => RecordField::NetworkIds,
             Self::Devices => RecordField::Devices,
+            Self::Capabilities => RecordField::Capabilities,
+            Self::Extensions => RecordField::Extensions,
         }
     }
 
-    /// The record's other top-level tags, all length-delimited: `version` is
-    /// the walk's one varint and is not in this list.
-    const fn singular_tags(self) -> &'static [u8] {
+    /// The slot of the list's running count.
+    const fn slot(self) -> usize {
         match self {
-            Self::NetworkIds => IDENTITY_DOC_SINGULAR_TAGS,
-            Self::Devices => DEVICE_LIST_SINGULAR_TAGS,
+            Self::NetworkIds => 0,
+            Self::Devices => 1,
+            Self::Capabilities => 2,
+            Self::Extensions => 3,
         }
     }
 }
 
-/// The record types whose body is walked before protobuf, with the list each
-/// one counts.
+/// How the walk reads one top-level field of a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FieldShape {
+    /// A varint (`version`, `format`): skipped.
+    Varint,
+    /// A singular length-delimited field: skipped.
+    Bytes,
+    /// One entry of a repeated length-delimited field: counted, then skipped.
+    Entry(CountedList),
+    /// A packed run of varints: each value counted.
+    Packed(CountedList),
+}
+
+/// The tag of field `number` with wire type `wire_type` (one byte: every
+/// field number of the records is below 16). The wire type (0 to 7) fills the
+/// three low bits that the shift leaves zero, so the sum is the protobuf
+/// `(number << 3) | wire_type`.
+const fn tag(number: u8, wire_type: u8) -> u8 {
+    (number << 3) + wire_type
+}
+
+const VARINT: u8 = 0;
+const LENGTH_DELIMITED: u8 = 2;
+
+/// The record types whose body is walked before protobuf: the shape of every
+/// top-level tag of the message (`identity.proto`); any other tag is refused.
 pub(super) trait EntryCounted {
-    /// The record's one repeated field, or `None` when every field is singular
-    /// ([`Profile`]).
-    const COUNTED: Option<CountedList>;
+    /// Each top-level tag of the record with how the walk reads it.
+    const FIELDS: &'static [(u8, FieldShape)];
 }
 
 impl EntryCounted for IdentityDoc {
-    const COUNTED: Option<CountedList> = Some(CountedList::NetworkIds);
+    const FIELDS: &'static [(u8, FieldShape)] = &[
+        (tag(1, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(2, VARINT), FieldShape::Varint),
+        (tag(3, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(4, LENGTH_DELIMITED), FieldShape::Bytes),
+        (
+            tag(5, LENGTH_DELIMITED),
+            FieldShape::Entry(CountedList::NetworkIds),
+        ),
+        (tag(6, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(7, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(8, VARINT), FieldShape::Varint),
+        (
+            tag(9, LENGTH_DELIMITED),
+            FieldShape::Packed(CountedList::Capabilities),
+        ),
+        (
+            tag(10, LENGTH_DELIMITED),
+            FieldShape::Entry(CountedList::Extensions),
+        ),
+    ];
 }
 
 impl EntryCounted for DeviceList {
-    const COUNTED: Option<CountedList> = Some(CountedList::Devices);
+    const FIELDS: &'static [(u8, FieldShape)] = &[
+        (tag(1, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(2, VARINT), FieldShape::Varint),
+        (
+            tag(3, LENGTH_DELIMITED),
+            FieldShape::Entry(CountedList::Devices),
+        ),
+        (tag(4, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(5, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(6, VARINT), FieldShape::Varint),
+        (
+            tag(7, LENGTH_DELIMITED),
+            FieldShape::Packed(CountedList::Capabilities),
+        ),
+        (
+            tag(8, LENGTH_DELIMITED),
+            FieldShape::Entry(CountedList::Extensions),
+        ),
+        (tag(9, VARINT), FieldShape::Varint),
+        (tag(10, VARINT), FieldShape::Varint),
+    ];
 }
 
 impl EntryCounted for Profile {
-    const COUNTED: Option<CountedList> = None;
+    const FIELDS: &'static [(u8, FieldShape)] = &[
+        (tag(1, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(2, VARINT), FieldShape::Varint),
+        (tag(3, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(4, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(5, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(6, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(7, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(8, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(9, LENGTH_DELIMITED), FieldShape::Bytes),
+        (tag(10, VARINT), FieldShape::Varint),
+        (
+            tag(11, LENGTH_DELIMITED),
+            FieldShape::Packed(CountedList::Capabilities),
+        ),
+        (
+            tag(12, LENGTH_DELIMITED),
+            FieldShape::Entry(CountedList::Extensions),
+        ),
+        (tag(13, LENGTH_DELIMITED), FieldShape::Bytes),
+    ];
 }
 
-/// Counts the entries of `list` in the record body `body` and refuses the
-/// first entry past its cap, before protobuf reads anything.
+/// Counts the entries of every repeated field in the record body `body`, read
+/// by `fields`, and refuses the first entry past its cap before protobuf
+/// reads anything.
 ///
-/// The count is checked when an entry's tag is read, before the entry is read,
-/// so the walk stops at entry cap + 1 whatever follows it, and every field is
-/// read through [`split_length_delimited`], so a cut-short or padded field is
-/// refused and nothing indexes past the end. Fields in any order pass here;
-/// the canonical re-encode check after protobuf refuses an order the encoder
-/// never writes, and an unknown tag is refused here as
-/// [`RecordEncodingError::NotCanonical`], the error the re-encode check would
-/// give it.
+/// A count is checked when an entry is reached, before it is read, so the walk
+/// stops at cap + 1 whatever follows. Fields in any order pass here; the
+/// canonical re-encode check after protobuf refuses an order the encoder never
+/// writes, and an unknown tag is refused here as
+/// [`RecordEncodingError::NotCanonical`], the error that check would give it.
 ///
 /// # Errors
 /// [`RecordEncodingError::TooManyEntries`] naming the list, with the count at
-/// the refusal (cap + 1); [`RecordEncodingError::NotCanonical`] for a tag that
-/// is not a top-level field of the record or a length varint that is padded;
-/// [`RecordEncodingError::Malformed`] for a varint that does not end or does
-/// not fit 64 bits, or a field that runs past the body.
+/// the refusal (cap + 1); [`RecordEncodingError::NotCanonical`] for a tag the
+/// record does not define or a padded length; [`RecordEncodingError::Malformed`]
+/// for a varint that does not end or does not fit 64 bits, or a field that runs
+/// past the body.
 pub(super) fn check_entry_counts(
-    list: CountedList,
+    fields: &[(u8, FieldShape)],
     body: &[u8],
 ) -> Result<(), RecordEncodingError> {
-    let mut count = 0_usize;
+    let mut counts = [0_usize; 4];
     let mut rest = body;
     while let Some((&tag, after_tag)) = rest.split_first() {
-        rest = if tag == list.tag() {
-            count_entry(&mut count, list)?;
-            length_delimited(after_tag)?
-        } else if tag == VERSION_TAG {
-            skip_varint(after_tag)?
-        } else if list.singular_tags().contains(&tag) {
-            length_delimited(after_tag)?
-        } else {
-            return Err(RecordEncodingError::NotCanonical);
+        let shape = fields
+            .iter()
+            .find(|(known, _)| *known == tag)
+            .map(|(_, shape)| *shape)
+            .ok_or(RecordEncodingError::NotCanonical)?;
+        rest = match shape {
+            FieldShape::Varint => skip_varint(after_tag)?,
+            FieldShape::Bytes => split_length_delimited(after_tag)?.1,
+            FieldShape::Entry(list) => {
+                count_entry(&mut counts, list)?;
+                split_length_delimited(after_tag)?.1
+            }
+            FieldShape::Packed(list) => {
+                let (mut values, after_field) = split_length_delimited(after_tag)?;
+                while !values.is_empty() {
+                    count_entry(&mut counts, list)?;
+                    values = skip_varint(values)?;
+                }
+                after_field
+            }
         };
     }
     Ok(())
 }
 
-/// Counts one more entry, refusing it when the count is already at the cap.
-fn count_entry(count: &mut usize, list: CountedList) -> Result<(), RecordEncodingError> {
+/// Counts one more entry of `list`, refusing it when the count is already at
+/// the cap.
+fn count_entry(counts: &mut [usize; 4], list: CountedList) -> Result<(), RecordEncodingError> {
+    let count = &mut counts[list.slot()];
     if *count >= list.cap() {
         return Err(RecordEncodingError::TooManyEntries {
             field: list.field(),
@@ -165,27 +231,6 @@ fn count_entry(count: &mut usize, list: CountedList) -> Result<(), RecordEncodin
     }
     *count += 1;
     Ok(())
-}
-
-/// The bytes after a length-delimited field whose tag has just been read.
-fn length_delimited(after_tag: &[u8]) -> Result<&[u8], RecordEncodingError> {
-    let (_contents, after_field) = split_length_delimited(after_tag)?;
-    Ok(after_field)
-}
-
-/// The bytes after the varint of `version`. A padded varint passes here: the
-/// canonical re-encode check after protobuf refuses it.
-fn skip_varint(bytes: &[u8]) -> Result<&[u8], RecordEncodingError> {
-    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
-        if byte & 0x80 == 0 {
-            // The tenth byte holds bit 63 only; more would not fit 64 bits.
-            if index == MAX_VARINT_BYTES - 1 && byte & 0x7F > 1 {
-                return Err(RecordEncodingError::Malformed);
-            }
-            return Ok(bytes.get(index + 1..).unwrap_or_default());
-        }
-    }
-    Err(RecordEncodingError::Malformed)
 }
 
 #[cfg(test)]

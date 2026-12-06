@@ -1,0 +1,579 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Runner probe. It measures the standard GitHub runners
+# (x64 and arm64) before any CI time estimate is trusted. It runs on a push to
+# `probe/runner` and on nothing else: that branch is outside the branch list of
+# the CI workflow, so a probe push never starts the gate and never saves a cache.
+# Every row goes to the job summary; nothing is published and no secret is read.
+#
+# Rules this file keeps:
+#   - the token is read-only (`contents: read`) and no checkout keeps it
+#     (`persist-credentials: false`);
+#   - the one cache is restore-only (`save-if: false`, `cache-bin: false`): the probe
+#     never seeds a cache and never restores a binary over the verified tools;
+#   - every job has `timeout-minutes` and every timed row runs under
+#     `timeout -k 1m 45m` (exit 124 is a TIMEOUT row, a result: that leg is above the
+#     45 minute row bound);
+#   - no secrets, and the summary never dumps the environment (only named values);
+#   - every action is pinned by its full commit SHA (the tag is in the comment), and
+#     install-action has `fallback: none`, so a tool comes only from its manifest
+#     with the manifest's sha256.
+#
+# The workflow is a serial measurement, not a CI job: the 30 minute cap of the CI
+# jobs does not bind it, because it stacks the cold legs that
+# CI runs in parallel jobs. The native work is split in two jobs so that the last rows
+# (the tamper row among them) are not lost to one job timeout. Cost: 4 native jobs
+# (2 legs x 2 jobs) of 120 minutes and 2 docker jobs of 90 minutes, so at most
+# 4 x 120 + 2 x 90 = 660 runner minutes per push (33 percent of the 2,000 monthly
+# minutes); the bill is the real run time, and a hung row costs at most 45. One push
+# is budgeted; a second needs a read of the minutes already used this month first
+# and counts toward the cap of 18 CI runs a month.
+#
+# The build environment is the one the CI jobs use, so the numbers are the numbers
+# of the real jobs.
+name: probe
+
+on:
+  push:
+    branches:
+      - probe/runner
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-runner
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+# `bash` here is `bash -eo pipefail`: a command that fails in a `$(...)` or a pipe
+# ends the step. Every substitution below that may fail on a cold runner (no target
+# directory, no match) therefore ends in `|| true`, and every measurement step has
+# `if: ${{ !cancelled() }}`, so one failed step never skips the rows after it.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The test graph as the CI test jobs build it: cold and warm build, doc, the nextest
+  # archive and one baseline run, the warm node build.
+  native-build:
+    name: native-build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the probe helpers
+        run: |
+          cat > "$RUNNER_TEMP/probe-lib.sh" <<'LIB'
+          # Appends to the job summary of the current step.
+          probe_summary() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          # Starts a table of timed rows.
+          probe_header() {
+            probe_summary "### $*"
+            probe_summary ''
+            probe_summary '| row | exit | wall s | peak RSS of the largest process MiB |'
+            probe_summary '| --- | --- | --- | --- |'
+          }
+          # probe_block <title> <command...>: the output of a read-only command, folded.
+          probe_block() {
+            local title=$1
+            shift
+            {
+              printf '<details><summary>%s</summary>\n\n```\n' "$title"
+              "$@" 2>&1 || true
+              printf '```\n</details>\n\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          # timed <label> <command...>: runs the command under a 45 minute bound, never
+          # stops the job, writes one row (exit code, wall seconds, peak RSS of the largest
+          # process of the tree; exit 124 is the bound), and remembers a failure for the
+          # last step of the job.
+          timed() {
+            local label=$1 stats start rc=0 rss_kib
+            shift
+            stats=$(mktemp)
+            start=$(date +%s)
+            /usr/bin/time -v -o "$stats" timeout -k 1m 45m "$@" || rc=$?
+            rss_kib=$(awk -F': *' '/Maximum resident set size/ { print $2 }' "$stats" || true)
+            if [ "$rc" -eq 124 ]; then
+              label="$label (TIMEOUT: above the 45 minute row bound)"
+            fi
+            probe_summary "| $label | $rc | $(( $(date +%s) - start )) | $(( ${rss_kib:-0} / 1024 )) |"
+            if [ "$rc" -ne 0 ]; then
+              printf '%s\n' "$label" >> "$RUNNER_TEMP/probe-failures"
+            fi
+            return 0
+          }
+          # probe_df <label>: free space of the two disks a job writes to.
+          probe_df() { probe_block "df after: $*" df -h / /mnt; }
+          LIB
+
+      - name: Host facts
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          # GNU time is needed for the peak RSS column.
+          if [ ! -x /usr/bin/time ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends time
+          fi
+          probe_summary "## native-build, ${{ matrix.os }}"
+          probe_summary "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}, architecture $(uname -m)"
+          probe_block 'df -h / /mnt' df -h / /mnt
+          probe_block 'lsblk' lsblk
+          probe_block 'nproc' nproc
+          probe_block 'lscpu (SMT: threads per core)' lscpu
+          probe_block 'free -m' free -m
+          probe_block 'os-release' cat /etc/os-release
+          probe_block 'userns sysctls' bash -c 'sysctl kernel.unprivileged_userns_clone kernel.apparmor_restrict_unprivileged_userns user.max_user_namespaces 2>&1'
+          probe_block 'unshare -Ur (does an unprivileged user namespace work without a sysctl change)' unshare -Ur id
+          probe_block 'unshare --pid --fork --mount-proc without root' unshare --pid --fork --mount-proc true
+          probe_block 'image tool versions' bash -c 'shellcheck --version; chromium --version; chromium-browser --version; google-chrome --version; chromedriver --version; docker --version; git --version; python3 --version; go version; rustup --version; cargo --version'
+          probe_block 'tools on PATH' bash -c 'for tool in shellcheck chromium chromium-browser google-chrome chromedriver protoc clang cmake pkg-config go just cargo-nextest; do printf "%s: " "$tool"; command -v "$tool" || echo absent; done'
+
+      - name: Native build dependencies and toolchain
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'toolchain and dependencies'
+          timed 'apt: the packages of tools/dev/Dockerfile' bash -c 'sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler clang libclang-dev lld cmake pkg-config golang-go'
+          timed 'rustup: toolchain 1.99.1 with clippy and rustfmt' rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
+          probe_df 'toolchain'
+
+      - name: Install nextest and just
+        if: ${{ !cancelled() }}
+        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        with:
+          tool: nextest@0.9.149,just@1.59.0
+          fallback: none
+
+      - name: Workspace build, cold and warm
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'workspace build at CARGO_BUILD_JOBS=2, debug=0'
+          timed 'cargo fetch --locked' cargo fetch --locked
+          timed 'cold: cargo test --workspace --no-run --locked' cargo test --workspace --no-run --locked
+          probe_df 'cold build'
+          # A warm build as rust-cache restores it: registry dependencies stay, the
+          # workspace packages are gone.
+          packages=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '[.packages[] | "-p " + .name] | join(" ")')
+          # shellcheck disable=SC2086
+          cargo clean $packages
+          timed 'warm: cargo test --workspace --no-run --locked' cargo test --workspace --no-run --locked
+          probe_df 'warm build'
+          timed 'cargo doc --workspace --no-deps --locked (RUSTDOCFLAGS=-Dwarnings)' env RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps --locked
+
+      - name: Nextest archive, baseline run with JUnit and per-binary timings
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'nextest at debug=0'
+          # The JUnit file comes from a tool config of the probe: the repository
+          # config is not touched and the default profile is inherited.
+          cat > "$RUNNER_TEMP/probe-nextest.toml" <<'TOML'
+          [profile.probe]
+          inherits = "default"
+
+          [profile.probe.junit]
+          path = "junit.xml"
+          TOML
+          timed 'cargo nextest archive' cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/probe.tar.zst"
+          probe_summary "| archive size, bytes | $(stat -c %s "$RUNNER_TEMP/probe.tar.zst" 2>/dev/null || echo none) | | |"
+          # A tree that has the prebuilt-node recipe runs the tests the way
+          # `just test` does; an older tree builds the node inside the tests. The match
+          # is a `case`, not a pipe: a pipe that ends early fails under pipefail.
+          recipes=" $(just --summary || true) "
+          case "$recipes" in
+            *" node-prebuild "*)
+              timed 'just node-prebuild' just node-prebuild
+              export PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+              ;;
+            *) probe_summary 'no node-prebuild recipe in this tree: the tests build the node themselves' ;;
+          esac
+          timed 'baseline: cargo nextest run (every test, probe profile)' cargo nextest run --workspace --locked --no-tests=pass --no-fail-fast --profile probe --tool-config-file "probe:$RUNNER_TEMP/probe-nextest.toml"
+          probe_df 'baseline run'
+          junit=$(find target/nextest -name junit.xml 2>/dev/null | head -n 1 || true)
+          if [ -n "$junit" ]; then
+            cp "$junit" "$RUNNER_TEMP/probe-junit.xml"
+            python3 - "$junit" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          suites = ET.parse(sys.argv[1]).getroot().iter("testsuite")
+          rows = sorted(((float(s.get("time", "0")), s.get("name"), s.get("tests")) for s in suites), reverse=True)
+          print()
+          print("### test binaries by time (JUnit, the 25 slowest)")
+          print()
+          print("| binary | tests | seconds |")
+          print("| --- | --- | --- |")
+          for seconds, name, tests in rows[:25]:
+              print(f"| {name} | {tests} | {seconds:.1f} |")
+          print(f"| sum of all {len(rows)} binaries | | {sum(r[0] for r in rows):.1f} |")
+          PY
+          else
+            probe_summary 'no junit.xml was written: the tool config was not read'
+            printf '%s\n' 'junit' >> "$RUNNER_TEMP/probe-failures"
+          fi
+
+      - name: Warm node build
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'node build'
+          timed 'warm cargo build --locked -p pigeon-node (non-unified features)' cargo build --locked -p pigeon-node
+          probe_df 'node build'
+
+      - name: Keep the JUnit file
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-native-build-${{ matrix.os }}
+          path: ${{ runner.temp }}/probe-junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Fail the job when a row failed
+        if: ${{ always() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/probe-failures" ]; then
+            echo 'rows that failed (see the summary):' >&2
+            cat "$RUNNER_TEMP/probe-failures" >&2
+            exit 1
+          fi
+
+  # The lint graph and the product builds: the cache-restore and tamper rows first
+  # (right after the fetch, so a late timeout cannot lose them), then the nine clippy
+  # rows, the ui harness-only graph, the release builds.
+  native-lint:
+    name: native-lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the probe helpers
+        run: |
+          cat > "$RUNNER_TEMP/probe-lib.sh" <<'LIB'
+          probe_summary() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          probe_header() {
+            probe_summary "### $*"
+            probe_summary ''
+            probe_summary '| row | exit | wall s | peak RSS of the largest process MiB |'
+            probe_summary '| --- | --- | --- | --- |'
+          }
+          probe_block() {
+            local title=$1
+            shift
+            {
+              printf '<details><summary>%s</summary>\n\n```\n' "$title"
+              "$@" 2>&1 || true
+              printf '```\n</details>\n\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          timed() {
+            local label=$1 stats start rc=0 rss_kib
+            shift
+            stats=$(mktemp)
+            start=$(date +%s)
+            /usr/bin/time -v -o "$stats" timeout -k 1m 45m "$@" || rc=$?
+            rss_kib=$(awk -F': *' '/Maximum resident set size/ { print $2 }' "$stats" || true)
+            if [ "$rc" -eq 124 ]; then
+              label="$label (TIMEOUT: above the 45 minute row bound)"
+            fi
+            probe_summary "| $label | $rc | $(( $(date +%s) - start )) | $(( ${rss_kib:-0} / 1024 )) |"
+            if [ "$rc" -ne 0 ]; then
+              printf '%s\n' "$label" >> "$RUNNER_TEMP/probe-failures"
+            fi
+            return 0
+          }
+          probe_df() { probe_block "df after: $*" df -h / /mnt; }
+          LIB
+
+      - name: Native build dependencies and toolchain
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          if [ ! -x /usr/bin/time ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends time
+          fi
+          probe_summary "## native-lint, ${{ matrix.os }}"
+          probe_header 'toolchain and dependencies'
+          timed 'apt: the packages of tools/dev/Dockerfile' bash -c 'sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler clang libclang-dev lld cmake pkg-config golang-go'
+          timed 'rustup: toolchain 1.99.1 with clippy and rustfmt' rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
+          timed 'rustup: clippy targets' rustup target add --toolchain 1.99.1 wasm32-unknown-unknown x86_64-pc-windows-msvc aarch64-apple-darwin
+          probe_df 'toolchain'
+
+      - name: Install just
+        if: ${{ !cancelled() }}
+        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        with:
+          tool: just@1.59.0
+          fallback: none
+
+      - name: Restore the cargo cache (restore only)
+        id: cache
+        if: ${{ !cancelled() }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          cache-bin: false
+          key: probe-${{ matrix.os }}
+
+      - name: Fingerprint row and tamper row, right after the fetch
+        if: ${{ !cancelled() }}
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'fetch'
+          timed 'cargo fetch --locked' cargo fetch --locked
+
+          # Fingerprint premise (S06 in the rows): a restored target/ keeps no fingerprint
+          # of a workspace crate, so every workspace crate is rebuilt. It is asserted
+          # whenever target/ exists after the restore, not on cache-hit (false on a
+          # restore-keys match). With saves off and no earlier entry nothing is restored
+          # and the premise is NOT measured: the row says so instead of passing.
+          probe_summary '### after the cache restore'
+          if [ -d target ]; then
+            left=$( { find target -path '*/.fingerprint/pigeon-*' 2>/dev/null || true; } | wc -l | tr -d ' ')
+            if [ "$left" -eq 0 ]; then
+              probe_summary "target/ restored (cache-hit=${CACHE_HIT:-unset}); no workspace fingerprint is left: the S06 premise holds"
+            else
+              probe_summary "target/ restored (cache-hit=${CACHE_HIT:-unset}); $left workspace fingerprints are left: the S06 premise FAILS"
+              printf '%s\n' 'fingerprint premise' >> "$RUNNER_TEMP/probe-failures"
+            fi
+          else
+            probe_summary "no target/ after the restore (cache-hit=${CACHE_HIT:-unset}): the S06 premise is NOT measured (saves are off by rule, so no entry can exist before the first CI run)"
+          fi
+          probe_block 'sizes of what rust-cache would save (a proxy for every cache entry size)' bash -c 'du -sh target "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache" "$HOME/.cargo/git/db" 2>&1'
+
+          # Tamper row: a changed cached crate file must be caught. serde is
+          # packed again with one changed source line under the same name (a flipped byte
+          # would break the gzip stream and prove nothing about the checksum), its unpacked
+          # copy is removed, and the one crate is built in a target directory of its own so
+          # that cargo compiles the unpacked file instead of trusting an older artifact.
+          probe_summary '### tamper row'
+          crate=$(find "$HOME/.cargo/registry/cache" -name 'serde-[0-9]*.crate' -print -quit 2>/dev/null || true)
+          if [ -z "$crate" ]; then
+            probe_summary 'NOT EXERCISED: no serde crate file in the registry cache'
+            printf '%s\n' 'tamper row' >> "$RUNNER_TEMP/probe-failures"
+          else
+            name=$(basename "$crate" .crate)
+            version=${name#serde-}
+            source_dir="$HOME/.cargo/registry/src/$(basename "$(dirname "$crate")")/$name"
+            cp "$crate" "$RUNNER_TEMP/tamper-original.crate"
+            before=$(sha256sum "$crate" | cut -d' ' -f1)
+            work=$(mktemp -d)
+            tar -xzf "$crate" -C "$work"
+            printf '\n// tampered by the probe\n' >> "$work/$name/src/lib.rs"
+            (cd "$work" && tar -czf "$crate" "$name")
+            after=$(sha256sum "$crate" | cut -d' ' -f1)
+            rm -rf "$source_dir"
+            rc=0
+            start=$(date +%s)
+            timeout -k 1m 45m env CARGO_TARGET_DIR="$RUNNER_TEMP/tamper-target" cargo build --locked -p "serde@$version" > "$RUNNER_TEMP/tamper.log" 2>&1 || rc=$?
+            if grep -q 'tampered by the probe' "$source_dir/src/lib.rs" 2>/dev/null && [ "$rc" -eq 0 ]; then
+              verdict='ACCEPTED: cargo unpacked the changed file and built it; record this for ADR 0029 row 5'
+            elif [ "$rc" -ne 0 ] && grep -qi 'checksum' "$RUNNER_TEMP/tamper.log"; then
+              verdict="REFUSED on the checksum: cargo exited $rc"
+            elif [ "$rc" -ne 0 ]; then
+              verdict="FAILED, but not on the checksum (exit $rc): read the log lines below, the row proves nothing yet"
+              printf '%s\n' 'tamper row' >> "$RUNNER_TEMP/probe-failures"
+            else
+              verdict='NOT EXERCISED: cargo did not unpack the crate again'
+              printf '%s\n' 'tamper row' >> "$RUNNER_TEMP/probe-failures"
+            fi
+            probe_summary "crate $name: sha256 $before -> $after, $(( $(date +%s) - start )) s. $verdict"
+            probe_block 'last lines of the tamper build' tail -n 15 "$RUNNER_TEMP/tamper.log"
+            # Put the original back, and drop the unpacked copy of the changed file.
+            cp "$RUNNER_TEMP/tamper-original.crate" "$crate"
+            rm -rf "$source_dir" "$work" "$RUNNER_TEMP/tamper-target"
+          fi
+
+      - name: Clippy, the rows of just clippy
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'just clippy rows, one cold pass: the sum is the cold figure'
+          # The rows are the lines of the recipe (`just --show clippy`): this step keeps no copy of them.
+          count=0
+          while IFS= read -r line; do
+            count=$((count + 1))
+            read -r -a row <<< "$line"
+            timed "row $count: ${row[*]:2}" "${row[@]}"
+          done < <(just --show clippy | grep -E '^    cargo clippy ')
+          if [ "$count" -eq 0 ]; then
+            echo 'just --show clippy printed no cargo clippy row' >&2
+            exit 1
+          fi
+          probe_df 'clippy rows'
+
+      - name: ui harness-only build, release builds
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'harness and release builds'
+          # The harness-only graph of the ui job, in a target directory of its own so the
+          # cost is the cold cost of that job. /mnt has the room on x64; a directory of
+          # the runner temp is used when it is not writable.
+          ui_target=/mnt/probe-ui-target
+          if ! { sudo mkdir -p "$ui_target" && sudo chown "$(id -u):$(id -g)" "$ui_target"; }; then
+            ui_target="$RUNNER_TEMP/probe-ui-target"
+          fi
+          timed 'ui harness-only build (cold, own target dir)' env CARGO_TARGET_DIR="$ui_target" cargo test --no-run --locked \
+            -p pigeon-sdk --test linking_state_ui --test key_protection_bans --test clippy_disallowed \
+            -p pigeon-crypto --test secret_types_ui --test clippy_disallowed \
+            -p pigeon-node --test linking_gate_ui \
+            -p pigeon-platform --test factor_source_seal_ui \
+            -p pigeon-cli --test generator_check
+          probe_summary "| ui target directory size, MiB | $(du -sm "$ui_target" 2>/dev/null | cut -f1 || true) | | |"
+          rm -rf "$ui_target"
+          timed 'cold release: cargo build --release --locked -p pigeon-node -p pigeon-cli' cargo build --release --locked -p pigeon-node -p pigeon-cli
+          packages=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '[.packages[] | "-p " + .name] | join(" ")')
+          # shellcheck disable=SC2086
+          cargo clean --release $packages
+          timed 'warm release: cargo build --release --locked -p pigeon-node -p pigeon-cli' cargo build --release --locked -p pigeon-node -p pigeon-cli
+          probe_df 'harness and release builds'
+
+      - name: Fail the job when a row failed
+        if: ${{ always() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/probe-failures" ]; then
+            echo 'rows that failed (see the summary):' >&2
+            cat "$RUNNER_TEMP/probe-failures" >&2
+            exit 1
+          fi
+
+  # The rows that need Docker: the dev image, keylint, the secret-service graph, the
+  # cross-namespace test and the e2e stack, all through the repository's own scripts.
+  docker:
+    name: docker (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the probe helpers
+        run: |
+          cat > "$RUNNER_TEMP/probe-lib.sh" <<'LIB'
+          probe_summary() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          probe_header() {
+            probe_summary "### $*"
+            probe_summary ''
+            probe_summary '| row | exit | wall s | peak RSS of the largest process MiB |'
+            probe_summary '| --- | --- | --- | --- |'
+          }
+          probe_block() {
+            local title=$1
+            shift
+            {
+              printf '<details><summary>%s</summary>\n\n```\n' "$title"
+              "$@" 2>&1 || true
+              printf '```\n</details>\n\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          timed() {
+            local label=$1 stats start rc=0 rss_kib
+            shift
+            stats=$(mktemp)
+            start=$(date +%s)
+            /usr/bin/time -v -o "$stats" timeout -k 1m 45m "$@" || rc=$?
+            rss_kib=$(awk -F': *' '/Maximum resident set size/ { print $2 }' "$stats" || true)
+            if [ "$rc" -eq 124 ]; then
+              label="$label (TIMEOUT: above the 45 minute row bound)"
+            fi
+            probe_summary "| $label | $rc | $(( $(date +%s) - start )) | $(( ${rss_kib:-0} / 1024 )) |"
+            if [ "$rc" -ne 0 ]; then
+              printf '%s\n' "$label" >> "$RUNNER_TEMP/probe-failures"
+            fi
+            return 0
+          }
+          probe_df() { probe_block "df after: $*" df -h / /mnt; }
+          LIB
+
+      - name: Host facts and the dev image
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          if [ ! -x /usr/bin/time ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends time
+          fi
+          probe_summary "## docker, ${{ matrix.os }}"
+          probe_block 'docker version' docker version --format '{{.Server.Version}} {{.Server.Arch}}'
+          probe_block 'df -h / /mnt' df -h / /mnt
+          probe_header 'dev image'
+          # The disk guard of ./dev keeps its default: a refusal here is a finding.
+          timed './dev image build (first use)' ./dev cargo --version
+          probe_df 'dev image'
+
+      - name: Keylint pass, with its doctests and currency stages
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'keylint'
+          timed 'keylint image build' bash tools/guards/keylint/image.sh
+          timed 'keylint: ./dev just guards-keylint (every stage)' bash -c './dev just guards-keylint > "$RUNNER_TEMP/keylint.log" 2>&1'
+          probe_block 'last lines of the keylint log (stage markers)' tail -n 60 "$RUNNER_TEMP/keylint.log"
+          probe_df 'keylint'
+
+      - name: Secret-service graph, cross-namespace test, e2e
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/probe-lib.sh"
+          probe_header 'secret-service and e2e'
+          timed 'secret-service graph: DEV_WASM=1 ./dev just secret-service' bash -c 'DEV_WASM=1 ./dev just secret-service > "$RUNNER_TEMP/secret-service.log" 2>&1'
+          timed 'native cross-ns: cross-ns.sh' bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-probe
+          # Baseline of the e2e stack as the harness builds it today (the node image
+          # compiles inside Docker), both legs. It is NOT the prebuilt-binary e2e of the
+          # plan (that path does not exist in the tree yet): the 15 minute estimate of
+          # P4 comes from that path at its first ci.yml run, not from this row.
+          timed 'e2e baseline: e2e/harness/run.sh (images built by the harness, not the prebuilt path)' bash -c 'e2e/harness/run.sh > "$RUNNER_TEMP/e2e.log" 2>&1'
+          probe_block 'last lines of the e2e log' tail -n 30 "$RUNNER_TEMP/e2e.log"
+          probe_df 'secret-service and e2e'
+
+      - name: Fail the job when a row failed
+        if: ${{ always() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/probe-failures" ]; then
+            echo 'rows that failed (see the summary):' >&2
+            cat "$RUNNER_TEMP/probe-failures" >&2
+            exit 1
+          fi

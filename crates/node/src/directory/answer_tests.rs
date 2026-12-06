@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Every outcome of every record store has one wire answer (ADR 0014 section
-//! 2.2, PS-371). These tests list the variants; the `match` in `answer` has no
+//! 2.2). These tests list the variants; the `match` in `answer` has no
 //! catch-all arm, so a new variant does not compile until it is mapped, and
 //! these tables are then the place to say to what.
 
 use pigeon_crypto::error::{DirectoryError, RecordError};
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 use pigeon_proto::directory::DirectoryEncodingError;
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::answer::{
     NETWORK_NOT_LISTED_CODE, admission_code, bundle_outcome, device_list_outcome, prekey_outcome,
@@ -149,10 +149,13 @@ fn a_prekey_outcome_has_its_answer() {
         }
     );
     assert_eq!(
-        prekey_outcome(PrekeyPublishOutcome::Identical { stored: 90 }),
+        prekey_outcome(PrekeyPublishOutcome::Identical {
+            stored: 90,
+            rejected: 7
+        }),
         DirectoryResponse::PublishPrekeys {
             stored: 90,
-            rejected: 0
+            rejected: 7
         }
     );
     assert_eq!(
@@ -169,7 +172,7 @@ fn a_prekey_outcome_has_its_answer() {
 }
 
 #[test]
-fn the_admission_refusals_of_ps_371_have_their_codes() {
+fn the_admission_refusals_have_their_codes() {
     assert_eq!(
         admission_code(AdmissionRefusal::RegistrationClosed),
         ErrorCode::RegistrationClosed

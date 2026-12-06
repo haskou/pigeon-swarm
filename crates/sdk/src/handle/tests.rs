@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The owned handle over a real profile on a connector double: its life (one thread, shutdown,
+//! drop, panic), its queue (backpressure, a caller who stops waiting), its receivers, and the
+//! re-check that runs beside a read. The operations that need a real node are checked against
+//! expected values in `crates/libp2p-client/tests/it/handle.rs`; the removed-device case compares
+//! `Handle::send` with `Messenger::send` on the same state (`recheck.rs`).
+
+mod care;
+mod classes;
+mod delivery;
+mod fixture;
+mod history;
+mod lifecycle;
+mod link_scene;
+mod linking_caller;
+mod linking_close;
+mod linking_commands;
+mod linking_failures;
+mod linking_status;
+mod linking_types;
+mod names_node;
+mod net;
+mod operations;
+mod outbox_state;
+mod profiles;
+mod queue;
+mod receivers;
+mod recheck;
+mod usernames;

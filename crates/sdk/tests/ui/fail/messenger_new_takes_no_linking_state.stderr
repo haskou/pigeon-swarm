@@ -1,16 +1,16 @@
-error[E0061]: this function takes 4 arguments but 5 arguments were supplied
-  --> tests/ui/fail/messenger_new_takes_no_linking_state.rs:20:13
+error[E0061]: this function takes 3 arguments but 4 arguments were supplied
+  --> tests/ui/fail/messenger_new_takes_no_linking_state.rs:19:13
    |
-20 |     let _ = Messenger::new(connector, account, vault, clock, linking);
-   |             ^^^^^^^^^^^^^^                                   ------- unexpected argument #5 of type `OwnLinking`
+19 |     let _ = Messenger::new(connector, profile, clock, linking);
+   |             ^^^^^^^^^^^^^^                            ------- unexpected argument #4 of type `OwnLinking`
    |
 note: associated function defined here
   --> src/messenger.rs
    |
-   |     pub fn new(connector: C, account: Account, vault: SharedVault, clock: Arc<dyn Clock>) -> Self {
+   |     pub fn new(
    |            ^^^
 help: remove the extra argument
    |
-20 -     let _ = Messenger::new(connector, account, vault, clock, linking);
-20 +     let _ = Messenger::new(connector, account, vault, clock);
+19 -     let _ = Messenger::new(connector, profile, clock, linking);
+19 +     let _ = Messenger::new(connector, profile, clock);
    |

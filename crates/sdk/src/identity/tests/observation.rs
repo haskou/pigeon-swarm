@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-device notice on the paths of an identity (ADR 0027 sections 2.2
-//! and 2.6, card PS-804): account creation writes the baseline, and the lists
+//! and 2.6): account creation writes the baseline, and the lists
 //! a reconcile receives or fetches are observed before it joins and signs
 //! them. Real seeds, keys and signatures; only the directory is a double.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
@@ -11,47 +12,35 @@ use pigeon_crypto::{
         RecordSigner,
         device_list::{
             DeviceSet,
-            observation::{
-                intended::ListIntent, notice::OwnDeviceNoticeKind, observed_set::ObservedKeyState,
-            },
+            observation::{intended::ListIntent, observed_set::ObservedKeyState},
         },
     },
-    seed::Seed,
 };
-use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
 
-use super::{
-    Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity, request,
+use crate::{
+    profile::{UserAuthorization, own_observation::OwnDeviceNoticeKind},
+    test_signing::{checkpoint_list, live},
 };
+
+use super::{Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity};
+use crate::test_seed::publish_request;
 
 /// Signs `DeviceList` bytes for the account of `created`, as another device of
-/// the account would.
+/// the account would. Every key is first listed at version 1, as in the list
+/// this account published first, so each key keeps one `added_at` in every
+/// list of a test (spec section 3.10.4 point 7.3: a writer copies it).
 fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
-    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-    let own = created
-        .identity
-        .profile
-        .device()
-        .auth_key()
-        .public_key()
-        .unwrap();
-    let mut devices = DeviceSet::new();
-    devices
-        .add(created.identity.profile.device_id(), own)
-        .unwrap();
-    for (id, key) in others {
-        devices.add(DeviceId::new(*id).unwrap(), *key).unwrap();
-    }
-    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    crate::test_signing::device_list(&signer, version, &devices).unwrap()
+    let own = created.identity.profile.signer().public_key().unwrap();
+    let mut entries = vec![live(created.identity.profile.device_id().get(), own, 1)];
+    entries.extend(others.iter().map(|(id, key)| live(*id, *key, 1)));
+    checkpoint_list(&identity, &identity_pq, version, 0, 0, &entries)
 }
 
 fn new_key() -> DeviceAuthPublicKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 async fn published() -> (Created, DirectoryClient<MemoryDirectory>) {
@@ -59,7 +48,7 @@ async fn published() -> (Created, DirectoryClient<MemoryDirectory>) {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
-        .publish_through(&mut directory, &request(1), &TestClock)
+        .publish_through(&mut directory, &publish_request(1), &TestClock)
         .await
         .unwrap();
     (created, directory)
@@ -95,7 +84,11 @@ async fn a_reconcile_input_raises_the_notice_once_and_the_join_it_signs_is_not_a
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[&received])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&received],
+        )
         .await
         .unwrap();
 
@@ -110,10 +103,13 @@ async fn a_reconcile_input_raises_the_notice_once_and_the_join_it_signs_is_not_a
         .unwrap();
     assert_eq!(pending.len(), 1, "once: the input, not the kept join again");
     assert_eq!(pending[0].notice().kind(), OwnDeviceNoticeKind::DeviceAdded);
-    assert_eq!(pending[0].notice().key().map(|(_, key)| key), Some(other));
+    assert_eq!(
+        pending[0].notice().key().map(|(_, key)| key),
+        Some(SdkDeviceAuthPublicKey::from_crypto(other))
+    );
 }
 
-/// Card PS-829: reconcile's signer records the failure-rule tombstone of an
+/// Reconcile's signer records the failure-rule tombstone of an
 /// offered key as the join's one intended change, so the revocation raises
 /// nothing; the earlier A9 keep is played with its own intended listing.
 #[tokio::test]
@@ -122,11 +118,14 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
     let (created, mut directory) = published().await;
     let profile = &created.identity.profile;
     let account_id = created.identity.account.account_id().unwrap();
-    let held = profile.published_records(&account_id).unwrap().unwrap();
+    let held = profile
+        .published_records_crypto(&account_id)
+        .unwrap()
+        .unwrap();
     let offered = new_key();
-    let mut devices = held.device_list().devices().clone();
+    let mut devices = held.device_list_crypto().devices().clone();
     devices.add(DeviceId::new(2).unwrap(), offered).unwrap();
-    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let offering = crate::test_signing::device_list_with_intent(
@@ -144,13 +143,17 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
             &account_id,
             held.identity_doc_bytes(),
             &offering,
-            &crate::linking::OfferedListing::for_test(offered),
+            &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[],
+        )
         .await
         .unwrap();
 
@@ -168,16 +171,21 @@ async fn a_list_the_node_serves_is_observed_when_reconcile_fetches_it() {
     let (created, mut directory) = published().await;
     let other = new_key();
     directory
-        .publish_record(
+        .publish_record_proto(
             RecordKind::DeviceList,
             list_with(&created, 2, &[(2, other)]),
+            crate::port::SendPermit::for_test(),
         )
         .await
         .unwrap();
 
     created
         .identity
-        .reconcile_device_list(&mut directory, &[])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[],
+        )
         .await
         .unwrap();
 
@@ -199,7 +207,11 @@ async fn a_list_that_does_not_verify_is_ignored_by_reconcile_and_raises_nothing(
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[&received])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&received],
+        )
         .await
         .unwrap();
 
@@ -224,7 +236,8 @@ fn device_added_is_pending(created: &Created, key: &DeviceAuthPublicKey) -> bool
         .iter()
         .any(|notice| {
             notice.notice().kind() == OwnDeviceNoticeKind::DeviceAdded
-                && notice.notice().key().map(|(_, listed)| listed) == Some(*key)
+                && notice.notice().key().map(|(_, listed)| listed)
+                    == Some(SdkDeviceAuthPublicKey::from_crypto(*key))
         })
 }
 
@@ -248,7 +261,11 @@ async fn the_list_a_node_serves_after_a_stale_refusal_raises_its_notice() {
 
     created
         .identity
-        .reconcile_device_list(&mut directory, &[&received])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&received],
+        )
         .await
         .unwrap();
 
@@ -266,6 +283,7 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
     created
         .identity
         .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
             &mut directory,
             &[&list_with(&created, 5, &[(2, newer_key)])],
         )
@@ -277,7 +295,11 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
 
     created
         .identity
-        .reconcile_device_list(&mut directory, &[&older])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&older],
+        )
         .await
         .unwrap();
 
@@ -291,18 +313,12 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
 #[tokio::test]
 async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing() {
     let (created, mut directory) = published().await;
-    let seed = Seed::from_provisioning(created.seed.as_bytes()).unwrap();
+    let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-    let own = created
-        .identity
-        .profile
-        .device()
-        .auth_key()
-        .public_key()
-        .unwrap();
+    let own = created.identity.profile.signer().public_key().unwrap();
     let mut devices = DeviceSet::new();
     devices
-        .add(created.identity.profile.device_id(), own)
+        .add(created.identity.profile.device_id().to_crypto(), own)
         .unwrap();
     devices.add(DeviceId::new(2).unwrap(), new_key()).unwrap();
     devices.revoke(&own).unwrap();
@@ -311,7 +327,11 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
 
     let reconciled = created
         .identity
-        .reconcile_device_list(&mut directory, &[&removing])
+        .reconcile_device_list(
+            UserAuthorization::for_test(&created.identity.account),
+            &mut directory,
+            &[&removing],
+        )
         .await;
 
     assert!(matches!(
@@ -333,7 +353,7 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
     let mut quiet = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
     let republished = created
         .identity
-        .publish_through(&mut quiet, &request(1), &TestClock)
+        .publish_through(&mut quiet, &publish_request(1), &TestClock)
         .await;
     assert!(matches!(
         republished,

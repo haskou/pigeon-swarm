@@ -1,32 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reading a secret line from the Windows console: unbuffered, without echo, into a buffer
-//! the caller owns and this crate wipes (spec §3.4.4; the secret-bearing call of the
-//! crate).
+//! Reading a secret line from the Windows console: unbuffered, without echo, into a buffer the
+//! caller owns and this crate wipes (ADR 0004 section 11 item 3; the secret-bearing call of the
+//! crate). Not `std::io::stdin()`: `Stdin` keeps a buffer that nothing can wipe and reads in the
+//! console's code page. `ConsoleInput::read` calls `ReadConsoleW` straight into a [`ConsoleLine`]:
+//! fixed size, never reallocated (a reallocation would leave a copy), zeroized whole when cleared,
+//! when a read fails and on drop. UTF-8 conversion and the NFKC of the password are the caller's,
+//! in code that is not `unsafe`.
 //!
-//! # Why not `std::io::stdin()`
-//!
-//! `Stdin` keeps a buffer of the standard library that nothing can wipe, and it reads
-//! bytes in the console's code page. `ConsoleInput::read` calls `ReadConsoleW`, which
-//! returns UTF-16 code units, straight into a [`ConsoleLine`]: a fixed-size buffer that
-//! the caller creates, that never reallocates (a reallocation would leave a copy of the
-//! secret behind) and that zeroizes its whole storage when it is cleared, when a read
-//! fails and when it is dropped. Turning the units into UTF-8 and the NFKC normalisation of
-//! the password are the caller's, in code that is not `unsafe`.
-//!
-//! # Without echo
-//!
-//! [`Echo::Hidden`] puts the console input into raw mode for the life of the
-//! `ConsoleInput`: no echo, no line editing (the caller edits the line itself, backspace
-//! and `Ctrl-U`), and no processing of `Ctrl-C`, which arrives as the unit `0x03` so the
-//! caller ends the read and the previous mode is put back. Without that, `Ctrl-C` would
-//! end the process with the echo still off. The mode is restored when the
-//! `ConsoleInput` is dropped, on every path including an unwinding panic.
-//!
-//! What this does **not** cover: a process that ends without running code (`TerminateProcess`,
-//! a fail-fast abort, a power cut) while a hidden read is under way leaves the console with
-//! echo off; `cmd.exe` and PowerShell restore their own mode for the next prompt. The
-//! console host keeps its own copy of what is typed (its input queue and screen buffer);
-//! that and a screen recorder are out of reach of any call.
+//! [`Echo::Hidden`] puts the input into raw mode for the life of the `ConsoleInput`: no echo, no
+//! line editing, and no `Ctrl-C` processing (it arrives as the unit `0x03`, so the caller ends the
+//! read and the mode goes back; otherwise `Ctrl-C` would end the process with echo off). The mode
+//! is restored on drop, also on an unwinding panic. Not covered: a process that ends without
+//! running code (`TerminateProcess`, fail-fast, power cut) mid-read leaves echo off; the console
+//! host keeps its own copy of what is typed, and a screen recorder is out of reach.
 
 use std::fmt;
 

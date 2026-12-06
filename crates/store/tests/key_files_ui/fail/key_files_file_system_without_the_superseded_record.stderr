@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `record_superseded_name`
+  --> tests/key_files_ui/fail/key_files_file_system_without_the_superseded_record.rs:16:1
+   |
+16 | impl FileSystem for Silent {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `record_superseded_name` in implementation
+   |
+   = help: implement the missing item: `fn record_superseded_name(&self, _: KeyFileTarget<'_>, _: SupersededName) -> Result<(), RecordAttemptError> { todo!() }`

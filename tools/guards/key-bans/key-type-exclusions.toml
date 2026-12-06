@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Reviewed data of the key recipe (`recipe.sh`, `key.jq`; spec 2.2.1): key rows of crates/crypto/clippy.toml +
+# `excluded` == public types of `modules` (currency). A new public type, a removed key type and an unreviewed libsignal
+# bump fail. After a bump: classify each new public type as a clippy row (reason ending in "(libsignal key ban)") or
+# as an entry below, set the new revision, have the diff reviewed.
+
+# The revision of the libsignal packages in Cargo.lock that this data was reviewed for.
+libsignal-rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d"
+
+# Modules whose public types (structs, enums, unions, type aliases) must all be classified.
+modules = [
+  "libsignal_core::curve",
+  "libsignal_protocol::identity_key",
+  "libsignal_protocol::kem",
+]
+
+# Not key types: errors, algorithm tags, kind markers and an alias of a byte buffer.
+excluded = [
+  "libsignal_core::curve::CurveError",            # error enum
+  "libsignal_core::curve::KeyType",               # algorithm tag (Djb)
+  "libsignal_protocol::kem::KeyType",             # algorithm tag (Kyber1024)
+  "libsignal_protocol::kem::Public",              # kind marker of `Key<Public>`
+  "libsignal_protocol::kem::Secret",              # kind marker of `Key<Secret>`
+  # The two aliases are held by the key-type lint (K01) through the `kem::Key` row, which it reads after type
+  # normalization; a clippy row on `kem::Key` does not match the alias path.
+  "libsignal_protocol::kem::PublicKey",           # alias of `Key<Public>`
+  "libsignal_protocol::kem::SecretKey",           # alias of `Key<Secret>`
+  "libsignal_protocol::kem::SerializedCiphertext", # alias of a byte buffer
+]

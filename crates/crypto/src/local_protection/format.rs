@@ -1,34 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The byte layout of a wrapped root key (spec §3.3; ADR 0002 sections 2.3,
-//! 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this card).
+//! The byte layout of a wrapped root key (spec section 3.3; ADR 0002 sections
+//! 2.3, 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this
+//! module): 94 bytes in the password modes, 80 bytes in the no-password mode.
 //!
-//! ```text
-//! password modes (password and factor, password only), 94 bytes:
-//!   0   1  format version = 1
-//!   1   1  mode            0x01 password and factor, 0x03 password only
-//!   2   1  factor kind     ADR 0008 section 2.8 (0x20 for password only)
-//!   3   1  flags           bit 0 = pinned (ADR 0002 section 2.5); other bits 0
-//!   4  30  KDF header      ADR 0002 section 2.3
-//!  34  12  AES-GCM nonce   fresh per wrap
-//!  46  48  sealed root key (32) ‖ GCM tag (16)
-//! no-password mode (desktop, kinds 0x01-0x03 with presence enforced), 80 bytes:
-//!   0   4  version, mode 0x02, kind, flags (must be 0)
-//!   4  16  HKDF salt       fresh per wrap (ADR 0002 section 2.6)
-//!  20  12  nonce
-//!  32  48  sealed root key ‖ tag
-//! AAD = KDF header (or salt) ‖ version ‖ mode ‖ kind ‖ flags
-//! ```
-//!
-//! The KDF header is the first part of the AAD, as ADR 0002 section 2.3 says;
-//! the mode, the kind and the pinned flag follow, so an edit of any of them
-//! fails the GCM check. The cleartext copies are read before the tag is
-//! verified only to choose the derivation; `pinned` is used only after the tag
-//! verified (ADR 0002 section 2.5). Every length is fixed by the mode byte, so
-//! one wrap has exactly one encoding and nothing is parsed past a fixed size.
+//! The KDF header (or salt) is the first part of the AAD, then the version,
+//! mode, kind and pinned flag, so an edit of any of them fails the GCM check.
+//! The cleartext copies are read before the tag only to choose the derivation;
+//! `pinned` is used only after the tag verified (ADR 0002 section 2.5). Every
+//! length is fixed by the mode byte, so one wrap has exactly one encoding and
+//! nothing is parsed past a fixed size. The offsets: ADR 0002 section 2.12.2,
+//! `local_protection/format.rs`.
 
 use super::mode::{FactorKindId, Mode};
 use crate::error::LocalProtectionError;
-use crate::kdf::header::{HEADER_LEN, KdfHeader, SALT_LEN};
+use crate::kdf::cost::{KdfCost, PasswordHeader};
+use crate::kdf::header::{HEADER_LEN, SALT_LEN};
+use crate::version_window::VersionWindow;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4, row V4).
@@ -39,9 +26,13 @@ pub(crate) const FORMAT_VERSION: u8 = 1;
 pub(crate) const MIN_FORMAT_VERSION: u8 = 1;
 // A wrap does not store its version byte: `preamble_bytes` writes `FORMAT_VERSION`
 // back. With a floor below the newest version, `decode` would accept a record that
-// `encode` does not reproduce, so one value would have two encodings (security-lead
-// SL-PS841 finding F2, card PS-863). A second version needs a stored byte first.
+// `encode` does not reproduce, so one value would have two encodings. A second version
+// needs a stored byte first.
 const _: () = assert!(MIN_FORMAT_VERSION == FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 row V4), checked first, on the
+/// one cleartext byte, so a wrap of another version reaches no parser, no KDF
+/// and no AEAD.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 /// Bit 0 of the flags byte: the user re-wrapped at the floor on purpose.
 const FLAG_PINNED: u8 = 0b0000_0001;
 /// AES-GCM nonce length.
@@ -65,8 +56,8 @@ pub(crate) const MAX_AAD_LEN: usize = HEADER_LEN + PREAMBLE_LEN;
 /// no-password mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeySource {
-    /// Password modes: the validated KDF header.
-    Password(KdfHeader),
+    /// Password modes: the KDF header, read or written by a cost policy.
+    Password(PasswordHeader),
     /// No-password mode: the per-wrap HKDF salt.
     NoPassword([u8; SALT_LEN]),
 }
@@ -83,9 +74,19 @@ pub(crate) struct Wrap {
 }
 
 impl Wrap {
+    /// Strict read under the product cost policy: [`Wrap::decode_with_cost`]
+    /// with [`KdfCost::PRODUCTION`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Wrap::decode_with_cost`].
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+        Self::decode_with_cost(bytes, KdfCost::PRODUCTION)
+    }
+
     /// Strict read: a version inside `[MIN_FORMAT_VERSION, FORMAT_VERSION]`,
     /// exact length for the mode, known mode, kind and flags, and a KDF header
-    /// inside the window. No derivation.
+    /// inside the reader window of `cost`. No derivation.
     ///
     /// # Errors
     ///
@@ -94,11 +95,14 @@ impl Wrap {
     /// [`LocalProtectionError::Malformed`] for any structural fault, and the
     /// header's own error (as [`LocalProtectionError::Kdf`]) for a KDF header
     /// outside the window.
-    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+    pub(crate) fn decode_with_cost(
+        bytes: &[u8],
+        cost: KdfCost,
+    ) -> Result<Self, LocalProtectionError> {
         let [version, mode, kind, flags, ..] = *bytes else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let mode = Mode::from_byte(mode).ok_or(LocalProtectionError::Malformed)?;
         let kind = FactorKindId::from_byte(kind).ok_or(LocalProtectionError::Malformed)?;
         let pinned = decode_flags(mode, flags)?;
@@ -117,7 +121,9 @@ impl Wrap {
             }
             Mode::PasswordAndFactor | Mode::PasswordOnly => {
                 let (header, rest) = body.split_at(HEADER_LEN);
-                let header = KdfHeader::decode(header).map_err(crate::kdf::KdfError::from)?;
+                let header = cost
+                    .read_header(header)
+                    .map_err(crate::kdf::KdfError::from)?;
                 (KeySource::Password(header), rest)
             }
         };
@@ -137,7 +143,7 @@ impl Wrap {
         let mut bytes = Vec::with_capacity(PASSWORD_WRAP_LEN);
         bytes.extend_from_slice(&self.preamble());
         match &self.key_source {
-            KeySource::Password(header) => bytes.extend_from_slice(&header.encode()),
+            KeySource::Password(header) => bytes.extend_from_slice(header.bytes()),
             KeySource::NoPassword(salt) => bytes.extend_from_slice(salt),
         }
         bytes.extend_from_slice(&self.nonce);
@@ -149,7 +155,7 @@ impl Wrap {
     pub(crate) fn aad(&self) -> Vec<u8> {
         let mut aad = Vec::with_capacity(MAX_AAD_LEN);
         match &self.key_source {
-            KeySource::Password(header) => aad.extend_from_slice(&header.encode()),
+            KeySource::Password(header) => aad.extend_from_slice(header.bytes()),
             KeySource::NoPassword(salt) => aad.extend_from_slice(salt),
         }
         aad.extend_from_slice(&self.preamble());
@@ -166,19 +172,6 @@ impl Wrap {
 pub(crate) fn preamble_bytes(mode: Mode, kind: FactorKindId, pinned: bool) -> [u8; PREAMBLE_LEN] {
     let flags = if pinned { FLAG_PINNED } else { 0 };
     [FORMAT_VERSION, mode.byte(), kind.byte(), flags]
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 row V4). Checked first, on the one cleartext byte, so a wrap of
-/// another version reaches no parser, no KDF and no AEAD.
-fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
 }
 
 /// `pinned` from the flags byte. Unknown bits, and a pinned flag on the
@@ -206,8 +199,10 @@ mod tests {
     use crate::kdf::header::{MEMORY_CAP_KIB, MEMORY_FLOOR_KIB, MEMORY_STEP_KIB};
     use crate::kdf::{HeaderError, KdfError};
 
-    fn header() -> KdfHeader {
-        KdfHeader::with_memory(262_144, [7; SALT_LEN]).expect("floor")
+    fn header() -> PasswordHeader {
+        KdfCost::PRODUCTION
+            .write_header(262_144, [7; SALT_LEN])
+            .expect("floor")
     }
 
     fn password_only(pinned: bool) -> Wrap {
@@ -250,7 +245,7 @@ mod tests {
     fn the_offsets_are_the_documented_ones() {
         let bytes = password_only(true).encode();
         assert_eq!(&bytes[..4], &[1, 0x03, 0x20, 0x01]);
-        assert_eq!(&bytes[4..34], &header().encode());
+        assert_eq!(&bytes[4..34], header().bytes());
         assert_eq!(&bytes[34..46], &[1; NONCE_LEN]);
         assert_eq!(&bytes[46..], &[2; SEALED_LEN]);
         let bytes = no_password().encode();
@@ -258,13 +253,13 @@ mod tests {
         assert_eq!(&bytes[4..20], &[9; SALT_LEN]);
     }
 
-    /// ADR 0002 follow-up 2: the per-wrap salt, the mode, the kind and the
+    /// ADR 0002 sections 2.3 and 2.6: the per-wrap salt, the mode, the kind and the
     /// `pinned` flag are inside the AAD, and the header comes first.
     #[test]
     fn the_aad_starts_with_the_header_and_covers_mode_kind_flags_and_salt() {
         let wrap = password_only(true);
         let aad = wrap.aad();
-        assert_eq!(&aad[..30], &header().encode());
+        assert_eq!(&aad[..30], header().bytes());
         assert_eq!(&aad[30..], &[1, 0x03, 0x20, 0x01]);
         assert_ne!(aad, password_only(false).aad());
         let aad = no_password().aad();
@@ -377,7 +372,11 @@ mod tests {
             .prop_map(|(mode, kind, pinned, step, salt, nonce, sealed)| {
                 let key_source = if mode.takes_password() {
                     let memory_kib = MEMORY_FLOOR_KIB + step * MEMORY_STEP_KIB;
-                    KeySource::Password(KdfHeader::with_memory(memory_kib, salt).expect("window"))
+                    KeySource::Password(
+                        KdfCost::PRODUCTION
+                            .write_header(memory_kib, salt)
+                            .expect("window"),
+                    )
                 } else {
                     KeySource::NoPassword(salt)
                 };
@@ -394,9 +393,13 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(32))]
+        #![proptest_config(ProptestConfig {
+            cases: 32,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
 
-        /// One value has one encoding (card PS-863, from PS-850): a record the
+        /// One value has one encoding: a record the
         /// reader accepts is exactly what the writer writes for the value read.
         /// Every value of every byte is tried, so an accepted variant of a version
         /// or flags byte cannot be missed by chance.

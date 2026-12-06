@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-242): an invisible space inside a platform cfg.
+//! Adversarial fixture: an invisible space inside a platform cfg.
 
 #[cfg‎(unix)]
 pub fn on_unix() {}

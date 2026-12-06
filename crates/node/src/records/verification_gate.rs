@@ -1,30 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node's limit on concurrent record signature verifications (spec 4.5,
-//! "Verification limit and its wait queue"; card PS-397): its validated sizes
-//! and the one function that builds the gate.
+//! "Verification limit and its wait queue"): its validated sizes and the one function
+//! that builds the gate.
 //!
-//! **One gate per node.** Every record store takes the same
-//! `Arc<VerificationGate>` at open, so a publish through any of them (and, later,
-//! a replica or bridge intake, which uses the same stores) draws on one limit.
-//! A store that built a gate of its own would have a limit of its own, so
-//! `VerificationGate::new` is banned in this crate (`clippy.toml`) and
-//! `DirectoryStores::open_for` is its one call: the gate is built from the
-//! validated [`VerificationLimits::limit`] and [`VerificationLimits::queue`]
-//! at the one place that opens the store set, not from a function any store
-//! could call again. Tests build their gates with `VerificationGate::for_tests`,
-//! which a product build does not have.
+//! **One gate per node.** Every record store takes the same `Arc<VerificationGate>` at
+//! open, so a publish through any of them draws on one limit. A store that built its
+//! own gate would have its own limit, so `VerificationGate::new` is banned in this
+//! crate (`clippy.toml`) and `DirectoryStores::open_for` is its one call, built from
+//! the validated [`VerificationLimits::limit`] and [`VerificationLimits::queue`].
+//! Tests use `VerificationGate::for_tests`, which a product build does not have.
 //!
-//! **The values** are the node's configuration (`crate::config`), never constants
-//! spread through the code: the limit of concurrent verifications, the size of
-//! the wait queue and the bound of directory jobs per class (the jobs bound the
-//! memory of requests that are parked on the gate or on the database writer,
-//! `crate::node`). Defaults and ranges are the security-lead picks recorded in
-//! spec 4.5 under the user rule of 2026-11-04 (most security); the derivation
-//! of the range of the job bound is on [`DIRECTORY_JOBS_RANGE`].
+//! **The values** are configuration (`crate::config`): the limit of concurrent
+//! verifications, the size of the wait queue and the bound of directory jobs per
+//! class. Defaults and ranges are recorded in spec 4.5; the derivation of the job
+//! bound is on [`DIRECTORY_JOBS_RANGE`].
 
-use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::Arc;
+use std::{num::NonZeroUsize, ops::RangeInclusive};
 
 use pigeon_crypto::signature_gate::Gated;
 #[cfg(test)]
@@ -33,13 +26,14 @@ use pigeon_crypto::signature_gate::VerificationGate;
 use super::RecordStoreError;
 #[cfg(test)]
 use super::device_list::AccountKeyLookup;
+use crate::flag_range::{OutOfRange, nonzero_usize};
 #[cfg(test)]
 use pigeon_crypto::identity_records::AccountKeys;
 #[cfg(test)]
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 /// Valid `--max-concurrent-record-verifications`.
-pub const LIMIT_RANGE: (u32, u32) = (1, 256);
+pub const LIMIT_RANGE: RangeInclusive<u32> = 1..=256;
 /// The most the default limit reaches, whatever the machine: half of the
 /// available parallelism, rounded up, but at most this (spec 4.5).
 pub const DEFAULT_LIMIT_CAP: u32 = 64;
@@ -49,22 +43,23 @@ pub const FALLBACK_LIMIT: u32 = 1;
 /// The default `--max-queued-record-verifications` (spec 4.5).
 pub const DEFAULT_QUEUE: u32 = 64;
 /// Valid `--max-queued-record-verifications`; zero is refused, because a queue of
-/// zero would erase the wait queue the user decided on 2026-10-24.
-pub const QUEUE_RANGE: (u32, u32) = (1, 1_024);
+/// zero would erase the wait queue (spec 4.5).
+pub const QUEUE_RANGE: RangeInclusive<u32> = 1..=1_024;
 /// The default `--max-directory-jobs`, per class (spec 4.5): 32 MiB of requests
 /// at most over both classes, at 64 KiB each.
 pub const DEFAULT_DIRECTORY_JOBS: u32 = 256;
-/// Valid `--max-directory-jobs`: from one up to this (security-lead ruling Q3,
-/// SL-HOLD-PS397, spec 4.5). The top must exceed the top of the limit plus the
-/// top of the queue, 256 + 1024 = 1280, or valid limit and queue pairs could
-/// never start; 2048 does. At the top the node spawns up to 4097 blocking
-/// threads on demand (`2 x 2048 + 1`) and holds up to 256 MiB of requests over
-/// both classes (4096 requests of 64 KiB). The floor of one is harmless: the
-/// pair check refuses a bound that does not exceed the limit plus the queue.
-pub const DIRECTORY_JOBS_RANGE: (u32, u32) = (1, 2_048);
+/// Valid `--max-directory-jobs`: from one up to this (spec 4.5). The top must
+/// exceed the top of the limit plus the top of the queue, 256 + 1024 = 1280, or
+/// valid limit and queue pairs could never start; 2048 does. At the top the
+/// node spawns up to 4097 blocking threads on demand (`2 x 2048 + 1`) and holds
+/// up to 256 MiB of requests over both classes (4096 requests of 64 KiB). The
+/// floor of one is harmless: the pair check refuses a bound that does not
+/// exceed the limit plus the queue.
+pub const DIRECTORY_JOBS_RANGE: RangeInclusive<u32> = 1..=2_048;
 
-/// Blocking threads the node needs beside the directory jobs: the intro expiry
-/// sweep, the only other `spawn_blocking` of the node.
+/// Blocking threads the directory share of the node needs beside its jobs: the
+/// intro expiry sweep. The mailbox job classes add their own threads in
+/// `Config::blocking_threads`, which is the number `main` gives the runtime.
 const SWEEP_BLOCKING_THREADS: usize = 1;
 
 /// Why a set of verification limits is refused at start-up.
@@ -87,6 +82,16 @@ pub enum VerificationLimitsError {
         "--max-directory-jobs must be greater than --max-concurrent-record-verifications plus --max-queued-record-verifications"
     )]
     JobsNotAboveLimitPlusQueue,
+}
+
+impl From<OutOfRange> for VerificationLimitsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::OutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
 }
 
 /// The limit on concurrent record verifications, the size of its wait queue and
@@ -115,10 +120,13 @@ impl VerificationLimits {
         available_parallelism: Option<NonZeroUsize>,
     ) -> Result<Self, VerificationLimitsError> {
         let limit = limit.unwrap_or_else(|| Self::default_limit(available_parallelism));
-        let limit = in_range("--max-concurrent-record-verifications", limit, LIMIT_RANGE)?;
-        let queue = in_range("--max-queued-record-verifications", queue, QUEUE_RANGE)?;
-        let directory_jobs =
-            in_range("--max-directory-jobs", directory_jobs, DIRECTORY_JOBS_RANGE)?;
+        let limit = nonzero_usize("--max-concurrent-record-verifications", limit, &LIMIT_RANGE)?;
+        let queue = nonzero_usize("--max-queued-record-verifications", queue, &QUEUE_RANGE)?;
+        let directory_jobs = nonzero_usize(
+            "--max-directory-jobs",
+            directory_jobs,
+            &DIRECTORY_JOBS_RANGE,
+        )?;
         // `usize` sums of values of at most 2048: no overflow.
         if directory_jobs.get() <= limit.get() + queue.get() {
             return Err(VerificationLimitsError::JobsNotAboveLimitPlusQueue);
@@ -165,10 +173,12 @@ impl VerificationLimits {
         self.directory_jobs
     }
 
-    /// The blocking threads the runtime must allow: one for each job of both
-    /// classes and one for the intro expiry sweep. With fewer, a job past its
+    /// The directory share of the blocking threads the runtime must allow: one
+    /// for each job of both classes and one for the intro expiry sweep. The node
+    /// adds the threads of the mailbox job classes (`Config::blocking_threads`
+    /// is the sum the runtime gets). With fewer than the sum, a job past its
     /// bound would wait in the pending queue of tokio, which is unbounded; with
-    /// this many no job waits there (holder note H7). Saturates, which only
+    /// the sum no job waits there. Saturates, which only
     /// widens the cap.
     #[must_use]
     pub fn blocking_threads(&self) -> usize {
@@ -182,7 +192,7 @@ impl VerificationLimits {
 /// The refusal of a gated entry, or [`RecordStoreError::VerificationsBusy`] when
 /// the gate was full. The one place that tells the two apart, so a busy gate
 /// cannot be read as a refusal of the record, as `CorruptRecord` or as
-/// `INVALID` (holder note E5): the `match` has no catch-all arm.
+/// `INVALID`: the `match` has no catch-all arm.
 ///
 /// # Errors
 /// [`RecordStoreError::VerificationsBusy`] for [`Gated::Busy`]: no signature ran
@@ -192,23 +202,6 @@ pub(super) fn refused_or_busy<E>(gated: Gated<E>) -> Result<E, RecordStoreError>
         Gated::Refused(refusal) => Ok(refusal),
         Gated::Busy => Err(RecordStoreError::VerificationsBusy),
     }
-}
-
-/// `value` as a nonzero count if it is inside `range`.
-fn in_range(
-    flag: &'static str,
-    value: u32,
-    range: (u32, u32),
-) -> Result<NonZeroUsize, VerificationLimitsError> {
-    let (min, max) = range;
-    let out_of_range = VerificationLimitsError::OutOfRange { flag, min, max };
-    if !(min..=max).contains(&value) {
-        return Err(out_of_range);
-    }
-    usize::try_from(value)
-        .ok()
-        .and_then(NonZeroUsize::new)
-        .ok_or(out_of_range)
 }
 
 /// A gate with room for every test that does not test the gate: 64 permits and

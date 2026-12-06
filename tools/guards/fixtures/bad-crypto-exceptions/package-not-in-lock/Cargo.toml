@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): a package that is not in Cargo.lock.
+# Guard fixture: a package that is not in Cargo.lock.
 # The guard must stop with an error, not pass.
 [workspace]
 resolver = "3"

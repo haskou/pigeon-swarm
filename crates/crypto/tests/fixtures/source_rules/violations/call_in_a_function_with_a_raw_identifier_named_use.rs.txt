@@ -1,3 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// `r#use` is a parameter name, not a `use` declaration; the call is bare.
-fn open(r#use: &[u8]) -> Vec<u8> { message_decrypt(r#use) }

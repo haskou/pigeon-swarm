@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Check the nextest groups and the thread cap of `.config/nextest.toml` (PS-633).
+"""Check the nextest groups and the thread cap of `.config/nextest.toml`.
 
 Why: the development VM has 7.5 GiB. Every test that runs the production
 Argon2id (256 MiB or more) or starts a nested `cargo` (clippy, trybuild, a
@@ -13,12 +13,16 @@ is outside its group.
 
 What it checks (exit 1 with one line per finding, 0 when clean). Time bounds
 and retries are a closed allowlist: nothing but the keys named here may set one.
-  - `[profile.default] test-threads` is 4, the groups `argon2-heavy` (max-threads
-    2) and `nested-cargo` (max-threads 1) exist, nothing else is in
-    `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
+  - `[profile.default] test-threads` is 8, the groups `cli-kdf` (max-threads 2),
+    `nested-cargo` (max-threads 1) and `argon2-heavy` (max-threads 6) exist, nothing
+    else is in `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
+  - the group `cli-kdf` has exactly one override, it is the first override of the
+    default profile and its filter is `package(pigeon-cli) & binary(notices)`: the
+    `notices` tests wait for the 2 slots of the cli KDF lock, so the group admits as
+    many as there are slots (the comment of `.config/nextest.toml` has the reason);
   - `[profile.default] slow-timeout` is `{ period = "30s", terminate-after = 4 }`
     and the `nested-cargo` override carries `{ period = "60s", terminate-after =
-    12 }` (PS-713): a test that hangs, as a mutant that loops forever does, is
+    12 }`: a test that hangs, as a mutant that loops forever does, is
     terminated and reported as a failure instead of blocking the run; the
     values are in the comment of `.config/nextest.toml`; `[profile.default]`
     holds only `test-threads`, `slow-timeout` and `overrides`; every default
@@ -33,9 +37,9 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
   - every test binary (`tests/*.rs`, `tests/*/main.rs`) and every unit-test
     module (`src/**`: an inline `mod x { .. }` or a `mod x;` file gated by a cfg
     that names `test`, below) whose source, or the helper module it declares with
-    `mod x;`, contains a heavy marker lands in a group of that kind, taking
+    `mod x;`, contains a nested-cargo marker lands in the `nested-cargo` group, taking
     nextest's rule that the first matching override wins;
-  - (PS-832, ADR 0004 section 9) when the tree has the package
+  - (ADR 0004 section 9) when the tree has the package
     `pigeon-crypto`, it defines the feature `test-support`, and every workspace
     package of the root `[workspace].members` (globs expanded as cargo does,
     `exclude` honoured; a member it cannot read is an error) whose test build
@@ -53,28 +57,6 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
 
 Heavy markers (source text, comments included: a comment that names one only
 over-groups a test, which is harmless):
-  - argon2-heavy: calls of `exclusive_memory_lock`, `create_password_only`,
-    `create_password_only_with_seed`, `unlock_password_only`, `change_password`,
-    `reduce_memory_use`, `strengthen_now`, `pw_key`, `take_slot` (the slot of
-    the `kdf_slots` copies in store, cli and sdk: a test that takes a slot runs
-    a derivation, so it must be inside the group too); and (PS-830) every
-    constructor of the sdk `Profile`, which derives the password key with the
-    production Argon2id: the bare method names `open_or_create`,
-    `open_or_create_with_seed`, `open_or_create_as_device`,
-    `create_with_seed_as_device`, `open_unconfirmed_with_seed`, `open_in_as`,
-    `open_or_link` and `open_or_link_with` (whatever path or rename names them),
-    and, in `pigeon-sdk` and every package whose Cargo.toml depends on it (read
-    from the manifests: dependencies, dev- and build-dependencies, target tables,
-    `package =` renames), the word `Profile` itself (`SCOPED_MARKERS`): the plain
-    `open` and `open_in` are common names of other types, and the type name covers
-    every way to reach them (an alias, a `use` rename, `<Profile>::open`,
-    `<Profile as T>::open`); in `pigeon-sdk` also the word `test_support`, the
-    helper module whose `Existing::profile()` opens a profile for its callers. In
-    a dependent the word counts whatever it means (an over-group, never a miss).
-    Why a source scan: nextest group membership is scheduler configuration, so
-    rustc cannot hold it (guards-and-source-rules.md, "Mechanism first"). A new
-    constructor of `Profile` is added to the bare names, and a new heavy sdk
-    helper module to `SCOPED_MARKERS`, in the same card;
   - nested-cargo: the word `trybuild`; `env!("CARGO")`, `var_os("CARGO")` and
     `var("CARGO")` (also with `"RUSTC"`, also `option_env!`); and any string
     literal that is exactly `"cargo"`, `"rustc"`, `"cargo-clippy"` or
@@ -82,6 +64,20 @@ over-groups a test, which is harmless):
     the `"cargo".into()` fallback of `var_os("CARGO")` and `const TOOL: &str =
     "cargo"`. `CARGO_BIN_EXE_`, `"Cargo.toml"` and `"cargo-deny"` are not
     markers: they do not start a compiler.
+  - argon2-heavy has no marker. A test runs the production Argon2id
+    (256 MiB, `t` = 3) only by choosing the production cost, and the unit
+    tests, integration tests and fixtures of `pigeon-sdk`, `pigeon-store` and
+    `pigeon-cli` run the test cost (`m` = 16 MiB, `t` = 1) unless their name is
+    in the `argon2-heavy` filter, which is therefore the list of the
+    production set (label `argon2-production` in `.config/nextest.toml`). A
+    source scan cannot tell the two apart (a test names `Profile` or
+    `create_password_only` at either cost), so the runtime holder decides:
+    nextest sets `NEXTEST_TEST_GROUP` for each test, and `pigeon-crypto`
+    `argon2_group`, called by the one Argon2id entry
+    (`kdf::derivation::argon2id`) under `cfg(any(test, feature =
+    "test-support"))`, panics in a nextest test that derives at the production
+    tuple outside the group, naming it. The test tuple goes through the
+    hook-free `argon2id_core` and runs anywhere.
 
 Filter grammar (a subset of nextest's filterset language, anything else is an
 error so the check never guesses): `a | b`, `a & b`, parentheses and the
@@ -89,6 +85,39 @@ predicates `package(name)`, `binary(name)`, `kind(lib|bin)` and
 `test(/^module::path::/)`. An integration binary is covered by a term only if
 the term does not depend on the test name; a unit module is covered by a
 `test(/^m::/)` whose module `m` is the module or an ancestor of it.
+
+Merged binary: a per-crate test merge turns the integration
+binaries of a crate into the modules of one `tests/it/main.rs` binary named `it`
+(MERGED_BINARY); the module is the old file stem, so a test is `x::name`. The
+check models each top-level `mod x;` of that binary as a unit of its own, and a
+term covers it as `package(p) & binary(it) & test(/^x::/)` (the module, or an
+ancestor of it, in the test name) or as the whole binary, `package(p) &
+binary(it)`. Its limits:
+  - `nextest` itself refuses a `binary()` term that names no binary (exit 94, and
+    96 for a term in `nextest.toml`, which stops every nextest command), so the
+    terms of a crate cannot be rekeyed before its merge: each merge rewrites its
+    own crate terms in the same change, and the old `binary(x)` terms are then
+    refused here (`has no test binary`) as well as by nextest;
+  - a term that names a module of `it` checks the module under `tests/it/`
+    (`has no module`), never under `src/`: a merged term needs `binary(it)` next
+    to its `test()`;
+  - markers in the `main.rs` root itself belong to the unit with module `''`,
+    which only a whole-binary term covers;
+  - a shared helper module of the binary (`mod support;`) is scanned as a unit
+    too (a heavy helper is listed with `test(/^support::/)`, which matches no
+    test and is harmless), and its markers count for every top-level module that
+    reaches it: by a path (`crate::support`, `super::support`, `self::support`),
+    inside a use list (`use crate::{a::{b}, support}`, nested lists too), by a
+    glob (`use super::*`, `use crate::*`: it names every top-level module, an
+    over-group and never a miss), by a renamed path root (`use crate as r;`,
+    `use super as r;`, `extern crate self as r;`: read as a glob), or through
+    the root of the binary (a root `use` that names it, or a root `macro_rules!`
+    or function that names it by a path: every module may call those), and
+    through other helpers as well. A helper that exports macros (declared
+    `#[macro_use]`, or holding `#[macro_export]`) is reached by every module: a
+    macro is called by its bare name or as `crate::name!()` with no path to the
+    helper. The root of the binary is the one place a helper can be named without
+    a path from a module, so that is where those cases are read.
 
 Test-gated module: any `#[cfg(..)]` that names the predicate `test` and can hold
 when `test` is set: `test`, `all(test, unix)`, `any(test, feature = "x")` and
@@ -105,18 +134,15 @@ not seen. A heavy helper that a test reaches by a path from another module (not 
 `mod x;` below it, and not under one of the names above) is not seen: the check
 reads text, not the call graph, so a module that only calls a helper that opens a
 profile is marked only through the names listed here. The class is closed by a
-runtime holder, not by more words (PS-832): nextest sets `NEXTEST_TEST_GROUP` for
+runtime holder, not by more words: nextest sets `NEXTEST_TEST_GROUP` for
 each test, and `pigeon-crypto` `argon2_group`, called by the one Argon2id entry
 (`kdf::derivation::argon2id`) under `cfg(any(test, feature = "test-support"))`,
 panics in a nextest test whose group is not `argon2-heavy` (or the stricter
 `nested-cargo`, where a test that also starts `cargo` lands), naming the group.
 
-Why the argon2 markers stay (PS-832): the holder decides the group, in every
-nextest run of every package that links `pigeon-crypto` (the dev-dependency
-check above keeps it compiled in, `-p` runs included). The markers are only a
-fast pre-check: they fail in seconds, before any build, with the file to fix,
-where the holder fails once the test runs. A marker miss is caught by the
-holder, so the markers may over-group but no longer decide anything alone.
+The runtime holder still needs the dev-dependency entry above: it is
+compiled in every nextest run of every package that links `pigeon-crypto`, `-p`
+runs included.
 
 Use:    python3 tools/dev/nextest-groups-check.py [root]   (default: repo root)
         python3 tools/dev/nextest-groups-check.py --list [root]  (the inventory)
@@ -129,18 +155,19 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-REQUIRED_TEST_THREADS = 4
-# PS-713: the longest honest test of a workspace run took 114 s (a nested-cargo
+REQUIRED_TEST_THREADS = 8
+# The longest honest test of a workspace run took 114 s (a nested-cargo
 # trybuild test under load) and 16 s outside that group; `.config/nextest.toml`
 # explains the choice. A missing terminate-after means a hung test never ends.
 REQUIRED_SLOW_TIMEOUT = {"period": "30s", "terminate-after": 4}
 REQUIRED_NESTED_SLOW_TIMEOUT = {"period": "60s", "terminate-after": 12}
-# Closed allowlists (guards-and-source-rules.md: allow forms, never deny shapes).
+# Closed allowlists (allow forms, never deny shapes).
 # A profile inherits the default profile, and an override applies to every test
 # its filter matches, so a key that sets or widens a time bound or a retry is
 # refused wherever it is not named here, whatever its filter or profile.
 DEFAULT_PROFILE_KEYS = ("test-threads", "slow-timeout", "overrides")
 GROUP_OVERRIDE_KEYS = {
+    "cli-kdf": ("filter", "test-group"),
     "nested-cargo": ("filter", "test-group", "slow-timeout"),
     "argon2-heavy": ("filter", "test-group"),
 }
@@ -149,21 +176,16 @@ OTHER_OVERRIDE_KEYS = ("filter", "test-group")
 TIME_AND_RETRY_KEYS = ("slow-timeout", "retries", "global-timeout", "leak-timeout", "flaky-result")
 # Group name -> required max-threads. The order is the order of the overrides:
 # the first matching override wins, so a test that is both nested-cargo and
-# argon2-heavy must land in the stricter nested-cargo group.
-REQUIRED_GROUPS = {"nested-cargo": 1, "argon2-heavy": 2}
+# argon2-heavy must land in the stricter nested-cargo group. `cli-kdf` comes first
+# and holds one binary that starts no nested `cargo` (a test of it that did would land
+# in `cli-kdf` and be reported as needing `nested-cargo`).
+REQUIRED_GROUPS = {"cli-kdf": 2, "nested-cargo": 1, "argon2-heavy": 6}
+# The one filter of the `cli-kdf` override: the cli tests that spawn the product binary
+# behind the 2-slot cross-process KDF lock (crates/cli/tests/kdf_slots/mod.rs).
+CLI_KDF_GROUP = "cli-kdf"
+REQUIRED_CLI_KDF_FILTER = "package(pigeon-cli) & binary(notices)"
 
 MARKERS = {
-    "argon2-heavy": re.compile(
-        r"(?<!fn )\b(?:exclusive_memory_lock|create_password_only(?:_with_seed)?"
-        r"|unlock_password_only|change_password|reduce_memory_use|strengthen_now"
-        r"|pw_key|take_slot)\b"
-        # Every constructor of `pigeon-sdk` `Profile` derives the password key with
-        # the production Argon2id, whatever path names it (`Profile::x`, `Self::x`,
-        # a `use` rename, a function value), so the bare method name is the marker.
-        r"|(?<!fn )\b(?:open_or_create(?:_with_seed|_as_device)?"
-        r"|create_with_seed_as_device|open_unconfirmed_with_seed|open_in_as"
-        r"|open_or_link(?:_with)?)\b"
-    ),
     "nested-cargo": re.compile(
         r"""\btrybuild\b"""
         r"""|env!\(\s*"(?:CARGO|RUSTC)"\s*\)|var(?:_os)?\(\s*"(?:CARGO|RUSTC)"\s*\)"""
@@ -199,6 +221,8 @@ class Unit:
     needs: frozenset[str]
 
     def label(self) -> str:
+        if self.binary is not None and self.module is not None:
+            return f"{self.package} binary {self.binary}, module '{self.module}' ({self.source})"
         if self.binary is not None:
             return f"{self.package} binary {self.binary} ({self.source})"
         return f"{self.package} unit tests in module '{self.module}' ({self.source})"
@@ -211,60 +235,13 @@ class Unit:
         return f"{self.module}::a_test" if self.module else "a_test"
 
 
-SDK_PACKAGE = "pigeon-sdk"
+# The binary a per-crate test merge produces: `tests/it/main.rs`
+# whose top-level modules are the old integration binaries. Only this name is split
+# into one unit per module; any other `tests/<dir>/main.rs` stays one unit.
+MERGED_BINARY = "it"
 
-# Markers that hold in some packages only (PS-830). `open` and `open_in` are
-# common names of other types, so they are not markers by themselves; the type is.
-# - scope "sdk-family" (`pigeon-sdk` and every package whose Cargo.toml depends on
-#   it, read from the manifests, not from a list): the word `Profile`. The sdk
-#   `Profile` has no cheap constructor, so a test that names it holds one made with
-#   Argon2id, and every alias, `use` rename, `<Profile>::open(..)` and
-#   `<Profile as T>::open(..)` form has to spell the word somewhere in the file
-#   (`ProfileError` does not match: no word boundary inside it). A package outside
-#   the family cannot name the type, and uses the word for other things (a record
-#   kind, a node store); the bare constructor names above still apply there.
-# - scope "sdk" (`pigeon-sdk` only): the names of its heavy helper modules, which
-#   open a profile for the test that calls them without naming `Profile` or a
-#   constructor itself: `test_support` (`linking::test_support`, `Existing::profile`).
-#   A new heavy helper module of the sdk is added here in the same card.
-SCOPED_MARKERS = {
-    "sdk-family": {"argon2-heavy": re.compile(r"\bProfile\b")},
-    "sdk": {"argon2-heavy": re.compile(r"\btest_support\b")},
-}
-
-
-def markers_in(text: str, scopes: frozenset[str]) -> frozenset[str]:
-    scoped = [SCOPED_MARKERS[scope] for scope in sorted(scopes)]
-    return frozenset(
-        name
-        for name in MARKERS
-        if MARKERS[name].search(text) or any(name in extra and extra[name].search(text) for extra in scoped)
-    )
-
-
-def dependency_tables(manifest: dict) -> list[dict]:
-    """Every dependency table of a parsed Cargo.toml, target-specific ones included."""
-    keys = ("dependencies", "dev-dependencies", "build-dependencies")
-    tables = [manifest.get(key, {}) for key in keys]
-    for target in manifest.get("target", {}).values():
-        tables += [target.get(key, {}) for key in keys]
-    return tables
-
-
-def depends_on_sdk(manifest: dict) -> bool:
-    """Whether a Cargo.toml names `pigeon-sdk`, also under a `package = ` rename."""
-    for table in dependency_tables(manifest):
-        for key, specification in table.items():
-            real = specification.get("package", key) if isinstance(specification, dict) else key
-            if real == SDK_PACKAGE:
-                return True
-    return False
-
-
-def scopes_of(package: str, manifest: dict) -> frozenset[str]:
-    if package == SDK_PACKAGE:
-        return frozenset({"sdk", "sdk-family"})
-    return frozenset({"sdk-family"}) if depends_on_sdk(manifest) else frozenset()
+def markers_in(text: str) -> frozenset[str]:
+    return frozenset(name for name in MARKERS if MARKERS[name].search(text))
 
 
 def read(path: Path) -> str:
@@ -389,20 +366,20 @@ def resolve_module(path: Path, is_root: bool, declaration: dict) -> Path:
     raise CheckError(f"cannot resolve `mod {name};` in {path} (looked for {', '.join(map(str, candidates))})")
 
 
-def module_markers(path: Path, is_root: bool, seen: set[Path], scopes: frozenset[str]) -> frozenset[str]:
+def module_markers(path: Path, is_root: bool, seen: set[Path]) -> frozenset[str]:
     """Markers of the file at `path` and of every `mod x;` module it declares."""
     if path in seen:
         return frozenset()
     seen.add(path)
     text = read(path)
-    found = set(markers_in(text, scopes))
+    found = set(markers_in(text))
     for declaration in module_declarations(text):
         child = resolve_module(path, is_root, declaration)
-        found |= module_markers(child, False, seen, scopes)
+        found |= module_markers(child, False, seen)
     return frozenset(found)
 
 
-def integration_units(package: str, directory: Path, scopes: frozenset[str]) -> list[Unit]:
+def integration_units(package: str, directory: Path) -> list[Unit]:
     tests = directory / "tests"
     if not tests.is_dir():
         return []
@@ -414,8 +391,125 @@ def integration_units(package: str, directory: Path, scopes: frozenset[str]) -> 
             binary, root = entry.name, entry / "main.rs"
         else:
             continue
-        found = module_markers(root, True, set(), scopes)
+        if binary == MERGED_BINARY and root.name == "main.rs":
+            units += merged_units(package, binary, root)
+            continue
+        found = module_markers(root, True, set())
         units.append(Unit(package, "test", binary, None, root, found))
+    return units
+
+
+def module_code(path: Path, is_root: bool, seen: set[Path]) -> str:
+    """The code (comments and strings blanked) of the file at `path` and of its `mod x;` modules."""
+    if path in seen:
+        return ""
+    seen.add(path)
+    text = read(path)
+    parts = [code_view(text)]
+    for declaration in module_declarations(text):
+        parts.append(module_code(resolve_module(path, is_root, declaration), False, seen))
+    return "\n".join(parts)
+
+
+PATH_ROOT = r"\b(?:crate|super|self)::"
+# A path root bound to another name (`use crate as r;`, `extern crate self as r;`)
+# hides every path through it, so it is read as a glob.
+RENAMED_ROOT = re.compile(r"\b(?:crate|super|self)\s+as\b")
+EXPORTS_MACROS = re.compile(r"#\s*\[\s*(?:macro_use|macro_export)\b")
+USE_STATEMENT = re.compile(r"\buse\b[^;]*;")
+
+
+def braced_group(code: str, start: int) -> str:
+    """The text inside the `{..}` group that opens at `start`, nested groups included."""
+    depth = 0
+    for index in range(start, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[index], 0)
+        if depth == 0:
+            return code[start + 1:index]
+    return code[start + 1:]
+
+
+def names_module(code: str, name: str) -> bool:
+    """Whether `code` reaches the top-level module `name` of its binary.
+
+    By a path (`crate::name`), a use list that holds the name at any depth, or a
+    glob of the binary root (`crate::*`, `super::*`, `{.., *}`) or a renamed path
+    root, which name every module.
+    """
+    if re.search(rf"{PATH_ROOT}{name}\b", code) or re.search(rf"{PATH_ROOT}\*", code):
+        return True
+    if RENAMED_ROOT.search(code):
+        return True
+    for match in re.finditer(rf"{PATH_ROOT}(?=\{{)", code):
+        group = braced_group(code, match.end())
+        if re.search(rf"\b{name}\b", group):
+            return True
+        top_level = group
+        while (inner := re.sub(r"\{[^{}]*\}", "", top_level)) != top_level:
+            top_level = inner
+        if re.search(r"(?:^|,)\s*\*", top_level):
+            return True
+    return False
+
+
+def root_reaches(root_code: str, modules: dict[str, dict]) -> set[str]:
+    """The top-level modules that the root of the binary re-exports or names in code.
+
+    A root `use` or a root macro or function that names a helper (also by the path
+    `support::open`, which is relative to the root there) makes it callable from
+    every module without a path of its own; so does a module that exports macros
+    (`#[macro_use]` on its declaration or anywhere in it, or `#[macro_export]`),
+    which a module calls by its bare name or as `crate::name!()`.
+    """
+    uses = " ".join(USE_STATEMENT.findall(root_code))
+    return {name for name, entry in modules.items()
+            if entry["exports_macros"] or names_module(root_code, name) or re.search(rf"\b{name}\b", uses)
+            or re.search(rf"(?<!::)\b{name}::", root_code)}
+
+
+def reached_modules(starts: set[str], modules: dict[str, dict]) -> set[str]:
+    """`starts` and every top-level module they name by a path, through other modules too."""
+    reached, todo = set(starts), list(starts)
+    while todo:
+        current = todo.pop()
+        for other in modules:
+            if other not in reached and names_module(modules[current]["code"], other):
+                reached.add(other)
+                todo.append(other)
+    return reached
+
+
+def merged_units(package: str, binary: str, root: Path) -> list[Unit]:
+    """One unit per top-level module of a merged `tests/it/main.rs` binary (and one for its root).
+
+    The markers of a module are its own, those of the modules below it, and those
+    of every top-level module it reaches (`names_module`, `root_reaches`), also
+    through other such modules: before the merge a helper was declared by the
+    binary that used it, so its markers counted for that binary.
+    """
+    text = read(root)
+    modules: dict[str, dict] = {}
+    root_found = set(markers_in(text))
+    root_code = code_view(text)
+    for declaration in module_declarations(text):
+        child = resolve_module(root, True, declaration)
+        found = module_markers(child, False, set())
+        if declaration["inline"]:
+            root_found |= found
+            continue
+        entry = modules.setdefault(
+            declaration["name"], {"path": child, "found": set(), "code": "", "exports_macros": False})
+        entry["found"] |= found
+        entry["code"] += module_code(child, False, set())
+        entry["exports_macros"] |= bool(
+            EXPORTS_MACROS.search(declaration["attributes"]) or EXPORTS_MACROS.search(entry["code"]))
+    from_root = reached_modules(root_reaches(root_code, modules), modules)
+    root_found = root_found.union(*(modules[reached_name]["found"] for reached_name in from_root))
+    units = [Unit(package, "test", binary, "", root, frozenset(root_found))]
+    for name, entry in sorted(modules.items()):
+        reached = reached_modules({name} | from_root, modules)
+        needs = frozenset().union(*(modules[reached_name]["found"] for reached_name in reached))
+        units.append(Unit(package, "test", binary, name, entry["path"], needs))
     return units
 
 
@@ -557,7 +651,7 @@ def declared_test_files(source: Path) -> set[Path]:
     return found
 
 
-def unit_test_units(package: str, directory: Path, scopes: frozenset[str]) -> list[Unit]:
+def unit_test_units(package: str, directory: Path) -> list[Unit]:
     source = directory / "src"
     if not source.is_dir():
         return []
@@ -574,7 +668,7 @@ def unit_test_units(package: str, directory: Path, scopes: frozenset[str]) -> li
             bodies = [(f"{base}::{name}" if base else name, body)
                       for name, body in inline_test_modules(text)]
         for module, body in bodies:
-            found = markers_in(body, scopes)
+            found = markers_in(body)
             if found:
                 units.append(Unit(package, kind, None, module, path, found))
     return units
@@ -593,9 +687,8 @@ def discover(root: Path) -> list[Unit]:
         for table in data.get("test", []):
             if "path" in table:
                 raise CheckError(f"{manifest}: a [[test]] with a custom path is not supported")
-        scopes = scopes_of(package, data)
-        units += integration_units(package, manifest.parent, scopes)
-        units += unit_test_units(package, manifest.parent, scopes)
+        units += integration_units(package, manifest.parent)
+        units += unit_test_units(package, manifest.parent)
     return [unit for unit in units if unit.needs]
 
 
@@ -700,7 +793,8 @@ class Filter:
             return unit.binary == argument
         if name == "kind":
             return unit.kind == argument
-        # test(/^m::/): module `m` covers the unit when it is the module or an ancestor.
+        # test(/^m::/): module `m` covers the unit when it is the module or an ancestor
+        # (a unit-test module, or a top-level module of a merged `it` binary).
         if unit.module is None:
             return False
         module = argument  # "a::b" without the trailing "::"
@@ -753,6 +847,27 @@ def config_findings(config: dict) -> list[str]:
     for name in groups:
         if name not in REQUIRED_GROUPS:
             findings.append(f"test group `{name}` is not one of {sorted(REQUIRED_GROUPS)}")
+    return findings + cli_kdf_findings(default.get("overrides", []))
+
+
+def cli_kdf_findings(overrides) -> list[str]:
+    """One `cli-kdf` override, the first of the default profile, with the pinned filter."""
+    if not isinstance(overrides, list):
+        return []  # group_filters refuses a default profile whose overrides are no list
+    positions = [
+        index for index, override in enumerate(overrides)
+        if isinstance(override, dict) and override.get("test-group") == CLI_KDF_GROUP
+    ]
+    if len(positions) != 1:
+        return [f"exactly one override must use the group `{CLI_KDF_GROUP}`, found {len(positions)}"]
+    findings = []
+    if positions[0] != 0:
+        findings.append(f"the override of group `{CLI_KDF_GROUP}` must be the first override, it is number {positions[0] + 1}")
+    if " ".join(str(overrides[positions[0]].get("filter", "")).split()) != REQUIRED_CLI_KDF_FILTER:
+        findings.append(
+            f"the filter of group `{CLI_KDF_GROUP}` must be `{REQUIRED_CLI_KDF_FILTER}`, "
+            f"is {overrides[positions[0]].get('filter')!r}"
+        )
     return findings
 
 
@@ -836,7 +951,11 @@ def binding_findings(group: str, parsed: Filter, packages: dict[str, Path]) -> l
                            or (directory / "tests" / binary / "main.rs").is_file()):
             findings.append(f"group `{group}`: package `{package}` has no test binary `{binary}`")
         module = named.get("test")
-        if module and not module_exists(directory / "src", module):
+        if module and binary == MERGED_BINARY and (directory / "tests" / binary / "main.rs").is_file():
+            # The merged form: the module is a module of the `it` binary, not of `src/`.
+            if not module_exists(directory / "tests" / binary, module):
+                findings.append(f"group `{group}`: package `{package}` binary `{binary}` has no module `{module}`")
+        elif module and not module_exists(directory / "src", module):
             findings.append(f"group `{group}`: package `{package}` has no module `{module}`")
     return findings
 
@@ -886,7 +1005,7 @@ def expected_group(unit: Unit) -> str:
 
 CRYPTO_PACKAGE = "pigeon-crypto"
 # The feature that compiles the Argon2 group holder into a non-`cfg(test)` build
-# of `pigeon-crypto` (PS-832).
+# of `pigeon-crypto`.
 HOLDER_FEATURE = "test-support"
 
 
@@ -1014,13 +1133,13 @@ def holder_findings(root: Path) -> list[str]:
     findings = []
     if HOLDER_FEATURE not in crypto.get("features", {}):
         findings.append(f"`{CRYPTO_PACKAGE}` has no feature `{HOLDER_FEATURE}`: the Argon2 group holder "
-                        "(PS-832) would exist in its own unit tests only")
+                        "would exist in its own unit tests only")
     for package in sorted(manifests):
         if reaches_crypto(package, manifests, workspace_dependencies) and not enables_holder(
                 manifests[package], workspace_dependencies):
             findings.append(f"`{package}` links `{CRYPTO_PACKAGE}` in its tests but does not enable its feature "
                             f"`{HOLDER_FEATURE}` in its own [dev-dependencies]: `cargo nextest run -p {package}` "
-                            "would compile the Argon2 group holder (PS-832) out of its tests (ADR 0004 section 9)")
+                            "would compile the Argon2 group holder out of its tests (ADR 0004 section 9)")
     return findings
 
 

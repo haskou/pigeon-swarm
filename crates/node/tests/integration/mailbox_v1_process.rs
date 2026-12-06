@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `pigeon-node` binary serving `/pigeon/mailbox/1` (PS-527): the flags and
+//! The `pigeon-node` binary serving `/pigeon/mailbox/1`: the flags and
 //! the wiring in `main`, the `SQLite` registry on disk, and a restart.
 //!
 //! The rules are unit tests; `tests/integration/mailbox_v1.rs` runs them over the network
@@ -9,11 +9,12 @@
 //! the owner rotates past.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use common::{
     NodeProcess, TestClient,
@@ -30,6 +31,7 @@ const BLOB: [u8; 12] = [0x3C; 12];
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 20,
     max_blobs_per_mailbox: 100,
+    mailbox_slots: None,
 };
 const DB_FILE: &str = "mailboxes.db";
 
@@ -39,7 +41,7 @@ fn denied() -> Response {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_is_closed_to_new_mailboxes_by_default() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let addr = node.listen_addr("/tcp/");
     let mut client = TestClient::new();
@@ -55,7 +57,7 @@ async fn the_node_binary_is_closed_to_new_mailboxes_by_default() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_registers_mailboxes_up_to_its_quota() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(
         dir.path(),
         &[
@@ -101,7 +103,7 @@ async fn the_node_binary_registers_mailboxes_up_to_its_quota() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotated_past() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let args = [
         "--listen",
         "/ip4/127.0.0.1/tcp/0",
@@ -191,7 +193,7 @@ async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotat
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signed_put_to_the_node_binary_is_stored_within_its_window_and_survives_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let args = [
         "--listen",
         "/ip4/127.0.0.1/tcp/0",
@@ -249,7 +251,7 @@ async fn a_signed_put_to_the_node_binary_is_stored_within_its_window_and_survive
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_denies_a_get_for_a_mailbox_nobody_registered() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let owner = Owner::new();
     // A blob under an id nobody registered is not readable by anyone, not even
     // by the key the id would come from.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! An answer that needs no signature check takes no permit, and a fetch never
 //! does: with the gate full they are answered as ever, and no signature is
-//! checked (holder cases 18 to 34).
+//! checked.
 
 use pigeon_crypto::error::{DirectoryError, RecordError};
 use pigeon_proto::directory::DeviceBundle;
@@ -11,12 +11,12 @@ use super::support::{
     saturate, tiny_node,
 };
 use crate::records::bundle::test_support::{
-    Device, Node, bundle_bytes, fresh_keys, prefix, set_of,
+    Device, Node, bundle_bytes, fresh_keys, prefix, set_of, store_doc_past_the_checks,
 };
 use crate::records::bundle::{BundleFetchOutcome, BundlePublishOutcome, BundleStore as _};
 use crate::records::device_list::{DeviceListStore as _, PublishOutcome};
 use crate::records::fixtures::{
-    Directory, doc_claiming, new_key, open_admission, set_of as set_of_key,
+    Directory, doc_claiming, doc_with_pq_key_of, new_key, open_admission, set_of as set_of_key,
 };
 use crate::records::identity_doc::{AdmissionRefusal, IdentityAdmission, IdentityDocStore as _};
 use crate::records::prekeys::PrekeyPublishOutcome;
@@ -43,12 +43,12 @@ fn node_with_profiles() -> (Node, SqliteProfileStore, Device) {
 #[test]
 fn a_stale_and_an_identical_identity_doc_are_answered_by_a_full_gate_without_a_signature() {
     let node = tiny_node();
-    let current = node.alice.doc(2);
+    let current = node.alice.doc(2, &[]);
     assert_eq!(
         node.docs.publish(&current).unwrap(),
         RecordPublishOutcome::Accepted { version: 2 }
     );
-    let stale = node.alice.doc(1);
+    let stale = node.alice.doc(1, &[]);
     let _saturated = saturate(&node);
     reset_counts();
 
@@ -91,12 +91,12 @@ fn a_stale_and_an_identical_profile_with_warm_keys_are_answered_by_a_full_gate_w
 fn a_stale_device_list_without_a_new_tombstone_and_an_identical_one_are_answered_by_a_full_gate() {
     let node = tiny_node();
     let (first, second) = (Device::new(1), Device::new(2));
-    let current = node.alice.list(2, &set_of(&[&first, &second]));
+    let current = node.alice.device_list(2, &set_of(&[&first, &second]));
     assert_eq!(
         node.lists.publish(&current).unwrap(),
         PublishOutcome::Accepted { version: 2 }
     );
-    let stale = node.alice.list(1, &set_of(&[&first]));
+    let stale = node.alice.device_list(1, &set_of(&[&first]));
     let _saturated = saturate(&node);
     reset_counts();
 
@@ -128,15 +128,24 @@ fn an_undecodable_record_of_each_kind_is_answered_by_a_full_gate_without_a_signa
     assert_no_signature_checked();
 }
 
+/// The stored row pins another ML-DSA key than the received document carries.
+/// No publication can store such a row (`AccountId` v2 hashes both keys, spec
+/// section 3.13.7), so it is written past the checks; the pin compare stays as
+/// defence in depth and still needs no signature.
 #[test]
 fn an_identity_doc_with_another_pinned_post_quantum_key_is_refused_without_verifying_the_stored_one()
  {
     let node = tiny_node();
-    let rekeyed = node.alice.doc_with_pq_key_of(&node.bob, 2);
+    store_doc_past_the_checks(
+        &node.docs,
+        &node.alice.account_id_bytes(),
+        &doc_with_pq_key_of(&node.alice, &node.bob, 1),
+    );
+    let current = node.alice.doc(2, &[]);
     let _saturated = saturate(&node);
     reset_counts();
 
-    let outcome = node.docs.publish(&rekeyed).unwrap();
+    let outcome = node.docs.publish(&current).unwrap();
 
     assert!(matches!(
         outcome,
@@ -150,7 +159,7 @@ fn an_identity_doc_that_claims_another_account_is_refused_wrong_account_by_a_ful
     let node = tiny_node();
     // Bob's key and signatures under Alice's account id, above her floor: the
     // account its own key hashes to is not the one it names.
-    let claiming = doc_claiming(&node.bob.doc(2), &node.alice.id());
+    let claiming = doc_claiming(&node.bob.doc(2, &[]), node.alice.keys().account_id());
     let _saturated = saturate(&node);
     reset_counts();
 
@@ -172,7 +181,7 @@ fn a_first_identity_doc_on_a_closed_node_is_refused_by_a_full_gate_without_a_sig
         &node.gate,
         LIMIT,
         QUEUE,
-        &node.alice.keys(),
+        node.alice.keys(),
         &node.alice.profile(1, "holder"),
     );
     reset_counts();
@@ -201,7 +210,7 @@ fn a_first_identity_doc_over_the_quota_is_refused_by_a_full_gate_without_a_signa
         &node.gate,
         LIMIT,
         QUEUE,
-        &node.alice.keys(),
+        node.alice.keys(),
         &node.alice.profile(1, "holder"),
     );
     reset_counts();
@@ -220,12 +229,12 @@ fn a_record_of_an_unknown_account_is_refused_by_a_full_gate_without_a_signature(
     let gate = gate_of(LIMIT, QUEUE);
     let node = Directory::with_gate(IdentityAdmission::Closed, gate);
     let profile = node.alice.profile(1, "Nobody");
-    let list = node.alice.list(1, &set_of_key(&new_key()));
+    let list = node.alice.device_list(1, &set_of_key(&new_key()));
     let _saturated = Saturated::of(
         &node.gate,
         LIMIT,
         QUEUE,
-        &node.alice.keys(),
+        node.alice.keys(),
         &node.alice.profile(1, "holder"),
     );
     reset_counts();
@@ -291,7 +300,7 @@ fn a_fetch_of_each_kind_is_served_with_the_gate_full() {
     );
     let bundle = node.publish_bundle(&device, 1);
     node.fill_pool(&device, 1, 3);
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let _saturated = saturate(&node);
     reset_counts();
 
@@ -328,7 +337,7 @@ fn a_bundle_fetch_with_a_cold_key_cache_verifies_nothing_and_hands_out_a_prekey(
     let served = cold
         .bundles
         .fetch_bundle(
-            &node.alice.bytes(),
+            &node.alice.account_id_bytes(),
             device.device_id(),
             Some(prefix(1)),
             node.at(0),
@@ -351,7 +360,7 @@ fn a_join_and_a_custodian_lookup_with_a_cold_key_cache_verify_nothing() {
     node.publish_bundle(&device, 1);
     node.fill_pool(&device, 1, 3);
     let cold = cold_stores(&node);
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let _saturated = saturate(&node);
     reset_counts();
 
@@ -374,7 +383,7 @@ fn a_join_and_a_custodian_lookup_with_a_cold_key_cache_verify_nothing() {
 #[test]
 fn a_removed_account_has_no_join_with_a_cold_key_cache() {
     let (node, _profiles, _device) = node_with_profiles();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     assert!(node.docs.remove_account(&alice).unwrap());
     let cold = cold_stores(&node);
     let _saturated = saturate(&node);

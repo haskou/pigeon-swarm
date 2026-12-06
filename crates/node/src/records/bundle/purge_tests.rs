@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The purge of a revoked key's bundle and pool (ADR 0014 sections 2.6 and
-//! 2.13, "Revival" and "Lists refused as `CONFLICT`"; PS-309 review): it runs
-//! inside the `DeviceList` write, only deletes, and never commits.
+//! 2.13, "Revival" and "Lists refused as `CONFLICT`"): it runs inside the
+//! `DeviceList` write, only deletes, and never commits.
 
 use std::sync::{Arc, Mutex};
 
@@ -71,7 +71,7 @@ fn device_rows(node: &Node, device_id: u8) -> (i64, i64, i64) {
         node.raw()
             .query_row(
                 &format!("SELECT count(*) FROM {table} WHERE account_id = ?1 AND device_id = ?2"),
-                rusqlite::params![node.alice.bytes().as_slice(), device_id],
+                rusqlite::params![node.alice.account_id_bytes().as_slice(), device_id],
                 |row| row.get(0),
             )
             .unwrap()
@@ -177,7 +177,7 @@ fn purge_as_helper(node: &Node, device_id: u8, key: &DeviceAuthPublicKey) {
     BundlePurge
         .purge(
             &scope,
-            &node.alice.id(),
+            node.alice.keys().account_id(),
             DeviceId::new(device_id).unwrap(),
             key,
         )
@@ -323,7 +323,7 @@ fn what_the_purge_deleted_comes_back_when_the_write_that_called_it_fails() {
     assert_eq!(device_rows(&node, 2), (1, 1, 3));
     assert_eq!(
         node.lists
-            .join(&node.alice.bytes())
+            .join(&node.alice.account_id_bytes())
             .unwrap()
             .unwrap()
             .version(),
@@ -372,7 +372,7 @@ fn a_direct_delete_of_a_bundle_or_pool_row_outside_the_purge_is_refused() {
         let error = writer
             .execute(
                 &format!("DELETE FROM {table} WHERE account_id = ?1"),
-                [node.alice.bytes().as_slice()],
+                [node.alice.account_id_bytes().as_slice()],
             )
             .unwrap_err();
         assert!(is_guard_abort(&error), "{table}: {error}");
@@ -390,7 +390,7 @@ fn a_purge_outside_a_transaction_is_refused_and_deletes_nothing() {
 
     let result = BundlePurge.purge(
         &scope,
-        &node.alice.id(),
+        node.alice.keys().account_id(),
         DeviceId::new(2).unwrap(),
         &devices.k.public,
     );

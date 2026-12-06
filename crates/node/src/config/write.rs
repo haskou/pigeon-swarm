@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The flag of the write check of `/pigeon/mailbox/1` (ADR 0021 sections 2.5
-//! and 2.8, card PS-497): `--put-replay-window-secs`.
+//! and 2.8): `--put-replay-window-secs`.
 
 use std::sync::LazyLock;
 
@@ -21,10 +21,10 @@ static DEFAULT_REPLAY_WINDOW_SECS_TEXT: LazyLock<String> =
 /// The raw flag; [`WriteArgs::replay_window`] validates it.
 #[derive(Clone, Debug)]
 pub struct WriteArgs {
-    /// Seconds a `Put` timestamp may differ from this node's clock (user
-    /// decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is
-    /// refused everywhere; one further behind is refused unless the request
-    /// comes from a node with replica treatment. 1 to 300.
+    /// Seconds a `Put` timestamp may differ from this node's clock (ADR
+    /// 0021 Q2: 300). A timestamp further ahead is refused everywhere; one
+    /// further behind is refused unless the request comes from a node with
+    /// replica treatment. 1 to 300.
     pub put_replay_window_secs: u64,
 }
 
@@ -36,8 +36,8 @@ impl WriteArgs {
             "put-replay-window-secs",
             "PUT_REPLAY_WINDOW_SECS",
             "PIGEON_PUT_REPLAY_WINDOW_SECS",
-            "Seconds a `Put` timestamp may differ from this node's clock (user decision \
-             2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; \
+            "Seconds a `Put` timestamp may differ from this node's clock \
+             (ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; \
              one further behind is refused unless the request comes from a node with replica \
              treatment. 1 to 300",
         )

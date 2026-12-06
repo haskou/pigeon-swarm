@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A product build mints a prepared name only in a T1 adapter and a recorded
-//! attempt only in the durable write of the attempt list (PS-967, SL-HOLD-PS967 T1
-//! and T3): neither test mint resolves.
+//! attempt only in the durable write of the attempt list:
+//! neither test mint resolves.
 use std::path::Path;
 
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator, RecordedAttempt};

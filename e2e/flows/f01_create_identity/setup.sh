@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F01, setup (PS-407): the docker-free self-test gate, the preflight that
+# Flow F01, setup: the docker-free self-test gate, the preflight that
 # refuses names that exist, and the node, CLI and capture images (built from this
 # tree and labelled with the digest of their build inputs). Sourced by flow.sh;
 # functions only. Needs the variables and helpers of flow.sh, `log`, `die`, `ROOT`

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removal of a profile's files under the lock it holds (card PS-865,
-//! holder decision SL-HOLD865, findings E5 and E6): the discard of a recovery
+//! The removal of a profile's files under the lock it holds: the discard of a recovery
 //! and the deletion by the device close the database and keep the profile lock
-//! until the last file went; every locator goes; the lock sidecar stays. Card
-//! PS-963 (holder SL-HOLD-PS963-r2 5/7, S8 and S9): the T1 item goes too, through
+//! until the last file went; every locator goes; the lock sidecar stays. The T1 item goes too, through
 //! the `os-keychain` source the removal is given, and a discard that kept it
 //! warns by its class only.
 //!
 //! Real profiles, real Argon2id and real files in a temporary directory; the
 //! credential store is a scripted source, never the real bus.
 
+use crate::profile::environment::ProfileEnvironment;
 use crate::test_files;
 use std::cell::RefCell;
 
@@ -24,8 +23,11 @@ use pigeon_platform::{
 };
 use pigeon_store::key_files::ProfileRemoved;
 
+use crate::error::StoreCause;
+
 use super::*;
 use crate::recovery::discard::discard_through;
+use crate::test_files::sibling;
 
 /// The name of the T1 item of these tests: printable text, so a warning that
 /// showed it would be caught as text.
@@ -33,14 +35,11 @@ const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 
 /// A new profile at `<directory>/profile.db`, with the stray locator of a T0
 /// kind and a canonical locator of the T1 kind naming [`T1_NAME`] beside it, as
-/// a crashed kind change could leave them (holder 3/7 H6r: before card PS-959 a
-/// profile opens only as T2, so the T1 locator is planted after the open).
+/// a crashed kind change could leave them (so the T1 locator is planted after
+/// the open).
 fn profile_with_stray_locators(directory: &tempfile::TempDir) -> (PathBuf, Profile) {
     let path = database_path(directory);
-    let profile = {
-        let _slot = exclusive_memory_lock();
-        Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap()
-    };
+    let profile = { Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap() };
     test_files::write(sibling(&path, ".locator-01"), b"left by a crash").unwrap();
     test_files::write(
         sibling(&path, ".locator-10"),
@@ -125,14 +124,6 @@ impl FactorSource for ScriptedSource {
     }
 }
 
-/// `<db><suffix>`, named here because the store hands out the path of no key
-/// file (card PS-865, finding E3).
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
 /// The real file system that, at every removal, tries to take the lock of
 /// `database` the way a second process would and records whether the lock was
 /// held, and fails the removal of the file whose role is `fails`.
@@ -152,19 +143,7 @@ impl SecondOpener {
     }
 }
 
-impl FileSystem for SecondOpener {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for SecondOpener {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         let second = ProfileLock::acquire(&self.database);
         self.refused
@@ -176,45 +155,6 @@ impl FileSystem for SecondOpener {
         }
         PlatformFiles.remove(target)
     }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
 
 /// Finding E5: from the first removal to the last, no second lock of the
@@ -224,7 +164,7 @@ impl FileSystem for SecondOpener {
 fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let opener = SecondOpener::on(&path);
+    let opener = Forwarding(SecondOpener::on(&path));
 
     let removed = profile.remove_files(&opener, &ScriptedSource::deleting());
 
@@ -232,7 +172,7 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
         matches!(removed, Ok(ProfileRemoved::Complete)),
         "{removed:?}"
     );
-    let attempts = opener.refused.into_inner();
+    let attempts = opener.0.refused.into_inner();
     assert_eq!(
         attempts.len(),
         10,
@@ -248,7 +188,7 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
 fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_sidecar() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let opener = SecondOpener::on(&path);
+    let opener = Forwarding(SecondOpener::on(&path));
     let source = ScriptedSource::deleting();
 
     discard_through(profile, &opener, &source);
@@ -257,45 +197,49 @@ fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_si
         source.calls() > 0,
         "the T1 item is removed through the source"
     );
-    let attempts = opener.refused.into_inner();
+    let attempts = opener.0.refused.into_inner();
     assert_eq!(attempts.len(), 10);
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
     assert_eq!(file_names(directory.path()), Vec::<String>::new());
     assert!(sibling(&path, ".lock").exists(), "the lock sidecar stays");
 }
 
-/// Review SL-PS804 L3 at the level of the profile: a database file that cannot
+/// A database file that cannot
 /// be removed keeps the key file and the locators, so the profile still opens.
 #[test]
 fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let opener = SecondOpener {
+    let opener = Forwarding(SecondOpener {
         fails: Some(TargetRole::Database),
         ..SecondOpener::on(&path)
-    };
+    });
 
     let result = profile.remove_files(&opener, &ScriptedSource::deleting());
 
     assert!(matches!(
         result,
-        Err(ProfileError::Store(StoreError::Io(io::ErrorKind::Other)))
+        Err(ProfileError::Store(StoreCause(StoreError::Io(
+            io::ErrorKind::Other
+        ))))
     ));
     assert!(sibling(&path, ".rootkey").exists());
     assert!(sibling(&path, ".locator-01").exists());
     assert!(sibling(&path, ".locator-10").exists());
 }
 
-/// A handle that holds no lock (the play of a second process, card PS-730)
-/// removes nothing, even once the handle that held the lock is gone: it does
-/// not take the lock anew, which would open the gap of finding E5.
+/// A handle that holds no lock (the play of a second process) removes nothing,
+/// even once the handle that held the lock is gone: it does not take the lock
+/// anew, which would open the gap of finding E5.
 #[test]
 fn a_handle_without_the_lock_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (path, first) = profile_with_stray_locators(&directory);
     let second = {
-        let _slot = exclusive_memory_lock();
-        Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap()
+        Profile::sharing_the_file(|| {
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+        })
+        .unwrap()
     };
     drop(first);
     let before = file_names(directory.path());
@@ -315,8 +259,10 @@ fn a_handle_without_a_lock_asks_the_source_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (path, first) = profile_with_stray_locators(&directory);
     let second = {
-        let _slot = exclusive_memory_lock();
-        Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap()
+        Profile::sharing_the_file(|| {
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+        })
+        .unwrap()
     };
     drop(first);
     let source = ScriptedSource::deleting();
@@ -342,24 +288,21 @@ fn a_discard_whose_item_stays_warns_the_class_only() {
         Err(FactorSourceError::Temporary(TemporaryReason::StoreLocked)),
     );
 
-    let warnings = Warnings::default();
-    tracing::subscriber::with_default(warnings.clone(), || {
-        discard_through(profile, &PlatformFiles, &source);
-    });
+    let capture = Capture::install();
+    discard_through(profile, &PlatformFiles, &source);
 
     assert!(!path.exists(), "the database is gone");
     assert!(
         sibling(&path, ".t1-attempts").exists(),
         "the name stays listed"
     );
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 1, "expected one warning, got {warnings:?}");
     assert!(
         warnings[0].contains("key store item is kept"),
         "{warnings:?}"
     );
     assert!(!warnings[0].contains('/'), "no path: {warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
-    let name = std::str::from_utf8(T1_NAME).unwrap();
-    assert!(!warnings[0].contains(name), "{warnings:?}");
+    capture.assert_prints_none_of(&profile_secrets());
+    capture.assert_prints_none_of(&item_name_watch(T1_NAME));
 }

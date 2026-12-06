@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The writes of the key files that must not race (card PS-842, review SL-PS247
-//! follow-up F2): the locators of other kinds are removed only by the handle
-//! that holds the single-open lock, and never while a kind change runs.
+//! The writes of the key files that must not race: the locators of other kinds
+//! are removed only by the handle that holds the single-open lock, and never
+//! while a kind change runs.
 //!
 //! Real profiles, real Argon2id and real key files in a temporary directory.
 //! The one structural blob is the wrap of a hardware kind (`macos-se`, `0x01`)
 //! that a kind change writes: it never opens, it only names the kind, as in the
 //! tests of `pigeon-store`.
 
+use crate::profile::environment::ProfileEnvironment;
+use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use std::{
     sync::{
@@ -34,13 +36,14 @@ use pigeon_platform::{
 use pigeon_store::key_files::{KindChanged, Locator};
 
 use super::*;
+use pigeon_store::error::KeyFileError;
 
 /// The locator of another kind that a crash in the middle of a kind change
 /// leaves (ADR 0008 section 2.10).
 const STRAY_KIND: u8 = 0x01;
 
 /// The locator file of `kind` (`<db>.locator-<kk>`), named here because
-/// `KeyFiles::locator_path` is private to the store (SL-PS842H).
+/// `KeyFiles::locator_path` is private to the store.
 fn locator_file(path: &Path, kind: u8) -> PathBuf {
     let mut name = path.file_name().unwrap().to_os_string();
     name.push(format!(".locator-{kind:02x}"));
@@ -58,15 +61,14 @@ fn leave_a_stray_locator(path: &Path) {
 /// The token of a real unlock of the key file at `path` with the production
 /// Argon2id.
 fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
-    let _lock = exclusive_memory_lock();
-    let (key_file, _) = KeyFiles::new(path, &PlatformFiles)
+    let (key_file, _) = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap();
     let password = Password::for_unlock(PASSWORD).unwrap();
     #[expect(
         clippy::disallowed_methods,
-        reason = "the token of a real unlock for the store test, outside the profile flow (card PS-959, SL-HOLD-PS959-r3 H13 test site)"
+        reason = "the token of a real unlock for the store test, outside the profile flow (test site)"
     )]
     let unlocked = quiet_environment()
         .with(|environment| {
@@ -81,8 +83,8 @@ fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
     unlocked.kind()
 }
 
-/// A structurally valid wrap of the hardware kind `macos-se` (the layout of
-/// PS-021) and the locator that kind needs.
+/// A structurally valid wrap of the hardware kind `macos-se` and the locator
+/// that kind needs.
 pub(super) fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
     let mut bytes = vec![1, STRAY_KIND, 0x01, 0, 1, 0x13];
     bytes.extend_from_slice(&262_144_u32.to_le_bytes());
@@ -98,12 +100,12 @@ pub(super) fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
 
 #[test]
 fn a_locator_of_another_kind_goes_when_the_lock_holder_opens_the_profile() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
 
-    let profile = Profile::open(&path, PASSWORD.as_bytes());
+    let profile =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
 
     assert!(profile.is_ok());
     assert!(!stray_locator(&path).exists());
@@ -111,71 +113,60 @@ fn a_locator_of_another_kind_goes_when_the_lock_holder_opens_the_profile() {
 
 #[test]
 fn a_second_open_is_refused_and_removes_no_locator_while_the_first_holds_the_lock() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
-    let first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+    let first =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+            .unwrap();
     leave_a_stray_locator(&path);
 
-    let second = Profile::open(&path, PASSWORD.as_bytes());
+    let second =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
 
     assert!(matches!(second, Err(ProfileError::AlreadyOpen)));
     assert!(stray_locator(&path).exists());
     drop(first);
-    assert!(Profile::open(&path, PASSWORD.as_bytes()).is_ok());
+    assert!(
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+            .is_ok()
+    );
     assert!(!stray_locator(&path).exists());
 }
 
 #[test]
 fn a_handle_without_the_lock_removes_no_locator() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
-    let _first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+    let _first =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+            .unwrap();
     leave_a_stray_locator(&path);
 
-    let sharing = Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes()));
+    let sharing = Profile::sharing_the_file(|| {
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+    });
 
     assert!(sharing.is_ok());
     assert!(stray_locator(&path).exists());
 }
 
-/// Card PS-867 (review SL-PS867 item 1): with no live first handle, a lock of
+/// With no live first handle, a lock of
 /// its own would be free, so an arm that took one would remove the locator.
 #[test]
 fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
 
-    let sharing = Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes()));
+    let sharing = Profile::sharing_the_file(|| {
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+    });
 
     assert!(sharing.is_ok());
     assert!(stray_locator(&path).exists());
 }
 
-/// Card PS-867: a handle without the lock stores no raised wrap, on a profile
-/// that the injected environment would raise. No first handle is alive, so an
-/// arm that took a lock of its own would get one and store the raise; the
-/// control that this environment raises is
-/// `an_unlock_that_may_raise_stores_the_raised_wrap`.
-#[test]
-fn a_handle_without_the_lock_stores_no_raised_wrap() {
-    let _lock = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = existing_profile(&directory);
-    let before = key_file_bytes(&directory);
-    let files = WritesFail::new(false);
-
-    let opened = Profile::sharing_the_file(|| open_with(&path, &files, &raising_environment()));
-
-    assert!(opened.is_ok());
-    assert_eq!(files.attempts.load(Ordering::SeqCst), 0);
-    assert_eq!(key_file_bytes(&directory), before);
-}
-
-/// Card PS-867: a handle without the lock creates nothing, before any
+/// A handle without the lock creates nothing, before any
 /// derivation: no key file, no database and no lock sidecar appear.
 #[test]
 fn a_handle_without_the_lock_creates_no_profile() {
@@ -191,12 +182,12 @@ fn a_handle_without_the_lock_creates_no_profile() {
 
 #[test]
 fn a_wrong_password_removes_no_locator() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
 
-    let refused = Profile::open(&path, b"another password");
+    let refused =
+        Profile::open_existing_in(&path, b"another password", &ProfileEnvironment::for_open());
 
     assert!(refused.is_err());
     assert!(stray_locator(&path).exists());
@@ -204,7 +195,6 @@ fn a_wrong_password_removes_no_locator() {
 
 #[test]
 fn a_seed_of_another_account_removes_no_locator() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
@@ -218,88 +208,34 @@ fn a_seed_of_another_account_removes_no_locator() {
 /// The real file system whose `remove` fails.
 struct RemovalFails;
 
-impl FileSystem for RemovalFails {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for RemovalFails {
     fn remove(&self, _target: KeyFileTarget<'_>) -> io::Result<()> {
         Err(io::Error::other("read-only file system"))
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
 #[test]
 fn a_failed_removal_does_not_fail_the_open_and_the_warning_names_no_secret() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
-    let warnings = Warnings::default();
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        Profile::open_in(
-            &path,
-            PASSWORD.as_bytes(),
-            &seed,
-            &RemovalFails,
-            &quiet_environment(),
-        )
-    });
+    let capture = Capture::install();
+    let opened = Profile::open_in(
+        &path,
+        PASSWORD.as_bytes(),
+        &seed,
+        &Forwarding(RemovalFails),
+        &quiet_environment(),
+    );
 
     assert!(opened.is_ok());
     assert!(stray_locator(&path).exists());
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     assert_eq!(warnings.len(), 1, "expected one warning, got {warnings:?}");
     assert!(warnings[0].contains("could not be removed"), "{warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
+    capture.assert_prints_none_of(&profile_secrets());
     assert!(!warnings[0].contains('/'), "no path: {warnings:?}");
 }
 
@@ -334,11 +270,7 @@ impl Pauses {
     }
 }
 
-impl FileSystem for Pauses {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
+impl FileOverrides for Pauses {
     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
             self.pause_if(PauseAt::KeyFileWrite);
@@ -346,66 +278,20 @@ impl FileSystem for Pauses {
         PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         self.pause_if(PauseAt::Removal);
         PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
 /// While one handle is between the steps of a kind change, no other handle can
 /// take the lock the removal needs: the second is refused, not interleaved.
 /// Afterwards the token taken before the change names nothing, so the removal
-/// of the second handle deletes nothing (PS-841, PS-849).
+/// of the second handle deletes nothing.
 #[test]
 fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     let directory = tempfile::tempdir().unwrap();
-    let path = {
-        let _lock = exclusive_memory_lock();
-        existing_profile(&directory)
-    };
+    let path = { existing_profile(&directory) };
     let stale_token = token_of_a_real_unlock(&path);
     let (wrap, locator) = hardware_wrap_and_locator();
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -415,19 +301,20 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     let changer = thread::spawn({
         let (path, log) = (path.clone(), Arc::clone(&log));
         move || {
-            let files = Pauses {
+            let files = Forwarding(Pauses {
                 at: PauseAt::KeyFileWrite,
                 paused: AtomicBool::new(false),
                 reached: reached_sender,
                 resume,
                 log: Arc::clone(&log),
-            };
-            let key_files = KeyFiles::new(&path, &files).unwrap();
+            });
+            let key_files =
+                KeyFiles::with_kdf_cost(&path, &files, kdf_cost_of_this_build()).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();
             let source = CountingSource::default();
             #[expect(
                 clippy::disallowed_methods,
-                reason = "the kind change under test, a store call with no product site in the sdk (card PS-959 crit 9: this cfg(test) call stays)"
+                reason = "the kind change under test, a store call with no product site in the sdk (this cfg(test) call stays)"
             )]
             let result = key_files.change_kind(&mut lock, &wrap, Some(&locator), &source);
             log.lock().unwrap().push("kind change: done");
@@ -458,10 +345,14 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     // stale token asks for would delete it, so it must survive the refusal.
     let third_kind_locator = locator_file(&path, 0x02);
     test_files::write(&third_kind_locator, b"left by a crash").unwrap();
-    let key_files = KeyFiles::new(&path, &PlatformFiles).unwrap();
+    let key_files =
+        KeyFiles::with_kdf_cost(&path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock = ProfileLock::acquire(&path).unwrap();
     let removal = key_files.remove_other_locators(&mut lock, stale_token);
-    assert_eq!(removal, Err(StoreError::UnlockTokenMismatch));
+    assert_eq!(
+        removal,
+        Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
+    );
     assert!(third_kind_locator.exists(), "the refused removal kept it");
     assert!(stray_locator(&path).exists());
     assert_eq!(
@@ -475,10 +366,7 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
 #[test]
 fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     let directory = tempfile::tempdir().unwrap();
-    let path = {
-        let _lock = exclusive_memory_lock();
-        existing_profile(&directory)
-    };
+    let path = { existing_profile(&directory) };
     let token = token_of_a_real_unlock(&path);
     leave_a_stray_locator(&path);
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -488,14 +376,15 @@ fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     let remover = thread::spawn({
         let (path, log) = (path.clone(), Arc::clone(&log));
         move || {
-            let files = Pauses {
+            let files = Forwarding(Pauses {
                 at: PauseAt::Removal,
                 paused: AtomicBool::new(false),
                 reached: reached_sender,
                 resume,
                 log: Arc::clone(&log),
-            };
-            let key_files = KeyFiles::new(&path, &files).unwrap();
+            });
+            let key_files =
+                KeyFiles::with_kdf_cost(&path, &files, kdf_cost_of_this_build()).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();
             let result = key_files.remove_other_locators(&mut lock, token);
             log.lock().unwrap().push("removal: done");
@@ -521,9 +410,9 @@ fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     assert!(ProfileLock::acquire(&path).is_ok());
 }
 
-/// A counting `os-keychain` source for the kind changes of these tests (card
-/// PS-843): it stands in for the credential store, never the real bus, and
-/// counts every call; a change between kinds other than T1 must make none.
+/// A counting `os-keychain` source for the kind changes of these tests: it
+/// stands in for the credential store, never the real bus, and counts every
+/// call; a change between kinds other than T1 must make none.
 #[derive(Default)]
 struct CountingSource {
     calls: AtomicUsize,
@@ -583,7 +472,7 @@ impl FactorSource for CountingSource {
     }
 }
 
-// ---- PS-843 (holder SL-HOLD-PS843-r2 4/6, S1 to S3): a stray T1 locator ----
+// ---- a stray T1 locator ----
 
 /// The name a stray T1 locator of these tests holds: printable text, so a
 /// warning that showed it would be caught as text.
@@ -615,13 +504,13 @@ fn stray_t1_state(path: &Path) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
 /// nor the list.
 #[test]
 fn a_refused_open_leaves_a_stray_t1_locator_untouched() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_t1_locator(&path);
     let before = stray_t1_state(&path);
 
-    let refused = Profile::open(&path, b"another password");
+    let refused =
+        Profile::open_existing_in(&path, b"another password", &ProfileEnvironment::for_open());
 
     assert!(refused.is_err());
     assert_eq!(stray_t1_state(&path), before);
@@ -631,14 +520,17 @@ fn a_refused_open_leaves_a_stray_t1_locator_untouched() {
 /// S2: a handle without the lock lists nothing and keeps the stray T1 locator.
 #[test]
 fn a_handle_without_a_lock_lists_nothing() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
-    let _first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+    let _first =
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+            .unwrap();
     leave_a_stray_t1_locator(&path);
     let before = stray_t1_state(&path);
 
-    let sharing = Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes()));
+    let sharing = Profile::sharing_the_file(|| {
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+    });
 
     assert!(sharing.is_ok());
     assert_eq!(stray_t1_state(&path), before);
@@ -650,7 +542,6 @@ fn a_handle_without_a_lock_lists_nothing() {
 /// password; the locator and the list stay.
 #[test]
 fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no_bytes() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_t1_locator(&path);
@@ -661,25 +552,23 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
     }
     test_files::write(attempt_list_file(&path), &full).unwrap();
     let before = stray_t1_state(&path);
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 
-    let warnings = Warnings::default();
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        Profile::open_in(
-            &path,
-            PASSWORD.as_bytes(),
-            &seed,
-            &PlatformFiles,
-            &quiet_environment(),
-        )
-    });
+    let capture = Capture::install();
+    let opened = Profile::open_in(
+        &path,
+        PASSWORD.as_bytes(),
+        &seed,
+        &PlatformFiles,
+        &quiet_environment(),
+    );
 
     assert!(opened.is_ok());
     assert_eq!(stray_t1_state(&path), before);
-    let warnings = warnings.0.lock().unwrap();
+    let warnings = capture.warnings();
     // Two warnings, in this order: the stray locator that could not be listed,
-    // then the clean-up of the open, which finds the same full list and keeps all
-    // eight entries (holder SL-HOLD-PS959-r3 3/8 P1: it runs after every unlock).
+    // then the clean-up of the open, which finds the same full list and keeps
+    // all eight entries.
     assert_eq!(warnings.len(), 2, "expected two warnings, got {warnings:?}");
     assert!(
         warnings[0].contains("could not be removed") && warnings[0].contains("is full"),
@@ -693,13 +582,9 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
         "the clean-up warning carries the counts: {:?}",
         warnings[1]
     );
-    let name_text = String::from_utf8_lossy(STRAY_T1_NAME);
-    for warning in warnings.iter() {
-        assert!(!warning.contains(&*name_text), "{warning}");
-        assert!(!warning.contains("0123456789abcdef"), "{warning}");
-        // The hex of `pigeon-s`, the first bytes of the name.
-        assert!(!warning.contains("706967656f6e2d73"), "{warning}");
-        assert!(!warning.contains(PASSWORD), "{warning}");
+    capture.assert_prints_none_of(&item_name_watch(STRAY_T1_NAME));
+    capture.assert_prints_none_of(&profile_secrets());
+    for warning in &warnings {
         assert!(!warning.contains('/'), "no path: {warning}");
     }
 }

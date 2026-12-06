@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The block of the [`RootKey`] and the only way to its bytes (card PS-863,
-//! holder SL-HOLD863 R): how a root key is drawn, the [`RootKeyUse`] permission
-//! every read or write takes, and the [`SeedHedge`] a key is drawn with (ADR 0013
-//! row 3).
+//! The block of the [`RootKey`] and the only way to its bytes: how a root key is drawn, the
+//! [`RootKeyUse`] permission every read or write takes, and the [`SeedHedge`] a key is drawn with
+//! (ADR 0013 row 3).
 //!
 //! `RootKey` itself stays in the parent, because `public_items.txt` lists it there
 //! and a public item in a private module is refused by the inventory (ADR 0001
@@ -112,8 +111,7 @@ impl RootKey {
 /// What a root key is hedged with when the account's seed is in memory (ADR
 /// 0013 row 3): the seed (`S`) and the process context of this draw (start
 /// time ‖ root-key counter), so the same seed gives a different root key at
-/// every draw even when the generator repeats `R` (audit finding AUD-CRY L5,
-/// card PS-746).
+/// every draw even when the generator repeats `R`.
 #[derive(Clone, Copy)]
 pub(crate) struct SeedHedge<'a> {
     /// The seed, `S` of row 3.
@@ -125,15 +123,15 @@ pub(crate) struct SeedHedge<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
-    /// Review SL-R-PS021 finding 2: the hand-written `ZeroizeOnDrop` markers are
+    /// The hand-written `ZeroizeOnDrop` markers are
     /// bound to the field types (the `identity.rs` pattern): if the fields stop
     /// being a `RootKeyBlock` over a `Secret<[u8; 32]>` this does not compile.
     #[test]
     fn root_key_is_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(RootKey) -> RootKeyBlock = |key| key.0;
-        const _: fn(RootKeyBlock) -> Secret<[u8; ROOT_KEY_LEN]> = |block| block.0;
+        const _: fn(RootKey) -> RootKeyBlock = |RootKey(block)| block;
+        const _: fn(RootKeyBlock) -> Secret<[u8; ROOT_KEY_LEN]> = |RootKeyBlock(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; ROOT_KEY_LEN]>>();
         assert_zeroize_on_drop::<RootKeyBlock>();
         assert_zeroize_on_drop::<RootKey>();

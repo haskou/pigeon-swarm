@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# e2e harness (PS-013): build the node image, bring up N nodes + local DHT +
+# e2e harness: build the node image, bring up N nodes + local DHT +
 # tcpdump sidecar, run the placeholder checks, collect the pcap, tear down.
 #
 #   e2e/harness/run.sh            from the host (recommended; Docker is on the host)
@@ -40,14 +40,18 @@ cd "$ROOT"
 . e2e/harness/checks.sh
 # shellcheck source=canary.sh
 . e2e/harness/canary.sh
-# The skeleton flow (PS-016, docs/flows.yaml): two CLIs, a mailbox, a canary.
+# shellcheck source=listen.sh
+. e2e/harness/listen.sh
+# shellcheck source=selftest_gate.sh
+. e2e/harness/selftest_gate.sh
+# The skeleton flow (e2e/flows.yaml): two CLIs, a mailbox, a canary.
 # shellcheck source=../flows/skeleton_two_cli_roundtrip/flow.sh
 . e2e/flows/skeleton_two_cli_roundtrip/flow.sh
-# Flow F01 (PS-022, PS-407): create an identity; its own node, network and
+# Flow F01: create an identity; its own node, network and
 # capture sidecar, run after the skeleton flow. Its parsers are sourced above.
 # shellcheck source=../flows/f01_create_identity/flow.sh
 . e2e/flows/f01_create_identity/flow.sh
-# Flow F08a (PS-026, PS-692): recover the identity from its seed with the CLI; it
+# Flow F08a: recover the identity from its seed with the CLI; it
 # reuses the functions of F01 under its own prefix and runs after F01 (f08_use_prefix).
 # shellcheck source=../flows/f08a_recover_identity/parse.sh
 . e2e/flows/f08a_recover_identity/parse.sh
@@ -83,15 +87,7 @@ case "$E2E_NODE_MODE" in real|stub) ;; *) die "E2E_NODE_MODE must be real|stub, 
 # Check self-test, then the planted-bug control. The control runs the same
 # cases against deliberately buggy matchers and must FAIL with exit 1 (every
 # planted bug caught); 0 = inert control, 3 = a bug slipped through, 2 = setup.
-e2e/harness/selftest.sh || die "check self-test failed: the harness checks are broken"
-CONTROL_TMP=$(mktemp "${TMPDIR:-/tmp}/e2e-control.XXXXXX") || die "mktemp failed (reason above)"
-rc=0; e2e/harness/selftest.sh --control 2>"$CONTROL_TMP" || rc=$?
-if [ "$rc" -ne 1 ]; then
-  cat "$CONTROL_TMP" >&2; rm -f "$CONTROL_TMP"
-  die "planted-bug control exited $rc, expected 1 (a buggy matcher passed the selftest cases: they are too weak)"
-fi
-CONTROL_LOG=$(cat "$CONTROL_TMP"); rm -f "$CONTROL_TMP"
-log "$(printf '%s\n' "$CONTROL_LOG" | tail -n 1)"
+harness_selftest_gate
 # The parsers of flow F01: self-test, then its planted-bug control (by name).
 f01_selftests
 f01_prefix_ok "$F01_PREFIX" || die "F01: E2E_F01_PREFIX='$F01_PREFIX' is not usable (reason above)"
@@ -120,9 +116,10 @@ mkdir -p "$ART"
 printf '%s\n' "$CONTROL_LOG" >"$ART/selftest-control.log"
 
 # Baseline for the leak check: EVERY volume that exists now. A volume that is
-# in use today but turns dangling during the run (another card's container
-# exits on the shared daemon) is not ours and must not count as a leak; only a
-# dangling volume that did not exist at all before the run does.
+# in use today but turns dangling during the run (another process's container
+# exits on the shared daemon) is foreign and must not count as a leak; only a
+# dangling volume that did not exist at all before the run, and is the harness's
+# (labelled, or anonymous), does.
 VOLUMES_BEFORE=$(docker volume ls -q)
 
 teardown() {
@@ -261,6 +258,7 @@ check_container() {
 }
 VOLS=""
 for s in $ALL; do check_container "$s"; done
+for s in $ALL; do check_node_listen "$s" "$(cid "$s")" "$ART/listen-$s" "$MODE"; done
 if ck_no_shared_volumes "$VOLS"; then pass "no volume shared between containers"; else fail "a volume is shared between containers (or none collected): $VOLS"; fi
 net_internal=$(docker network inspect -f '{{.Internal}}' "$NETWORK")
 if [ "$net_internal" = true ]; then pass "$NETWORK is internal (no Internet route)"; else fail "$NETWORK is not internal"; fi
@@ -303,7 +301,7 @@ else
   fi
 fi
 # The skeleton flow: two CLIs on different nodes exchange an encrypted payload
-# (PS-016). Its canary scan runs after the capture is collected, below.
+# Its canary scan runs after the capture is collected, below.
 if [ "$FAILS" = 0 ]; then skeleton_run; else log "skeleton flow not run: earlier checks failed"; fi
 # A real node must still be running now (a node that exits, even with code 0, fails the run).
 for s in $ALL; do
@@ -331,7 +329,7 @@ if [ -f "$ART/capture.pcap" ]; then
   # Count IP packets with tcpdump from the sidecar image, reading the pcap through the stopped container's volume.
   # stdout (the packet lines) and stderr (tcpdump's own messages) are kept apart in
   # files of the artifacts dir; a failing tcpdump is a failed check, not "0 packets".
-  if docker run --rm --name "pigeon-ps013-pcapread-$RUN_ID" --network none --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges \
+  if docker run --rm --name "pigeon-pcapread-$RUN_ID" --network none --memory 128m --read-only --cap-drop ALL --security-opt no-new-privileges \
        --volumes-from "$CAP" --entrypoint tcpdump "$CAP_IMAGE" -nn -r /artifacts/capture.pcap ip >"$ART/pcap-ip.txt" 2>"$ART/pcap-read.err"; then
     ip_pkts=$(wc -l <"$ART/pcap-ip.txt" | tr -d ' ')
     if [ "$ip_pkts" -gt 0 ]; then pass "pcap holds $ip_pkts IP packets between containers"; else fail "pcap holds no IP packets"; fi
@@ -347,11 +345,11 @@ fi
 # Canary scan of the skeleton flow: disk, logs and the pcap just copied.
 if [ "$FAILS" = 0 ]; then skeleton_scan; fi
 skeleton_cleanup
-# Flow F01 (PS-407): its own node, network and capture; scanned and removed here,
+# Flow F01: its own node, network and capture; scanned and removed here,
 # before the teardown check looks for leftovers.
 if [ "$FAILS" = 0 ]; then f01_run; f01_scan; else log "F01 flow not run: earlier checks failed"; fi
 f01_cleanup || fail "F01: cleanup could not remove everything the flow created (reason above)"
-# Flow F08a (PS-026, PS-692): its own node, network and capture under its own prefix, run
+# Flow F08a: its own node, network and capture under its own prefix, run
 # after F01 has been cleaned up; scanned and removed here too.
 if [ "$FAILS" = 0 ]; then
   f08_use_prefix "$F08_RUN_PREFIX" || fail "F08a: cannot start, F01 left resources behind (reason above)"
@@ -359,6 +357,10 @@ fi
 if [ "$FAILS" = 0 ]; then f01_preflight; f08_run; f08_scan; else log "F08a flow not run: earlier checks failed"; fi
 f08_remove_late
 f01_cleanup || fail "F08a: cleanup could not remove everything the flow created (reason above)"
+# The compose nodes once more, after every flow: a QUIC listener that reported
+# after `up --wait` is in their stdout by now. (The flows read their own nodes
+# before removing them.)
+for s in $ALL; do check_node_listen "$s (after the flows)" "$(cid "$s")" "$ART/listen-late-$s" "$MODE"; done
 mkdir -p "$E2E_ARTIFACTS"
 rm -f "$E2E_ARTIFACTS/latest"
 ln -s "$RUN_ID" "$E2E_ARTIFACTS/latest" || log "could not update $E2E_ARTIFACTS/latest"
@@ -371,7 +373,8 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
   dc down -v --remove-orphans -t 10 >"$ART/teardown.log" 2>&1 || { fail "teardown failed"; exit 1; }
   # Leaks are searched beyond the compose label: containers created from the
   # run's images or named after the project, the volumes the containers used,
-  # and any dangling volume that did not exist at all when the run started.
+  # and any labelled or anonymous dangling volume that did not exist at all when
+  # the run started.
   left=$(( $(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l) + $(docker ps -a -q --filter "name=$PROJECT" | wc -l) ))
   stray=0
   for img in "$E2E_IMAGE" "$STUB_IMAGE" "$CAP_IMAGE"; do
@@ -386,11 +389,15 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
     printf '%s\n' "$vols_now" | grep -q -x -F -- "$v" && used=$((used + 1))
   done
   # The leak computation lives in checks.sh (volume_leaks, covered by selftest):
-  # raw "all volumes before" against raw "dangling volumes now". A docker failure
-  # aborts here with its message; volume_leaks exits 1 on leaks, 2 on malformed input.
+  # raw "all volumes before" against the raw dangling volumes now: the labelled
+  # ones, and all of them (volume_leaks also counts the anonymous ones and the ones
+  # named with a run prefix: an implicit create). Any other named volume is another
+  # process's and never counts. A docker failure aborts here with its message;
+  # volume_leaks exits 1 on leaks, 2 on malformed input.
+  labelled_now=$(docker volume ls -q -f dangling=true -f "label=$E2E_VOLUME_LABEL")
   dangling_now=$(docker volume ls -q -f dangling=true)
   leak_rc=0
-  newdangling=$(volume_leaks "$VOLUMES_BEFORE" "$dangling_now") || leak_rc=$?
+  newdangling=$(volume_leaks "$VOLUMES_BEFORE" "$labelled_now" "$dangling_now" "$PROJECT $F01_RUN_PREFIX $F08_RUN_PREFIX $SK_PREFIX") || leak_rc=$?
   if [ "$leak_rc" -gt 1 ]; then die "volume leak check got malformed docker output (reason above)"; fi
   nd=0
   for v in $newdangling; do nd=$((nd + 1)); done

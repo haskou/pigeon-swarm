@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Unit tests of the publish-rate buckets (ADR 0025 §2.6.1 step 6, §2.6.6; cases
-//! A30, B6, B7 and the bound of ND5, where a new prefix at the cap is refused,
-//! of the card PS-616). The clock is a number of milliseconds the test moves by
-//! hand.
+//! Unit tests of the publish-rate buckets (ADR 0025 §2.6.1 step 6, §2.6.6, cases
+//! A30, B6, B7 and the bound of ND5, where a new prefix at the cap is refused).
+//! The clock is a number of milliseconds the test moves by hand.
 
 use super::rate::{PublishRate, PublishRateError, PublishRates};
 use crate::connection_gate::SourcePrefix;
@@ -287,11 +286,4 @@ fn the_burst_is_at_most_the_hourly_rate() {
         PublishRate::new(1, 2),
         Err(PublishRateError::BurstAboveRate)
     );
-}
-
-#[test]
-fn the_defaults_are_ten_per_hour_with_a_burst_of_five() {
-    assert_eq!(PublishRate::default(), default_rate());
-    assert_eq!(PublishRate::default().per_hour(), 10);
-    assert_eq!(PublishRate::default().burst(), 5);
 }

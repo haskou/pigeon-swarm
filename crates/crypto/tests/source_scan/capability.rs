@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Pins of the two files that hold a capability by file layout (PS-758, guard
-//! replacement plan rows C3 to C5): `src/creation.rs`, where the
+//! Pins of the two files that hold a capability by file layout:
+//! `src/creation.rs`, where the
 //! `creation::Token` is made, and `src/seed/block.rs`, the only module that
 //! reads the seed bytes.
 //!
@@ -22,16 +22,16 @@
 //! - every mention of a watched name (the token, its constructor, its field)
 //!   is on the list with the function that holds it.
 //!
-//! A change of the file is therefore a change of this list, which the reviewer
-//! of the capability reads.
+//! A change of the file is therefore a change of this list, which a review of
+//! the capability reads.
 //!
-//! **The holder is the reviewed content, not the structure** (producer decision
-//! 2026-10-29, after security-lead review SL-PS758 r2). A structural list cannot
+//! **What holds the rule is the reviewed content, not the structure.** A
+//! structural list cannot
 //! see an edit inside the body of a listed function that redirects the token or
 //! the bytes (`telemetry::raw(&self.0, Token::mint())`), and a lexical pin of
 //! bodies has no end. So `tests/capability_files.txt` also lists the SHA-256 of
 //! the exact bytes of both files, and [`check_digests`] fails on any difference:
-//! every edit of either file needs a security-lead review and a digest update.
+//! every edit of either file needs a security review and a digest update.
 //! The structural checks above stay: they say what is wrong, the digest says
 //! that something changed.
 
@@ -348,7 +348,7 @@ pub fn judge_block(source: &str) -> Vec<String> {
     )
 }
 
-/// The closed lists of `src/seed/block.rs` (reviewed by security-lead).
+/// The closed lists of `src/seed/block.rs` (each change is security-reviewed).
 mod block_lists {
     /// Every struct, impl header and function signature of the file. The block
     /// is written only through `filled` (a closure that sees the new block) and
@@ -383,7 +383,7 @@ mod block_lists {
     ];
 }
 
-/// The closed lists of `src/creation.rs` (reviewed by security-lead).
+/// The closed lists of `src/creation.rs` (each change is security-reviewed).
 mod creation_lists {
     /// Every constant, struct, impl header and function signature of the file.
     /// `Token::mint` is private and is the only function that returns a token.
@@ -434,10 +434,9 @@ fn digest_hex(bytes: &[u8]) -> String {
     text
 }
 
-/// The message of a changed capability file; the reviewer reads it in the
-/// failure.
+/// The message of a changed capability file, read in the test failure.
 const CHANGED: &str =
-    "capability file changed: security-lead review, then update the digest in capability_files.txt";
+    "capability file changed: security review, then update the digest in capability_files.txt";
 
 /// Findings for the reviewed-content manifest: `manifest` is the text of
 /// `tests/capability_files.txt` (lines `<sha256 hex>  <path>`, `#` comments),

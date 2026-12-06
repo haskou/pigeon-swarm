@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice in the CLI (ADR 0027 sections 2.4 and 2.5, card
-//! PS-805): what the user reads when the account's `DeviceList` changed and
-//! this device did not make the change.
+//! The own-device notice in the CLI (ADR 0027 sections 2.4 and 2.5): what the user reads when the
+//! account's `DeviceList` changed and this device did not make the change. The `sdk` raises and
+//! stores the notices; this module only shows them, on standard error (standard output carries data
+//! a script reads, such as the `account-id` lines and the payload `receive` decrypts).
 //!
-//! The `sdk` raises the notices and stores them; this module only shows them.
-//! Where they go:
-//!
-//! - **Standard error.** Standard output carries data (the `account-id` lines,
-//!   the payload `receive` decrypts), and a script that reads it must not find
-//!   a notice there.
-//! - **At unlock, before any network request.** The first event of the stream
-//!   of a profile is the report of its pending notices; [`NoticeReporter`]
-//!   prints it right after the profile opens.
-//! - **Before the output of the command, and when it ends.** A notice raised
-//!   while the command runs is queued as an event; the reporter prints what is
-//!   queued before the command writes to standard output and once more when it
-//!   ends, so a notice never stays unseen in a run that fails.
-//! - **Until answered.** Every command that opens the profile prints every
-//!   pending notice again; only `answer-change` ends one (ADR 0027 section 2.4:
-//!   no dismiss, no dismiss all).
-//!
-//! A keyed notice names its key by the device id and the whole short
-//! fingerprint (`DeviceFingerprint`, ADR 0001 section 2.10): the user finds the
-//! device on its own Devices row by that text, so no other form of the key is
-//! printed. Nothing secret is in a notice: it holds public data only.
+//! [`NoticeReporter`] prints the pending notices right after the profile opens, before any network
+//! request, prints what is queued before the command writes to standard output and once more when
+//! it ends, so a notice never stays unseen in a run that fails. Every command that opens the
+//! profile prints every pending notice again; only `answer-change` ends one (ADR 0027 section 2.4:
+//! no dismiss, no dismiss all). A keyed notice names its key by the device id and the whole short
+//! fingerprint (`DeviceFingerprint`, ADR 0001 section 2.10), by which the user finds the device on
+//! its Devices row; no other form of the key is printed, and a notice holds public data only. The
+//! aggregate `DeviceAddedAndRemoved` notice (ADR 0027 section 2.10) names no key: it shows how many
+//! devices were added and removed unseen.
 
 use std::io::{self, Write};
 
@@ -31,15 +20,20 @@ use pigeon_sdk::{
     ChangeId, DeviceFingerprint, OwnDeviceEvent, OwnDeviceEvents, OwnDeviceNoticeKind, StoredNotice,
 };
 
-/// One notice as the user reads it: what happened and, for a keyed kind, the
-/// device id and the fingerprint text of the key.
+/// One notice as the user reads it: what happened and, for a keyed notice, the
+/// device id and the fingerprint text of the key, or, for the aggregate one,
+/// how many devices it counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeLine {
     /// What happened.
     pub kind: OwnDeviceNoticeKind,
     /// The device id and the fingerprint text of the key the notice names;
-    /// `None` exactly for [`OwnDeviceNoticeKind::ObservationFull`].
+    /// `None` for [`OwnDeviceNoticeKind::ObservationFull`] and for the
+    /// aggregate [`OwnDeviceNoticeKind::DeviceAddedAndRemoved`].
     pub device: Option<(u8, String)>,
+    /// How many devices the aggregate `DeviceAddedAndRemoved` notice counts
+    /// (1 or more); `None` for every other notice.
+    pub removed_count: Option<u32>,
     /// The version of the list that carried it.
     pub list_version: u64,
 }
@@ -54,6 +48,7 @@ impl NoticeLine {
             device: notice
                 .key()
                 .map(|(id, key)| (id.get(), DeviceFingerprint::of(&key).to_string())),
+            removed_count: stored.removed_count(),
             list_version: stored.list_version(),
         }
     }
@@ -82,8 +77,49 @@ pub const SEED_SENTENCE: &str = "If you did not make this change, someone else h
 
 /// What a removed device can do: it signs and sends nothing for the account
 /// and does not wipe itself (ADR 0027 section 2.4, "The removed device").
-const REMOVED_NOTE: &str = "This device sends nothing for the account and keeps its data. \
+pub(crate) const REMOVED_NOTE: &str = "This device sends nothing for the account and keeps its data. \
      You can delete this profile and link again from a remaining device.";
+
+/// The sentence the question of `revoke-device` and the notice of a removed
+/// device share about what a revocation cannot promise (ADR 0021 section
+/// 2.6, residuals 2 and 3).
+pub(crate) const REVOKE_LATENCY_NOTE: &str = "Revoking does not stop that device at once: a contact \
+     that has not seen the new device list yet still accepts its messages, and messages \
+     accepted before stay.";
+
+/// What `answer-change --answer not-mine` adds for a notice that names a key no
+/// row of the device list holds, and for a notice that names no key
+/// (`ObservationFull` and the aggregate `DeviceAddedAndRemoved`): the way to
+/// see what can be revoked.
+pub(crate) const HAND_OFF_LIST_DEVICES: &str = "pigeon-cli devices lists every device of the \
+     account; revoke-device revokes the one you do not know.";
+
+/// What it adds when this device cannot revoke another one now (standby or
+/// removed).
+pub(crate) const HAND_OFF_CANNOT_REVOKE: &str = "This device cannot revoke another device now: \
+     revoke it from an active device of the account.";
+
+/// The command that revokes the active device `id`, with the fingerprint to
+/// check on its question. The answer never revokes by itself.
+pub(crate) fn hand_off_revoke(id: u8, fingerprint: &str) -> String {
+    format!(
+        "To revoke device {id} (fingerprint {fingerprint}): pigeon-cli revoke-device --profile \
+         <PROFILE> --node <NODE> --device {id}; check that fingerprint on its question."
+    )
+}
+
+/// The line for a key that is on standby: no id names it.
+pub(crate) fn hand_off_standby(id: u8, fingerprint: &str) -> String {
+    format!(
+        "Device {id} (fingerprint {fingerprint}) is on standby: no command revokes it by id \
+         now; if the device that holds id {id} is revoked, it takes the id."
+    )
+}
+
+/// The line for a key that is revoked already.
+pub(crate) fn hand_off_revoked(id: u8, fingerprint: &str) -> String {
+    format!("Device {id} (fingerprint {fingerprint}) is revoked already.")
+}
 
 /// Writes the notices of one change: one header, one block per notice, the
 /// sentence of [`SEED_SENTENCE`] and the command that answers the change.
@@ -94,13 +130,18 @@ pub fn write_change(out: &mut impl Write, change: u64, lines: &[NoticeLine]) -> 
     writeln!(out, "pigeon-cli: own-device notice (change {change})")?;
     for line in lines {
         writeln!(out, "  {}", meaning(line.kind))?;
-        match &line.device {
-            Some((device_id, fingerprint)) => writeln!(
+        match (&line.device, line.removed_count) {
+            (Some((device_id, fingerprint)), _) => writeln!(
                 out,
                 "    device {device_id}, fingerprint {fingerprint}, list version {}",
                 line.list_version
             )?,
-            None => writeln!(out, "    list version {}", line.list_version)?,
+            (None, Some(count)) => writeln!(
+                out,
+                "    {count} devices, list version {}",
+                line.list_version
+            )?,
+            (None, None) => writeln!(out, "    list version {}", line.list_version)?,
         }
         if line.kind == OwnDeviceNoticeKind::ThisDeviceRemoved {
             writeln!(out, "  {REMOVED_NOTE}")?;
@@ -200,8 +241,13 @@ impl NoticeReporter {
     }
 
     /// As [`NoticeReporter::around_to`], to standard error.
+    ///
+    /// Standard error is not locked while `command` runs: the log writes to it
+    /// from the tasks of the transport too, and a lock held by this thread
+    /// would stop each of them at its first event while this thread waits for
+    /// them (a hang at `RUST_LOG=debug`). The unlocked handle locks per write.
     pub fn around<T>(&mut self, command: impl FnOnce(&mut Self) -> T) -> T {
-        self.around_to(&mut io::stderr().lock(), command)
+        self.around_to(&mut io::stderr(), command)
     }
 }
 

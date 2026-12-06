@@ -1,24 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-net"
-description = "Client-to-node transport over libp2p; node discovery and selection."
+description = "The libp2p request-response codecs of the two client-to-node protocols and the byte budget."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# `/pigeon/directory/0` (PS-353) and the `libp2p` request-response codecs of
-# `/pigeon/directory/0` and `/pigeon/mailbox/1` (PS-161) live here, so that
-# `pigeon-node` and `pigeon-sdk` both use one copy. `libp2p` is the same
+# The `libp2p` request-response codecs of
+# `/pigeon/directory/0` and `/pigeon/mailbox/1` live here, so that
+# `pigeon-node` and `pigeon-libp2p-client` both use one copy. `libp2p` is the same
 # workspace dependency the other two use; ADR 0004 section 6 and
 # `tools/guards/crypto-exceptions.txt` place this crate below the `libp2p`
 # facade as well.
 [dependencies]
 libp2p = { workspace = true }
 pigeon-proto = { workspace = true }
-prost = { workspace = true }
-thiserror = { workspace = true }
 
 # The codec tests drive the async codec over an in-memory cursor.
 [dev-dependencies]

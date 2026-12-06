@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-837: every flag, its default and its value parser, read through the
-//! public `clap` entry points (`try_parse_from`), so the same tests prove the
-//! derive definition and the builder definition that replaced it.
+//! Every flag and its value parser, read through the public `clap` entry
+//! points (`try_parse_from`), so the same tests prove the derive definition
+//! and the builder definition that replaced it. The defaults are compared
+//! with the guide by `guide_tests`.
 //!
 //! The environment variables of the flags are proved with the real binary in
 //! `tests/integration/node_surface.rs`: a unit test cannot set a variable.
@@ -11,7 +12,7 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::Parser as _;
 use libp2p::PeerId;
 
-use super::{Config, PeerAddr, parse_peer_addr};
+use super::{Config, parse_peer_addr};
 
 fn parse(extra: &[&str]) -> Result<Config, clap::Error> {
     let mut arguments = vec!["pigeon-node"];
@@ -21,79 +22,6 @@ fn parse(extra: &[&str]) -> Result<Config, clap::Error> {
 
 fn refusal(extra: &[&str]) -> clap::error::ErrorKind {
     parse(extra).unwrap_err().kind()
-}
-
-#[test]
-fn every_flag_has_its_documented_default() {
-    let config = parse(&[]).unwrap();
-    assert_eq!(config.command, None);
-    assert_eq!(
-        config
-            .listen
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        ["/ip4/0.0.0.0/tcp/0", "/ip4/0.0.0.0/udp/0/quic-v1"]
-    );
-    assert_eq!(config.peers, [] as [PeerAddr; 0]);
-    assert_eq!(config.data_dir, PathBuf::from("data"));
-    assert_eq!(config.max_total_bytes, 1 << 30);
-    assert_eq!(config.max_blobs_per_mailbox, 10_000);
-    assert_eq!(config.redial_secs, 5);
-    assert_eq!(config.request_timeout_secs, 30);
-    assert_eq!(config.idle_timeout_secs, 60);
-    assert_eq!(config.challenge_ttl_secs, 30);
-    assert_eq!(config.max_challenges, 65_536);
-    assert_eq!(config.max_challenges_per_peer, 16);
-    assert_eq!(config.max_incoming_connections, 512);
-    assert_eq!(config.max_parked_request_buckets, 65_536);
-    assert_eq!(config.max_pending_incoming, 128);
-    assert_eq!(config.max_connections_per_peer, 4);
-    assert_eq!(config.max_incoming_per_prefix, 16);
-    assert_eq!(config.ipv4_prefix_bits, 32);
-    assert_eq!(config.ipv6_prefix_bits, 56);
-    assert_eq!(config.requests_per_second, NonZeroU32::new(10).unwrap());
-    assert_eq!(config.request_burst, NonZeroU32::new(20).unwrap());
-    assert!(!config.allow_new_mailboxes);
-    assert_eq!(config.max_mailboxes, None);
-    assert!(!config.identity_admission.allow_new_identities);
-    assert_eq!(config.identity_admission.max_identities, None);
-    assert_eq!(
-        config.identity_admission.served_networks,
-        Vec::<String>::new()
-    );
-    assert_eq!(config.prekey_requester_per_hour, 10);
-    assert_eq!(config.prekey_requester_burst, 5);
-    assert_eq!(config.prekey_target_per_hour, 200);
-    assert_eq!(config.max_one_time_prekeys_per_device, 100);
-    assert_eq!(
-        config.verification.max_concurrent_record_verifications,
-        None
-    );
-    assert_eq!(config.verification.max_queued_record_verifications, 64);
-    assert_eq!(config.verification.max_directory_jobs, 256);
-    assert_eq!(
-        config.verification.max_concurrent_publishes_per_prefix,
-        None
-    );
-    assert_eq!(config.intro.intro_budget_bytes, None);
-    assert_eq!(config.intro.intro_linking_reserve_bytes, None);
-    assert_eq!(config.intro.intro_expiry_days, 30);
-    assert_eq!(config.intro.intro_expiry_sweep_secs, 3600);
-    assert_eq!(config.intro.intro_requester_per_hour, 10);
-    assert_eq!(config.intro.intro_requester_burst, 5);
-    assert_eq!(config.intro.intro_target_per_hour, 200);
-    assert_eq!(config.intro.intro_prefix_per_hour, 100);
-    assert_eq!(config.intro.intro_prefix_burst, 20);
-    assert_eq!(
-        config.intro.intro_prefix_queue_divisor,
-        crate::intro::limits::DEFAULT_PREFIX_QUEUE_DIVISOR
-    );
-    assert_eq!(config.intro.linking.linking_publish_per_hour, 10);
-    assert_eq!(config.intro.linking.linking_publish_burst, 5);
-    assert_eq!(config.write.put_replay_window_secs, 300);
-    assert_eq!(config.status_interval_secs, 5);
-    assert_eq!(config.status_max_age_secs, 15);
 }
 
 #[test]
@@ -132,6 +60,8 @@ fn every_serving_flag_sets_its_own_field() {
         "111",
         "--max-incoming-per-prefix",
         "112",
+        "--max-streams-per-connection",
+        "77",
         "--ipv4-prefix-bits",
         "113",
         "--ipv6-prefix-bits",
@@ -161,6 +91,7 @@ fn every_serving_flag_sets_its_own_field() {
     assert_eq!(config.max_pending_incoming, 110);
     assert_eq!(config.max_connections_per_peer, 111);
     assert_eq!(config.max_incoming_per_prefix, 112);
+    assert_eq!(config.max_streams_per_connection, 77);
     assert_eq!(config.ipv4_prefix_bits, 113);
     assert_eq!(config.ipv6_prefix_bits, 114);
     assert_eq!(config.requests_per_second, NonZeroU32::new(115).unwrap());
@@ -279,6 +210,74 @@ fn a_repeated_listen_peer_or_served_network_flag_collects_every_value() {
     );
 }
 
+/// Whether `protocols` is exactly an IP address followed by a TCP port: the
+/// positive form of "the default listen surface has no UDP". A test that looked
+/// for the text `quic-v1` would miss `/quic` (draft 29) or any other UDP form.
+fn is_ip_then_tcp(protocols: &[libp2p::multiaddr::Protocol<'_>]) -> bool {
+    use libp2p::multiaddr::Protocol;
+    matches!(
+        protocols,
+        [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(_)]
+    )
+}
+
+// The default node has no QUIC listener (threat model section 2.9, "Residual,
+// QUIC listener turned on by its owner").
+#[test]
+fn default_listen_addresses_are_plain_tcp_only() {
+    let config = parse(&[]).unwrap();
+    assert!(
+        !config.listen.is_empty(),
+        "a node with no default listens nowhere"
+    );
+    for address in &config.listen {
+        let protocols: Vec<_> = address.iter().collect();
+        assert!(
+            is_ip_then_tcp(&protocols),
+            "the default {address} is not plain TCP"
+        );
+    }
+}
+
+#[test]
+fn an_ip_and_tcp_address_is_the_plain_tcp_form_and_other_forms_are_not() {
+    for (text, plain) in [
+        ("/ip4/0.0.0.0/tcp/0", true),
+        ("/ip6/::/tcp/0", true),
+        ("/ip4/0.0.0.0/udp/0/quic-v1", false),
+        ("/ip4/0.0.0.0/udp/0/quic", false),
+        ("/ip4/0.0.0.0/udp/0", false),
+        ("/ip4/0.0.0.0/tcp/0/ws", false),
+    ] {
+        let address: libp2p::Multiaddr = text.parse().unwrap();
+        let protocols: Vec<_> = address.iter().collect();
+        assert_eq!(is_ip_then_tcp(&protocols), plain, "{text}");
+    }
+}
+
+// The variable `PIGEON_LISTEN` has the same value delimiter as the flag (its
+// binary-level proof is `node_surface`); a unit test cannot set it.
+#[test]
+fn an_owner_quic_listen_address_is_parsed_and_validated() {
+    let quic = "/ip4/0.0.0.0/udp/4001/quic-v1";
+    let alone = parse(&["--listen", quic]).unwrap();
+    alone.validate().unwrap();
+    assert_eq!(
+        alone
+            .listen
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [quic]
+    );
+    let together = parse(&["--listen", &format!("/ip4/0.0.0.0/tcp/4001,{quic}")]).unwrap();
+    together.validate().unwrap();
+    assert_eq!(together.listen.len(), 2);
+    let repeated = parse(&["--listen", "/ip6/::/udp/4001/quic-v1", "--listen", quic]).unwrap();
+    repeated.validate().unwrap();
+    assert_eq!(repeated.listen.len(), 2);
+}
+
 #[test]
 fn comma_separated_values_split_for_the_list_flags() {
     let config = parse(&["--listen", "/ip4/127.0.0.1/tcp/1,/ip4/127.0.0.1/tcp/2"]).unwrap();
@@ -363,8 +362,8 @@ fn the_non_zero_rates_hold_non_zero_values() {
 }
 
 #[test]
-fn the_parked_total_defaults_to_the_user_decision() {
-    // User decision 2026-11-04 (security-lead holder SL-HOLD-PS222): 65536.
+fn the_parked_total_defaults_to_65536() {
+    // The recorded default is 65536 (ADR 0021 section 2.0).
     let config = parse(&[]).unwrap();
     assert_eq!(config.max_parked_request_buckets, 65_536);
     assert_eq!(config.parking_limits().total, 65_536);

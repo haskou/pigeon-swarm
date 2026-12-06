@@ -6,9 +6,8 @@ use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::device::DeviceId;
 use crate::prekeys::OneTimePrekeySecret;
 use crate::registration_id::RegistrationId;
+use crate::test_support::assert_zeroize_on_drop;
 use std::time::UNIX_EPOCH;
-
-fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
 fn identity() -> TemporaryIdentity {
     TemporaryIdentity::generate(&clock_at_millis(1_761_300_000_000)).expect("identity")
@@ -24,34 +23,41 @@ fn identity() -> TemporaryIdentity {
 /// two other fields are public numbers.
 #[test]
 fn temporary_identity_secret_fields_are_zeroize_on_drop() {
-    const _: fn(TemporaryIdentity) -> IdentityPrivateKey = |temporary| temporary.identity;
-    const _: fn(TemporaryIdentity) -> TemporaryDeviceAuthKey = |temporary| temporary.device_key;
-    const _: fn(TemporaryIdentity) -> PrivatePrekeys = |temporary| temporary.prekeys;
-    const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
-    const _: fn(PrivatePrekeys) -> SignedPrekeySecret = |prekeys| prekeys.signed;
-    const _: fn(PrivatePrekeys) -> KyberPrekeySecret = |prekeys| prekeys.kyber;
-    const _: fn(PrivatePrekeys) -> (u32, DeviceId) =
-        |prekeys| (prekeys.registration_id, prekeys.device_id);
-    const _: fn(TemporaryIdentity) -> Secret<[u8; LINKING_NONCE_BYTES]> =
-        |temporary| temporary.nonce;
-    const _: fn(TemporaryIdentity) = |temporary| {
-        let TemporaryIdentity {
-            identity: _,
-            device_key: _,
-            prekeys:
-                PrivatePrekeys {
-                    registration_id: _,
-                    device_id: _,
-                    one_time: _,
-                    signed: _,
-                    kyber: _,
-                },
-            nonce: _,
-            template: _,
-            identity_public_key: _,
-            device_public_key: _,
-        } = temporary;
-    };
+    /// The secret fields of `TemporaryIdentity`, in declaration order.
+    type IdentitySecrets = (
+        IdentityPrivateKey,
+        TemporaryDeviceAuthKey,
+        PrivatePrekeys,
+        Secret<[u8; LINKING_NONCE_BYTES]>,
+    );
+    /// Every field of `PrivatePrekeys`, in declaration order.
+    type PrekeyFields = (
+        u32,
+        DeviceId,
+        Vec<OneTimePrekeySecret>,
+        SignedPrekeySecret,
+        KyberPrekeySecret,
+    );
+    const _: fn(TemporaryIdentity) -> IdentitySecrets =
+        |TemporaryIdentity {
+             identity,
+             device_key,
+             prekeys,
+             nonce,
+             template: _,
+             identity_public_key: _,
+             device_public_key: _,
+             seen_base_keys: _,
+         }| (identity, device_key, prekeys, nonce);
+    const _: fn(PrivatePrekeys) -> PrekeyFields =
+        |PrivatePrekeys {
+             registration_id,
+             device_id,
+             one_time,
+             signed,
+             kyber,
+             retired: _,
+         }| (registration_id, device_id, one_time, signed, kyber);
     assert_zeroize_on_drop::<IdentityPrivateKey>();
     assert_zeroize_on_drop::<TemporaryDeviceAuthKey>();
     assert_zeroize_on_drop::<Vec<OneTimePrekeySecret>>();
@@ -88,7 +94,7 @@ fn two_invitations_share_no_key_nonce_or_account() {
         first.device_auth_public_key(),
         second.device_auth_public_key()
     );
-    assert_ne!(first.account_id(), second.account_id());
+    assert_ne!(first.temporary_id(), second.temporary_id());
     assert_ne!(first.nonce.expose(), second.nonce.expose());
     assert_ne!(
         first.device_auth_public_key().serialize(),
@@ -101,8 +107,8 @@ fn two_invitations_share_no_key_nonce_or_account() {
 fn the_account_is_derived_from_the_identity_key() {
     let temporary = identity();
     assert_eq!(
-        temporary.account_id(),
-        AccountId::of(temporary.identity_public_key())
+        temporary.temporary_id(),
+        LinkingTemporaryId::of(temporary.identity_public_key())
     );
 }
 
@@ -180,7 +186,7 @@ fn the_device_key_does_not_verify_the_bundle_signature() {
     use crate::device_auth::DeviceAuthSignature;
     let temporary = identity();
     let verified = sign_linking_bundle(&temporary, 5).expect("signed");
-    let message = signed_message(&temporary.account_id(), &fields_of_bundle(&verified));
+    let message = signed_message(&temporary.temporary_id(), &fields_of_bundle(&verified));
     let signature =
         DeviceAuthSignature::from_bytes(&verified.as_bytes()[1817..]).expect("64 bytes");
     assert!(

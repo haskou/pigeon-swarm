@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The first byte of a request envelope names its variant and so its size cap,
-//! before protobuf reads a field (SL-PS827 item 1; ADR 0025 §2.5): every body
-//! tag maps to the cap of its variant, and any other first byte is refused
-//! before protobuf runs.
+//! before protobuf reads a field (ADR 0025 §2.5): every body tag maps to the
+//! cap of its variant, and any other first byte is refused before protobuf
+//! runs.
 
 use super::*;
 use crate::mailbox_v1::{
-    limits::{MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES, MAX_REQUEST_BYTES},
+    limits::{
+        MAX_CONFIRM_INTRO_REQUEST_BYTES, MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
+        MAX_CONFIRM_MAILBOX_REQUEST_BYTES, MAX_REQUEST_BYTES,
+    },
     request::{body_cap_by_first_byte, first_byte_error},
 };
 
@@ -44,18 +47,32 @@ fn every_request_starts_with_the_tag_whose_cap_is_the_cap_of_its_variant() {
 }
 
 #[test]
-fn only_the_eleven_body_tags_name_a_cap() {
+fn only_the_thirteen_body_tags_name_a_cap() {
     let tags: Vec<u8> = (0..=u8::MAX)
         .filter(|byte| body_cap_by_first_byte(*byte).is_some())
         .collect();
-    let expected: Vec<u8> = (1..=11).map(|field| (field << 3) | 2).collect();
+    let expected: Vec<u8> = (1..=13).map(|field| (field << 3) | 2).collect();
     assert_eq!(tags, expected);
 }
 
-/// The escape SL-PS827 item 1 names: behind a leading unknown field the
-/// confirm cap used to fall back to the overall cap, so protobuf parsed about
-/// 131 000 empty names before the field checks refused them. Now the first
-/// byte refuses the bytes before protobuf runs.
+#[test]
+fn the_confirm_tags_name_the_confirm_caps() {
+    // ADR 0021 §2.12: field 12 (mailbox confirm) and 13 (intro confirm).
+    assert_eq!(
+        body_cap_by_first_byte(0x62),
+        Some(MAX_CONFIRM_MAILBOX_REQUEST_BYTES)
+    );
+    assert_eq!(
+        body_cap_by_first_byte(0x6a),
+        Some(MAX_CONFIRM_INTRO_REQUEST_BYTES)
+    );
+    assert_eq!(MAX_CONFIRM_MAILBOX_REQUEST_BYTES, 2960);
+    assert_eq!(MAX_CONFIRM_INTRO_REQUEST_BYTES, 3004);
+}
+
+/// Behind a leading unknown field the confirm cap must not fall back to the
+/// overall cap: protobuf would parse about 131 000 empty names before the field
+/// checks refused them. The first byte refuses the bytes before protobuf runs.
 #[test]
 fn a_confirm_behind_a_leading_unknown_field_is_refused_before_protobuf_reads_it() {
     let names = names_under_the_overall_cap();

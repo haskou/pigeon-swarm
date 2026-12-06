@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The reviewed libsignal revision of the census fixture (the shape of tools/guards/key-bans/key-type-exclusions.toml).
+libsignal-rev = "aaa"

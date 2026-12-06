@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `RecordKeys` in the current scope
+ --> tests/ui/fail/record_keys_default.rs:6:21
+  |
+6 |         RecordKeys::default()
+  |                     ^^^^^^^ associated function or constant not found in `RecordKeys`

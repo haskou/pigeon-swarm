@@ -9,11 +9,14 @@
 use std::{any::Any, path::PathBuf};
 
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
-use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
+use pigeon_platform::error_chain::chain_text;
+use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
-    AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
+    CreateIdentityArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs, LinkDeviceArgs, NetworkIdBytes,
+    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -25,9 +28,9 @@ pub(super) enum ExtractError {
     #[error("the argument `{0}` has no value")]
     Missing(&'static str),
     /// An argument is not defined, or holds a value of another type.
-    #[error("the argument cannot be read: {0}")]
+    #[error("the argument cannot be read")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the seven.
+    /// The subcommand is none of the commands of the program.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -39,7 +42,7 @@ impl From<ExtractError> for clap::Error {
             ExtractError::Matches(_) => ErrorKind::UnknownArgument,
             ExtractError::UnknownCommand => ErrorKind::InvalidSubcommand,
         };
-        Self::raw(kind, error)
+        Self::raw(kind, chain_text(&error))
     }
 }
 
@@ -80,7 +83,11 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         .ok_or(ExtractError::UnknownCommand)?;
     match name.as_str() {
         "send" => send(&mut matches).map(Command::Send),
+        "resend" => resend(&mut matches).map(Command::Resend),
         "receive" => receive(&mut matches).map(Command::Receive),
+        "add-contact" => add_contact(&mut matches).map(Command::AddContact),
+        "verify" => trust(&mut matches).map(Command::Verify),
+        "reconfirm" => trust(&mut matches).map(Command::Reconfirm),
         "create-identity" => create_identity(&mut matches).map(Command::CreateIdentity),
         "recover" => recover(&mut matches).map(Command::Recover),
         "answer-change" => answer_change(&mut matches).map(Command::AnswerChange),
@@ -88,6 +95,29 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
             profile: profile(&mut matches)?,
         })),
         "change-password" => change_password(&mut matches).map(Command::ChangePassword),
+        "devices" => Ok(Command::Devices(DevicesArgs {
+            profile: profile(&mut matches)?,
+        })),
+        "revoke-device" => revoke_device(&mut matches).map(Command::RevokeDevice),
+        "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+        })),
+        "link-device" => Ok(Command::LinkDevice(LinkDeviceArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            first_run: first_run_choice(&mut matches)?,
+        })),
+        "forget-key-store-attempts" => Ok(Command::ForgetKeyStoreAttempts(
+            ForgetKeyStoreAttemptsArgs {
+                profile: required::<PathBuf>(&mut matches, id::PROFILE)?,
+            },
+        )),
+        "approve-link" => Ok(Command::ApproveLink(ApproveLinkArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+        })),
         _ => Err(ExtractError::UnknownCommand),
     }
 }
@@ -109,6 +139,15 @@ fn send(matches: &mut ArgMatches) -> Result<SendArgs, ExtractError> {
     })
 }
 
+fn resend(matches: &mut ArgMatches) -> Result<ResendArgs, ExtractError> {
+    Ok(ResendArgs {
+        profile: profile(matches)?,
+        node: repeated::<String>(matches, id::NODE)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
+        to: required::<PathBuf>(matches, id::TO)?,
+    })
+}
+
 fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
     Ok(ReceiveArgs {
         profile: profile(matches)?,
@@ -117,6 +156,21 @@ fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
         card_out: required::<PathBuf>(matches, id::CARD_OUT)?,
         timeout_secs: required::<u64>(matches, id::TIMEOUT_SECS)?,
         expect_stdin: switch(matches, id::EXPECT_STDIN)?,
+        expect_sender: optional::<PathBuf>(matches, id::EXPECT_SENDER)?,
+    })
+}
+
+fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError> {
+    Ok(AddContactArgs {
+        profile: profile(matches)?,
+        card: required::<PathBuf>(matches, id::CARD)?,
+    })
+}
+
+fn trust(matches: &mut ArgMatches) -> Result<TrustArgs, ExtractError> {
+    Ok(TrustArgs {
+        profile: profile(matches)?,
+        card: required::<PathBuf>(matches, id::CARD)?,
     })
 }
 
@@ -137,6 +191,7 @@ fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
         node: required::<String>(matches, id::NODE)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
         mode: recover_mode(matches)?,
+        accept_data_loss: switch(matches, id::ACCEPT_DATA_LOSS)?,
         first_run: first_run_choice(matches)?,
     })
 }
@@ -184,4 +239,39 @@ fn change_password(matches: &mut ArgMatches) -> Result<ChangePasswordArgs, Extra
         profile: profile(matches)?,
         new_password_file: optional::<PathBuf>(matches, id::NEW_PASSWORD_FILE)?,
     })
+}
+
+fn revoke_device(matches: &mut ArgMatches) -> Result<RevokeDeviceArgs, ExtractError> {
+    Ok(RevokeDeviceArgs {
+        profile: profile(matches)?,
+        node: required::<String>(matches, id::NODE)?,
+        device: required::<DeviceId>(matches, id::DEVICE)?,
+    })
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn an_unreadable_argument_names_itself_and_leaves_its_cause_to_the_source() {
+        let matches = clap::Command::new("probe").get_matches_from(["probe"]);
+        let cause = matches.try_get_one::<String>("absent").unwrap_err();
+        let error = ExtractError::from(cause.clone());
+        assert_eq!(error.to_string(), "the argument cannot be read");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause.to_string())
+        );
+    }
+
+    #[test]
+    fn the_message_of_the_clap_error_shows_the_cause_once() {
+        let matches = clap::Command::new("probe").get_matches_from(["probe"]);
+        let cause = matches.try_get_one::<String>("absent").unwrap_err();
+        let shown = clap::Error::from(ExtractError::from(cause.clone())).to_string();
+        assert_eq!(shown.matches(&cause.to_string()).count(), 1, "{shown}");
+    }
 }

@@ -11,7 +11,6 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# ADR 0004: `SSLKEYLOGFILE` refusal at start-up (PS-097), and later
-# `harden_process` and the other platform adapters.
+# ADR 0004: `SSLKEYLOGFILE` refusal at start-up.
 [dependencies]
 pigeon-platform = { workspace = true }

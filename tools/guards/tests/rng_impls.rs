@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The generator-trait rule (PS-243, ADR 0013 sections 3.1 and 3.6): no
+//! The generator-trait rule (ADR 0013 sections 3.1 and 3.6): no
 //! hand-written `RngCore`, `CryptoRng`, `SeedableRng`, … implementation in
 //! non-test code, outside the files of `RNG_IMPL_SITES`. The escapes a
 //! lexical scan could miss are in `tests/adversarial.rs`
@@ -56,7 +56,8 @@ fn every_trait_and_spelling_is_refused_and_the_approved_sites_stay_clean() {
     // `macro_rules!` body (24), a re-export through a local module (31), a
     // rename (33); a site's file name in the wrong crate (random.rs:5 and 6);
     // an example (demo.rs:6) and a benchmark (throughput.rs:6), which are
-    // product code here.
+    // product code here, and `tests.rs` (4, 5), which only
+    // `#[cfg(test)] mod tests;` reaches: no test location.
     // Planted in `crypto`: a trait the site's row does not list (random.rs:8,
     // identity_pq.rs:8, the example :8), a second impl of a listed pair
     // (random.rs:9, identity_pq.rs:9), a listed trait for another type
@@ -64,9 +65,8 @@ fn every_trait_and_spelling_is_refused_and_the_approved_sites_stay_clean() {
     // (identity_pq.rs:10) and a file that is no site (other.rs).
     // Clean: `crypto` random.rs 6 and 7, identity_pq.rs 6 and 7, the example
     // 6 and 7; in `net` the `#[cfg(test)]` module of lib.rs, `only_tests.rs`
-    // (`#![cfg(test)]`), `tests.rs` (`#[cfg(test)] mod tests;`),
-    // `tests/integration.rs`, and every form in `spellings.rs` that
-    // implements nothing.
+    // (`#![cfg(test)]`), `tests/integration.rs`, and every form in
+    // `spellings.rs` that implements nothing.
     let mut expected: Vec<String> = [
         "pigeon-crypto: examples/forbidden_ml_dsa_calls.rs:13",
         "pigeon-crypto: examples/forbidden_ml_dsa_calls.rs:8",
@@ -92,6 +92,8 @@ fn every_trait_and_spelling_is_refused_and_the_approved_sites_stay_clean() {
         "pigeon-net: src/spellings.rs:7",
         "pigeon-net: src/spellings.rs:8",
         "pigeon-net: src/spellings.rs:9",
+        "pigeon-net: src/tests.rs:4",
+        "pigeon-net: src/tests.rs:5",
     ]
     .iter()
     .map(ToString::to_string)

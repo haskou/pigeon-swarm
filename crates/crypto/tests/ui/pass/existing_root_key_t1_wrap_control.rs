@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the `existing_root_key_t1_wrap_*` fail tests (PS-973): with the
+//! Negative control of the `existing_root_key_t1_wrap_*` fail tests: with the
 //! same imports, the token of a checked T1 re-wrap is nameable, its wraps are read by
 //! reference and its attempt is given up by value, and the re-wrap that mints it has
 //! the documented signature, so each fail test fails for the reason it names.

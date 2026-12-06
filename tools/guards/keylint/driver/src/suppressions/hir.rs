@@ -87,7 +87,7 @@ pub fn entries<'tcx>(
 
 /// On the pinned compiler the attribute map holds the attributes of a `let` statement or an expression
 /// statement twice: under the `Stmt` and under the `LetStmt` or `Expr` it holds (found with the probe of
-/// the fixtures, PS-833 A9). The child is the carrier the rule judges; the statement's copy is skipped
+/// the fixtures). The child is the carrier the rule judges; the statement's copy is skipped
 /// only when every attribute of it is also on the child, so an attribute that only a statement carries
 /// is still seen (as an `OtherStatement`, which no row admits).
 fn is_statement_alias(tcx: TyCtxt<'_>, hir_id: HirId, list: &[Attribute]) -> bool {
@@ -167,7 +167,7 @@ fn entries_of<'tcx>(
             continue;
         }
         // Segment names, never the printed path: a raw identifier prints as `r#disallowed_methods`
-        // but is the same lint (PS-220).
+        // but is the same lint.
         let lint = meta
             .path
             .segments

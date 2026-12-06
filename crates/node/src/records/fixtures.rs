@@ -9,16 +9,11 @@ use std::sync::Arc;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_crypto::identity_records::profile::ProfileContent;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::mothers;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_proto::identity_records::{
-    ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
-};
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, Signed};
 use rusqlite::Connection;
 
 use super::RecordStoreError;
@@ -26,73 +21,31 @@ use super::device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore};
 use super::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
 use super::profile::SqliteProfileStore;
 
-/// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
-/// not accounts anybody uses.
-pub(super) const SEED_ALICE: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-pub(super) const SEED_BOB: &[u8; 64] =
-    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// Two canonical test seeds (the vectors of ADR 0001 section 2.4, test
+/// accounts A and B of `pigeon_crypto::mothers`); not accounts anybody uses.
+pub(super) const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
+pub(super) const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
-/// An account with its private keys, to sign records.
-pub(super) struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
-}
-
-impl Account {
-    pub(super) fn of(seed: &[u8; 64]) -> Self {
-        let seed = Seed::from_provisioning(seed).unwrap();
-        Self {
-            identity: seed.identity().unwrap(),
-            identity_pq: seed.identity_pq().unwrap(),
-        }
-    }
-
-    fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
-    }
-
-    pub(super) fn account_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.signer().keys().account_id().as_bytes()
-    }
-
-    /// The keys a store must give for this account.
-    pub(super) fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
-
-    /// An `IdentityDoc` of `version` listing `networks`.
-    pub(super) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
-        let networks = networks
-            .iter()
-            .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap())
-            .collect();
-        self.signer().identity_doc(version, networks).unwrap()
-    }
-
-    /// An `IdentityDoc` of `version` with this account's identity key and the
-    /// ML-DSA key of `other`: both signatures verify, and the PQ key is not the
-    /// one a first document pinned.
-    pub(super) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
-        RecordSigner::new(&self.identity, &other.identity_pq)
-            .unwrap()
-            .identity_doc(version, Vec::new())
-            .unwrap()
-    }
-
-    /// A `Profile` of `version` with `name`.
-    pub(super) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
-        let content = ProfileContent {
-            display_name: name.to_owned(),
-            ..ProfileContent::default()
-        };
-        self.signer().profile(version, content).unwrap()
-    }
-
-    /// A `DeviceList` of `version`.
-    pub(super) fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signer().device_list(version, devices).unwrap()
-    }
+/// An `IdentityDoc` of `version` under `account`'s id, with `account`'s identity
+/// key and the ML-DSA key of `other` (a conflict record, mode (a) of the
+/// conflicting signer): both signatures verify under the document's own keys,
+/// and those keys hash to another account (spec section 3.13.7), so a node
+/// refuses it as `WrongAccount` before any signature, with or without a stored
+/// document. It lives here, not in `mothers`: it pairs keys of two seeds on
+/// purpose.
+pub(super) fn doc_with_pq_key_of(
+    account: &mothers::Account,
+    other: &mothers::Account,
+    version: u64,
+) -> Vec<u8> {
+    RecordSigner::conflicting_identity_doc_for_tests(
+        account.identity(),
+        account.keys(),
+        other.identity_pq(),
+        version,
+        Vec::new(),
+    )
+    .unwrap()
 }
 
 /// An admission policy that takes up to `max_identities` identities that list
@@ -142,51 +95,18 @@ pub(super) fn profile_claiming(record: &[u8], account: &AccountId) -> Vec<u8> {
 }
 
 /// The account id of `account`, as a typed value.
-pub(super) fn account_id_of(account: &Account) -> AccountId {
-    *account.signer().keys().account_id()
+pub(super) fn account_id_of(account: &mothers::Account) -> AccountId {
+    *account.keys().account_id()
 }
 
-/// Which signature to damage.
-#[derive(Clone, Copy)]
-pub(super) enum Signature {
-    Classical,
-    PostQuantum,
-}
+/// Which signature to damage, and an `IdentityDoc` or a `Profile` with one bit
+/// of it flipped: still canonical, no longer valid (`pigeon_crypto::mothers`).
+pub(super) use mothers::{
+    SignatureHalf as Signature, flipped_identity_doc as doc_with_bad_signature,
+    flipped_profile as profile_with_bad_signature,
+};
 
-fn damaged(signature: &RecordSignature, which: Signature) -> RecordSignature {
-    let mut classical = *signature.classical();
-    let mut post_quantum = Box::new(*signature.post_quantum());
-    match which {
-        Signature::Classical => classical[0] ^= 1,
-        Signature::PostQuantum => post_quantum[0] ^= 1,
-    }
-    RecordSignature::new(classical, post_quantum)
-}
-
-/// The same `IdentityDoc` with one bit of one signature flipped: still
-/// canonical, no longer valid.
-pub(super) fn doc_with_bad_signature(record: &[u8], which: Signature) -> Vec<u8> {
-    let signed = Signed::<IdentityDoc>::decode(record).unwrap();
-    Signed {
-        signature: damaged(&signed.signature, which),
-        fields: signed.fields,
-    }
-    .encode()
-    .unwrap()
-}
-
-/// As [`doc_with_bad_signature`] for a `Profile`.
-pub(super) fn profile_with_bad_signature(record: &[u8], which: Signature) -> Vec<u8> {
-    let signed = Signed::<Profile>::decode(record).unwrap();
-    Signed {
-        signature: damaged(&signed.signature, which),
-        fields: signed.fields,
-    }
-    .encode()
-    .unwrap()
-}
-
-/// A purge that has nothing to purge: no bundle store exists yet (PS-351).
+/// A purge that has nothing to purge: no bundle store exists yet.
 pub(super) struct NoBundles;
 
 impl DevicePurge for NoBundles {
@@ -204,8 +124,8 @@ impl DevicePurge for NoBundles {
 /// The three stores on one fresh database file, wired as the node wires them:
 /// the `IdentityDoc` store is the key lookup of the other two.
 pub(super) struct Directory {
-    pub(super) alice: Account,
-    pub(super) bob: Account,
+    pub(super) alice: mothers::Account,
+    pub(super) bob: mothers::Account,
     pub(super) docs: Arc<SqliteIdentityDocStore>,
     pub(super) profiles: SqliteProfileStore,
     pub(super) lists: SqliteDeviceListStore,
@@ -238,8 +158,8 @@ impl Directory {
             SqliteIdentityDocStore::open_with_admission(&path, admission, gate.clone()).unwrap(),
         );
         Self {
-            alice: Account::of(SEED_ALICE),
-            bob: Account::of(SEED_BOB),
+            alice: mothers::Account::of(SEED_ALICE),
+            bob: mothers::Account::of(SEED_BOB),
             profiles: SqliteProfileStore::open(&path, docs.clone(), gate.clone()).unwrap(),
             lists: SqliteDeviceListStore::open(
                 &path,
@@ -268,6 +188,20 @@ impl Directory {
     /// A direct connection to the file, to look at and damage rows.
     pub(super) fn raw(&self) -> Connection {
         raw(&self.path)
+    }
+
+    /// Replaces the stored `IdentityDoc` bytes of `account` with `record`, past
+    /// every check: a row no publication can write (a damaged file, or a key
+    /// change the `AccountId` forbids), for the checks that read the row.
+    pub(super) fn overwrite_stored_doc(&self, account: &[u8; ACCOUNT_ID_BYTES], record: &[u8]) {
+        let changed = self
+            .raw()
+            .execute(
+                "UPDATE identity_docs SET record = ?1 WHERE account_id = ?2",
+                rusqlite::params![record, account.as_slice()],
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "the account has a stored document");
     }
 
     /// How many rows `table` holds for `account`.

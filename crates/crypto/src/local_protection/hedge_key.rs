@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The client hedge key `HK` of ADR 0013 (section 3.2, row 4), in its own
-//! module so card PS-251 can extend it without growing `local_protection`. The
-//! one derivation from the root key, so this file makes a `RootKeyUse::Hedge`;
-//! its content is held by its reviewed digest in `tests/capability_files.txt`
-//! (card PS-863).
+//! The client hedge key `HK` of ADR 0013 (section 3.2, row 4). The one
+//! derivation from the root key, so this file makes a `RootKeyUse::Hedge`;
+//! its content is held by its reviewed digest in `tests/capability_files.txt`.
 
 use sha2::Sha256;
 use zeroize::ZeroizeOnDrop;
@@ -46,7 +44,7 @@ impl HedgeKey {
     /// valid HKDF length); typed so that nothing panics.
     #[expect(
         clippy::disallowed_types,
-        reason = "PS-863: this file alone derives from the bytes of a root key"
+        reason = "ADR 0013 section 3.3 row 4: this file alone derives from the bytes of a root key"
     )]
     pub(crate) fn derive(root_key: &RootKey) -> Result<Self, LocalProtectionError> {
         let mut hedge_key = Self(Secret::zeroed());
@@ -66,13 +64,13 @@ impl HedgeKey {
 mod tests {
     use super::*;
     use crate::random::tests::{counting, kat};
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// ADR 0013 row 4: `HK` matches the OpenSSL row `hedge-key`, and its
     /// `ZeroizeOnDrop` marker is bound to the field type.
     #[test]
     fn the_hedge_key_is_the_registered_derivation_and_zeroizes() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(HedgeKey) -> Secret<[u8; HEDGE_KEY_LEN]> = |key| key.0;
+        const _: fn(HedgeKey) -> Secret<[u8; HEDGE_KEY_LEN]> = |HedgeKey(secret)| secret;
         let root_key = RootKey::from_test_bytes(counting::<32>(0x20));
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
         assert_eq!(hedge_key.expose(), &kat::<32>("hedge-key"));

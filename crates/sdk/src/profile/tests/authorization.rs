@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The password confirmation of linking and revoking (spec section 3.2, card
-//! PS-401): a real profile, the production Argon2id, and the check that the only
-//! way to a [`UserAuthorization`] is the password typed again.
+//! The password confirmation of linking and revoking (spec section 3.2): a real
+//! profile, the production Argon2id, and the check that the only way to a
+//! [`UserAuthorization`] is the password typed again.
 
 use super::*;
-use crate::kdf_slots::exclusive_memory_lock;
+use crate::error::ProtectionCause;
 use crate::test_files;
 
 fn created(directory: &tempfile::TempDir, seed: &[u8]) -> Profile {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(&database_path(directory), PASSWORD.as_bytes(), seed).unwrap()
 }
 
 fn authorize(profile: &Profile, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
-    let _lock = exclusive_memory_lock();
     profile.authorize(password)
 }
 
@@ -38,7 +36,7 @@ fn a_wrong_password_gives_no_authorization_while_the_profile_is_open() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
 }
 
@@ -96,7 +94,6 @@ fn a_key_file_of_another_profile_gives_no_authorization_for_this_one() {
     let own = created(&own_directory, SEED);
     let other_password = b"the password of the other profile";
     {
-        let _lock = exclusive_memory_lock();
         Profile::open_or_create(&database_path(&other_directory), other_password, OTHER_SEED)
             .unwrap();
     }
@@ -110,6 +107,6 @@ fn a_key_file_of_another_profile_gives_no_authorization_for_this_one() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
 }

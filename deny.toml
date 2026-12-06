@@ -16,14 +16,17 @@ all-features = true
 # crate depends on them directly (transitive ones are for upstream to fix).
 unmaintained = "workspace"
 yanked = "warn"
-# Every ignored advisory needs an ID, a reason and a follow-up card.
+# An ignore entry that no longer matches the lock fails the check, so it goes
+# in the same change that drops the affected version.
+unused-ignored-advisory = "deny"
+# Every ignored advisory needs an ID, a reason and a tracked follow-up.
 ignore = []
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under
 # AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
 # SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
-# Adding a licence here needs a technical-director review.
+# Adding a licence here needs a review of its terms against AGPL-3.0-only.
 allow = [
     "AGPL-3.0-only",
     "GPL-3.0-only",
@@ -51,41 +54,585 @@ allow = [
 confidence-threshold = 0.93
 # The list is written ahead of the dependencies that will need it.
 unused-allowed-license = "allow"
+# `sqlcipher-src` (the SQLCipher and SQLite C sources of the store, ADR 0006 section 2.3) is
+# "MIT AND BSD-3-Clause AND blessing AND WTFPL": MIT and BSD-3-Clause are allowed above; `blessing` (the
+# SQLite public-domain dedication) and `WTFPL` (a libtomcrypt source file) need this exception. Both are
+# permissive. It names this one crate, never a global allow; a second crate that needs a licence outside
+# the list needs a new review of its terms.
+exceptions = [
+    { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+]
 
 [licenses.private]
 # Our own crates are checked like any other (they say AGPL-3.0-only).
 ignore = false
 
 [bans]
-# Two semver-incompatible versions of one crate (cargo only duplicates across
-# majors, or 0.x minors) fail the build. ADR 0001 rule 9: each of our crates
-# depends on one version of each crate the ADR fixes (hkdf, hmac, sha2, zeroize,
-# subtle); pigeon-crypto uses rand 0.9 only, other crates may use the workspace
-# rand 0.10. The duplicates below come mostly from libsignal (git), libp2p and
-# their build chains (OpenMLS joins later); each comment names the parents.
-#
-# How the skip list is kept (PS-112):
-# - It is derived from `./dev cargo tree -d --locked` on the real lockfile (the
-#   `cargo deny` graph also has `all-features` and every target, so
-#   windows-sys and friends show up); the parents in each comment are the
-#   direct parents of that exact version, from `cargo tree -d -i <crate>@<ver>`.
-# - Skips are exact (`=x.y.z`, not a caret range) and cover every version of a
-#   duplicated crate except the newest. Skipping all of them would leave one
-#   version "alone" and let a third version of the same crate through.
-# - A new duplicate, a new version of a skipped crate, or a skipped version that
-#   moves (a bump in Cargo.lock) fails `just deny` until a reviewer decides on
-#   it. Every libsignal, libp2p or OpenMLS bump re-reads this list (ADR 0001
-#   section 2.8). Adding an entry needs a technical-director review.
-# - tools/guards has its own lockfile without these duplicates; the same file
-#   is used there, so its `just deny` run prints these skips as unmatched.
-multiple-versions = "deny"
+# Versions and duplicates (ADR 0001 rule 9: each of our crates depends on one version of each crate the ADR
+# fixes: hkdf, hmac, sha2, zeroize, subtle; `pigeon-crypto` uses rand 0.9 only and no other crate of ours
+# names rand or rand_core, see the rows of the dependency policy below). The graph holds duplicates, mostly
+# from libsignal (git), libp2p and their build chains (OpenMLS joins later). They are judged by the closed
+# list `allow` below, not by `multiple-versions`: every version of every package is a row pinned `=x.y.z`, so
+# a new duplicate, a third version of a duplicated crate, a new version of a listed crate and a version that
+# moves (a bump in Cargo.lock) fail `just deny` until that row is edited. cargo-deny 0.20 refuses a
+# crate that is in both `skip` and `allow`, so the former `[[bans.skip]]` rows (one per duplicate except the
+# newest, each with a comment naming its parents) are gone and `multiple-versions` is `allow`: the list is the
+# decision record.
+multiple-versions = "allow"
 highlight = "all"
 # No `*` versions; path dependencies between our unpublished crates are fine.
 wildcards = "deny"
 allow-wildcard-paths = true
 
-# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3;
-# PS-146). These small generators are not cryptographic, so no crate of ours
+# The closed list of every package of the build graph (macro origin):
+# a non-empty `allow` denies every package that is not listed, a workspace member included (by name), so a new
+# package, another version of a listed one (`=x.y.z` is exact) or a package that moves to another source turns
+# `cargo deny` red until a reviewed edit of this file. A row with a `reason` is a macro row: the package is a
+# procedural-macro package or has `macro_export` in its source, and the macro-export census recipe
+# (`just census`, justfile) holds that set equal to the rows that carry a reason, both ways, and that the
+# list equals `cargo metadata` of the manifest, both ways (cargo-deny 0.20 has no unmatched-allow lint). A
+# `reviewed:` reason says what the macros convert and where the output goes, and only a package with such a row
+# may have a macro expanded by a workspace member (the keylint driver); a `listed-only:` reason only
+# names what the package exports, and a macro of it that a member expands is refused. Update procedure: read the release of a new package or version for macro claims, name in the `reason` what the macros convert and where the output goes, add the row, and run `just census`.
+allow = [
+    { name = "aead", version = "=0.6.1", reason = "listed-only: exports macro_rules new_fail_test, new_pass_test" },
+    { name = "aes", version = "=0.9.3" },
+    { name = "aes-gcm", version = "=0.11.1", reason = "listed-only: exports macro_rules tests" },
+    { name = "aes-gcm-siv", version = "=0.12.1", reason = "listed-only: exports macro_rules tests" },
+    { name = "aho-corasick", version = "=1.1.5" },
+    { name = "anstream", version = "=1.0.0", reason = "listed-only: exports macro_rules eprint, eprintln, panic, print, println" },
+    { name = "anstyle", version = "=1.0.14" },
+    { name = "anstyle-parse", version = "=1.0.0" },
+    { name = "anstyle-query", version = "=1.1.5" },
+    { name = "anstyle-wincon", version = "=3.0.11" },
+    { name = "anyhow", version = "=1.0.104", reason = "reviewed: Error library, a dependency of prost-derive and so loaded when its macros expand in the host process. It has no macro that reaches member output. The build script probes the compiler by running it (through RUSTC_WRAPPER and RUSTC_WORKSPACE_WRAPPER when set, the way cargo hands them to build scripts) and emits only rustc-cfg anyhow_no_core_error, error_generic_member_access and anyhow_no_clippy_format_args (a version probe of clippy's format_args lint support) plus their check-cfg, for the compilation of anyhow itself; those cfgs select anyhow's own error plumbing and no token that prost-derive emits." },
+    { name = "argon2", version = "=0.5.3" },
+    { name = "asn1-rs", version = "=0.7.2", reason = "listed-only: exports macro_rules asn1_string, der_constraint_fail_if, indent_println, int, oid" },
+    { name = "asn1-rs-derive", version = "=0.6.0", reason = "listed-only: proc-macro package" },
+    { name = "asn1-rs-impl", version = "=0.2.0", reason = "listed-only: proc-macro package" },
+    { name = "assert_matches", version = "=1.5.0", reason = "listed-only: exports macro_rules _assert_matches_cfg, assert_matches, debug_assert_matches" },
+    { name = "async-io", version = "=2.6.0" },
+    { name = "async-trait", version = "=0.1.92", reason = "reviewed: Attribute that rewrites async fns of traits and impls into boxed futures. The output is the input item with generated bindings (__self, __arg0..), lifetimes and the fixed Box<dyn Future> wrapper; attributes of the input stay as the member wrote them (the cfg attributes of arguments are copied through, src/expand.rs, so a member-written cfg stays visible as text). It writes no cfg or cfg_attr predicate of its own and no macro invocation; no output depends on env, argv, files, time or the compiler. No build script." },
+    { name = "asynchronous-codec", version = "=0.7.0" },
+    { name = "atomic-waker", version = "=1.1.2" },
+    { name = "attohttpc", version = "=0.30.1" },
+    { name = "autocfg", version = "=1.5.1" },
+    { name = "aws-lc-rs", version = "=1.18.2", reason = "listed-only: exports macro_rules test_file" },
+    { name = "aws-lc-sys", version = "=0.46.0" },
+    { name = "base-x", version = "=0.2.11" },
+    { name = "base16ct", version = "=1.0.0" },
+    { name = "base256emoji", version = "=1.0.2" },
+    { name = "base45", version = "=3.2.0" },
+    { name = "base64", version = "=0.22.1" },
+    { name = "base64ct", version = "=1.8.3", reason = "listed-only: exports macro_rules impl_tests" },
+    { name = "bindgen", version = "=0.72.1" },
+    { name = "bitflags", version = "=2.13.2", reason = "listed-only: exports macro_rules __bitflags_expr_safe_attrs, __bitflags_flag, __bitflags_flag_name, __bitflags_item_safe_attrs, __bitflags_match, __declare_internal_bitflags, __declare_public_bitflags, __impl_bitflags, __impl_external_bitflags, __impl_external_bitflags_arbitrary, __impl_external_bitflags_bytemuck, __impl_external_bitflags_my_library, __impl_external_bitflags_serde, __impl_internal_bitflags, __impl_public_bitflags, __impl_public_bitflags_consts, __impl_public_bitflags_forward, __impl_public_bitflags_iter, __impl_public_bitflags_ops, bitflags, bitflags_match" },
+    # The hasher of argon2 0.5.3. Before this pin moves, read the residues again (ADR 0002 section 2.10, R1) and
+    # pass the vectors of section 2.9.
+    { name = "blake2", version = "=0.10.6" },
+    { name = "blake2", version = "=0.11.0" },
+    { name = "block-buffer", version = "=0.10.4" },
+    { name = "block-buffer", version = "=0.12.1" },
+    { name = "block-padding", version = "=0.4.2" },
+    { name = "bs58", version = "=0.5.1" },
+    { name = "bumpalo", version = "=3.20.3", reason = "listed-only: exports macro_rules format, vec" },
+    { name = "byteorder", version = "=1.5.0" },
+    { name = "byteorder-lite", version = "=0.1.0" },
+    { name = "bytes", version = "=1.12.1" },
+    { name = "cast", version = "=0.3.0" },
+    { name = "cbc", version = "=0.2.1" },
+    { name = "cc", version = "=1.9.0" },
+    { name = "cexpr", version = "=0.6.0" },
+    { name = "cfg-if", version = "=1.0.5", reason = "listed-only: exports macro_rules cfg_if" },
+    { name = "cfg_aliases", version = "=0.2.2", reason = "listed-only: exports macro_rules cfg_aliases" },
+    { name = "chacha20", version = "=0.10.2" },
+    { name = "chacha20poly1305", version = "=0.11.0" },
+    { name = "cipher", version = "=0.5.2", reason = "listed-only: exports macro_rules block_cipher_test, block_decryptor_bench, block_encryptor_bench, block_mode_test, iv_state_test, stream_cipher_bench, stream_cipher_seek_test, stream_cipher_test" },
+    { name = "clang-sys", version = "=1.9.1" },
+    { name = "clap", version = "=4.6.7" },
+    { name = "clap_builder", version = "=4.6.7", reason = "reviewed: Library with 16 macro_rules macros (arg!, command!, value_parser!, crate_version! and the crate_name!, crate_authors!, crate_description! group, and helpers). The bodies build clap builder calls from the tokens of the call; the crate_* macros read the CARGO_PKG_* variables cargo sets for the expanding crate. No macro body writes a cfg or cfg_attr, none builds an identifier from pieces, none reads any other environment variable, argument, file or time, and none depends on the compiler. No build script." },
+    { name = "clap_lex", version = "=1.1.1" },
+    { name = "cmake", version = "=0.1.58" },
+    { name = "cmov", version = "=0.5.4" },
+    { name = "colorchoice", version = "=1.0.5" },
+    { name = "combine", version = "=4.6.9", reason = "listed-only: exports macro_rules choice, clone_resetable, combine_parse_partial, combine_parser_impl, ctry, decode, decode_futures_03, decode_tokio, decode_tokio_02, decode_tokio_03, dispatch, dispatch_inner, dispatch_parser_impl, opaque, parse_mode, parse_mode_choice, parse_mode_dispatch, parser, seq_parser_expr, seq_parser_impl, seq_parser_pattern, seq_tuple_extract, seq_tuple_parser_impl, struct_parser" },
+    { name = "concurrent-queue", version = "=2.5.0" },
+    { name = "const-oid", version = "=0.10.2" },
+    { name = "const-str", version = "=0.4.3", reason = "listed-only: exports macro_rules __conv_ascii_case, __encode, __encoder, __fmt_binary, __fmt_debug, __fmt_display, __fmt_lowerhex, __fmt_upperhex, concat, contains, convert_ascii_case, convert_case, encode, encode_z, ends_with, equal, format, from_utf8, hex_bytes, ip_addr, parse, raw_cstr, regex_assert_match, repeat, replace, split, starts_with, to_byte_array, to_char_array, to_str, verified_header_name, verified_regex" },
+    { name = "const-str", version = "=1.1.0", reason = "listed-only: exports macro_rules __chain_impl, __concat_bytes_part, __conv_ascii_case, __encode, __encoder, __fmt_binary, __fmt_debug, __fmt_display, __fmt_lowerhex, __fmt_upperhex, chain, compare, concat, concat_bytes, contains, convert_ascii_case, convert_case, cstr, encode, encode_z, ends_with, eq_ignore_ascii_case, equal, format, from_utf8, hex, ip_addr, is_ascii, join, parse, raw_cstr, regex_assert_match, repeat, replace, sorted, split, split_ascii_whitespace, split_inclusive, split_lines, squish, starts_with, strip_prefix, strip_suffix, to_byte_array, to_char_array, to_str, trim_ascii, trim_ascii_end, trim_ascii_start, unwrap, verified_header_name, verified_regex" },
+    { name = "core-foundation", version = "=0.9.4", reason = "listed-only: exports macro_rules declare_TCFType, impl_CFComparison, impl_CFTypeDescription, impl_TCFType" },
+    { name = "core-foundation-sys", version = "=0.8.7" },
+    { name = "core-models", version = "=0.0.7" },
+    { name = "core_detect", version = "=1.0.0", reason = "listed-only: exports macro_rules is_x86_feature_detected" },
+    { name = "cpubits", version = "=0.1.1", reason = "listed-only: exports macro_rules cfg_if, cpubits" },
+    { name = "cpufeatures", version = "=0.2.17", reason = "listed-only: exports macro_rules __detect_target_features, __unless_target_features, __xgetbv, check, new" },
+    { name = "cpufeatures", version = "=0.3.1", reason = "listed-only: exports macro_rules __detect_target_features, __unless_target_features, __xgetbv, check, new" },
+    { name = "crabgrind", version = "=0.2.6", reason = "listed-only: exports macro_rules print_stacktrace, println" },
+    { name = "critical-section", version = "=1.2.0", reason = "listed-only: exports macro_rules set_impl" },
+    { name = "crossbeam-channel", version = "=0.5.17", reason = "listed-only: exports macro_rules crossbeam_channel_internal, select, select_biased" },
+    { name = "crossbeam-deque", version = "=0.8.8" },
+    { name = "crossbeam-epoch", version = "=0.9.21" },
+    { name = "crossbeam-utils", version = "=0.8.23" },
+    { name = "crypto-bigint", version = "=0.7.10", reason = "listed-only: exports macro_rules const_monty_form, const_monty_params, const_prime_monty_params, impl_modulus" },
+    { name = "crypto-common", version = "=0.1.7" },
+    { name = "crypto-common", version = "=0.2.2" },
+    { name = "ctr", version = "=0.10.1" },
+    { name = "ctutils", version = "=0.4.7", reason = "listed-only: exports macro_rules map, unwrap_or" },
+    { name = "curve25519-dalek", version = "=5.1.0" },
+    { name = "curve25519-dalek-derive", version = "=0.1.1", reason = "listed-only: proc-macro package" },
+    { name = "data-encoding", version = "=2.11.1" },
+    { name = "data-encoding-macro", version = "=0.1.21", reason = "listed-only: exports macro_rules decode_array, decode_slice, new_encoding" },
+    { name = "data-encoding-macro-internal", version = "=0.1.19", reason = "listed-only: proc-macro package" },
+    { name = "der", version = "=0.8.2" },
+    { name = "der-parser", version = "=10.0.0", reason = "listed-only: exports macro_rules oid" },
+    { name = "deranged", version = "=0.5.9", reason = "listed-only: exports macro_rules int, opt_int" },
+    { name = "derive-where", version = "=1.7.0", reason = "listed-only: proc-macro package" },
+    { name = "derive_more", version = "=2.1.1", reason = "listed-only: exports macro_rules assert_ne" },
+    { name = "derive_more-impl", version = "=2.1.1", reason = "listed-only: proc-macro package" },
+    { name = "digest", version = "=0.10.7", reason = "listed-only: exports macro_rules bench_update, impl_oid_carrier, new_mac_test, new_resettable_mac_test, new_test" },
+    { name = "digest", version = "=0.11.3", reason = "listed-only: exports macro_rules bench_update, buffer_ct_variable, buffer_fixed, buffer_xof, hash_rt_outsize_serialization_test, hash_serialization_test, new_mac_test, new_test" },
+    { name = "displaydoc", version = "=0.2.7", reason = "listed-only: proc-macro package" },
+    { name = "dtoa", version = "=1.0.11" },
+    { name = "dunce", version = "=1.0.5" },
+    { name = "ed25519", version = "=3.0.0" },
+    { name = "ed25519-dalek", version = "=3.0.0" },
+    { name = "either", version = "=1.19.0", reason = "reviewed: Two-variant enum library loaded by prost-derive's itertools dependency. No macro, no build script reaches member output." },
+    { name = "elliptic-curve", version = "=0.14.3", reason = "listed-only: exports macro_rules bench_projective, scalar_from_impls, scalar_impls, scalar_mul_impls" },
+    { name = "endi", version = "=1.1.1" },
+    { name = "equivalent", version = "=1.0.3" },
+    { name = "errno", version = "=0.3.14" },
+    { name = "fallible-iterator", version = "=0.3.0" },
+    { name = "fallible-streaming-iterator", version = "=0.1.9" },
+    { name = "fastbloom", version = "=0.17.0" },
+    { name = "fastrand", version = "=2.5.0" },
+    { name = "ff", version = "=0.14.0" },
+    { name = "fiat-crypto", version = "=0.3.0" },
+    { name = "find-msvc-tools", version = "=0.1.15" },
+    { name = "fixedbitset", version = "=0.5.7" },
+    { name = "fnv", version = "=1.0.7" },
+    { name = "foldhash", version = "=0.1.5" },
+    { name = "foldhash", version = "=0.2.0" },
+    { name = "form_urlencoded", version = "=1.2.3" },
+    { name = "fs_extra", version = "=1.3.0" },
+    { name = "futures", version = "=0.3.34" },
+    { name = "futures-bounded", version = "=0.3.0" },
+    { name = "futures-channel", version = "=0.3.34" },
+    { name = "futures-core", version = "=0.3.34", reason = "listed-only: exports macro_rules ready" },
+    { name = "futures-executor", version = "=0.3.34" },
+    { name = "futures-io", version = "=0.3.34" },
+    { name = "futures-lite", version = "=2.6.1", reason = "listed-only: exports macro_rules pin, ready" },
+    { name = "futures-macro", version = "=0.3.34", reason = "listed-only: proc-macro package" },
+    { name = "futures-rustls", version = "=0.26.0" },
+    { name = "futures-sink", version = "=0.3.34" },
+    { name = "futures-task", version = "=0.3.34" },
+    { name = "futures-timer", version = "=3.0.3" },
+    { name = "futures-util", version = "=0.3.34", reason = "listed-only: exports macro_rules join, pending, pin_mut, poll, select, select_biased, stream_select, try_join" },
+    { name = "generic-array", version = "=0.14.7", reason = "listed-only: exports macro_rules arr, arr_impl" },
+    { name = "getrandom", version = "=0.2.17", reason = "listed-only: exports macro_rules register_custom_getrandom" },
+    { name = "getrandom", version = "=0.3.4" },
+    { name = "getrandom", version = "=0.4.3" },
+    { name = "ghash", version = "=0.6.0" },
+    { name = "glob", version = "=0.3.4" },
+    { name = "gloo-timers", version = "=0.2.6" },
+    { name = "group", version = "=0.14.0" },
+    { name = "h2", version = "=0.4.20" },
+    { name = "hash2curve", version = "=0.14.0" },
+    { name = "hashbrown", version = "=0.15.5" },
+    { name = "hashbrown", version = "=0.17.1" },
+    { name = "hashlink", version = "=0.12.2" },
+    { name = "hax-lib", version = "=0.3.7", reason = "listed-only: exports macro_rules assert, assert_prop, assume, debug_assert, int, proxy_macro_if_not_hax" },
+    { name = "hax-lib-macros", version = "=0.3.7", reason = "listed-only: proc-macro package" },
+    { name = "hax-lib-macros-types", version = "=0.3.7" },
+    # reviewed: exports nothing: Case-conversion library loaded by libp2p-swarm-derive (to_upper_camel_case of field names for variant names). It is a pure string function over the input name. No macro, no build script.
+    { name = "heck", version = "=0.5.0" },
+    { name = "hermit-abi", version = "=0.5.3" },
+    { name = "hex", version = "=0.4.3" },
+    { name = "hickory-net", version = "=0.26.3" },
+    { name = "hickory-proto", version = "=0.26.3" },
+    { name = "hickory-resolver", version = "=0.26.3" },
+    { name = "hkdf", version = "=0.13.0" },
+    { name = "hmac", version = "=0.13.0" },
+    { name = "home", version = "=0.5.12" },
+    { name = "hpke-rs", version = "=0.7.0" },
+    { name = "hpke-rs-crypto", version = "=0.7.0" },
+    { name = "http", version = "=1.5.0" },
+    { name = "http-body", version = "=1.1.0" },
+    { name = "http-body-util", version = "=0.1.5" },
+    { name = "httparse", version = "=1.10.1" },
+    { name = "hybrid-array", version = "=0.4.15" },
+    { name = "hyper", version = "=1.12.0" },
+    { name = "hyper-util", version = "=0.1.21" },
+    { name = "icu_collections", version = "=2.4.0" },
+    { name = "icu_locale_core", version = "=2.4.0", reason = "listed-only: exports macro_rules __define_preferences, __enum_keyword, __enum_keyword_inner, __prefs_convert, __struct_keyword, canonicalize, compare_str, compare_struct, construct, data_locale, extensions_unicode_value, impl_writeable_for_each_subtag_str_no_test, langid, locale, overview, to_string" },
+    { name = "icu_normalizer", version = "=2.4.0" },
+    { name = "icu_normalizer_data", version = "=2.4.0", reason = "listed-only: exports macro_rules __make_provider, cldr_tag, segmenter_lstm_tag, unicode_tag" },
+    { name = "icu_properties", version = "=2.4.0" },
+    { name = "icu_properties_data", version = "=2.4.0", reason = "listed-only: exports macro_rules __make_provider, cldr_tag, segmenter_lstm_tag, unicode_tag" },
+    { name = "icu_provider", version = "=2.4.0", reason = "listed-only: exports macro_rules __impl_casting_upcast, __impl_data_provider_never_marker, __impl_dynamic_data_provider, __impl_iterable_dynamic_data_provider, __make_exportable_provider, _internal_noop_log, data_marker, data_struct, gen_buffer_data_constructors, gen_buffer_unstable_docs" },
+    { name = "idna", version = "=1.1.0" },
+    { name = "idna_adapter", version = "=1.2.2" },
+    { name = "if-addrs", version = "=0.15.0" },
+    { name = "if-watch", version = "=3.2.2" },
+    { name = "igd-next", version = "=0.17.1" },
+    { name = "image-webp", version = "=0.2.4" },
+    { name = "indexmap", version = "=2.14.2", reason = "listed-only: exports macro_rules indexmap_with_default, indexset_with_default" },
+    { name = "inout", version = "=0.2.5" },
+    { name = "ipconfig", version = "=0.3.4" },
+    { name = "ipnet", version = "=2.12.2" },
+    { name = "is_terminal_polyfill", version = "=1.70.2" },
+    { name = "itertools", version = "=0.13.0", reason = "listed-only: `macro_export` text hit (macro names not read)" },
+    { name = "itertools", version = "=0.14.0", reason = "reviewed: Iterator adaptors loaded by prost-derive. No macro reaches member output and there is no build script." },
+    { name = "itertools", version = "=0.15.0", reason = "listed-only: `macro_export` text hit (macro names not read)" },
+    { name = "itoa", version = "=1.0.18" },
+    { name = "jni", version = "=0.22.4" },
+    { name = "jni-macros", version = "=0.22.4", reason = "listed-only: proc-macro package" },
+    { name = "jni-sys", version = "=0.4.1" },
+    { name = "jni-sys-macros", version = "=0.4.1", reason = "listed-only: proc-macro package" },
+    { name = "jobserver", version = "=0.1.35" },
+    { name = "js-sys", version = "=0.3.85" },
+    { name = "keccak", version = "=0.2.2" },
+    { name = "lazy_static", version = "=1.5.1", reason = "listed-only: exports macro_rules __lazy_static_create, __lazy_static_internal, lazy_static" },
+    { name = "libc", version = "=0.2.191" },
+    { name = "libcrux-hacl-rs", version = "=0.0.5" },
+    { name = "libcrux-hmac", version = "=0.0.8" },
+    { name = "libcrux-intrinsics", version = "=0.0.8" },
+    { name = "libcrux-macros", version = "=0.0.3", reason = "listed-only: proc-macro package" },
+    { name = "libcrux-ml-kem", version = "=0.0.10" },
+    { name = "libcrux-platform", version = "=0.0.3" },
+    { name = "libcrux-secrets", version = "=0.0.6" },
+    { name = "libcrux-sha2", version = "=0.0.8" },
+    { name = "libcrux-sha3", version = "=0.0.10" },
+    { name = "libcrux-traits", version = "=0.0.8", reason = "listed-only: exports macro_rules impl_aead_slice_trait, impl_aead_typed_owned, impl_digest_incremental_trait, impl_ecdh_slice_trait, impl_hash_trait, impl_trait" },
+    { name = "libloading", version = "=0.8.9" },
+    { name = "libm", version = "=0.2.16", reason = "listed-only: exports macro_rules hf16, hf32, hf64, hf128 through cfg_attr(feature = \"unstable-public-internals\", macro_export)" },
+    { name = "libp2p", version = "=0.57.1" },
+    { name = "libp2p-allow-block-list", version = "=0.7.0" },
+    { name = "libp2p-connection-limits", version = "=0.7.0" },
+    { name = "libp2p-core", version = "=0.44.0" },
+    { name = "libp2p-dns", version = "=0.45.0" },
+    { name = "libp2p-identify", version = "=0.48.0" },
+    { name = "libp2p-identity", version = "=0.3.0" },
+    { name = "libp2p-mdns", version = "=0.49.0" },
+    { name = "libp2p-metrics", version = "=0.18.0" },
+    { name = "libp2p-noise", version = "=0.47.0" },
+    { name = "libp2p-ping", version = "=0.48.0" },
+    { name = "libp2p-quic", version = "=0.14.0", reason = "listed-only: exports macro_rules swap_protocol" },
+    { name = "libp2p-request-response", version = "=0.30.0" },
+    { name = "libp2p-swarm", version = "=0.48.0" },
+    { name = "libp2p-swarm-derive", version = "=0.36.0", reason = "reviewed: Derive NetworkBehaviour (attribute helper behaviour(..)). The output is an out-event enum and the trait impl over the fields of the input struct; the enum name is the input type name plus the literal suffix Event and variant names are the upper-camel field names. It does not read the cfg attributes of the input and writes none of its own except fixed attributes. Two strings of the member's `#[behaviour(..)]` attribute are converted to tokens (`require_str_lit`, then `syn::parse_str`, src/lib.rs 515-525): `prelude = \"path\"` into a path (lib.rs:517) used as the prelude path of every generated item, and `to_swarm = \"type\"` (the old name `out_event`) into a type (lib.rs:525) printed as `type ToSwarm = #out_event_reference;` (lib.rs:421), in type position, where a const-generic block or an array length can hold `cfg!(clippy)`. Both strings are member text; with the string rule of the clippy-cfg guard no member string can name the atom (the word is refused in every string literal, escapes and concat! included), so neither conversion can carry it, and a fixture keeps that shape (tools/guards/fixtures/adversarial/string-channel-type-position). No output depends on env, argv, files, time or the compiler. No build script." },
+    { name = "libp2p-tcp", version = "=0.45.0" },
+    { name = "libp2p-tls", version = "=0.7.0" },
+    { name = "libp2p-upnp", version = "=0.7.0" },
+    { name = "libp2p-yamux", version = "=0.48.0" },
+    { name = "libsignal-account-keys", version = "=0.1.0" },
+    { name = "libsignal-core", version = "=0.1.0", reason = "listed-only: exports macro_rules assert_log_safe_display" },
+    { name = "libsignal-debug", version = "=0.105.4", reason = "listed-only: exports macro_rules trace_block" },
+    { name = "libsignal-protocol", version = "=0.1.0" },
+    { name = "libsqlite3-sys", version = "=0.40.0" },
+    { name = "linux-raw-sys", version = "=0.12.1" },
+    { name = "linux-raw-sys", version = "=0.4.15" },
+    { name = "litemap", version = "=0.8.3" },
+    { name = "lock_api", version = "=0.4.14" },
+    { name = "log", version = "=0.4.34", reason = "listed-only: exports macro_rules __log, __log_enabled, __log_key, __log_logger, __log_value, __log_value_error, __log_value_serde, __log_value_sval, as_debug, as_display, as_error, as_serde, as_sval, debug, error, info, log, log_enabled, trace, warn" },
+    { name = "lru-slab", version = "=0.1.3" },
+    { name = "match-lookup", version = "=0.1.3", reason = "listed-only: proc-macro package" },
+    { name = "matchers", version = "=0.2.0" },
+    { name = "memchr", version = "=2.8.3", reason = "listed-only: exports macro_rules define_memchr_quickcheck, define_substring_forward_quickcheck, define_substring_reverse_quickcheck" },
+    { name = "memoffset", version = "=0.9.1", reason = "listed-only: exports macro_rules _memoffset__addr_of, _memoffset__compile_error, _memoffset__field_check, _memoffset__field_check_tuple, _memoffset__field_check_union, _memoffset__let_base_ptr, _memoffset__offset_of_impl, _memoffset__offset_of_tuple_impl, _memoffset__offset_of_union_impl, _memoffset_offset_from_unsafe, offset_of, offset_of_tuple, offset_of_union, raw_field, raw_field_tuple, raw_field_union, span_of" },
+    { name = "minicov", version = "=0.3.9" },
+    { name = "minimal-lexical", version = "=0.2.1" },
+    { name = "mio", version = "=1.2.4" },
+    { name = "ml-dsa", version = "=0.1.1" },
+    { name = "module-lattice", version = "=0.2.3", reason = "listed-only: exports macro_rules define_field" },
+    { name = "moka", version = "=0.12.16" },
+    { name = "multiaddr", version = "=0.19.1", reason = "listed-only: exports macro_rules multiaddr" },
+    { name = "multibase", version = "=0.9.3" },
+    { name = "multihash", version = "=0.19.5" },
+    { name = "multimap", version = "=0.10.1", reason = "listed-only: `macro_export` text hit (macro names not read)" },
+    { name = "multistream-select", version = "=0.14.0" },
+    { name = "ndk-context", version = "=0.1.1" },
+    { name = "netlink-packet-core", version = "=0.8.2", reason = "listed-only: exports macro_rules buffer, buffer_check_length, buffer_common, fields, getter, nla_align, setter" },
+    { name = "netlink-packet-route", version = "=0.28.0" },
+    { name = "netlink-proto", version = "=0.12.2" },
+    { name = "netlink-sys", version = "=0.8.8" },
+    { name = "nix", version = "=0.30.1", reason = "listed-only: exports macro_rules cmsg_space, convert_ioctl_res, getsockopt_impl, ioc, ioctl_none, ioctl_none_bad, ioctl_read, ioctl_read_bad, ioctl_read_buf, ioctl_readwrite, ioctl_readwrite_bad, ioctl_readwrite_buf, ioctl_write_buf, ioctl_write_int, ioctl_write_int_bad, ioctl_write_ptr, ioctl_write_ptr_bad, request_code_none, request_code_read, request_code_readwrite, request_code_write, request_code_write_int, require_capability, require_kernel_version, require_mount, setsockopt_impl, skip, skip_if_cirrus, skip_if_jailed, skip_if_not_root, skip_if_seccomp, sockopt_impl" },
+    { name = "nohash-hasher", version = "=0.2.0" },
+    { name = "nom", version = "=7.1.3", reason = "listed-only: exports macro_rules assert_size, error_node_position, error_position" },
+    { name = "nu-ansi-term", version = "=0.50.3" },
+    { name = "num-bigint", version = "=0.4.8" },
+    { name = "num-conv", version = "=0.2.2" },
+    { name = "num-integer", version = "=0.1.47" },
+    { name = "num-traits", version = "=0.2.19" },
+    { name = "num_enum", version = "=0.7.6" },
+    { name = "num_enum_derive", version = "=0.7.6", reason = "listed-only: proc-macro package" },
+    { name = "oid-registry", version = "=0.8.1" },
+    { name = "once_cell", version = "=1.21.4" },
+    { name = "once_cell_polyfill", version = "=1.70.2" },
+    { name = "oorandom", version = "=11.1.5" },
+    { name = "openssl-src", version = "=300.6.1+3.6.3" },
+    { name = "openssl-sys", version = "=0.9.117" },
+    { name = "ordered-stream", version = "=0.2.0" },
+    { name = "p256", version = "=0.14.0" },
+    { name = "parking", version = "=2.2.1" },
+    { name = "parking_lot", version = "=0.12.5" },
+    { name = "parking_lot_core", version = "=0.9.12" },
+    { name = "partial-default", version = "=0.1.0" },
+    { name = "partial-default-derive", version = "=0.1.0", reason = "listed-only: proc-macro package" },
+    { name = "password-hash", version = "=0.5.0" },
+    { name = "paste", version = "=1.0.15", reason = "listed-only: proc-macro package" },
+    { name = "pastey", version = "=0.2.3", reason = "listed-only: proc-macro package" },
+    { name = "pem", version = "=3.0.6", reason = "listed-only: exports macro_rules ensure" },
+    { name = "percent-encoding", version = "=2.3.2" },
+    { name = "petgraph", version = "=0.8.3", reason = "listed-only: exports macro_rules graph_from_str" },
+    { name = "pin-project", version = "=1.1.13" },
+    { name = "pin-project-internal", version = "=1.1.13", reason = "listed-only: proc-macro package" },
+    { name = "pin-project-lite", version = "=0.2.17", reason = "listed-only: exports macro_rules __pin_project_constant, __pin_project_enum_make_proj_method, __pin_project_enum_make_proj_replace_method, __pin_project_expand, __pin_project_internal, __pin_project_make_drop_impl, __pin_project_make_proj_field_mut, __pin_project_make_proj_field_ref, __pin_project_make_proj_field_replace, __pin_project_make_proj_replace_block, __pin_project_make_proj_replace_ty, __pin_project_make_proj_replace_ty_body, __pin_project_make_proj_ty, __pin_project_make_proj_ty_body, __pin_project_make_replace_field_proj, __pin_project_make_unpin_bound, __pin_project_make_unpin_impl, __pin_project_make_unsafe_drop_in_place_guard, __pin_project_make_unsafe_field_proj, __pin_project_parse_generics, __pin_project_reconstruct, __pin_project_struct_make_proj_method, __pin_project_struct_make_proj_replace_method, pin_project" },
+    { name = "pkcs8", version = "=0.11.0" },
+    { name = "pkg-config", version = "=0.3.34" },
+    { name = "polling", version = "=3.11.0" },
+    { name = "poly1305", version = "=0.9.1" },
+    { name = "polyval", version = "=0.7.3" },
+    { name = "portable-atomic", version = "=1.15.0", reason = "listed-only: exports macro_rules cfg_has_atomic_128, cfg_has_atomic_16, cfg_has_atomic_32, cfg_has_atomic_64, cfg_has_atomic_8, cfg_has_atomic_cas, cfg_no_atomic_128, cfg_no_atomic_16, cfg_no_atomic_32, cfg_no_atomic_64, cfg_no_atomic_8, cfg_no_atomic_cas" },
+    { name = "potential_utf", version = "=0.1.6" },
+    { name = "powerfmt", version = "=0.2.1", reason = "listed-only: exports macro_rules __not_public_at_root__padded_width_of, padded_width_of" },
+    { name = "ppv-lite86", version = "=0.2.21", reason = "listed-only: exports macro_rules dispatch, dispatch_light128, dispatch_light256, dispatch_light512" },
+    { name = "prefix-trie", version = "=0.8.4", reason = "listed-only: exports macro_rules qc" },
+    { name = "prettyplease", version = "=0.2.37" },
+    { name = "primefield", version = "=0.14.0", reason = "listed-only: exports macro_rules bench_field, fiat_bernstein_yang_invert, fiat_monty_field_arithmetic, field_op, monty_field_arithmetic, monty_field_element, monty_field_element_doc, monty_field_params, monty_field_reduce, test_fiat_monty_field_arithmetic, test_field_identity, test_field_invert, test_field_sqrt, test_primefield, test_primefield_constants" },
+    { name = "primeorder", version = "=0.14.0", reason = "listed-only: exports macro_rules test_projective_arithmetic" },
+    { name = "proc-macro-crate", version = "=3.5.0" },
+    { name = "proc-macro-error-attr2", version = "=2.0.0", reason = "listed-only: proc-macro package" },
+    { name = "proc-macro-error2", version = "=2.0.1", reason = "listed-only: exports macro_rules __pme__suggestions, abort, abort_call_site, diagnostic, emit_call_site_error, emit_call_site_warning, emit_error, emit_warning" },
+    # reviewed: exports nothing: Token-stream library used by every procedural macro above. Its build script probes the compiler (runs it, reading RUSTC_WRAPPER and RUSTC_WORKSPACE_WRAPPER the way cargo passes them to build scripts) and emits only rustc-cfg flags for proc-macro2's own compilation (proc_macro_span, wrap_proc_macro, super_unstable, no_* probes); they change which span and diagnostic APIs it calls, never the tokens, and none names clippy. The library builds identifiers only from caller input one-to-one (Ident::new of a given string, from_str of given text).
+    { name = "proc-macro2", version = "=1.0.107" },
+    { name = "prometheus-client", version = "=0.25.1" },
+    { name = "prometheus-client-derive-encode", version = "=0.5.1", reason = "listed-only: proc-macro package" },
+    { name = "proptest", version = "=1.12.0", reason = "reviewed: Library with 69 macro_rules macros (proptest!, prop_assert!, prop_compose!, prop_oneof! and the tuple and strategy helpers). The bodies build strategy and test-runner calls from the tokens of the call. The only cfg attributes in bodies are the feature predicates std, alloc and test of the crate itself (src/num.rs, std_facade.rs); none names clippy; no identifier is built from pieces; no environment, argument, file, time or compiler dependence in a body. No build script." },
+    { name = "prost", version = "=0.14.4" },
+    { name = "prost-build", version = "=0.14.4" },
+    { name = "prost-codec", version = "=0.4.0" },
+    { name = "prost-derive", version = "=0.14.4", reason = "reviewed: Derives Message, Enumeration and Oneof for the prost types of the generated code. The output is the encode/decode impls built from the prost attribute values of the fields; method names are a fixed prefix (get_, set_, push_, insert_) plus the field name, so they are never the bare atom and sit in item-name position. Several strings of `#[prost(..)]` attributes are parsed into tokens with `syn::parse_str`: an `enumeration = \"path\"` (src/field/scalar.rs:459, and the `enum(Path)` form at :498) and a `oneof = \"path\"` (src/field/oneof.rs:30) into paths printed in type and expression position (a path can hold generic arguments), the `prost_path` string into the crate path of the generated impls (src/lib.rs:560), an enumeration default into an identifier (scalar.rs:675) and a number default into a literal (scalar.rs 718 749). In this repository no member file writes a `#[prost(..)]` attribute: the only expansions are in the files that prost-build generates from the three proto3 files of crates/proto (pinned in APPROVED_BUILD_SCRIPTS: the build script is digest-pinned in REVIEWED_BUILD_SCRIPTS and writes nothing else). prost-build emits `enumeration`, `oneof` and `map` strings from proto identifiers (`[A-Za-z_][A-Za-z0-9_]*` joined by `.`), proto3 has no `default`, and it emits no `prost_path`, so no string reaches these conversions with text other than an identifier path; a member that wrote such an attribute by hand carries the string in its own file, where the string rule of the clippy-cfg guard refuses the word `clippy` in every string literal. No cfg or cfg_attr predicate is written; no output depends on env, argv, files, time or the compiler. No build script." },
+    { name = "prost-types", version = "=0.14.4" },
+    { name = "protobuf", version = "=3.7.2" },
+    { name = "protobuf-codegen", version = "=3.7.2" },
+    { name = "protobuf-parse", version = "=3.7.2" },
+    { name = "protobuf-support", version = "=3.7.2" },
+    { name = "quick-error", version = "=2.0.1", reason = "listed-only: exports macro_rules quick_error" },
+    { name = "quinn", version = "=0.11.12" },
+    { name = "quinn-proto", version = "=0.11.19" },
+    { name = "quinn-udp", version = "=0.5.16" },
+    { name = "quote", version = "=1.0.47", reason = "reviewed: Library with 22 macro_rules macros (quote!, quote_spanned!, format_ident! and their recursive helpers). A member expands them only at run time of its own tests to build token streams (the crypto source-scan tests): the expansion is Rust code that pushes tokens through the runtime API, no attribute, cfg predicate or item reaches the member's compiled items from them. No macro body writes a cfg or cfg_attr. format_ident! joins a literal format string with runtime values at run time, which is not a compile-time joiner. The build script runs the compiler for a version probe and sets only cfg no_diagnostic_namespace for the crate." },
+    { name = "r-efi", version = "=5.3.0", reason = "listed-only: exports macro_rules eficall, eficall_abi" },
+    { name = "r-efi", version = "=6.0.0", reason = "listed-only: exports macro_rules eficall, eficall_abi" },
+    { name = "rand", version = "=0.10.3" },
+    { name = "rand", version = "=0.9.5" },
+    { name = "rand_chacha", version = "=0.9.0" },
+    { name = "rand_core", version = "=0.10.1" },
+    { name = "rand_core", version = "=0.6.4" },
+    { name = "rand_core", version = "=0.9.5" },
+    { name = "rand_pcg", version = "=0.10.2" },
+    { name = "rand_xorshift", version = "=0.5.0" },
+    { name = "rayon", version = "=1.12.0" },
+    { name = "rayon-core", version = "=1.13.0" },
+    { name = "rcgen", version = "=0.13.2" },
+    { name = "redox_syscall", version = "=0.5.18", reason = "listed-only: exports macro_rules ptrace_event" },
+    { name = "regex", version = "=1.13.1", reason = "listed-only: exports macro_rules __bytes_regex, regex" },
+    { name = "regex-automata", version = "=0.4.18" },
+    { name = "regex-syntax", version = "=0.8.11" },
+    { name = "resolv-conf", version = "=0.7.6" },
+    { name = "ring", version = "=0.17.14", reason = "listed-only: exports macro_rules test_file" },
+    { name = "rsqlite-vfs", version = "=0.2.0" },
+    { name = "rtnetlink", version = "=0.20.0", reason = "listed-only: exports macro_rules try_nl, try_rtnl" },
+    { name = "rusqlite", version = "=0.42.0", reason = "reviewed: Library with 18 macro_rules macros (params!, named_params!, the cfg_select! polyfill and the error and type-conversion helpers; prepare_and_bind! and prepare_cached_and_bind! exist only under the rusqlite-macros feature, which no member enables). params! and named_params! expand to run-time parameter arrays. cfg_select! (src/error.rs) turns caller-written cfg predicates into cfg and cfg(not()) twins of the caller's own output, it joins nothing. No macro body names clippy, builds an identifier, or reads environment, argument, file, time or the compiler. No build script of rusqlite itself is part of its macros (the libsqlite3-sys build script is a separate package outside the expansion)." },
+    { name = "rustc-hash", version = "=2.1.3" },
+    { name = "rustc_version", version = "=0.4.1" },
+    { name = "rusticata-macros", version = "=4.1.0", reason = "listed-only: exports macro_rules align32, align_n2, custom_check, empty, error_if, flat_take, newtype_enum, parse_hex_to_u64, q, upgrade_error, upgrade_error_to" },
+    { name = "rustix", version = "=0.38.44", reason = "listed-only: exports macro_rules cmsg_aligned_space, cmsg_space, cstr" },
+    { name = "rustix", version = "=1.1.6", reason = "listed-only: exports macro_rules cmsg_aligned_space, cmsg_space, cstr" },
+    { name = "rustls", version = "=0.23.46" },
+    { name = "rustls-pki-types", version = "=1.15.1" },
+    { name = "rustls-webpki", version = "=0.103.16" },
+    { name = "rustversion", version = "=1.0.23", reason = "listed-only: proc-macro package" },
+    { name = "rw-stream-sink", version = "=0.5.0" },
+    { name = "same-file", version = "=1.0.6" },
+    { name = "scopeguard", version = "=1.2.0", reason = "listed-only: exports macro_rules defer, defer_on_success, defer_on_unwind" },
+    { name = "sec1", version = "=0.8.1" },
+    { name = "seccompiler", version = "=0.5.0" },
+    { name = "semver", version = "=1.0.28" },
+    { name = "send_wrapper", version = "=0.4.0" },
+    { name = "serde", version = "=1.0.229", reason = "listed-only: exports macro_rules __private_serialize, __require_serde_not_serde_core, __serialize_unimplemented, __serialize_unimplemented_helper, __serialize_unimplemented_method, forward_to_deserialize_any, forward_to_deserialize_any_helper, forward_to_deserialize_any_method" },
+    { name = "serde_core", version = "=1.0.229", reason = "listed-only: exports macro_rules __private_serialize, __require_serde_not_serde_core, __serialize_unimplemented, __serialize_unimplemented_helper, __serialize_unimplemented_method, forward_to_deserialize_any, forward_to_deserialize_any_helper, forward_to_deserialize_any_method" },
+    { name = "serde_derive", version = "=1.0.229", reason = "listed-only: proc-macro package" },
+    { name = "serde_json", version = "=1.0.154", reason = "listed-only: exports macro_rules json, json_expect_expr_comma, json_internal, json_internal_vec, json_unexpected" },
+    { name = "serde_repr", version = "=0.1.21", reason = "listed-only: proc-macro package" },
+    { name = "serde_spanned", version = "=1.1.2" },
+    { name = "sha1", version = "=0.11.0" },
+    { name = "sha2", version = "=0.11.1" },
+    { name = "shake", version = "=0.1.0" },
+    { name = "sharded-slab", version = "=0.1.7" },
+    { name = "shlex", version = "=1.3.0" },
+    { name = "shlex", version = "=2.0.1" },
+    { name = "signal-crypto", version = "=0.1.0" },
+    { name = "signal-hook-registry", version = "=1.4.8" },
+    { name = "signature", version = "=3.0.0" },
+    { name = "simd_cesu8", version = "=1.2.0" },
+    { name = "simdutf8", version = "=0.1.5" },
+    { name = "siphasher", version = "=1.0.4" },
+    { name = "slab", version = "=0.4.12" },
+    { name = "smallvec", version = "=1.16.3", reason = "listed-only: exports macro_rules smallvec, smallvec_inline" },
+    { name = "snow", version = "=0.10.2" },
+    { name = "socket2", version = "=0.6.5" },
+    { name = "sorted-vec", version = "=0.8.11" },
+    { name = "spki", version = "=0.8.1" },
+    { name = "sponge-cursor", version = "=0.1.0" },
+    { name = "spqr", version = "=1.6.0" },
+    { name = "sqlcipher-src", version = "=420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2" },
+    { name = "sqlite-wasm-rs", version = "=0.6.3" },
+    { name = "stable_deref_trait", version = "=1.2.1" },
+    { name = "static_assertions", version = "=1.1.0", reason = "listed-only: exports macro_rules assert_cfg, assert_eq_align, assert_eq_size, assert_eq_size_ptr, assert_eq_size_val, assert_fields, assert_impl_all, assert_impl_any, assert_impl_one, assert_not_impl_all, assert_not_impl_any, assert_obj_safe, assert_trait_sub_all, assert_trait_super_all, assert_type_eq_all, assert_type_ne_all, const_assert, const_assert_eq, const_assert_ne" },
+    { name = "strsim", version = "=0.11.1" },
+    { name = "subtle", version = "=2.6.1" },
+    { name = "syn", version = "=2.0.119", reason = "reviewed: Library with 62 macro_rules macros (parse_quote!, Token!, custom_keyword!, the ast_struct and ast_enum helpers, ...). A member expands them in tests that parse source at run time (the crypto source-scan tests). The cfg attributes in the bodies are the crate's own feature predicates (full, printing, parsing, clone-impls, extra-traits) and doc cfgs; $cfg_attr tokens of ast_enum are the caller's. None names clippy, no identifier is joined from pieces (Ident::new of stringify! of a token or keyword name), no environment, argument, file, time or compiler dependence in a body. No build script." },
+    { name = "syn", version = "=3.0.9", reason = "reviewed: Parsing library of the procedural macros above (async-trait, libp2p-swarm-derive, thiserror-impl, tokio-macros). It parses caller tokens into syntax trees and prints them back; Ident::new, parse_str and from_str are its parse and print API and map input to output one-to-one (a string parsed is a string printed). It reads no environment, file or time except one Instant in an optional benchmark path. No build script." },
+    { name = "synstructure", version = "=0.13.2", reason = "listed-only: exports macro_rules decl_attribute, decl_derive, test_derive" },
+    { name = "synstructure", version = "=0.14.0", reason = "listed-only: exports macro_rules decl_attribute, decl_derive, test_derive" },
+    { name = "system-configuration", version = "=0.7.0" },
+    { name = "system-configuration-sys", version = "=0.6.0" },
+    { name = "tagptr", version = "=0.2.0" },
+    { name = "target-tuple", version = "=1.0.2", reason = "listed-only: exports macro_rules host, target" },
+    { name = "tempfile", version = "=3.27.0" },
+    { name = "termcolor", version = "=1.4.1" },
+    { name = "thiserror", version = "=1.0.69" },
+    { name = "thiserror", version = "=2.0.21" },
+    { name = "thiserror-impl", version = "=1.0.69", reason = "listed-only: proc-macro package" },
+    { name = "thiserror-impl", version = "=2.0.21", reason = "reviewed: Derive Error (attributes error, from, source, backtrace). The output is the Display and Error impls and From impls; binding names are a fixed underscore prefix with the field name or index (formatvar), source_var and the traits are literal. It writes no cfg or cfg_attr predicate and copies no input attribute into an attribute position except lint allows. No output depends on env, argv, files, time or the compiler beyond one env! of CARGO_PKG_VERSION_PATCH in a private-name suffix. No build script." },
+    { name = "thread_local", version = "=1.1.10" },
+    { name = "time", version = "=0.3.55" },
+    { name = "time-core", version = "=0.1.9" },
+    { name = "time-macros", version = "=0.2.32", reason = "listed-only: proc-macro package" },
+    { name = "tinystr", version = "=0.8.5", reason = "listed-only: exports macro_rules bench_block, tinystr" },
+    { name = "tinyvec", version = "=1.13.3", reason = "listed-only: exports macro_rules array_vec, tiny_vec" },
+    { name = "tokio", version = "=1.54.1", reason = "reviewed: Library with 110 macro_rules macros: the exported select!, join!, try_join!, pin!, ready!, task_local!, thread_local! shims and many crate-internal cfg_* gate macros. The cfg predicates in the bodies are tokio's feature, tokio_unstable, loom, docsrs and target predicates and the caller's $meta of cfg_select-like helpers. None names clippy, no identifier is built from pieces, no environment, argument, file, time or compiler dependence in a body. No build script." },
+    { name = "tokio-macros", version = "=2.7.2", reason = "reviewed: Attributes tokio::main and tokio::test and the select! macro. The output wraps the input fn body in a runtime builder call; flavour, worker and name settings come from attribute arguments the member writes; binding names for select are a fixed underscore prefix with an index. The one string-to-path conversion is the `crate = \"path\"` argument (parse_path, src/entry.rs lines 281-292, `LitStr::parse::<syn::Path>`): its output is the crate path printed in path position in `use #crate_path::runtime::Builder;` (entry.rs:465) and in `#crate_path::pin!(body)` (entry.rs:546). The string is member text; with the string rule of the clippy-cfg guard no member string can name the atom, so the path cannot carry it; a path given as tokens is written in the member's file. No cfg or cfg_attr predicate is written and no macro is invoked except the fixed pin!; no output depends on env, argv, files, time or the compiler. No build script." },
+    { name = "tokio-util", version = "=0.7.20" },
+    { name = "toml", version = "=1.1.8+spec-1.1.0", reason = "listed-only: exports macro_rules toml, toml_internal" },
+    { name = "toml_datetime", version = "=1.1.2+spec-1.1.0" },
+    { name = "toml_edit", version = "=0.25.17+spec-1.1.0" },
+    { name = "toml_parser", version = "=1.1.5+spec-1.1.0" },
+    { name = "toml_writer", version = "=1.1.3+spec-1.1.0" },
+    { name = "tower-service", version = "=0.3.3" },
+    { name = "tracing", version = "=0.1.44", reason = "reviewed: Library with 29 macro_rules macros (span!, event!, info!, debug!, ... and the metadata and callsite helpers). The expansions are run-time callsite and metadata statics built from the tokens and fixed paths of tracing-core, and they call tracing-core macros (identify_callsite!, metadata!), which are judged on their own. No macro body writes a cfg or cfg_attr, builds an identifier, or reads environment, argument, file, time or the compiler. No build script." },
+    { name = "tracing-attributes", version = "=0.1.31", reason = "listed-only: proc-macro package" },
+    { name = "tracing-core", version = "=0.1.36", reason = "reviewed: Library with 6 macro_rules macros (metadata!, identify_callsite!, callsite!, the field helpers) that expand to static callsite and metadata items at run time of the member. No macro body writes a cfg or cfg_attr, builds an identifier, or reads environment, argument, file, time or the compiler. No build script." },
+    { name = "tracing-log", version = "=0.2.0" },
+    { name = "tracing-subscriber", version = "=0.3.23" },
+    { name = "try-lock", version = "=0.2.5" },
+    { name = "trybuild", version = "=1.0.122" },
+    { name = "typenum", version = "=1.20.1", reason = "listed-only: exports macro_rules __op_internal__, assert_type, assert_type_eq, cmp, op, tarr" },
+    { name = "uds_windows", version = "=1.2.1" },
+    { name = "unarray", version = "=0.1.4" },
+    # reviewed: exports nothing: Unicode identifier-class lookup tables used by proc-macro2 and syn. Pure functions, no macro, no build script.
+    { name = "unicode-ident", version = "=1.0.27" },
+    # The password normalizer. Before this pin moves, read the residues again (ADR 0002 section 2.10, R1) and pass
+    # the vectors of section 2.9.
+    { name = "unicode-normalization", version = "=0.1.25" },
+    { name = "universal-hash", version = "=0.6.1" },
+    { name = "unsigned-varint", version = "=0.8.0" },
+    { name = "untrusted", version = "=0.9.0" },
+    { name = "url", version = "=2.5.9" },
+    { name = "utf8_iter", version = "=1.0.4" },
+    { name = "utf8parse", version = "=0.2.2" },
+    { name = "uuid", version = "=1.28.0", reason = "listed-only: exports macro_rules uuid" },
+    { name = "valuable", version = "=0.1.1" },
+    { name = "vcpkg", version = "=0.2.15" },
+    { name = "version_check", version = "=0.9.5" },
+    { name = "walkdir", version = "=2.5.0", reason = "listed-only: exports macro_rules err" },
+    { name = "want", version = "=0.3.2" },
+    { name = "wasi", version = "=0.11.1+wasi-snapshot-preview1" },
+    { name = "wasip2", version = "=1.0.4+wasi-0.2.12", reason = "listed-only: exports macro_rules __export_command_impl, __export_proxy_impl, __export_wasi_cli_run_0_2_12_cabi, __export_wasi_http_incoming_handler_0_2_12_cabi" },
+    { name = "wasm-bindgen", version = "=0.2.108", reason = "reviewed: Library with 18 macro_rules macros (the exported wasm_bindgen_macro re-export users, closure and describe helpers, link_to!, ...). Their cfg predicates are the fixed target_arch = wasm32 with target_os unknown or none, feature std, panic = unwind and wasm_bindgen_unstable_test_coverage. None names clippy; no identifier is built from pieces; no macro body reads environment, argument, file, time or the compiler. The build script reads only CARGO_CFG_TARGET_ARCH, CARGO_CFG_TARGET_OS and CARGO_CFG_TARGET_FEATURE and emits rustc-cfg wbg_diagnostic and wbg_reference_types (plus their check-cfg and one warning), which depend on the target, not on a clippy run." },
+    { name = "wasm-bindgen-futures", version = "=0.4.58" },
+    { name = "wasm-bindgen-macro", version = "=0.2.108", reason = "listed-only: proc-macro package" },
+    { name = "wasm-bindgen-macro-support", version = "=0.2.108" },
+    { name = "wasm-bindgen-shared", version = "=0.2.108", reason = "listed-only: exports macro_rules shared_api" },
+    { name = "wasm-bindgen-test", version = "=0.3.58", reason = "reviewed: Library with 4 macro_rules macros (wasm_bindgen_test_configure! and the console and bench helpers). The only cfg in the bodies is cfg(target_arch = wasm32). None names clippy, builds an identifier, or reads environment, argument, file, time or the compiler. No build script." },
+    { name = "wasm-bindgen-test-macro", version = "=0.3.58", reason = "reviewed: Attribute wasm_bindgen_test (and the bench variant). The output is the input fn registered with the wasm test harness; its own cfg_attr predicates are the fixed not(all(target_arch = wasm32, any(target_os = unknown, target_os = none))) around should_panic, ignore and allow(dead_code) the member wrote, and the function name of the generated item is a fixed prefix plus the input name. Two attribute arguments are parsed from member tokens, not strings: `crate = <path>` (src/lib.rs:360, `meta.value()?.parse::<syn::Path>()`) is printed as the path of a macro invocation, `#wasm_bindgen_path::__rt::wasm_bindgen::__wbindgen_coverage!` (lib.rs:135, macro path position); `unsupported = <meta>` (lib.rs:362, `parse::<syn::Meta>`) is printed as the second argument of a fixed `cfg_attr(not(...), #path)` (lib.rs:149, attribute position). Both are tokens written in the member's own file, where the atom rule sees them (the identifier `clippy` is refused anywhere in the arguments of an attribute macro, a lint path included: fixture bad-clippy-cfg, src/macros.rs, `#[my_attribute(allow(clippy::..))]`). No string is converted. No output depends on env, argv, files, time or the compiler. No build script." },
+    { name = "wasm-bindgen-test-shared", version = "=0.2.108" },
+    { name = "web-sys", version = "=0.3.85" },
+    { name = "web-time", version = "=1.1.0" },
+    { name = "which", version = "=4.4.2" },
+    { name = "widestring", version = "=1.2.1", reason = "listed-only: exports macro_rules include_utf16str, widecstr, widestr, wideutfstr" },
+    { name = "winapi-util", version = "=0.1.11" },
+    { name = "windows", version = "=0.62.2" },
+    { name = "windows-collections", version = "=0.3.2" },
+    { name = "windows-core", version = "=0.62.2", reason = "listed-only: exports macro_rules define_interface, interface_hierarchy, required_hierarchy" },
+    { name = "windows-future", version = "=0.3.2" },
+    { name = "windows-implement", version = "=0.60.2", reason = "listed-only: proc-macro package" },
+    { name = "windows-interface", version = "=0.59.3", reason = "listed-only: proc-macro package" },
+    { name = "windows-link", version = "=0.2.1", reason = "listed-only: exports macro_rules link" },
+    { name = "windows-numerics", version = "=0.3.1" },
+    { name = "windows-registry", version = "=0.6.1" },
+    { name = "windows-result", version = "=0.4.1", reason = "listed-only: exports macro_rules com_call" },
+    { name = "windows-strings", version = "=0.5.1", reason = "listed-only: exports macro_rules h, s, w" },
+    { name = "windows-sys", version = "=0.52.0", reason = "listed-only: exports macro_rules s, w" },
+    { name = "windows-sys", version = "=0.61.2", reason = "listed-only: exports macro_rules s, w" },
+    { name = "windows-targets", version = "=0.52.6", reason = "listed-only: exports macro_rules link" },
+    { name = "windows-threading", version = "=0.2.1" },
+    { name = "windows_aarch64_gnullvm", version = "=0.52.6" },
+    { name = "windows_aarch64_msvc", version = "=0.52.6" },
+    { name = "windows_i686_gnu", version = "=0.52.6" },
+    { name = "windows_i686_gnullvm", version = "=0.52.6" },
+    { name = "windows_i686_msvc", version = "=0.52.6" },
+    { name = "windows_x86_64_gnu", version = "=0.52.6" },
+    { name = "windows_x86_64_gnullvm", version = "=0.52.6" },
+    { name = "windows_x86_64_msvc", version = "=0.52.6" },
+    { name = "winnow", version = "=1.0.4", reason = "listed-only: exports macro_rules assert_size, dispatch, seq_init_struct_fields, seq_init_tuple_fields, seq_parse_struct_fields, seq_parse_tuple_fields, unordered_seq, unordered_seq_parse_next, unordered_seq_parse_struct_body, unordered_seq_parse_struct_collect, unordered_seq_parse_struct_each, unordered_seq_parse_struct_init, unordered_seq_parse_tuple_body, unordered_seq_parse_tuple_collect, unordered_seq_parse_tuple_each, unordered_seq_parse_tuple_init" },
+    { name = "wit-bindgen", version = "=0.57.1", reason = "listed-only: exports macro_rules bitflags" },
+    { name = "wnaf", version = "=0.14.1", reason = "listed-only: exports macro_rules impl_wnaf_size_for_scalar" },
+    { name = "writeable", version = "=0.6.4", reason = "listed-only: exports macro_rules __concat_writeable, assert_try_writeable_eq, assert_try_writeable_parts_eq, assert_writeable_eq, assert_writeable_parts_eq, impl_display_with_writeable, impl_try_writeable_delegate, impl_writeable_delegate" },
+    { name = "x25519-dalek", version = "=3.0.0" },
+    { name = "x509-parser", version = "=0.18.1" },
+    { name = "xml-rs", version = "=0.8.29" },
+    { name = "xmltree", version = "=0.10.3" },
+    { name = "yasna", version = "=0.5.2" },
+    { name = "yasna", version = "=0.6.0" },
+    { name = "yoke", version = "=0.8.4" },
+    { name = "yoke-derive", version = "=0.8.4", reason = "listed-only: proc-macro package" },
+    { name = "zbus", version = "=6.2.1", reason = "listed-only: exports macro_rules __if_proxy_feature, basic_type_test, fd_value_test, impl_type_with_repr, static_str_type, value_test" },
+    { name = "zbus_macros", version = "=6.2.1", reason = "listed-only: proc-macro package" },
+    { name = "zbus_utils", version = "=6.1.0", reason = "listed-only: exports macro_rules def_attrs" },
+    { name = "zcheapstr", version = "=1.2.0" },
+    { name = "zerocopy", version = "=0.8.63", reason = "listed-only: exports macro_rules align_of, cryptocorrosion_derive_traits, define_cast, enum_padding, ident_id, include_value, into_inner, repr_c_struct_has_padding, struct_padding, test_trivial_is_safe, trailing_field_offset, transmute, transmute_mut, transmute_ref, try_transmute, try_transmute_mut, try_transmute_ref, union_padding, util_assert_impl_all, util_assert_not_impl_any" },
+    { name = "zerocopy-derive", version = "=0.8.63", reason = "listed-only: proc-macro package" },
+    { name = "zerofrom", version = "=0.1.8" },
+    { name = "zerofrom-derive", version = "=0.1.8", reason = "listed-only: proc-macro package" },
+    { name = "zeroize", version = "=1.9.1" },
+    { name = "zeroize_derive", version = "=1.5.0", reason = "listed-only: proc-macro package" },
+    { name = "zerotrie", version = "=0.2.5" },
+    { name = "zerovec", version = "=0.11.9", reason = "listed-only: exports macro_rules impl_ule_from_array, zeroslice, zerovec" },
+    { name = "zerovec-derive", version = "=0.11.7", reason = "listed-only: proc-macro package" },
+    { name = "zmij", version = "=1.0.23" },
+    { name = "zruntime", version = "=0.2.2" },
+    { name = "pigeon-cli" },
+    { name = "pigeon-client" },
+    { name = "pigeon-core" },
+    { name = "pigeon-crypto" },
+    { name = "pigeon-image" },
+    { name = "pigeon-libp2p-client" },
+    { name = "pigeon-net" },
+    { name = "pigeon-new-device" },
+    { name = "pigeon-node" },
+    { name = "pigeon-platform" },
+    { name = "pigeon-proto" },
+    { name = "pigeon-sdk" },
+    { name = "pigeon-sdk-node" },
+    { name = "pigeon-store" },
+    { name = "pigeon-win32" },
+    { name = "yamux" },
+]
+
+# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3).
+# These small generators are not cryptographic, so no crate of ours
 # may depend on them; a crate of ours that needs random numbers names `rand`
 # (`SysRng`), which tools/guards checks. `fastrand` is allowed only as a
 # dependency of `tempfile` (temporary file names, not secrets); a direct use
@@ -96,7 +643,7 @@ crate = "fastrand"
 wrappers = ["tempfile"]
 
 # `oorandom` is allowed below one parent only: `wasm-bindgen-test`, the harness
-# that runs the wasm tests of `just wasm` (PS-068). It uses the generator for
+# that runs the wasm tests of `just wasm`. It uses the generator for
 # benchmark statistics, never for keys, nonces or test data; it is a
 # dev-dependency of pigeon-crypto, so no product build contains it.
 [[bans.deny]]
@@ -123,26 +670,26 @@ crate = "rand_xoshiro"
 [[bans.deny]]
 crate = "rand_isaac"
 
-# ADR 0012 section 2.8, decision D-SIG, condition 2 (PS-264, PS-265): the one
+# ADR 0012 section 2.8, decision D-SIG, condition 2: the one
 # ML-DSA implementation is RustCrypto `ml-dsa` =0.1.1 with `alloc`,
 # `rand_core` and `zeroize` only. `getrandom` would add an OS draw outside the
 # ADR 0013 section 3.6 path, `pkcs8` an encoding we do not use, and `default`
-# turns both on. The card that brings `openmls_rust_crypto` (which asks for the
-# defaults) into this lock relaxes this ban in the same change (PS-267 or
-# PS-241). Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
+# turns both on. A change that brings `openmls_rust_crypto` (which asks for the
+# defaults) into this lock relaxes this ban in the same change (planned for M6).
+# Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
 # This bans ml-dsa's own features only: crypto-common's `getrandom` is already on
-# through libsignal-protocol -> aes-gcm-siv -> aead (review SL-R-PS242), so the
+# through libsignal-protocol -> aes-gcm-siv -> aead, so the
 # `crypto_common::Generate::{generate, try_generate}` entries of
 # crates/crypto/clippy.toml carry the "no OS draw outside ADR 0013" rule.
 [[bans.features]]
 crate = "ml-dsa"
 deny = ["default", "getrandom", "pkcs8"]
 
-# PS-837 (SL-PS833 Q1): no clap derive anywhere. `clap_derive` emits
-# `#[allow(clippy::style, ...)]` over the user's own tokens (a
+# No clap derive anywhere. `clap_derive` emits
+# `#[allow(clippy::style, ...)]` over the caller's own tokens (a
 # `value_parser = <path>`, a `default_value_t = <expr>`), so a call that the
-# clippy ban lists forbid would pass there unseen; `pigeon-cli` (PS-836) and
-# `pigeon-node` (PS-837) build their command lines with the builder API. The
+# clippy ban lists forbid would pass there unseen; `pigeon-cli` and
+# `pigeon-node` build their command lines with the builder API. The
 # crate `clap_derive` has no other parent in the lockfile than these features
 # (`unstable-doc` and `unstable-markdown` switch `derive` on too), so banning
 # them keeps it out. The crate itself is banned as well, so a direct
@@ -156,10 +703,10 @@ deny = ["derive", "unstable-doc", "unstable-markdown"]
 [[bans.deny]]
 crate = "clap_derive"
 
-# ---- PS-839 (ADR 0008 section 2.3 rule 5, holder SL-HOLD-PS839-r2 H4): no store crate and no libdbus reaches
+# ---- T1 store bans (ADR 0008 section 2.3 rule 5): no store crate and no libdbus reaches
 # any build, because a store crate brings a mock store or a second path to the T1 value, and the encrypted session of
 # `dbus-secret-service` brings a non-cryptographic generator. The T1 adapter of Linux speaks to the bus through `zbus`, and
-# only `pigeon-platform` may name it. A card that brings a native store for macOS or Windows takes its row out
+# only `pigeon-platform` may name it. A change that brings a native store for macOS or Windows takes its row out
 # in the same change. Negative controls: tools/guards/tests/deny_t1_store_bans.rs. ----
 [[bans.deny]]
 crate = "keyring"
@@ -213,21 +760,24 @@ wrappers = ["pigeon-platform"]
 [[bans.deny]]
 crate = "zruntime"
 wrappers = ["zbus"]
-# ---- end of PS-839 ----
+# ---- end of the T1 store bans ----
 
-# PS-868 (SL-HOLD-PS868 A1): no `tokio::fs`. Every mutator of `tokio::fs` (write, rename,
+# No `tokio::fs`. Every mutator of `tokio::fs` (write, rename,
 # remove_file, OpenOptions and the rest) writes a file outside the key-file store, and a
 # `clippy.toml` entry for it would name a path that does not exist while the feature is
 # off (clippy warns and exits 0, and every member would need an `[[unreachable]]` row).
 # The feature is off in every member today; the ban keeps it off, as a direct edit of a
 # manifest, as a dependency bump that asks for it and as a dev-dependency. The members
-# carry the std::fs mutators in their own `clippy.toml` (ADR 0004 section 8). Negative
-# controls: tools/guards/tests/deny_tokio_fs_ban.rs.
+# carry the std::fs mutators in their own `clippy.toml` (ADR 0004 section 8).
+# ADR 0004 section 12: no `tokio::process` either. The new-device crate bans
+# `std::process::Command` and `Child` by clippy entries; `tokio::process::Command` has the
+# same effect, and with the feature off the path does not exist in any member (a clippy
+# entry for it would be silent). Negative controls: tools/guards/tests/deny_tokio_fs_ban.rs.
 [[bans.features]]
 crate = "tokio"
-deny = ["fs"]
+deny = ["fs", "process"]
 
-# PS-765 (SL-HOLD-PS765 H4): no `tokio-stream`. Its `wrappers::IntervalStream` wraps a tokio
+# No `tokio-stream`. Its `wrappers::IntervalStream` wraps a tokio
 # `Interval` and hands out the `Instant` of a clock that stops while the device is suspended,
 # on a path no entry of the clock rule in `crates/sdk/clippy.toml` names. The crate is not in
 # `Cargo.lock`, and clippy says nothing about a path of a crate it never loads, so a row would
@@ -237,7 +787,7 @@ deny = ["fs"]
 [[bans.deny]]
 crate = "tokio-stream"
 
-# PS-765 (SL-HOLD-PS765 H4b, review finding F1): no `time` feature of `tokio-util`. With it on,
+# No `time` feature of `tokio-util`. With it on,
 # `DelayQueue::deadline` and `Expired::deadline` hand out the `Instant` of a tokio clock that
 # stops while the device is suspended, on paths no entry of the clock rule in
 # `crates/sdk/clippy.toml` names (a row for them would be silent while the feature is off).
@@ -248,206 +798,199 @@ crate = "tokio-stream"
 crate = "tokio-util"
 deny = ["time"]
 
+# ---- Dependency policy of ADR 0004 sections 6 and 10 (spec 2.2). cargo-deny holds what it can; the
+# metadata check of `just guards` (tools/guards/metadata_check.py) holds the rest: direction, kind,
+# renames, globs and the per-member closure walk. Negative controls:
+# tools/guards/tests/deny_dependency_policy.rs. ----
+
+# The OS random source (ADR 0013 section 3.1): `getrandom` is named by `pigeon-crypto` and by the
+# third-party crates below, and by no other crate of ours, in any dependency kind or target. Each
+# list is the exact set of direct parents in `Cargo.lock` today; a new parent is a reviewed edit.
+[[bans.deny]]
+crate = "getrandom"
+wrappers = [
+    "crypto-common",
+    "jobserver",
+    "libp2p",
+    "libp2p-noise",
+    "libp2p-swarm",
+    "pigeon-crypto",
+    "quinn-proto",
+    "rand",
+    "rand_core",
+    "ring",
+    "snow",
+    "tempfile",
+    "uuid",
+]
+
+# The generator crates (ADR 0013 section 3.8, ADR 0001 rule 9): `rand` is named by `pigeon-crypto` and by
+# the third-party crates below, `rand_core` by third-party crates only, and neither by any other crate of
+# ours, in any dependency kind or target. Each list is the exact set of direct parents in `Cargo.lock`
+# today; a new parent is a reviewed edit.
+[[bans.deny]]
+crate = "rand"
+wrappers = [
+    "core-models",
+    "hickory-net",
+    "hickory-proto",
+    "hickory-resolver",
+    "hpke-rs-crypto",
+    "igd-next",
+    "libcrux-traits",
+    "libp2p-core",
+    "libp2p-identity",
+    "libp2p-mdns",
+    "libp2p-noise",
+    "libp2p-ping",
+    "libp2p-quic",
+    "libp2p-request-response",
+    "libp2p-swarm",
+    "libsignal-account-keys",
+    "libsignal-core",
+    "libsignal-protocol",
+    "pigeon-crypto",
+    "proptest",
+    "quinn-proto",
+    "spqr",
+]
+
+[[bans.deny]]
+crate = "rand_core"
+wrappers = [
+    "chacha20",
+    "crypto-bigint",
+    "crypto-common",
+    "elliptic-curve",
+    "ff",
+    "getrandom",
+    "group",
+    "libsignal-account-keys",
+    "password-hash",
+    "primefield",
+    "rand",
+    "rand_chacha",
+    "rand_pcg",
+    "rand_xorshift",
+    "signal-crypto",
+    "signature",
+    "spqr",
+    "x25519-dalek",
+]
+
+# `getrandom` 0.2 has a `custom` backend feature that routes every draw to a caller function, and
+# `rdrand` and `linux_disable_fallback` change where the bytes come from. The sets below are the
+# features the lock enables; any other feature (the custom backend included) fails. The 0.3 and 0.4
+# backends are chosen by `--cfg getrandom_backend`, which the metadata check refuses in cargo
+# configuration (ADR 0029).
+[[bans.features]]
+crate = "getrandom@0.2"
+allow = ["js", "js-sys", "wasm-bindgen"]
+exact = true
+
+[[bans.features]]
+crate = "getrandom@0.3"
+allow = ["std", "wasm_js"]
+exact = true
+
+[[bans.features]]
+crate = "getrandom@0.4"
+allow = ["std", "sys_rng", "wasm_js"]
+exact = true
+
+# The two native-code gateways of ADR 0004 section 6, by the crates that may name them: `libp2p`
+# below the network crates, `rusqlite` below the storage and node crates. A wrapper crate that
+# forwards a feature of either fails here; the metadata check also fails a member that enables the
+# feature of an entry in `tools/guards/crypto-exceptions.txt` without an entry of its own.
+[[bans.deny]]
+crate = "libp2p"
+wrappers = ["pigeon-libp2p-client", "pigeon-net", "pigeon-node"]
+
+[[bans.deny]]
+crate = "rusqlite"
+wrappers = ["pigeon-node", "pigeon-store"]
+
+# The native cryptographic toolkits in the lock, each below the exact crates that bring it today
+# (ADR 0004 section 6): the transport stack of `libp2p` for `ring` and `aws-lc-*`, SQLCipher's
+# OpenSSL below `rusqlite`. A new parent of a toolkit is a reviewed edit of this list and of the
+# exceptions file.
+[[bans.deny]]
+crate = "ring"
+wrappers = [
+    "hickory-proto",
+    "libp2p-quic",
+    "libp2p-tls",
+    "quinn-proto",
+    "rcgen",
+    "rustls-webpki",
+    "snow",
+]
+
+[[bans.deny]]
+crate = "aws-lc-rs"
+wrappers = ["quinn-proto", "rustls", "rustls-webpki"]
+
+[[bans.deny]]
+crate = "aws-lc-sys"
+wrappers = ["aws-lc-rs"]
+
+[[bans.deny]]
+crate = "openssl-sys"
+wrappers = ["libsqlite3-sys"]
+
+[[bans.deny]]
+crate = "openssl-src"
+wrappers = ["openssl-sys"]
+
+# SQLCipher is linked through `libsqlite3-sys`; with its `bundled-sqlcipher` feature and no
+# `-vendored-openssl` it links the system libcrypto and the lock holds no `openssl-sys` package, so
+# the wrappers above never see it. These sets are the features the lock enables; any other
+# feature, a system-OpenSSL build included, fails.
+[[bans.features]]
+crate = "rusqlite"
+allow = [
+    "bundled",
+    "bundled-sqlcipher",
+    "bundled-sqlcipher-vendored-openssl",
+    "cache",
+    "codec",
+    "default",
+    "ffi-sqlite-wasm-rs",
+    "hashlink",
+    "hooks",
+    "limits",
+    "modern_sqlite",
+    "wal",
+]
+exact = true
+
+[[bans.features]]
+crate = "libsqlite3-sys"
+allow = [
+    "bundled",
+    "bundled-sqlcipher",
+    "bundled-sqlcipher-vendored-openssl",
+    "bundled_bindings",
+    "cc",
+    "default",
+    "min_sqlite_version_3_45_3",
+    "pkg-config",
+    "vcpkg",
+]
+exact = true
+# ---- end of the dependency policy ----
+
 # The second ML-DSA implementation stays out (it would bring six duplicate
-# libcrux crates; an M6 card that needs it revisits this).
+# libcrux crates; M6 work that needs it revisits this).
 [[bans.deny]]
 crate = "libcrux-ml-dsa"
-
-# Old RustCrypto generation (digest 0.10, cipher 0.4, curve25519-dalek 4).
-# Reached only through `snow` 0.10.0, which libp2p-noise (via libp2p) uses;
-# libsignal, libp2p-identity and pigeon-crypto are on the newer generation.
-
-# aead 0.5.2: pulled by aes-gcm 0.10.3, chacha20poly1305 0.10.1. (0.6.1 stays
-# unskipped.)
-[[bans.skip]]
-crate = "aead@=0.5.2"
-
-# aes 0.8.4: pulled by aes-gcm 0.10.3. (0.9.3 stays unskipped.)
-[[bans.skip]]
-crate = "aes@=0.8.4"
-
-# block-buffer 0.10.4: pulled by digest 0.10.7. (0.12.1 stays unskipped.)
-[[bans.skip]]
-crate = "block-buffer@=0.10.4"
-
-# chacha20 0.9.1: pulled by chacha20poly1305 0.10.1. (0.10.2 stays unskipped.)
-[[bans.skip]]
-crate = "chacha20@=0.9.1"
-
-# cipher 0.4.4: pulled by aes 0.8.4, aes-gcm 0.10.3, chacha20 0.9.1,
-# chacha20poly1305 0.10.1, ctr 0.9.2. (0.5.2 stays unskipped.)
-[[bans.skip]]
-crate = "cipher@=0.4.4"
-
-# crypto-common 0.1.7: pulled by aead 0.5.2, cipher 0.4.4, digest 0.10.7,
-# universal-hash 0.5.1. (0.2.2 stays unskipped.)
-[[bans.skip]]
-crate = "crypto-common@=0.1.7"
-
-# ctr 0.9.2: pulled by aes-gcm 0.10.3. (0.10.1 stays unskipped.)
-[[bans.skip]]
-crate = "ctr@=0.9.2"
-
-# curve25519-dalek 4.1.3: pulled by snow 0.10.0. (5.0.0 stays unskipped.)
-[[bans.skip]]
-crate = "curve25519-dalek@=4.1.3"
-
-# digest 0.10.7: pulled by blake2 0.10.6, sha2 0.10.9. (0.11.3 stays
-# unskipped.)
-[[bans.skip]]
-crate = "digest@=0.10.7"
-
-# fiat-crypto 0.2.9: pulled by curve25519-dalek 4.1.3. (0.3.0 stays
-# unskipped.)
-[[bans.skip]]
-crate = "fiat-crypto@=0.2.9"
-
-# ghash 0.5.1: pulled by aes-gcm 0.10.3. (0.6.0 stays unskipped.)
-[[bans.skip]]
-crate = "ghash@=0.5.1"
-
-# inout 0.1.4: pulled by cipher 0.4.4. (0.2.5 stays unskipped.)
-[[bans.skip]]
-crate = "inout@=0.1.4"
-
-# polyval 0.6.2: pulled by ghash 0.5.1. (0.7.3 stays unskipped.)
-[[bans.skip]]
-crate = "polyval@=0.6.2"
-
-# sha2 0.10.9: pulled by snow 0.10.0. (0.11.1 stays unskipped.)
-[[bans.skip]]
-crate = "sha2@=0.10.9"
-
-# universal-hash 0.5.1: pulled by poly1305 0.8.0, polyval 0.6.2. (0.6.1 stays
-# unskipped.)
-[[bans.skip]]
-crate = "universal-hash@=0.5.1"
-
-# cpufeatures 0.2.17: pulled by aes 0.8.4, chacha20 0.9.1, curve25519-dalek
-# 4.1.3, poly1305 0.8.0, polyval 0.6.2, sha2 0.10.9. (0.3.1 stays unskipped.)
-[[bans.skip]]
-crate = "cpufeatures@=0.2.17"
-
-# Randomness: rand 0.9 (libsignal, spqr and pigeon-crypto, ADR 0001 rule 9)
-# next to rand 0.10 (libp2p, node, proptest); rand_core/getrandom/r-efi
-# generations that follow them.
-
-# rand 0.9.5: pulled by libsignal-core 0.1.0, libsignal-protocol 0.1.0,
-# pigeon-crypto 0.0.0, spqr 1.6.0. (0.10.3 stays unskipped.)
-[[bans.skip]]
-crate = "rand@=0.9.5"
-
-# rand_core 0.9.5: pulled by rand 0.9.5, rand_chacha 0.9.0, signal-crypto
-# 0.1.0, spqr 1.6.0. (0.10.1 stays unskipped.)
-[[bans.skip]]
-crate = "rand_core@=0.9.5"
-
-# rand_core 0.6.4: pulled by password-hash 0.5.0 (argon2 0.5.3, which the
-# negative controls of crates/crypto/clippy.toml name; PS-098, and later the
-# password KDF of ADR 0002). (0.10.1 stays unskipped.)
-[[bans.skip]]
-crate = "rand_core@=0.6.4"
-
-# getrandom 0.2.17: pulled by ring 0.17.14, by rand_core 0.6.4 (see above) and
-# by pigeon-crypto itself, which names it with the feature `js` so the wasm32
-# build has a random source (PS-068, ADR 0005 section 2.3). (0.4.3 stays unskipped.)
-[[bans.skip]]
-crate = "getrandom@=0.2.17"
-
-# getrandom 0.3.4: pulled by libp2p-noise 0.47.0, rand_core 0.9.5, snow
-# 0.10.0 and by pigeon-crypto itself, which names it with the feature `wasm_js`
-# (PS-068, ADR 0005 section 2.3). (0.4.3 stays unskipped.)
-[[bans.skip]]
-crate = "getrandom@=0.3.4"
-
-# r-efi 5.3.0: pulled by getrandom 0.3.4. (6.0.0 stays unskipped.)
-[[bans.skip]]
-crate = "r-efi@=5.3.0"
-
-# Proc-macro and build-time crates (syn 2 vs 3 and what hangs off them), and
-# other duplicates with a single cause each.
-
-# syn 2.0.119: pulled by asn1-rs-derive 0.6.0, asn1-rs-impl 0.2.0, bindgen
-# 0.72.1, curve25519-dalek-derive 0.1.1, derive_more-impl 2.1.1, hax-lib-
-# macros 0.3.7, libcrux-macros 0.0.3, match-lookup 0.1.3, num_enum_derive
-# 0.7.6, pigeon-crypto 0.0.0, pin-project-internal 1.1.13, prettyplease
-# 0.2.37, proc-macro-error2 2.0.1, prost-build 0.14.4, prost-derive 0.14.4,
-# synstructure 0.13.2, thiserror-impl 1.0.69, tracing-attributes 0.1.31, wasm-
-# bindgen-macro-support 0.2.108, windows-implement 0.60.2, windows-interface
-# 0.59.3, zerocopy-derive 0.8.63, zeroize_derive 1.5.0. (3.0.9 stays
-# unskipped.)
-[[bans.skip]]
-crate = "syn@=2.0.119"
-
-# synstructure 0.13.2: pulled by asn1-rs-derive 0.6.0. (0.14.0 stays
-# unskipped.)
-[[bans.skip]]
-crate = "synstructure@=0.13.2"
-
-# thiserror 1.0.69: pulled by rtnetlink 0.20.0. (2.0.21 stays unskipped.)
-[[bans.skip]]
-crate = "thiserror@=1.0.69"
-
-# thiserror-impl 1.0.69: pulled by thiserror 1.0.69. (2.0.21 stays unskipped.)
-[[bans.skip]]
-crate = "thiserror-impl@=1.0.69"
-
-# itertools 0.13.0: pulled by bindgen 0.72.1. (0.15.0 stays unskipped.)
-[[bans.skip]]
-crate = "itertools@=0.13.0"
-
-# itertools 0.14.0: pulled by prost-build 0.14.4, prost-derive 0.14.4. (0.15.0
-# stays unskipped.)
-[[bans.skip]]
-crate = "itertools@=0.14.0"
-
-# shlex 1.3.0: pulled by bindgen 0.72.1. (2.0.1 stays unskipped.)
-[[bans.skip]]
-crate = "shlex@=1.3.0"
-
-# rustix 0.38.44: pulled by which 4.4.2 (protobuf-parse 3.7.2, build chain of
-# libsignal-account-keys, ADR 0001 section 2.6; PS-114). (1.1.5 stays unskipped.)
-[[bans.skip]]
-crate = "rustix@=0.38.44"
-
-# linux-raw-sys 0.4.15: pulled by rustix 0.38.44 (same build chain; PS-114).
-# (0.12.1 stays unskipped.)
-[[bans.skip]]
-crate = "linux-raw-sys@=0.4.15"
-
-# Other.
-
-# const-str 0.4.3: pulled by base256emoji 1.0.2. (1.1.0 stays unskipped.)
-[[bans.skip]]
-crate = "const-str@=0.4.3"
-
-# foldhash 0.1.5: pulled by hashbrown 0.15.5. (0.2.0 stays unskipped.)
-[[bans.skip]]
-crate = "foldhash@=0.1.5"
-
-# hashbrown 0.15.5: pulled by petgraph 0.8.3. (0.17.1 stays unskipped.)
-[[bans.skip]]
-crate = "hashbrown@=0.15.5"
-
-# hashbrown 0.16.1: pulled by rsqlite-vfs 0.1.1. (0.17.1 stays unskipped.)
-[[bans.skip]]
-crate = "hashbrown@=0.16.1"
-
-# windows-sys 0.52.0: pulled by ring 0.17.14 and rustix 0.38.44 (PS-114). (0.61.2 stays unskipped.)
-[[bans.skip]]
-crate = "windows-sys@=0.52.0"
-
-# yasna 0.5.2: pulled by rcgen 0.13.2. (0.6.0 stays unskipped.)
-[[bans.skip]]
-crate = "yasna@=0.5.2"
-
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # libsignal is not on crates.io; the crypto crate takes it from its repo at a
-# pinned revision (spikes S1/S2). libsignal-protocol itself pulls spqr
+# pinned revision. libsignal-protocol itself pulls spqr
 # (SparsePostQuantumRatchet) from Signal's repo at a pinned tag.
 allow-git = [
     "https://github.com/signalapp/libsignal",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opening the intro queues of a node with the production collaborators (PS-515):
+//! Opening the intro queues of a node with the production collaborators:
 //! the one function that `main` and the end-to-end tests both call, so a test
 //! runs the wiring of the binary and not a lookalike.
 
@@ -12,8 +12,8 @@ use super::{
     IntroLimits, IntroPorts, IntroPurgeAlreadyBound, IntroService, IntroSetupError, IntroStore,
     IntroStoreError,
     adapters::{
-        CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier,
-        StoredIntroDevices,
+        CryptoIntroConfirmVerifier, CryptoIntroQueueKeys, CryptoIntroReadVerifier,
+        CryptoLinkingConfirmVerifier, StoredIntroDevices,
     },
 };
 use crate::{challenge::ChallengeBook, directory::DirectoryStores};
@@ -27,13 +27,13 @@ pub const INTRO_DB_FILE: &str = "intro.db";
 #[derive(Debug, thiserror::Error)]
 pub enum IntroWiringError {
     /// The intro database could not be opened or read.
-    #[error("cannot open the intro queues: {0}")]
+    #[error("cannot open the intro queues")]
     Store(#[from] IntroStoreError),
     /// The service could not be built (its stand-in read key).
-    #[error("cannot start the intro queues: {0}")]
+    #[error("cannot start the intro queues")]
     Setup(#[from] IntroSetupError),
     /// The purge hook of the device lists already had an intro half.
-    #[error("cannot bind the intro purge: {0}")]
+    #[error("cannot bind the intro purge")]
     Purge(#[from] IntroPurgeAlreadyBound),
 }
 
@@ -46,7 +46,7 @@ pub struct IntroWiring<'node> {
     /// The directory stores: they say which devices this node is the custodian
     /// of, whose key checks a read, and run the purge when a key changes.
     pub directory: &'node DirectoryStores,
-    /// This node's identity, which an intro read proof and a linking confirm
+    /// This node's identity, which an intro read proof and both intro confirms
     /// are bound to.
     pub node_peer_id: &'node PeerId,
     /// The challenge book of the node: tickets and read challenges live in it.
@@ -75,6 +75,9 @@ impl IntroWiring<'_> {
                 queue_keys: Arc::new(CryptoIntroQueueKeys),
                 verifier: Arc::new(CryptoIntroReadVerifier::new(self.node_peer_id)),
                 confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(self.node_peer_id)),
+                intro_confirm_verifier: Arc::new(CryptoIntroConfirmVerifier::new(
+                    self.node_peer_id,
+                )),
                 clock: self.clock,
             },
         )?);

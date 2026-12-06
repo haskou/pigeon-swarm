@@ -1,0 +1,13 @@
+error[E0624]: method `check_floor` is private
+ --> tests/ui/fail/mailbox_registration_check_floor_is_private.rs:9:24
+  |
+9 |           let _ = record.check_floor(&VersionFloor::Unset);
+  |                          ^^^^^^^^^^^ private method
+  |
+ ::: src/mailbox_registration.rs
+  |
+  | /     fn check_floor(
+  | |         &self,
+  | |         floor: &VersionFloor<'_>,
+  | |     ) -> Result<RegistrationOutcome, MailboxRegistrationError> {
+  | |______________________________________________________________- private method defined here

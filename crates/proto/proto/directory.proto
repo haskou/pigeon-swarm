@@ -2,9 +2,7 @@
 //
 // `/pigeon/directory/0`: publishing and fetching the identity records, the
 // static device bundles and the one-time prekeys (ADR 0014 §2.1, §2.2; the
-// sketch there is the contract). Written by PS-310 for the bundle and prekey
-// batch messages; PS-309 implements the rest of the protocol in `pigeon-proto`
-// and `pigeon-node`.
+// sketch there is the contract).
 //
 // One value, one encoding: a decoder accepts a message only if it re-encodes
 // to exactly the received bytes (no unknown field, no field out of order, no
@@ -31,6 +29,9 @@ message DirectoryRequest {
     PublishBundleRequest publish_bundle = 3;
     PublishPrekeysRequest publish_prekeys = 4;
     FetchBundleRequest fetch_bundle = 5;
+    PublishHandleRequest publish_handle = 6;
+    LookupHandleRequest lookup_handle = 7;
+    SearchHandlesRequest search_handles = 8;
   }
 }
 
@@ -42,11 +43,13 @@ message DirectoryResponse {
     PublishPrekeysResponse publish_prekeys = 4;
     FetchBundleResponse fetch_bundle = 5;
     ErrorResponse error = 6;
+    FetchHandlesResponse fetch_handles = 7;
+    PublishHandleResponse publish_handle = 8;
   }
 }
 
-// An IdentityDoc, DeviceList or Profile exactly as PS-020 encodes it
-// (`pigeon.identity.v1`). `kind` only chooses the decoder; the signature
+// An IdentityDoc, DeviceList or Profile exactly as `pigeon.identity.v1`
+// encodes it. `kind` only chooses the decoder; the signature
 // domain is the guard.
 message PublishRecordRequest {
   RecordKind kind = 1;
@@ -78,7 +81,7 @@ message DeviceBundle {
   bytes device_auth_public_key = 6;
   // Key 33 bytes, signature 64 bytes by the identity (libsignal).
   PublicPrekey signed_prekey = 7;
-  // Key 1 569 bytes (type byte 0x08), signature 64 bytes by the identity.
+  // Key 1 569 bytes (type byte 0x0A, ML-KEM-1024), signature 64 bytes by the identity.
   PublicPrekey kyber_prekey = 8;
   // 64 bytes, XEdDSA by device_auth_public_key, domain pigeon.device-bundle.v1.
   bytes signature = 9;
@@ -130,6 +133,106 @@ message FetchBundleResponse {
   OneTimePrekey one_time_prekey = 2;
 }
 
+// Which of the two handle indexes a key belongs to (spec 3.6.4). Closed list.
+enum HandleIndexKind {
+  HANDLE_INDEX_KIND_UNSPECIFIED = 0;
+  HANDLE_INDEX_KIND_FULL_HANDLE = 1;
+  HANDLE_INDEX_KIND_NAME = 2;
+}
+
+// A HandleEntry exactly as `pigeon.handle-entry.v1` encodes it, stored under
+// `index_key` in `network_id`. The answer is a `PublishHandleResponse`, or an
+// `ErrorResponse` for a request the node cannot serve at all. A publication in
+// state 3 sends the same record twice, once per index kind.
+message PublishHandleRequest {
+  HandleIndexKind index_kind = 1;
+  // 1 to 255 bytes.
+  bytes network_id = 2;
+  // 32 bytes: the key the node recomputes from the entry and compares.
+  bytes index_key = 3;
+  bytes record = 4;
+}
+
+// What a node did with a published handle record (spec 3.6.4, "Typed
+// outcomes"). Closed list.
+enum HandlePublishResult {
+  HANDLE_PUBLISH_RESULT_UNSPECIFIED = 0;
+  // The record is stored; `version` is the version now held.
+  HANDLE_PUBLISH_RESULT_STORED = 1;
+  // The same bytes are already held; `version` is the version held.
+  HANDLE_PUBLISH_RESULT_ALREADY_HELD = 2;
+  // The version is not higher, `published_at` is lower, or the version is
+  // equal but the bytes differ; `version` is the version held.
+  HANDLE_PUBLISH_RESULT_STALE = 3;
+  HANDLE_PUBLISH_RESULT_KEY_FULL = 4;
+  HANDLE_PUBLISH_RESULT_ACCOUNT_CAP_REACHED = 5;
+  HANDLE_PUBLISH_RESULT_SHARE_FULL = 6;
+  HANDLE_PUBLISH_RESULT_IDENTITY_LIMIT_REACHED = 7;
+  // A check of the refusal order failed; `step` says which.
+  HANDLE_PUBLISH_RESULT_REFUSED = 8;
+}
+
+// The check of the refusal order that refused a record (spec 3.6.4). Closed
+// list.
+enum HandleRefusedStep {
+  HANDLE_REFUSED_STEP_UNSPECIFIED = 0;
+  // Size, layout, kind byte or canonical form (steps 1 to 3).
+  HANDLE_REFUSED_STEP_ENCODING = 1;
+  // The name is not canonical or is reserved (step 4).
+  HANDLE_REFUSED_STEP_NAME = 2;
+  // The entry is for another network (step 4).
+  HANDLE_REFUSED_STEP_NETWORK = 3;
+  // `published_at` is in the future or older than the lifetime (step 4).
+  HANDLE_REFUSED_STEP_TIME = 4;
+  // A key is not canonical (steps 5 and 6).
+  HANDLE_REFUSED_STEP_KEYS = 5;
+  // The keys do not belong to the account (step 7).
+  HANDLE_REFUSED_STEP_ACCOUNT = 6;
+  // The record is not under its own key (step 8).
+  HANDLE_REFUSED_STEP_INDEX_KEY = 7;
+  // A signature does not verify (steps 9 and 10).
+  HANDLE_REFUSED_STEP_SIGNATURE = 8;
+  // The node does not take this identity or this network.
+  HANDLE_REFUSED_STEP_NOT_ADMITTED = 9;
+}
+
+// `version` only with STORED, ALREADY_HELD and STALE; `step` only with REFUSED.
+message PublishHandleResponse {
+  HandlePublishResult result = 1;
+  uint64 version = 2;
+  HandleRefusedStep step = 3;
+}
+
+// The records under one full-handle key: at most 8, so one page. The answer is
+// a `FetchHandlesResponse`.
+message LookupHandleRequest {
+  // 1 to 255 bytes.
+  bytes network_id = 1;
+  // 32 bytes.
+  bytes index_key = 2;
+}
+
+// One page of the records under a name key, in order of account id. Empty
+// `after_account_id` starts at the beginning, otherwise 32 bytes: the
+// `next_after_account_id` of the page before.
+message SearchHandlesRequest {
+  // 1 to 255 bytes.
+  bytes network_id = 1;
+  // 32 bytes.
+  bytes name_key = 2;
+  bytes after_account_id = 3;
+}
+
+// Whole records exactly as stored, at most 8 per page. `next_after_account_id`
+// is set (32 bytes) when a further page may exist. `key_capacity` is the most
+// accounts this node holds under the key that was read (1 to 32): a client that
+// renames reads it before it withdraws the old name.
+message FetchHandlesResponse {
+  repeated bytes records = 1;
+  bytes next_after_account_id = 2;
+  uint32 key_capacity = 3;
+}
+
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   // A limit, a structure, a key form or a signature failed.
@@ -149,7 +252,7 @@ enum ErrorCode {
   ERROR_CODE_REGISTRATION_CLOSED = 8;
   ERROR_CODE_INTERNAL = 9;
   // A client's first IdentityDoc does not list a network this node serves
-  // (ADR 0014 sections 2.2 and 2.4, amendment PS-353). Append-only: an earlier
+  // (ADR 0014 sections 2.2 and 2.4). Append-only: an earlier
   // reader maps this value to UNSPECIFIED.
   ERROR_CODE_NETWORK_NOT_LISTED = 10;
 }

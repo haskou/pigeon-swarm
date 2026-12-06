@@ -1,0 +1,8 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/step_four_holds_no_core_account.rs:21:9
+   |
+21 |         account,
+   |         ^^^^^^^ expected `&DeviceAccount`, found `&Account`
+   |
+   = note: expected reference `&DeviceAccount`
+              found reference `&'step pigeon_core::account::Account`

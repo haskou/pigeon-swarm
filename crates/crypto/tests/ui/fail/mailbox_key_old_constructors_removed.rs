@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-741: `MailboxKey` and `MailboxWriteKey` have two constructors each,
+// `MailboxKey` and `MailboxWriteKey` have two constructors each,
 // `generate` (hedged) and `open_sealed` (the stored key, decrypted inside
 // `mailbox_scalar.rs`). The old opener `open` and the rebuilders from a scalar
 // or from bytes are gone or out of reach, under every spelling.

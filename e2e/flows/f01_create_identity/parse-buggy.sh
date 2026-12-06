@@ -8,12 +8,54 @@
 # there together: selftest.sh refuses a group that has no planted bug and a
 # planted bug that has no group.
 
-export PLANTED="seed asked_group account_id published_prekeys prefix digest label pcap_magic packets_to subnet dockerfile_inputs"
+export PLANTED="seed checked_seed grid_lines typed_forms seed_forms form_patterns plant_forms asked_group account_id published_prekeys prefix digest label pcap_magic packets_to subnet dockerfile_inputs"
 
 # Bug: accepts any run of numbered groups, so a second grid (a seed that was
 # shown twice) or a missing group passes.
 f01_seed() {
   f01_groups "${1:-}" | awk '{ printf "%s", $2 } END { printf "\n" }'
+}
+
+# Bug: the checked seed is the plain seed, the letters dropped, so a recovery
+# that is meant to carry the check letters never does.
+f01_checked_seed() {
+  f01_seed "${1:-}"
+}
+
+# Bug: keeps the leading blanks of each line, so a log line that copied a grid
+# line without them is not found by its pattern.
+f01_grid_lines() {
+  f01_seed "${1:-}" >/dev/null || return 1
+  printf '%s\n' "${1:-}" | awk 'NF == 8'
+}
+
+# Bug: forgets the 64 characters without the letters, so a log line that
+# printed the canonical seed is not found.
+f01_typed_forms() {
+  fb_checked=${1:-}
+  [ "${#fb_checked}" -eq 80 ] || return 1
+  printf '%s\n' "$fb_checked" "$(f01_shown_seed "$fb_checked")"
+}
+
+# Bug: the typed forms only, so the grid lines as the CLI printed them are in
+# no pattern.
+f01_seed_forms() {
+  fb_checked=$(f01_checked_seed "${1:-}") || return 1
+  f01_typed_forms "$fb_checked"
+}
+
+# Bug: the variants of the first form only.
+f01_form_patterns() {
+  [ -n "${2:-}" ] || return 2
+  canary_variants "$(printf '%s\n' "${2:-}" | head -n 1)" >>"${1:-}"
+}
+
+# Bug: every form in one file, so the control of one form is found through
+# another form's pattern.
+f01_plant_forms() {
+  [ -n "${2:-}" ] || return 2
+  mkdir -p "${1:-}/form-1" || return 2
+  printf '%s\n' "${2:-}" | sed 's/^/log line /' >"${1:-}/form-1/leaky.log"
 }
 
 # Bug: takes the first question instead of the last, so after a wrong answer the

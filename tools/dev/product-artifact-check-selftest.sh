@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/product-artifact-check.sh (card PS-614).
+# Docker-free self-test of tools/dev/product-artifact-check.sh.
 # Run: bash tools/dev/product-artifact-check-selftest.sh
 #
 # Every rule of the checker is shown twice: a clean input passes, and a planted
 # bad input fails with the message of that rule (a rule that names something
-# unreachable would forbid nothing). Each escape a reviewer found is a permanent
+# unreachable would forbid nothing). Each known escape shape is a permanent
 # fixture here: a build command spelled `cargo b`, `cargo +stable build`,
 # `cargo --locked build` or with `--all-features`, the checker named only in a
 # comment, a cargo log whose format changed, and a marker that no test planted.
@@ -87,7 +87,7 @@ done
 lookalike=$(stream lookalike "$(artifact_line crypto '["test-support-extra","fast-test-support"]' '[]')")
 expect_pass "look-alike feature names" pac_check_stream "$lookalike" "${required[@]}"
 
-# --- malformed cargo output must fail, never pass (finding 2) --------------------
+# --- malformed cargo output must fail, never pass ---------------------------------
 printf '' >"$work/empty.json"
 expect_fail "empty stream" "no compiler-artifact" pac_check_stream "$work/empty.json" pigeon-crypto
 expect_fail "missing file" "cannot read" pac_check_stream "$work/absent.json" pigeon-crypto
@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -168,6 +168,16 @@ for marker in "${PAC_MARKERS[@]}"; do
         planted=$(stream marker "$(artifact_line crypto '[]' "[\"$tainted\"]")")
         expect_fail "marker $marker ($shape)" "'$marker'" pac_check_stream "$planted" "${required[@]}"
     done
+done
+
+# The test-only signers of a conflicting record, each by its
+# mangled name written out here (not derived from the list), in a legacy symbol
+# under `identity_records`: an artifact that carries one fails.
+for shape in 34conflicting_identity_doc_for_tests 33conflicting_device_list_for_tests 18dual_sign_unpaired 18conflicting_signer; do
+    tainted="$work/libpigeon_crypto-signer.rlib"
+    printf 'bytes _ZN14pigeon_crypto16identity_records%s17h0123E more\n' "$shape" >"$tainted"
+    planted=$(stream signer "$(artifact_line crypto '[]' "[\"$tainted\"]")")
+    expect_fail "conflicting signer symbol $shape" "'${shape#[0-9][0-9]}'" pac_check_stream "$planted" "${required[@]}"
 done
 
 # A binary is scanned through `executable`, not only `filenames`.
@@ -233,7 +243,7 @@ planted_recipe bad-feature 'RUN cargo build --release -p pigeon-crypto --feature
 planted_recipe bad-feature-forward 'RUN cargo build --release --features pigeon-platform/test-support' test-support
 planted_recipe bad-continued 'RUN cargo build --locked --release \\\n    -p pigeon-node \\\n    --all-targets' --all-targets
 planted_recipe bad-spaced 'RUN cargo   build --release\t--tests' --tests
-# The shapes of finding 1: the subcommand is not `build`, or a global option comes first.
+# Escape shapes: the subcommand is not `build`, or a global option comes first.
 planted_recipe bad-short-b 'RUN cargo b --release --all-targets -p pigeon-node' --all-targets
 planted_recipe bad-toolchain 'RUN cargo +stable build --release --all-targets' --all-targets
 planted_recipe bad-locked-first 'RUN cargo --locked build --release --tests' --tests
@@ -303,28 +313,17 @@ for subcommand in build scan sync; do
     expect_fail "recipe body without $subcommand" "'product-artifact-check.sh $subcommand'" pac_check_wiring "$tree"
 done
 
-# PS-782: the member-by-member check must stay in the recipe, alone on its line and
-# without arguments, and so must its self-test.
-# The self-test line also sits in `ci-selftest`, so its anchor starts at the recipe name.
-member_anchor_head=$'product:\n    bash tools/dev/product-artifact-check-selftest.sh\n'
-for member_script in product-member-check product-member-check-selftest; do
-    if [[ $member_script == product-member-check ]]; then
-        anchor="    bash tools/dev/$member_script.sh"
-        prefix=""
-    else
-        anchor="${member_anchor_head}    bash tools/dev/$member_script.sh"
-        prefix=$member_anchor_head
-    fi
-    tree=$(copy_wiring_tree "wiring-member-$member_script")
-    plant "$tree" justfile "$anchor" "${prefix}    bash tools/dev/nothing-$member_script.sh"
-    expect_fail "recipe body without $member_script" "'$member_script.sh' alone" pac_check_wiring "$tree"
-    tree=$(copy_wiring_tree "wiring-member-tail-$member_script")
-    plant "$tree" justfile "$anchor" "${anchor} || true"
-    expect_fail "$member_script followed by '|| true'" "'$member_script.sh' alone" pac_check_wiring "$tree"
-    tree=$(copy_wiring_tree "wiring-member-comment-$member_script")
-    plant "$tree" justfile "$anchor" "${prefix}    # bash tools/dev/$member_script.sh"
-    expect_fail "$member_script only in a comment" "'$member_script.sh' alone" pac_check_wiring "$tree"
-done
+# The member-by-member check must stay in the recipe, alone on its line and without arguments.
+anchor="    bash tools/dev/product-member-check.sh"
+tree=$(copy_wiring_tree wiring-member-check)
+plant "$tree" justfile "$anchor" "    bash tools/dev/nothing-product-member-check.sh"
+expect_fail "recipe body without product-member-check" "'product-member-check.sh' alone" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-member-tail)
+plant "$tree" justfile "$anchor" "${anchor} || true"
+expect_fail "product-member-check followed by '|| true'" "'product-member-check.sh' alone" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-member-comment)
+plant "$tree" justfile "$anchor" "    # bash tools/dev/product-member-check.sh"
+expect_fail "product-member-check only in a comment" "'product-member-check.sh' alone" pac_check_wiring "$tree"
 tree=$(copy_wiring_tree wiring-member-args)
 plant "$tree" justfile "    bash tools/dev/product-member-check.sh" "    bash tools/dev/product-member-check.sh pigeon-node"
 expect_fail "member check limited to one member by an argument" "'product-member-check.sh' alone" pac_check_wiring "$tree"
@@ -338,7 +337,7 @@ plant "$tree" justfile '    bash tools/dev/product-artifact-check.sh build -p pi
 printf '\nother:\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n' >>"$tree/justfile"
 expect_fail "build in another recipe" "'product-artifact-check.sh build'" pac_check_wiring "$tree"
 
-# The exploit of finding 1: a Dockerfile builds with `cargo b --all-targets` and
+# The full escape: a Dockerfile builds with `cargo b --all-targets` and
 # names the checker only in a comment.
 tree=$(copy_wiring_tree wiring-node-exploit)
 plant "$tree" Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-node' $'# bash tools/dev/product-artifact-check.sh build --release -p pigeon-node\n    cargo b --release --all-targets -p pigeon-node'
@@ -432,12 +431,214 @@ tree=$(copy_wiring_tree wiring-ignore)
 plant "$tree" .dockerignore '!tools/dev/product-artifact-check.sh' '!tools/dev/other.sh'
 expect_fail ".dockerignore hides the checker" ".dockerignore" pac_check_wiring "$tree"
 
-# --- the marker sync ---------------------------------------------------------------
-sync_tree() { # sync_tree <name> <rust source of crypto> [platform source]: a tree to compare
+# The notices check: `notices check` stays in the recipe body, alone on its line, and nothing
+# else of `notices` runs there (a `notices write` before it would make the comparison always green).
+notices_line='    bash tools/dev/product-artifact-check.sh notices check'
+notices_anchor=$'    bash tools/dev/product-artifact-check.sh sync\n'"$notices_line"
+sync_line='    bash tools/dev/product-artifact-check.sh sync'
+tree=$(copy_wiring_tree wiring-notices-absent)
+plant "$tree" justfile "$notices_anchor" "$sync_line"
+expect_fail "recipe body without notices check" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-notices-comment)
+plant "$tree" justfile "$notices_anchor" "$sync_line"$'\n    # bash tools/dev/product-artifact-check.sh notices check'
+expect_fail "notices check only in a comment of the recipe" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+for tail in ' || true' '; true' ' /tmp/elsewhere' ' write'; do
+    tree=$(copy_wiring_tree wiring-notices-tail)
+    plant "$tree" justfile "$notices_anchor" "$notices_anchor$tail"
+    expect_fail "notices check followed by '$tail'" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+done
+tree=$(copy_wiring_tree wiring-notices-write)
+plant "$tree" justfile "$notices_anchor" "$sync_line"$'\n    bash tools/dev/product-artifact-check.sh notices write\n'"$notices_line"
+expect_fail "notices write before notices check" "more than one 'product-artifact-check.sh notices' line" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-notices-twice)
+plant "$tree" justfile "$notices_anchor" "$notices_anchor"$'\n'"$notices_line"
+expect_fail "notices check twice" "more than one 'product-artifact-check.sh notices' line" pac_check_wiring "$tree"
+
+# The attacker class of a text check (a comment, odd whitespace, a second flag, an empty form): each form
+# of the line is red, never a pass.
+for tail in $'\r' $'\v' ' --frozen' '  ' ; do
+    tree=$(copy_wiring_tree wiring-notices-form)
+    plant "$tree" justfile "$notices_anchor" "$notices_anchor$tail"
+    expect_fail "notices check line ending in '$(printf '%q' "$tail")'" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+done
+tree=$(copy_wiring_tree wiring-notices-double-space)
+plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices  check'
+expect_fail "notices check with two spaces inside" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+tree=$(copy_wiring_tree wiring-notices-empty-form)
+plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices'
+expect_fail "the notices subcommand without a mode" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+
+# --- the third-party notices ---------------------------------------------------------
+# The real files are the clean input: the committed notices must pass every rule, and each planted copy
+# breaks exactly one of them.
+notices_tree() { # notices_tree <name>: about.toml, deny.toml and the committed notices files of the repository
     local tree="$work/$1"
-    mkdir -p "$tree/crates/crypto/src" "$tree/crates/platform/src"
+    mkdir -p "$tree/notices"
+    cp "$root/about.toml" "$root/deny.toml" "$tree/"
+    cp "$root"/notices/*.txt "$tree/notices/"
+    printf '%s\n' "$tree"
+}
+# replace_all <tree> <file> <old> <new>: every occurrence, refuses a no-op.
+replace_all() {
+    python3 -I -c '
+import sys
+path, old, new = sys.argv[1:4]
+text = open(path).read()
+if old not in text:
+    sys.exit("selftest: anchor not found in %s: %s" % (path, old))
+open(path, "w").write(text.replace(old, new))
+' "$1/$2" "$3" "$4"
+}
+
+# The policy: about.toml equals deny.toml.
+expect_pass "the real about.toml equals the real deny.toml" pac_notices_policy "$root/about.toml" "$root/deny.toml"
+expect_fail "policy without arguments" "usage" pac_notices_policy
+policy_case() { # policy_case <label> <description> <file> <old> <new> <fragment>: one drift in a copy of both files
+    local tree
+    tree=$(notices_tree "policy-$1")
+    plant "$tree" "$3" "$4" "$5"
+    expect_fail "$2" "$6" pac_notices_policy "$tree/about.toml" "$tree/deny.toml"
+}
+policy_case extra-licence "a licence only in about.toml accepted" about.toml $'    "AGPL-3.0-only",\n]' $'    "AGPL-3.0-only",\n    "GPL-2.0-only",\n]' "only in about.toml accepted: ['GPL-2.0-only']"
+policy_case missing-licence "a licence missing from about.toml accepted" about.toml $'    "Unlicense",\n' '' "only in deny.toml allow: ['Unlicense']"
+policy_case global-blessing "blessing made global in about.toml" about.toml $'accepted = [\n    "MIT",' $'accepted = [\n    "blessing",\n    "MIT",' "only in about.toml accepted: ['blessing']"
+policy_case scoped-short "the sqlcipher-src licences cut down" about.toml 'accepted = ["blessing", "WTFPL"]' 'accepted = ["blessing"]' "only in deny.toml exception of sqlcipher-src: ['WTFPL']"
+policy_case scoped-wide "a licence added to the sqlcipher-src table" about.toml 'accepted = ["blessing", "WTFPL"]' 'accepted = ["blessing", "WTFPL", "OpenSSL"]' "only in about.toml [sqlcipher-src]: ['OpenSSL']"
+policy_case scoped-gone "the sqlcipher-src table removed" about.toml $'[sqlcipher-src]\naccepted = ["blessing", "WTFPL"]\n\n' '' "deny.toml excepts sqlcipher-src, about.toml has no [sqlcipher-src] accepted table"
+policy_case scoped-extra "a table for a crate deny.toml does not except" about.toml $'[openssl-src.clarify]' $'[ring]\naccepted = ["ISC"]\n\n[openssl-src.clarify]' "about.toml accepts ['ISC'] for ring only, deny.toml has no exception for it"
+policy_case deny-exception-gone "the deny.toml exception removed" deny.toml '    { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },' '' "about.toml accepts ['blessing', 'WTFPL'] for sqlcipher-src only, deny.toml has no exception for it"
+policy_case deny-new-licence "a licence added to deny.toml allow" deny.toml $'    "CDLA-Permissive-2.0",\n]' $'    "CDLA-Permissive-2.0",\n    "EPL-2.0",\n]' "only in deny.toml allow: ['EPL-2.0']"
+policy_case deny-exception-widened "a licence added to the deny.toml exception" deny.toml 'allow = ["blessing", "WTFPL"]' 'allow = ["blessing", "WTFPL", "CC-BY-4.0"]' "only in deny.toml exception of sqlcipher-src: ['CC-BY-4.0']"
+policy_case duplicate "a licence listed twice in about.toml" about.toml $'    "MIT",\n    "BSD-3-Clause",' $'    "MIT",\n    "MIT",\n    "BSD-3-Clause",' "about.toml accepted lists a licence twice"
+policy_case empty "an empty accepted list" about.toml $'accepted = [\n    "MIT",' $'accepted = [\n]\nunused = [\n    "MIT",' "about.toml accepted is not a non-empty list of strings"
+policy_case not-a-list "accepted as a string" about.toml $'accepted = [\n    "MIT",' $'accepted = "MIT"\nunused = [\n    "MIT",' "about.toml accepted is not a non-empty list of strings"
+policy_case odd-exception "a deny.toml exception with another key" deny.toml '{ crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] }' '{ crate = "sqlcipher-src", allow = ["blessing", "WTFPL"], reason = "x" }' "is not exactly { crate, allow }"
+policy_case unparsable "an unparsable about.toml" about.toml 'targets = [' 'targets = (' "cannot read"
+# The order of `accepted` is cargo-about's priority, never compared: this one must pass.
+tree=$(notices_tree policy-order)
+plant "$tree" about.toml $'    "MIT",\n    "BSD-3-Clause",' $'    "BSD-3-Clause",\n    "MIT",'
+expect_pass "a swapped order of accepted" pac_notices_policy "$tree/about.toml" "$tree/deny.toml"
+expect_fail "a missing about.toml" "cannot read" pac_notices_policy "$work/no-such-file.toml" "$root/deny.toml"
+
+# The comparison with what cargo-about generates now: a clean copy passes, a changed line, a section for
+# a crate added to Cargo.lock and a missing file each fail, naming the file.
+expect_pass "committed notices equal themselves" pac_notices_compare "$root" "$root"
+tree=$(notices_tree compare-changed-line)
+plant "$tree" notices/pigeon-cli.txt $'Third-party notices\n\nThis file lists' $'Third-party notices\n\nThis file lisTs'
+expect_fail "one changed line of the CLI file" "notices/pigeon-cli.txt is stale" pac_notices_compare "$tree" "$root"
+named=$(pac_notices_compare "$tree" "$root" 2>&1 || true)
+if [[ $named == *"pigeon-node.txt"* ]]; then
+    fail "one changed line of the CLI file: the node file is named too"
+fi
+tree=$(notices_tree compare-new-crate)
+generated="$work/compare-new-crate-generated"
+mkdir -p "$generated/notices"
+cp "$root"/notices/*.txt "$generated/notices/"
+printf '\n%s\nMIT License (MIT)\n\nUsed by:\n  - a-crate-added-to-cargo-lock 1.0.0\n' "$PAC_NOTICES_RULE" >>"$generated/notices/pigeon-node.txt"
+expect_fail "a crate added to Cargo.lock, files not regenerated" "notices/pigeon-node.txt is stale" pac_notices_compare "$tree" "$generated"
+tree=$(notices_tree compare-missing)
+rm "$tree/notices/pigeon-node.txt"
+expect_fail "a missing committed file" "notices/pigeon-node.txt is missing" pac_notices_compare "$tree" "$root"
+
+# The required texts: a section must list the crate AND hold the text.
+expect_pass "the real notices hold the required texts" pac_notices_required "$root"
+tree=$(notices_tree required-zetetic)
+replace_all "$tree" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
+expect_fail "the Zetetic text missing from the CLI file" "notices/pigeon-cli.txt has no section that lists sqlcipher-src and holds the required text 'ZETETIC LLC'" pac_notices_required "$tree"
+tree=$(notices_tree required-crate-unlisted)
+replace_all "$tree" notices/pigeon-cli.txt '  - sqlcipher-src ' '  - sqlcipher-srx '
+expect_fail "the Zetetic text kept, sqlcipher-src not listed with it" "lists sqlcipher-src and holds the required text 'ZETETIC LLC'" pac_notices_required "$tree"
+tree=$(notices_tree required-openssl)
+replace_all "$tree" notices/pigeon-cli.txt 'https://www.apache.org/licenses/' 'http://www.apache.org/licenses/'
+expect_fail "the OpenSSL text missing from the CLI file" "lists openssl-src and holds the required text 'https://www.apache.org/licenses/'" pac_notices_required "$tree"
+tree=$(notices_tree required-aws-lc-node)
+replace_all "$tree" notices/pigeon-node.txt 'AWS Libcrypto (AWS-LC)' 'AWS Libcrypto'
+expect_fail "the AWS-LC text missing from the node file" "notices/pigeon-node.txt has no section that lists aws-lc-sys" pac_notices_required "$tree"
+tree=$(notices_tree required-file-gone)
+rm "$tree/notices/pigeon-cli.txt"
+expect_fail "a required text of a missing file" "notices/pigeon-cli.txt is missing" pac_notices_required "$tree"
+# The section boundary: the crate in one section and the text in the next is not a hit.
+two_sections="$work/two-sections.txt"
+printf '%s\nMIT License (MIT)\n\nUsed by:\n  - sqlcipher-src 1.0.0\n\nsome text\n%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - another 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" "$PAC_NOTICES_RULE" >"$two_sections"
+if pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'; then
+    fail "the crate and the text in two sections count as a hit"
+fi
+printf '%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - sqlcipher-src 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" >"$two_sections"
+expect_pass "the crate and the text in one section" pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'
+printf '%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - sqlcipher-src-extra 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" >"$two_sections"
+if pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'; then
+    fail "a crate whose name only starts with the required one counts as a hit"
+fi
+
+# `notices check` and `notices write` end to end with a stand-in `cargo about generate`, which fails
+# unless it gets the flags that keep the run offline and locked, and prints the planted file.
+stub="$work/stub-bin"
+mkdir -p "$stub"
+cat >"$stub/cargo" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for `cargo about generate`: prints the planted file of the package whose manifest it gets.
+[[ ${1:-} == about && ${2:-} == generate ]] || { echo "stub cargo: unexpected command: $*" >&2; exit 2; }
+shift 2
+frozen=0 config="" manifest="" template=""
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --frozen) frozen=1 ;;
+        --config) config=$2; shift ;;
+        --manifest-path) manifest=$2; shift ;;
+        *) template=$1 ;;
+    esac
+    shift
+done
+[[ $frozen -eq 1 && $config == about.toml && $template == about.hbs ]] || { echo "stub cargo: not run offline and locked with about.toml and about.hbs: $config $template frozen=$frozen" >&2; exit 2; }
+package=$(basename "$(dirname "$manifest")")
+[[ ${STUB_FAIL_FOR:-} != "$package" ]] || { echo "stub cargo: planted failure for $package" >&2; exit 1; }
+cat "$STUB_OUTPUT_DIR/$package.txt"
+STUB
+chmod +x "$stub/cargo"
+mkdir -p "$work/stub-output"
+cp "$root/notices/pigeon-node.txt" "$work/stub-output/node.txt"
+cp "$root/notices/pigeon-cli.txt" "$work/stub-output/cli.txt"
+notices_cli() { # notices_cli <tree> <mode> [env...]: the script itself, with the stand-in cargo first on PATH
+    local tree=$1 mode=$2
+    shift 2
+    env PATH="$stub:$PATH" STUB_OUTPUT_DIR="$work/stub-output" "$@" bash "$here/product-artifact-check.sh" notices "$mode" "$tree"
+}
+tree=$(notices_tree e2e-clean)
+expect_pass "notices check on the committed files" notices_cli "$tree" check
+tree=$(notices_tree e2e-stale)
+plant "$tree" notices/pigeon-node.txt $'Third-party notices\n\nThis file lists' $'Third-party notices\n\nThis file lisTs'
+expect_fail "notices check on a stale node file" "notices/pigeon-node.txt is stale" notices_cli "$tree" check
+tree=$(notices_tree e2e-generator-fails)
+expect_fail "notices check when cargo about fails" "cargo about generate failed for pigeon-cli" notices_cli "$tree" check STUB_FAIL_FOR=cli
+tree=$(notices_tree e2e-policy)
+plant "$tree" about.toml 'accepted = ["blessing", "WTFPL"]' 'accepted = ["blessing"]'
+expect_fail "notices check with about.toml drifted from deny.toml" "only in deny.toml exception of sqlcipher-src" notices_cli "$tree" check
+# The generator prints the same file as the committed one, so only the required text is missing.
+tree=$(notices_tree e2e-required)
+replace_all "$tree" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
+mkdir -p "$work/stub-output-no-zetetic"
+cp "$work/stub-output/node.txt" "$work/stub-output-no-zetetic/node.txt"
+cp "$tree/notices/pigeon-cli.txt" "$work/stub-output-no-zetetic/cli.txt"
+expect_fail "notices check when the Zetetic text is missing" "notices/pigeon-cli.txt has no section that lists sqlcipher-src" notices_cli "$tree" check STUB_OUTPUT_DIR="$work/stub-output-no-zetetic"
+expect_fail "notices without a mode" "usage: notices write|check" bash "$here/product-artifact-check.sh" notices
+tree="$work/e2e-write"
+mkdir -p "$tree"
+expect_pass "notices write into a tree without the folder" notices_cli "$tree" write
+cmp -s "$tree/notices/pigeon-node.txt" "$work/stub-output/node.txt" || fail "notices write: the node file differs from the generated one"
+cmp -s "$tree/notices/pigeon-cli.txt" "$work/stub-output/cli.txt" || fail "notices write: the CLI file differs from the generated one"
+# A generator that fails for the second package replaces nothing.
+tree=$(notices_tree e2e-write-fails)
+printf 'old node file\n' >"$tree/notices/pigeon-node.txt"
+expect_fail "notices write when cargo about fails for the CLI" "cargo about generate failed for pigeon-cli" notices_cli "$tree" write STUB_FAIL_FOR=cli
+[[ $(cat "$tree/notices/pigeon-node.txt") == 'old node file' ]] || fail "notices write replaced the node file although the CLI file failed"
+
+# --- the marker sync ---------------------------------------------------------------
+sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source]: a tree to compare
+    local tree="$work/$1"
+    mkdir -p "$tree/crates/crypto/src" "$tree/crates/platform/src" "$tree/crates/sdk/src"
     printf '%s\n' "$2" >"$tree/crates/crypto/src/lib.rs"
     printf '%s\n' "${3:-}" >"$tree/crates/platform/src/lib.rs"
+    printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"
     printf '%s\n' "$tree"
 }
 gated_fn='pub fn generate_with_registration_id() {}'
@@ -445,10 +646,27 @@ real_sync=$(sync_tree sync-real "#[cfg(feature = \"test-support\")]
 $gated_fn")
 expect_pass "a gated marked function" pac_sync_markers "$real_sync"
 expect_pass "the real source" pac_sync_markers "$root"
+# The real source gates the module `conflicting_signer`, `dual_sign_unpaired` and
+# the `_for_test` accessors of the SDK, so `sync` on the real tree turns red without
+# any of these markers.
+for dropped in conflicting_signer dual_sign_unpaired device_key_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test; do
+    (
+        kept=()
+        for marker in "${PAC_MARKERS[@]}"; do
+            [[ $marker == "$dropped" ]] || kept+=("$marker")
+        done
+        PAC_MARKERS=("${kept[@]}")
+        expect_fail "the real source without the marker $dropped" "'$dropped'" pac_sync_markers "$root"
+        exit "$failures"
+    ) || failures=$?
+done
 
 new_item=$(sync_tree sync-new "#[cfg(feature = \"test-support\")]
 pub fn brand_new_helper() {}")
 expect_fail "a new gated function" "'brand_new_helper'" pac_sync_markers "$new_item"
+sdk_item=$(sync_tree sync-sdk-new "$gated_fn" "" "#[cfg(feature = \"test-support\")]
+pub fn another_sdk_accessor() {}")
+expect_fail "a new gated function of the sdk" "'another_sdk_accessor'" pac_sync_markers "$sdk_item"
 doc_between=$(sync_tree sync-doc "#[cfg(feature = \"test-support\")]
 /// Docs between the gate and the item.
 #[must_use]
@@ -470,7 +688,7 @@ no_space=$(sync_tree sync-nospace '#[cfg(feature="test-support")]
 fn nospace() {}')
 expect_fail "feature written without spaces" "'nospace'" pac_sync_markers "$no_space"
 
-# PS-652: a gated statement is read only in one shape, a one-line call of a
+# A gated statement is read only in one shape, a one-line call of a
 # `work_count` hook, and it counts as the marked module `work_count`.
 work_source() { # work_source <gated statement line>: a crypto source with one gated call
     printf '%s\n' "#[cfg(feature = \"test-support\")]
@@ -523,7 +741,7 @@ for refused in "${refused_calls[@]}"; do
     expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
 done
 
-# PS-832: the closed list has a second entry, a call with no argument of an
+# The closed list has a second entry, a call with no argument of an
 # `argon2_group` hook, which counts as the marked module `argon2_group`.
 holder_source() { # holder_source <gated statement line>: a crypto source with one gated holder call
     printf '%s\n' "#[cfg(any(test, feature = \"test-support\"))]
@@ -540,7 +758,7 @@ fn other() {
 }")
 expect_pass "a no-argument argon2_group call with the marker" pac_sync_markers "$holder_call"
 sync_without_argon2_group() { # the same comparison with `argon2_group` left out of PAC_MARKERS
-    local -a PAC_MARKERS=(generate_with_registration_id work_count)
+    local -a PAC_MARKERS=(generate_with_registration_id work_count kdf_timing)
     pac_sync_markers "$@"
 }
 expect_fail "an argon2_group call counts as the argon2_group marker" "'argon2_group'" sync_without_argon2_group "$holder_call"
@@ -562,6 +780,52 @@ refused_holder_calls=(
 for refused in "${refused_holder_calls[@]}"; do
     label=${refused%%|*}
     tree=$(sync_tree "sync-${label// /-}" "$(holder_source "${refused#*|}")")
+    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
+done
+
+# The closed list has a third entry, a one-line call of a
+# `kdf_timing` hook with plain arguments, which counts as the marked module
+# `kdf_timing`.
+timing_source() { # timing_source <gated statement line>: a crypto source with one gated timing call
+    printf '%s\n' "#[cfg(feature = \"test-support\")]
+pub mod kdf_timing;
+fn unlock(elapsed: u8) -> bool {
+    #[cfg(feature = \"test-support\")]
+    $1
+    elapsed == 0
+}"
+}
+timing_call=$(sync_tree sync-timing-call "$(timing_source 'crate::kdf_timing::record_unlock_elapsed(elapsed);')
+fn other() {
+    #[cfg(feature = \"test-support\")] crate::kdf_timing::record_unlock_elapsed(elapsed);
+}")
+expect_pass "a kdf_timing call with the marker" pac_sync_markers "$timing_call"
+sync_without_kdf_timing() { # the same comparison with `kdf_timing` left out of PAC_MARKERS
+    local -a PAC_MARKERS=(generate_with_registration_id work_count argon2_group)
+    pac_sync_markers "$@"
+}
+expect_fail "a kdf_timing call counts as the kdf_timing marker" "'kdf_timing'" sync_without_kdf_timing "$timing_call"
+refused_timing_calls=(
+    "timing closure argument|crate::kdf_timing::record_unlock_elapsed((|| 3)());"
+    "timing another module|crate::other_timing::record_unlock_elapsed(elapsed);"
+    "timing lookalike module|crate::kdf_timing_extra::record_unlock_elapsed(elapsed);"
+    "timing without crate prefix|kdf_timing::record_unlock_elapsed(elapsed);"
+    "timing nested module|crate::kdf_timing::inner::record(elapsed);"
+    "timing let binding|let _ = crate::kdf_timing::take_unlock_elapsed();"
+    "timing multi-line call|crate::kdf_timing::record_unlock_elapsed("
+    "timing two statements|crate::kdf_timing::record_unlock_elapsed(elapsed); leak();"
+    "timing call in the argument|crate::kdf_timing::record_unlock_elapsed(helper(elapsed));"
+    "timing macro|crate::kdf_timing::record!(elapsed);"
+    "timing turbofish|crate::kdf_timing::record::<u8>(elapsed);"
+    "timing block|{ crate::kdf_timing::record_unlock_elapsed(elapsed); }"
+    "timing string argument|crate::kdf_timing::record_unlock_elapsed(\"x\");"
+    "timing no semicolon|crate::kdf_timing::record_unlock_elapsed(elapsed)"
+    "timing trailing comment|crate::kdf_timing::record_unlock_elapsed(elapsed); // timed"
+    "timing spaced path|crate :: kdf_timing :: record_unlock_elapsed(elapsed);"
+)
+for refused in "${refused_timing_calls[@]}"; do
+    label=${refused%%|*}
+    tree=$(sync_tree "sync-${label// /-}" "$(timing_source "${refused#*|}")")
     expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
 done
 

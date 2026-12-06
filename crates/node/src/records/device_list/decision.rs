@@ -10,10 +10,9 @@ use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin
 use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, Signed};
 
-use super::format::RecordFormat;
 use super::ports::PublishOutcome;
-use crate::records::RecordStoreError;
 use crate::records::verification_gate::refused_or_busy;
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// What the store holds for one account.
 #[derive(Debug, PartialEq)]
@@ -86,7 +85,7 @@ pub(super) fn peek(record: &[u8]) -> Result<Header, RecordError> {
 /// accepted (`header` is its result), against `stored`, the row as the
 /// transaction read it. A signature is checked only through `slot` (the gated
 /// entries of `pigeon-crypto`): above the floor always, at or below it only for
-/// a list with a new tombstone (PS-397, spec 4.5).
+/// a list with a new tombstone (spec 4.5).
 ///
 /// # Errors
 ///
@@ -103,10 +102,7 @@ pub(super) fn decide(
     let Some(stored) = stored else {
         return first_list(record, keys, slot);
     };
-    let Some(format) = stored
-        .format
-        .ratchet(RecordFormat::of_received_device_list())
-    else {
+    let Some(format) = stored.format.ratchet(RecordFormat::of_received_record()) else {
         return Ok(Verdict::answer(PublishOutcome::FormatRefused));
     };
     let floor = stored.join.version();
@@ -132,11 +128,9 @@ fn first_list(
         Err(gated) => Ok(Verdict::answer(PublishOutcome::Invalid(refused_or_busy(
             gated,
         )?))),
-        Ok(AcceptOutcome::Accepted(join)) => Ok(accepted(
-            record,
-            join,
-            RecordFormat::of_received_device_list(),
-        )),
+        Ok(AcceptOutcome::Accepted(join)) => {
+            Ok(accepted(record, join, RecordFormat::of_received_record()))
+        }
         // Without a join nothing can be revived.
         Ok(AcceptOutcome::Conflict | AcceptOutcome::ConflictLearned(_)) => {
             Err(RecordStoreError::ImpossibleVerdict)
@@ -145,7 +139,7 @@ fn first_list(
 }
 
 /// A list above the floor: accepted, or refused as `CONFLICT` while its
-/// tombstones are learned (PS-343). A list found to be a `CONFLICT` holds its
+/// tombstones are learned. A list found to be a `CONFLICT` holds its
 /// permit too: the revival is found after the signatures (spec 4.5).
 fn above_the_floor(
     stored: &StoredList,
@@ -167,7 +161,7 @@ fn above_the_floor(
 }
 
 /// A list at or below the floor, an equal-version fork included: answered
-/// `STALE`, and its new tombstones are learned (PS-318). The gate is asked only
+/// `STALE`, and its new tombstones are learned. The gate is asked only
 /// for a list with a new tombstone, inside `learn_from_stale_gated`: a replay
 /// takes no permit.
 fn at_or_below_the_floor(

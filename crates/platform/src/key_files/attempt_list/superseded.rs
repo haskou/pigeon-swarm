@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The third writer of the attempt list: the name of a T1 item whose locator is
-//! about to go, listed with origin `0x02` (ADR 0008 section 2.10 "[PS-843]
-//! Superseded names"; card PS-843, holder SL-HOLD-PS843-r2 notes 2/6 W1 and 7/6).
-//!
-//! A locator of kind `0x10` that no longer opens the profile (a stray of a crash,
-//! or the old locator of a kind change away from T1) still names an item in the
-//! credential store. Before that file is removed, its name goes on the list, so
-//! the clean-up of `pigeon-store` removes the item and no item is ever left that
-//! nothing names (holder 3/6, the invariant).
-//!
-//! The rules, in order, each before the next:
-//!
-//! 1. the target must be the attempt list, else [`RecordAttemptError::WrongTarget`]
-//!    before any I/O;
-//! 2. the name must hold 1 to 4096 bytes, else [`RecordAttemptError::Malformed`]
-//!    before any I/O;
-//! 3. the file is read and decoded here, under the lock the target carries; a
-//!    malformed file or one above the cap is [`RecordAttemptError::Malformed`] and
-//!    stays byte for byte;
-//! 4. a name already listed with origin `0x02` is `Ok` with no write;
-//! 5. a name listed with origin `0x01` is rewritten in place to `0x02`, its
-//!    position kept, also in a full list. The rewrite is required: a T1 creation
-//!    whose final drop failed leaves its live name as `0x01`, and after a later
-//!    change away that name protected a durable wrap, so the remove-anyway of card
-//!    PS-969, which drops only `0x01` entries, must not be able to forget it;
-//! 6. a name not listed is appended with `0x02`, unless the list already holds
-//!    [`MAX_ATTEMPTS`] entries ([`RecordAttemptError::Full`], file byte-equal).
-//!
-//! The write goes only through the atomic write of this module (temporary file
-//! synced, renamed, directory synced), and `Ok` comes only after it returned. The
-//! caller decides that the name is superseded: in `pigeon-store` the one caller is
-//! `PlatformFiles`, handed a `SupersededName` that only the store helper that reads
-//! the locator of kind `0x10` mints (holder 2/6 W2).
+//! about to go, listed with origin `0x02` (ADR 0008 section 2.10), so the
+//! clean-up of `pigeon-store` removes it and no item is left unnamed. The
+//! rules, in order: the target is the attempt list
+//! ([`RecordAttemptError::WrongTarget`]) and the name holds 1 to 4096 bytes
+//! ([`RecordAttemptError::Malformed`]), both before any I/O; the file is read
+//! and decoded here under the lock, a malformed one left byte for byte; a
+//! `0x02` name is `Ok` with no write; a `0x01` name is rewritten in place to
+//! `0x02` (required: the remove-anyway drops only `0x01` entries and must not
+//! forget a name that protected a durable wrap); an unlisted name is appended,
+//! unless the list holds [`MAX_ATTEMPTS`] ([`RecordAttemptError::Full`]). Only
+//! the atomic write of this module writes, and `Ok` comes after it. The one
+//! caller is `PlatformFiles` of `pigeon-store`, with a `SupersededName`. Notes:
+//! ADR 0008 section 2.10.2, `attempt_list/superseded.rs`.
 
 use super::{
     AttemptEntry, AttemptOrigin, MAX_ATTEMPTS, RecordAttemptError, is_a_valid_name_length,

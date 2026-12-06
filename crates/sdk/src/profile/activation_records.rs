@@ -1,43 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two records the activation of a linked device writes next to the
-//! carried grants, in the same transaction (card PS-817; ADR 0025 sections
-//! 2.8.5 and 2.8.6):
+//! The two records the activation of a linked device writes next to the carried
+//! grants, in the same transaction (ADR 0025 sections 2.8.5 and 2.8.6):
 //!
-//! - `linking.listed.v1`, the version of the `DeviceList` that listed this
-//!   device when the linking ended. It is the floor of the listing check of
-//!   the publication tail: a node that serves an older list than the one that
-//!   listed the device is never taken as proof that the device is still
-//!   listed, not even after a restart that dropped the in-memory linking
-//!   ([`Profile::listing_seen_at_activation`]).
-//! - `linking.overflow.v1`, the count of the write grants that did not fit the
-//!   provisioning (ADR 0025 section 2.8.6, "Counting"). It exists only when
-//!   the provisioning announced more grants than it carried, and it is what
-//!   [`Profile::grants_pending`] reports: the new device never silently
-//!   lacks write permissions (requirement R14, "never silent"). The batch
-//!   reader of the overflow (card PS-721) counts against this record and
-//!   removes it when the set is complete.
+//! - `linking.listed.v1`: the version of the `DeviceList` that listed this device,
+//!   the floor of the listing check of the publication tail, so an older list is
+//!   never proof that the device is still listed ([`Profile::listing_seen_at_activation`]).
+//! - `linking.overflow.v1`: the count of write grants that did not fit the
+//!   provisioning, reported by [`Profile::grants_pending`] so the new device never
+//!   silently lacks permissions (requirement R14); the first message of a contact
+//!   gives the grant again (spec sections 3.2 and 3.8.11).
 //!
-//! # Layouts
-//!
-//! Both are public data inside `SQLCipher`, like the other bookkeeping
-//! records, and both are read strictly: any other length or format byte is
-//! refused whole, never read as "nothing to wait for".
-//!
-//! ```text
-//! linking.listed.v1    format (1) = 1 | version (8, BE, at least 1)                     9 bytes
-//! linking.overflow.v1  format (1) = 1 | initiator (32) | expected (4, BE)
-//!                      | received (4, BE)                                              41 bytes
-//! ```
-//!
-//! `initiator` is the sender device key hash (ADR 0025 section 2.8.2) of the
-//! device that sent the provisioning; only a batch from that device counts.
-//! `expected` is `total_grant_count - grant_count` and is at least 1;
-//! `received` is below `expected` while the record exists.
+//! Both are public data in `SQLCipher`, read strictly: any other length or
+//! format byte is refused whole. `linking.listed.v1` is 9 bytes (format 1,
+//! version BE at least 1); `linking.overflow.v1` is 41 bytes (format 1,
+//! initiator hash 32, expected 4 at least 1, received 4 below expected).
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
 use pigeon_store::{database::Transaction, error::StoreError};
 
-use super::{Profile, ProfileError};
+use super::{Profile, ProfileError, StoredRecord};
 
 /// The name of the record of the listing version.
 pub(crate) const LISTED_RECORD: &str = "linking.listed.v1";
@@ -54,18 +36,22 @@ const LISTED_LEN: usize = 1 + 8;
 /// Length of `linking.overflow.v1`: ADR 0025 section 2.8.6, "exactly 41 bytes".
 const OVERFLOW_LEN: usize = 1 + DEVICE_ADDRESS_HASH_LEN + 4 + 4;
 
-/// Whether write permissions are still arriving at this device from the
-/// device that linked it (ADR 0025 section 2.8.6, "What the user sees").
-/// Public data. New variants may be added.
+/// Whether the provisioning that linked this device left write grants out
+/// (ADR 0025 section 2.8.6, "What the user sees"). This version does not send
+/// or read the overflow batches, so nothing more arrives from the device that
+/// linked this one: each missing grant comes back by the first-message path
+/// (spec section 3.8.11). Public data. New variants may be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GrantsPending {
-    /// No count is open: the provisioning carried every grant, the overflow
-    /// batches completed the set, or the user dismissed the notice.
+    /// No count is open: the provisioning carried every grant, or the user
+    /// dismissed the notice.
     Complete,
-    /// The provisioning carried fewer grants than the account holds.
-    /// `received` of `expected` grants of the overflow have arrived; the
-    /// others come in batches from the device that linked this one.
+    /// The provisioning carried fewer grants than the account holds: the
+    /// count of `expected` grants of the overflow is open, with `received`
+    /// of them counted. No overflow batch is sent or read in this version, so
+    /// `received` stays 0; the contacts of the missing grants are reached by a
+    /// first message (spec section 3.8.11).
     Arriving {
         /// Grants of the overflow that arrived and were counted.
         received: u32,
@@ -75,6 +61,37 @@ pub enum GrantsPending {
     /// A count record exists and cannot be read as exactly what the SDK
     /// writes. It is shown as incomplete, never as complete.
     Incomplete,
+}
+
+/// The version of the `DeviceList` that listed this device, as
+/// `linking.listed.v1` stores it. It has the one encoding and the one strict
+/// decoding of the record, like [`OverflowCount`], so the activation, the
+/// reader and the tests share one layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListedVersion(u64);
+
+impl ListedVersion {
+    fn encode(self) -> Vec<u8> {
+        let mut record = RecordWriter::new(FORMAT);
+        record.put_u64(self.0);
+        record.finish()
+    }
+
+    /// `None` for anything but exactly the layout above, or a version of 0
+    /// (no `DeviceList` has version 0, so the SDK never writes it). A
+    /// fixed-width layout has one encoding, so the exact length and the format
+    /// byte are its canonical gate.
+    fn decode(record: &[u8]) -> Option<Self> {
+        let version = Self::parse(record).ok()?;
+        (version.0 > 0).then_some(version)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open_exact(record, FORMAT, LISTED_LEN)?;
+        let version = Self(reader.u64()?);
+        reader.finish()?;
+        Ok(version)
+    }
 }
 
 /// The count of the overflow a provisioning announced.
@@ -96,37 +113,32 @@ impl OverflowCount {
         }
     }
 
-    fn encode(&self) -> [u8; OVERFLOW_LEN] {
-        let mut record = [0_u8; OVERFLOW_LEN];
-        let (head, rest) = record.split_at_mut(1);
-        head[0] = FORMAT;
-        let (initiator, rest) = rest.split_at_mut(DEVICE_ADDRESS_HASH_LEN);
-        initiator.copy_from_slice(&self.initiator);
-        let (expected, received) = rest.split_at_mut(4);
-        expected.copy_from_slice(&self.expected.to_be_bytes());
-        received.copy_from_slice(&self.received.to_be_bytes());
-        record
+    fn encode(&self) -> Vec<u8> {
+        let mut record = RecordWriter::new(FORMAT);
+        record.put(&self.initiator);
+        record.put_u32(self.expected);
+        record.put_u32(self.received);
+        record.finish()
     }
 
     /// `None` for anything but exactly the layout above, a zero `expected`, or
     /// a `received` that is not below `expected` (a record the SDK removes
-    /// instead of writing).
+    /// instead of writing). The exact length and the format byte are the
+    /// canonical gate of this fixed-width layout.
     fn decode(record: &[u8]) -> Option<Self> {
-        let record: &[u8; OVERFLOW_LEN] = record.try_into().ok()?;
-        let (&format, rest) = record.split_first()?;
-        let (initiator, rest) = rest.split_first_chunk::<DEVICE_ADDRESS_HASH_LEN>()?;
-        let (expected, rest) = rest.split_first_chunk::<4>()?;
-        let (received, _) = rest.split_first_chunk::<4>()?;
+        let count = Self::parse(record).ok()?;
+        (count.expected > 0 && count.received < count.expected).then_some(count)
+    }
+
+    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
+        let mut reader = RecordReader::open_exact(record, FORMAT, OVERFLOW_LEN)?;
         let count = Self {
-            initiator: *initiator,
-            expected: u32::from_be_bytes(*expected),
-            received: u32::from_be_bytes(*received),
+            initiator: reader.array()?,
+            expected: reader.u32()?,
+            received: reader.u32()?,
         };
-        let canonical = format == FORMAT
-            && count.expected > 0
-            && count.received < count.expected
-            && count.encode() == *record;
-        canonical.then_some(count)
+        reader.finish()?;
+        Ok(count)
     }
 }
 
@@ -164,10 +176,11 @@ impl ActivationRecords {
     /// database of this activation: a record that is already there means it is
     /// not, and the write fails.
     pub(crate) fn write(&self, transaction: &Transaction<'_>) -> Result<(), StoreError> {
-        let mut listed = [0_u8; LISTED_LEN];
-        listed[0] = FORMAT;
-        listed[1..].copy_from_slice(&self.listed_version.to_be_bytes());
-        insert(transaction, LISTED_RECORD, &listed)?;
+        insert(
+            transaction,
+            LISTED_RECORD,
+            &ListedVersion(self.listed_version).encode(),
+        )?;
         if let Some(overflow) = &self.overflow {
             insert(transaction, OVERFLOW_RECORD, &overflow.encode())?;
         }
@@ -179,43 +192,28 @@ fn insert(transaction: &Transaction<'_>, name: &str, value: &[u8]) -> Result<(),
     if transaction.put_if_absent(name, value)? {
         Ok(())
     } else {
-        Err(StoreError::DatabaseFile)
+        Err(StoreError::StorageMissingOrPresent)
     }
 }
 
 impl Profile {
-    /// The version of the `DeviceList` that listed this device when its
-    /// linking ended: the floor of the listing check of
-    /// [`resume_new_device_keys`](crate::new_device_draft::resume_new_device_keys).
-    /// `None` for a profile that no linking activated.
-    ///
-    /// # Errors
-    /// [`ProfileError::ListingVersionMalformed`] for a record that is not
-    /// exactly what the activation writes; [`ProfileError::Store`] when it
-    /// cannot be read.
+    /// The version of the `DeviceList` that listed this device when its linking
+    /// ended: the floor of the listing check of `resume_new_device_keys`;
+    /// `None` for a profile no linking activated. Errors:
+    /// `StoredRecordMalformed` (`ListingVersion`), `Store`.
     pub(crate) fn listing_seen_at_activation(&self) -> Result<Option<u64>, ProfileError> {
         let Some(record) = self.database.get(LISTED_RECORD)? else {
             return Ok(None);
         };
-        let malformed = || ProfileError::ListingVersionMalformed;
-        let (&format, version) = record.split_first().ok_or_else(malformed)?;
-        let version = <[u8; 8]>::try_from(version).map_err(|_| malformed())?;
-        let version = u64::from_be_bytes(version);
-        if record.len() == LISTED_LEN && format == FORMAT && version > 0 {
-            Ok(Some(version))
-        } else {
-            Err(malformed())
-        }
+        ListedVersion::decode(&record)
+            .map(|listed| Some(listed.0))
+            .ok_or_else(|| StoredRecord::ListingVersion.malformed())
     }
 
-    /// Whether write permissions are still arriving from the device that
-    /// linked this one (ADR 0025 section 2.8.6, "What the user sees"): the
-    /// provisioning carried fewer grants than the account holds and the
-    /// overflow has not completed the count. A record that cannot be read is
-    /// [`GrantsPending::Incomplete`], never [`GrantsPending::Complete`].
-    ///
-    /// The time limit of the notice (`LV13` after activation) belongs to the
-    /// reader of the batches (card PS-721); this call reports the record.
+    /// Whether the provisioning that linked this device left write grants out
+    /// (ADR 0025 section 2.8.6). A record that cannot be read is `Incomplete`,
+    /// never `Complete`; the missing grants come by the first-message path
+    /// (spec 3.8.11).
     ///
     /// # Errors
     /// [`ProfileError::Store`] when the record cannot be read.
@@ -242,9 +240,7 @@ impl Profile {
     /// Plants the listing record of an activation at `version`.
     #[cfg(test)]
     pub(crate) fn plant_listing_seen_at_activation(&self, version: u64) {
-        let mut record = vec![FORMAT];
-        record.extend_from_slice(&version.to_be_bytes());
-        self.plant_record(LISTED_RECORD, &record);
+        self.plant_record(LISTED_RECORD, &ListedVersion(version).encode());
     }
 
     /// Removes the listing record, as a profile no linking activated lacks it.

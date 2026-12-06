@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Workspace clippy configuration (PS-111, PS-748). Test code may unwrap and
+# Workspace clippy configuration. Test code may unwrap and
 # expect; the production path may not (`unwrap_used` / `expect_used` are denied
 # in the root Cargo.toml). Only these two keys live here: clippy reads the
 # nearest `clippy.toml` only, so every workspace member has a file of its own

@@ -6,7 +6,7 @@
 # flow.sh, the parsers of parse.sh, `pass` and `fail`.
 
 # f01_check_created <directory>: the assertions of the successful run; sets
-# F01_SEED.
+# F01_SEED (64 characters) and F01_CHECKED (80, with the check letters).
 f01_check_created() {
   cc_dir=$1
   cc_out=$(cat "$cc_dir/stdout")
@@ -16,6 +16,9 @@ f01_check_created() {
   # shellcheck disable=SC2034 # F01_SEED is read by f01_run in flow.sh
   if F01_SEED=$(f01_seed "$cc_out"); then pass "F01: the seed was shown once, as 16 numbered groups"
   else fail "F01: standard output holds no single grid of 16 seed groups"; F01_SEED=""; fi
+  # shellcheck disable=SC2034 # F01_CHECKED is read by f01_run in flow.sh
+  if F01_CHECKED=$(f01_checked_seed "$cc_out"); then pass "F01: every group of the seed was shown with its check letter"
+  else fail "F01: standard output holds no single grid of 16 groups with check letters"; F01_CHECKED=""; fi
   if cc_id=$(f01_account_id "$cc_out"); then pass "F01: the CLI printed the account id"
   else fail "F01: standard output has no valid account-id line"; cc_id=""; fi
   F01_ACCOUNT_ONE=$cc_id
@@ -90,13 +93,19 @@ f01_check_recovered() {
     fail "F01: the first run's seed or account id is missing, the recovery cannot run"
     return 0
   fi
-  f01_recover "$F01_DIR/run-recover" recovered.db "$F01_SEED_ONE"
+  if [ -z "$F01_CHECKED_ONE" ]; then
+    fail "F01: the first run's seed with its check letters is missing, the recovery cannot run"
+    return 0
+  fi
+  # The seed as it was written down: with its check letters.
+  f01_recover "$F01_DIR/run-recover" recovered.db "$F01_CHECKED_ONE"
   cr_out=$(cat "$F01_DIR/run-recover/stdout")
   if [ "$F01_RC" -eq 0 ] && [ "$(f01_account_id "$cr_out")" = "$F01_ACCOUNT_ONE" ] \
     && printf '%s\n' "$cr_out" | grep -q '^device-id 2$'; then
     pass "F01: recover brought the account to a second profile as device 2"
   else fail "F01: recover did not print the first account id and device-id 2 (exit $F01_RC, $F01_DIR/run-recover)"; fi
 
+  f01_check_substitution_refused
   f01_recover "$F01_DIR/run-recover-again" recovered.db "$F01_SEED_ONE"
   if [ "$F01_RC" -ne 0 ] && grep -q 'a profile already exists' "$F01_DIR/run-recover-again/stderr"; then
     pass "F01: a second recovery on the same path is refused"
@@ -109,11 +118,34 @@ message"
   else fail "F01: send on the recovered profile did not reach the card (exit $F01_RC, $F01_DIR/probe-recovered)"; fi
 }
 
-# f01_check_profiles <directory>: both runs left a profile (two files with
-# content), so the scan of the profile files reads something.
+# f01_check_substitution_refused: a seed with one wrong character in group 7 is
+# refused by its check letter, naming the group, before any node is asked: no
+# account id, and no profile (f01_check_profiles looks for its files). Sets
+# F01_SUBSTITUTED, a canary of the scan.
+f01_check_substitution_refused() {
+  F01_SUBSTITUTED=$(f01_with_a_substitution "$F01_CHECKED_ONE" 7) || F01_SUBSTITUTED=""
+  f01_recover "$F01_DIR/run-recover-substituted" substituted.db "$F01_SUBSTITUTED"
+  if [ "$F01_RC" -eq 0 ]; then
+    fail "F01: a substituted seed was not refused (exit 0, $F01_DIR/run-recover-substituted)"
+  elif ! grep -q 'the check letter does not match in the seed groups 7 (counted from 1)' "$F01_DIR/run-recover-substituted/stderr"; then
+    fail "F01: the refusal of a substituted seed does not name group 7 (exit $F01_RC, $F01_DIR/run-recover-substituted/stderr)"
+  elif f01_account_id "$(cat "$F01_DIR/run-recover-substituted/stdout")" >/dev/null; then
+    fail "F01: a refused substituted seed still printed an account id ($F01_DIR/run-recover-substituted/stdout)"
+  else
+    pass "F01: a seed with a wrong character is refused by its check letter and names group 7"
+  fi
+}
+
+# f01_check_profiles <directory>: both runs and the recovery left a profile
+# (two files with content), so the scan of the profile files reads something;
+# the refused recovery of step 4b left no file at all.
 f01_check_profiles() {
   for cp_name in public.db other.db recovered.db; do
     if ck_profile_files_ok "$1" "$cp_name"; then pass "F01: the profile volume holds $cp_name and $cp_name.rootkey"
     else fail "F01: the profile volume lacks $cp_name or $cp_name.rootkey (a scan of it would prove nothing)"; fi
   done
+  cp_left=$(find "$1" -name 'substituted.db*') \
+    || { fail "F01: cannot list the collected profile volume $1 (reason above)"; return 0; }
+  if [ -z "$cp_left" ]; then pass "F01: the refused substituted seed left no profile file on the volume"
+  else fail "F01: the refused substituted seed left files on the volume: $(printf '%s' "$cp_left" | tr '\n' ' ')"; fi
 }

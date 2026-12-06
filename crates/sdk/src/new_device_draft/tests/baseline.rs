@@ -6,53 +6,45 @@
 //! the activation transaction (the staging database). Real keys, real
 //! signatures, real `SQLCipher` files.
 
+use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
+use crate::profile::{environment::ProfileEnvironment, own_observation::OwnDeviceNoticeKind};
 use pigeon_crypto::{
-    account::AccountId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{
-        AccountKeys, RecordSigner,
-        device_list::{DeviceSet, VerifiedDeviceList, observation::notice::OwnDeviceNoticeKind},
+        RecordSigner,
+        device_list::{DeviceSet, VerifiedDeviceList},
     },
     seed::Seed,
 };
 
 use super::{
-    activation::{LISTED_VERSION, activate_facts, database_path, device, listed},
-    drafted, seed,
+    activation::{LISTED_VERSION, account_of, activate_facts, database_path, device, listed},
+    drafted, network, seed,
 };
 use crate::{
-    kdf_slots::exclusive_memory_lock,
     new_device_draft::activate::LinkedFacts,
     profile::{Profile, own_observation::OwnDeviceEvent},
 };
 
-const PASSWORD: &str = "a password for the new device";
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     loop {
-        let candidate = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() > key.serialize() {
             return candidate;
         }
     }
 }
 
-fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList, AccountKeys) {
+/// The list of `devices` at `version`, signed for the account of `seed`, with
+/// the bytes it verified from.
+fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList, Vec<u8>) {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let bytes = crate::test_signing::device_list(&signer, version, devices).unwrap();
-    let keys = signer.keys().clone();
-    (
-        VerifiedDeviceList::verify(&bytes, &keys, None).unwrap(),
-        keys,
-    )
-}
-
-fn account_of(seed: &Seed) -> AccountId {
-    AccountId::of(&seed.identity().unwrap().public_key().unwrap())
+    let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
+    (list, bytes)
 }
 
 /// A relink: the old device key `old` (larger than the new key) was revoked
@@ -64,35 +56,43 @@ struct Relink {
     old: DeviceAuthPublicKey,
     provisioning: VerifiedDeviceList,
     activation: VerifiedDeviceList,
+    activation_bytes: Vec<u8>,
+    identity_doc: Vec<u8>,
     existing: DeviceAuthPublicKey,
 }
 
 fn relink(extra_at_activation: Option<DeviceAuthPublicKey>) -> Relink {
     let drafted = drafted();
     let seed = seed();
-    let new_key = *drafted.draft.device_key();
-    let old = key_larger_than(&new_key);
-    let existing = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let new_key = drafted.draft.device_key();
+    let old = key_larger_than(new_key.as_crypto());
+    let existing = pigeon_crypto::mothers::device_auth_public_key();
     let mut provisioned = DeviceSet::new();
     provisioned.add(device(1), existing).unwrap();
     provisioned.add(device(2), old).unwrap();
     provisioned.revoke(&old).unwrap();
     let mut activated = provisioned.clone();
-    activated.add(device(2), new_key).unwrap();
+    activated.add(device(2), new_key.to_crypto()).unwrap();
     if let Some(sneaked) = extra_at_activation {
         activated.add(device(3), sneaked).unwrap();
     }
     let (provisioning, _) = signed(&seed, LISTED_VERSION - 1, &provisioned);
-    let (activation, _) = signed(&seed, LISTED_VERSION, &activated);
+    let (activation, activation_bytes) = signed(&seed, LISTED_VERSION, &activated);
+    let identity_doc = {
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        signer
+            .identity_doc(1, vec![network(b"public")], None)
+            .unwrap()
+    };
     Relink {
         drafted,
         seed,
         old,
         provisioning,
         activation,
+        activation_bytes,
+        identity_doc,
         existing,
     }
 }
@@ -102,6 +102,8 @@ impl Relink {
         let facts = LinkedFacts {
             provisioning_list: &self.provisioning,
             activation_list: &self.activation,
+            identity_doc_bytes: &self.identity_doc,
+            activation_list_bytes: &self.activation_bytes,
             ..listed(&self.drafted, &self.seed, device(2))
         };
         activate_facts(&self.drafted, &facts, &database_path(directory)).unwrap()
@@ -149,10 +151,12 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
     let set_before = profile.observed_device_set(&account_id).unwrap();
     drop(profile);
 
-    let reopened = {
-        let _slot = exclusive_memory_lock();
-        Profile::open(&database_path(&directory), PASSWORD.as_bytes()).unwrap()
-    };
+    let reopened = Profile::open_existing_in(
+        &database_path(&directory),
+        PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap();
 
     let after = reopened.observation_anchor(&account_id).unwrap().unwrap();
     assert_eq!(after, before);
@@ -167,10 +171,7 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
 #[test]
 fn a_key_anyone_else_listed_between_provisioning_and_activation_raises_a_notice_at_activation() {
     let directory = tempfile::tempdir().unwrap();
-    let sneaked = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let sneaked = pigeon_crypto::mothers::device_auth_public_key();
     let scene = relink(Some(sneaked));
 
     let profile = scene.activate(&directory);
@@ -178,7 +179,13 @@ fn a_key_anyone_else_listed_between_provisioning_and_activation_raises_a_notice_
     let pending = profile.pending_own_device_notices().unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].notice().kind(), OwnDeviceNoticeKind::DeviceAdded);
-    assert_eq!(pending[0].notice().key(), Some((device(3), sneaked)));
+    assert_eq!(
+        pending[0].notice().key(),
+        Some((
+            SdkDeviceId::from_crypto(device(3)),
+            SdkDeviceAuthPublicKey::from_crypto(sneaked)
+        ))
+    );
     let mut events = profile.own_device_events().unwrap();
     assert!(matches!(
         events.try_next(),

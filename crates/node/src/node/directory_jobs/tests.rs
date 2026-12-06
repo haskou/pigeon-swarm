@@ -1,26 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The job slots of the directory (PS-397, spec 4.5, holder cases 42 to 45).
+//! The job slots of the directory (spec 4.5).
 
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
-use super::{DirectoryJobs, JobClass, JobSlots, run_blocking};
+use super::{DirectoryJobs, Finished, JobClass, JobSlots, ResponseHold, run_blocking};
+use crate::config::DirectoryBudgets;
 use crate::directory::test_support::{
     Account, Device, Fixture, fetch, open_admission, publish, service_over_profiles,
 };
 use crate::directory::{Admitted, PublishShares};
 use crate::records::gate_tests::support::{Saturated, gate_of};
 
+mod budget_tests;
+
 /// A job bound small enough to fill in a test.
 const BOUND: usize = 3;
 
+/// The default byte budgets of the directory: 32 MiB each, which no test of
+/// another subject fills.
+fn budgets() -> DirectoryBudgets {
+    DirectoryBudgets::new(32, 32).unwrap()
+}
+
+/// A reserve of one small answer of `jobs`, for a test that spawns a job by hand.
+fn hold(jobs: &DirectoryJobs<()>) -> ResponseHold {
+    jobs.responses
+        .try_reserve(
+            None,
+            pigeon_proto::directory::limits::MAX_SMALL_RESPONSE_BYTES,
+        )
+        .unwrap()
+}
+
 /// The longest the test waits for an answer that must come at once. The wait
-/// ends when the answer arrives, so this only stops a hang.
-const HANG_GUARD: Duration = Duration::from_secs(30);
+/// ends when the answer arrives, so this only stops a hang. It is under the
+/// timeout of a mutant run (20 s), so a mutant that never answers fails a test
+/// instead of timing the run out.
+const HANG_GUARD: Duration = Duration::from_secs(5);
+
+/// The next answer that `jobs` finished, which must come within [`HANG_GUARD`];
+/// the failure names `what` was waited for.
+async fn next_answer<C: Send + 'static>(jobs: &mut DirectoryJobs<C>, what: &str) -> Finished<C> {
+    tokio::time::timeout(HANG_GUARD, jobs.next_finished())
+        .await
+        .unwrap_or_else(|_| panic!("hang guard: {what}"))
+        .expect("the job channel closed")
+}
 
 fn publish_request() -> DirectoryRequest {
     DirectoryRequest::PublishRecord {
@@ -87,7 +117,7 @@ fn a_fetch_is_served_while_publish_jobs_are_full() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_threads() {
-    let mut jobs = DirectoryJobs::<()>::none(BOUND);
+    let mut jobs = DirectoryJobs::<()>::none(BOUND, &budgets());
     let mut releases = Vec::new();
     for _ in 0..BOUND {
         let slot = jobs.slots.try_take(JobClass::Publish).unwrap();
@@ -95,7 +125,7 @@ async fn a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_thread
         releases.push(release);
         // A publish that waits on a real blocking thread, as one waits for the
         // verification gate or for the database writer.
-        jobs.spawn(slot, (), move || {
+        jobs.spawn(slot, hold(&jobs), (), move || {
             let _ = parked.recv();
             Some(DirectoryResponse::stale(1))
         });
@@ -103,7 +133,9 @@ async fn a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_thread
     assert!(jobs.slots.try_take(JobClass::Publish).is_none());
 
     let fetch_slot = jobs.slots.try_take(JobClass::Fetch).unwrap();
-    jobs.spawn(fetch_slot, (), || Some(DirectoryResponse::stale(2)));
+    jobs.spawn(fetch_slot, hold(&jobs), (), || {
+        Some(DirectoryResponse::stale(2))
+    });
 
     let first = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
         .await
@@ -113,18 +145,18 @@ async fn a_fetch_is_served_while_publish_jobs_are_parked_on_real_blocking_thread
     // Unpark the publishes and let them end, so that nothing outlives the test.
     drop(releases);
     for _ in 0..BOUND {
-        let finished = jobs.next_finished().await.unwrap();
+        let finished = next_answer(&mut jobs, "an unparked publish").await;
         assert_eq!(finished.response, Some(DirectoryResponse::stale(1)));
     }
 }
 
 #[tokio::test]
 async fn a_job_slot_returns_when_the_loop_took_the_answer() {
-    let mut jobs = DirectoryJobs::<()>::none(1);
+    let mut jobs = DirectoryJobs::<()>::none(1, &budgets());
     let slot = jobs.slots.try_take(JobClass::Publish).unwrap();
-    jobs.spawn(slot, (), || Some(DirectoryResponse::stale(1)));
+    jobs.spawn(slot, hold(&jobs), (), || Some(DirectoryResponse::stale(1)));
 
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the answer that returns the slot").await;
 
     // The work is over and its answer is here, but the loop has not sent it:
     // the slot is still out.
@@ -135,11 +167,13 @@ async fn a_job_slot_returns_when_the_loop_took_the_answer() {
 
 #[tokio::test]
 async fn a_job_that_panics_gives_its_slot_back() {
-    let mut jobs = DirectoryJobs::<()>::none(1);
+    let mut jobs = DirectoryJobs::<()>::none(1, &budgets());
     let slot = jobs.slots.try_take(JobClass::Publish).unwrap();
-    jobs.spawn(slot, (), || panic!("a store broke an invariant"));
+    jobs.spawn(slot, hold(&jobs), (), || {
+        panic!("a store broke an invariant")
+    });
 
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the answer of the job that panics").await;
 
     assert_eq!(
         finished.response,
@@ -148,6 +182,22 @@ async fn a_job_that_panics_gives_its_slot_back() {
     );
     drop(finished);
     assert!(jobs.slots.try_take(JobClass::Publish).is_some());
+}
+
+/// The drop summary counts a refused read only when the node serves
+/// `/pigeon/directory/0` (`node.rs`), so `serves` must say `true` with a service
+/// and `false` without one.
+#[test]
+fn a_node_serves_the_directory_protocol_exactly_when_it_has_a_service() {
+    let mut jobs = DirectoryJobs::<()>::none(1, &budgets());
+    assert!(!jobs.serves(), "a node with no service serves nothing");
+    let node = Fixture::with_gate_and_share(
+        open_admission(10),
+        gate_of(1, 1),
+        NonZeroUsize::new(1).unwrap(),
+    );
+    jobs.serve(node.service.clone());
+    assert!(jobs.serves(), "a node with a service serves the protocol");
 }
 
 #[test]
@@ -173,7 +223,7 @@ fn each_kind_of_request_has_the_class_of_its_work() {
         (fetch_request(), JobClass::Fetch),
         (
             DirectoryRequest::FetchBundle {
-                account_id: alice.id(),
+                account_id: alice.account_id_bytes(),
                 device_id: 1,
             },
             JobClass::Fetch,
@@ -204,6 +254,16 @@ fn node_with_share(
     share: usize,
     bound: usize,
 ) -> (Fixture, DirectoryJobs<()>, Account) {
+    node_with_budgets(gate, share, bound, &budgets())
+}
+
+/// As [`node_with_share`], with the byte budgets `budgets`.
+fn node_with_budgets(
+    gate: &std::sync::Arc<pigeon_crypto::signature_gate::VerificationGate>,
+    share: usize,
+    bound: usize,
+    budgets: &DirectoryBudgets,
+) -> (Fixture, DirectoryJobs<()>, Account) {
     let node = Fixture::with_gate_and_share(
         open_admission(10),
         gate.clone(),
@@ -211,7 +271,7 @@ fn node_with_share(
     );
     let alice = Account::alice();
     node.admit(&alice);
-    let mut jobs = DirectoryJobs::<()>::none(bound);
+    let mut jobs = DirectoryJobs::<()>::none(bound, budgets);
     jobs.serve(node.service.clone());
     (node, jobs, alice)
 }
@@ -227,6 +287,7 @@ async fn a_share_returns_with_the_job_slot() {
     jobs.start(
         own,
         publish(RecordKind::Profile, alice.profile(1, "Alice")),
+        None,
         (),
     );
 
@@ -241,6 +302,7 @@ async fn a_share_returns_with_the_job_slot() {
     jobs.start(
         own,
         publish(RecordKind::Profile, alice.profile(2, "Alice")),
+        None,
         (),
     );
     assert_eq!(shares_of(&node).in_flight_of(own.source), 1);
@@ -261,9 +323,11 @@ async fn a_job_that_panics_gives_its_share_back() {
         .try_take(JobClass::Publish)
         .unwrap()
         .holding(share);
-    jobs.spawn(slot, (), || panic!("a store broke an invariant"));
+    jobs.spawn(slot, hold(&jobs), (), || {
+        panic!("a store broke an invariant")
+    });
 
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the answer of the publish that panics").await;
 
     assert_eq!(
         finished.response,
@@ -278,11 +342,12 @@ async fn a_job_that_panics_gives_its_share_back() {
 async fn the_publish_over_the_share_takes_no_job_slot() {
     let gate = gate_of(1, 4);
     let (_node, mut jobs, alice) = node_with_share(&gate, 1, 2);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let own = Fixture::requester(2);
     jobs.start(
         own,
         publish(RecordKind::Profile, alice.profile(1, "Alice")),
+        None,
         (),
     );
     wait_until("the first publish is parked", || {
@@ -293,6 +358,7 @@ async fn the_publish_over_the_share_takes_no_job_slot() {
     jobs.start(
         own,
         publish(RecordKind::Profile, alice.profile(2, "Alice")),
+        None,
         (),
     );
 
@@ -310,9 +376,9 @@ async fn the_publish_over_the_share_takes_no_job_slot() {
 async fn a_prefix_at_its_share_adds_nothing_to_the_wait_queue() {
     let gate = gate_of(1, 4);
     let (_node, mut jobs, alice) = node_with_share(&gate, 1, ROOMY_BOUND);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let profile = |version: u64| publish(RecordKind::Profile, alice.profile(version, "Alice"));
-    jobs.start(Fixture::requester(2), profile(1), ());
+    jobs.start(Fixture::requester(2), profile(1), None, ());
     wait_until("the first publish is queued", || {
         gate.queued_for_tests() == 1
     })
@@ -321,12 +387,12 @@ async fn a_prefix_at_its_share_adds_nothing_to_the_wait_queue() {
     // A flood from the same prefix: none of it reaches the queue (a dropped
     // request starts no thread, so the count is final when `start` returns).
     for version in 2..10 {
-        jobs.start(Fixture::requester(2), profile(version), ());
+        jobs.start(Fixture::requester(2), profile(version), None, ());
     }
     assert_eq!(gate.queued_for_tests(), 1, "the flood reached the queue");
 
     // Another prefix is queued behind it and answered.
-    jobs.start(Fixture::requester(3), profile(10), ());
+    jobs.start(Fixture::requester(3), profile(10), None, ());
     wait_until("the other prefix is queued", || {
         gate.queued_for_tests() == 2
     })
@@ -342,13 +408,14 @@ async fn a_prefix_at_its_share_adds_nothing_to_the_wait_queue() {
 
 #[tokio::test]
 async fn a_publish_the_job_bound_refuses_gives_its_share_back() {
-    let (node, jobs, alice) = node_with_share(&gate_of(8, 8), 2, 1);
+    let (node, mut jobs, alice) = node_with_share(&gate_of(8, 8), 2, 1);
     let _full = jobs.slots.try_take(JobClass::Publish).unwrap();
     let own = Fixture::requester(2);
 
     jobs.start(
         own,
         publish(RecordKind::Profile, alice.profile(1, "Alice")),
+        None,
         (),
     );
 
@@ -360,11 +427,12 @@ async fn a_publish_the_job_bound_refuses_gives_its_share_back() {
 async fn a_fetch_is_served_while_every_permit_and_the_whole_share_are_held() {
     let gate = gate_of(1, 1);
     let (_node, mut jobs, alice) = node_with_share(&gate, 1, ROOMY_BOUND);
-    let held = Saturated::of(&gate, 1, 0, &alice.keys(), &alice.profile(1, "holder"));
+    let held = Saturated::of(&gate, 1, 0, alice.keys(), &alice.profile(1, "holder"));
     let own = Fixture::requester(2);
     jobs.start(
         own,
         publish(RecordKind::Profile, alice.profile(1, "Alice")),
+        None,
         (),
     );
     wait_until("the publish holds the share and waits", || {
@@ -372,7 +440,7 @@ async fn a_fetch_is_served_while_every_permit_and_the_whole_share_are_held() {
     })
     .await;
 
-    jobs.start(own, fetch(RecordKind::IdentityDoc, &alice), ());
+    jobs.start(own, fetch(RecordKind::IdentityDoc, &alice), None, ());
 
     let first = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
         .await
@@ -410,12 +478,12 @@ impl crate::records::profile::ProfileStore for PanickingProfiles {
 async fn a_store_that_panics_answers_internal_and_frees_the_slot() {
     let (service, shares, _files) =
         service_over_profiles(std::sync::Arc::new(PanickingProfiles), NonZeroUsize::MIN);
-    let mut jobs = DirectoryJobs::<()>::none(1);
+    let mut jobs = DirectoryJobs::<()>::none(1, &budgets());
     jobs.serve(service);
     let own = Fixture::requester(2);
 
-    jobs.start(own, publish(RecordKind::Profile, vec![1, 2, 3]), ());
-    let finished = jobs.next_finished().await.unwrap();
+    jobs.start(own, publish(RecordKind::Profile, vec![1, 2, 3]), None, ());
+    let finished = next_answer(&mut jobs, "the answer of the store that panics").await;
 
     // The panic is answered, not dropped, and the share and the job slot are
     // still out until the loop has taken the answer, then both are free.

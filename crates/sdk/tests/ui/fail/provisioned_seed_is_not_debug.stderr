@@ -1,0 +1,8 @@
+error[E0277]: `ProvisionedSeed<'_>` doesn't implement `Debug`
+ --> tests/ui/fail/provisioned_seed_is_not_debug.rs:6:14
+  |
+6 |     format!("{seed:?}")
+  |              ^^^^^^^^ `ProvisionedSeed<'_>` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `ProvisionedSeed<'_>`
+  = note: required for `&ProvisionedSeed<'_>` to implement `Debug`

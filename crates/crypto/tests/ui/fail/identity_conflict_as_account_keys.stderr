@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/identity_conflict_as_account_keys.rs:7:47
+  |
+7 |     let _ = VerifiedDeviceList::verify(bytes, &proof, None);
+  |             --------------------------        ^^^^^^ expected `&AccountKeys`, found `&IdentityConflict`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&AccountKeys`
+             found reference `&IdentityConflict`
+note: associated function defined here
+ --> src/identity_records/device_list.rs
+  |
+  |     pub fn verify(
+  |            ^^^^^^

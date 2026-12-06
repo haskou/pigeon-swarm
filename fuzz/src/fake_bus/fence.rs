@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fence of [`super::FakeBus::finish`] and the strays of O10 (holder SL-HOLD-PS958-r3, note 2/4):
-//! the bus accepts connections one at a time in the order they came, so once it answered a fence
-//! connection opened after the port call returned, every stray opened before is counted. The fence
-//! also waits until the bus closed its side of the fence: the answer alone reaches the harness while
-//! the bus still holds that descriptor, and a count of the descriptors of the process taken then is one
-//! too many.
+//! The fence of [`super::FakeBus::finish`] and the strays of O10: the bus accepts connections one at a
+//! time in the order they came, so once it answered a fence connection opened after the port call
+//! returned, every stray opened before is counted. The fence also waits until the bus closed its side
+//! of the fence: the answer alone reaches the harness while the bus still holds that descriptor, and a
+//! count of the descriptors of the process taken then is one too many.
 
 use std::io::Read;
 use std::net::Shutdown;
@@ -16,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::{Shared, send_all};
 use crate::breach::harness_fault;
 use crate::environment::bus_name_of_this_process;
+use crate::signals::connect_past_signals;
 
 /// What the fence connection of [`FakeBus::finish`] sends first. A `zbus` client sends a NUL byte
 /// first (`connection/handshake/common.rs`, `write_commands`), so no client of the adapter starts so.
@@ -45,7 +45,7 @@ pub(super) fn fence(shared: &Shared, timeout: Duration) {
     let started = Instant::now();
     let closed_before = *shared.closed_fences();
     let answered = SocketAddr::from_abstract_name(bus_name_of_this_process())
-        .and_then(|address| UnixStream::connect_addr(&address))
+        .and_then(|address| connect_past_signals(&address))
         .and_then(|stream| {
             stream.set_read_timeout(Some(timeout))?;
             stream.set_write_timeout(Some(timeout))?;
@@ -83,7 +83,7 @@ fn wait_until_the_bus_closed_the_fence(shared: &Shared, closed_before: usize, le
 /// drops it: the stray of a reconnect, for the cases of O10.
 pub fn connect_a_stray_client() {
     let opened = SocketAddr::from_abstract_name(bus_name_of_this_process())
-        .and_then(|address| UnixStream::connect_addr(&address));
+        .and_then(|address| connect_past_signals(&address));
     let Ok(stream) = opened else {
         harness_fault("a stray client cannot reach the fake bus");
     };

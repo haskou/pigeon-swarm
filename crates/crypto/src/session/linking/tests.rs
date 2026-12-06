@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The provisioning over real libsignal sessions (ADR 0025 §2.8.1 and §2.8.4,
-//! card PS-680): a real seed and device list on the existing device, a real
+//! The provisioning over real libsignal sessions (ADR 0025 §2.8.1 and §2.8.4):
+//! a real seed and device list on the existing device, a real
 //! temporary identity and signed linking bundle on the new device, real PQXDH
 //! and the real CB1 binding. No doubles.
 
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::error::ProvisioningError;
 use super::initiator::ProvisioningSession;
@@ -47,6 +47,7 @@ fn invitation() -> Invitation {
 fn start(existing: &Party, target: &VerifiedLinkingTarget) -> ProvisioningSession {
     ProvisioningSession::start(
         &existing.identity,
+        &existing.keys,
         existing.device_id,
         RegistrationId::generate(),
         target,
@@ -88,7 +89,8 @@ fn open<'a>(
 ) -> Result<UnboundProvisioning<'a>, ProvisioningError> {
     UnboundProvisioning::open(
         &invitation.temporary,
-        existing.contact.account_id(),
+        &existing.public(),
+        &existing.claim(),
         existing.device_id,
         ciphertext,
         clock(),
@@ -103,7 +105,7 @@ fn binding_of(unbound: &UnboundProvisioning<'_>) -> SessionBinding {
 fn receive(invitation: &Invitation, existing: &Party, ciphertext: &[u8]) -> BoundProvisioning {
     let unbound = open(invitation, existing, ciphertext).expect("opens");
     let binding = binding_of(&unbound);
-    unbound.bind(&existing.contact, &binding).expect("binds")
+    unbound.bind(&existing.peer(), &binding).expect("binds")
 }
 
 fn grant_of(key: &MailboxWriteKey) -> WriteGrant {
@@ -191,8 +193,7 @@ fn a_provisioning_sealed_to_another_target_does_not_open() {
 fn a_binding_that_names_another_target_is_refused_at_bind() {
     // The message is sealed to the intended temporary identity, but the
     // binding names another target as its responder: decrypt-then-bind must
-    // refuse it at `bind` (PS-594 review F7). The planted-bug control of
-    // PS-680 (bind skips the verification) fails this test.
+    // refuse it at `bind`. A `bind` that skips the verification fails this test.
     let existing = Party::of(SEED_A, 1);
     let intended = invitation();
     let other = invitation();
@@ -207,7 +208,7 @@ fn a_binding_that_names_another_target_is_refused_at_bind() {
     let unbound = open(&intended, &existing, &ciphertext).expect("decrypts");
     let binding = binding_of(&unbound);
     assert_eq!(
-        unbound.bind(&existing.contact, &binding).err(),
+        unbound.bind(&existing.peer(), &binding).err(),
         Some(ProvisioningError::Binding(BindingError::Invalid))
     );
 }
@@ -229,7 +230,7 @@ fn the_binding_of_another_provisioning_is_refused_at_bind() {
     .expect("64 bytes");
     let unbound = open(&invitation, &existing, &ciphertext).expect("decrypts");
     assert_eq!(
-        unbound.bind(&existing.contact, &other_binding).err(),
+        unbound.bind(&existing.peer(), &other_binding).err(),
         Some(ProvisioningError::Binding(BindingError::Invalid))
     );
 }
@@ -244,7 +245,7 @@ fn a_provisioning_bound_to_another_device_than_its_sender_is_refused() {
     let unbound = open(&invitation, &existing, &ciphertext).expect("decrypts");
     let binding = binding_of(&unbound);
     assert_eq!(
-        unbound.bind(&stranger.contact, &binding).err(),
+        unbound.bind(&stranger.peer(), &binding).err(),
         Some(ProvisioningError::Binding(BindingError::DeviceMismatch))
     );
 }

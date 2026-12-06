@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The suppression-site rule of the keylint driver (PS-833): which attributes may silence the
+//! The suppression-site rule of the keylint driver: which attributes may silence the
 //! `disallowed_methods` and `disallowed_types` lists of `clippy.toml`, decided on facts the compiler
 //! collected, never on source text.
 //!
@@ -32,6 +32,9 @@ pub const REQUIRED_PLAIN_RUNS: usize = 4;
 /// How many report folders the `--wasm-reports` flag names: the `wasm32-unknown-unknown` run of
 /// `pigeon-platform`, the code only that run compiles has no other driver run (A10).
 pub const REQUIRED_WASM_RUNS: usize = 1;
+
+/// The package whose code only the `wasm32-unknown-unknown` run compiles.
+pub const WASM_PACKAGE: &str = "pigeon-platform";
 
 /// The attribute names that lower a lint level. `force_warn` is no attribute on the pinned compiler
 /// (only a command-line flag); the parser pass counts it anyway so a later compiler cannot open it.
@@ -167,7 +170,7 @@ const OLD_NAMES: [&str; 2] = ["disallowed_method", "disallowed_type"];
 
 /// The clippy groups that contain a guarded lint. Written bare (`allow(style)`), rustc maps an unknown
 /// tool-less name `X` to `clippy::X` when that lint or group exists (`check_tool_name_for_backwards_compat`
-/// of the pinned compiler), so the bare form silences the same lints (SL-PS833 F1).
+/// of the pinned compiler), so the bare form silences the same lints.
 const GUARDED_GROUPS: [&str; 2] = ["all", "style"];
 
 /// Classifies a lint path as written in an attribute (spaces around `::` do not matter).
@@ -418,7 +421,10 @@ fn near_miss(row: &Row, site: &Site) -> String {
 }
 
 mod union;
-pub use union::{run_count_problems, union_problems};
+pub use union::{
+    deferred_packages, run_count_problems, run_count_problems_for, union_problems,
+    union_problems_for,
+};
 
 #[cfg(test)]
 mod tests;

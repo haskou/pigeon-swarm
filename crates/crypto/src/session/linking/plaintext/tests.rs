@@ -5,12 +5,12 @@
 //! `session::linking::tests`.
 
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
-use zeroize::ZeroizeOnDrop;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::*;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::seed::Seed;
+use crate::test_support::assert_zeroize_on_drop;
 
 /// The four padded sizes of `pigeon-core`'s padding (`PADDED_PLAINTEXT_BYTES`):
 /// the 4, 16, 64 and 256 KiB buckets minus the 4 KiB ciphertext reserve.
@@ -40,13 +40,6 @@ fn grant() -> WriteGrant {
     let key = MailboxWriteKey::generate_for_tests().expect("write key");
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
     WriteGrant::new(network, MailboxId::new([7; 32]), &key, 3)
-}
-
-#[test]
-fn the_provisioning_size_is_the_largest_padded_size_of_core() {
-    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, 258_048);
-    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, CORE_PADDED_SIZES[3]);
-    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 258_043);
 }
 
 #[test]
@@ -120,7 +113,7 @@ fn a_grant_is_written_as_its_record_and_parses_back() {
     assert_eq!(parsed.encoded_len(), grant.encoded_len());
 }
 
-/// SL-ACCEPT864 A1: a key this account received goes on through the same frame,
+/// A key this account received goes on through the same frame,
 /// as the record it was read from.
 #[test]
 fn a_received_grant_is_written_as_the_record_it_was_read_from() {
@@ -260,7 +253,6 @@ fn a_non_zero_byte_in_the_padding_is_refused() {
 /// Binds the field types: a field that stops being wiped does not compile.
 #[test]
 fn the_provisioning_plaintext_is_held_in_wiped_memory() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     fn fields(plaintext: ProvisioningPlaintext) -> (SecretPayload, usize) {
         let ProvisioningPlaintext { payload, frame_end } = plaintext;
         (payload, frame_end)

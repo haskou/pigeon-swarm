@@ -90,8 +90,9 @@ pub enum DirectoryEncodingError {
     /// narrowing (ADR 0014 §2.5 step 2).
     #[error("device id {0} is outside 1..=127")]
     InvalidDeviceId(u32),
-    /// A Kyber prekey whose type byte is not Kyber1024 (ADR 0012 V8).
-    #[error("the Kyber prekey type byte {0:#04x} is not Kyber1024")]
+    /// A Kyber prekey whose type byte is not ML-KEM-1024 (`0x0A`; ADR 0012
+    /// section 4 card PQ-15).
+    #[error("the Kyber prekey type byte {0:#04x} is not ML-KEM-1024")]
     InvalidKyberKeyType(u8),
     /// A batch with more one-time prekeys than the wire cap.
     #[error("{count} one-time prekeys, more than {max}")]

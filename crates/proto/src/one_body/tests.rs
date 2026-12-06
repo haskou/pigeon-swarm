@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The helper on its own, with bytes that no decoder can reach.
 
-use super::{OneBodyError, check_one_body_field};
+use super::{OneBodyError, check_one_body_field, read_length_varint, skip_varint};
 
 /// A complete one-byte tag of a length-delimited field (field 2).
 const TAG: u8 = 0x12;
@@ -73,29 +73,11 @@ fn a_length_varint_that_does_not_end_is_malformed() {
         check_one_body_field(&[TAG, 0xff]),
         Err(OneBodyError::Malformed)
     );
-    let mut eleven_bytes = vec![TAG];
-    eleven_bytes.extend_from_slice(&[0x80; 10]);
-    eleven_bytes.push(0x01);
-    assert_eq!(
-        check_one_body_field(&eleven_bytes),
-        Err(OneBodyError::Malformed)
-    );
 }
 
 #[test]
 fn empty_bytes_are_malformed() {
     assert_eq!(check_one_body_field(&[]), Err(OneBodyError::Malformed));
-}
-
-#[test]
-fn a_tenth_length_byte_over_bit_63_is_malformed() {
-    let mut too_wide = vec![TAG];
-    too_wide.extend_from_slice(&[0x80; 9]);
-    too_wide.push(0x02);
-    assert_eq!(
-        check_one_body_field(&too_wide),
-        Err(OneBodyError::Malformed)
-    );
 }
 
 #[test]
@@ -135,5 +117,53 @@ fn a_first_byte_that_is_no_length_delimited_tag_is_malformed() {
 fn every_one_byte_length_delimited_tag_of_fields_1_to_15_passes() {
     for field in 1_u8..=15 {
         assert_eq!(check_one_body_field(&[(field << 3) | 2, 0x00]), Ok(()));
+    }
+}
+
+/// The case table of the varint rule: each varint, how many bytes of it
+/// `skip_varint` passes over, and the value `read_length_varint` reads.
+#[test]
+fn a_varint_is_skipped_and_read_up_to_its_end_and_bytes_after_it_are_returned_whole() {
+    const MALFORMED: OneBodyError = OneBodyError::Malformed;
+    const NOT_CANONICAL: OneBodyError = OneBodyError::NotCanonical;
+    // Nine bytes that continue, then `tenth`.
+    let ten_bytes = |tenth: u8| [&[0x80; 9][..], &[tenth]].concat();
+    // The value of bit 63 does not fit the `usize` of a 32-bit target.
+    let bit_63 = usize::try_from(1_u64 << 63).map_err(|_| MALFORMED);
+
+    let cases = [
+        (vec![], Err(MALFORMED), Err(MALFORMED)),
+        (vec![0x00], Ok(1), Ok(0)),
+        (vec![0x7F], Ok(1), Ok(127)),
+        (vec![0xAC, 0x02], Ok(2), Ok(300)),
+        (vec![0x81, 0x82, 0x03], Ok(3), Ok(49_409)),
+        (vec![0x80, 0x00], Ok(2), Err(NOT_CANONICAL)),
+        (vec![0x80; 9], Err(MALFORMED), Err(MALFORMED)),
+        (ten_bytes(0x01), Ok(10), bit_63),
+        (ten_bytes(0x00), Ok(10), Err(NOT_CANONICAL)),
+        (ten_bytes(0x02), Err(MALFORMED), Err(MALFORMED)),
+        (ten_bytes(0x7F), Err(MALFORMED), Err(MALFORMED)),
+        (ten_bytes(0x81), Err(MALFORMED), Err(MALFORMED)),
+        (
+            [ten_bytes(0x80), vec![0x01]].concat(),
+            Err(MALFORMED),
+            Err(MALFORMED),
+        ),
+    ];
+    for (varint, skipped, value) in cases {
+        let read = value.and_then(|value| skipped.map(|length| (value, length)));
+        assert_eq!(
+            skip_varint(&varint).map(<[u8]>::len),
+            skipped.map(|_| 0),
+            "{varint:02x?}"
+        );
+        assert_eq!(read_length_varint(&varint), read, "{varint:02x?}");
+        if skipped.is_err() {
+            continue;
+        }
+        let after = [0xFF, 0x00, 0x80];
+        let followed = [&varint[..], &after].concat();
+        assert_eq!(skip_varint(&followed), Ok(&after[..]), "{varint:02x?}");
+        assert_eq!(read_length_varint(&followed), read, "{varint:02x?}");
     }
 }

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent oracle for `directory.txt` (card PS-310, ADR 0014 section 2.6).
+"""Independent oracle for `directory.txt` (ADR 0014 section 2.6).
 
 Written without any Pigeon code: a small protobuf reader (stdlib only) decodes
 the frozen `DeviceBundle` and `PublishPrekeysRequest`, rebuilds the two signed
 layouts of ADR 0014 section 2.6 from the decoded fields and compares them with
-the committed `.signed` values; it checks the `AccountId` of ADR 0001 section
-2.9 against the bundle's identity key, the Kyber type byte, the device id
-range and the key lengths; a planted change of one field must change the
+the committed `.signed` values; it recomputes the `AccountId` v2 of spec
+section 3.13.7 from the bundle's identity key and the ML-DSA-87 identity key of
+the same account (the `IdentityDoc` of `identity_records.txt`, whose identity
+key must be the bundle's), and checks the Kyber type byte, the device id range
+and the key lengths; a planted change of one field must change the
 rebuilt layout. It also checks that the copy in `crates/crypto/tests/vectors/`
 is byte-identical.
 
@@ -17,7 +19,7 @@ Run from the repository root, on the host (python3 only):
 
 Expected last line: `oracle: bundle and batch layouts OK, planted change detected`.
 Exit 0. The `XEdDSA` signatures have no stdlib or OpenSSL oracle; libsignal
-verifies them in `crates/crypto/tests/directory_vectors.rs`.
+verifies them in `crates/crypto/tests/it/directory_vectors.rs`.
 """
 
 import hashlib
@@ -28,10 +30,16 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 VECTORS = os.path.join(HERE, "directory.txt")
 CRYPTO_COPY = os.path.join(HERE, "..", "..", "..", "crypto", "tests", "vectors", "directory.txt")
+# The same `SEED_V1` account's `IdentityDoc`: the source of its ML-DSA-87 key.
+IDENTITY_RECORDS = os.path.join(HERE, "identity_records.txt")
 
 BUNDLE_DOMAIN = b"pigeon.device-bundle.v1"
 BATCH_DOMAIN = b"pigeon.prekey-batch.v1"
-ACCOUNT_ID_PREFIX = b"pigeon.account-id.v1"
+# Spec section 3.13.7: the two hash prefixes and the key kind byte of ML-DSA-87.
+ACCOUNT_ID_PREFIX = b"pigeon.account-id.v2"
+PQ_KEY_HASH_PREFIX = b"pigeon.identity-pq-key-hash.v1"
+K_MLDSA87 = b"\x87"
+MLDSA87_PUBLIC_KEY_LEN = 2592
 
 
 def read_vectors(path):
@@ -105,8 +113,8 @@ def bundle_layout(encoded):
     signed = single(fields(bundle[7]))
     kyber = single(fields(bundle[8]))
     kyber_key = exact(kyber[2], 1569, "kyber key")
-    if kyber_key[0] != 0x08:
-        raise SystemExit("kyber type byte is not 0x08")
+    if kyber_key[0] != 0x0A:
+        raise SystemExit("kyber type byte is not 0x0A")
     exact(bundle[9], 64, "bundle signature")
     return b"".join([
         BUNDLE_DOMAIN,
@@ -147,6 +155,23 @@ def batch_layout(encoded, node_peer_id):
     return b"".join(parts)
 
 
+def account_id_v2(identity_key, pq_key):
+    """SHA-256(prefix || identity key 33 || 0x87 || pq_key_hash), spec 3.13.7."""
+    pq_key_hash = hashlib.sha256(PQ_KEY_HASH_PREFIX + K_MLDSA87 + pq_key).digest()
+    return hashlib.sha256(ACCOUNT_ID_PREFIX + identity_key + K_MLDSA87 + pq_key_hash).digest()
+
+
+def pq_key_of_the_account(identity):
+    """The ML-DSA-87 key of the `IdentityDoc` in identity_records.txt (field 4),
+    after checking that its identity key (field 3) is `identity`."""
+    doc = single(
+        [(n, v) for n, v in fields(read_vectors(IDENTITY_RECORDS)["identity_doc.encoded"]) if n != 5]
+    )
+    if doc[3] != identity:
+        raise SystemExit("the IdentityDoc of identity_records.txt has another identity key")
+    return exact(doc[4], MLDSA87_PUBLIC_KEY_LEN, "ML-DSA-87 identity key")
+
+
 def main():
     values = read_vectors(VECTORS)
     with open(VECTORS, "rb") as mine, open(CRYPTO_COPY, "rb") as theirs:
@@ -156,8 +181,11 @@ def main():
     if layout != values["device_bundle.signed"]:
         raise SystemExit("bundle layout differs from device_bundle.signed")
     identity = bundle[5]
-    if hashlib.sha256(ACCOUNT_ID_PREFIX + identity).digest() != values["account_id"]:
-        raise SystemExit("account_id is not the hash of the identity key")
+    account_id = account_id_v2(identity, pq_key_of_the_account(identity))
+    if account_id != values["account_id"] or bundle[1] != account_id:
+        raise SystemExit("account_id is not the AccountId v2 of the two identity keys")
+    if single([(n, v) for n, v in fields(values["device_list.encoded"]) if n == 1])[1] != account_id:
+        raise SystemExit("the DeviceList names another account")
     if identity != values["identity_public_key"] or bundle[6] != values["device_auth_public_key"]:
         raise SystemExit("bundle keys differ from the named vectors")
     batch = batch_layout(values["prekey_batch.encoded"], values["node_peer_id"])

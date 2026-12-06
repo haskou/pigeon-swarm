@@ -178,7 +178,7 @@ fn a_failing_read_is_an_io_error() {
 fn a_file_is_not_a_terminal_and_a_hidden_read_of_it_is_a_plain_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("input");
-    std::fs::write(&path, b"first\nsecond\n").unwrap();
+    crate::test_files::write(&path, b"first\nsecond\n").unwrap();
     let mut stdin = UnbufferedStdin::from_file(File::open(&path).unwrap());
     assert!(!stdin.is_terminal());
 
@@ -208,7 +208,14 @@ mod pseudo_terminal {
 
     use super::*;
 
+    /// How long a test waits for the terminal (a mode switch, an echo, a read
+    /// in a thread) before it fails: a pseudo-terminal hands the output of the
+    /// slave side to the master in a kernel work queue, so on a loaded machine
+    /// an echo arrives a while after the read that caused it has returned.
     const WAIT: Duration = Duration::from_secs(10);
+
+    /// The pause between two looks at a terminal that is not there yet.
+    const POLL: Duration = Duration::from_millis(5);
 
     /// A master side (the "keyboard and screen") and the slave side that the
     /// code under test reads.
@@ -222,11 +229,11 @@ mod pseudo_terminal {
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
         let name = ptsname(&master, Vec::new()).unwrap();
-        let slave = File::options()
-            .read(true)
-            .write(true)
-            .open(name.to_str().unwrap())
-            .unwrap();
+        let slave = crate::test_files::open_with(
+            File::options().read(true).write(true),
+            name.to_str().unwrap(),
+        )
+        .unwrap();
         let flags = fcntl_getfl(&master).unwrap();
         fcntl_setfl(&master, flags | OFlags::NONBLOCK).unwrap();
         Pair {
@@ -248,19 +255,31 @@ mod pseudo_terminal {
         let start = Instant::now();
         while echo_is_on(slave) != wanted {
             assert!(start.elapsed() < WAIT, "the echo never became {wanted}");
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(POLL);
         }
     }
 
-    /// What the terminal shows: everything the slave side wrote or echoed.
-    fn shown(master: &mut File) -> Vec<u8> {
+    /// What the terminal shows, read until `end` appears in it: everything the
+    /// slave side wrote or echoed, up to `end` and maybe a little past it.
+    ///
+    /// The master never blocks, and an empty read means "not there yet", not
+    /// "never": the output is ordered, so once `end` is shown everything the
+    /// slave side wrote or echoed before it is shown too. Fails the test when
+    /// `end` is not shown within [`WAIT`].
+    fn shown_until(master: &mut File, end: &[u8]) -> Vec<u8> {
+        let start = Instant::now();
         let mut shown = Vec::new();
         let mut chunk = [0_u8; 256];
-        while let Ok(count) = master.read(&mut chunk) {
-            if count == 0 {
-                break;
+        while !shown.windows(end.len()).any(|window| window == end) {
+            assert!(
+                start.elapsed() < WAIT,
+                "the terminal never showed {end:?}, only {shown:?}"
+            );
+            match master.read(&mut chunk) {
+                Ok(count) => shown.extend_from_slice(&chunk[..count]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
+                Err(error) => panic!("the master could not be read: {error}"),
             }
-            shown.extend_from_slice(&chunk[..count]);
         }
         shown
     }
@@ -310,7 +329,11 @@ mod pseudo_terminal {
         assert_eq!(end.unwrap(), LineEnd::Newline);
         assert_eq!(line, b"s3cret");
         assert!(echo_is_on(&slave), "the terminal state was restored");
-        let screen = shown(&mut master);
+        // Absence is proven up to a marker typed after the read, with the echo
+        // back on: its echo is shown after anything the read echoed, so the
+        // screen up to the marker holds every echo of the secret there is.
+        master.write_all(b"marker\n").unwrap();
+        let screen = shown_until(&mut master, b"marker");
         assert!(
             !screen.windows(6).any(|window| window == b"s3cret"),
             "the secret was echoed: {screen:?}"
@@ -357,7 +380,9 @@ mod pseudo_terminal {
 
         assert_eq!((end, line.as_slice()), (LineEnd::Newline, &b"visible"[..]));
         assert!(echo_is_on(&slave));
-        let screen = shown(&mut master);
+        // The line end is echoed after the line, so the wait for it is the
+        // wait for the whole echoed line.
+        let screen = shown_until(&mut master, b"\n");
         assert!(screen.windows(7).any(|window| window == b"visible"));
     }
 

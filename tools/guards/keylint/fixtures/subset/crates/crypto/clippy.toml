@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The key list of the lint: the libsignal rows of `disallowed-types`.
+allow-unwrap-in-tests = true
+
+disallowed-types = [
+  { path = "libsignal_core::curve::PublicKey", reason = "fixture" },
+  { path = "libsignal_core::curve::PrivateKey", reason = "fixture" },
+  { path = "libsignal_core::curve::KeyPair", reason = "fixture" },
+  { path = "libsignal_protocol::IdentityKey", reason = "fixture" },
+  { path = "libsignal_protocol::IdentityKeyPair", reason = "fixture" },
+  { path = "libsignal_protocol::kem::Key", reason = "fixture" },
+  { path = "libsignal_protocol::kem::KeyPair", reason = "fixture" },
+  { path = "argon2::Argon2", reason = "not a key type: must be ignored" },
+]

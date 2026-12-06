@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Violation: a multi-line string whose line ends with a backslash joins the two halves of the name.
-[build]
-rustflags = ["""-Zcrate-\
-attr=feature(macro_attr)"""]

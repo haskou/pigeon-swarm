@@ -1,30 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The surface rules of the linking gate (PS-615, ADR 0025 §2.6.2, SL-T610
-//! E1, E3, E4, E5 and E7), each a **closed allowlist** over the units of
-//! `crates/node/src`: an item that touches the guarded surface and is not on
-//! the reviewed list fails, whatever shape the touch has; a list entry that no
-//! longer matches anything fails too (a stale list forbids nothing).
+//! The surface rules of the linking gate (ADR 0025 §2.6.2), each a **closed allowlist** over
+//! the units of `crates/node/src`: an item that touches the guarded surface and is not on the
+//! reviewed list fails, whatever shape the touch has; a list entry that no longer matches
+//! anything fails too (a stale list forbids nothing).
 //!
-//! **Changing a reviewed list below needs a security-lead review.** Adding a
-//! line is how a new way to open a temporary queue, to close one, to sign, or
-//! to redeem a close nonce enters the node.
+//! **Changing a reviewed list below is a security change and needs a security review.** Adding
+//! a line is how a new way to open a temporary queue, to close one, to sign, or to redeem a
+//! close nonce enters the node.
 //!
-//! Every rule reads tokens (see `scanner.rs`), so a full or relative path, a
-//! `use` rename or glob, a type alias, `Self`, `<T>::` and `<T as Trait>::`
-//! paths, a function passed as a value and a struct literal are all the same
-//! identifier or the same `::verify` path, and a name inside a macro body
-//! counts. The planted fixture of each shape is in `fixtures.rs`.
+//! Every rule reads tokens (see `scanner.rs`), so a full or relative path, a `use` rename or
+//! glob, a type alias, `Self`, `<T>::` and `<T as Trait>::` paths, a function passed as a value
+//! and a struct literal are all the same identifier or the same `::verify` path, and a name
+//! inside a macro body counts. The planted fixture of each shape is in `fixtures.rs`.
 
 use syn::{ExprMatch, Pat, visit::Visit};
 
 use super::scanner::{Kind, Scan, Unit};
 
-/// The raw-id close of a temporary queue (SL-T610 E4).
+/// The raw-id close of a temporary queue.
 pub const CLOSE: &str = "close_linking_queue";
 /// The wrapper the linking module closes through; visible to the module only.
 pub const DELETE: &str = "delete_queue";
-/// The registration of a hook in the periodic sweep of the intro queues
-/// (SL-T610 E3 and E4 "the grace sweep", card PS-617).
+/// The registration of a hook in the periodic sweep of the intro queues.
 pub const REGISTER: &str = "register_periodic_expiry";
 
 /// One reviewed unit: the file, the name of the unit and the exact tokens
@@ -233,7 +230,7 @@ fn touches_witness(unit: &Unit) -> bool {
 /// the type names are caught above in every shape.
 const LINKING_BUNDLE_HINTS: [&str; 3] = ["LinkingBundle", "linking_bundle", "check_keys"];
 
-/// SL-T610 E1. The reviewed items:
+/// The reviewed items:
 /// - `open_linking_queue` and `earmark_linking_queue`: take the witness (and its
 ///   import); the second holds 256 KiB of the reserve for the invitation and
 ///   binds nothing (ADR 0025 R8);
@@ -280,7 +277,7 @@ pub fn witness_surface(scan: &Scan) -> Vec<String> {
 
 // --------------------------------------------------------------------- E3 --
 
-/// SL-T610 E3: the intro state's `linking` map, as the identifier `linking`
+/// The intro state's `linking` map, as the identifier `linking`
 /// with the exact next tokens each reviewed unit may use. Only the files of
 /// `src/intro/service` can reach the private `State`.
 pub const LINKING_FIELD: [Reviewed; 7] = [
@@ -303,7 +300,7 @@ pub const LINKING_FIELD: [Reviewed; 7] = [
         after: &[".", "get", "("],
     },
     // Read only: the confirm of a temporary queue takes its bound device key
-    // and nothing else (ADR 0025 section 2.8.3, PS-827).
+    // and nothing else (ADR 0025 section 2.8.3).
     Reviewed {
         file: "src/intro/service/linking_confirm.rs",
         unit: "IntroService::linking_owner",
@@ -352,7 +349,7 @@ pub fn state_linking_field(scan: &Scan) -> Vec<String> {
 
 // --------------------------------------------------------------------- E4 --
 
-/// SL-T610 E4: the raw-id close and its one wrapper.
+/// The raw-id close and its one wrapper.
 pub const CLOSE_REVIEWED: [Reviewed; 2] = [
     Reviewed {
         file: "src/intro/service/housekeeping.rs",
@@ -512,8 +509,8 @@ fn names_signing(unit: &Unit) -> bool {
         })
 }
 
-/// SL-T610 E5: no unit of `crates/node/src` names a signing name; the test-only
-/// files of [`TEST_ONLY_FILES`] are the one reviewed exception.
+/// No unit of `crates/node/src` names a signing name; the test-only files of
+/// [`TEST_ONLY_FILES`] are the one reviewed exception.
 pub fn node_never_signs(scan: &Scan) -> Vec<String> {
     let (gated, mut findings) = test_only_files("E5", scan);
     let in_scope = |unit: &Unit| !gated.contains(&unit.file);
@@ -552,9 +549,9 @@ fn names_a_request_variant(pat: &Pat) -> bool {
     }
 }
 
-/// SL-T610 E7, first half: every arm of the request match names a `Request`
-/// variant, with no guard: no wildcard, no binding, no `|` with either, so a
-/// new variant is a compile error and not a silent default.
+/// Every arm of the request match names a `Request` variant, with no guard:
+/// no wildcard, no binding, no `|` with either, so a new variant is a
+/// compile error and not a silent default.
 pub fn handler_is_exhaustive(scan: &Scan) -> Vec<String> {
     let Some(handler) = find(scan, HANDLER.0, HANDLER.1) else {
         return vec![format!("E7: {} `{}` not found", HANDLER.0, HANDLER.1)];
@@ -654,10 +651,10 @@ pub fn handler_and_close_purpose(scan: &Scan) -> Vec<String> {
 /// The call that binds a temporary queue to the witness's device key.
 pub const OPEN: &str = "open_linking_queue";
 
-/// SL-R615: the definition, and the one call, in the publish handler. The
-/// binding must end with the registry entry (close, expiry), so no other path
-/// may bind a queue again, least of all from the live bundle the registry holds
-/// (ADR 0025 section 2.6.3).
+/// The definition, and the one call, in the publish handler. The binding must
+/// end with the registry entry (close, expiry), so no other path may bind a
+/// queue again, least of all from the live bundle the registry holds (ADR 0025
+/// section 2.6.3).
 pub const OPEN_REVIEWED: [Reviewed; 2] = [
     Reviewed {
         file: "src/intro/service/housekeeping.rs",
@@ -674,14 +671,13 @@ pub const OPEN_REVIEWED: [Reviewed; 2] = [
 ];
 
 /// The call that holds 256 KiB of the linking reserve for a queue (ADR 0025
-/// R8, PS-601).
+/// R8).
 pub const EARMARK: &str = "earmark_linking_queue";
 
-/// SL-PS601: the definition, and the one call, in the publish handler. An
-/// earmark is given back only when the queue closes, so a second caller (a
-/// rebind from the live bundle in the close, fetch or expiry path) could
-/// earmark a closed queue again and hold 256 KiB of the reserve until the
-/// restart.
+/// The definition, and the one call, in the publish handler. An earmark is
+/// given back only when the queue closes, so a second caller (a rebind
+/// from the live bundle in the close, fetch or expiry path) could earmark
+/// a closed queue again and hold 256 KiB of the reserve until the restart.
 pub const EARMARK_REVIEWED: [Reviewed; 2] = [
     Reviewed {
         file: "src/intro/service/housekeeping.rs",

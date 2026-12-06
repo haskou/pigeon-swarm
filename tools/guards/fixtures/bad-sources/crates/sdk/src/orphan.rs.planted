@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Planted by unit tests as a Rust file of a scratch tree that no module declares and no package
+//! holds: it must be read all the same.
+
+#[cfg(clippy)]
+pub fn reached_by_no_module() {}

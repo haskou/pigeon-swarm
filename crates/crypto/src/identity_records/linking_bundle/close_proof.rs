@@ -1,32 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof that withdraws a linking invitation, `CloseLinking` (ADR 0025
-//! §2.6.5).
-//!
-//! The new device proves possession of the temporary device authentication key
-//! with an `XEdDSA` signature over a node-bound message:
-//!
-//! ```text
-//! pigeon.linking-close.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)
-//! ```
+//! section 2.6.5): the new device signs with the temporary device key
+//! (`XEdDSA`) the node-bound message `pigeon.linking-close.v1 || node_peer_id
+//! || account_id || nonce`.
 //!
 //! `node_peer_id` is the peer id the authenticated connection proved, never a
-//! value from a message; `nonce` is the nonce of a `LINKING_CLOSE` challenge
-//! the node issued to this peer. Which challenge entry is live, its subject
-//! (the intro queue key of the temporary account) and its single use are the
-//! node's checks; this module is the signature. The domain differs from
+//! value from a message; `nonce` is that of a `LINKING_CLOSE` challenge the
+//! node issued to this peer. The live challenge, its subject and its single use
+//! are the node's checks; this module is the signature. The domain differs from
 //! `pigeon.intro-read.v1` at byte 7, so a read proof is never a close proof.
+//! Notes: ADR 0025 section 2.8.8, `linking_bundle/close_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::LINKING_CLOSE_DOMAIN;
 
 use super::temporary_device_key::TemporaryDeviceAuthKey;
+use super::temporary_id::{LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId};
 use super::verified::VerifiedLinkingBundle;
-use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device_auth::{DeviceAuthSignature, SIGNATURE_LEN};
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
 const _: () = assert!(LINKING_CLOSE_DOMAIN.len() == 23);
-const _: () = assert!(ACCOUNT_ID_LEN == 32);
+const _: () = assert!(LINKING_TEMPORARY_ID_LEN == 32);
 
 /// A close proof: the temporary device key's signature over a node-bound
 /// `LINKING_CLOSE` challenge. Public data.
@@ -34,18 +29,18 @@ const _: () = assert!(ACCOUNT_ID_LEN == 32);
 pub struct LinkingCloseProof(DeviceAuthSignature);
 
 impl LinkingCloseProof {
-    /// Signs the close of the invitation of `account_id` at the node that
+    /// Signs the close of the invitation of `temporary_id` at the node that
     /// issued `nonce`. The fresh signature is checked before it is returned.
     pub(super) fn sign(
         device_key: &TemporaryDeviceAuthKey,
-        account_id: &AccountId,
+        temporary_id: &LinkingTemporaryId,
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
         let device_public = device_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = signed_bytes(node_peer_id, account_id, nonce)?;
+        let signed = signed_bytes(node_peer_id, temporary_id, nonce)?;
         let signature = device_key
             .sign(&signed)
             .map_err(|_| MailboxProofError::Internal)?;
@@ -83,7 +78,7 @@ impl LinkingCloseProof {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = signed_bytes(node_peer_id, bundle.account_id(), nonce)?;
+        let signed = signed_bytes(node_peer_id, bundle.temporary_id(), nonce)?;
         bundle
             .device_auth_public_key()
             .verify(&signed, &self.0)
@@ -100,12 +95,12 @@ impl LinkingCloseProof {
 /// The bytes the device key signs, rebuilt from the values the verifier holds.
 fn signed_bytes(
     node_peer_id: &[u8],
-    account_id: &AccountId,
+    temporary_id: &LinkingTemporaryId,
     nonce: &ChallengeNonce,
 ) -> Result<Vec<u8>, MailboxProofError> {
     node_bound_message(
         LINKING_CLOSE_DOMAIN,
         node_peer_id,
-        &[account_id.as_bytes(), nonce.as_bytes()],
+        &[temporary_id.as_bytes(), nonce.as_bytes()],
     )
 }

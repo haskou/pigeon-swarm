@@ -14,7 +14,7 @@
 //! `use libsignal_protocol as lp; pub use self::lp::Timestamp;` is listed as a
 //! re-export of `libsignal_protocol::Timestamp` and refused. The line pins only
 //! the name and where it comes from; the signature of a re-exported item is
-//! defined in the other crate, so `tests/public_surface.rs` binds it. Every path
+//! defined in the other crate, so `tests/it/public_surface.rs` binds it. Every path
 //! in a public signature is resolved the same way and may not reach libsignal;
 //! a path to a type alias of any visibility is followed into its definition
 //! (`type Ts = lp::Timestamp; pub fn f() -> Ts` is refused). Raw identifiers
@@ -170,7 +170,7 @@ pub fn check(src_dir: &Path, list_text: &str) -> Result<Vec<String>, String> {
         return Ok(actual);
     }
     Err(format!(
-        "public surface differs from the list.\nNEW in the source (add to public_items.txt, security-lead reviews):\n{}\nSTALE in the list (no such item):\n{}\n",
+        "public surface differs from the list.\nNEW in the source (add to public_items.txt after a security review):\n{}\nSTALE in the list (no such item):\n{}\n",
         new.iter()
             .map(|l| format!("  {l}"))
             .collect::<Vec<_>>()

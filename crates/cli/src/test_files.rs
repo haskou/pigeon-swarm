@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one place the unit tests of the command-line tool call the `std::fs`
-//! mutators, which `crates/cli/clippy.toml` bans (card PS-868, holder decision
-//! SL-HOLD-PS868 amendment A2): a test plants a password file, a snapshot or a
-//! lock file through these functions, so the number of reviewed `#[expect]`
-//! sites is one per form and the product has none. Each `#[expect]` here is
-//! also the negative control of its entry: an entry that stops firing leaves the
-//! expectation unfulfilled, which fails the lint run.
+//! mutators, which `crates/cli/clippy.toml` bans: a test plants a password
+//! file, a snapshot or a lock file through these functions, so the number of
+//! reviewed `#[expect]` sites is one per form and the product has none. Each
+//! `#[expect]` here is also the negative control of its entry: an entry that
+//! stops firing leaves the expectation unfulfilled, which fails the lint run.
 //!
 //! The functions return what the call returns, so a test keeps its own
 //! `unwrap` on the result. The rows of the sites are in
@@ -24,7 +23,7 @@ use std::{
 pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a test plants a file in its temporary directory"
+        reason = "reviewed test site: a test plants a file in its temporary directory"
     )]
     let result = std::fs::write(path, contents);
     result
@@ -37,7 +36,7 @@ pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
 pub(crate) fn set_permissions(path: impl AsRef<Path>, permissions: Permissions) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a test plants a file in its temporary directory"
+        reason = "reviewed test site: a test plants a file in its temporary directory"
     )]
     let result = std::fs::set_permissions(path, permissions);
     result
@@ -52,7 +51,7 @@ pub(crate) fn open_for_append(path: impl AsRef<Path>) -> io::Result<File> {
     options.create(true).append(true);
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a test plants a file in its temporary directory"
+        reason = "reviewed test site: a test plants a file in its temporary directory"
     )]
     let result = options.open(path);
     result
@@ -67,7 +66,7 @@ pub(crate) fn open_lock_file(path: impl AsRef<Path>) -> io::Result<File> {
     options.create(true).truncate(false).write(true);
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): the lock file of a test slot"
+        reason = "reviewed test site: the lock file of a test slot"
     )]
     let result = options.open(path);
     result

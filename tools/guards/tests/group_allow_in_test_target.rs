@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A group `allow` in an integration test target is a finding (card PS-868,
-//! SL-HOLD-PS868 case 9): `allow` of the whole lint group in a file under a
+//! A group `allow` in an integration test target is a finding: `allow` of the whole lint group in a file under a
 //! crate's `tests/` lowers `disallowed_methods` and `disallowed_types`, and with
 //! them the file bans of the member configuration files, for the whole target.
 //! The rule is `Rule::LintSuppression`, which already reads every target of a
@@ -11,6 +10,9 @@
 //! planted file `tests-group-allow.rs.planted` renamed to `tests/group_allow.rs`.
 //! The planted file is no Rust source in the fixture, so the fixture counts of
 //! `tests/fixtures.rs` do not change.
+
+#[path = "support/git_tree.rs"]
+mod git_tree;
 
 use pigeon_guards::{Options, Rule, check_workspace};
 use std::fs;
@@ -28,7 +30,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("td-ps868-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("td-allow-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         copy_directory(&fixture(), &root);
         Self(root)
@@ -61,14 +63,9 @@ fn copy_directory(from: &Path, to: &Path) {
 /// The lint-suppression findings of the scratch workspace that name the planted
 /// target.
 fn findings_naming_the_planted_target(scratch: &Scratch) -> Vec<String> {
-    let report = check_workspace(
-        &scratch.0.join("Cargo.toml"),
-        &Options {
-            require_all_members: false,
-            ..Options::default()
-        },
-    )
-    .expect("the guards run on the fixture");
+    git_tree::init_and_add(&scratch.0);
+    let report = check_workspace(&scratch.0.join("Cargo.toml"), &Options::default())
+        .expect("the guards run on the fixture");
     report
         .violations
         .iter()

@@ -1,55 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private prekeys of a device, sealed under the root key for the
-//! `SQLCipher` store (spec §3.2: the private halves of the prekeys stay on the
-//! device; spec §3.3: everything local is encrypted under the root key). Card
-//! PS-420.
+//! `SQLCipher` store (spec section 3.2: the private halves stay on the device;
+//! spec section 3.3). AAD: `pigeon.store.private-prekeys.v1`, version,
+//! registration id and device id.
 //!
-//! ```text
-//! sealed form     = version (1) ‖ nonce (12) ‖ AES-256-GCM ciphertext of the plaintext ‖ GCM tag (16)
-//! plaintext       = signed prekey ‖ Kyber prekey ‖ count (1) ‖ count × one-time prekey
-//!                   (one canonical form: `crate::prekeys::PrivatePrekeys::encode`)
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.private-prekeys.v1" ‖ version ‖ registration_id (4, big endian)
-//!                   ‖ device_id (1)
-//! ```
-//!
-//! This is the **only** way the private prekeys leave the type, and they leave
-//! encrypted: [`PrivatePrekeys::seal`] for the store to write,
-//! [`PrivatePrekeys::open`] to read them back. There is no plaintext accessor.
-//! The layout is the one of the sealed device key ([`super::device_key_wrap`]),
-//! with another purpose string in the AAD and a variable-length body, so a
-//! sealed set of prekeys cannot be opened as a device key or a database key,
-//! or the other way round. The seal, the open and the AAD are in `seal::prekeys`
-//! (card PS-863); this file keeps the checks of the record and the hedged nonce.
-//!
-//! **The registration id and the device id are in the AAD.** Both are public
-//! and stored next to the sealed record, so nothing else would notice an edit
-//! of one of them; `open` takes the pair the device state holds and the tag
-//! only verifies for the pair the prekeys were sealed for, so the keys and the
-//! pair stay one unit and a record moved to another device's row does not open.
-//!
-//! **The length says the count.** The count is inside the ciphertext, but each
-//! record holds exactly `FIXED + 69 × count` plaintext bytes, so `open`
-//! checks that the stored length is one the encoder can produce (at most
-//! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys) before it decrypts, and the
-//! count read after the tag has to agree with it.
-//!
-//! **The nonce is hedged** (ADR 0013 row 24, section 3.2; domain
-//! `pigeon.random.private-prekeys-nonce.v1`, ADR 0001 `[A18]`): `S` is the
-//! client hedge key `HK` of the root key, `X` = `u32 BE len(plaintext) ‖
-//! plaintext` (a variable-length plaintext, section 3.2), and the context
-//! `u16 BE len(AAD) ‖ AAD`. The record is sealed again whenever a one-time
-//! prekey is added or spent, so a root key seals it far more often than the
-//! device key. With a working generator the nonce is a fresh uniform 96-bit
-//! value (2^32 seals under one key is the bound, and a profile stays orders of
-//! magnitude below it); under a generator stuck on one `R` it is a function of
-//! (`HK`, plaintext, AAD), so two seals share a nonce only when they seal the
-//! same prekeys for the same device, and then the records are identical.
-//!
-//! Residual risk, as for every secret in this crate: the AES key schedule and
-//! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
-//! 2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers
-//! reserved at full size.
+//! This is the only way the private prekeys leave the type, and they leave
+//! encrypted: [`PrivatePrekeys::seal`] and [`PrivatePrekeys::open`]; no
+//! plaintext accessor. The layout is the one of the sealed device key with
+//! another purpose string, so a sealed set opens as nothing else. The
+//! registration id and device id are in the AAD, so a record moved to another
+//! device's row does not open. `open` checks before it decrypts that the length
+//! is one the encoder can produce (at most
+//! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys). The nonce
+//! is hedged (ADR 0013 row 24; ADR 0001 `[A18]`). Layout, bounds and the
+//! residual risk: ADR 0014 section 2.6.3, `local_protection/prekey_wrap.rs`.
 
 use subtle::ConstantTimeEq as _;
 
@@ -59,9 +23,10 @@ use super::hedge_key::HedgeKey;
 use super::seal::prekeys::{PREKEYS_AAD_LEN, open_prekeys, prekeys_aad, seal_prekeys};
 use crate::device::DeviceId;
 use crate::error::LocalProtectionError;
-use crate::prekeys::{NotEncodable, PrivatePrekeys, one_time_count_for_len};
+use crate::prekeys::{NotEncodable, PrivatePrekeys, plaintext_shape};
 use crate::random;
 use crate::registration_id::RegistrationId;
+use crate::version_window::VersionWindow;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -69,7 +34,9 @@ pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 
 /// Bytes before the ciphertext: the version and the nonce.
 const HEADER_LEN: usize = 1 + NONCE_LEN;
@@ -142,11 +109,11 @@ impl PrivatePrekeys {
         let Some(&version) = sealed.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let plaintext_len = sealed
             .len()
             .checked_sub(OVERHEAD_LEN)
-            .filter(|len| one_time_count_for_len(*len).is_some())
+            .filter(|len| plaintext_shape(*len).is_some())
             .ok_or(LocalProtectionError::Malformed)?;
         let (nonce, rest) = sealed[1..].split_at(NONCE_LEN);
         let (body, tag) = rest.split_at(plaintext_len);
@@ -159,18 +126,6 @@ impl PrivatePrekeys {
             body,
             tag,
         )
-    }
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
     }
 }
 
@@ -200,4 +155,8 @@ fn hedged_nonce(
 #[cfg(test)]
 mod hedged_nonce_tests;
 #[cfg(test)]
-mod tests;
+mod retired_tests;
+#[cfg(test)]
+mod retired_vector;
+#[cfg(test)]
+pub(super) mod tests;

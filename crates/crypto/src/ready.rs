@@ -1,25 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Runs a libsignal future that must be ready on its first poll (crate-private).
+//! Runs a libsignal future that must be ready on its first poll
+//! (crate-private). libsignal's session functions are `async`, but every store
+//! here is in memory and answers at once, so one poll with a no-op waker keeps
+//! the API synchronous with no executor, also on `wasm32-unknown-unknown`; a
+//! future that yields is a store bug, reported as an error instead of hanging.
 //!
-//! libsignal's session functions are `async`, but every store in this crate is
-//! in memory and answers immediately, so the future completes without ever
-//! yielding. Polling once with a no-op waker keeps the public API synchronous
-//! and needs no executor, which also works on `wasm32-unknown-unknown`. A
-//! future that does yield would be a bug in a store, reported as an error
-//! instead of hanging.
-//!
-//! # Constraint on every store behind [`run_ready`]
-//!
-//! The stores must be synchronous: no async I/O (database, file, network or
-//! channel) may sit behind them. [`run_ready`] polls once and drops the future
-//! when it is `Pending`, so a store that awaits real I/O makes the call fail
-//! with [`CryptoError::Internal`] and, because libsignal's functions write to
-//! several stores as they go, the abandoned operation can leave the stores
-//! partly updated (for example a ratchet advanced but the identity not saved).
-//! The persistent store card must therefore either keep an in-memory image that
-//! it flushes after the call, or replace this module with a real executor and
-//! make the session API async; it must not put awaiting I/O behind this
-//! function.
+//! Constraint on every store behind [`run_ready`]: no async I/O (database,
+//! file, network or channel). A `Pending` future is dropped and the call fails
+//! with [`CryptoError::Internal`], which can leave libsignal's stores partly
+//! updated. A persistent store keeps an in-memory image it flushes after the
+//! call, or replaces this module with a real executor and an async session API;
+//! it never puts awaiting I/O behind this function. Notes: ADR 0011 section
+//! 2.6.8, `ready.rs`.
 
 use std::future::Future;
 use std::pin::pin;

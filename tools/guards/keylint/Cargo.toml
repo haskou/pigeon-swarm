@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The key-type lint of PS-796 (SL-PS785-h A6, SL-PS799 holder): a rustc driver on the pinned analysis
+# The key-type lint: a rustc driver on the pinned analysis
 # nightly plus the stable-side checks around it. A tool, not a product crate: excluded from the root
 # workspace (`exclude = ["tools"]`), with its own lockfile, built only in the derived image of
 # `image.sh`. Structure: `support` holds the logic that needs no compiler (key rows, unit reports,
-# unit coverage, key-type currency) and `driver` is the rustc driver (one crate, one module per rule,
-# so PS-801 adds its cfg witness rule next to the key rule).
+# unit coverage) and `driver` is the rustc driver (one crate, one module per rule).
 [workspace]
 members = ["support", "driver"]
 resolver = "3"

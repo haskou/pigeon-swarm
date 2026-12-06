@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-741: only a `MailboxKey` or a `MailboxWriteKey` can be sealed for the
+// Only a `MailboxKey` or a `MailboxWriteKey` can be sealed for the
 // store. A stand-in key has no wrap of its own, and the wraps of the two key
 // types do not accept it.
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_stand_in::{StandInMailboxKey, StandInMailboxWriteKey};
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn seal_as_mailbox_key(key: &StandInMailboxKey, root_key: &RootKey) {
     let _ = MailboxKey::wrap(key, root_key);

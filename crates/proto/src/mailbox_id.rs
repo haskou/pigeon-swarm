@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mailbox identifier, shared by the crates that name a mailbox.
 //!
-//! Its own module so that [`crate::challenge`] and [`crate::mailbox`] can both
-//! use it without importing each other. The public path is
-//! [`crate::mailbox::MailboxId`].
+//! This module also holds the public paths of its length, [`MAILBOX_ID_BYTES`],
+//! and of the [`ProtoError`] of a wrong length. The retired protocol
+//! `/pigeon/mailbox/0` left no types here (ADR 0021 §2.12); the size limits of
+//! `/pigeon/mailbox/1` are in [`crate::mailbox_v1::limits`].
+//! [`crate::challenge`] uses these items without importing a protocol module.
 
 use std::fmt;
 
-use crate::{error::ProtoError, limits::MAILBOX_ID_BYTES};
+pub use crate::{error::ProtoError, limits::MAILBOX_ID_BYTES};
 
 /// A random 256-bit mailbox identifier.
 ///
@@ -58,5 +60,21 @@ mod tests {
     fn mailbox_id_debug_is_truncated() {
         let shown = format!("{:?}", MailboxId::new([0xAB; MAILBOX_ID_BYTES]));
         assert_eq!(shown, "MailboxId(abababab..)");
+    }
+
+    /// A slice one byte short or one byte long is refused with its length; a
+    /// slice of exactly 32 bytes is wrapped as it is.
+    #[test]
+    fn from_slice_refuses_31_and_33_bytes_with_the_length_and_wraps_32() {
+        let bytes: Vec<u8> = (1..=33).collect();
+        for length in [MAILBOX_ID_BYTES - 1, MAILBOX_ID_BYTES + 1] {
+            assert_eq!(
+                MailboxId::from_slice(&bytes[..length]),
+                Err(ProtoError::InvalidMailboxId(length)),
+                "{length} bytes"
+            );
+        }
+        let wrapped = MailboxId::from_slice(&bytes[..MAILBOX_ID_BYTES]).expect("32 bytes");
+        assert_eq!(wrapped.as_bytes().as_slice(), &bytes[..MAILBOX_ID_BYTES]);
     }
 }

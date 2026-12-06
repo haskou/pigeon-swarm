@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-210 criterion 4: the factor modes take presence from the adapter
+//! The factor modes take presence from the adapter
 //! of the wrap's kind, ask it before the raw output, and never call the
 //! adapter for a factor when the gate refuses.
 //!
@@ -51,6 +51,7 @@ fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> 
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     }
 }
 
@@ -108,7 +109,7 @@ fn a_no_password_wrap_is_created_and_opened_through_the_adapter() {
     assert_eq!(source.call_order(), "prrpr");
 }
 
-/// Criterion 4: the counting adapter proves that no factor call happens when
+/// The counting adapter proves that no factor call happens when
 /// the gate refuses on write: `linux-tpm`, a key without "presence enforced",
 /// a T1 kind, and a caller whose platform rule makes the password mandatory.
 #[test]
@@ -153,7 +154,7 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
         );
         assert_eq!(result.err(), NOT_ALLOWED, "{kind:?} {presence:?} {rule:?}");
         assert_eq!(source.raw_calls(), 0, "{kind:?}: no factor call");
-        // PS-211: an `os-keychain` adapter is refused before it is asked
+        // An `os-keychain` adapter is refused before it is asked
         // anything (only the T1 set-up draws and stores a T1 value).
         let asked = if kind == FactorKind::OsKeychain {
             ""
@@ -168,7 +169,7 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
     }
 }
 
-/// Criterion 4 on read: the presence report comes from the adapter, so an
+/// On read: the presence report comes from the adapter, so an
 /// adapter that does not report "presence enforced" cannot open a
 /// no-password wrap, and is not asked for a factor.
 #[test]

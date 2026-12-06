@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sequence floor and the store of a prekey batch (ADR 0014 section 2.5,
-//! "Order for a prekey batch", steps 4 and 5; card PS-330), inside the
-//! transaction of the write.
+//! The sequence floor and the store of a prekey batch (ADR 0014 section 2.5, "Order
+//! for a prekey batch", steps 4 and 5), inside the transaction of the write. The batch
+//! arrives already decoded, authorized and signature-checked ([`SignedPrekeyBatch`]).
 //!
-//! The batch arrives here already decoded, authorized and signature-checked
-//! ([`SignedPrekeyBatch`]); it holds no key in a form that was checked. This
-//! module orders what is left:
-//!
-//! 1. the sequence against the floor of the writer's **key** (`device_floors`,
-//!    which a purge keeps): below it, or equal with another body, is `STALE`;
-//!    equal with the body of the pool that is still stored is answered as
-//!    applied. After a purge no body is stored, so an equal sequence is
-//!    `STALE`. **Neither path checks a key form**: the identical retry was
-//!    checked when it was first accepted, and a stale batch is never
-//!    stored;
-//! 2. only then the key forms and the id range, for a batch that is going to
-//!    be stored;
-//! 3. the pool cap, the duplicate ids and the store.
+//! 1. The sequence against the floor of the writer's **key** (`device_floors`, which a
+//!    purge keeps): below it, or equal with another body, is `STALE`; equal with the
+//!    body of the pool still stored is answered as applied. **Neither path checks a
+//!    key form**: the retry was checked when first accepted;
+//! 2. only then the key forms and the id range, for a batch that is going to be stored;
+//! 3. the pool cap, the duplicate ids and the store, which keeps the count of the keys
+//!    not added beside the body digest, so an identical retry answers that count again.
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::DirectoryError;
@@ -63,12 +56,15 @@ pub(in crate::records) fn store(
     if existing.is_some() && own_pool.is_none() {
         pool::delete_keys(connection, target)?;
     }
+    let added = add_keys(connection, target, &verified, pool_size)?;
+    // The count is kept with the digest: an identical retry answers it again.
     pool::write_state(
         connection,
         target,
         &PoolState {
             writer_key,
             body_digest: *verified.body_digest(),
+            rejected: added.rejected,
         },
     )?;
     device_floors::raise_batch_sequence(
@@ -77,7 +73,18 @@ pub(in crate::records) fn store(
         &writer_key,
         verified.sequence(),
     )?;
-    add_keys(connection, target, &verified, pool_size)
+    Ok(PrekeyPublishOutcome::Stored {
+        stored: added.stored,
+        rejected: added.rejected,
+    })
+}
+
+/// What a batch added to the pool.
+struct Added {
+    /// The pool size after the batch.
+    stored: u32,
+    /// Keys of the batch that were not added.
+    rejected: u32,
 }
 
 /// The answer for a batch at or below the key's `floor`, or `None` for a batch
@@ -102,11 +109,12 @@ fn settle_against_floor(
     if signed.sequence() > floor {
         return Ok(None);
     }
-    let retry_of_stored_batch = signed.sequence() == floor
-        && own_pool.is_some_and(|pool| pool.body_digest == *signed.body_digest());
-    if retry_of_stored_batch {
+    let stored_batch = own_pool
+        .filter(|pool| signed.sequence() == floor && pool.body_digest == *signed.body_digest());
+    if let Some(pool) = stored_batch {
         return Ok(Some(PrekeyPublishOutcome::Identical {
             stored: pool::len(connection, target)?,
+            rejected: pool.rejected,
         }));
     }
     Ok(Some(PrekeyPublishOutcome::Stale { current: floor }))
@@ -120,7 +128,7 @@ fn add_keys(
     target: &TargetDevice,
     verified: &VerifiedPrekeyBatch,
     pool_size: u32,
-) -> Result<PrekeyPublishOutcome, RecordStoreError> {
+) -> Result<Added, RecordStoreError> {
     let mut stored = pool::len(connection, target)?;
     let mut rejected = 0_u32;
     for prekey in verified.one_time_prekeys() {
@@ -130,7 +138,7 @@ fn add_keys(
             rejected += 1;
         }
     }
-    Ok(PrekeyPublishOutcome::Stored { stored, rejected })
+    Ok(Added { stored, rejected })
 }
 
 /// Refuses a verified batch that has an id outside `1..=0xFF_FFFF` (ADR 0014
@@ -139,7 +147,7 @@ fn add_keys(
 /// value the device draws from. The device signed the ids, so this refuses a
 /// device that drew a bad one, not a forgery.
 ///
-/// `SignedPrekeyBatch::check_key_forms` already refuses such an id (PS-414), so
+/// `SignedPrekeyBatch::check_key_forms` already refuses such an id, so
 /// this guard cannot be reached through `pigeon-crypto`: it is defense in depth
 /// at the trust boundary, so that no change in that crate can silently let a
 /// bad id into the pool.

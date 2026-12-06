@@ -1,7 +1,7 @@
 error[E0603]: module `key_protection` is private
  --> tests/ui/fail/key_protection_is_private.rs:5:26
   |
-5 | use pigeon_sdk::profile::key_protection::clean_up_under_lock;
+5 | use pigeon_sdk::profile::key_protection::clear_incomplete_creation;
   |                          ^^^^^^^^^^^^^^ private module
   |
 note: the module `key_protection` is defined here

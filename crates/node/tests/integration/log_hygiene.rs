@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-143 criterion 2, with the real binary: whatever `RUST_LOG` says, the node
-//! never prints a payload, a mailbox id, a proof or a challenge nonce, and the
-//! dependencies the audit found risky (`docs/security-logging.md`) stay
-//! quiet.
+//! With the real binary: whatever `RUST_LOG` says, the node never prints a payload, a mailbox
+//! id, a proof or a challenge nonce, and the dependencies the audit found risky
+//! (`docs/security/logging.md`) stay quiet.
 //!
-//! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic
-//! that carries planted proofs over TCP (noise + yamux) and over QUIC (quinn):
-//! a registered record (mailbox key, write key and signature), a refused
-//! record, a read challenge and a served `Get` with its proof and its blob. A
-//! refused request must not print what it carried either. The test plants known values in that traffic and
-//! searches the node's whole output for them in every rendering a `Debug` or
-//! `Display` could use.
+//! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic that carries
+//! planted proofs over TCP (noise + yamux) and over QUIC (quinn): a registered record (mailbox
+//! key, write key and signature), a refused record, a read challenge and a served `Get` with
+//! its proof and its blob. A refused request must not print what it carried either. The test
+//! plants known values in that traffic and searches the node's whole output for them in every
+//! rendering a `Debug` or `Display` could use.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
+use std::fmt::Write as _;
 
 use common::{
     NodeProcess, TestClient,
@@ -27,15 +27,17 @@ use common::{
     unix_ms,
 };
 use libp2p::Multiaddr;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1 as v1};
 
 /// Room for the one blob that each served mailbox holds.
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 20,
     max_blobs_per_mailbox: 10,
+    mailbox_slots: None,
 };
 
 /// Printable on purpose: a blob that is logged as text is found as text.
@@ -45,9 +47,12 @@ const BLOB_MARKER: &[u8] = b"PLANTED-BLOB-MARKER-7f3a91c4e2";
 /// first bytes.
 const PUT_MARKER: &[u8] = b"PLANTED-PUT-BLOB-5c0e8d12a7b3";
 
-/// Targets whose `trace` output the audit found unsafe (see the audit doc).
-/// A line of the node's log names its target right after the level.
-const CAPPED_TARGETS: [&str; 1] = ["quinn_proto"];
+/// Targets the node holds at a ceiling (see the audit doc): `quinn_proto`,
+/// whose `trace` output carries tokens, and `libp2p_request_response` and
+/// `libp2p_identify`, whose `warn` line for a stream over the cap a peer can
+/// multiply. All must print no `TRACE` line at `RUST_LOG=trace`. A line of the
+/// node's log names its target right after the level.
+const CAPPED_TARGETS: [&str; 3] = ["quinn_proto", "libp2p_request_response", "libp2p_identify"];
 
 /// A value that must not reach the output, with a label for the failure.
 struct Planted {
@@ -55,16 +60,17 @@ struct Planted {
     bytes: Vec<u8>,
 }
 
-/// The labels of the planted values found in `output`, in any rendering.
+/// The planted values found in `output`, as `label as form`, in every form of
+/// `pigeon_crypto::log_forms` (hex, decimal list, text; the first and last twelve
+/// bytes of each).
 fn leaked(output: &str, planted: &[Planted]) -> Vec<String> {
-    planted
+    let watched: Vec<Watched> = planted
         .iter()
-        .flat_map(|value| {
-            common::log_watch::renderings(&value.bytes)
-                .into_iter()
-                .filter(|form| output.contains(form.as_str()))
-                .map(|form| format!("{} as {form}", value.label))
-        })
+        .map(|value| Watched::bytes(value.label, &value.bytes))
+        .collect();
+    log_forms::leaks(output, &watched)
+        .into_iter()
+        .map(|leak| format!("{} as {:?}", leak.label, leak.form))
         .collect()
 }
 
@@ -224,7 +230,7 @@ async fn serve_v1_puts(
 
 /// A first message, an intro read challenge and an intro read on
 /// `/pigeon/mailbox/1` for a device of `account` that this node is the
-/// custodian of (PS-515), and the values they carried: the account id, the
+/// custodian of, and the values they carried: the account id, the
 /// queue key, the ticket, the read nonce, the read proof and the blob.
 async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
     let mut client = TestClient::new();
@@ -259,7 +265,7 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
     // A printable blob over the 4 KiB bucket: a blob logged as text is found.
     let blob: Vec<u8> = BLOB_MARKER.iter().copied().cycle().take(5000).collect();
     let put = v1::Request::PutIntro(v1::PutIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id: 1,
         ticket,
         blob: blob.clone(),
@@ -308,7 +314,7 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
         bytes: bytes.to_vec(),
     };
     vec![
-        bytes("intro account id", &account.id()),
+        bytes("intro account id", &account.account_id_bytes()),
         bytes("intro queue key", queue_key_of(account, &device).as_bytes()),
         bytes("intro ticket", ticket.as_bytes()),
         bytes("intro read nonce", nonce.as_bytes()),
@@ -321,7 +327,7 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     // The blob that the `Get` serves goes into the database file before the
     // node starts.
     let (tcp_owner, quic_owner) = (Owner::new(), Owner::new());
@@ -411,14 +417,24 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
 
 #[test]
 fn the_detector_finds_a_value_in_every_rendering_and_ignores_others() {
+    // The forms are proved in `pigeon_crypto::log_forms`; here the node's own
+    // value types: bytes, a printable blob and a value cut short.
     let secret: Vec<u8> = (200..232).collect();
     let planted = [Planted {
         label: "secret",
         bytes: secret.clone(),
     }];
-    for form in common::log_watch::renderings(&secret) {
-        let line = format!("TRACE x: got {form} end");
-        assert_eq!(leaked(&line, &planted).len(), 1, "missed rendering {form}");
+    let hex = secret.iter().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").unwrap();
+        text
+    });
+    for line in [
+        format!("TRACE x: got {hex} end"),
+        format!("TRACE x: got {} end", hex.to_uppercase()),
+        format!("TRACE x: got {secret:?} end"),
+        format!("TRACE x: got {secret:#?} end"),
+    ] {
+        assert_eq!(leaked(&line, &planted).len(), 1, "missed {line}");
     }
     // A value cut short by a `Debug` impl is still found.
     let cut_short = "200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211";

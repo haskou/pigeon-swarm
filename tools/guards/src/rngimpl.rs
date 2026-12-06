@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::RngImpl`](crate::Rule::RngImpl) (PS-243, ADR 0013 section 3.1 rule 2
+//! [`Rule::RngImpl`](crate::Rule::RngImpl) (ADR 0013 section 3.1 rule 2
 //! and section 3.6): no hand-written random-number-generator trait
 //! implementation in product code. A generator written by hand is user-space
 //! generator state or a stand-in source, which is exactly what the
@@ -41,10 +41,10 @@
 //!   `cfg_attr(…)`, `cfg(not(test))` and a bare `#[test]` function outside a
 //!   `#[cfg(test)]` item are normal code);
 //! - a file with `#![cfg(test)]` among its leading inner attributes;
-//! - a file the caller marks test-only: the root of a `test` target, any file
-//!   under the crate's `tests/` directory, and a file reached only through
-//!   `#[cfg(test)] mod name;`.
+//! - a file the caller marks test-only: the root of a `test` target and any file
+//!   under the crate's `tests/` directory.
 //!
+//! A file reached only through `#[cfg(test)] mod name;` is scanned like product code.
 //! `examples/` and `benches/` are product code here, and so is anything behind
 //! a Cargo feature such as `test-support`.
 //!
@@ -58,7 +58,7 @@
 //! are all refused. The self type is the tokens after `for`, up to the body or
 //! `where`, with the whitespace taken out (`AbortingRng`, `Wrapper<T>`).
 //!
-//! # Macros, derives and attributes (PS-367)
+//! # Macros, derives and attributes
 //!
 //! The scan does not expand macros, and decides not to: `cargo expand` is not
 //! in the dev image (and installing it needs a Dockerfile change, which forces
@@ -102,7 +102,7 @@
 //!   that writes the `impl` with the trait spelled in its own body
 //!   (`other_crate::make_generators!(Wrapper)`, `#[derive(DeriveGenerator)]`;
 //!   `limits.rs` pins this scan's blindness to it as a pass) is closed one
-//!   level up, by [`crate::macrorng`] (PS-376): a procedural-macro package that
+//!   level up, by [`crate::macrorng`]: a procedural-macro package that
 //!   has `rand_core` in its closure, inside the closure of a member, is
 //!   refused unless `APPROVED_MACRO_PACKAGES` lists it. What stays open there
 //!   is a `macro_rules!` crate (an ordinary library in the lock) and a macro
@@ -112,17 +112,17 @@
 //!   `fs::write`, and a source file that `include!`s it from `OUT_DIR`: the
 //!   text is in no file this scan reads, and the `include!` names no trait;
 //!   `limits.rs` pins both as a pass of this scan) is closed by
-//!   [`crate::buildcode`] (PS-376): a member build script is refused unless
+//!   [`crate::buildcode`]: a member build script is refused unless
 //!   `APPROVED_BUILD_SCRIPTS` lists it, and the `OUT_DIR` files it may include
 //!   are pinned. What a listed script writes stays a review item.
 
-pub use sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
+pub use crate::random_sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
 
-use crate::lexer::{Token, TokenKind, tokens};
+use crate::lexer::{Token, TokenKind, group_end, tokens};
 use crate::testcode::test_code;
 
-/// The traits a hand-written generator implements, by name: the six of card
-/// PS-243 (`rand_core` 0.6 `RngCore`, `CryptoRng`, `SeedableRng`,
+/// The traits a hand-written generator implements, by name: the first six
+/// (`rand_core` 0.6 `RngCore`, `CryptoRng`, `SeedableRng`,
 /// `block::BlockRngCore`; 0.9 adds `TryRngCore` and `TryCryptoRng`), and the
 /// names the series after them use for the same job, read from the sources in
 /// the cargo registry: `rand_core` 0.10.1 renames the fallible core trait to
@@ -468,26 +468,7 @@ fn is_arrow_head(tokens: &[Token], index: usize) -> bool {
         && (tokens[index - 1].is_punct('-') || tokens[index - 1].is_punct('='))
 }
 
-/// The index just after the bracket group opened at `open`.
-fn group_end(tokens: &[Token], open: usize) -> usize {
-    let mut depth = 0usize;
-    for (index, token) in tokens.iter().enumerate().skip(open) {
-        match token.kind {
-            TokenKind::Punct('(' | '[' | '{') => depth += 1,
-            TokenKind::Punct(')' | ']' | '}') => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return index + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    tokens.len()
-}
-
 mod invocations;
-mod sites;
 
 #[cfg(test)]
 mod tests;

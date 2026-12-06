@@ -4,82 +4,136 @@
 
 use std::time::Duration;
 
-use pigeon_core::{contact::ContactError, error::CoreError};
-use pigeon_crypto::{
-    error::{
-        AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
-        RecordError,
-    },
-    mailbox_proof::MailboxProofError,
+use pigeon_core::{error::CoreError, grants::gate::GrantRefusal as CoreGrantRefusal};
+use pigeon_crypto::error::{
+    AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
+    RecordError,
 };
-use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
-use crate::linking::LinkingError;
+use crate::{
+    contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
+    messenger::OutboxCap,
+};
 
-/// Why a node connection or request failed.
+mod cause;
+
+pub(crate) use cause::from_lower;
+pub use cause::{
+    AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, IdentityKeyCause, KdfCause,
+    LinkingBundleCause, PasswordCause, PeerBundleCause, ProfileRecordCause, ProtectionCause,
+    ProvisioningCause, RecordCause, RecordEncodingCause, RegistrationCause, SeedCause, StoreCause,
+};
+pub use pigeon_new_device::{TransportCause, TransportError};
+
+/// Why no write grant goes to a device (spec section 4.5.5). A text message then goes without a
+/// grant; a grant-only message is refused. No variant names the account or the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum GrantRefusal {
+    /// The peer is not an accepted correspondent: an account this device started a conversation
+    /// with, replied to, or added as a contact.
+    #[error("the account is not an accepted correspondent")]
+    NotACorrespondent,
+    /// This device has no mailbox in the network, so it has nothing to grant there.
+    #[error("this device has no mailbox in the network")]
+    NoOwnMailbox,
+    /// The verified `IdentityDoc` the profile holds for the peer does not list the network.
+    #[error("the peer does not list the network")]
+    NetworkNotListed,
+}
+
+impl GrantRefusal {
+    /// The refusal as this crate holds it, from the verdict of the rule in `pigeon-core`.
+    pub(crate) const fn from_core(refusal: CoreGrantRefusal) -> Self {
+        match refusal {
+            CoreGrantRefusal::NotACorrespondent => Self::NotACorrespondent,
+            CoreGrantRefusal::NoOwnMailbox => Self::NoOwnMailbox,
+            CoreGrantRefusal::NetworkNotListed => Self::NetworkNotListed,
+        }
+    }
+}
+
+/// Whether the node answered `error` with a refusal of this request: the
+/// record, the proof or the device is refused, and asking again gets the same
+/// answer. A failed connection or request, a timeout, a node that reports
+/// an internal failure and a `Put` timestamp outside the node's window
+/// (the own clock) are no answer about the request: a later try can
+/// succeed. The rotation passes over what a node refused and waits for the
+/// next run on everything else (`messenger/rotation_run.rs`).
+pub(crate) const fn is_refusal(error: &TransportError) -> bool {
+    match error {
+        TransportError::Rejected(code) => !matches!(code, ErrorCode::Internal),
+        TransportError::DirectoryRefused { code, .. } => {
+            !matches!(code, DirectoryErrorCode::Internal)
+        }
+        TransportError::InvalidAddress
+        | TransportError::Build(_)
+        | TransportError::Connect(_)
+        | TransportError::Request(_)
+        | TransportError::TimedOut
+        | TransportError::Proof(_)
+        | TransportError::TimestampRefused { .. }
+        | TransportError::UnexpectedResponse => false,
+    }
+}
+
+/// Why one intro blob was not left in the queue of a contact's device (ADR
+/// 0021 section 2.7).
+///
+/// The variants are the distinctions a sender needs to pace itself (ADR 0022
+/// section 2.4, item 3): a refused ticket, a refused or full queue and a
+/// broken connection call for different waits. No variant carries the blob,
+/// a ticket, a proof or a key, and the node's answers are mapped to the
+/// variant and dropped: the node says `DENIED` for every refusal of a ticket
+/// and no reason with it, so this type invents none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum TransportError {
-    /// The node address is not a multiaddr ending in `/p2p/<peer-id>`.
-    #[error("the node address is not a multiaddr ending in /p2p/<peer-id>")]
-    InvalidAddress,
-    /// The transport could not be built.
-    #[error("cannot build the transport: {0}")]
-    Build(String),
-    /// The connection could not be opened, or the node authenticated as
-    /// another peer.
-    #[error("cannot connect to the node: {0}")]
-    Connect(String),
-    /// A request failed on the wire.
-    #[error("the request failed: {0}")]
-    Request(String),
-    /// No answer within the time limit.
-    #[error("the node did not answer in time")]
-    TimedOut,
-    /// A proof of the mailbox protocol could not be built.
-    #[error("cannot build the proof: {0}")]
-    Proof(MailboxProofError),
-    /// The node refused the request. `DENIED` is one answer for every refusal
-    /// of a proof or a record (ADR 0021 section 2.3), so it names no reason.
-    #[error("the node refused the request: {0:?}")]
-    Rejected(ErrorCode),
-    /// The `Put` timestamp is outside the node's replay window. The node's
-    /// time lets the caller correct its clock offset (ADR 0021 section 2.5
-    /// step 4); it says nothing about any mailbox.
-    #[error("the node refused the write timestamp; the node time is {node_time_ms} ms")]
-    TimestampRefused {
-        /// The node's time, milliseconds since the Unix epoch.
-        node_time_ms: u64,
-    },
-    /// The node answered with a message of the wrong kind.
-    #[error("the node answered with an unexpected message")]
-    UnexpectedResponse,
-    /// The directory protocol refused the request (ADR 0014 section 2.2).
-    #[error("the node refused the directory request: {code:?}")]
-    DirectoryRefused {
-        /// Why.
-        code: DirectoryErrorCode,
-        /// The floor the node holds; present only with `Stale`.
-        current: Option<u64>,
-    },
+#[non_exhaustive]
+pub enum IntroSendError {
+    /// The blob is not a size the node stores in an intro queue: no longer
+    /// than the smallest bucket, or longer than the largest blob. Nothing was
+    /// sent and no ticket was taken, so the scarce tickets of the device are
+    /// untouched (ADR 0021 section 2.7, step 2).
+    #[error("the blob is not a size an intro queue stores")]
+    BlobSizeRefused,
+    /// The node refused to issue a ticket for the device. It gives one answer
+    /// for a limiter that is spent, a device it does not serve, an unknown
+    /// account and a revoked key, so the sender cannot tell them apart.
+    #[error("the node refused an intro ticket for the device")]
+    TicketRefused,
+    /// The node took the ticket and refused the blob (`DENIED` or `INVALID`).
+    /// The ticket is spent: a retry asks for a new one.
+    #[error("the node refused the intro blob")]
+    PutRefused,
+    /// The node took the ticket and the queue has no room for the blob
+    /// (`QUOTA_EXCEEDED`, ADR 0021 section 2.7, step 2): the share of this
+    /// sender in the queue or the intro budget of the node is used up.
+    #[error("the intro queue of the device is full")]
+    QueueFull,
+    /// The connection failed, or the node answered something this request
+    /// cannot be answered with.
+    #[error(transparent)]
+    Transport(#[from] TransportError),
 }
 
 /// Everything the messenger can fail with.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SdkError {
     /// The domain layer refused (bad card, bad seed, crypto failure).
     #[error(transparent)]
-    Core(#[from] CoreError),
+    Core(CoreCause),
     /// The contact card is not valid.
     #[error(transparent)]
-    Contact(#[from] ContactError),
+    Contact(#[from] ContactCardError),
     /// A cryptographic operation of the mailbox key failed.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Crypto(CryptoCause),
     /// The registration record of a mailbox could not be built.
     #[error(transparent)]
-    Registration(#[from] MailboxRegistrationError),
+    Registration(RegistrationCause),
     /// The node refused the registration record of a mailbox twice: the
     /// current version and, after the owner rotated to the next one, that too
     /// (ADR 0021 section 2.3). The node does not say why.
@@ -88,6 +142,30 @@ pub enum SdkError {
     /// No node address was given for the mailbox of a network.
     #[error("no node address was given")]
     NoNodeAddress,
+    /// At least two distinct nodes are reachable and every one is a node of the
+    /// card the device sends to, so no class U node is left that its class N
+    /// traffic does not reach (spec section 4.5.12; ADR 0021 section 2.13). One
+    /// reachable node would take both classes; this is the refusal of the
+    /// several-node case.
+    #[error("every reachable node is a node of the card; give a node outside the card")]
+    EveryReachableNodeIsACardNode,
+    /// A node a contact card would name for the intro queue of this device does
+    /// not serve that queue (it answered `DENIED` to the read of the own intro
+    /// queue), so it holds no published keys of this device and a sender that
+    /// was sent there could not start a session (ADR
+    /// 0021 section 2.7). The card is not written. The probe takes nothing from
+    /// the pool of one-time prekeys.
+    #[error("the intro node does not serve the intro queue of this device")]
+    IntroNodeLacksKeys,
+    /// The receiver given to a send belongs to another profile than the
+    /// messenger's: a device has one profile, one linking state and one reader
+    /// of its own mailbox (rule A1 of ADR 0025 section 2.8.4).
+    #[error("the receiver belongs to another profile than the messenger")]
+    ReceiverOfAnotherProfile,
+    /// A queued copy was past its age limit when it was to be sent (or its age cannot be proven:
+    /// the clock moved back), so it ended as failed and was not sent.
+    #[error("the queued copy was past its age limit")]
+    CopyExpired,
     /// The clock reads a time before 1970 or one that does not fit 64 bits of
     /// milliseconds, so no write timestamp can be made.
     #[error("the clock cannot give a write timestamp")]
@@ -95,7 +173,7 @@ pub enum SdkError {
     /// A signed record of a peer (`IdentityDoc`, `DeviceList`) was refused by
     /// its verifier.
     #[error(transparent)]
-    PeerRecord(#[from] RecordError),
+    PeerRecord(RecordCause),
     /// A record of this account's own, stored by the profile or just signed
     /// for it, was refused by the verifier receivers apply. It has its own
     /// variant, apart from [`SdkError::PeerRecord`], because the failure is
@@ -105,8 +183,8 @@ pub enum SdkError {
     /// not treat it as a peer misbehaving (no contact to flag, nothing to
     /// retry against another node). It carries only the verifier's reason,
     /// never record bytes or keys.
-    #[error("a record of this account's own does not verify: {0}")]
-    OwnRecordInvalid(RecordError),
+    #[error("a record of this account's own does not verify")]
+    OwnRecordInvalid(#[source] RecordCause),
     /// The node served, for the version a contact already holds, a record
     /// other than the held one, and its signatures verify: two records signed
     /// for one version (ADR 0014 section 2.9).
@@ -118,10 +196,10 @@ pub enum SdkError {
     /// The device bundle of a peer, or its one-time prekey, was refused by its
     /// verifier, or the `DeviceList` does not list the device as active.
     #[error(transparent)]
-    PeerBundle(#[from] DirectoryError),
+    PeerBundle(PeerBundleCause),
     /// The profile could not give or take its records.
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(StoreCause),
     /// The stored session with the device is `0x01`: bound here by a first
     /// message and **not confirmed** by a `DeviceList` fetch (ADR 0011 section
     /// 2.6, rules R2 to R4), and the fetch of rule R3 gave nothing that may
@@ -136,17 +214,21 @@ pub enum SdkError {
     /// 2.6), so nothing was sealed.
     #[error("the profile has not published its own records")]
     OwnRecordsNotPublished,
+    /// A cap of the outbox is reached: nothing was sealed, no ratchet moved and
+    /// no copy was queued, so the message was not sent (ADR 0021 section 2.6).
+    #[error("the outbox is full: {0:?} cap reached")]
+    OutboxFull(OutboxCap),
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),
     /// The seed was already shown once (spec section 3.5).
     #[error(transparent)]
-    SeedAlreadyDisplayed(#[from] AlreadyDisplayed),
+    SeedAlreadyDisplayed(AlreadyDisplayedCause),
     /// The seed cannot be confirmed before it was displayed.
     #[error(transparent)]
-    SeedConfirmation(#[from] ConfirmError),
+    SeedConfirmation(ConfirmCause),
     /// This device's own key is on standby (a larger key holds its device id,
-    /// ADR 0011 section 2.6 point 4): it links no device and revokes no other
+    /// ADR 0011 section 2.6, merge list, point 4): it links no device and revokes no other
     /// device; it may revoke its own key and link again.
     #[error("this device is on standby: it may only revoke its own key")]
     OwnKeyStandby,
@@ -161,6 +243,21 @@ pub enum SdkError {
     /// from a remaining device.
     #[error("this device was removed from the account")]
     OwnDeviceRemoved,
+    /// A served `DeviceList` was fetched for another account than the one its
+    /// exit names: the list of one account never
+    /// leaves as another's.
+    #[error("the served device list is not of the account it is read for")]
+    ServedListOfAnotherAccount,
+    /// The `DeviceList` of the own account was read as a contact's: an own
+    /// list goes through the observation step (ADR 0027 section 2.2).
+    #[error("the own device list cannot be read as a contact's")]
+    OwnListAsContactList,
+    /// The observation exit of a served `DeviceList` was given an account, or
+    /// account keys, that are not the profile's own (ADR 0027 section 2.2:
+    /// the step runs on the profile's own list, under its own keys); nothing
+    /// was observed and no bytes left.
+    #[error("the observation of a served device list was asked for another account")]
+    ObservationOfAnotherAccount,
     /// The node accepted the first records but does not serve them back.
     #[error("the node does not serve back the records that were published")]
     NotServedBack,
@@ -174,21 +271,218 @@ pub enum SdkError {
     /// No message arrived within the time limit.
     #[error("no message arrived in time")]
     NothingReceived,
+    /// A linking-only read of the own mailbox
+    /// ([`crate::messenger::Receiver::poll_linking`]) got a full answer (the node
+    /// ends an answer at 64 blobs or 1 MiB, spec section 3.8.8, "Paging a capped
+    /// answer") in which the linking handler took no blob. The reply of the new
+    /// device may sit behind the blobs that read leaves alone, and only a confirm
+    /// advances the page, so the read cannot tell. Nothing was confirmed or lost:
+    /// read the mailbox with [`crate::messenger::Receiver::receive`] and link
+    /// again.
+    #[error("the own mailbox holds more unread messages than one read returns")]
+    OwnMailboxPageFull,
     /// The linking handler took a blob of the own mailbox and the reply broke
     /// the strict reader: the linking is over (rule A1 of ADR 0025 section
     /// 2.8.4; the blob is not handed on to the normal handler).
     #[error(transparent)]
     Linking(#[from] LinkingError),
+    /// A grant-only message was asked for and no write grant may go to the
+    /// device (ADR 0021 section 2.5). Nothing was sealed and no session state
+    /// moved.
+    #[error("no write grant may go to this device")]
+    GrantNotSent(#[source] GrantRefusal),
+    /// The user verified this contact and its identity has changed since
+    /// (spec section 3.2, "Verification"): a record signed by its identity key
+    /// carries another post-quantum key. Nothing was sealed or sent; the send
+    /// stays blocked until the user reconfirms the safety number. It carries no
+    /// digit, key or account.
+    #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
+    VerifiedIdentityChanged,
+    /// The custody ledger of the one-time prekeys is damaged: the stored bytes
+    /// do not decode, or do not encode back to themselves. It carries no key or
+    /// id. The profile records are left as they were.
+    #[error("the custody ledger of the one-time prekeys is malformed")]
+    CustodyLedgerMalformed,
+    /// The own profile the caller gave was refused before any signature: a picture that is not a
+    /// simple lossy WebP of its slot's exact size (or that carries `EXIF`, `ICCP` or `XMP`), a name
+    /// or bio over its cap or with a forbidden character. Nothing was signed, kept or sent.
+    #[error("the profile was refused before it was signed")]
+    ProfileRefused(#[source] ProfileRecordCause),
+    /// Another device of this account published a higher version of the profile than the one this
+    /// device held. The served profile was verified with the own keys and is held now; the edit
+    /// was not published, and the caller applies it again on top of the held profile.
+    #[error("another device published a newer profile; it is held now, apply the edit again")]
+    ProfileStale,
+    /// The directory node does not know this account (`UNKNOWN_ACCOUNT`): publish the identity
+    /// records first. Not retried.
+    #[error("the node does not know this account")]
+    ProfileAccountUnknown,
+    /// A contact profile was asked for an account this profile holds no contact for: the keys a
+    /// profile is checked against are the ones the contact record pins, so there are none.
+    #[error("no contact is held for this account")]
+    ProfileNotAContact,
+}
+
+from_lower!(SdkError {
+    CoreError => Core(CoreCause),
+    CryptoError => Crypto(CryptoCause),
+    MailboxRegistrationError => Registration(RegistrationCause),
+    RecordError => PeerRecord(RecordCause),
+    DirectoryError => PeerBundle(PeerBundleCause),
+    StoreError => Store(StoreCause),
+    AlreadyDisplayed => SeedAlreadyDisplayed(AlreadyDisplayedCause),
+    ConfirmError => SeedConfirmation(ConfirmCause),
+});
+
+/// Why a verify or a reconfirm of a contact did not change its trust state
+/// (spec section 3.2, "Verification"; flow F09). No variant carries a digit of
+/// the typed number, a key or an account.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TrustError {
+    /// The profile holds no contact for the account: a number is compared with
+    /// the keys the profile pinned, so there is nothing to compare with.
+    #[error("the profile holds no contact for this account")]
+    NotAContact,
+    /// The typed number is not the safety number of this account and the
+    /// contact. Nothing was written.
+    #[error("the typed number is not the safety number of this contact")]
+    NumberMismatch,
+    /// The contact is marked changed: only a reconfirm clears the mark, never a
+    /// verify (an explicit intent about a changed identity is its own command).
+    #[error("the identity of this contact changed; reconfirm it instead of verifying it")]
+    ReconfirmRequired,
+    /// A reconfirm of a contact that is not marked changed: there is nothing to
+    /// reconfirm.
+    #[error("the identity of this contact is not marked as changed")]
+    NotChanged,
+    /// The trust state of the contact changed between the read and the write
+    /// (another handle marked or verified it): nothing was written and the mark
+    /// is kept. Read the state again and decide again.
+    #[error("the trust state of this contact changed meanwhile; try again")]
+    Retry,
+    /// The contact or the trust record could not be read, or the safety number
+    /// could not be derived.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
 }
 
 impl SdkError {
+    /// Whether a node refused with the one answer it gives for a stale grant, a mailbox it does
+    /// not hold and a bad proof (ADR 0021 section 2.3): the `DENIED` that starts the recovery of
+    /// a `Put`.
+    pub(crate) const fn is_denied(&self) -> bool {
+        matches!(
+            self,
+            Self::Transport(TransportError::Rejected(ErrorCode::Denied))
+        )
+    }
+
     /// The error of signing an own list (`pigeon_core::own_list::sign_own_list`):
-    /// a record that cannot be built is the own record's fault, as before the
-    /// signer moved to core. Maps only; it signs nothing.
+    /// a record that cannot be built is the own record's fault. Maps only; it
+    /// signs nothing.
     pub(crate) fn from_join_signing(error: CoreError) -> Self {
         match error {
-            CoreError::Record(record) => Self::OwnRecordInvalid(record),
-            other => Self::Core(other),
+            CoreError::Record(record) => Self::OwnRecordInvalid(RecordCause(record)),
+            other => Self::Core(CoreCause(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_refusal_of_the_lower_rule_becomes_the_refusal_of_the_same_name_and_text() {
+        for refusal in [
+            CoreGrantRefusal::NotACorrespondent,
+            CoreGrantRefusal::NoOwnMailbox,
+            CoreGrantRefusal::NetworkNotListed,
+        ] {
+            let mirrored = GrantRefusal::from_core(refusal);
+            assert_eq!(format!("{mirrored:?}"), format!("{refusal:?}"));
+            assert_eq!(mirrored.to_string(), refusal.to_string());
+        }
+    }
+
+    #[test]
+    fn only_the_denied_answer_of_a_node_is_denied() {
+        let rejected = |code| SdkError::Transport(TransportError::Rejected(code));
+        assert!(rejected(ErrorCode::Denied).is_denied());
+        assert!(!rejected(ErrorCode::Invalid).is_denied());
+        assert!(!rejected(ErrorCode::QuotaExceeded).is_denied());
+        assert!(!SdkError::OwnDeviceRemoved.is_denied());
+    }
+
+    /// What the rotation passes over and what it waits for (`is_refusal`): a
+    /// refusal of the request, or a failure of the node, the wire or the own
+    /// clock.
+    #[test]
+    fn a_refusal_of_the_request_is_a_refusal_and_a_failure_of_the_node_or_the_clock_is_not() {
+        let refusals = [
+            TransportError::Rejected(ErrorCode::Denied),
+            TransportError::Rejected(ErrorCode::QuotaExceeded),
+            TransportError::Rejected(ErrorCode::Invalid),
+            TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::NotFound,
+                current: None,
+            },
+        ];
+        let failures = [
+            TransportError::Rejected(ErrorCode::Internal),
+            TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::Internal,
+                current: None,
+            },
+            TransportError::TimestampRefused { node_time_ms: 1 },
+            TransportError::connect(std::io::Error::other("no route")),
+            TransportError::request(std::io::Error::other("the stream ended")),
+            TransportError::TimedOut,
+            TransportError::UnexpectedResponse,
+        ];
+        assert!(refusals.iter().all(is_refusal));
+        assert!(!failures.iter().any(is_refusal));
+    }
+
+    #[test]
+    fn a_served_second_record_is_named_by_its_kind() {
+        let error = SdkError::PeerEquivocation {
+            kind: RecordKind::DeviceList,
+        };
+        assert_eq!(
+            error.to_string(),
+            "the node served another DeviceList signed for the version already held"
+        );
+    }
+
+    /// An error that wraps a cause names only its own level in its `Display`
+    /// and keeps the cause as its `source`, so a chain printer shows it once.
+    #[test]
+    fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source() {
+        use std::error::Error as _;
+
+        let table = [
+            (
+                "an own record that does not verify",
+                SdkError::OwnRecordInvalid(RecordCause(RecordError::WrongAccount)),
+                "a record of this account's own does not verify",
+                RecordError::WrongAccount.to_string(),
+            ),
+            (
+                "a grant that may not go",
+                SdkError::GrantNotSent(GrantRefusal::NoOwnMailbox),
+                "no write grant may go to this device",
+                GrantRefusal::NoOwnMailbox.to_string(),
+            ),
+        ];
+        for (case, error, display, cause) in table {
+            assert_eq!(error.to_string(), display, "{case}");
+            assert_eq!(
+                error.source().map(ToString::to_string),
+                Some(cause),
+                "{case}"
+            );
         }
     }
 }

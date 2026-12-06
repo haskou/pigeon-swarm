@@ -1,170 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `unsafe_code` stays `forbid` in every member but the Win32 leaf (ADR 0004 section 11,
-//! PS-879), in two halves:
-//!
-//! - the compiler half: `rustc` refuses an `allow(unsafe_code)` under the workspace
-//!   `forbid` (error E0453), whatever its spelling. The probe runs the real lints table of
-//!   the root `Cargo.toml` through `cargo check` and plants each spelling (the negative
-//!   control: the compiler must fire);
-//! - the manifest half: `Rule::UnsafeLeaf` over fixtures, one per way a member could
-//!   escape the inherited table, and the leaf's own table and `windows-sys` features.
+//! `unsafe_code` stays `forbid` in every member but the Win32 leaf (ADR 0004 section 11):
+//! the compiler half. `rustc` refuses an `allow(unsafe_code)` under the workspace `forbid` (error
+//! E0453), whatever its spelling. The probe runs the real lints table of the root `Cargo.toml`
+//! through `cargo check` and plants each spelling (the negative control: the compiler must fire).
+//! The manifest half (every member inherits the table, the leaf's own table and its `windows-sys`
+//! features) is read by `metadata_check.py` and has its controls in `tests/metadata_check.rs`.
 
-use pigeon_guards::{Options, Report, Rule, check_workspace};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn run(fixture: &str) -> Report {
-    check_workspace(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("fixtures")
-            .join(fixture)
-            .join("Cargo.toml"),
-        &Options::default(),
-    )
-    .unwrap_or_else(|e| panic!("guard could not run on {fixture}: {e}"))
-}
-
-/// `(crate, detail)` of every unsafe-leaf violation of `report`.
-fn unsafe_leaf(report: &Report) -> Vec<(&str, &str)> {
-    report
-        .violations
-        .iter()
-        .filter(|violation| violation.rule == Rule::UnsafeLeaf)
-        .map(|violation| (violation.crate_name.as_str(), violation.detail.as_str()))
-        .collect()
-}
-
-fn details_of<'a>(found: &[(&'a str, &'a str)], crate_name: &str) -> Vec<&'a str> {
-    found
-        .iter()
-        .filter(|(name, _)| *name == crate_name)
-        .map(|(_, detail)| *detail)
-        .collect()
-}
-
-#[test]
-fn the_pass_fixture_and_the_edge_fixtures_have_no_unsafe_leaf_finding() {
-    for fixture in ["pass", "edge-platform-win32", "bad-win32-edges"] {
-        let report = run(fixture);
-        assert!(
-            report.members.iter().any(|name| name == "pigeon-win32"),
-            "{fixture}: the leaf is not a member, so the rule did not run"
-        );
-        assert_eq!(
-            unsafe_leaf(&report),
-            Vec::<(&str, &str)>::new(),
-            "{fixture}"
-        );
-    }
-}
-
-#[test]
-fn a_workspace_without_the_leaf_is_not_judged_by_the_rule() {
-    let report = run("bad-direction");
-    assert_eq!(unsafe_leaf(&report), Vec::<(&str, &str)>::new());
-}
-
-#[test]
-fn a_member_that_does_not_inherit_the_workspace_lints_unchanged_is_a_finding() {
-    let report = run("bad-unsafe-leaf-member-table");
-    let found = unsafe_leaf(&report);
-    let mut crates: Vec<&str> = found.iter().map(|(name, _)| *name).collect();
-    crates.sort_unstable();
-    crates.dedup();
-    assert_eq!(
-        crates,
-        ["pigeon-core", "pigeon-crypto", "pigeon-net", "pigeon-sdk"],
-        "{found:#?}"
-    );
-    // `proto` inherits and nothing else: it is not reported, and the leaf is not either.
-    assert_eq!(details_of(&found, "pigeon-proto"), Vec::<&str>::new());
-    assert_eq!(details_of(&found, "pigeon-win32"), Vec::<&str>::new());
-    assert!(
-        details_of(&found, "pigeon-crypto")
-            .iter()
-            .any(|d| d.contains("[lints.rust]") && d.contains("Cargo.toml:")),
-        "{found:#?}"
-    );
-    assert!(
-        details_of(&found, "pigeon-net")
-            .iter()
-            .any(|d| d.contains("rust.unsafe_code")),
-        "{found:#?}"
-    );
-    assert!(
-        details_of(&found, "pigeon-sdk")
-            .iter()
-            .any(|d| d.contains("no `[lints] workspace = true`")),
-        "{found:#?}"
-    );
-    assert!(
-        found
-            .iter()
-            .all(|(_, detail)| detail.contains("ADR 0004 section 11")),
-        "{found:#?}"
-    );
-}
-
-#[test]
-fn a_root_table_that_lowers_unsafe_code_is_a_finding() {
-    let report = run("bad-unsafe-leaf-root-lowered");
-    let found = unsafe_leaf(&report);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].0, "(workspace)");
-    assert!(
-        found[0].1.contains("unsafe_code = \"forbid\""),
-        "{found:#?}"
-    );
-}
-
-#[test]
-fn a_leaf_table_that_differs_from_the_workspace_one_by_more_than_the_adr_names_is_a_finding() {
-    let report = run("bad-unsafe-leaf-table");
-    let found = unsafe_leaf(&report);
-    assert!(
-        found.iter().all(|(name, _)| *name == "pigeon-win32"),
-        "{found:#?}"
-    );
-    let text: String = found
-        .iter()
-        .map(|(_, detail)| *detail)
-        .collect::<Vec<_>>()
-        .join("\n");
-    for needle in [
-        "`rust.unsafe_code` is `\"allow\"`, expected `\"deny\"`",
-        "`clippy.undocumented_unsafe_blocks` is missing",
-        "`clippy.disallowed_methods` is `\"warn\"`, expected `\"deny\"`",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    assert_eq!(found.len(), 3, "{found:#?}");
-}
-
-#[test]
-fn a_windows_sys_feature_outside_the_closed_list_is_a_finding() {
-    let report = run("bad-unsafe-leaf-features");
-    let found = unsafe_leaf(&report);
-    assert!(
-        found.iter().all(|(name, _)| *name == "pigeon-win32"),
-        "{found:#?}"
-    );
-    let text: String = found
-        .iter()
-        .map(|(_, detail)| *detail)
-        .collect::<Vec<_>>()
-        .join("\n");
-    for needle in [
-        "Win32_UI_WindowsAndMessaging",
-        "feature `wide` turns on a `windows-sys` feature",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    assert_eq!(found.len(), 2, "{found:#?}");
 }
 
 // ---- the compiler half -------------------------------------------------------------------
@@ -218,7 +65,7 @@ fn check_probe(label: &str, member_lints: &str, source: &str) -> (bool, String) 
     check_probe_with_flags(label, member_lints, source, None)
 }
 
-/// The one variable of the build environment (ADR 0004 section 10, row 7) whose flags are
+/// The one variable of the build environment (ADR 0029, row 7) whose flags are
 /// separated by the unit separator `0x1f` instead of spaces.
 const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 
@@ -323,7 +170,8 @@ fn rustc_refuses_every_spelling_of_allow_unsafe_code_under_the_workspace_forbid(
 #[test]
 fn the_probe_compiles_when_the_member_lowers_the_table_itself_so_the_manifest_rule_is_needed() {
     // The positive control of the manifest half: a member with a `[lints.rust]` table of its
-    // own that allows `unsafe_code` compiles the block, and only `Rule::UnsafeLeaf` stops it.
+    // own that allows `unsafe_code` compiles the block, and only the metadata check (it reads the
+    // lints table of every member) stops it.
     let own_table = "[lints.rust]\nunsafe_code = \"allow\"\n";
     let (success, stderr) = check_probe(
         "own table",
@@ -341,7 +189,7 @@ fn only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests() {
     // Records what ADR 0004 section 11 item 5 states: a lint flag does not lift a `forbid`; the
     // cap does (`allow` and `warn` for a bare block, `deny` for a source `allow`; `forbid` is the
     // one harmless level) through each of the four variables that carry rustc flags, and the
-    // lint-suppression rule is what refuses the cap in the build files.
+    // build files that can carry the cap are gate paths (ADR 0029, row 6).
     let inherits = "[lints]\nworkspace = true\n";
     let source = format!("//! Probe.\n{UNSAFE_BLOCK}");
     for flags in [
@@ -376,7 +224,7 @@ fn only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests() {
 
 #[test]
 fn the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it() {
-    // The holder correction of SL-PS918: under the manifest `forbid(unsafe_code)`, a
+    // Under the manifest `forbid(unsafe_code)`, a
     // `--cap-lints deny` removes the E0453 refusal of a source `allow(unsafe_code)`, so
     // that source's `unsafe` block compiles; `--cap-lints forbid` is refused with E0453.
     let inherits = "[lints]\nworkspace = true\n";
@@ -414,31 +262,4 @@ fn the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it() {
         !success,
         "`--cap-lints deny` compiled a bare unsafe block under the forbid:\n{stderr}"
     );
-}
-
-#[test]
-fn a_multi_line_string_that_fakes_a_table_is_a_finding_in_the_member_the_root_and_the_leaf() {
-    for (fixture, crate_name, line_text) in [
-        (
-            "bad-unsafe-leaf-fake-inheritance",
-            "pigeon-proto",
-            "Cargo.toml:8",
-        ),
-        (
-            "bad-unsafe-leaf-fake-forbid",
-            "(workspace)",
-            "Cargo.toml:11",
-        ),
-        ("bad-unsafe-leaf-fake-entry", "pigeon-win32", "line 8"),
-    ] {
-        let report = run(fixture);
-        let found = unsafe_leaf(&report);
-        assert_eq!(found.len(), 1, "{fixture}: {found:#?}");
-        assert_eq!(found[0].0, crate_name, "{fixture}");
-        assert!(
-            found[0].1.contains("multi-line string"),
-            "{fixture}: {found:#?}"
-        );
-        assert!(found[0].1.contains(line_text), "{fixture}: {found:#?}");
-    }
 }

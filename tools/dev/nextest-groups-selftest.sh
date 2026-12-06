@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/nextest-groups-check.py (card PS-633), with
+# Docker-free self-test of tools/dev/nextest-groups-check.py, with
 # one planted-bug control per way a heavy test can slip out of its nextest group
 # and per way the nextest config can be loosened.
 # Run: bash tools/dev/nextest-groups-selftest.sh
@@ -76,18 +76,27 @@ open(path, "w").write(text.replace(old, new))
 ' "$1" "$2" "$3"
 }
 
+plant_override() { # plant_override <tree> <toml appended to nextest.toml>
+    printf '%s\n' "$2" >>"$1/.config/nextest.toml"
+}
+
 # --- the good fixture workspace -----------------------------------------------
 mkdir -p "$work/good/.config" "$work/good/crates/alpha/src" "$work/good/crates/alpha/tests/support"
-# The holder check (PS-832) reads the packages from the root `[workspace].members`.
+# The holder check reads the packages from the root `[workspace].members`.
 printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$work/good/Cargo.toml"
 cat >"$work/good/.config/nextest.toml" <<'EOF'
 [test-groups]
+cli-kdf = { max-threads = 2 }
 nested-cargo = { max-threads = 1 }
-argon2-heavy = { max-threads = 2 }
+argon2-heavy = { max-threads = 6 }
 
 [profile.default]
-test-threads = 4
+test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"
 
 [[profile.default.overrides]]
 filter = "package(pigeon-alpha) & binary(nested_it)"
@@ -184,6 +193,7 @@ make_dependent() {
     printf '#[test]\nfn constant() {}\n' >"$work/good/crates/$name/tests/light.rs"
 }
 make_dependent cli $'[dependencies]\npigeon-sdk = { workspace = true }'
+printf '#[test]\nfn spawns_the_binary() {}\n' >"$work/good/crates/cli/tests/notices.rs"
 make_dependent viaalias $'[dev-dependencies]\nsdk_under_another_name = { package = "pigeon-sdk", path = "../sdk" }'
 make_dependent viatarget $'[target."cfg(unix)".build-dependencies]\npigeon-sdk = { path = "../sdk" }'
 printf '[package]\nname = "pigeon-sdk"\nversion = "0.0.0"\n' >"$work/good/crates/sdk/Cargo.toml"
@@ -193,27 +203,27 @@ expect_pass "the good fixture workspace" "$work/good"
 
 # --- planted heavy tests outside a group -----------------------------------------
 tree=$(make_tree plant-binary)
-printf '#[test]\nfn planted() { create_password_only(); }\n' >"$tree/crates/alpha/tests/planted.rs"
+printf '#[test]\nfn planted() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/planted.rs"
 expect_fail "a real-Argon2 binary outside the group" "pigeon-alpha binary planted" "$tree"
-expect_fail "its message names the group" "needs group \`argon2-heavy\` but is in no group" "$tree"
+expect_fail "its message names the group" "needs group \`nested-cargo\` but is in no group" "$tree"
 
 tree=$(make_tree plant-helper)
-printf 'pub fn root() { let _l = exclusive_memory_lock(); }\n' >"$tree/crates/alpha/tests/support/mod.rs"
+printf 'pub fn root() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/support/mod.rs"
 expect_fail "a heavy helper module of a light binary" "pigeon-alpha binary plain" "$tree"
 
 tree=$(make_tree plant-helper-nested-mod)
 mkdir -p "$tree/crates/alpha/tests/deep"
 printf 'mod inner;\n' >"$tree/crates/alpha/tests/deep/mod.rs"
-printf 'pub fn root() { strengthen_now(); }\n' >"$tree/crates/alpha/tests/deep/inner.rs"
+printf 'pub fn root() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/deep/inner.rs"
 printf 'mod deep;\n#[test]\nfn x() {}\n' >"$tree/crates/alpha/tests/viadeep.rs"
 expect_fail "a heavy module two levels below a binary" "pigeon-alpha binary viadeep" "$tree"
 
 tree=$(make_tree plant-main-rs-binary)
 mkdir -p "$tree/crates/alpha/tests/folder"
-printf '#[test]\nfn x() { pw_key(); }\n' >"$tree/crates/alpha/tests/folder/main.rs"
+printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/folder/main.rs"
 expect_fail "a tests/<dir>/main.rs binary" "pigeon-alpha binary folder" "$tree"
 
-# PS-678: pigeon-node's integration tests are modules of one `tests/<dir>/main.rs`
+# pigeon-node's integration tests are modules of one `tests/<dir>/main.rs`
 # binary. A heavy marker in any module file or helper directory that `main.rs`
 # declares puts the whole binary in a group; the same layout without a marker
 # passes (no group wanted).
@@ -224,139 +234,51 @@ printf '#[test]\nfn x() {}\n' >"$tree/crates/alpha/tests/merged/light.rs"
 printf '#[test]\nfn y() { let _ = 1; }\n' >"$tree/crates/alpha/tests/merged/heavy.rs"
 printf 'pub fn root() {}\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
 expect_pass "a merged main.rs binary of light modules" "$tree"
-printf 'pub fn root() { pw_key(); }\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
+printf 'pub fn root() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
 expect_fail "a heavy helper directory of a merged main.rs binary" "pigeon-alpha binary merged" "$tree"
 printf 'pub fn root() {}\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
-printf '#[test]\nfn y() { strengthen_now(); }\n' >"$tree/crates/alpha/tests/merged/heavy.rs"
+printf '#[test]\nfn y() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/merged/heavy.rs"
 expect_fail "a heavy module file of a merged main.rs binary" "pigeon-alpha binary merged" "$tree"
 
-# PS-658 / SE-PS657 F1: the `kdf_slots` copies of store, cli and sdk expose
-# `take_slot`; a test that takes a slot runs a derivation (256 MiB).
-tree=$(make_tree plant-take-slot)
-printf '#[test]\nfn planted() { let _slot = take_slot(); }\n' >"$tree/crates/alpha/tests/slot_user.rs"
-expect_fail "a binary that calls take_slot outside the group" "pigeon-alpha binary slot_user" "$tree"
-expect_fail "its message names the group (take_slot)" "needs group \`argon2-heavy\` but is in no group" "$tree"
-
-# PS-830: every constructor of the sdk `Profile` derives the password key with the
-# production Argon2id, so a test that calls one belongs in `argon2-heavy` even when
-# it never names the lock or the password functions (the PS-805 `recovery::tests`
-# gap: `Profile::open_or_create_as_device` in a module of no group). One planted
-# binary per constructor name, called as a value or through a rename or `Self`.
-profile_constructor_names=(plant-ctor-open-or-create plant-ctor-with-seed plant-ctor-as-device
-    plant-ctor-create-as-device plant-ctor-unconfirmed plant-ctor-open-in-as plant-ctor-link
-    plant-ctor-link-with)
-profile_constructor_calls=(
-    'let _ = Profile::open_or_create(path, b"pw", seed);'
-    'let _ = P::open_or_create_with_seed(path, b"pw", &seed);'
-    'let _ = Profile::open_or_create_as_device(path, b"pw", seed, id);'
-    'let make = Profile::create_with_seed_as_device; make(path, b"pw", &seed, id);'
-    'let _ = Profile::open_unconfirmed_with_seed(path, b"pw", &seed);'
-    'let _ = Profile::open_in_as(path, b"pw", &seed, request, files, env);'
-    'let _ = inbox.open_or_link(path);'
-    'let _ = inbox.open_or_link_with(path);'
-)
-for ((constructor = 0; constructor < ${#profile_constructor_names[@]}; constructor++)); do
-    tree=$(make_tree "${profile_constructor_names[constructor]}")
-    printf '#[test]\nfn planted() { %s }\n' "${profile_constructor_calls[constructor]}" >"$tree/crates/alpha/tests/ctor_user.rs"
-    expect_fail "a binary that calls a Profile constructor outside the group (${profile_constructor_names[constructor]})" \
-        "pigeon-alpha binary ctor_user" "$tree"
-done
-# `Profile` itself is a marker in `pigeon-sdk` and in every package that depends on
-# it: `open` and `open_in` are common names, so the type name is what covers every
-# way to reach them. One planted binary per shape (alias, rename, `<T>::`,
-# `<T as Trait>::`, `Self`, a value) in the sdk and in a dependent (cli).
-sdk_shape_names=(plain-path alias use-rename qualified qualified-as-trait self-in-impl function-value open-in)
-sdk_shape_sources=(
-    'let _ = Profile::open(path, b"pw");'
-    'type P = Profile; let _ = P::open(path, b"pw");'
-    'use crate::profile::Profile as P; let _ = P::open(path, b"pw");'
-    'let _ = <Profile>::open(path, b"pw");'
-    'let _ = <Profile as Opens>::open(path, b"pw");'
-    'impl Profile { fn go(path: &Path) { let _ = Self::open(path, b"pw"); } }'
-    'let open = Profile::open; open(path, b"pw");'
-    'let _ = Profile::open_in(path, b"pw", &seed, files, env);'
-)
-for crate in sdk cli viaalias viatarget; do
-    for ((shape = 0; shape < ${#sdk_shape_names[@]}; shape++)); do
-        tree=$(make_tree "plant-$crate-${sdk_shape_names[shape]}")
-        printf '#[test]\nfn planted() { %s }\n' "${sdk_shape_sources[shape]}" >"$tree/crates/$crate/tests/profile_user.rs"
-        expect_fail "a $crate binary that names Profile outside the group (${sdk_shape_names[shape]})" \
-            "pigeon-$crate binary profile_user" "$tree"
-    done
-done
-# The unit-module shape in a dependent: an inline #[cfg(test)] module of cli.
-tree=$(make_tree plant-cli-unit-module)
-printf '\n#[cfg(test)]\nmod td_probe {\n    #[test]\n    fn x() { let _ = Profile::open(path, b"pw"); }\n}\n' >>"$tree/crates/cli/src/lib.rs"
-expect_fail "a cli unit module that opens a Profile outside the group" "pigeon-cli unit tests in module 'td_probe'" "$tree"
-# Accepted over-group: in a dependent the word counts whatever it means (cli names
-# `Profile` only for the sdk type; a lookalike such as RecordKind::Profile is grouped).
-tree=$(make_tree cli-profile-lookalike)
-printf '#[test]\nfn light() { let _ = RecordKind::Profile; }\n' >"$tree/crates/cli/tests/lookalike.rs"
-expect_fail "the word Profile in a dependent of the sdk is grouped even as RecordKind::Profile" "pigeon-cli binary lookalike" "$tree"
-# The same word is not a marker in a crate that does not depend on the sdk, and
-# `ProfileError` is not the type.
-tree=$(make_tree profile-word-elsewhere)
-printf '#[test]\nfn light() { let _ = RecordKind::Profile; let _ = Profile::open("."); }\n' >"$tree/crates/alpha/tests/elsewhere.rs"
-expect_pass "the word Profile in a crate that is not pigeon-sdk" "$tree"
-tree=$(make_tree profile-error-in-sdk)
-printf '#[test]\nfn light() { let _: Option<ProfileError> = None; let _ = MyProfile::open("."); }\n' >"$tree/crates/sdk/tests/error_only.rs"
-printf '#[test]\nfn light() { let _: Option<ProfileError> = None; let _ = MyProfile::open("."); }\n' >"$tree/crates/cli/tests/error_only.rs"
-expect_pass "ProfileError and MyProfile in pigeon-sdk and cli are not the type" "$tree"
-# A heavy helper module of the sdk (`test_support`) opens a profile for the test that
-# calls it, without naming Profile or a constructor: the caller is marked by the
-# helper's name, in the sdk only (other crates have their own `test_support`).
-tree=$(make_tree plant-sdk-helper-caller)
-printf '#[cfg(test)]\nmod tests {\n    use crate::linking::test_support::existing_with_profile;\n    #[test]\n    fn x() { let _ = existing_with_profile(); }\n}\n' >"$tree/crates/sdk/src/caller.rs"
-printf 'pub mod caller;\n' >>"$tree/crates/sdk/src/lib.rs"
-expect_fail "an sdk unit module that only calls the test_support helper" "module 'caller::tests'" "$tree"
-tree=$(make_tree test-support-elsewhere)
-printf '#[test]\nfn light() { let _ = crate::test_support::clock(); }\n' >"$tree/crates/alpha/tests/helper_elsewhere.rs"
-printf '#[test]\nfn light() { let _ = crate::test_support::clock(); }\n' >"$tree/crates/cli/tests/helper_elsewhere.rs"
-expect_pass "test_support in a crate other than pigeon-sdk is not a marker" "$tree"
-# The recovery shape: a test file of a unit-test module that opens a profile, in no group.
-tree=$(make_tree plant-ctor-unit-module)
-mkdir -p "$tree/crates/alpha/src/recovery/tests"
-printf '#[cfg(test)]\nmod tests;\n' >"$tree/crates/alpha/src/recovery.rs"
-printf 'mod leftover;\n' >"$tree/crates/alpha/src/recovery/tests.rs"
-printf '#[test]\nfn planted() { let _ = Profile::open_or_create_as_device(path, b"pw", seed, id); }\n' >"$tree/crates/alpha/src/recovery/tests/leftover.rs"
-printf 'pub mod recovery;\n' >>"$tree/crates/alpha/src/lib.rs"
-expect_fail "a unit-test module that opens a profile outside the group" "module 'recovery::tests::leftover'" "$tree"
-replace_in "$tree/.config/nextest.toml" 'test(/^vectors::/)' 'test(/^vectors::/) | test(/^recovery::tests::/)'
-expect_pass "the same module inside the group" "$tree"
-# False positives: a local helper only named like a constructor, a longer name,
-# and a call of `open` or `open_in` on another type, are not heavy.
-tree=$(make_tree ctor-lookalikes)
-cat >"$tree/crates/alpha/tests/lookalikes.rs" <<'RUST'
-fn open_in(directory: &std::path::Path) {}
-fn open_or_link(directory: &std::path::Path) {}
+# There are no argon2 text markers. A test names the production Argon2id (or a
+# `Profile` constructor) only by choosing the production cost; which tests do is the
+# `argon2-heavy` filter, and the runtime holder in `pigeon-crypto` refuses one outside it.
+# A source scan cannot tell the test cost from the production cost, so none of these shapes
+# is a finding here.
+tree=$(make_tree argon2-calls-are-not-markers)
+cat >"$tree/crates/alpha/tests/unmarked.rs" <<'RUST'
 #[test]
-fn light() {
-    open_in(std::path::Path::new("."));
-    let _ = Store::open(".");
-    let _ = Database::open_in(".");
-    let _ = Reopen::open_or_creates();
+fn production_names() {
+    create_password_only();
+    unlock_password_only();
+    change_password();
+    let _slot = take_slot();
+    let _lock = exclusive_memory_lock();
+    let _ = Profile::open_or_create(path, b"pw", seed);
+    let _ = Profile::open(path, b"pw");
 }
 RUST
-expect_pass "lookalike names of the Profile constructors" "$tree"
+printf 'pub fn root() { pw_key(); strengthen_now(); }\n' >"$tree/crates/sdk/tests/light.rs"
+expect_pass "calls of the Argon2id entries and of Profile constructors are not heavy markers" "$tree"
 
 tree=$(make_tree plant-unit-file)
 mkdir -p "$tree/crates/alpha/src/ledger"
-printf '#[test]\nfn x() { reduce_memory_use(); }\n' >"$tree/crates/alpha/src/ledger/tests.rs"
+printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/src/ledger/tests.rs"
 expect_fail "a unit-test file outside the group" "module 'ledger::tests'" "$tree"
 
 tree=$(make_tree plant-inline-module)
-printf '\n#[cfg(test)]\nmod more_tests {\n    #[test]\n    fn x() { change_password(); }\n}\n' >>"$tree/crates/alpha/src/wrap.rs"
+printf '\n#[cfg(test)]\nmod more_tests {\n    #[test]\n    fn x() { let _ = trybuild::TestCases::new(); }\n}\n' >>"$tree/crates/alpha/src/wrap.rs"
 expect_fail "a second inline test module outside the group" "module 'wrap::more_tests'" "$tree"
 
 tree=$(make_tree plant-cfg-test-file)
-printf '#[test]\nfn x() { unlock_password_only(); }\n' >"$tree/crates/alpha/src/hidden_vectors.rs"
+printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/src/hidden_vectors.rs"
 printf '#[cfg(test)]\nmod hidden_vectors;\n' >>"$tree/crates/alpha/src/lib.rs"
 expect_fail "a #[cfg(test)] mod file with a plain name" "module 'hidden_vectors'" "$tree"
 
 tree=$(make_tree plant-cfg-test-child)
 mkdir -p "$tree/crates/alpha/src/hidden_dir"
 printf 'mod child;\n' >"$tree/crates/alpha/src/hidden_dir/mod.rs"
-printf '#[test]\nfn x() { unlock_password_only(); }\n' >"$tree/crates/alpha/src/hidden_dir/child.rs"
+printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/src/hidden_dir/child.rs"
 printf '#[cfg(test)]\nmod hidden_dir;\n' >>"$tree/crates/alpha/src/lib.rs"
 expect_fail "a child of a #[cfg(test)] module" "module 'hidden_dir::child'" "$tree"
 
@@ -374,10 +296,6 @@ printf '#[test]\nfn x() {}\n' >"$tree/crates/alpha/tests/nested_it_other.rs"
 replace_in "$tree/.config/nextest.toml" '  binary(argon_it) |' '  binary(argon_it) | binary(nested_it) |'
 expect_fail "a nested-cargo test caught by the argon group" "needs group \`nested-cargo\` but is in group \`argon2-heavy\`" "$tree"
 
-tree=$(make_tree plant-both)
-printf '#[test]\nfn x() { create_password_only(); let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/both.rs"
-replace_in "$tree/.config/nextest.toml" '  binary(argon_it) |' '  binary(argon_it) | binary(both) |'
-expect_fail "a test that is both must be in nested-cargo" "binary both" "$tree"
 
 # --- nested cargo spawned by name (a literal spawn, not only env!("CARGO")) ---------
 tree=$(make_tree plant-spawn-cargo)
@@ -423,17 +341,17 @@ expect_fail "trybuild named without a path (extern crate)" "pigeon-alpha binary 
 for gate in 'all(test, unix)' 'any(test, target_os = "linux")' 'any(test, feature = "test-support")' \
     'all(test, any(unix, windows))' 'any(unix, not(test))' 'all(unix, test,)'; do
     tree=$(make_tree "plant-cfg-inline-$cases")
-    printf '\n#[cfg(%s)]\nmod probe_tests {\n    #[test]\n    fn x() { create_password_only(); }\n}\n' "$gate" >>"$tree/crates/alpha/src/wrap.rs"
+    printf '\n#[cfg(%s)]\nmod probe_tests {\n    #[test]\n    fn x() { let _ = trybuild::TestCases::new(); }\n}\n' "$gate" >>"$tree/crates/alpha/src/wrap.rs"
     expect_fail "an inline test module gated by cfg($gate)" "module 'wrap::probe_tests'" "$tree"
 done
 
 tree=$(make_tree plant-cfg-inline-extra-attribute)
-printf '\n#[cfg(all(test, unix))]\n#[allow(dead_code)]\npub(crate) mod probe_tests {\n    #[test]\n    fn x() { create_password_only(); }\n}\n' >>"$tree/crates/alpha/src/wrap.rs"
+printf '\n#[cfg(all(test, unix))]\n#[allow(dead_code)]\npub(crate) mod probe_tests {\n    #[test]\n    fn x() { let _ = trybuild::TestCases::new(); }\n}\n' >>"$tree/crates/alpha/src/wrap.rs"
 expect_fail "a pub(crate) gated module with another attribute" "module 'wrap::probe_tests'" "$tree"
 
 for gate in 'all(test, unix)' 'any(test, feature = "test-support")' 'any(unix, not(test))'; do
     tree=$(make_tree "plant-cfg-file-$cases")
-    printf '#[test]\nfn x() { unlock_password_only(); }\n' >"$tree/crates/alpha/src/hidden_vectors.rs"
+    printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/src/hidden_vectors.rs"
     printf '#[cfg(%s)]\nmod hidden_vectors;\n' "$gate" >>"$tree/crates/alpha/src/lib.rs"
     expect_fail "a file module gated by cfg($gate)" "module 'hidden_vectors'" "$tree"
 done
@@ -441,7 +359,7 @@ done
 tree=$(make_tree plant-cfg-file-child)
 mkdir -p "$tree/crates/alpha/src/hidden_dir"
 printf 'mod child;\n' >"$tree/crates/alpha/src/hidden_dir/mod.rs"
-printf '#[test]\nfn x() { unlock_password_only(); }\n' >"$tree/crates/alpha/src/hidden_dir/child.rs"
+printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/src/hidden_dir/child.rs"
 printf '#[cfg(all(test, unix))]\nmod hidden_dir;\n' >>"$tree/crates/alpha/src/lib.rs"
 expect_fail "a child of a module gated by cfg(all(test, unix))" "module 'hidden_dir::child'" "$tree"
 
@@ -474,20 +392,69 @@ expect_fail "a term without package()" "a term without package()" "$tree"
 
 # --- the config loosened --------------------------------------------------------
 tree=$(make_tree no-thread-cap)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' '# test-threads = 4'
-expect_fail "no test-threads" "test-threads must be 4" "$tree"
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' '# test-threads = 8'
+expect_fail "no test-threads" "test-threads must be 8" "$tree"
 
 tree=$(make_tree wide-thread-cap)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 8'
-expect_fail "test-threads 8" "test-threads must be 4, is 8" "$tree"
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 16'
+expect_fail "test-threads 16" "test-threads must be 8, is 16" "$tree"
 
 tree=$(make_tree wide-argon-group)
-replace_in "$tree/.config/nextest.toml" 'argon2-heavy = { max-threads = 2 }' 'argon2-heavy = { max-threads = 3 }'
-expect_fail "argon2-heavy widened to 3" "argon2-heavy\` max-threads must be 2, is 3" "$tree"
+replace_in "$tree/.config/nextest.toml" 'argon2-heavy = { max-threads = 6 }' 'argon2-heavy = { max-threads = 7 }'
+expect_fail "argon2-heavy widened to 7" "argon2-heavy\` max-threads must be 6, is 7" "$tree"
 
 tree=$(make_tree wide-nested-group)
 replace_in "$tree/.config/nextest.toml" 'nested-cargo = { max-threads = 1 }' 'nested-cargo = { max-threads = 2 }'
 expect_fail "nested-cargo widened to 2" "nested-cargo\` max-threads must be 1, is 2" "$tree"
+
+# The cli-kdf group (the cohort of the `notices` binary behind the 2-slot KDF lock): each piece of it is pinned.
+tree=$(make_tree wide-cli-kdf-group)
+replace_in "$tree/.config/nextest.toml" 'cli-kdf = { max-threads = 2 }' 'cli-kdf = { max-threads = 3 }'
+expect_fail "cli-kdf widened to 3" "cli-kdf\` max-threads must be 2, is 3" "$tree"
+
+tree=$(make_tree missing-cli-kdf-group)
+replace_in "$tree/.config/nextest.toml" 'cli-kdf = { max-threads = 2 }' ''
+expect_fail "the cli-kdf group removed" "has no \`cli-kdf\` group" "$tree"
+
+tree=$(make_tree missing-cli-kdf-override)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"' 'filter = "package(pigeon-cli) & binary(notices)"
+test-group = "argon2-heavy"'
+expect_fail "the cli-kdf override moved to another group" "exactly one override must use the group \`cli-kdf\`, found 0" "$tree"
+
+tree=$(make_tree two-cli-kdf-overrides)
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"'
+expect_fail "a second cli-kdf override" "exactly one override must use the group \`cli-kdf\`, found 2" "$tree"
+
+tree=$(make_tree cli-kdf-filter-widened)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"' 'filter = "package(pigeon-cli) & (binary(notices) | binary(light))"'
+expect_fail "the cli-kdf filter widened" "the filter of group \`cli-kdf\` must be" "$tree"
+
+tree=$(make_tree cli-kdf-filter-narrowed)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"' 'filter = "package(pigeon-cli) & binary(light)"'
+expect_fail "the cli-kdf filter pointed at another binary" "the filter of group \`cli-kdf\` must be" "$tree"
+
+tree=$(make_tree cli-kdf-not-first)
+replace_in "$tree/.config/nextest.toml" 'filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"' 'filter = "package(pigeon-alpha) & binary(slow_probe)"
+test-group = "argon2-heavy"'
+plant_override "$tree" '
+[[profile.default.overrides]]
+filter = "package(pigeon-cli) & binary(notices)"
+test-group = "cli-kdf"'
+expect_fail "the cli-kdf override behind another" "the override of group \`cli-kdf\` must be the first override" "$tree"
+
+tree=$(make_tree cli-kdf-with-slow-timeout)
+replace_in "$tree/.config/nextest.toml" 'test-group = "cli-kdf"' 'test-group = "cli-kdf"
+slow-timeout = { period = "10m", terminate-after = 100 }'
+expect_fail "a long slow-timeout on the cli-kdf override" "keep it to filter and test-group" "$tree"
+
+tree=$(make_tree nested-cargo-test-in-notices)
+printf '#[test]\nfn ui() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/cli/tests/notices.rs"
+expect_fail "a nested-cargo test inside the cli-kdf binary" "needs group \`nested-cargo\` but is in group \`cli-kdf\`" "$tree"
 
 tree=$(make_tree missing-group)
 replace_in "$tree/.config/nextest.toml" 'nested-cargo = { max-threads = 1 }' ''
@@ -499,7 +466,7 @@ replace_in "$tree/.config/nextest.toml" '[profile.default]' 'other = { max-threa
 expect_fail "an unknown group" "test group \`other\` is not one of" "$tree"
 
 tree=$(make_tree hidden-skip)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 4
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 8
 default-filter = "not binary(argon_it)"'
 expect_fail "a default-filter that hides tests" "default-filter hides tests" "$tree"
 
@@ -508,7 +475,7 @@ replace_in "$tree/.config/nextest.toml" 'test-group = "nested-cargo"' 'test-grou
 retries = 5'
 expect_fail "a retry added to a group override" "keep it to filter and test-group" "$tree"
 
-# PS-713: a hung test must end. Each plant removes or loosens one piece of the timeout.
+# A hung test must end. Each plant removes or loosens one piece of the timeout.
 tree=$(make_tree no-slow-timeout)
 replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "30s", terminate-after = 4 }' ''
 expect_fail "the default slow-timeout removed" "[profile.default] slow-timeout must be" "$tree"
@@ -534,11 +501,8 @@ replace_in "$tree/.config/nextest.toml" 'test-group = "argon2-heavy"' 'test-grou
 slow-timeout = { period = "10m", terminate-after = 100 }'
 expect_fail "a long slow-timeout on the argon2-heavy override" "keep it to filter and test-group" "$tree"
 
-# PS-713 review round 2: time bounds and retries are a closed allowlist. Each escape
-# below passed the first checker; each is a permanent fixture so no change reopens it.
-plant_override() { # plant_override <tree> <toml appended to nextest.toml>
-    printf '%s\n' "$2" >>"$1/.config/nextest.toml"
-}
+# Time bounds and retries are a closed allowlist. Each escape
+# below passed an earlier checker; each is a permanent fixture so no change reopens it.
 tree=$(make_tree groupless-slow-timeout)
 plant_override "$tree" '
 [[profile.default.overrides]]
@@ -580,7 +544,7 @@ slow-timeout = { period = "1h" }'
 expect_fail "an override of another profile that sets slow-timeout" "[profile.mutation] has an override that sets \`slow-timeout\`" "$tree"
 
 tree=$(make_tree default-profile-retries)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 4
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 8
 retries = 3'
 expect_fail "the default profile that adds retries" "[profile.default] sets \`retries\`" "$tree"
 
@@ -621,7 +585,7 @@ tree=$(make_tree custom-test-path)
 printf '[[test]]\nname = "x"\npath = "elsewhere/x.rs"\n' >>"$tree/crates/alpha/Cargo.toml"
 expect_fail "a [[test]] with a custom path" "custom path is not supported" "$tree"
 
-# --- PS-832: every package whose tests link pigeon-crypto enables its holder feature ---
+# --- every package whose tests link pigeon-crypto enables its holder feature ---
 # The Argon2 group holder of pigeon-crypto is compiled only under `cfg(test)` or
 # its `test-support` feature, so each package that links crypto in its tests must
 # enable the feature in its own [dev-dependencies] (a `-p` run unifies nothing
@@ -743,6 +707,175 @@ expect_fail "a member without Cargo.toml" "tools/missing/Cargo.toml does not exi
 tree=$(make_tree holder-glob-matches-nothing)
 printf '[workspace]\nmembers = ["crates/*", "nowhere/*"]\n' >"$tree/Cargo.toml"
 expect_fail "a member glob that matches nothing" "pattern \`nowhere/*\` matches no directory" "$tree"
+
+# --- the merged form `binary(it) & test(/^x::/)` ----------------
+# A per-crate test merge turns the integration binaries of a crate into the modules of
+# one `tests/it/main.rs` binary. nextest refuses a `binary()` term that names no binary,
+# so each merge rewrites its crate terms in one change; the checker reads the merged form
+# before any crate has it. The merged fixture is its own tree, so no copy of `good` changes.
+make_merged_tree() { # make_merged_tree <name>: the good tree plus a merged `it` binary and its terms
+    local tree
+    tree=$(make_tree "$1")
+    mkdir -p "$tree/crates/alpha/tests/it"
+    printf 'mod support;\nmod argon_module;\nmod ui_module;\nmod light_module;\n' >"$tree/crates/alpha/tests/it/main.rs"
+    printf 'pub fn definition_only() {}\n' >"$tree/crates/alpha/tests/it/support.rs"
+    printf '#[test]\nfn heavy() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/argon_module.rs"
+    printf '#[test]\nfn ui() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/ui_module.rs"
+    printf '#[test]\nfn light() {}\n' >"$tree/crates/alpha/tests/it/light_module.rs"
+    replace_in "$tree/.config/nextest.toml" 'package(pigeon-alpha) & binary(nested_it)' \
+        'package(pigeon-alpha) & (binary(nested_it) | (binary(it) & test(/^argon_module::/)) | (binary(it) & test(/^ui_module::/)))'
+    printf '%s\n' "$tree"
+}
+# The module that plays the heavy one; it starts a nested cargo (`trybuild`), the only marker left.
+merged_argon_term='(binary(it) & test(/^argon_module::/))'
+
+merged=$(make_merged_tree merged-good)
+expect_pass "a merged it binary whose modules sit in their groups" "$merged"
+
+# A merged module that needs a group and has none.
+tree=$(make_merged_tree merged-plant-outside)
+printf 'mod planted;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+printf '#[test]\nfn planted() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/planted.rs"
+expect_fail "a heavy module of the merged binary outside every group" "pigeon-alpha binary it, module 'planted'" "$tree"
+expect_fail "its message names the group" "needs group \`nested-cargo\` but is in no group" "$tree"
+printf '#[test]\nfn planted() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/planted.rs"
+expect_fail "a nested-cargo module of the merged binary outside every group" "needs group \`nested-cargo\` but is in no group" "$tree"
+
+# One module in the group does not cover another one: a term names its module, not the binary.
+tree=$(make_merged_tree merged-sibling-uncovered)
+replace_in "$tree/.config/nextest.toml" " | $merged_argon_term" ''
+expect_fail "a module whose term was dropped, with a sibling still grouped" "binary it, module 'argon_module'" "$tree"
+
+# A merged term that names a module the binary does not have is refused, also when the
+# module exists under src/ (the binary is the place the term reads).
+tree=$(make_merged_tree merged-ghost-module)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^no_such_module::/))"
+expect_fail "a merged term naming a missing module" "package \`pigeon-alpha\` binary \`it\` has no module \`no_such_module\`" "$tree"
+tree=$(make_merged_tree merged-module-only-in-src)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^wrap::/))"
+expect_fail "a merged term naming a module that is in src/ only" "binary \`it\` has no module \`wrap\`" "$tree"
+tree=$(make_merged_tree merged-ghost-binary-after-merge)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "binary(argon_module)"
+expect_fail "an old per-file binary term after the merge" "has no test binary \`argon_module\`" "$tree"
+
+# A whole-binary term covers every module; a nested module term covers only that module.
+tree=$(make_merged_tree merged-whole-binary)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" 'binary(it)'
+expect_pass "binary(it) alone covers the modules (the nested-cargo one is caught earlier)" "$tree"
+tree=$(make_merged_tree merged-nested-term)
+mkdir -p "$tree/crates/alpha/tests/it/argon_module"
+printf 'mod inner;\n#[test]\nfn heavy() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/argon_module.rs"
+printf '#[test]\nfn inner() {}\n' >"$tree/crates/alpha/tests/it/argon_module/inner.rs"
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" '(binary(it) & test(/^argon_module::inner::/))'
+expect_fail "test(/^x::y::/) does not cover the tests of x itself" "binary it, module 'argon_module'" "$tree"
+replace_in "$tree/.config/nextest.toml" '(binary(it) & test(/^argon_module::inner::/))' '(binary(it) & test(/^argon_module::/))'
+expect_pass "test(/^x::/) covers x and the modules below it" "$tree"
+
+# Markers in the root of the binary belong to no module: only a whole-binary term covers them.
+tree=$(make_merged_tree merged-root-marker)
+printf 'fn root_helper() { let _ = trybuild::TestCases::new(); }\n' >>"$tree/crates/alpha/tests/it/main.rs"
+expect_fail "a heavy marker in the root of the merged binary" "binary it, module '' " "$tree"
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" 'binary(it)'
+expect_pass "the same root marker with a whole-binary term" "$tree"
+
+# A helper at the root of the merged binary: before the merge each binary declared its
+# own helper, so its markers counted for it; now the module that names it is marked.
+make_helper_tree() { # make_helper_tree <name> <caller source>: heavy support, one caller module
+    local tree
+    tree=$(make_merged_tree "$1")
+    printf 'mod caller;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+    printf 'pub fn open() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/support.rs"
+    printf '%s\n#[test]\nfn x() { open(); }\n' "$2" >"$tree/crates/alpha/tests/it/caller.rs"
+    printf '%s\n' "$tree"
+}
+tree=$(make_helper_tree merged-helper-crate-path 'use crate::support::open;')
+expect_fail "a light-looking module that calls a heavy root helper by crate::" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-super-path 'use super::support::open;')
+expect_fail "a light-looking module that calls a heavy root helper by super::" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-braces 'use crate::{light_module, support::open};')
+expect_fail "a module that names the helper inside crate::{..}" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-covered 'use crate::support::open;')
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^caller::/)) | (binary(it) & test(/^support::/))"
+expect_pass "the helper and its caller inside the group" "$tree"
+tree=$(make_helper_tree merged-helper-not-named 'use crate::light_module;')
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^support::/))"
+expect_pass "a module that does not name the heavy helper is not marked by it" "$tree"
+tree=$(make_helper_tree merged-helper-in-comment '// crate::support::open() is the heavy one')
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^support::/))"
+expect_pass "a comment that names the helper marks nothing" "$tree"
+tree=$(make_helper_tree merged-helper-through-helper 'use crate::middle::forward;')
+printf 'mod middle;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+printf 'pub fn forward() { crate::support::open(); }\n' >"$tree/crates/alpha/tests/it/middle.rs"
+expect_fail "a module that reaches the heavy helper through another helper" "binary it, module 'caller'" "$tree"
+
+# Every other way a module reaches a helper over-groups or is read, never a miss: a glob of
+# the root names every module, a use list is read at any depth, and the root of the binary
+# (a `use` that re-exports the helper, a macro or a function that names it) reaches all.
+tree=$(make_helper_tree merged-helper-super-glob 'use super::*;')
+expect_fail "a module that globs the binary root reaches the heavy helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-crate-glob 'use crate::*;')
+expect_fail "a module that globs the crate root reaches the heavy helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-glob-in-list 'use crate::{light_module, *};')
+expect_fail "a glob inside a use list reaches the heavy helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-nested-list 'use crate::{light_module::{self}, support::{open}};')
+expect_fail "a nested use list that holds the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-super-list 'use super::{light_module, support};')
+expect_fail "a super:: use list that holds the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-self-path 'fn go() { self::support::open(); }')
+expect_fail "a self:: path to the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-root-reexport 'use crate::open;')
+printf 'pub use support::open;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+expect_fail "a module that calls a helper function re-exported by the root" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-root-macro 'fn go() { heavy!(); }')
+cat >>"$tree/crates/alpha/tests/it/main.rs" <<'RUST'
+macro_rules! heavy { () => { $crate::support::open() }; }
+RUST
+expect_fail "a module that calls a root macro that names the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-root-fn 'fn go() { crate::run_heavy(); }')
+printf 'pub fn run_heavy() { support::open(); }\n' >>"$tree/crates/alpha/tests/it/main.rs"
+expect_fail "a module that calls a root function that names the helper by a root-relative path" "binary it, module 'caller'" "$tree"
+
+# A path root bound to another name hides every path through it: read as a glob.
+tree=$(make_helper_tree merged-helper-renamed-crate $'use crate as root;\nfn go() { root::support::open(); }')
+expect_fail "a module that renames the crate root and calls the helper through it" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-renamed-super $'use super as up;\nfn go() { up::support::open(); }')
+expect_fail "a module that renames super and calls the helper through it" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-renamed-self $'extern crate self as me;\nfn go() { me::support::open(); }')
+expect_fail "a module that binds extern crate self and calls the helper through it" "binary it, module 'caller'" "$tree"
+
+# Macros reach a module with no path: a helper that exports macros is reached by all.
+make_macro_tree() { # make_macro_tree <name> <attribute lines before mod support;> <attribute before the macro> <call>
+    local tree
+    tree=$(make_merged_tree "$1")
+    replace_in "$tree/crates/alpha/tests/it/main.rs" 'mod support;' "$2mod support;"
+    printf 'mod caller;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+    printf '%smacro_rules! build { () => { trybuild::TestCases::new() }; }\n' "$3" >"$tree/crates/alpha/tests/it/support.rs"
+    printf '#[test]\nfn x() { %s }\n' "$4" >"$tree/crates/alpha/tests/it/caller.rs"
+    printf '%s\n' "$tree"
+}
+tree=$(make_macro_tree merged-macro-use '#[macro_use]'$'\n' '' 'build!();')
+expect_fail "a #[macro_use] helper whose macro starts a nested cargo, called by its bare name" "binary it, module 'caller'" "$tree"
+tree=$(make_macro_tree merged-macro-use-second-attribute $'#[allow(unused_macros)]\n#[macro_use]\n' '' 'build!();')
+expect_fail "#[macro_use] after another attribute of the module" "binary it, module 'caller'" "$tree"
+tree=$(make_macro_tree merged-macro-export '' $'#[macro_export]\n' 'crate::build!();')
+expect_fail "a #[macro_export] macro called as crate::name!()" "binary it, module 'caller'" "$tree"
+tree=$(make_macro_tree merged-macro-grouped '#[macro_use]'$'\n' '' 'build!();')
+# Every module may expand the macro, so every module of the binary needs nested-cargo.
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' 'test(/^ui_module::/)) | binary(it))'
+expect_pass "every module of the binary inside nested-cargo, the macro helper included" "$tree"
+tree=$(make_macro_tree merged-macro-partly-grouped '#[macro_use]'$'\n' '' 'build!();')
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' \
+    'test(/^ui_module::/)) | (binary(it) & test(/^caller::/)) | (binary(it) & test(/^support::/)))'
+expect_fail "a module that is not grouped while another one is, under a macro helper" "binary it, module 'light_module'" "$tree"
+tree=$(make_macro_tree merged-macro-private '' '' 'let _ = 1;')
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' 'test(/^ui_module::/)) | (binary(it) & test(/^support::/)))'
+expect_pass "a macro that is neither exported nor #[macro_use] reaches no module" "$tree"
+
+# Other `tests/<dir>/main.rs` binaries are not split: the `tests/<dir>/main.rs` cases above keep one unit.
+# A `tests/it.rs` file is not the merged layout (its modules would be separate binaries).
+tree=$(make_tree it-as-a-file)
+printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it.rs"
+expect_fail "tests/it.rs is an ordinary binary" "pigeon-alpha binary it (" "$tree"
 
 # --- the real repository --------------------------------------------------------------
 expect_pass "the real repository" "$root"

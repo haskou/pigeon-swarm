@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Dual identity signatures: `XEdDSA` and ML-DSA-65 over the same bytes (ADR
-//! 0012 section 2.8, user decision Q7 of 2026-10-23; card PS-265).
-//!
-//! The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
-//! governance operations) carry both signatures and a verifier requires both:
-//!
-//! ```text
-//! message   = domain || fields          the same bytes for both signatures
-//! classical = `XEdDSA`(identity key, message)                    64 bytes (libsignal)
-//! pq        = ML-DSA-65.Sign(ξ, message, context = domain)     3 309 bytes (FIPS 204)
-//! ```
+//! Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes `domain
+//! || fields` (ADR 0012 section 2.8); `IdentityDoc`, `DeviceList`, `Profile`
+//! (and later the governance operations) carry both and a verifier requires
+//! both.
 //!
 //! The domain is the record's registered signing domain (ADR 0011 section 2.2)
-//! and doubles as the FIPS 204 context string; the record card (PS-020) owns
-//! the domain constants and the `fields` encoding. A record with one signature,
-//! a malformed second one, swapped fields, a wrong domain or a PQ key other
-//! than the pinned one is refused. Lengths are checked before any decode, and
-//! nothing here panics on network input.
+//! and doubles as the FIPS 204 context string; `pigeon_proto::identity_records`
+//! owns the domains and the `fields` encoding. A record with one signature, a
+//! malformed second one, swapped fields, a wrong domain or a PQ key other than
+//! the pinned one is refused. Lengths are checked before any decode, and
+//! nothing here panics on network input. Notes: ADR 0012 section 2.13,
+//! `dual_signature.rs`.
 
 use core::fmt;
 
@@ -45,7 +39,7 @@ impl DualSignature {
     /// # Errors
     ///
     /// [`CryptoError::InvalidSignature`] unless `classical` is exactly 64
-    /// bytes and `post_quantum` exactly 3 309 bytes (so an empty, missing or
+    /// bytes and `post_quantum` exactly 4 627 bytes (so an empty, missing or
     /// swapped field is refused before any decode).
     pub fn from_parts(classical: &[u8], post_quantum: &[u8]) -> Result<Self, CryptoError> {
         let classical: [u8; CLASSICAL_SIGNATURE_LEN] = classical
@@ -66,16 +60,15 @@ impl DualSignature {
         &self.classical
     }
 
-    /// The ML-DSA-65 signature field.
+    /// The ML-DSA-87 signature field.
     #[must_use]
     pub fn post_quantum(&self) -> &[u8; PQ_SIGNATURE_LEN] {
         &self.post_quantum
     }
 }
 
-/// Shows only the two lengths, never signature bytes (code review of PS-265,
-/// criterion 7 of PS-020): 3 KiB of hex in a log line is noise, and a log is
-/// no place to copy a signature from.
+/// Shows only the two lengths, never signature bytes: 9 KiB of hex in a log
+/// line is noise, and a log is no place to copy a signature from.
 impl fmt::Debug for DualSignature {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -87,15 +80,52 @@ impl fmt::Debug for DualSignature {
 }
 
 /// Signs `domain || fields` with the identity key (`XEdDSA`) and with the
-/// ML-DSA-65 key (`domain` as the context).
+/// ML-DSA-87 key (`domain` as the context).
+///
+/// Both keys must come from the same seed (`Seed::identity` and
+/// `Seed::identity_pq`): the PQ key carries the identity public key of its
+/// seed, and a pair from two seeds is refused before the domain check and
+/// before any signature (ADR 0012 section 2.8, Plan), so no product path
+/// signs a record whose PQ key the account never had.
 ///
 /// # Errors
 ///
+/// [`CryptoError::UnpairedIdentityKeys`] when `identity_pq` was not derived
+/// from the seed of `identity`;
 /// [`CryptoError::InvalidDomain`] for a domain that is empty, longer than 255
 /// bytes or not graphic ASCII (no space, no control byte);
 /// [`CryptoError::Internal`] if a library refuses
 /// to sign. A generator failure aborts the process (ADR 0013 section 3.6).
 pub fn dual_sign(
+    identity: &IdentityPrivateKey,
+    identity_pq: &IdentityPqKey,
+    domain: &[u8],
+    fields: &[u8],
+) -> Result<DualSignature, CryptoError> {
+    // A 33-byte compare of public values, before any other work.
+    if identity.public_key()?.serialize() != *identity_pq.paired_identity_key() {
+        return Err(CryptoError::UnpairedIdentityKeys);
+    }
+    sign_both(identity, identity_pq, domain, fields)
+}
+
+/// [`dual_sign`] without the pairing check: signs with an identity key and a
+/// PQ key of another seed, as only a test may (a conflicting record of the
+/// same account, ADR 0012 section 2.8). Crate-private, and compiled only for
+/// tests and the `test-support` feature, which only dev-dependencies enable.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn dual_sign_unpaired(
+    identity: &IdentityPrivateKey,
+    identity_pq: &IdentityPqKey,
+    domain: &[u8],
+    fields: &[u8],
+) -> Result<DualSignature, CryptoError> {
+    sign_both(identity, identity_pq, domain, fields)
+}
+
+/// The one signing body of [`dual_sign`] and `dual_sign_unpaired`: the domain
+/// check, then both signatures over `domain || fields`.
+fn sign_both(
     identity: &IdentityPrivateKey,
     identity_pq: &IdentityPqKey,
     domain: &[u8],
@@ -112,14 +142,17 @@ pub fn dual_sign(
 }
 
 /// Verifies both signatures of a record; both must hold. The `XEdDSA`
-/// signature is checked first and the ML-DSA-65 one only if that passed (ADR
+/// signature is checked first and the ML-DSA-87 one only if that passed (ADR
 /// 0014 section 2.5 step 5).
 ///
 /// `identity_pq` must come from a trusted place: the PQ key field inside the
 /// dual-signed `IdentityDoc` fields (so the classical identity signature
-/// covers it), or the key pinned for the account. Never a key taken from an
-/// unsigned field or from the record being verified: then anyone's ML-DSA key
-/// and signature would pass next to a valid classical signature (test
+/// covers it), the key pinned for the account, or, for a `HandleEntry`, the
+/// carried key after the `AccountId` recomputed from both carried keys equals
+/// the entry's account (spec 3.6.4, step 7). Never a key taken from an
+/// unsigned field, or from the record being verified with no such check: then
+/// anyone's ML-DSA key and signature would pass next to a valid classical
+/// signature (test
 /// `dual_signature::tests::a_pq_key_taken_from_outside_the_signed_fields_proves_nothing`).
 ///
 /// `pinned_pq` is the PQ key this verifier saw earlier for the account, if
@@ -145,19 +178,13 @@ pub fn dual_verify(
     }
     check_domain(domain)?;
     let message = [domain, fields].concat();
-    // The classical signature first, and ML-DSA-65 only if it passed (ADR 0014
+    // The classical signature first, and ML-DSA-87 only if it passed (ADR 0014
     // section 2.5 step 5): the expensive check is spent only on a record that
     // already carries a valid classical signature, on every node in the same
     // order. Both are still required. Everything here is public (keys,
     // message, signatures), so the time can tell which one failed without
-    // telling anything secret. `s < L` is required on top of libsignal, which
-    // alone also accepts `s + L` (`keys::curve`).
-    let classical_ok = signature_scalar_is_canonical(&signature.classical) && {
-        #[cfg(test)]
-        verification_count::record_classical_check();
-        identity.verify_xeddsa(&message, &signature.classical)
-    };
-    if !classical_ok {
+    // telling anything secret.
+    if !classical_signature_holds(identity, &message, &signature.classical) {
         return Err(CryptoError::InvalidSignature);
     }
     #[cfg(test)]
@@ -173,6 +200,29 @@ pub fn dual_verify(
         Ok(())
     } else {
         Err(CryptoError::InvalidSignature)
+    }
+}
+
+/// Whether `signature` is a valid `XEdDSA` signature of `identity` over
+/// `message`, with a canonical scalar.
+///
+/// The one place where an identity signature has its `s < L` check and its
+/// test counter: [`dual_verify`] and the classical-only proof of an identity
+/// conflict
+/// ([`IdentityConflict::prove`](crate::identity_records::identity_conflict::IdentityConflict::prove))
+/// both verify through it, so neither can drop the check alone. `s < L` is
+/// required on top of libsignal, which alone also accepts `s + L` (ADR 0011
+/// section 2.6, "One encoding of the classical signature"); a non-canonical
+/// scalar is refused before the check and is not counted.
+pub(crate) fn classical_signature_holds(
+    identity: &IdentityPublicKey,
+    message: &[u8],
+    signature: &[u8; CLASSICAL_SIGNATURE_LEN],
+) -> bool {
+    signature_scalar_is_canonical(signature) && {
+        #[cfg(test)]
+        verification_count::record_classical_check();
+        identity.verify_xeddsa(message, signature)
     }
 }
 
@@ -212,7 +262,7 @@ pub(crate) mod verification_count {
         /// `XEdDSA` signatures that were actually checked (a non-canonical
         /// scalar is refused before the check and is not counted).
         pub(crate) classical: u32,
-        /// ML-DSA-65 signatures that were actually checked.
+        /// ML-DSA-87 signatures that were actually checked.
         pub(crate) post_quantum: u32,
     }
 

@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/key_files_ui/fail/key_files_platform_files_write_takes_no_path.rs:9:44
+  |
+9 |     let _ = PlatformFiles.write_atomically(Path::new("profile.db.rootkey"), b"garbage");
+  |                           ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `KeyFileTarget<'_>`, found `&Path`
+  |                           |
+  |                           arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/key_files/file_system.rs
+  |
+  |     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()>;
+  |        ^^^^^^^^^^^^^^^^

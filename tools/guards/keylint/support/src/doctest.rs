@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Doctests (SL-PS799 holder, doctests): `cargo test --doc` hands every doctest to the driver through
+//! Doctests: `cargo test --doc` hands every doctest to the driver through
 //! rustdoc's `--test-builder`. The check reads the cargo log: each library with a doctest that ran must
 //! have filed a doctest report, or the driver was never started for it.
 
@@ -80,7 +80,6 @@ mod tests {
             violations,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
         }
     }
 

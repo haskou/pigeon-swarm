@@ -1,40 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The static part of a device bundle, signed by the device authentication
-//! key (ADR 0014 section 2.6, card PS-310): [`sign_device_bundle`] for the
-//! device, [`VerifiedDeviceBundle::verify`] for the node that stores it and
-//! for the client that fetched it, and
-//! [`VerifiedDeviceBundle::public_bundle`] to start a session from it with or
-//! without a one-time prekey.
+//! The static part of a device bundle, signed by the device authentication key
+//! (ADR 0014 section 2.6): [`sign_device_bundle`],
+//! [`VerifiedDeviceBundle::verify`] for the node and the fetching client, and
+//! [`VerifiedDeviceBundle::public_bundle`] to start a session.
 //!
-//! **Why the device key signs.** The libsignal signatures on the two prekeys
-//! are made by the identity key, which a revoked holder of the same device id
-//! also has. Signing the bundle with the device key, and verifying it under
-//! the key that the verifier's `DeviceList` makes active for the id, stops a
-//! node from serving the bundle of a revoked holder under a reused id.
-//!
-//! The verifier, in the order of ADR 0014 section 2.5:
-//!
-//! 1. the structure (`pigeon-proto`: exact lengths, device id in 1 to 127 as
-//!    received, Kyber type byte `0x08`);
-//! 2. every key in canonical form: the identity, device, signed prekey
-//!    (ADR 0001 section 2.9); the Kyber key is checked for its length and
-//!    type byte only;
-//! 3. the account (the bundle's account and identity key are the ones of the
-//!    [`AccountKeys`] from a verified `IdentityDoc`), then the writer (the
-//!    device id and the device key are the active holder's, from the
-//!    verifier's `DeviceList`);
-//! 4. the device key's `XEdDSA` signature over the layout rebuilt from the
-//!    values, then both prekey signatures under the identity key. Every
-//!    `XEdDSA` signature must have a canonical scalar (`s < L`), so a bundle
-//!    has one encoding.
-//!
-//! The version floor is the node's (ADR 0014 section 2.9) and comes after the
-//! signature (section 2.5 step 5), so a peer without the device key never
-//! learns it.
+//! The device key signs because a revoked holder of a reused device id also has
+//! the identity key; the verifier checks the key the `DeviceList` makes active
+//! for the id. The verifier runs in the order of ADR 0014 section 2.5:
+//! structure (`pigeon-proto`), canonical keys (ADR 0001 section 2.9), the
+//! account and the writer, then the device key's `XEdDSA` signature and both
+//! prekey signatures, each with a canonical scalar (`s < L`), so a bundle has
+//! one encoding. The node's version floor (section 2.9) comes after the
+//! signature. Steps: ADR 0014 section 2.6.3, `device_bundle.rs`.
 
 use pigeon_proto::directory::{DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey};
 
-use crate::account::AccountId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPublicKey;
@@ -48,19 +28,27 @@ use crate::signature_gate::{Gated, Slot};
 /// Signs the static part of `bundle` (its one-time prekey, if any, is left
 /// out: one-time prekeys travel in batches, `crate::prekey_batch`) as
 /// `version` of the device's bundle, with the device's authentication key.
-/// The account is the one `bundle`'s identity key hashes to.
+/// The account is the signer's own: `own` are the account's keys from its seed
+/// ([`RecordSigner::keys`](crate::identity_records::RecordSigner::keys)), never
+/// a hash of `bundle`'s identity key alone, which names no account (spec
+/// section 3.13.7).
 ///
 /// # Errors
 ///
-/// [`DirectoryError::Internal`] if libsignal cannot read its own bundle or
-/// refuses to sign.
+/// [`DirectoryError::WrongAccount`] when `bundle`'s identity key is not the
+/// identity key of `own`; [`DirectoryError::Internal`] if libsignal cannot
+/// read its own bundle or refuses to sign.
 pub fn sign_device_bundle(
     device_key: &DeviceAuthKey,
+    own: &AccountKeys,
     version: u64,
     bundle: &PublicBundle,
 ) -> Result<DeviceBundle, DirectoryError> {
+    if bundle.identity_key() != own.identity_public_key() {
+        return Err(DirectoryError::WrongAccount);
+    }
     let device_public = device_key.public_key().map_err(internal)?;
-    let mut fields = static_fields(bundle, &device_public, version).map_err(internal)?;
+    let mut fields = static_fields(bundle, own, &device_public, version).map_err(internal)?;
     let signature = device_key
         .sign(&fields.signed_message())
         .map_err(internal)?;
@@ -198,15 +186,14 @@ impl VerifiedDeviceBundle {
     /// A [`PublicBundle`] to start a session from: this static part with the
     /// one-time prekey the node handed out, or none (ADR 0014 section 2.6,
     /// "Without a one-time prekey"). The one-time prekey is unsigned (ADR 0011
-    /// section 2.6 point 3); only its form is checked here: the id in
+    /// section 2.6, bundle list, point 3); only its form is checked here: the id in
     /// `1..=`[`MAX_PREKEY_ID`] (ADR 0014 section 2.6 rule 4) and the key in
     /// canonical form, so no caller has to repeat the id check. The bundle
     /// keeps the device key it was verified under
     /// ([`PublicBundle::device_key`]), for the caller's information. The
     /// device-bound session does not take this bundle: it takes the
     /// [`VerifiedDeviceBundle`] itself (`Session::initiate_to_device_with_registration_id`), whose
-    /// type is the proof of the writer check; this form is for the
-    /// account-only `Session::initiate_with_registration_id` and for inspection.
+    /// type is the proof of the writer check; this form is for inspection.
     ///
     /// # Errors
     ///
@@ -270,15 +257,17 @@ fn verify_prekey_signature(
     }
 }
 
-/// The static fields of `bundle` with an empty signature, for the signer.
+/// The static fields of `bundle` with an empty signature, for the signer of
+/// the account `own`.
 fn static_fields(
     bundle: &PublicBundle,
+    own: &AccountKeys,
     device_key: &DeviceAuthPublicKey,
     version: u64,
 ) -> Result<DeviceBundle, CryptoError> {
     let parts = bundle_keys::read(&bundle.bundle)?;
     Ok(DeviceBundle {
-        account_id: *AccountId::of(bundle.identity_key()).as_bytes(),
+        account_id: *own.account_id().as_bytes(),
         device_id: bundle.device_id().get(),
         version,
         registration_id: parts.registration_id,

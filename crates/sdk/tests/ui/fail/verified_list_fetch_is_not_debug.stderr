@@ -1,0 +1,8 @@
+error[E0277]: `VerifiedListFetch` doesn't implement `Debug`
+ --> tests/ui/fail/verified_list_fetch_is_not_debug.rs:7:14
+  |
+7 |     format!("{proof:?}")
+  |              ^^^^^^^^^ `VerifiedListFetch` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `VerifiedListFetch`
+  = note: required for `&VerifiedListFetch` to implement `Debug`

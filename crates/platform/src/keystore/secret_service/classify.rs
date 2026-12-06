@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The error table of the Secret Service adapter (ADR 0008 section 2.7, holder
-//! SL-HOLD-PS839-r2, names measured on `gnome-keyring` 42.1 and `dbus-daemon`
+//! The error table of the Secret Service adapter (ADR 0008 section 2.7; names
+//! measured on `gnome-keyring` 42.1 and `dbus-daemon`
 //! 1.14.10). Pure: it reads an error name, never a value, and carries nothing
 //! from the reply but the name. Anything it does not know is
 //! [`TemporaryReason::Unclassified`], never key loss (ADR 0008 section 2.3 rule 1).
+//! A peer that was reached but did not finish is [`TemporaryReason::ServiceInterrupted`],
+//! apart from no service at all, so that no caller reads a stall as a missing store
+//! (spec section 3.15.5, Bounds).
 
 use std::io;
 
@@ -13,8 +16,9 @@ use crate::keystore::{Availability, FactorSourceError, TemporaryReason};
 const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 /// The name has no owner.
 const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
-/// The object is gone: `gnome-keyring` answers this for a deleted item.
-const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+/// The object is gone: `gnome-keyring` answers this for a deleted item, and for
+/// a first `SearchItems` that races the record of its caller (`bus::first_call`).
+pub(super) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The collection or item is locked.
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 /// The session of the call does not exist: the adapter asked wrongly.
@@ -22,6 +26,8 @@ const NO_SESSION: &str = "org.freedesktop.Secret.Error.NoSession";
 
 const SERVICE_UNAVAILABLE: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
+const SERVICE_INTERRUPTED: FactorSourceError =
+    FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const ADAPTER_FAULT: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::AdapterFault);
@@ -40,11 +46,17 @@ pub(super) enum BusFailure {
     /// The adapter has the answer itself (a locked item, an ambiguous match).
     Answered(FactorSourceError),
     /// The owner the operation was pinned to left the bus mid-operation: a call
-    /// to its unique name answered `ServiceUnknown` or `NameHasNoOwner` (card
-    /// PS-966, review SL-PS966 item 1). Temporary in every operation, `available`
+    /// to its unique name answered `ServiceUnknown` or `NameHasNoOwner`.
+    /// Temporary in every operation, `available`
     /// included: the Secret Service was there a call ago, so a first-run `Absent`
     /// would set up T2 for good (ADR 0008 section 2.3 rule 3).
     OwnerLeft,
+    /// The peer cannot be told from another user: this client runs as the kernel
+    /// overflow uid, or the overflow uid file cannot be read (ADR 0008 section 2.7).
+    /// Temporary, never `Absent`: a bus exists, so a first-run
+    /// `Absent` would set up T2 for good on a transient read failure or a client
+    /// that is `nobody` (ADR 0008 section 2.3 rules 1 and 3).
+    PeerUncheckable,
     /// Anything else: an I/O error, a malformed reply, a new `zbus` error.
     Unclassified,
 }
@@ -96,14 +108,18 @@ pub(super) fn availability_of(failure: &BusFailure) -> Availability {
 /// The error of `create`, `raw_output` and `remove` for `failure`: the same
 /// failures that are `Absent` at first run are temporary here, never key loss,
 /// because the profile already depends on the item (ADR 0008 section 2.3 rule 1).
+/// A stall or an owner that left is `ServiceInterrupted`: a store was there.
 pub(super) fn store_error_of(failure: &BusFailure) -> FactorSourceError {
     match failure {
-        BusFailure::NoBus | BusFailure::Stalled | BusFailure::OwnerLeft => SERVICE_UNAVAILABLE,
+        BusFailure::NoBus => SERVICE_UNAVAILABLE,
+        BusFailure::Stalled | BusFailure::OwnerLeft => SERVICE_INTERRUPTED,
         BusFailure::Named(name) if service_is_missing(name) => SERVICE_UNAVAILABLE,
         BusFailure::Named(name) if name == IS_LOCKED => STORE_LOCKED,
         BusFailure::Named(name) if name == NO_SESSION => ADAPTER_FAULT,
         BusFailure::Answered(error) => *error,
-        BusFailure::Named(_) | BusFailure::Unclassified => UNCLASSIFIED,
+        BusFailure::Named(_) | BusFailure::Unclassified | BusFailure::PeerUncheckable => {
+            UNCLASSIFIED
+        }
     }
 }
 
@@ -178,13 +194,47 @@ mod tests {
     fn an_owner_that_left_is_temporary_in_available_never_absent() {
         assert_eq!(
             availability_of(&BusFailure::OwnerLeft),
-            Availability::Temporary(TemporaryReason::ServiceUnavailable)
+            Availability::Temporary(TemporaryReason::ServiceInterrupted)
         );
     }
 
     #[test]
-    fn an_owner_that_left_is_service_unavailable_on_every_store_call() {
-        assert_eq!(store_error_of(&BusFailure::OwnerLeft), SERVICE_UNAVAILABLE);
+    fn an_owner_that_left_is_service_interrupted_on_every_store_call() {
+        assert_eq!(store_error_of(&BusFailure::OwnerLeft), SERVICE_INTERRUPTED);
+    }
+
+    /// Spec section 3.15.5, Bounds: only no bus and no service at the first call
+    /// say that no store is there; a peer that was reached and did not finish is
+    /// interrupted, in `available` and in every store call.
+    #[test]
+    fn only_no_bus_or_no_service_is_unavailable_and_a_peer_that_did_not_finish_is_interrupted() {
+        let rows = [
+            (BusFailure::NoBus, SERVICE_UNAVAILABLE, Availability::Absent),
+            (
+                named(SERVICE_UNKNOWN),
+                SERVICE_UNAVAILABLE,
+                Availability::Absent,
+            ),
+            (
+                named(NAME_HAS_NO_OWNER),
+                SERVICE_UNAVAILABLE,
+                Availability::Absent,
+            ),
+            (
+                BusFailure::Stalled,
+                SERVICE_INTERRUPTED,
+                Availability::Temporary(TemporaryReason::ServiceInterrupted),
+            ),
+            (
+                BusFailure::OwnerLeft,
+                SERVICE_INTERRUPTED,
+                Availability::Temporary(TemporaryReason::ServiceInterrupted),
+            ),
+        ];
+        for (failure, store_error, availability) in rows {
+            assert_eq!(store_error_of(&failure), store_error, "{failure:?}");
+            assert_eq!(availability_of(&failure), availability, "{failure:?}");
+        }
     }
 
     #[test]
@@ -192,6 +242,19 @@ mod tests {
         assert_eq!(
             delete_outcome_of(&BusFailure::OwnerLeft),
             Err(BusFailure::OwnerLeft)
+        );
+    }
+
+    #[test]
+    fn an_uncheckable_peer_is_temporary_unclassified_never_absent_or_key_loss() {
+        assert_eq!(
+            availability_of(&BusFailure::PeerUncheckable),
+            Availability::Temporary(TemporaryReason::Unclassified)
+        );
+        assert_eq!(store_error_of(&BusFailure::PeerUncheckable), UNCLASSIFIED);
+        assert_eq!(
+            delete_outcome_of(&BusFailure::PeerUncheckable),
+            Err(BusFailure::PeerUncheckable)
         );
     }
 
@@ -236,15 +299,15 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_out_call_is_service_unavailable() {
+    fn a_timed_out_call_is_service_interrupted() {
         let timed_out =
             zbus::Error::InputOutput(Arc::new(io::Error::from(io::ErrorKind::TimedOut)));
         let failure = BusFailure::of_zbus_error(&timed_out);
         assert_eq!(failure, BusFailure::Stalled);
-        assert_eq!(store_error_of(&failure), SERVICE_UNAVAILABLE);
+        assert_eq!(store_error_of(&failure), SERVICE_INTERRUPTED);
         assert_eq!(
             availability_of(&failure),
-            Availability::Temporary(TemporaryReason::ServiceUnavailable)
+            Availability::Temporary(TemporaryReason::ServiceInterrupted)
         );
     }
 

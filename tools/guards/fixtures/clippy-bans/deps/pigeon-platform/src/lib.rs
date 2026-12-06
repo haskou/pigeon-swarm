@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The item paths of `pigeon_platform` that `crates/*/clippy.toml` bans (PS-868,
-//! PS-967, PS-843),
+//! The item paths of `pigeon_platform` that `crates/*/clippy.toml` bans (the `file bans`
+//! and `attempt bans` blocks),
 //! with the signatures the planted uses need. Real resolution of the paths is held
 //! by the real workspace (`the_real_workspace_has_no_unexpected_configuration_warning`).
 
@@ -109,6 +109,14 @@ pub mod key_files {
     /// Always.
     pub fn record_superseded_name(_target: KeyFileTarget<'_>, _name: &KeyLocator) -> io::Result<()> {
         Err(io::Error::other("a stub lists nothing"))
+    }
+
+    /// Drops `names` from the attempt list of `target` for a remove-anyway.
+    ///
+    /// # Errors
+    /// Always.
+    pub fn remove_attempts_anyway(_target: KeyFileTarget<'_>, _names: &[KeyLocator]) -> io::Result<()> {
+        Err(io::Error::other("a stub drops nothing"))
     }
 
     /// The promotion of the staging database, minted from a lock.

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The limits of each role of a received picture (ADR 0017 section 2.4).
 //!
-//! The numbers of the avatar and banner rows are the user's decision recorded
-//! in spec section 3.1 (2026-10-23); the link-preview row repeats what ADR 0016
-//! section 2.5 proposes. The decoded-byte cap is derived: `width x height x 3`,
-//! because a lossy WebP decodes to RGB8 (ADR 0017 section 7, probe 3).
+//! The numbers of the avatar and banner rows are in spec section 3.1. The
+//! decoded-byte cap is derived: `width x height x 3`, because a lossy WebP
+//! decodes to RGB8 (ADR 0017 section 7, probe 3). No link-preview role exists
+//! until ADR 0016 (O4 there) decides its values.
 
 /// Bytes per pixel of the RGB8 buffer a lossy WebP decodes to (IC8).
 pub(super) const RGB_BYTES_PER_PIXEL: usize = 3;
@@ -19,8 +19,7 @@ pub enum DimensionRule {
         /// Required height in pixels.
         height: u32,
     },
-    /// Both sides are non-zero and at most these values (the originals and the
-    /// link-preview picture).
+    /// Both sides are non-zero and at most these values (the originals).
     AtMost {
         /// Largest width in pixels.
         width: u32,
@@ -89,9 +88,6 @@ pub enum ReceivedRole {
     AvatarOriginal,
     /// The banner original: at most 2 MiB, at most 1800 x 600.
     BannerOriginal,
-    /// The picture of a link preview: at most 12 KiB, at most 320 x 320
-    /// (proposed by ADR 0016 section 2.5).
-    LinkPreview,
 }
 
 impl ReceivedRole {
@@ -103,7 +99,6 @@ impl ReceivedRole {
             Self::BannerThumbnail => new_limits(24_576, exactly(768, 256), 589_824),
             Self::AvatarOriginal => new_limits(1_048_576, at_most(1024, 1024), 3_145_728),
             Self::BannerOriginal => new_limits(2_097_152, at_most(1800, 600), 3_240_000),
-            Self::LinkPreview => new_limits(12_288, at_most(320, 320), 307_200),
         }
     }
 }

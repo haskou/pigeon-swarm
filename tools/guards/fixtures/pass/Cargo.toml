@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture: every rule of spec §2.2 holds (all 13 crates, allowed edges only).
+# Guard fixture: every rule of spec §2.2 holds (all 15 crates, allowed edges only).
 [workspace]
 resolver = "3"
 members = [
@@ -11,14 +11,16 @@ members = [
     "crates/store",
     "crates/net",
     "crates/core",
+    "crates/new-device",
     "crates/sdk",
+    "crates/libp2p-client",
     "crates/sdk-node",
     "crates/cli",
     "crates/node",
     "apps/client",
 ]
 
-# Corpus of the lint-suppression rule (PS-098): strict levels are fine.
+# Corpus of the lint-suppression rule: strict levels are fine.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

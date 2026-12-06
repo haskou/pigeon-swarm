@@ -1,0 +1,26 @@
+error[E0603]: enum `Tables` is private
+ --> tests/key_files_ui/fail/database_with_backend_is_private.rs:6:55
+  |
+6 | use pigeon_store::database::{Database, RecordBackend, Tables};
+  |                                                       ^^^^^^ private enum
+  |
+note: the enum `Tables` is defined here
+ --> src/database.rs
+  |
+  | pub(crate) enum Tables {
+  | ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0624]: associated function `with_backend` is private
+ --> tests/key_files_ui/fail/database_with_backend_is_private.rs:9:23
+  |
+9 |       let _ = Database::with_backend(backend, key, Tables::Create);
+  |                         ^^^^^^^^^^^^ private associated function
+  |
+ ::: src/database.rs
+  |
+  | /     pub(crate) fn with_backend(
+  | |         backend: Box<dyn RecordBackend>,
+  | |         key: &DatabaseKey,
+  | |         tables: Tables,
+  | |     ) -> Result<Self, StoreError> {
+  | |_________________________________- private associated function defined here

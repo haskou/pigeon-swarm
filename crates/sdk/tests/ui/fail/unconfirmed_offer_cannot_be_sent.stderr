@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/unconfirmed_offer_cannot_be_sent.rs:13:34
+   |
+13 |     let _ = profile.send_linking(offer, authorization).await;
+   |                     ------------ ^^^^^ expected `ConfirmedOffer<_>`, found `LinkingOffer<N>`
+   |                     |
+   |                     arguments to this method are incorrect
+   |
+   = note: expected struct `ConfirmedOffer<_>`
+              found struct `LinkingOffer<N>`
+note: method defined here
+  --> src/profile/linking_send.rs
+   |
+   |     pub async fn send_linking<N: LinkingNode>(
+   |                  ^^^^^^^^^^^^

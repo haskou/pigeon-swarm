@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# ADR 0002 section 2.12 known answers, computed by record_tag_kat_openssl.sh (OpenSSL 4.1.0, 2026-11-23); inputs in that script. The two keys, the tag and the element of record one also checked with Python hmac.
+record-tag-key = e94cce750e748c25448a734b0e16d5b1c3d3e671ebd251c74b4d49f1a792b12f
+record-set-key = cc5aac0efd4d2ec29bdb4cdcf466fa81dab9039f430ac1896aaae6a55bd61879
+record-tag-one = bc240dc015d9c032c9fa7fa9798f9c47a285540f38c66cb149ef0b9b02f2fa85
+record-tag-two = 958597cbc000fa3754299a46b795c7a7dbecd28950c653fe5e14624009f02a86
+record-element-one = dacb3f3c21daa830e74410fd0a3fea3ead7152e1daebe965d8bf7358aeefc3db
+record-element-two = 83d164e2a5457c011765e7d89740c9b06776e6723573c9130698efeb708dd9fb
+record-set-sum-one-two = 5d9da41ec71f2532fea9f7d5a27fb3ef14e83854105fb379de5763441f7d9dd7
+record-set-sum-minus-two = 7d2e9b1d5aba83fee89a182768bf364f9889198dca8c36ecf96710148f722604
+record-tag-ab-c = 95e3c416a1f5a82588d672080e25c607a90035bcfb909c3ba8ff7e842bb3cd00
+record-tag-a-bc = a81221a0ff44f7527f359df4bdadce11b3b98dfea52e5779981c7c53b3e86951

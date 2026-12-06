@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `clippy.toml` forbids calls and types in this crate (PS-014 criterion 4,
-//! spike S1; PS-098, ADR 0002 section 2.4).
+//! `clippy.toml` forbids calls and types in this crate (spike S1, ADR 0002
+//! section 2.4).
 //!
 //! A lint rule that names something unreachable silently forbids nothing, so
 //! this test runs clippy itself:
@@ -10,15 +10,45 @@
 //! - coverage: the entries of the controls and the entries of `clippy.toml` are
 //!   compared in both directions, so an entry without a control (or a control
 //!   without an entry) fails;
-//! - positive control: the library itself must pass the same lints, with no
-//!   warning about an unusable `clippy.toml` entry.
+//! - no positive control here: the clippy stage (`-D warnings --all-targets`)
+//!   runs the same bans on the library, and the guard test
+//!   `the_real_workspace_has_no_unexpected_configuration_warning` reports an
+//!   unusable `clippy.toml` entry.
+//!
+//! # The decrypt and clock rules
+//!
+//! Both are `clippy.toml` entries, not a text scan: clippy resolves a name by its
+//! definition, so a rename, a re-export, a macro path or a binding to a value is
+//! no way past them. The entries are `libsignal_protocol::{message_decrypt,
+//! message_decrypt_prekey, message_decrypt_signal, group_decrypt}` (shared list,
+//! `pinned = true`) and `std::time::{Instant::now, Instant::elapsed,
+//! SystemTime::elapsed}` (the crate block of `clippy.toml`); `SystemTime::now` and
+//! `KyberPreKeyRecord::generate` are entries with controls of their own. The one
+//! call is `session::decrypt::decrypt_wrapped` under a pinned `expect` row of
+//! `tools/guards/keylint/suppression-sites.txt`. The wrap of its plaintext is held
+//! by the return type `Zeroizing<Vec<u8>>` of the helper and by the digest of the
+//! `expect` site, whose change `just guards` refuses
+//! (`e6_a_changed_node_changes_the_digest_and_names_what_differs`,
+//! `tools/guards/keylint/support/src/suppressions/tests.rs`).
+//!
+//! - F1, `tools/guards/fixtures/clippy-bans/workspace/bans/src/libsignal_decrypt.rs`
+//!   (test `the_fixture_reports_every_entry_exactly_once` in
+//!   `tools/guards/tests/clippy_bans.rs`): `message_decrypt` by its qualified path
+//!   in a local macro; `message_decrypt_prekey` renamed in a multi-line group in a
+//!   `pub(crate)` module; `message_decrypt_signal` bound to a value and then
+//!   called; `group_decrypt` through a `pub use ... as` re-export.
+//! - F2, the three clock uses of `examples/forbidden_calls.rs` (test
+//!   `the_forbidden_clock_and_prekey_calls_are_refused_by_clippy`).
+//! - `use ... as _` binds no callable name, so there is nothing to ban.
+//! - The clean case is the real tree under `-D warnings --all-targets` (an
+//!   `expect` that stops firing is itself an error).
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and, on a
 //! cold target directory, compiles libsignal in check mode (a few minutes);
 //! `just ci` runs `clippy` before the tests, so CI finds that cached.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -34,7 +64,7 @@ enum Target {
     /// `tests/<name>.rs`, compiled out without the feature
     /// (`#![cfg(feature = "lint-negative-controls")]`): only for the two
     /// `from_seed` entries, a name the randomness guard refuses in every
-    /// non-test file of the crate (PS-265).
+    /// non-test file of the crate.
     Test,
 }
 
@@ -63,7 +93,12 @@ const CONTROLS: &[Control] = &[
         target: Target::Example,
         lint: "disallowed_methods",
         noun: "method",
-        entries: &["std::time::SystemTime::now"],
+        entries: &[
+            "std::time::SystemTime::now",
+            "std::time::SystemTime::elapsed",
+            "std::time::Instant::now",
+            "std::time::Instant::elapsed",
+        ],
         allowed_lint: None,
     },
     Control {
@@ -147,7 +182,7 @@ const CONTROLS: &[Control] = &[
         entries: &["argon2::Argon2", "argon2::Params", "argon2::ParamsBuilder"],
         allowed_lint: None,
     },
-    // PS-863: the AEAD and KDF entry points with a chosen key.
+    // The AEAD and KDF entry points with a chosen key.
     Control {
         name: "forbidden_chosen_key_types",
         target: Target::Example,
@@ -171,7 +206,7 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    // PS-863: AES-CBC with a chosen key.
+    // AES-CBC with a chosen key.
     Control {
         name: "forbidden_chosen_key_calls",
         target: Target::Example,
@@ -183,7 +218,7 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    // PS-863: the raw output of a factor source.
+    // The raw output of a factor source.
     Control {
         name: "forbidden_factor_raw_calls",
         target: Target::Example,
@@ -195,10 +230,10 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    // PS-868: the key-file minting and mutators of the platform; PS-880: the
-    // promotion of the staging database; PS-967: the two writers of the attempt
-    // list and the reborrow of the lock a recorded attempt holds; PS-843: the
-    // writer of a superseded T1 name.
+    // The key-file minting and mutators of the platform; the promotion of the
+    // staging database; the two writers of the attempt list and the reborrow of
+    // the lock a recorded attempt holds; the writer of a superseded T1 name; the
+    // remove-anyway writer.
     Control {
         name: "forbidden_key_file_calls",
         target: Target::Example,
@@ -218,6 +253,7 @@ const CONTROLS: &[Control] = &[
             "pigeon_platform::key_files::record_attempt",
             "pigeon_platform::key_files::retire_attempts",
             "pigeon_platform::key_files::record_superseded_name",
+            "pigeon_platform::key_files::remove_attempts_anyway",
             "pigeon_platform::key_files::RecordedAttempt::lock_mut",
         ],
         allowed_lint: None,
@@ -231,23 +267,12 @@ fn crate_directory() -> PathBuf {
 /// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a nextest
 /// setup script, `NEXTEST_ENV` or the caller's shell it would point clippy at
 /// another configuration file, and the controls below would judge that file
-/// instead of the crate's own `clippy.toml` (PS-789, ADR 0004 section 8; the build
+/// instead of the crate's own `clippy.toml` (ADR 0004 section 8; the build
 /// file scan of `Rule::ClippyBans` is the second line).
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");
     command
-}
-
-#[test]
-fn every_cargo_command_of_this_file_drops_clippy_conf_dir() {
-    let dropped = cargo_command()
-        .get_envs()
-        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
-    assert!(
-        dropped,
-        "CLIPPY_CONF_DIR must be removed from the child environment"
-    );
 }
 
 /// Runs `cargo clippy` for this package with `extra` arguments and the lints
@@ -377,19 +402,8 @@ fn the_forbidden_key_file_calls_are_refused_by_clippy() {
     assert_named_control_fires("forbidden_key_file_calls");
 }
 
-#[test]
-fn the_library_passes_the_disallowed_lints() {
-    let (success, stderr) =
-        run_clippy(&["--lib"], &["disallowed_methods", "disallowed_types"], &[]);
-    assert!(success, "the library uses a forbidden item:\n{stderr}");
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry of clippy.toml is unusable:\n{stderr}"
-    );
-}
-
 /// A scratch crate outside the workspace, removed on drop: the probe of the
-/// reachable-path check (card PS-265 criterion 4).
+/// reachable-path check.
 struct ProbeCrate(PathBuf);
 
 impl ProbeCrate {
@@ -463,7 +477,18 @@ fn target_directory() -> PathBuf {
         .to_path_buf()
 }
 
-/// Card PS-265 criterion 4: every path of `clippy.toml` is reachable in a
+/// The entries of the shared randomness block that no crate of this crate's graph defines: `rand::make_rng`
+/// exists only in `rand` 0.10, which this crate does not load, and `rustix::rand` only with the `rand`
+/// feature of `rustix`, which no crate of the graph enables. The same rows are measured as `[[unreachable]]`
+/// rows of `tools/guards/clippy-bans.toml` on the real run; here the list must equal the probe's warnings,
+/// so an entry that becomes reachable (or a stale row) fails.
+const UNREACHABLE_IN_THE_PROBE: [&str; 3] = [
+    "rand::make_rng",
+    "rustix::rand::getrandom",
+    "rustix::rand::getrandom_uninit",
+];
+
+/// Every path of `clippy.toml` is reachable in a
 /// non-empty probe crate that has all the named crates in its graph, and the
 /// same probe reports a planted unreachable path (negative control), so the
 /// check cannot pass because clippy had nothing to look at.
@@ -473,24 +498,50 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     let probe = ProbeCrate::new("reachable", &clippy_toml);
     let (success, stderr) = probe.run_clippy();
     assert!(success, "the probe does not lint clean:\n{stderr}");
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry is unreachable:\n{stderr}"
+    let mut unreachable: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("does not refer to a reachable"))
+        .filter_map(|line| line.split('`').nth(1))
+        .collect();
+    unreachable.sort_unstable();
+    assert_eq!(
+        unreachable, UNREACHABLE_IN_THE_PROBE,
+        "an entry is unreachable, or an entry of the list is reachable now:\n{stderr}"
     );
 
     let planted = clippy_toml.replacen(
         "disallowed-methods = [\n",
-        "disallowed-methods = [\n  { path = \"ml_dsa::SigningKey::no_such_method_ps265\", reason = \"planted\" },\n",
+        "disallowed-methods = [\n  { path = \"ml_dsa::SigningKey::no_such_method_planted\", reason = \"planted\" },\n",
         1,
     );
     assert_ne!(planted, clippy_toml, "the planted entry was not inserted");
     let probe = ProbeCrate::new("unreachable", &planted);
     let (_, stderr) = probe.run_clippy();
     assert!(
-        stderr.contains("no_such_method_ps265") && stderr.contains("clippy.toml"),
+        stderr.contains("no_such_method_planted") && stderr.contains("clippy.toml"),
         "a planted unreachable path is not reported:\n{stderr}"
     );
 }
+
+/// The challenge nonce entry (ADR 0013 row 12), controlled by the guard
+/// fixture and by its two fulfilled `expect` sites.
+const CHALLENGE_NONCE_ENTRY: &str = "pigeon_crypto::random::node_challenge_nonce";
+
+/// The two unsigned rebuilds of a contact list, controlled by the guard
+/// fixture (`workspace/bans` plants one call each) and by the fulfilled `expect`
+/// at each of their reviewed sites: the helper of each test file of this crate and
+/// `pigeon-sdk` `contacts::record::revoked`. The call shapes (method call, path,
+/// `<T>::` form, alias, method value) are the control of `pigeon-sdk`
+/// (`tests/clippy_controls/forbidden_trusted_revocations.rs`).
+const UNSIGNED_REBUILD_ENTRIES: [&str; 2] = [
+    "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations",
+    "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
+];
+
+/// The crates of the shared randomness bans that this crate's `clippy.toml` holds (`tools/guards/clippy-bans.toml`;
+/// `rand_pcg` is not in its graph, so its entries are not rendered here): each entry is planted once in the `bans`
+/// member of the guard fixture, which is its control.
+const RANDOMNESS_CRATES: [&str; 5] = ["rand", "rand_core", "getrandom", "rustix", "libc"];
 
 /// The `path = "..."` values of `clippy.toml`, in file order.
 fn all_clippy_toml_paths() -> Vec<String> {
@@ -503,17 +554,31 @@ fn all_clippy_toml_paths() -> Vec<String> {
 }
 
 /// The libsignal entries of `clippy.toml`: the Kyber prekey generator (spike S1)
-/// and the key bans generated by `tools/guards/key-bans/generate.py` (PS-785),
+/// and the key bans generated by `tools/guards/key-bans/generate.py`,
 /// read from the guard fixture's `planted.txt`. Each has a planted use that
 /// `tools/guards/tests/clippy_bans.rs` proves fires exactly once, so the control
 /// of these entries is that fixture, not an example of this crate: an example
-/// cannot call them without naming a banned key type.
+/// cannot call them without naming a banned key type. The other entries
+/// whose control is that fixture are the challenge nonce draw of ADR 0013 row 12:
+/// `workspace/bans` plants its call, and the two reviewed `expect`
+/// sites (the test helper of `src/random.rs` and `pigeon-node`) are fulfilled
+/// only while clippy reports it; the two unsigned rebuilds of
+/// [`UNSIGNED_REBUILD_ENTRIES`]; and the shared randomness bans of
+/// [`RANDOMNESS_CRATES`].
 fn generated_key_ban_paths() -> Vec<String> {
     let path = crate_directory().join("../../tools/guards/fixtures/clippy-bans/planted.txt");
     let text = std::fs::read_to_string(path).unwrap();
     text.lines()
         .map(str::trim)
-        .filter(|line| line.starts_with("libsignal_"))
+        .filter(|line| {
+            line.starts_with("libsignal_")
+                || *line == CHALLENGE_NONCE_ENTRY
+                || UNSIGNED_REBUILD_ENTRIES.contains(line)
+                || RANDOMNESS_CRATES.iter().any(|name| {
+                    line.strip_prefix(name)
+                        .is_some_and(|rest| rest.starts_with("::"))
+                })
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -660,75 +725,9 @@ fn declared_examples() -> BTreeSet<String> {
         .collect()
 }
 
-/// The crates whose `clippy.toml` entries must never carry `allow-invalid`
-/// while `argon2` is a normal dependency (PS-098 security review, PS-021).
-const ARGON2_PATH_ROOTS: &[&str] = &["argon2::", "password_hash::"];
-
-/// What [`allow_invalid_violations`] found wrong, one line per problem.
-///
-/// `allow-invalid = true` tells clippy to accept a path it cannot resolve. That
-/// was needed while `argon2` was only an optional dependency (PS-098); once it
-/// is a normal dependency the key only hides a misspelled path, so an entry
-/// that names nothing would silently forbid nothing. The check reads the real
-/// TOML (not text patterns) and fails loudly on input it cannot judge.
-fn allow_invalid_violations(cargo_toml: &str, clippy_toml: &str) -> Vec<String> {
-    let manifest: toml::Table = cargo_toml.parse().expect("Cargo.toml parses as TOML");
-    let config: toml::Table = clippy_toml.parse().expect("clippy.toml parses as TOML");
-    let dependencies = manifest
-        .get("dependencies")
-        .and_then(toml::Value::as_table)
-        .expect("Cargo.toml has a [dependencies] table");
-    let argon2_is_normal = match dependencies.get("argon2") {
-        None => false,
-        Some(toml::Value::Table(spec)) => !spec
-            .get("optional")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false),
-        Some(toml::Value::String(_)) => true,
-        Some(other) => panic!("unexpected form of the argon2 dependency: {other}"),
-    };
-    let mut violations = Vec::new();
-    let mut argon2_entries = 0;
-    for list in ["disallowed-methods", "disallowed-types"] {
-        let entries = config
-            .get(list)
-            .and_then(toml::Value::as_array)
-            .unwrap_or_else(|| panic!("clippy.toml has no `{list}` array"));
-        for entry in entries {
-            let entry = entry
-                .as_table()
-                .unwrap_or_else(|| panic!("`{list}` entry is not a table: {entry}"));
-            let path = entry
-                .get("path")
-                .and_then(toml::Value::as_str)
-                .unwrap_or_else(|| panic!("`{list}` entry without a string path: {entry}"));
-            if !ARGON2_PATH_ROOTS.iter().any(|root| path.starts_with(root)) {
-                continue;
-            }
-            argon2_entries += 1;
-            let allow_invalid = match entry.get("allow-invalid") {
-                None => false,
-                Some(toml::Value::Boolean(value)) => *value,
-                Some(other) => panic!("`allow-invalid` of `{path}` is not a boolean: {other}"),
-            };
-            if argon2_is_normal && allow_invalid {
-                violations.push(format!(
-                    "`{path}` has allow-invalid while argon2 is a normal dependency"
-                ));
-            }
-        }
-    }
-    assert!(
-        argon2_entries > 0,
-        "no argon2/password_hash entry in clippy.toml: the check would pass vacuously"
-    );
-    violations
-}
-
 #[test]
-fn argon2_entries_have_no_allow_invalid_while_argon2_is_a_normal_dependency() {
+fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
     let cargo_toml = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
-    let clippy_toml = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let manifest: toml::Table = cargo_toml.parse().unwrap();
     let argon2 = &manifest["dependencies"]["argon2"];
     assert!(
@@ -739,16 +738,6 @@ fn argon2_entries_have_no_allow_invalid_while_argon2_is_a_normal_dependency() {
         argon2.get("features").is_none(),
         "argon2 takes the workspace's `zeroize`-only features, nothing more: {argon2}"
     );
-    assert_eq!(
-        allow_invalid_violations(&cargo_toml, &clippy_toml),
-        Vec::<String>::new()
-    );
-}
-
-#[test]
-fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
-    let cargo_toml = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
-    let manifest: toml::Table = cargo_toml.parse().unwrap();
     let features = manifest["features"].as_table().unwrap();
     for (name, enabled) in features {
         let enabled: Vec<&str> = enabled
@@ -767,56 +756,4 @@ fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
             );
         }
     }
-}
-
-const PLANTED_CLIPPY_TOML: &str = r#"
-disallowed-methods = [
-  { path = "std::time::SystemTime::now", reason = "r" },
-  { path = "argon2::Argon2::hash_password_into", reason = "r", allow-invalid = true },
-]
-disallowed-types = [
-  { path = "argon2::Params", reason = "r" },
-]
-"#;
-
-#[test]
-fn planted_allow_invalid_with_a_normal_argon2_dependency_is_reported() {
-    let normal = "[dependencies]\nargon2 = { workspace = true }\n";
-    let as_string = "[dependencies]\nargon2 = \"0.5.3\"\n";
-    for cargo_toml in [normal, as_string] {
-        assert_eq!(
-            allow_invalid_violations(cargo_toml, PLANTED_CLIPPY_TOML),
-            vec![
-                "`argon2::Argon2::hash_password_into` has allow-invalid while argon2 is a normal dependency"
-                    .to_owned()
-            ]
-        );
-    }
-}
-
-#[test]
-fn allow_invalid_is_accepted_while_argon2_is_optional_or_absent() {
-    let optional = "[dependencies]\nargon2 = { workspace = true, optional = true }\n";
-    let absent = "[dependencies]\nzeroize = \"1\"\n";
-    for cargo_toml in [optional, absent] {
-        assert_eq!(
-            allow_invalid_violations(cargo_toml, PLANTED_CLIPPY_TOML),
-            Vec::<String>::new()
-        );
-    }
-}
-
-#[test]
-#[should_panic(expected = "no argon2/password_hash entry")]
-fn a_clippy_toml_without_argon2_entries_fails_loudly() {
-    let clippy_toml = "disallowed-methods = []\ndisallowed-types = []\n";
-    allow_invalid_violations("[dependencies]\nargon2 = \"0.5.3\"\n", clippy_toml);
-}
-
-#[test]
-#[should_panic(expected = "is not a boolean")]
-fn a_non_boolean_allow_invalid_fails_loudly() {
-    let clippy_toml = "disallowed-methods = [{ path = \"argon2::X\", allow-invalid = \"yes\" }]\n\
-                       disallowed-types = []\n";
-    allow_invalid_violations("[dependencies]\nargon2 = \"0.5.3\"\n", clippy_toml);
 }

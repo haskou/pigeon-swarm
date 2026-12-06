@@ -97,7 +97,7 @@ const INCLUDE_IN_MACRO: &str = "inside a `macro_rules!` body: rustc resolves the
 const MODULE_IN_MACRO: &str = "out-of-line `mod` inside a `macro_rules!` body: rustc resolves it (and any `#[path]`, possibly from a metavariable) from the module where the macro expands, which the guard does not follow (declare it outside the macro)";
 
 /// Why a `mod` outside a `macro_rules!` body that is neither `mod name;`
-/// nor `mod name { … }` is unresolvable (CR-PS011-r4): such a `mod` token
+/// nor `mod name { … }` is unresolvable: such a `mod` token
 /// is passed to a macro (`m!(mod);`, `m!(mod x)`), which can turn it into
 /// an out-of-line module the guard never follows.
 const MODULE_NOT_DECLARED: &str = "`mod` that is neither `mod name;` nor `mod name { … }` (a `mod` token passed to a macro): the macro can expand it into an out-of-line module, which the guard does not follow (declare the module directly)";

@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The OS-only mailbox keys of the constant-work stand-ins (ADR 0021 section
-//! 2.5, ADR 0013 rows 26 and 27, card PS-741).
+//! 2.5, ADR 0013 rows 26 and 27): a node answers for an unknown mailbox with
+//! the work of a known one, with keys and a registration nobody holds, drawn
+//! from the operating system generator alone.
 //!
-//! A node answers a request for an unknown mailbox with the same work as for a
-//! known one, so it needs a mailbox public key, a write public key and a
-//! signed registration that nobody holds the keys of. No profile is unlocked
-//! there, so the keys come from the operating system generator alone. They are
-//! never mailbox keys: [`StandInMailboxKey`] and [`StandInMailboxWriteKey`]
-//! are separate types with no `From`, `Into` or field path into
-//! [`crate::mailbox_key::MailboxKey`] or
-//! [`crate::mailbox_write_key::MailboxWriteKey`], and no wrap for the store.
-//! Their constructors and methods are crate-private: the node receives only the
-//! public results, [`MailboxPublicKey::stand_in`],
-//! [`MailboxWritePublicKey::stand_in`] and
-//! `MailboxRegistration::stand_in`, and the private halves are dropped, so
-//! wiped, inside this crate.
-//!
-//! This module is a sibling of `mailbox_key`, `mailbox_write_key` and
-//! `mailbox_scalar`, never a child, so the private fields of the real key
-//! types and of their scalar are out of its reach: a `pub(crate)` wrapper here
-//! that returned a real key would not compile (`tests/ui/fail/mailbox_stand_in_*`).
+//! [`StandInMailboxKey`] and [`StandInMailboxWriteKey`] are never mailbox keys:
+//! no `From`, `Into` or field path into [`crate::mailbox_key::MailboxKey`] or
+//! [`crate::mailbox_write_key::MailboxWriteKey`], and no wrap. Their
+//! constructors and methods are crate-private: the node gets only
+//! [`MailboxPublicKey::stand_in`], [`MailboxWritePublicKey::stand_in`] and
+//! `MailboxRegistration::stand_in`, and the private halves are wiped inside
+//! this crate. This module is a sibling of `mailbox_key`, `mailbox_write_key`
+//! and `mailbox_scalar`, never a child, so their private fields are out of
+//! reach (`tests/ui/fail/mailbox_stand_in_*`). Notes: ADR 0013 section 3.9,
+//! `mailbox_stand_in.rs`.
 
 use zeroize::ZeroizeOnDrop;
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Proves that a product build carries no `test-support` code (card PS-614,
-# findings SL-PS611 F1/F2).
+# Proves that a product build carries no `test-support` code.
 #
 # Why: `pigeon-crypto` and `pigeon-platform` have a `test-support` feature that
 # adds test-only constructors and helpers (`TemporaryIdentity::
@@ -13,7 +12,9 @@
 # `tools/guards` watch the dependency edges; this script watches the build
 # itself, so a wrong recipe is caught even when the manifests are right.
 #
-# Five subcommands:
+# Six subcommands (the sixth, `notices`, is the third-party notices check of the Linux
+# binaries; it shares this file because `just product` runs one checker, and is not
+# about `test-support`):
 #   check   <cargo-json-file> <package>...   a `cargo build --message-format=json`
 #           log: every `compiler-artifact` line carries a package id and a
 #           readable features array (anything else fails: a changed cargo
@@ -30,9 +31,10 @@
 #   wiring  <root>                           the recipes of <root> really run the
 #           checks: `product` is a stage, its recipe body runs `build`, `scan`
 #           and `sync`, each alone on its line with plain arguments (no `||`,
-#           `;`, `&`, `$`), plus `product-member-check.sh` and its self-test, each
-#           alone on its line without arguments (PS-782), and the body has no
-#           other line; each product
+#           `;`, `&`, `$`), plus `product-member-check.sh` alone on its line
+#           without arguments, `notices check` exactly
+#           once (no other `notices` line: a `notices write` before it would make
+#           the check always green), and the body has no other line; each product
 #           Dockerfile is a closed list: only the instructions of
 #           PAC_DOCKERFILE_INSTRUCTIONS, no exec-form RUN, no `cargo` word in a
 #           RUN or a non-comment line, and every RUN has a shape of
@@ -40,18 +42,30 @@
 #           RUN is the checker `build --release -p <package>` then `&& install`,
 #           nothing else). A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto and crates/platform is named in
+#           `test-support` in crates/crypto, crates/platform and crates/sdk is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
 #           of a closed list of hook modules, each counted as its module:
-#           `crate::work_count::<hook>(<plain arguments>);` (PS-652) and
-#           `crate::argon2_group::<hook>();` with no argument (PS-832);
+#           `crate::work_count::<hook>(<plain arguments>);`,
+#           `crate::kdf_timing::<hook>(<plain arguments>);` and
+#           `crate::argon2_group::<hook>();` with no argument;
 #   build   [cargo build args...]            runs `cargo build --locked
 #           --message-format=json-render-diagnostics <args>` and then `check` on
 #           its log with the packages of PAC_REQUIRED (default
 #           `pigeon-crypto pigeon-platform`). The negative control passes
-#           `--all-targets` here and expects exit 1.
+#           `--all-targets` here and expects exit 1;
+#   notices write|check [root]               the third-party notices of `pigeon-node`
+#           and `pigeon-cli` (PAC_NOTICES_PACKAGES), written by cargo-about
+#           (about.toml, about.hbs) offline and locked. `write` replaces the files
+#           (`just notices`). `check` (`just notices-check`, stage `product`)
+#           regenerates them into a temporary folder and fails, naming the file,
+#           when a committed file is missing or differs; when a required text is
+#           missing (PAC_NOTICES_REQUIRED: a section of the file that lists the
+#           crate and holds the text); or when about.toml `accepted` differs from
+#           the deny.toml `[licenses]` allow list, or its per-crate `accepted`
+#           tables from the deny.toml `exceptions` (as sets, the order of
+#           `accepted` is cargo-about's priority).
 #
 # Use:   bash tools/dev/product-artifact-check.sh build --release -p pigeon-node
 # Or source it and call the `pac_*` functions.
@@ -81,24 +95,70 @@ PAC_MARKERS=(
     at_unix_secs
     FixedClock
     ManualClock
-    # The monotonic clock double (PS-765, SL-HOLD-PS765 H2): the one `MonotonicClock`
+    # The monotonic clock double: the one `MonotonicClock`
     # besides the platform clock, which the trait seal otherwise keeps unique. Its
     # constructors (`stopped`, `stepping`) are too generic to search alone.
     ManualMonotonicClock
-    # The module of the operation counters (PS-652); every symbol of its hooks
+    # The module of the operation counters; every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
-    # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
+    # The module of the unlock timing hook; its hook is
+    # `#[inline(never)]`, so its symbol carries `10kdf_timing` in its path.
+    kdf_timing
+    # The module of the test mothers: every public
+    # item is a non-generic `#[inline(never)]` function, so its symbol carries
+    # `7mothers` in its path; the seed bytes are private constants.
+    mothers
+    # The module of the log-secret check: its public
+    # functions and methods are non-generic, so their symbols carry `9log_forms`
+    # in their path; it holds no key, only the forms a test searches a log for.
+    log_forms
+    # The runtime holder of the `argon2-heavy` nextest group; its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
-    # The OS-only device authentication key constructor for tests (PS-750); the
+    # The reader of the private bytes of the mailbox, write and received write
+    # keys for the F07 canary scan: every public item is a
+    # non-generic `#[inline(never)]` function, so its symbol carries
+    # `12canary_bytes` in its path.
+    canary_bytes
+    # The OS-only device authentication key constructor for tests; the
     # product constructors are `generate_hedged` and `open_sealed`.
     generate_for_tests
-    # The test constructor and the two counts of the signature gate (PS-961); the
+    # The test constructor and the two counts of the signature gate; the
     # product constructor is `VerificationGate::new`, which the node calls once.
     for_tests
     permits_out_for_tests
     queued_for_tests
+    # The test-only signers of a conflicting record (ADR 0012 section 2.8):
+    # their module, the two associated
+    # functions of `RecordSigner` in it and the unpaired signing body; the
+    # product signs only through `RecordSigner::new` and `dual_sign`, which
+    # refuse a PQ key of another seed.
+    conflicting_signer
+    conflicting_identity_doc_for_tests
+    conflicting_device_list_for_tests
+    dual_sign_unpaired
+    # The test-cost Argon2id policy (ADR 0002 section 2.3, amendment 2026-11-10):
+    # its module, whose rules are `#[inline(never)]` free
+    # functions so every symbol of it carries `9test_cost` in its path, and the
+    # hook-free derivation it calls in `kdf/derivation.rs`.
+    test_cost
+    derive_at_test_cost
+    # The test-only helpers of the data directory: the permission setter
+    # and the `0700` temporary directory the node accepts as its data directory.
+    # The product opens a data directory only through
+    # `data_dir::prepare` and `data_dir::check`.
+    set_permission_bits
+    private_tempdir
+    # The accessors of the SDK for the device key, the intro signer, the mailboxes, the send permit,
+    # the received grants and the own-device rows, for its tests (ADR 0028 section 2.5): the product
+    # reaches a key only inside the crate.
+    device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test
+    # The module of the core-limit denying runner (ADR 0004 decision 1): its two
+    # non-generic `#[inline(never)]` functions `core_limit_program` and
+    # `target_architecture` keep a symbol, so it carries `7denying` in its path; the
+    # runner itself is generic and emits a symbol only in the crate that calls it.
+    denying
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -107,15 +167,43 @@ PAC_SYNC_EXCLUDED=(
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
+    "set_bits:a private helper of set_permission_bits and private_tempdir, its name is too short to search without false hits"
     "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/platform/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/platform/src crates/sdk/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
 PAC_BUILD_FLAGS=(--all-targets --all-features --tests --test --benches --bench --examples --example)
+
+# The Linux binaries that M1 ships, each as `package|manifest|notices file` (paths relative to
+# the root).
+PAC_NOTICES_PACKAGES=(
+    "pigeon-node|crates/node/Cargo.toml|notices/pigeon-node.txt"
+    "pigeon-cli|crates/cli/Cargo.toml|notices/pigeon-cli.txt"
+)
+
+# The texts a notices file must hold, each as `file|crate|text`: some section of the file lists the
+# crate and contains the text. The texts are what the licences require to be reproduced; the table is
+# the holder of `about.toml` `clarify` entries, which a dropped entry would otherwise leave on the
+# canonical text without the holder's copyright line.
+# - `ZETETIC LLC`: the BSD-3-Clause text of SQLCipher itself (sqlcipher/LICENSE-sqlcipher of
+#   `sqlcipher-src`), compiled into `pigeon-cli` through the store;
+# - `https://www.apache.org/licenses/`: the first lines of the OpenSSL 3 licence text (openssl/LICENSE.txt
+#   of `openssl-src`, Apache-2.0, vendored by SQLCipher); the Apache text of other crates says `http://`;
+# - `AWS Libcrypto (AWS-LC)`: the composite LICENSE of `aws-lc-sys` (BoringSSL, OpenSSL, Intel, ISC and
+#   BSD-3-Clause notices), linked into both binaries through rustls.
+PAC_NOTICES_REQUIRED=(
+    "notices/pigeon-cli.txt|sqlcipher-src|ZETETIC LLC"
+    "notices/pigeon-cli.txt|openssl-src|https://www.apache.org/licenses/"
+    "notices/pigeon-cli.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
+    "notices/pigeon-node.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
+)
+
+# The line that opens each section of a notices file (the template, about.hbs, prints it).
+PAC_NOTICES_RULE=$(printf '=%.0s' {1..80})
 
 pac_say() { printf 'product-artifact-check: %s\n' "$*" >&2; }
 
@@ -450,14 +538,21 @@ pac_check_wiring() {
             status=1
         fi
     done
-    # PS-782: the member-by-member check runs without arguments (every member), alone
-    # on its line, together with its own self-test.
-    for subcommand in product-member-check product-member-check-selftest; do
-        if ! grep -qE "^[[:space:]]+bash tools/dev/$subcommand\\.sh\$" <<<"$body"; then
-            pac_say "FAIL: the body of the 'product' recipe does not run '$subcommand.sh' alone on a line (no arguments, no '||', ';', '&', '\$')"
-            status=1
-        fi
-    done
+    # The member-by-member check runs without arguments (every member), alone on its line.
+    if ! grep -qE '^[[:space:]]+bash tools/dev/product-member-check\.sh$' <<<"$body"; then
+        pac_say "FAIL: the body of the 'product' recipe does not run 'product-member-check.sh' alone on a line (no arguments, no '||', ';', '&', '\$')"
+        status=1
+    fi
+    # The notices check: `notices check` alone on its line and no other `notices` line, because a
+    # `notices write` (it rewrites the files) before it would make the comparison always green.
+    if ! grep -qE '^[[:space:]]+bash tools/dev/product-artifact-check\.sh notices check$' <<<"$body"; then
+        pac_say "FAIL: the body of the 'product' recipe does not run 'product-artifact-check.sh notices check' alone on a line (no other arguments, no '||', ';', '&', '\$')"
+        status=1
+    fi
+    if [[ $(grep -cE 'product-artifact-check\.sh[[:space:]]+notices' <<<"$body" || true) -gt 1 ]]; then
+        pac_say "FAIL: the body of the 'product' recipe has more than one 'product-artifact-check.sh notices' line, only 'notices check' may run there"
+        status=1
+    fi
     # Every line of the body is the self-test or a checker call, so a `true`, an
     # `exit 0` or a `|| true` line cannot cancel the checks above.
     while IFS= read -r line; do
@@ -475,6 +570,197 @@ pac_check_wiring() {
         status=1
     fi
     return "$status"
+}
+
+# pac_notices_generate <root> <folder>: writes the notices file of every package of
+# PAC_NOTICES_PACKAGES under <folder>, with cargo-about run inside <root>: configuration about.toml,
+# template about.hbs, `--frozen` (offline and locked: no request to a licence service, and a crate
+# missing from the registry cache fails, as it does for `just deny offline`). The messages of cargo-about
+# stay visible, among them the warning for the tables of crates that `pigeon-node` does not link.
+pac_notices_generate() {
+    local root=$1 folder=$2 entry package manifest file
+    for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
+        IFS='|' read -r package manifest file <<<"$entry"
+        mkdir -p "$folder/${file%/*}" || return 1
+        if ! (cd "$root" && cargo about generate --frozen --config about.toml --manifest-path "$manifest" about.hbs) >"$folder/$file"; then
+            pac_say "FAIL: cargo about generate failed for $package (its messages are above)"
+            return 1
+        fi
+    done
+}
+
+# pac_notices_compare <root> <generated-folder>: 0 when every committed notices file of <root> equals
+# the generated one; a missing or different file is named with the way to fix it.
+pac_notices_compare() {
+    local root=$1 generated=$2 entry package manifest file status=0
+    for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
+        IFS='|' read -r package manifest file <<<"$entry"
+        if [[ ! -f $root/$file ]]; then
+            pac_say "FAIL: $file is missing: run 'just notices' and commit it"
+            status=1
+        elif ! cmp -s "$root/$file" "$generated/$file"; then
+            pac_say "FAIL: $file is stale, it differs from what cargo-about generates now: run 'just notices' and commit it"
+            diff -u "$root/$file" "$generated/$file" | head -n 20 >&2 || true
+            status=1
+        fi
+    done
+    return "$status"
+}
+
+# pac_notices_section_has <file> <crate> <text>: 0 when one section of the notices file (the lines up to
+# the next PAC_NOTICES_RULE line) lists the crate (a line `  - <crate> <version>`) and holds the text.
+pac_notices_section_has() {
+    awk -v crate="$2" -v needle="$3" -v rule="$PAC_NOTICES_RULE" '
+        function close_section() { if (listed && found) ok = 1; listed = 0; found = 0 }
+        $0 == rule { close_section(); next }
+        index($0, "  - " crate " ") == 1 { listed = 1 }
+        index($0, needle) > 0 { found = 1 }
+        END { close_section(); exit ok ? 0 : 1 }
+    ' "$1"
+}
+
+# pac_notices_required <root>: 0 when every PAC_NOTICES_REQUIRED text is in its committed file.
+pac_notices_required() {
+    local root=$1 entry file crate text status=0
+    for entry in "${PAC_NOTICES_REQUIRED[@]}"; do
+        IFS='|' read -r file crate text <<<"$entry"
+        if [[ ! -f $root/$file ]]; then
+            pac_say "FAIL: $file is missing, so its required text '$text' of $crate is missing"
+            status=1
+        elif ! pac_notices_section_has "$root/$file" "$crate" "$text"; then
+            pac_say "FAIL: $file has no section that lists $crate and holds the required text '$text'"
+            status=1
+        fi
+    done
+    return "$status"
+}
+
+# pac_notices_policy <about.toml> <deny.toml>: 0 when the licences cargo-about accepts are the licences
+# cargo-deny allows, as sets: about.toml `accepted` equals deny.toml `[licenses] allow`, and each
+# per-crate `accepted` table of about.toml equals the `allow` of one deny.toml exception of the same
+# crate, with no table or exception left over. The order of `accepted` is cargo-about's priority and is
+# not compared. cargo-deny stays the policy: this only keeps the notices file from drifting from it.
+pac_notices_policy() {
+    if [[ $# -ne 2 ]]; then
+        pac_say "usage: pac_notices_policy <about.toml> <deny.toml>"
+        return 1
+    fi
+    python3 -I - "$1" "$2" <<'PY'
+import sys
+import tomllib
+
+problems = []
+
+
+def load(path):
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        problems.append(f"cannot read {path}: {error}")
+        return {}
+
+
+def licences(value, where):
+    if not isinstance(value, list) or not value or not all(isinstance(item, str) for item in value):
+        problems.append(f"{where} is not a non-empty list of strings")
+        return []
+    if len(set(value)) != len(value):
+        problems.append(f"{where} lists a licence twice")
+    return value
+
+
+def compare(left_name, left, right_name, right, where):
+    if set(left) != set(right):
+        problems.append(
+            f"{where}: only in {left_name}: {sorted(set(left) - set(right))}, "
+            f"only in {right_name}: {sorted(set(right) - set(left))}"
+        )
+
+
+about = load(sys.argv[1])
+deny = load(sys.argv[2])
+deny_licenses = deny.get("licenses", {})
+allow = licences(deny_licenses.get("allow"), "deny.toml [licenses] allow")
+accepted = licences(about.get("accepted"), "about.toml accepted")
+compare("about.toml accepted", accepted, "deny.toml allow", allow, "the global licence list")
+
+excepted = {}
+for entry in deny_licenses.get("exceptions", []):
+    if not isinstance(entry, dict) or set(entry) != {"crate", "allow"} or not isinstance(entry["crate"], str):
+        problems.append(f"deny.toml [licenses] exceptions has an entry that is not exactly {{ crate, allow }}: {entry!r}")
+        continue
+    if entry["crate"] in excepted:
+        problems.append(f"deny.toml has two exceptions for {entry['crate']}")
+    excepted[entry["crate"]] = licences(entry["allow"], f"deny.toml exception of {entry['crate']}")
+
+scoped = {
+    name: licences(table["accepted"], f"about.toml [{name}] accepted")
+    for name, table in about.items()
+    if isinstance(table, dict) and "accepted" in table
+}
+for name in sorted(set(excepted) | set(scoped)):
+    if name not in scoped:
+        problems.append(f"deny.toml excepts {name}, about.toml has no [{name}] accepted table")
+    elif name not in excepted:
+        problems.append(f"about.toml accepts {scoped[name]} for {name} only, deny.toml has no exception for it")
+    else:
+        compare(f"about.toml [{name}]", scoped[name], f"deny.toml exception of {name}", excepted[name], f"the licences of {name}")
+
+for problem in problems:
+    print(f"product-artifact-check: FAIL: {problem}", file=sys.stderr)
+sys.exit(1 if problems else 0)
+PY
+}
+
+# pac_notices_write [root]: regenerates the notices files in place (`just notices`). Nothing is
+# replaced unless every file was generated.
+pac_notices_write() {
+    local root=${1:-.} folder entry package manifest file status=0
+    folder=$(mktemp -d "${TMPDIR:-/tmp}/product-artifact-notices.XXXXXX") || return 1
+    if pac_notices_generate "$root" "$folder"; then
+        for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
+            IFS='|' read -r package manifest file <<<"$entry"
+            mkdir -p "$root/${file%/*}" && cp "$folder/$file" "$root/$file" || status=1
+        done
+    else
+        status=1
+    fi
+    rm -rf "$folder"
+    if [[ $status -eq 0 ]]; then
+        pac_say "ok: wrote ${#PAC_NOTICES_PACKAGES[@]} notices files"
+    fi
+    return "$status"
+}
+
+# pac_notices_check [root]: the check `notices check` of the header.
+pac_notices_check() {
+    local root=${1:-.} folder status=0
+    pac_notices_policy "$root/about.toml" "$root/deny.toml" || status=1
+    folder=$(mktemp -d "${TMPDIR:-/tmp}/product-artifact-notices.XXXXXX") || return 1
+    if pac_notices_generate "$root" "$folder"; then
+        pac_notices_compare "$root" "$folder" || status=1
+    else
+        status=1
+    fi
+    rm -rf "$folder"
+    pac_notices_required "$root" || status=1
+    if [[ $status -eq 0 ]]; then
+        pac_say "ok: ${#PAC_NOTICES_PACKAGES[@]} notices files equal what cargo-about generates, hold the required texts, and about.toml equals deny.toml"
+    fi
+    return "$status"
+}
+
+# pac_notices <write|check> [root]: see the header, check `notices`.
+pac_notices() {
+    case "${1:-}" in
+        write) pac_notices_write "${2:-.}" ;;
+        check) pac_notices_check "${2:-.}" ;;
+        *)
+            pac_say "usage: notices write|check [root]"
+            return 1
+            ;;
+    esac
 }
 
 # pac_gated_items <rust-file>: prints one `name` per item that the file gates
@@ -547,12 +833,15 @@ pac_gated_items() {
             # The gated statements that are read, a closed list of one-line calls
             # of a hook of a marked module; each compiles to a call into that
             # module, so it counts as that module. Any other statement is refused.
-            # - PS-652: `crate::work_count::<name>(<args>);`. The arguments may
+            # - `crate::work_count::<name>(<args>);`. The arguments may
             #   hold only names, paths, field and method paths, `&`, `+`, commas,
             #   spaces and empty calls `()` such as `len()`: no closure, block,
             #   macro, string, turbofish or call with arguments.
-            # - PS-832: `crate::argon2_group::<name>();`, with no argument at all.
+            # - `crate::kdf_timing::<name>(<args>);`, the same
+            #   argument rule as `work_count`.
+            # - `crate::argon2_group::<name>();`, with no argument at all.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
+            if (text ~ /^crate::kdf_timing::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "kdf_timing"; return }
             if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)
@@ -658,7 +947,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/platform ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/platform && $crate != crates/sdk ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi
@@ -696,8 +985,9 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         wiring) pac_check_wiring "$@" ;;
         sync) pac_sync_markers "$@" ;;
         build) pac_run_build "$@" ;;
+        notices) pac_notices "$@" ;;
         *)
-            pac_say "usage: product-artifact-check.sh check <json-file> <package>... | scan <recipe-file>... | wiring <root> | sync [root] | build [cargo args...]"
+            pac_say "usage: product-artifact-check.sh check <json-file> <package>... | scan <recipe-file>... | wiring <root> | sync [root] | build [cargo args...] | notices write|check [root]"
             exit 2
             ;;
     esac

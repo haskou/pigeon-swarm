@@ -19,10 +19,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse, ErrorCode, MAX_RECORD_FIELD_BYTES, RecordKind,
+use pigeon_proto::directory::limits::fits_record_field;
+use pigeon_proto::directory::{
+    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind,
 };
-use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::answer;
@@ -30,6 +30,7 @@ use super::publish_shares::{Admitted, AdmittedRequest, PublishShares};
 use crate::connection_gate::SourcePrefix;
 use crate::records::bundle::{BundleFetchOutcome, BundleStore};
 use crate::records::device_list::DeviceListStore;
+use crate::records::handle_entry::{HandlePublish, HandleStore};
 use crate::records::identity_doc::IdentityDocStore;
 use crate::records::profile::ProfileStore;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
@@ -82,6 +83,7 @@ pub struct DirectoryService {
     device_lists: Arc<dyn DeviceListStore>,
     profiles: Arc<dyn ProfileStore>,
     bundles: Arc<dyn BundleStore>,
+    handles: Arc<dyn HandleStore>,
     shares: PublishShares,
 }
 
@@ -89,13 +91,14 @@ impl DirectoryService {
     /// A service over the four stores of one node. `shares` is the one map of
     /// that node ([`DirectoryStores::publish_shares`](super::DirectoryStores::publish_shares)):
     /// there is no way to make a fresh one, so two services of a node count in
-    /// the same share (PS-399).
+    /// the same share.
     #[must_use]
     pub fn new(
         identity_docs: ClientIdentityDocs,
         device_lists: Arc<dyn DeviceListStore>,
         profiles: Arc<dyn ProfileStore>,
         bundles: Arc<dyn BundleStore>,
+        handles: Arc<dyn HandleStore>,
         shares: PublishShares,
     ) -> Self {
         Self {
@@ -103,6 +106,7 @@ impl DirectoryService {
             device_lists,
             profiles,
             bundles,
+            handles,
             shares,
         }
     }
@@ -119,7 +123,7 @@ impl DirectoryService {
     }
 
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence test
-    /// that copies no record (PS-632). It is not a wire request; the node's own
+    /// that copies no record. It is not a wire request; the node's own
     /// code asks it, for example the stored-account check of a linking publish.
     ///
     /// # Errors
@@ -164,6 +168,35 @@ impl DirectoryService {
                 account_id,
                 device_id,
             } => self.fetch_bundle(requester, &account_id, device_id),
+            DirectoryRequest::PublishHandle {
+                index_kind,
+                network_id,
+                index_key,
+                record,
+            } => self
+                .handles
+                .publish(&HandlePublish {
+                    index_kind: index_kind.into(),
+                    network_id: &network_id,
+                    index_key,
+                    record: &record,
+                })
+                .map(answer::handle_outcome),
+            DirectoryRequest::LookupHandle {
+                network_id,
+                index_key,
+            } => self
+                .handles
+                .lookup(&network_id, &index_key)
+                .map(answer::handle_page),
+            DirectoryRequest::SearchHandles {
+                network_id,
+                name_key,
+                after_account_id,
+            } => self
+                .handles
+                .search(&network_id, &name_key, after_account_id.as_ref())
+                .map(answer::handle_page),
             DirectoryRequest::Unreadable(_) => Ok(DirectoryResponse::error(ErrorCode::Invalid)),
         };
         answer::store_result(answered)
@@ -200,7 +233,7 @@ impl DirectoryService {
         Ok(match stored {
             // A stored record is at most the record cap by the stores' own
             // rule; a longer one cannot be sent and is a fault of the store.
-            Some(record) if record.len() > MAX_RECORD_FIELD_BYTES => {
+            Some(record) if !fits_record_field(record.len()) => {
                 DirectoryResponse::error(ErrorCode::Internal)
             }
             Some(record) => DirectoryResponse::FetchRecord { record },

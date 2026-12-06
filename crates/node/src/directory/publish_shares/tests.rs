@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The share of publishes per source prefix (spec 4.5, card PS-399, holder
-//! SL-HOLD-PS399 cases 1 to 8, 10 and 14 to 16).
+//! The share of publishes per source prefix (spec 4.5, 10 and 14 to 16).
 
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 
 use super::{
     Admitted, DEFAULT_PUBLISHES_PER_PREFIX, PublishShareError, PublishShares, publish_share,

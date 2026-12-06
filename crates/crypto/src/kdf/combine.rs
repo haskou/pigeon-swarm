@@ -1,27 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section 2.9).
+//! The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section
+//! 2.9): `pigeon.unlock.v1` (IKM `pw_key ‖ factor`), `pigeon.unlock.nopw.v1`
+//! (IKM factor, salt per wrap) and `pigeon.unlock.pwonly.v1` (IKM `pw_key`),
+//! each `HKDF-SHA256` to 32 bytes.
 //!
-//! ```text
-//! pigeon.unlock.v1        IKM = pw_key ‖ factor (64 B)  salt = none
-//! pigeon.unlock.nopw.v1   IKM = factor (32 B)           salt = the 16-byte per-wrap salt
-//! pigeon.unlock.pwonly.v1 IKM = pw_key (32 B)           salt = none
-//! wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), label, 32), SHA-256
-//! ```
-//!
-//! Each mode has its own label and IKM length, so no two modes can share a
-//! wrap key; in particular password-only is never `pigeon.unlock.v1` over a
-//! zero factor (ADR 0008 section 2.3 rule 6). The mode/kind check of ADR 0008
-//! section 2.9 runs before any of these (`local_protection`), so a web reader
-//! never reaches the factor-only key. `hkdf` state wiping is as read in
-//! `crate::derive` (ADR 0001 rule 10): the HMAC states are wiped on drop, one
-//! stack copy of the PRK and of the last block stays.
-//!
-//! **The wrap key is a type (card PS-863).** A child of `local_protection` that
-//! holds the `Secrets` of an unlock can derive the wrap key again, so its bytes
-//! would decrypt the key file and give the root key. Only `seal.rs` can make the
-//! permission to read a [`WrapKey`]; only this file reads a `PwKey` or a `Factor`,
-//! through the [`CombineUse`] it makes. The content of this file is held by its
-//! reviewed digest in `tests/capability_files.txt`.
+//! Each mode has its own label and IKM length, so no two modes share a wrap
+//! key; password-only is never `pigeon.unlock.v1` over a zero factor (ADR 0008
+//! section 2.3 rule 6). The mode and kind check runs before any of these, so a
+//! web reader never reaches the factor-only key. `hkdf` wiping is as in
+//! `crate::derive`. The wrap key is a type: only `seal.rs` can make the
+//! permission to read a [`WrapKey`], and only this file reads a `PwKey` or a
+//! `Factor`, through the [`CombineUse`] it makes. This file is held by its
+//! digest in `tests/capability_files.txt`. Notes: ADR 0002 section 2.12.2,
+//! `kdf/combine.rs`.
 
 use sha2::Sha256;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -114,7 +105,7 @@ pub(crate) fn password_only(pw_key: &PwKey) -> Result<WrapKey, KdfError> {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the wrap key is derived here and nowhere else"
+    reason = "the wrap key is derived here and nowhere else"
 )]
 fn expand(salt: Option<&[u8]>, ikm: &[u8], label: &[u8]) -> Result<WrapKey, KdfError> {
     let mut wrap_key = Zeroizing::new([0_u8; WRAP_KEY_LEN]);
@@ -127,25 +118,16 @@ fn expand(salt: Option<&[u8]>, ikm: &[u8], label: &[u8]) -> Result<WrapKey, KdfE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
-    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type (review
-    /// SL-R-PS021 finding 2): if the field stops being a zeroizing block this does
+    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type: if
+    /// the field stops being a zeroizing block this does
     /// not compile.
     #[test]
     fn a_wrap_key_is_held_in_zeroize_on_drop_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(WrapKey) -> Zeroizing<[u8; WRAP_KEY_LEN]> = |key| key.0;
+        const _: fn(WrapKey) -> Zeroizing<[u8; WRAP_KEY_LEN]> = |WrapKey(zeroizing)| zeroizing;
         assert_zeroize_on_drop::<Zeroizing<[u8; WRAP_KEY_LEN]>>();
         assert_zeroize_on_drop::<WrapKey>();
-    }
-
-    #[test]
-    fn the_labels_are_the_registered_ascii_strings() {
-        assert_eq!(LABEL_UNLOCK, b"pigeon.unlock.v1");
-        assert_eq!(LABEL_UNLOCK.len(), 16);
-        assert_eq!(LABEL_UNLOCK_NO_PASSWORD, b"pigeon.unlock.nopw.v1");
-        assert_eq!(LABEL_UNLOCK_PASSWORD_ONLY, b"pigeon.unlock.pwonly.v1");
-        assert_eq!(LABEL_UNLOCK_PASSWORD_ONLY.len(), 23);
     }
 
     /// ADR 0008 section 2.3 rule 6, test

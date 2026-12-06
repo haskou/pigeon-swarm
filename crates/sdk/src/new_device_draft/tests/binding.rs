@@ -9,12 +9,15 @@
 //! property of the signature (`MemoryDrafter::activate(&Linked, path)`): the
 //! seed and the id are read from the `Linked`, so no test can state it.
 
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::test_files;
 use std::{fs, io};
 
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
-use pigeon_store::{error::StoreError, key_files::PlatformFiles};
+use pigeon_store::{
+    error::{KeyFileError, StoreError},
+    key_files::PlatformFiles,
+};
 
 use super::{
     activation::{
@@ -24,8 +27,8 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
-    kdf_slots::exclusive_memory_lock,
-    linking::DeviceDrafter,
+    error::StoreCause,
+    linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
     new_device_draft::{
         ActivationError,
@@ -65,10 +68,7 @@ fn a_device_id_the_listing_gives_to_another_key_is_refused_and_nothing_is_writte
     let directory = tempfile::tempdir().unwrap();
     let drafted = drafted();
     let seed = seed();
-    let other = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let other = pigeon_crypto::mothers::device_auth_public_key();
     let facts = LinkedFacts {
         listed_key: Some(other),
         ..listed(&drafted, &seed, device(1))
@@ -107,10 +107,7 @@ fn a_draft_that_a_second_draft_replaced_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let first = drafted();
     let seed = seed();
-    let second = {
-        let _slot = exclusive_memory_lock();
-        first.drafter.draft(&seed).unwrap()
-    };
+    let second = { first.drafter.draft(&ProvisionedSeed::new(&seed)).unwrap() };
 
     let result = first.drafter.activate_in(
         &listed(&first, &seed, device(3)),
@@ -138,7 +135,7 @@ fn a_listed_draft_is_activated_under_the_listed_id() {
         )
         .unwrap();
 
-    assert_eq!(profile.device_id(), device(5));
+    assert_eq!(profile.device_id(), SdkDeviceId::from_crypto(device(5)));
 }
 
 #[test]
@@ -176,9 +173,9 @@ fn a_database_path_that_cannot_be_inspected_is_refused_and_the_key_file_stays() 
 
     assert!(matches!(
         result,
-        Err(ActivationError::Step(StoreError::Io(
+        Err(ActivationError::Step(StoreCause(StoreError::Io(
             io::ErrorKind::PermissionDenied
-        )))
+        ))))
     ));
     assert_eq!(fs::read(&key_file).unwrap(), b"the only key file");
     assert!(still_holds_everything(&drafted));
@@ -193,10 +190,9 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
 
     let facts = listed(&drafted, &seed, device(3));
     let result = {
-        let _slot = exclusive_memory_lock();
         open_activated(
             &database,
-            "a password for the new device",
+            crate::test_seed::NEW_DEVICE_PASSWORD,
             &facts,
             ProfileLock::acquire(&database).unwrap(),
         )
@@ -204,9 +200,9 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
 
     assert!(matches!(
         result,
-        Err(ActivationError::NotOpened(ProfileError::Store(
-            StoreError::NoProfile
-        )))
+        Err(ActivationError::NotOpened(ProfileError::Store(StoreCause(
+            StoreError::KeyFile(KeyFileError::NoProfile)
+        ))))
     ));
     assert_eq!(names(&directory), Vec::<String>::new());
 }
@@ -220,10 +216,9 @@ fn a_profile_with_another_device_id_than_the_listing_is_not_returned() {
     drop(activate(&drafted, &database).unwrap());
 
     let result = {
-        let _slot = exclusive_memory_lock();
         open_activated(
             &database,
-            "a password for the new device",
+            crate::test_seed::NEW_DEVICE_PASSWORD,
             &listed(&drafted, &seed, device(4)),
             ProfileLock::acquire(&database).unwrap(),
         )
@@ -259,7 +254,8 @@ fn a_refused_activation_keeps_the_password_for_a_retry() {
     drafted
         .draft
         .mailboxes()
-        .create(&network(b"public"), &SystemClock)
+        .vault()
+        .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
 
     let refused = drafted

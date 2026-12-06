@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-spike-s1"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Not a workspace member: spike code that a product crate must not depend on.

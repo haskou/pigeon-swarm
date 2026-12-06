@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The storage policy of the intro database (SL-PS499-r2 follow-up): a deleted
+//! The storage policy of the intro database: a deleted
 //! or expired blob is not left in a free page and no WAL keeps it. The oracle
 //! reads the raw file, as a stolen disk would; the control runs the same steps
 //! with `secure_delete` off and must find the blob, so the oracle is proven to
@@ -15,7 +15,7 @@ use crate::storage_policy::{apply_policy, verify_policy};
 
 /// A recognizable blob larger than a page, so it spans overflow pages.
 fn marked_blob() -> Vec<u8> {
-    b"PS515-INTRO-BLOB-MARKER-"
+    b"INTRO-BLOB-MARKER-"
         .iter()
         .copied()
         .cycle()
@@ -23,7 +23,7 @@ fn marked_blob() -> Vec<u8> {
         .collect()
 }
 
-const MARKER: &[u8] = b"PS515-INTRO-BLOB-MARKER-";
+const MARKER: &[u8] = b"INTRO-BLOB-MARKER-";
 
 fn queue() -> IntroQueueKey {
     IntroQueueKey::new([7; 32])
@@ -117,7 +117,7 @@ fn a_purged_queue_leaves_no_bytes_on_the_disk() {
 }
 
 /// Negative control: the same steps on a database with `secure_delete` off and
-/// the WAL on (the store's policy before this card) leave the blob readable.
+/// the WAL on (a store without this policy) leave the blob readable.
 #[test]
 fn control_without_the_policy_the_deleted_blob_is_still_on_the_disk() {
     let directory = tempfile::tempdir().unwrap();

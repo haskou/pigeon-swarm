@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seed creation flow (spec §3.5, ADR 0001 section 2.5).
+//! The seed creation flow (spec section 3.5, ADR 0001 section 2.5). [`begin`]
+//! makes a new seed as a [`PendingSeed`], shown once
+//! ([`PendingSeed::expose_for_display`], the single non-encrypting exit of a
+//! secret in this crate); the user retypes one random display group
+//! ([`GROUP_COUNT`] groups of [`GROUP_LEN`]) and [`PendingSeed::confirm`] gives
+//! the [`Seed`]. A failed confirmation consumes and wipes the `PendingSeed`, so
+//! it is never an oracle for the characters of one seed.
 //!
-//! [`begin`] makes a new seed and returns it as a [`PendingSeed`]. The seed
-//! can be shown to the user once ([`PendingSeed::expose_for_display`], the
-//! single non-encrypting exit of a secret in this crate). The user then
-//! retypes one of its [`GROUP_COUNT`] display groups of [`GROUP_LEN`]
-//! characters, chosen at random by [`begin`] (user decision 2026-10-23, spec
-//! §1 "Seed confirmation"), and [`PendingSeed::confirm`] turns the
-//! `PendingSeed` into a [`Seed`]. A failed confirmation consumes the
-//! `PendingSeed`: the old seed is wiped and the caller runs [`begin`] again, so
-//! the confirmation is never an oracle for the characters of one seed.
-//!
-//! Nothing outside this module can build a `PendingSeed`: it has no public
-//! constructor, field, `Default`, `From` or `Clone`, so a client can only
-//! display or confirm a value it received from [`begin`]. `crates/core` and
-//! `crates/sdk` only forward the client's closure and move the value.
-//!
-//! This file is the only place that makes a `Token`, the capability that
-//! `Seed::generate` and the raw seed access of `Seed` require (ADR 0001 section
-//! 2.5, amendment A2). Its field is private and this module has no child module
-//! outside `cfg(test)` (a private field is visible to child modules), so no
-//! other file can make one, and none of the functions here hands one out.
+//! Nothing outside this module builds a `PendingSeed` (no public constructor,
+//! field, `Default`, `From` or `Clone`). This file is the only place that makes
+//! a `Token`, the capability `Seed::generate` and the raw seed access need (ADR
+//! 0001 section 2.5, amendment A2): its field is private, there is no child
+//! module outside `cfg(test)`, and nothing here hands one out. Notes: ADR 0001
+//! section 2.7.4, `creation.rs`.
 
 use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;
@@ -28,15 +20,18 @@ use subtle::ConstantTimeEq as _;
 use crate::error::{AlreadyDisplayed, ConfirmError, CryptoError};
 use crate::random::AbortingRng;
 use crate::secret::Secret;
+use crate::seed::check_letters::{CHECKED_GROUP_LEN, checked_group, checked_text};
 use crate::seed::typed::normalize_typed;
 use crate::seed::{SEED_LEN, Seed};
 use zeroize::ZeroizeOnDrop;
 
 /// Number of display groups the 64 seed characters are split into
-/// (spec §1 "Seed confirmation": 16 groups of 4).
+/// (ADR 0001 section 2.14, row "Seed confirmation": 16 groups of 4).
 pub const GROUP_COUNT: usize = 16;
 
-/// Characters per display group (spec §1 "Seed confirmation").
+/// Seed characters per display group (ADR 0001 section 2.14, row "Seed
+/// confirmation"); the display adds the group's check letter after them (spec
+/// §3.13.1).
 pub const GROUP_LEN: usize = 4;
 
 /// The capability to make a new seed and to read the raw seed bytes: the
@@ -51,7 +46,7 @@ pub const GROUP_LEN: usize = 4;
 /// `the_creation_module_mints_the_token_only_where_pinned` parses this file and
 /// pins every definition and every mention of the token, and
 /// `the_capability_files_match_their_reviewed_digests` fails on any edit of this
-/// file until security-lead has reviewed it and the digest is updated).
+/// file until the change is reviewed and the digest is updated).
 pub(crate) struct Token {
     _creation_flow_only: (),
 }
@@ -66,8 +61,8 @@ impl Token {
     }
 }
 
-// The groups cover the seed exactly, and the group draw is over a power of two
-// (review SL-PS114, INFO): a change of either constant fails the build.
+// The groups cover the seed exactly, and the group draw is over a power of
+// two: a change of either constant fails the build.
 const _: () = assert!(GROUP_COUNT * GROUP_LEN == SEED_LEN);
 const _: () = assert!(GROUP_COUNT.is_power_of_two());
 
@@ -126,11 +121,15 @@ impl PendingSeed {
         }
     }
 
-    /// Shows the seed once: calls `show` with the 64 canonical characters and
-    /// returns what it returns (ADR 0001 section 2.5, spec §3.4.3 exception).
+    /// Shows the seed once: calls `show` with its 80-character checked text
+    /// and returns what it returns (ADR 0001 section 2.5, spec §3.13.3, ADR
+    /// 0001 section 2.7.2 item 3 exception). The text is, per display group,
+    /// its [`GROUP_LEN`] characters and then its check letter, without
+    /// separators; laying it out is the client's job.
     ///
-    /// The `&str` borrows the zeroizing buffer itself (no `String`, no copy)
-    /// and cannot outlive the call. The closure belongs to the client: it may
+    /// The text is built from the seed's block into a zeroizing buffer that is
+    /// wiped when this call returns; the `&str` borrows it (no `String`) and
+    /// cannot outlive the call. The closure belongs to the client: it may
     /// draw the text and must not store, copy or log it (ADR 0001 section 3).
     ///
     /// # Errors
@@ -145,11 +144,12 @@ impl PendingSeed {
             return Err(AlreadyDisplayed);
         }
         self.displayed = true;
-        // Every constructor of `Seed` admits only `[0-9a-z]`, so the buffer is
-        // ASCII and this never fails; if it ever did, the display is refused as
-        // used up (fail closed) rather than shown in some other form.
-        let bytes = self.seed.canonical_bytes(Token::mint());
-        let Ok(text) = core::str::from_utf8(bytes) else {
+        // Every constructor of `Seed` admits only `[0-9a-z]` and the letters
+        // are of the same alphabet, so the buffer is ASCII and this never
+        // fails; if it ever did, the display is refused as used up (fail
+        // closed) rather than shown in some other form.
+        let checked = checked_text(self.seed.canonical_bytes(Token::mint()));
+        let Ok(text) = core::str::from_utf8(checked.expose()) else {
             return Err(AlreadyDisplayed);
         };
         Ok(show(text))
@@ -168,9 +168,11 @@ impl PendingSeed {
     /// it as a [`Seed`]; the heap block moves into the `Seed`, it is not copied.
     ///
     /// The answer is normalized with the typed-seed rules (ADR 0001 section
-    /// 2.2: case, separators) into a zeroizing block of exactly [`GROUP_LEN`]
-    /// characters and compared with the asked group by
-    /// `subtle::ConstantTimeEq` (rule 4), never `==`.
+    /// 2.2: case, separators) into a zeroizing block. It is the asked group
+    /// as [`GROUP_LEN`] characters, or as those characters and the group's
+    /// check letter, as displayed (spec §3.13.3); it is compared with the
+    /// asked group, or the group and its letter, by `subtle::ConstantTimeEq`
+    /// (rule 4), never `==`. Any other count of characters is a mismatch.
     ///
     /// # Errors
     ///
@@ -183,16 +185,21 @@ impl PendingSeed {
         if !self.displayed {
             return Err(ConfirmError::NotDisplayed);
         }
-        let mut typed = Secret::<[u8; GROUP_LEN]>::zeroed();
-        if normalize_typed(answer, typed.fill_in_place()).is_err() {
-            return Err(ConfirmError::Mismatch);
-        }
-        let start = self.group * GROUP_LEN;
-        let bytes = self.seed.canonical_bytes(Token::mint());
-        let Some(asked) = bytes.get(start..start + GROUP_LEN) else {
+        let mut typed = Secret::<[u8; CHECKED_GROUP_LEN]>::zeroed();
+        let Ok(kept) = normalize_typed(answer, typed.fill_in_place()) else {
             return Err(ConfirmError::Mismatch);
         };
-        if bool::from(asked.ct_eq(typed.expose())) {
+        let bytes = self.seed.canonical_bytes(Token::mint());
+        let Some(asked) = checked_group(bytes, self.group) else {
+            return Err(ConfirmError::Mismatch);
+        };
+        let (asked, typed) = (asked.expose().as_slice(), typed.expose().as_slice());
+        let matches = match kept {
+            GROUP_LEN => asked[..GROUP_LEN].ct_eq(&typed[..GROUP_LEN]),
+            CHECKED_GROUP_LEN => asked.ct_eq(typed),
+            _ => return Err(ConfirmError::Mismatch),
+        };
+        if bool::from(matches) {
             Ok(self.seed)
         } else {
             Err(ConfirmError::Mismatch)
@@ -203,9 +210,13 @@ impl PendingSeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     const VECTOR_ONE: &[u8; 64] =
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    /// Vector 1 with its check letters (`tests/vectors/seed_check_letters.txt`).
+    const VECTOR_ONE_CHECKED: &[u8; 80] =
+        b"abcdpefghwijkl1mnopqqrstmuvwxzyz01v2345n6789labcdhefgh5ijklsmnopgqrstcuvwxayz012";
 
     fn pending(group: usize) -> PendingSeed {
         PendingSeed::new(
@@ -226,6 +237,12 @@ mod tests {
         std::str::from_utf8(&VECTOR_ONE[start..start + GROUP_LEN]).expect("ascii")
     }
 
+    /// The text of group `group` of vector 1 with its check letter, as displayed.
+    fn checked_group_text(group: usize) -> &'static str {
+        let start = group * CHECKED_GROUP_LEN;
+        std::str::from_utf8(&VECTOR_ONE_CHECKED[start..start + CHECKED_GROUP_LEN]).expect("ascii")
+    }
+
     fn public_of(seed: &Seed) -> crate::identity::IdentityPublicKey {
         seed.identity()
             .expect("derive")
@@ -233,13 +250,15 @@ mod tests {
             .expect("public key")
     }
 
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-
     /// The marker above is hand-written; this binds it to a field that
     /// really wipes (`Seed`, whose block is a `Secret`).
     #[test]
     fn pending_seed_wipes_through_its_seed_field() {
-        const _: fn(PendingSeed) -> Seed = |pending| pending.seed;
+        const _: fn(PendingSeed) -> Seed = |PendingSeed {
+                                                seed,
+                                                group: _,
+                                                displayed: _,
+                                            }| seed;
         assert_zeroize_on_drop::<Seed>();
         assert_zeroize_on_drop::<PendingSeed>();
     }
@@ -267,12 +286,34 @@ mod tests {
     assert_not_impl!(Token, Default);
 
     #[test]
-    fn the_first_display_shows_the_64_canonical_characters() {
+    fn the_first_display_shows_the_80_character_checked_text() {
         let mut seed = pending(0);
         let shown = seed
-            .expose_for_display(|text| text.as_bytes() == VECTOR_ONE)
+            .expose_for_display(|text| text.as_bytes() == VECTOR_ONE_CHECKED)
             .expect("first display");
         assert!(shown);
+    }
+
+    /// The display text is built in a zeroizing `Secret` by type (a plain
+    /// array return would not compile), and the display reads it from there.
+    #[test]
+    fn the_checked_display_buffer_is_a_zeroizing_secret() {
+        const _: fn(&[u8; SEED_LEN]) -> Secret<[u8; 80]> = checked_text;
+        assert_zeroize_on_drop::<Secret<[u8; 80]>>();
+    }
+
+    /// A display of the 64 characters without their letters fails it.
+    #[test]
+    fn the_display_text_has_80_characters_and_parses_back_to_the_same_seed() {
+        let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
+        let mut seed = pending(5);
+        let parsed = seed
+            .expose_for_display(|text| {
+                assert_eq!(text.len(), 80);
+                Seed::parse_typed(text).expect("the display text is a typed seed")
+            })
+            .expect("first display");
+        assert_eq!(public_of(&parsed), expected);
     }
 
     #[test]
@@ -285,14 +326,6 @@ mod tests {
             Err(AlreadyDisplayed)
         );
         assert!(!called, "the closure must not run on a refused display");
-    }
-
-    #[test]
-    fn the_display_borrows_the_buffer_instead_of_copying_it() {
-        let mut seed = pending(0);
-        let buffer = core::ptr::from_ref(seed.seed.canonical_bytes(Token::mint())).cast::<u8>();
-        let shown_at = seed.expose_for_display(str::as_ptr).expect("first display");
-        assert_eq!(shown_at, buffer, "the &str points into the zeroizing block");
     }
 
     #[test]
@@ -331,8 +364,42 @@ mod tests {
 
     #[test]
     fn the_answer_is_normalized_like_a_typed_seed() {
-        // Group 0 of vector 1 is "abcd": upper case and separators are fine.
+        // Group 0 of vector 1 is "abcd", its letter "p": upper case and
+        // separators are fine, with or without the letter.
         assert!(displayed(0).confirm(" A-b\u{2014}C d\n").is_ok());
+        assert!(displayed(0).confirm("AbCd P").is_ok());
+    }
+
+    /// The group copied with its letter, as displayed, confirms (a refusal
+    /// would restart creation with a new seed).
+    #[test]
+    fn a_confirmation_of_the_group_with_its_letter_is_accepted() {
+        let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
+        for group in 0..GROUP_COUNT {
+            let seed = displayed(group)
+                .confirm(checked_group_text(group))
+                .expect("group and its letter");
+            assert_eq!(public_of(&seed), expected, "group {group}");
+        }
+    }
+
+    /// The right 4 characters with any other letter are refused.
+    #[test]
+    fn a_confirmation_with_a_wrong_check_letter_is_refused() {
+        for group in 0..GROUP_COUNT {
+            let right = checked_group_text(group);
+            for letter in "0123456789abcdefghijklmnopqrstuvwxyz".chars() {
+                if right.ends_with(letter) {
+                    continue;
+                }
+                let answer = format!("{}{letter}", &right[..GROUP_LEN]);
+                assert_eq!(
+                    displayed(group).confirm(&answer).err(),
+                    Some(ConfirmError::Mismatch),
+                    "group {group}, letter {letter}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -346,11 +413,13 @@ mod tests {
     #[test]
     fn a_wrong_group_or_a_wrong_answer_is_a_mismatch() {
         for answer in [
-            group_text(1), // another group of the same seed
-            "abce",        // one character off
-            "abc",         // too short
-            "abcde",       // too long
-            "abc_",        // a refused character
+            group_text(1),         // another group of the same seed
+            checked_group_text(1), // another group, with its letter
+            "abce",                // one character off
+            "abcep",               // one character off, with the letter of "abcd"
+            "abc",                 // too short
+            "abcdpp",              // too long
+            "abc_",                // a refused character
             "",
         ] {
             assert_eq!(
@@ -367,16 +436,17 @@ mod tests {
         assert!(pending.confirmation_group() < GROUP_COUNT);
         let canonical = pending
             .expose_for_display(|text| {
-                text.len() == 64
+                text.len() == 80
                     && text
                         .bytes()
                         .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
+                    && Seed::parse_typed(text).is_ok()
             })
             .expect("first display");
         assert!(canonical);
     }
 
-    /// Review SL-PS114 L1: the group is drawn over all of `0..GROUP_COUNT`,
+    /// The group is drawn over all of `0..GROUP_COUNT`,
     /// not stuck on one value. With 1000 uniform draws the chance that one of
     /// the 16 groups never appears is below 16 * (15/16)^1000, about 2^-89.
     #[test]
@@ -398,15 +468,16 @@ mod tests {
         let mut answer = [0_u8; GROUP_LEN];
         first
             .expose_for_display(|text| {
-                answer.copy_from_slice(&text.as_bytes()[group * GROUP_LEN..][..GROUP_LEN]);
+                answer.copy_from_slice(&text.as_bytes()[group * CHECKED_GROUP_LEN..][..GROUP_LEN]);
             })
             .expect("first display");
         let answer_text = std::str::from_utf8(&answer).expect("ascii");
         let confirmed = first.confirm(answer_text).expect("own group");
         // A second run is a new seed: 64 random characters never repeat.
         let mut second = begin().expect("begin");
+        let first_text = checked_text(confirmed.canonical_bytes(Token::mint()));
         let second_text_differs = second
-            .expose_for_display(|text| text.as_bytes() != confirmed.canonical_bytes(Token::mint()))
+            .expose_for_display(|text| text.as_bytes() != first_text.expose())
             .expect("first display");
         assert!(second_text_differs);
     }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-135): the `test-support` feature of pigeon-platform is
+# Guard fixture: the `test-support` feature of pigeon-platform is
 # enabled outside [dev-dependencies] in every way the guard knows: a plain
 # entry, a workspace-inherited build entry, a renamed entry through another
 # platform feature, a target-specific entry and a feature forward. The

@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The profile paths that hold the seed hedge the root key with it (ADR 0013
-//! section 3.2, row 3; card PS-284): creating a profile, and creating one for a
+//! section 3.2, row 3): creating a profile, and creating one for a
 //! recovery from the seed. `crate::hedge_probe` explains how a clock before
 //! 1970 shows the hedge.
 
 use super::*;
+use crate::error::ProtectionCause;
 use crate::hedge_probe::{PASSED_LINE, child_case, clock_before_1970, clock_in_2026, run_child};
-use crate::kdf_slots::exclusive_memory_lock;
 
 const CHILD_TEST: &str = "profile::tests::root_key_hedge::child";
 
-fn environment(wall_clock: Box<dyn pigeon_platform::clock::Clock>) -> Environment {
+fn environment(wall_clock: pigeon_platform::clock::WallClock) -> Environment {
     Environment::for_open().with_wall_clock(wall_clock)
-}
-
-fn seed() -> Seed {
-    Seed::from_provisioning(SEED).unwrap()
 }
 
 /// What the child does. Without a case it does nothing, so the plain run of the
@@ -37,25 +33,31 @@ fn child() {
             );
             assert!(matches!(
                 creation.err(),
-                Some(ProfileError::Protection(LocalProtectionError::Internal))
+                Some(ProfileError::Protection(ProtectionCause(
+                    LocalProtectionError::Internal
+                )))
             ));
             let recovery = Profile::open_in_as(
                 &directory.path().join("recovered.db"),
                 PASSWORD.as_bytes(),
                 &seed(),
-                (Some(DeviceId::new(2).unwrap()), OpenMode::CreateNew),
+                OpenRequest {
+                    device_id: Some(DeviceId::new(2).unwrap()),
+                    mode: OpenMode::CreateNew,
+                },
                 &PlatformFiles,
                 &environment(clock_before_1970()),
             );
             assert!(matches!(
                 recovery.err(),
-                Some(ProfileError::Protection(LocalProtectionError::Internal))
+                Some(ProfileError::Protection(ProtectionCause(
+                    LocalProtectionError::Internal
+                )))
             ));
             assert!(file_names(directory.path()).is_empty(), "nothing written");
         }
         "creation-accepts-a-clock-in-2026" => {
             let directory = tempfile::tempdir().unwrap();
-            let _lock = exclusive_memory_lock();
             Profile::open_in(
                 &directory.path().join("created.db"),
                 PASSWORD.as_bytes(),

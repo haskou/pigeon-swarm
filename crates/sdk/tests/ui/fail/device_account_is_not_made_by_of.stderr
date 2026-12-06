@@ -1,0 +1,10 @@
+error[E0624]: associated function `of` is private
+ --> tests/ui/fail/device_account_is_not_made_by_of.rs:8:20
+  |
+8 |     DeviceAccount::of(account)
+  |                    ^^ private associated function
+  |
+ ::: src/device_account.rs
+  |
+  |     pub(crate) const fn of(account: Account) -> Self {
+  |     ------------------------------------------------ private associated function defined here

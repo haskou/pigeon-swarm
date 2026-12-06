@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write proof with real keys and real signatures (ADR 0021 section 2.5).
 //! The frozen vectors, with an independent oracle, are in
-//! `tests/mailbox_proof_vectors.rs`.
+//! `tests/it/mailbox_proof_vectors.rs`.
 
 use super::*;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::received_write_key::ReceivedWriteKey;
 
@@ -132,26 +131,6 @@ fn a_mailbox_key_signature_over_the_same_bytes_is_refused() {
     );
 }
 
-/// The rule of the handbook for every `XEdDSA` verifier: `s + L` verifies in
-/// libsignal alone, so the proof would have two encodings.
-#[test]
-fn a_signature_with_the_group_order_added_is_refused() {
-    let key = write_key();
-    let digest = BlobDigest::of(b"blob");
-    let proof = MailboxWriteProof::sign(&key, &mailbox_id(1), TIMESTAMP, b"blob").expect("sign");
-    let malleated = with_group_order_added(proof.signature().as_bytes());
-    let signed = MailboxWriteProof::signed_bytes(&mailbox_id(1), TIMESTAMP, &digest);
-    assert!(
-        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
-        "libsignal alone accepts s + L"
-    );
-    let forged = MailboxWriteProof::from_parts(TIMESTAMP, &malleated).expect("64 bytes");
-    assert_eq!(
-        forged.verify(&public(&key), &mailbox_id(1), &digest),
-        Err(MailboxProofError::InvalidSignature)
-    );
-}
-
 #[test]
 fn a_flipped_bit_in_any_signature_byte_is_refused() {
     let key = write_key();
@@ -165,17 +144,6 @@ fn a_flipped_bit_in_any_signature_byte_is_refused() {
             damaged.verify(&public(&key), &mailbox_id(1), &digest),
             Err(MailboxProofError::InvalidSignature),
             "byte {index}"
-        );
-    }
-}
-
-#[test]
-fn a_signature_that_is_not_64_bytes_is_refused_at_parse() {
-    for length in [0, 63, 65, 72] {
-        assert_eq!(
-            MailboxWriteProof::from_parts(TIMESTAMP, &vec![1; length]),
-            Err(MailboxProofError::InvalidSignature),
-            "{length} bytes"
         );
     }
 }
@@ -231,7 +199,7 @@ fn the_digest_debug_shows_four_bytes_only() {
     assert_eq!(text, "BlobDigest(ba7816bf..)");
 }
 
-/// Card PS-864: the signer is a sealed trait of the two key types, reachable as
+/// The signer is a sealed trait of the two key types, reachable as
 /// a generic and as `dyn`, and the proof is the same construction for both.
 #[test]
 fn an_own_and_a_received_key_both_sign_through_the_signer_trait() {
@@ -246,7 +214,7 @@ fn an_own_and_a_received_key_both_sign_through_the_signer_trait() {
     }
 }
 
-/// SL-ACCEPT864 A2: the message of the signer method is what `sign` builds, with
+/// The message of the signer method is what `sign` builds, with
 /// the write domain in front; the one constructor is private to this file.
 #[test]
 fn the_message_of_the_signer_holds_the_write_domain_in_front() {

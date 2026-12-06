@@ -1,41 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 attempt list of a profile, `<db>.t1-attempts` (ADR 0008 section 2.10,
-//! spec section 3.3; card PS-967, holder SL-HOLD-PS967 notes 3/6 and 7/6, ruling
-//! 8/6).
+//! The T1 attempt list of a profile, `<db>.t1-attempts` (ADR 0008 section 2.10, spec section 3.3).
 //!
-//! A T1 item is created only under a name this list holds, so an item whose
-//! `CreateItem` answered past the bound and landed later is still named by a
-//! record (holder SL-HOLD-PS966 F1, F2). The format and its two writers are
-//! `pigeon_platform::key_files::{record_attempt, retire_attempts}`; this module
-//! decides when an entry is recorded and retired:
-//!
-//! - [`KeyFiles::record_attempt`] records a prepared name under the profile lock
-//!   and returns the attempt the durable write minted. It never removes anything;
-//! - [`KeyFiles::create_t1`] writes the T1 locator and the key file of a new
-//!   profile from that attempt, under the lock the attempt holds, after it re-read
-//!   the list and found the name still there; only after both writes returned is
-//!   the entry dropped. [`KeyFiles::create`] and [`KeyFiles::change_kind`] refuse a
-//!   bare locator of kind `0x10`, so no T1 locator is written without a record;
-//! - [`KeyFiles::clean_up_attempts`] removes the items of the entries that no live
-//!   locator holds, in list order, and retires an entry only on
-//!   `retires_the_record`; it stops at the first error, so a stalled store costs
-//!   one bound per run (holder SL-HOLD-PS966 5/4 item 3);
-//! - [`KeyFiles::remove_profile`] refuses while an entry is not retired
-//!   ([`StoreError::KeyStoreNotReady`], user decision 2026-11-05).
-//!   [`KeyFiles::clear_incomplete_creation`] keeps the entries as they are and the
-//!   next creation at that path inherits them (user decision 2026-11-05); since
-//!   card PS-963 both list the name of a locator of kind `0x10` once their key file
-//!   is gone, before that file goes (module `removal`);
-//! - [`KeyFiles::record_attempt`] and [`KeyFiles::create_t1`] list a stale locator
-//!   of kind `0x10` left with no key file before anything is made (card PS-963).
-//!
-//! **The live rule.** A listed name is live only when the key file reads and
-//! decodes, its header kind is `0x10`, and the locator of kind `0x10` decodes with
-//! a payload equal to the name. No key file means no live name. A key file that
-//! cannot be read or decoded, or a header of kind `0x10` whose locator is unusable,
-//! is an unknown state: nothing is removed. A header of another kind makes no name
-//! live, also when the locator of kind `0x10` holds a listed name (a stray of a
-//! crash in a kind change or a creation).
+//! A T1 item is created only under a name this list holds, so an item whose `CreateItem` answered
+//! past the bound and landed later is still named by a record. The format and its two writers are
+//! `pigeon_platform::key_files::{record_attempt, retire_attempts}`; this module decides when an
+//! entry is recorded and retired ([`KeyFiles::record_attempt`], [`KeyFiles::create_t1`],
+//! [`KeyFiles::clean_up_attempts`]), and no T1 locator is written without a record. The live rule:
+//! a listed name is live only when the key file reads and decodes, its header kind is `0x10`, and
+//! the locator of kind `0x10` decodes with a payload equal to the name. A key file that cannot be
+//! read or decoded, or a `0x10` header whose locator is unusable, is an unknown state and nothing
+//! is removed. [`KeyFiles::remove_profile`] refuses while an entry is not retired
+//! ([`KeyFileError::KeyStoreNotReady`]). Rules: ADR 0008 section 2.10.
 
 use pigeon_platform::key_files::{
     ATTEMPT_LIST_MAX_LEN, AttemptList, KeyFileTarget, ReadError, RecordAttemptError,
@@ -47,10 +22,11 @@ use pigeon_platform::keystore::{
 use pigeon_platform::profile_lock::ProfileLock;
 
 use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
-use crate::error::StoreError;
+use crate::error::{KeyFileError, StoreError};
 
-/// The factor kind of tier T1, `os-keychain` (ADR 0008 section 2.8).
-pub(super) const T1_KIND: u8 = 0x10;
+/// The factor kind id of tier T1, `os-keychain` (ADR 0008 section 2.8): the id
+/// of the named kind of `pigeon_platform::keystore`, never a copy of its byte.
+pub(super) const T1_KIND: u8 = FactorKind::OsKeychain.id();
 
 /// What one [`KeyFiles::clean_up_attempts`] run did. Counts only: no name, no path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -80,26 +56,24 @@ impl KeyFiles<'_> {
     /// returns the attempt the durable write minted, which holds `lock` until
     /// [`KeyFiles::create_t1`] consumes it. Removes nothing.
     ///
-    /// Before the record, the stale step (card PS-963, holder SL-HOLD-PS963-r2 2/7
-    /// W3): with no key file, a locator of kind `0x10` is the leftover of a crashed
-    /// creation or removal, and its name is listed with origin `0x02` (its file
-    /// stays; [`KeyFiles::create_t1`] overwrites it). Under a key file of another
-    /// kind the locator of kind `0x10` is only read: an unusable one refuses, one
-    /// that decodes is left for the stray path of the next unlock, which has the
-    /// token. Under a header of kind `0x10`, or a key file that is too large or does
-    /// not decode, there is no stale step. So no T1 item is made over an unusable
-    /// or unlistable stale locator. With seven entries and a stale name, the name is
-    /// listed as the eighth and the record is then [`StoreError::AttemptListFull`]:
-    /// no name is lost.
+    /// Before the record, the stale step: with no key file, a locator of kind `0x10` is the
+    /// leftover of a crashed creation or removal, and its name is listed with origin `0x02`
+    /// (its file stays; [`KeyFiles::create_t1`] overwrites it). Under a key file of another
+    /// kind the locator of kind `0x10` is only read: an unusable one refuses, one that
+    /// decodes is left for the stray path of the next unlock, which has the token. Under a
+    /// header of kind `0x10`, or a key file that is too large or does not decode, there is
+    /// no stale step. So no T1 item is made over an unusable or unlistable stale locator.
+    /// With seven entries and a stale name, the name is listed as the eighth and the record
+    /// is then [`KeyFileError::AttemptListFull`]: no name is lost.
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when
     /// `lock` is not the lock of this database; from the stale step, with no
-    /// attempt minted, [`StoreError::LocatorUnusable`], or the errors of the listing
-    /// ([`StoreError::AttemptListFull`], [`StoreError::AttemptListMalformed`],
-    /// [`StoreError::Io`]); [`StoreError::AttemptListFull`],
-    /// [`StoreError::AttemptListMalformed`] or [`StoreError::AttemptAlreadyListed`]
+    /// attempt minted, [`KeyFileError::LocatorUnusable`], or the errors of the listing
+    /// ([`KeyFileError::AttemptListFull`], [`KeyFileError::AttemptListMalformed`],
+    /// [`StoreError::Io`]); [`KeyFileError::AttemptListFull`],
+    /// [`KeyFileError::AttemptListMalformed`] or [`KeyFileError::AttemptAlreadyListed`]
     /// with the list unchanged; [`StoreError::Io`] when the key file, the locator or
     /// the list cannot be read, or the list cannot be written.
     pub fn record_attempt<'lock>(
@@ -123,7 +97,7 @@ impl KeyFiles<'_> {
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Ok(bytes) => KeyFile::decode(&bytes),
+            Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost),
             Err(ReadError::NotFound) => {
                 // Listed or no locator: go on. The file stays until `create_t1`.
                 self.list_the_t1_name_without_a_key_file(lock)?;
@@ -133,7 +107,7 @@ impl KeyFiles<'_> {
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         match key_file {
-            // No listing without an unlock token (holder SL-HOLD-PS843 H5): read only.
+            // No listing without an unlock token: read only.
             Ok(key_file) if key_file.factor_kind() != T1_KIND => {
                 self.read_the_t1_locator().map(|_| ())
             }
@@ -146,23 +120,22 @@ impl KeyFiles<'_> {
     /// [`KeyFiles::create`] does, under the lock the attempt holds. The list is
     /// re-read first: an attempt whose name is no longer listed writes nothing.
     /// After the key file was found absent and before the locator is written, a
-    /// stale locator of kind `0x10` is listed with origin `0x02` (card PS-963),
-    /// or left as it is when its name is listed already.
+    /// stale locator of kind `0x10` is listed with origin `0x02` (spec section
+    /// 3.15.7), a name listed with `0x01` rewritten in place.
     /// Only after both writes returned is the entry dropped. A failure of that
     /// drop is not an error: the key file is the commit, and the next clean-up,
-    /// removal or clearing finds the name live and drops it without a call
-    /// (crash point c4 of holder SL-HOLD-PS967 note 4/6).
+    /// removal or clearing finds the name live and drops it without a call.
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when the
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when the
     /// lock of the attempt is not the lock of this database;
-    /// [`StoreError::KindMismatch`] when `key_file` is not of kind `0x10`;
-    /// [`StoreError::LocatorUnusable`] for a name above the locator cap;
-    /// [`StoreError::AttemptNotListed`] or [`StoreError::AttemptListMalformed`]
+    /// [`KeyFileError::KindMismatch`] when `key_file` is not of kind `0x10`;
+    /// [`KeyFileError::LocatorUnusable`] for a name above the locator cap;
+    /// [`KeyFileError::AttemptNotListed`] or [`KeyFileError::AttemptListMalformed`]
     /// with nothing written; the errors of the stale listing
-    /// ([`StoreError::LocatorUnusable`], [`StoreError::AttemptListFull`],
-    /// [`StoreError::AttemptListMalformed`], [`StoreError::Io`]) with nothing
+    /// ([`KeyFileError::LocatorUnusable`], [`KeyFileError::AttemptListFull`],
+    /// [`KeyFileError::AttemptListMalformed`], [`StoreError::Io`]) with nothing
     /// written; otherwise the errors of [`KeyFiles::create`]. The entry stays
     /// listed after every error.
     pub fn create_t1(
@@ -179,11 +152,11 @@ impl KeyFiles<'_> {
             .read_attempt_list()?
             .is_some_and(|list| list.lists(&name));
         if !listed {
-            return Err(StoreError::AttemptNotListed);
+            return Err(StoreError::KeyFile(KeyFileError::AttemptNotListed));
         }
         self.refuse_an_existing_key_file()?;
-        // A stale locator of kind `0x10` is listed before it is overwritten
-        // (holder SL-HOLD-PS963-r2 2/7 W4); one the record listed is left as it is.
+        // A stale locator of kind `0x10` is listed with origin `0x02` before it is
+        // overwritten; a name the stale step of the record listed is not written again.
         self.list_the_t1_name_without_a_key_file(lock)?;
         self.write_the_files_of_a_new_profile(lock, key_file, Some(&locator))?;
         // The key file is written: the profile exists. A failed drop leaves an
@@ -202,10 +175,10 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
-    /// `lock` is not the lock of this database; [`StoreError::KindMismatch`] with
+    /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when
+    /// `lock` is not the lock of this database; [`KeyFileError::KindMismatch`] with
     /// nothing asked when `source` is not of kind `os-keychain`;
-    /// [`StoreError::AttemptListMalformed`] with nothing asked; the errors of the
+    /// [`KeyFileError::AttemptListMalformed`] with nothing asked; the errors of the
     /// key file or of the locator of kind `0x10` (an unknown live state) with
     /// nothing asked; [`StoreError::Io`] when the final write fails, with every
     /// entry kept (a repeat removal is safe: no name is created twice).
@@ -216,7 +189,7 @@ impl KeyFiles<'_> {
     ) -> Result<CleanUpReport, StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
         if source.kind() != FactorKind::OsKeychain {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
         }
         let Some(list) = self.read_attempt_list()? else {
             return Ok(CleanUpReport::default());
@@ -250,15 +223,15 @@ impl KeyFiles<'_> {
         Ok(report)
     }
 
-    /// The pending check of [`KeyFiles::remove_profile`], after its lock and source
-    /// checks: reads only, so nothing is written before the store answered (holder
-    /// SL-HOLD-PS963-r2 3/7 H2r step 3). A list whose every entry is the live name
-    /// is [`PendingAttempts::OnlyTheLiveName`]; any other entry refuses.
+    /// The pending check of [`KeyFiles::remove_profile`], after its lock and source checks:
+    /// reads only, so nothing is written before the store answered. A list whose every
+    /// entry is the live name is [`PendingAttempts::OnlyTheLiveName`]; any other entry
+    /// refuses.
     ///
     /// # Errors
     ///
-    /// [`StoreError::KeyStoreNotReady`] for an entry that is not live;
-    /// [`StoreError::AttemptListMalformed`], or the errors of the key file or of
+    /// [`KeyFileError::KeyStoreNotReady`] for an entry that is not live;
+    /// [`KeyFileError::AttemptListMalformed`], or the errors of the key file or of
     /// the locator of kind `0x10` (an unknown live state), while the list exists.
     pub(super) fn pending_attempts_of_a_removal(&self) -> Result<PendingAttempts, StoreError> {
         let Some(list) = self.read_attempt_list()? else {
@@ -271,13 +244,13 @@ impl KeyFiles<'_> {
             .any(|entry| live.as_ref() != Some(entry.name()));
         match live {
             Some(live) if !pending => Ok(PendingAttempts::OnlyTheLiveName(live)),
-            _ => Err(StoreError::KeyStoreNotReady),
+            _ => Err(StoreError::KeyFile(KeyFileError::KeyStoreNotReady)),
         }
     }
 
     /// The write that follows the pending check once the store answered (step 5):
     /// the live entry is dropped with no call, or, with no list, the temporaries of
-    /// the list are swept (card PS-967).
+    /// the list are swept.
     pub(super) fn drop_the_live_entry(
         &self,
         lock: &mut ProfileLock,
@@ -298,9 +271,11 @@ impl KeyFiles<'_> {
         match self.files.read_bounded(&path, ATTEMPT_LIST_MAX_LEN) {
             Ok(bytes) => AttemptList::decode(&bytes)
                 .map(Some)
-                .map_err(|_| StoreError::AttemptListMalformed),
+                .map_err(|_| StoreError::KeyFile(KeyFileError::AttemptListMalformed)),
             Err(ReadError::NotFound) => Ok(None),
-            Err(ReadError::TooLarge) => Err(StoreError::AttemptListMalformed),
+            Err(ReadError::TooLarge) => {
+                Err(StoreError::KeyFile(KeyFileError::AttemptListMalformed))
+            }
             Err(ReadError::Io(error)) => Err(error.into()),
         }
     }
@@ -311,9 +286,11 @@ impl KeyFiles<'_> {
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Ok(bytes) => KeyFile::decode(&bytes)?,
+            Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost)?,
             Err(ReadError::NotFound) => return Ok(None),
-            Err(ReadError::TooLarge) => return Err(StoreError::KeyFileMalformed),
+            Err(ReadError::TooLarge) => {
+                return Err(StoreError::KeyFile(KeyFileError::KeyFileMalformed));
+            }
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         if key_file.factor_kind() != T1_KIND {
@@ -326,7 +303,9 @@ impl KeyFiles<'_> {
             Ok(bytes) => Ok(Some(KeyLocator::new(
                 Locator::decode(T1_KIND, &bytes)?.payload().to_vec(),
             ))),
-            Err(ReadError::NotFound | ReadError::TooLarge) => Err(StoreError::LocatorUnusable),
+            Err(ReadError::NotFound | ReadError::TooLarge) => {
+                Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))
+            }
             Err(ReadError::Io(error)) => Err(error.into()),
         }
     }
@@ -338,11 +317,11 @@ impl KeyFiles<'_> {
     }
 }
 
-/// [`StoreError::T1LocatorNeedsAnAttempt`] for a locator of kind `0x10`: the one
-/// writer of a T1 locator is [`KeyFiles::create_t1`] (holder SL-HOLD-PS967 3/6).
+/// [`KeyFileError::T1LocatorNeedsAnAttempt`] for a locator of kind `0x10`: the one
+/// writer of a T1 locator is [`KeyFiles::create_t1`].
 pub(super) fn refuse_a_bare_t1_locator(locator: Option<&Locator>) -> Result<(), StoreError> {
     if locator.is_some_and(|locator| locator.kind() == T1_KIND) {
-        Err(StoreError::T1LocatorNeedsAnAttempt)
+        Err(StoreError::KeyFile(KeyFileError::T1LocatorNeedsAnAttempt))
     } else {
         Ok(())
     }
@@ -351,9 +330,9 @@ pub(super) fn refuse_a_bare_t1_locator(locator: Option<&Locator>) -> Result<(), 
 /// The store error of a refused record.
 const fn store_error_of(error: RecordAttemptError) -> StoreError {
     match error {
-        RecordAttemptError::Full => StoreError::AttemptListFull,
-        RecordAttemptError::Malformed => StoreError::AttemptListMalformed,
-        RecordAttemptError::Duplicate => StoreError::AttemptAlreadyListed,
+        RecordAttemptError::Full => StoreError::KeyFile(KeyFileError::AttemptListFull),
+        RecordAttemptError::Malformed => StoreError::KeyFile(KeyFileError::AttemptListMalformed),
+        RecordAttemptError::Duplicate => StoreError::KeyFile(KeyFileError::AttemptAlreadyListed),
         RecordAttemptError::WrongTarget => StoreError::Io(std::io::ErrorKind::InvalidInput),
         RecordAttemptError::Io(kind) => StoreError::Io(kind),
     }

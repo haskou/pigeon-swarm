@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the three identity records share (the trait, the signatures, the
-//! `Signed` pair, the structural helpers) and the `IdentityDoc`. The
-//! `DeviceList` values are in `device_fields`, the `Profile` values in
-//! `profile_fields`.
+//! `Signed` pair) and the `IdentityDoc`. The `DeviceList` values are in
+//! `device_fields`, the `Profile` values in `profile_fields`, the structural
+//! checks they all apply in `field_checks`.
 //!
 //! The record types hold plain bytes: no type here checks a curve point or a
 //! signature (that is `pigeon-crypto`'s job). [`IdentityRecordFields::validate`]
@@ -13,6 +13,8 @@ use std::fmt;
 
 use super::IDENTITY_DOC_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
+use super::extensions::{KNOWN_IDENTITY_DOC_EXTENSIONS, RecordExtras};
+use super::field_checks::{check_count, check_strictly_ascending, exact};
 use super::layout;
 use super::limits::{
     ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
@@ -26,12 +28,30 @@ pub trait IdentityRecordFields {
     /// The record's signing domain (ADR 0011 §2.2), also the ML-DSA context.
     const DOMAIN: &'static [u8];
 
+    /// The extension types this record kind knows (spec §3.12.2 V23): an
+    /// unknown one marked critical refuses the record.
+    const KNOWN_EXTENSION_TYPES: &'static [u32];
+
     /// The account the record belongs to.
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES];
 
     /// The record version; a verifier refuses one equal to or lower than the
     /// one it knows (spec §3.1).
     fn version(&self) -> u64;
+
+    /// The record's capabilities and extensions (spec §3.10.3).
+    fn extras(&self) -> &RecordExtras;
+
+    /// The extras a writer carries from `replaced`, the extras of the record of
+    /// this kind it replaces: every unknown capability and every unknown
+    /// non-critical extension, byte-exact (spec §3.10.3, writer carry-forward).
+    #[must_use]
+    fn carried_from(replaced: &RecordExtras) -> RecordExtras
+    where
+        Self: Sized,
+    {
+        replaced.carried_forward(Self::KNOWN_EXTENSION_TYPES)
+    }
 
     /// Checks every structural rule of the record.
     ///
@@ -75,7 +95,7 @@ impl RecordSignature {
     /// # Errors
     ///
     /// [`RecordEncodingError::FieldLength`] unless `classical` is 64 bytes and
-    /// `post_quantum` 3 309 bytes (a missing second signature is refused here).
+    /// `post_quantum` 4 627 bytes (a missing second signature is refused here).
     pub fn from_slices(classical: &[u8], post_quantum: &[u8]) -> Result<Self, RecordEncodingError> {
         let classical =
             exact::<CLASSICAL_SIGNATURE_BYTES>(classical, RecordField::ClassicalSignature)?;
@@ -90,7 +110,7 @@ impl RecordSignature {
         &self.classical
     }
 
-    /// The ML-DSA-65 signature.
+    /// The ML-DSA-87 signature.
     #[must_use]
     pub fn post_quantum(&self) -> &[u8; POST_QUANTUM_SIGNATURE_BYTES] {
         &self.post_quantum
@@ -117,7 +137,8 @@ pub struct Signed<F> {
     pub signature: RecordSignature,
 }
 
-/// The id of a network, 1 to 255 bytes (the length rule of spec §3.6.4).
+/// The id of a network, 1 to 255 bytes (the length rule of ADR 0011 section
+/// 2.6.4).
 /// Ordered byte-wise, which is the order of `IdentityDoc::network_ids`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NetworkId(Vec<u8>);
@@ -150,21 +171,24 @@ impl NetworkId {
 /// The ML-DSA key sits inside the signed bytes, so the classical identity
 /// signature covers it (ADR 0012 §2.8): this record is where a verifier takes
 /// the PQ key from. It holds no pointer: the device list and the bundles are
-/// found from the account id and the device id (user decision on PS-020, Q2;
-/// ADR 0011 §2.6).
+/// found from the account id and the device id (ADR 0011
+/// §2.6).
 #[derive(Clone, PartialEq, Eq)]
 pub struct IdentityDoc {
-    /// `SHA-256("pigeon.account-id.v1" || identity_public_key)`.
+    /// `SHA-256("pigeon.account-id.v2" || identity_public_key || 0x87 ||
+    /// pq_key_hash)`, over both identity keys (spec §3.13.7).
     pub account_id: [u8; ACCOUNT_ID_BYTES],
     /// Monotonic version.
     pub version: u64,
     /// Canonical identity public key (checked by `pigeon-crypto`).
     pub identity_public_key: [u8; IDENTITY_PUBLIC_KEY_BYTES],
-    /// ML-DSA-65 identity public key.
+    /// ML-DSA-87 identity public key.
     pub identity_pq_public_key: Box<[u8; IDENTITY_PQ_PUBLIC_KEY_BYTES]>,
     /// The networks that list the identity: strictly ascending, at most
     /// [`MAX_NETWORKS`].
     pub network_ids: Vec<NetworkId>,
+    /// Capabilities and extensions (spec §3.10.3).
+    pub extras: RecordExtras,
 }
 
 /// No key bytes: account prefix, version and network count.
@@ -175,12 +199,14 @@ impl fmt::Debug for IdentityDoc {
             .field("account_id", &AccountPrefix(&self.account_id))
             .field("version", &self.version)
             .field("networks", &self.network_ids.len())
+            .field("extras", &self.extras)
             .finish_non_exhaustive()
     }
 }
 
 impl IdentityRecordFields for IdentityDoc {
     const DOMAIN: &'static [u8] = IDENTITY_DOC_DOMAIN;
+    const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_IDENTITY_DOC_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {
         &self.account_id
@@ -190,13 +216,19 @@ impl IdentityRecordFields for IdentityDoc {
         self.version
     }
 
+    fn extras(&self) -> &RecordExtras {
+        &self.extras
+    }
+
     fn validate(&self) -> Result<(), RecordEncodingError> {
         check_count(
             self.network_ids.len(),
             MAX_NETWORKS,
             RecordField::NetworkIds,
         )?;
-        check_strictly_ascending(&self.network_ids, RecordField::NetworkIds)
+        check_strictly_ascending(&self.network_ids, RecordField::NetworkIds)?;
+        self.extras
+            .check_critical_known(Self::KNOWN_EXTENSION_TYPES)
     }
 
     fn signed_message(&self) -> Result<Vec<u8>, RecordEncodingError> {
@@ -207,7 +239,7 @@ impl IdentityRecordFields for IdentityDoc {
 
 /// The first four bytes of an account id, as hex (enough to tell records apart
 /// in a log; the id is public).
-pub(super) struct AccountPrefix<'a>(pub(super) &'a [u8; ACCOUNT_ID_BYTES]);
+pub(crate) struct AccountPrefix<'a>(pub(crate) &'a [u8; ACCOUNT_ID_BYTES]);
 
 impl fmt::Debug for AccountPrefix<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -215,41 +247,5 @@ impl fmt::Debug for AccountPrefix<'_> {
             write!(formatter, "{byte:02x}")?;
         }
         formatter.write_str("..")
-    }
-}
-
-/// `bytes` as an array of exactly `N` bytes.
-pub(super) fn exact<const N: usize>(
-    bytes: &[u8],
-    field: RecordField,
-) -> Result<[u8; N], RecordEncodingError> {
-    bytes
-        .try_into()
-        .map_err(|_| RecordEncodingError::FieldLength {
-            field,
-            len: bytes.len(),
-        })
-}
-
-pub(super) fn check_count(
-    count: usize,
-    max: usize,
-    field: RecordField,
-) -> Result<(), RecordEncodingError> {
-    if count > max {
-        return Err(RecordEncodingError::TooManyEntries { field, count, max });
-    }
-    Ok(())
-}
-
-/// Strictly ascending: sorted and without duplicates, so a list has one order.
-pub(super) fn check_strictly_ascending<T: Ord>(
-    items: &[T],
-    field: RecordField,
-) -> Result<(), RecordEncodingError> {
-    if items.windows(2).all(|pair| pair[0] < pair[1]) {
-        Ok(())
-    } else {
-        Err(RecordEncodingError::NotInCanonicalOrder { field })
     }
 }

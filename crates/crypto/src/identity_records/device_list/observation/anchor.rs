@@ -1,36 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The fixed anchor of ADR 0027 sections 2.4 and 2.6: this device's own key,
-//! its **listing id** L and the **baseline tombstone set** T, the input of
-//! every observation step after the profile's baseline.
+//! its listing id L and the baseline tombstone set T, the input of every
+//! observation step after the profile's baseline.
 //!
-//! L and T are fixed once, when the profile's first observed set is written,
-//! and are never read from the current observed set: displacement is judged
-//! on each list alone against them, which keeps the step order independent
-//! and lets a stale list that lowers the own key's id in the set hide nothing
-//! (section 2.4, "Why a fixed anchor and not the joined set"). An
-//! [`OwnDeviceAnchor`] is made only by the baseline constructors of
-//! [`super::transition::ObservedTransition`] (account creation, recovery,
-//! activation of a linked device) and by the strict decode of its stored
-//! form, [`OwnDeviceAnchor::from_bytes`].
-//!
-//! The stored form, all integers big endian:
-//!
-//! ```text
-//! format (1)        = 0x01
-//! own key (33)      canonical device key (ADR 0001 section 2.9)
-//! listing id (1)    1..=127
-//! count (2)         0..=1024
-//! count × device key (33), canonical, strictly ascending, each larger than
-//!                   the own key and held by the observed set as revoked
-//! ```
-//!
-//! Public data: keys and an id that every verified list of the account shows.
+//! L and T are fixed once, when the first observed set is written, and never
+//! read from the current set: displacement is judged on each list alone against
+//! them, so the step order stays independent and a stale list that lowers the
+//! own key's id hides nothing (section 2.4, "Why a fixed anchor and not the
+//! joined set"). [`OwnDeviceAnchor`] is made only by the baseline constructors
+//! of [`super::transition::ObservedTransition`] and by the strict decode
+//! [`OwnDeviceAnchor::from_bytes`]. The stored form has one encoding (canonical
+//! keys, ADR 0001 section 2.9; at most 1024 keys, strictly ascending). Public
+//! data. Layout: ADR 0027 section 10.2, `observation/anchor.rs`.
 
 use std::collections::BTreeMap;
 
 use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES};
 
-use super::super::entry::KeyBytes;
+use super::super::entry::{Entry, KeyBytes};
 use super::error::ObservationError;
 use super::observed_set::ObservedSet;
 use crate::device::DeviceId;
@@ -49,8 +36,10 @@ const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
 /// Invariants, checked by every maker: every key of T is larger in byte order
 /// than the own key, and, against the observed set it was made or read with,
 /// the own key is held, every key of T is held as revoked, the own key's own
-/// entry carries no mark, every marked key is larger than the own key, and L
-/// is not in the own key's id set (rule (b) never raises at L).
+/// entry carries no mark, every marked key is larger than the own key, L is
+/// not in the own key's id set (rule (b) never raises at L), and no key but
+/// the own key is held as revoked below the set's floor (the step that raised
+/// the floor dropped them, ADR 0027 section 2.10 point 2).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OwnDeviceAnchor {
     own_key: DeviceAuthPublicKey,
@@ -105,6 +94,18 @@ impl OwnDeviceAnchor {
     /// Whether the key of `key_bytes` is in T.
     pub(super) fn is_baseline_tombstone(&self, key_bytes: &KeyBytes) -> bool {
         self.baseline_tombstones.contains_key(key_bytes)
+    }
+
+    /// This anchor with the keys of T for which `dropped` holds taken out:
+    /// the keys a floor dropped from the observed set leave T in the same
+    /// step (ADR 0027 section 2.10 point 2), so the anchor still matches the
+    /// set.
+    pub(super) fn without(&self, dropped: impl Fn(&KeyBytes) -> bool) -> Self {
+        let mut anchor = self.clone();
+        anchor
+            .baseline_tombstones
+            .retain(|key_bytes, _| !dropped(key_bytes));
+        anchor
     }
 
     /// The keys of T, in ascending key order.
@@ -192,9 +193,14 @@ impl OwnDeviceAnchor {
         let own_bytes = self.own_key.serialize();
         let marks = observed.marks();
         let tombstones_held_revoked = self.baseline_tombstones.keys().all(|key_bytes| {
-            *key_bytes > own_bytes && observed.entry(key_bytes).is_some_and(|entry| entry.revoked)
+            *key_bytes > own_bytes && observed.entry(key_bytes).is_some_and(Entry::is_revoked)
+        });
+        let checkpoint = observed.checkpoint();
+        let canonical_under_the_floor = observed.entry_map().iter().all(|(key_bytes, entry)| {
+            *key_bytes == own_bytes || !entry.is_revoked() || !checkpoint.covers(entry.added_at)
         });
         let consistent = observed.entry(&own_bytes).is_some()
+            && canonical_under_the_floor
             && tombstones_held_revoked
             && marks.keys.iter().all(|key_bytes| *key_bytes > own_bytes)
             && !marks.own_key_ids.contains(&self.listing_id);

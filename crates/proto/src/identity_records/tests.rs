@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Structural rules, canonical form and layouts of the identity records
-//! (PS-020 criteria 3 and 5). The records here carry arbitrary bytes in the
-//! key and signature fields: this crate checks lengths and structure only, and
-//! the real keys and signatures are tested in `pigeon-crypto`.
+//! Structural rules, canonical form and layouts of the identity records. The
+//! records here carry arbitrary bytes in the key and signature fields: this
+//! crate checks lengths and structure only, and the real keys and signatures
+//! are tested in `pigeon-crypto`.
 
 use prost::Message as _;
 
 use super::layout::{IMAGE_NONE, STATE_LISTED, STATE_REVOKED};
 use super::*;
 
+mod bio;
+
 fn signature() -> RecordSignature {
-    RecordSignature::new([0xc1; 64], Box::new([0xd2; 3309]))
+    RecordSignature::new([0xc1; 64], Box::new([0xd2; 4627]))
 }
 
 fn network(bytes: &[u8]) -> NetworkId {
@@ -22,8 +24,9 @@ fn identity_doc() -> IdentityDoc {
         account_id: [0xa1; 32],
         version: 7,
         identity_public_key: [0x05; 33],
-        identity_pq_public_key: Box::new([0xb2; 1952]),
+        identity_pq_public_key: Box::new([0xb2; 2592]),
         network_ids: vec![network(b"family"), network(b"public")],
+        extras: RecordExtras::empty(),
     }
 }
 
@@ -34,6 +37,7 @@ fn device_entry(key_byte: u8, device_id: u8, state: DeviceState) -> DeviceEntry 
         auth_public_key,
         device_id,
         state,
+        added_at: 1,
     }
 }
 
@@ -41,10 +45,13 @@ fn device_list() -> DeviceList {
     DeviceList {
         account_id: [0xa1; 32],
         version: 3,
+        floor: 0,
+        compacted_count: 0,
         devices: vec![
             device_entry(0x10, 1, DeviceState::Listed),
             device_entry(0x20, 1, DeviceState::Revoked),
         ],
+        extras: RecordExtras::empty(),
     }
 }
 
@@ -66,9 +73,9 @@ fn banner_thumbnail(image: &[u8]) -> Thumbnail {
     }
 }
 
-fn reference(format: ImageFormat, byte: u8, byte_length: u32, size: (u16, u16)) -> ImageReference {
+fn reference(byte: u8, byte_length: u32, size: (u16, u16)) -> ImageReference {
     ImageReference {
-        format,
+        format: ImageFormat::Webp,
         sha256: [byte; 32],
         byte_length,
         width: size.0,
@@ -81,16 +88,19 @@ fn profile() -> Profile {
         account_id: [0xa1; 32],
         version: 2,
         display_name: "Alice Ω".to_owned(),
+        bio: "Hi\nΩ".to_owned(),
         avatar_thumbnail: Some(avatar_thumbnail(b"RIFF")),
         banner_thumbnail: Some(banner_thumbnail(b"RIF")),
-        avatar_original: Some(reference(ImageFormat::Png, 0x3a, 40_000, (800, 800))),
-        banner_original: Some(reference(ImageFormat::Webp, 0x3b, 900_000, (1800, 600))),
+        avatar_original: Some(reference(0x3a, 40_000, (800, 800))),
+        banner_original: Some(reference(0x3b, 900_000, (1800, 600))),
+        extras: RecordExtras::empty(),
     }
 }
 
 fn empty_profile() -> Profile {
     Profile {
         display_name: String::new(),
+        bio: String::new(),
         avatar_thumbnail: None,
         banner_thumbnail: None,
         avatar_original: None,
@@ -150,6 +160,32 @@ fn a_record_over_the_cap_is_refused_before_protobuf_runs() {
     assert_eq!(Signed::<Profile>::decode(&garbage), Err(expected));
 }
 
+/// Lengths from one over the record cap up to the 65 536-byte message cap are
+/// refused at decode (they would answer `INTERNAL` at fetch), and the cap
+/// itself is not.
+#[test]
+fn a_record_from_one_over_the_cap_to_the_message_cap_is_refused_at_decode() {
+    assert_eq!(MAX_RECORD_BYTES, 65_520);
+    for len in [MAX_RECORD_BYTES + 1, MAX_RECORD_BYTES + 16, 64 * 1024] {
+        let garbage = vec![0xff; len];
+        let expected = RecordEncodingError::TooLarge {
+            len,
+            max: MAX_RECORD_BYTES,
+        };
+        assert_eq!(Signed::<IdentityDoc>::decode(&garbage), Err(expected));
+        assert_eq!(Signed::<DeviceList>::decode(&garbage), Err(expected));
+        assert_eq!(Signed::<Profile>::decode(&garbage), Err(expected));
+    }
+    let at_cap = vec![0xff; MAX_RECORD_BYTES];
+    assert_ne!(
+        Signed::<IdentityDoc>::decode(&at_cap).err(),
+        Some(RecordEncodingError::TooLarge {
+            len: MAX_RECORD_BYTES,
+            max: MAX_RECORD_BYTES
+        })
+    );
+}
+
 #[test]
 fn a_record_at_every_cap_still_fits_the_record_limit() {
     let doc = signed(IdentityDoc {
@@ -176,6 +212,7 @@ fn a_record_at_every_cap_still_fits_the_record_limit() {
                     auth_public_key,
                     device_id: MAX_DEVICE_ID,
                     state: DeviceState::Listed,
+                    added_at: 1,
                 }
             })
             .collect(),
@@ -187,16 +224,15 @@ fn a_record_at_every_cap_still_fits_the_record_limit() {
 
     let profile = signed(Profile {
         display_name: "n".repeat(MAX_DISPLAY_NAME_BYTES),
+        bio: "\u{1F600}".repeat(MAX_BIO_CHARS),
         avatar_thumbnail: Some(avatar_thumbnail(&vec![0x77; MAX_AVATAR_THUMBNAIL_BYTES])),
         banner_thumbnail: Some(banner_thumbnail(&vec![0x78; MAX_BANNER_THUMBNAIL_BYTES])),
         avatar_original: Some(reference(
-            ImageFormat::Png,
             0xff,
             MAX_AVATAR_ORIGINAL_BYTES,
             (MAX_AVATAR_ORIGINAL_WIDTH, MAX_AVATAR_ORIGINAL_HEIGHT),
         )),
         banner_original: Some(reference(
-            ImageFormat::Png,
             0xff,
             MAX_BANNER_ORIGINAL_BYTES,
             (MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_ORIGINAL_HEIGHT),
@@ -227,7 +263,12 @@ fn fields_out_of_order_are_refused_as_not_canonical() {
         version: 3,
         devices: Vec::new(),
         classical_signature: vec![0xc1; 64],
-        post_quantum_signature: vec![0xd2; 3309],
+        post_quantum_signature: vec![0xd2; 4627],
+        format: RECORD_FORMAT,
+        capabilities: Vec::new(),
+        extensions: Vec::new(),
+        floor: 0,
+        compacted_count: 0,
     };
     let canonical = encoded(&wire_record);
     assert!(Signed::<DeviceList>::decode(&canonical).is_ok());
@@ -315,11 +356,11 @@ fn every_fixed_length_field_is_checked_exactly() {
         ),
         (
             wire::IdentityDoc {
-                identity_pq_public_key: vec![0xb2; 1951],
+                identity_pq_public_key: vec![0xb2; 2591],
                 ..base.clone()
             },
             RecordField::IdentityPqPublicKey,
-            1951,
+            2591,
         ),
         (
             wire::IdentityDoc {
@@ -331,11 +372,11 @@ fn every_fixed_length_field_is_checked_exactly() {
         ),
         (
             wire::IdentityDoc {
-                post_quantum_signature: vec![0xd2; 3310],
+                post_quantum_signature: vec![0xd2; 4628],
                 ..base
             },
             RecordField::PostQuantumSignature,
-            3310,
+            4628,
         ),
     ];
     for (message, field, len) in cases {
@@ -349,13 +390,14 @@ fn every_fixed_length_field_is_checked_exactly() {
 
 #[test]
 fn a_record_with_only_one_signature_is_refused() {
-    for (classical, post_quantum) in [(vec![0xc1; 64], Vec::new()), (Vec::new(), vec![0xd2; 3309])]
+    for (classical, post_quantum) in [(vec![0xc1; 64], Vec::new()), (Vec::new(), vec![0xd2; 4627])]
     {
         let message = wire::Profile {
             account_id: vec![0xa1; 32],
             version: 1,
             classical_signature: classical,
             post_quantum_signature: post_quantum,
+            format: RECORD_FORMAT,
             ..Default::default()
         };
         assert!(matches!(
@@ -370,17 +412,33 @@ fn the_signature_fields_swapped_are_refused_by_their_lengths() {
     let message = wire::Profile {
         account_id: vec![0xa1; 32],
         version: 1,
-        classical_signature: vec![0xd2; 3309],
+        classical_signature: vec![0xd2; 4627],
         post_quantum_signature: vec![0xc1; 64],
+        format: RECORD_FORMAT,
         ..Default::default()
     };
     assert_eq!(
         Signed::<Profile>::decode(&encoded(&message)),
         Err(RecordEncodingError::FieldLength {
             field: RecordField::ClassicalSignature,
-            len: 3309
+            len: 4627
         })
     );
+}
+
+// ------------------------------------------------------------ ML-DSA-87 lengths
+
+/// FIPS 204 table 2: an ML-DSA-87 public key is 2 592 bytes (the PQ identity
+/// key of spec §3.13.7). The literal is the standard's, not the constant's.
+#[test]
+fn the_identity_pq_key_length_is_the_ml_dsa_87_length() {
+    assert_eq!(IDENTITY_PQ_PUBLIC_KEY_BYTES, 2592);
+}
+
+/// FIPS 204 table 2: an ML-DSA-87 signature is 4 627 bytes.
+#[test]
+fn the_post_quantum_signature_length_is_the_ml_dsa_87_length() {
+    assert_eq!(POST_QUANTUM_SIGNATURE_BYTES, 4627);
 }
 
 // ------------------------------------------------------------ IdentityDoc
@@ -475,7 +533,12 @@ fn device_list_wire(devices: Vec<wire::DeviceEntry>) -> wire::DeviceList {
         version: 3,
         devices,
         classical_signature: vec![0xc1; 64],
-        post_quantum_signature: vec![0xd2; 3309],
+        post_quantum_signature: vec![0xd2; 4627],
+        format: RECORD_FORMAT,
+        capabilities: Vec::new(),
+        extensions: Vec::new(),
+        floor: 0,
+        compacted_count: 0,
     }
 }
 
@@ -486,6 +549,7 @@ fn entry_wire(key_byte: u8, device_id: u32) -> wire::DeviceEntry {
         auth_public_key,
         device_id,
         revoked: false,
+        added_at: 1,
     }
 }
 
@@ -556,6 +620,7 @@ fn more_than_the_cap_of_device_entries_is_refused() {
                     auth_public_key,
                     device_id: 1,
                     state: DeviceState::Revoked,
+                    added_at: 1,
                 }
             })
             .collect(),
@@ -578,7 +643,8 @@ fn profile_wire() -> wire::Profile {
         account_id: vec![0xa1; 32],
         version: 1,
         classical_signature: vec![0xc1; 64],
-        post_quantum_signature: vec![0xd2; 3309],
+        post_quantum_signature: vec![0xd2; 4627],
+        format: RECORD_FORMAT,
         ..Default::default()
     }
 }
@@ -592,64 +658,93 @@ fn webp_wire(width: u32, height: u32, image: Vec<u8>) -> wire::Thumbnail {
     }
 }
 
-#[test]
-fn an_unknown_or_unspecified_image_format_is_refused() {
-    for format in [0, 4, -1] {
-        let thumbnail_message = wire::Profile {
-            banner_thumbnail: Some(wire::Thumbnail {
-                format,
-                ..webp_wire(768, 256, vec![1])
-            }),
+/// The four image slots of a `Profile`: both thumbnails and both originals.
+const IMAGE_SLOTS: [RecordField; 4] = [
+    RecordField::AvatarThumbnail,
+    RecordField::BannerThumbnail,
+    RecordField::AvatarOriginal,
+    RecordField::BannerOriginal,
+];
+
+/// A wire `Profile` whose one image, in `slot`, declares `format`; every other
+/// field of that image is valid.
+fn profile_wire_with_image(slot: RecordField, format: i32) -> wire::Profile {
+    let thumbnail = |width, height| {
+        Some(wire::Thumbnail {
+            format,
+            ..webp_wire(width, height, vec![1])
+        })
+    };
+    let reference = Some(wire::ImageReference {
+        format,
+        sha256: vec![0; 32],
+        byte_length: 1,
+        width: 1,
+        height: 1,
+    });
+    match slot {
+        RecordField::AvatarThumbnail => wire::Profile {
+            avatar_thumbnail: thumbnail(192, 192),
             ..profile_wire()
-        };
-        assert_eq!(
-            Signed::<Profile>::decode(&encoded(&thumbnail_message)),
-            Err(RecordEncodingError::InvalidImageFormat {
-                field: RecordField::BannerThumbnail,
-                format
-            })
-        );
-        let reference_message = wire::Profile {
-            avatar_original: Some(wire::ImageReference {
-                format,
-                sha256: vec![0; 32],
-                byte_length: 1,
-                width: 1,
-                height: 1,
-            }),
+        },
+        RecordField::BannerThumbnail => wire::Profile {
+            banner_thumbnail: thumbnail(768, 256),
             ..profile_wire()
-        };
-        assert_eq!(
-            Signed::<Profile>::decode(&encoded(&reference_message)),
-            Err(RecordEncodingError::InvalidImageFormat {
-                field: RecordField::AvatarOriginal,
-                format
-            })
-        );
+        },
+        RecordField::AvatarOriginal => wire::Profile {
+            avatar_original: reference,
+            ..profile_wire()
+        },
+        RecordField::BannerOriginal => wire::Profile {
+            banner_original: reference,
+            ..profile_wire()
+        },
+        other => panic!("{other:?} is not an image slot"),
     }
 }
 
-/// PS-299: thumbnails are WebP only; an original may be PNG, JPEG or WebP.
+/// The one format rule of every image slot, both originals included: a format
+/// other than WebP is refused with the slot named. PNG (1) and JPEG (2) are
+/// reserved, so a received `Profile` never names a PNG or JPEG decoder
+/// (ADR 0017 IC1); `UNSPECIFIED` (0) and unknown values are outside the list.
 #[test]
-fn a_thumbnail_that_is_not_webp_is_refused() {
-    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
-        let record = Profile {
-            avatar_thumbnail: Some(Thumbnail {
-                format,
-                ..avatar_thumbnail(b"x")
-            }),
-            ..profile()
-        };
-        let expected = RecordEncodingError::InvalidImageFormat {
-            field: RecordField::AvatarThumbnail,
-            format: if format == ImageFormat::Png { 1 } else { 2 },
-        };
-        assert_eq!(record.validate(), Err(expected));
-        assert_eq!(signed(record).encode(), Err(expected));
+fn an_image_format_other_than_webp_is_refused_in_every_image_slot() {
+    for field in IMAGE_SLOTS {
+        for format in [0, 1, 2, 4, -1] {
+            assert_eq!(
+                Signed::<Profile>::decode(&encoded(&profile_wire_with_image(field, format))),
+                Err(RecordEncodingError::InvalidImageFormat { field, format }),
+                "{field:?} with format {format}"
+            );
+        }
     }
 }
 
-/// PS-299: a thumbnail declares exactly its slot's size (192x192, 768x256).
+#[test]
+fn webp_is_accepted_in_every_image_slot() {
+    let webp = i32::from(wire::ImageFormat::Webp);
+    for field in IMAGE_SLOTS {
+        let fields = Signed::<Profile>::decode(&encoded(&profile_wire_with_image(field, webp)))
+            .unwrap_or_else(|error| panic!("{field:?}: {error}"))
+            .fields;
+        let thumbnails = [&fields.avatar_thumbnail, &fields.banner_thumbnail];
+        let originals = [&fields.avatar_original, &fields.banner_original];
+        let formats: Vec<ImageFormat> = thumbnails
+            .into_iter()
+            .flatten()
+            .map(|thumbnail| thumbnail.format)
+            .chain(
+                originals
+                    .into_iter()
+                    .flatten()
+                    .map(|reference| reference.format),
+            )
+            .collect();
+        assert_eq!(formats, [ImageFormat::Webp], "{field:?}");
+    }
+}
+
+/// A thumbnail declares exactly its slot's size (192x192, 768x256).
 #[test]
 fn a_thumbnail_of_another_declared_size_is_refused() {
     for (width, height) in [(191, 192), (192, 193), (600, 200), (0, 0)] {
@@ -734,7 +829,7 @@ fn a_reference_needs_a_32_byte_hash_and_at_least_one_byte() {
         })
     );
     let zero_length = Profile {
-        banner_original: Some(reference(ImageFormat::Webp, 1, 0, (10, 10))),
+        banner_original: Some(reference(1, 0, (10, 10))),
         ..profile()
     };
     assert_eq!(
@@ -746,17 +841,12 @@ fn a_reference_needs_a_32_byte_hash_and_at_least_one_byte() {
     );
 }
 
-/// PS-299 caps per slot: avatar original at most 1 MiB and 1024x1024, banner
+/// Caps per slot: avatar original at most 1 MiB and 1024x1024, banner
 /// original at most 2 MiB and 1800x600 (provisional); at least 1x1.
 #[test]
 fn an_original_descriptor_outside_its_slots_caps_is_refused() {
     let over_bytes = Profile {
-        avatar_original: Some(reference(
-            ImageFormat::Png,
-            1,
-            MAX_AVATAR_ORIGINAL_BYTES + 1,
-            (10, 10),
-        )),
+        avatar_original: Some(reference(1, MAX_AVATAR_ORIGINAL_BYTES + 1, (10, 10))),
         ..profile()
     };
     assert!(matches!(
@@ -768,12 +858,7 @@ fn an_original_descriptor_outside_its_slots_caps_is_refused() {
     ));
     // The banner's byte cap is larger than the avatar's: the slot decides.
     let banner_at_avatar_cap_plus_one = Profile {
-        banner_original: Some(reference(
-            ImageFormat::Png,
-            1,
-            MAX_AVATAR_ORIGINAL_BYTES + 1,
-            (10, 10),
-        )),
+        banner_original: Some(reference(1, MAX_AVATAR_ORIGINAL_BYTES + 1, (10, 10))),
         ..profile()
     };
     assert_eq!(banner_at_avatar_cap_plus_one.validate(), Ok(()));
@@ -784,7 +869,7 @@ fn an_original_descriptor_outside_its_slots_caps_is_refused() {
         (1800, 0),
     ] {
         let record = Profile {
-            banner_original: Some(reference(ImageFormat::Jpeg, 1, 10, (width, height))),
+            banner_original: Some(reference(1, 10, (width, height))),
             ..profile()
         };
         assert_eq!(
@@ -856,47 +941,58 @@ fn a_display_name_that_is_not_utf8_is_malformed() {
 
 // ------------------------------------------------------------ signed bytes
 
+/// The extras tail of no capability and no extension: two zero counts.
+const NO_EXTRAS: &[u8] = &[0x00, 0x00];
+
 /// The layouts of ADR 0011 §2.2, written out byte by byte here independently
 /// of `layout.rs`.
 #[test]
 fn the_signed_messages_follow_the_documented_layouts() {
-    let mut expected = b"pigeon.identity-doc.v1".to_vec();
+    let mut expected = b"pigeon.identity-doc.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&7_u64.to_be_bytes());
     expected.extend_from_slice(&[0x05; 33]);
-    expected.extend_from_slice(&[0xb2; 1952]);
+    expected.extend_from_slice(&[0xb2; 2592]);
     expected.extend_from_slice(&[2, 6]);
     expected.extend_from_slice(b"family");
     expected.push(6);
     expected.extend_from_slice(b"public");
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(identity_doc().signed_message(), Ok(expected));
 
-    let mut expected = b"pigeon.device-list.v1".to_vec();
+    let mut expected = b"pigeon.device-list.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&3_u64.to_be_bytes());
+    // No checkpoint: floor 0 and compacted count 0.
+    expected.extend_from_slice(&0_u64.to_be_bytes());
+    expected.extend_from_slice(&0_u32.to_be_bytes());
     expected.extend_from_slice(&[0x00, 0x02]);
     for (key_byte, state) in [(0x10, STATE_LISTED), (0x20, STATE_REVOKED)] {
         let mut key = [0x05; 33];
         key[1] = key_byte;
         expected.extend_from_slice(&key);
         expected.extend_from_slice(&[1, state]);
+        expected.extend_from_slice(&1_u64.to_be_bytes());
     }
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(device_list().signed_message(), Ok(expected));
     assert_eq!(
         (STATE_LISTED, STATE_REVOKED, IMAGE_NONE),
         (0x01, 0x02, 0x00)
     );
 
-    let mut expected = b"pigeon.profile.v1".to_vec();
+    let mut expected = b"pigeon.profile.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&2_u64.to_be_bytes());
     expected.extend_from_slice(&[0x00, 0x08]);
     expected.extend_from_slice("Alice Ω".as_bytes());
+    expected.extend_from_slice(&[0x00, 0x05]);
+    expected.extend_from_slice("Hi\nΩ".as_bytes());
     expected.extend_from_slice(&[0x03, 0, 192, 0, 192, 0, 0, 0, 4]);
     expected.extend_from_slice(b"RIFF");
     expected.extend_from_slice(&[0x03, 0x03, 0x00, 0x01, 0x00, 0, 0, 0, 3]);
     expected.extend_from_slice(b"RIF");
-    expected.push(0x01);
+    expected.push(0x03);
     expected.extend_from_slice(&[0x3a; 32]);
     expected.extend_from_slice(&40_000_u32.to_be_bytes());
     expected.extend_from_slice(&[0x03, 0x20, 0x03, 0x20]);
@@ -904,12 +1000,14 @@ fn the_signed_messages_follow_the_documented_layouts() {
     expected.extend_from_slice(&[0x3b; 32]);
     expected.extend_from_slice(&900_000_u32.to_be_bytes());
     expected.extend_from_slice(&[0x07, 0x08, 0x02, 0x58]);
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(profile().signed_message(), Ok(expected));
 
-    let mut expected = b"pigeon.profile.v1".to_vec();
+    let mut expected = b"pigeon.profile.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&2_u64.to_be_bytes());
-    expected.extend_from_slice(&[0, 0, 0x00, 0x00, 0x00, 0x00]);
+    expected.extend_from_slice(&[0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00]);
+    expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(empty_profile().signed_message(), Ok(expected));
 }
 
@@ -977,19 +1075,62 @@ fn account_and_version_are_inside_every_signed_message() {
 // ------------------------------------------------------------ Debug
 
 #[test]
-fn debug_forms_carry_no_key_signature_name_or_image_bytes() {
+fn debug_forms_carry_no_key_signature_name_bio_or_image_bytes() {
     let printed = format!(
         "{:?} {:?} {:?}",
         signed(identity_doc()),
         signed(device_list()).signature,
-        signed(profile())
+        signed(Profile {
+            bio: "SENTINEL-BIO".to_owned(),
+            ..profile()
+        })
     );
+    assert!(printed.contains("bio_len: 12"));
+    assert!(!printed.contains("SENTINEL"));
     assert!(printed.contains("classical_len: 64"));
-    assert!(printed.contains("post_quantum_len: 3309"));
+    assert!(printed.contains("post_quantum_len: 4627"));
     assert!(printed.contains("a1a1a1a1.."));
     assert!(!printed.contains("Alice"));
     assert!(!printed.contains("178")); // 0xb2, a PQ key byte, in decimal
     assert!(!printed.contains("193")); // 0xc1, a signature byte
     assert!(!printed.contains("82, 73")); // "RI", image bytes
     assert!(!printed.contains("58")); // 0x3a, a hash byte of an original
+}
+
+#[test]
+fn the_debug_form_of_every_record_names_its_extras() {
+    let extras = RecordExtras::new(vec![41], Vec::new()).expect("valid extras");
+    let printed = [
+        format!(
+            "{:?}",
+            IdentityDoc {
+                extras: extras.clone(),
+                ..identity_doc()
+            }
+        ),
+        format!(
+            "{:?}",
+            DeviceList {
+                extras: extras.clone(),
+                ..device_list()
+            }
+        ),
+        format!(
+            "{:?}",
+            Profile {
+                extras,
+                ..profile()
+            }
+        ),
+    ];
+    for (record, printed) in ["IdentityDoc", "DeviceList", "Profile"]
+        .iter()
+        .zip(&printed)
+    {
+        assert!(printed.starts_with(record), "{printed}");
+        assert!(
+            printed.contains("extras: RecordExtras { capabilities: [41], extensions: [] }"),
+            "{printed}"
+        );
+    }
 }

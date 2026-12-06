@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted policy of the census fixture: the allow list of the fixture graph. A row with a reason is a macro row: `reviewed:` or `listed-only:`.
+[bans]
+allow = [
+    { name = "ours" },
+    { name = "cfgattr", version = "=1.0.0", reason = "listed-only: planted cfg_attr exporter" },
+    { name = "exporter", version = "=1.0.0", reason = "reviewed: planted exporter" },
+    { name = "plain", version = "=1.0.0" },
+    { name = "procmacro", version = "=1.0.0", reason = "listed-only: planted proc-macro package" },
+    { name = "rng", version = "=1.0.0" },
+    { name = "libsignal-core", version = "=0.1.0", reason = "reviewed: planted git exporter" },
+]

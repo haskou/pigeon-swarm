@@ -20,7 +20,8 @@ use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
 pub const PROVISIONING_PLAINTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES;
 
 /// The padding header before the frame: the version byte and the frame length
-/// as a big-endian `u32` (`pigeon-core` `padding::HEADER_BYTES`).
+/// as a big-endian `u32` (`pigeon-core` `padding::SESSION_START_HEADER_BYTES`:
+/// a provisioning is a first message, padding version 1 with no fresh bytes).
 pub const PROVISIONING_PADDING_HEADER_BYTES: usize = 5;
 
 /// The largest frame a provisioning plaintext holds: the padded size minus the
@@ -28,7 +29,8 @@ pub const PROVISIONING_PADDING_HEADER_BYTES: usize = 5;
 pub const MAX_PROVISIONING_FRAME_BYTES: usize =
     PROVISIONING_PLAINTEXT_BYTES - PROVISIONING_PADDING_HEADER_BYTES;
 
-/// The padding version byte of `pigeon-core`'s padding.
+/// The session-starting padding version of `pigeon-core`'s padding (padding
+/// version 1, ADR 0011 section 2.6).
 const PADDING_VERSION: u8 = 1;
 
 /// The padded plaintext of one provisioning, under construction: the padding

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of DEV_SCRATCH handling (card PS-147).
+# Self-test of DEV_SCRATCH handling.
 # Run: bash tools/dev/scratch-mount-selftest.sh          (docker-free checks)
 #      SCRATCH_SELFTEST_DOCKER=1 bash ...                (also one real ./dev run)
 # The assertions run against the real validator and against a planted-bug
@@ -83,7 +83,7 @@ echo "ok: ./dev wiring (read-only only)"
 
 # ./dev refusals need no image: they exit before docker is touched.
 # ./dev dies earlier with "docker not found" inside the toolchain container;
-# the host run (and the QA run) covers this section there.
+# a run on the host covers this section.
 if command -v docker >/dev/null 2>&1; then
 for bad in "$work/missing" "$work/file" "$root/tools"; do
   if DEV_SCRATCH="$bad" "$root/dev" true >/dev/null 2>"$work/err"; then

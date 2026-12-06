@@ -5,19 +5,19 @@
 //! section 2.4, merged by the rounds of the finishing).
 //!
 //! The rounds are the shared publication of the own list
-//! ([`crate::own_list::publish_own_device_list`], card PS-816); this module
+//! ([`crate::own_list::publish_own_device_list`]); this module
 //! builds the recovery's operations from the context of the recovery and maps
 //! the ends of the publication to [`RecoveryError`].
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId, device_auth::DeviceAuthKey, identity_records::AccountKeys,
+    account::AccountId, device_auth::DeviceAuthPublicKey, identity_records::AccountKeys,
 };
 
 use super::{TypedSeedProof, error::RecoveryError};
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{RecordCause, SdkError},
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, publish_own_device_list,
     },
@@ -30,7 +30,7 @@ pub(super) struct ListingContext<'recovery> {
     pub(super) account: &'recovery Account,
     pub(super) account_id: &'recovery AccountId,
     pub(super) keys: &'recovery AccountKeys,
-    pub(super) device_key: &'recovery DeviceAuthKey,
+    pub(super) device_key: DeviceAuthPublicKey,
     pub(super) profile: &'recovery Profile,
     pub(super) identity_doc_bytes: &'recovery [u8],
 }
@@ -48,7 +48,7 @@ impl ListingContext<'_> {
 }
 
 /// Signs `DeviceList` v+1 with the new device, stores the exact bytes in the
-/// profile **before** they leave (PS-478: a record is signed once per
+/// profile **before** they leave (a record is signed once per
 /// version), and publishes them; the result is the version the node took. On
 /// `STALE` it reads the list the node serves, joins it to what it knew, and
 /// signs again above the version of that verified list. `first` is the list
@@ -100,14 +100,18 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
         } => Ok(version),
         // The listing settles at the finishing: the key was revoked.
         OwnListOutcome::KeyRevoked => Err(RecoveryError::DeviceIdTaken),
-        OwnListOutcome::Settled { .. } => Err(SdkError::OwnRecordInvalid(
+        OwnListOutcome::Settled { .. } => Err(SdkError::OwnRecordInvalid(RecordCause(
             pigeon_crypto::error::RecordError::InvalidJoinState,
-        )
+        ))
         .into()),
     }
 }
 
 impl From<OwnListError> for RecoveryError {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`OwnListError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+    )]
     fn from(error: OwnListError) -> Self {
         match error {
             OwnListError::DeviceIdTaken => Self::DeviceIdTaken,
@@ -115,7 +119,7 @@ impl From<OwnListError> for RecoveryError {
             OwnListError::StaleNotConfirmed => Self::StaleNotConfirmed,
             OwnListError::VersionFloorNotReached => Self::VersionFloorNotReached,
             OwnListError::DeviceListMissing(_) => Self::DeviceListMissing,
-            OwnListError::ServedInvalid(record) => Self::DeviceList(record),
+            OwnListError::ServedInvalid(record) => Self::DeviceList(RecordCause(record)),
             OwnListError::WrongWitness => Self::GateRefused,
             OwnListError::Sdk(error) => Self::Sdk(error),
             OwnListError::Signing(error) => Self::Sdk(error.into()),

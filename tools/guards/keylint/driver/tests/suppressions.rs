@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The suppression-site rule against the fixture workspace `fixtures/suppressions` (PS-833
-//! criterion 6, fixtures E1-E21, A7 and A13).
+//! The suppression-site rule against the fixture workspace `fixtures/suppressions` (cases
+//! E1-E21, A7 and A13).
 //!
 //! The base workspace is clean: every row file carries exactly its pinned sites. A case under
 //! `fixtures/suppression-cases/<id>/` is an overlay of files over that base; its source lines are

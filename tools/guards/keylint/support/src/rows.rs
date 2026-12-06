@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key types the lint forbids outside the key adapter, read from the single list that already
 //! bans them for clippy: the `disallowed-types` rows of `crates/crypto/clippy.toml` whose path starts
-//! at a libsignal crate (PS-785 A3). There is no second list (SL-PS799 holder, KEY TYPES).
+//! at a libsignal crate. There is no second list.
 
 use thiserror::Error;
 use toml::{Table, Value};

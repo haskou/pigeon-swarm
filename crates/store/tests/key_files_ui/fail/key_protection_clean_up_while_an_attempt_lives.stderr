@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `*lock` as mutable more than once at a time
+  --> tests/key_files_ui/fail/key_protection_clean_up_while_an_attempt_lives.rs:18:37
+   |
+17 |     let attempt = files.record_attempt(lock, prepared).unwrap();
+   |                                        ---- first mutable borrow occurs here
+18 |     let _ = files.clean_up_attempts(lock, source);
+   |                                     ^^^^ second mutable borrow occurs here
+19 |     let _ = files.create_t1(attempt, key_file);
+   |                             ------- first borrow later used here

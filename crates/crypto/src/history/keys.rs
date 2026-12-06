@@ -104,7 +104,7 @@ impl ObjectKey {
     /// (`tools/guards/keylint`).
     #[expect(
         clippy::disallowed_types,
-        reason = "PS-863: the object key of ADR 0019 section 2.3 is derived here and nowhere else"
+        reason = "the object key of ADR 0019 section 2.3 is derived here and nowhere else"
     )]
     fn expander(history_key: &HistoryKey) -> Result<hkdf::Hkdf<Sha256>, HistoryError> {
         hkdf::Hkdf::<Sha256>::from_prk(history_key.0.expose()).map_err(|_| HistoryError::Internal)
@@ -141,8 +141,8 @@ mod field_type_bindings {
     // `ZeroizeOnDrop` above is a hand-written marker: it is true only while the
     // field wipes itself. These bindings stop compiling if a field stops being a
     // `Secret` (which zeroizes on drop).
-    const _: fn(HistoryKey) -> Secret<[u8; KEY_LEN]> = |key| key.0;
-    const _: fn(ObjectKey) -> Secret<[u8; KEY_LEN]> = |key| key.0;
+    const _: fn(HistoryKey) -> Secret<[u8; KEY_LEN]> = |HistoryKey(secret)| secret;
+    const _: fn(ObjectKey) -> Secret<[u8; KEY_LEN]> = |ObjectKey(secret)| secret;
 }
 
 #[cfg(test)]

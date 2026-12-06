@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The observation step of ADR 0027 (section 7, card C1), with real
+//! The observation step of ADR 0027 (section 7, item C1), with real
 //! dual-signed `DeviceList`s, real device keys and real signature checks; no
 //! doubles. "Verifies no signature" is read from the thread's signature
 //! counter (`dual_signature::verification_count`) and shown the way a caller
 //! sees it: a copy whose signatures are corrupted gets the same answer.
 
+use crate::identity_records::device_list::checkpoint::Checkpoint;
 use std::cell::RefCell;
 
-use pigeon_proto::identity_records::{
-    DeviceEntry, DeviceList, DeviceState, RecordSignature, Signed,
-};
+use pigeon_proto::identity_records::{DeviceEntry, DeviceState};
 
 use super::anchor::OwnDeviceAnchor;
 use super::error::ObservationError;
@@ -20,28 +19,21 @@ use super::notice::OwnDeviceNoticeKind::{
 };
 use super::observed_set::{ObservedKeyState, ObservedSet};
 use super::transition::ObservedTransition;
-use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use crate::device_auth::DeviceAuthPublicKey;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::error::RecordError;
-use crate::identity_records::RecordCodec;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::mothers::device_auth_public_key;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device};
 
 /// Where a key stands in a test list: its id and whether it is revoked.
 pub(super) type Place = (u8, DeviceAuthPublicKey, bool);
 
-/// A fresh device key.
-pub(super) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public")
-}
-
 /// A fresh device key larger (byte order) than `than`, or smaller.
 pub(super) fn key_ordered(than: &DeviceAuthPublicKey, larger: bool) -> DeviceAuthPublicKey {
     loop {
-        let key = new_key();
+        let key = device_auth_public_key();
         if (key.serialize() > than.serialize()) == larger {
             return key;
         }
@@ -61,40 +53,10 @@ pub(super) fn set_of(places: &[Place]) -> DeviceSet {
             } else {
                 DeviceState::Listed
             },
+            added_at: 1,
         })
         .collect();
-    DeviceSet::from_entries(&entries).expect("valid entries")
-}
-
-pub(super) fn decode(bytes: &[u8]) -> Signed<DeviceList> {
-    <DeviceList as RecordCodec>::decode(bytes).expect("decodes")
-}
-
-fn encode(signed: &Signed<DeviceList>) -> Vec<u8> {
-    <DeviceList as RecordCodec>::encode(signed).expect("encodes")
-}
-
-/// The same list with one bit of its `XEdDSA` signature flipped.
-pub(super) fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
-    let signed = decode(bytes);
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    let post_quantum = Box::new(*signed.signature.post_quantum());
-    encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, post_quantum),
-    })
-}
-
-/// The same list with one bit of its ML-DSA-65 signature flipped.
-pub(super) fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
-    let signed = decode(bytes);
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    })
+    DeviceSet::from_entries(&entries, Checkpoint::default()).expect("valid entries")
 }
 
 /// The owner's account, this device's own key and the anchor its profile
@@ -107,7 +69,7 @@ pub(super) struct Owner {
 
 impl Owner {
     pub(super) fn new() -> Self {
-        Self::with_own_key(new_key())
+        Self::with_own_key(device_auth_public_key())
     }
 
     pub(super) fn with_own_key(own: DeviceAuthPublicKey) -> Self {
@@ -150,7 +112,7 @@ impl Owner {
     ) -> IntendedDeviceList {
         self.account
             .signer()
-            .device_list_with_intent(version, &set_of(places), intent)
+            .device_list_with_intent(version, &set_of(places), intent, &[])
             .expect("signed with its intent")
     }
 
@@ -232,9 +194,9 @@ pub(super) fn about(
 #[test]
 fn a_key_another_device_added_raises_device_added() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let observed = owner.baseline(&[(1, owner.own, false), (2, sibling, false)]);
-    let added = new_key();
+    let added = device_auth_public_key();
     let list = owner.list(
         2,
         &[
@@ -259,7 +221,7 @@ fn a_key_another_device_added_raises_device_added() {
 fn a_key_this_device_added_through_its_gated_operation_raises_nothing() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
-    let reply_key = new_key();
+    let reply_key = device_auth_public_key();
     let places = [(1, owner.own, false), (2, reply_key, false)];
     // The keep of linking step A9: the reply's permanent key, listed.
     let signed = owner.kept(
@@ -289,7 +251,7 @@ fn a_key_this_device_added_through_its_gated_operation_raises_nothing() {
 #[test]
 fn a_sibling_revoked_by_another_device_raises_sibling_removed() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let observed = owner.baseline(&[(1, owner.own, false), (2, sibling, false)]);
     let list = owner.list(2, &[(1, owner.own, false), (2, sibling, true)]);
     let transition = owner.observe(&list, &observed);
@@ -304,7 +266,7 @@ fn a_sibling_revoked_by_another_device_raises_sibling_removed() {
 #[test]
 fn the_own_key_revoked_raises_this_device_removed() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let observed = owner.baseline(&[(1, owner.own, false), (2, sibling, false)]);
     let list = owner.list(2, &[(1, owner.own, true), (2, sibling, false)]);
     let transition = owner.observe(&list, &observed);
@@ -339,9 +301,9 @@ fn a_larger_key_under_the_own_device_id_raises_this_device_displaced() {
 #[test]
 fn a_key_added_and_revoked_while_offline_raises_device_added_and_removed() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let observed = owner.baseline(&[(1, owner.own, false), (2, sibling, false)]);
-    let hidden = new_key();
+    let hidden = device_auth_public_key();
     // Many versions later, one fetch brings the key that was added and revoked.
     let list = owner.list(
         9,
@@ -362,10 +324,10 @@ fn a_key_added_and_revoked_while_offline_raises_device_added_and_removed() {
 #[test]
 fn a_replayed_or_already_observed_list_raises_nothing_and_verifies_no_signature() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let first = [(1, owner.own, false), (2, sibling, false)];
     let observed = owner.baseline(&first);
-    let added = new_key();
+    let added = device_auth_public_key();
     let second = owner.list(
         2,
         &[(1, owner.own, false), (2, sibling, true), (3, added, false)],
@@ -379,12 +341,21 @@ fn a_replayed_or_already_observed_list_raises_nothing_and_verifies_no_signature(
     );
     let cases = [
         ("replay", second.clone()),
-        ("replay, XEdDSA corrupted", corrupt_classical(&second)),
-        ("replay, ML-DSA corrupted", corrupt_post_quantum(&second)),
-        ("older list already learned", corrupt_classical(&older)),
+        (
+            "replay, XEdDSA corrupted",
+            flipped_device_list(&second, SignatureHalf::Classical),
+        ),
+        (
+            "replay, ML-DSA corrupted",
+            flipped_device_list(&second, SignatureHalf::PostQuantum),
+        ),
+        (
+            "older list already learned",
+            flipped_device_list(&older, SignatureHalf::Classical),
+        ),
         (
             "a higher device id alone",
-            corrupt_classical(&same_keys_higher_ids),
+            flipped_device_list(&same_keys_higher_ids, SignatureHalf::Classical),
         ),
     ];
     for (case, bytes) in cases {
@@ -401,7 +372,7 @@ fn a_replayed_or_already_observed_list_raises_nothing_and_verifies_no_signature(
 fn an_equal_version_fork_addition_is_observed_and_raised() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
-    let (ours, theirs) = (new_key(), new_key());
+    let (ours, theirs) = (device_auth_public_key(), device_auth_public_key());
     let held = owner.list(2, &[(1, owner.own, false), (2, ours, false)]);
     let observed = owner.observe(&held, &observed).observed().clone();
     // Same version, other content: the held list would refuse it as a fork,
@@ -412,9 +383,15 @@ fn an_equal_version_fork_addition_is_observed_and_raised() {
     assert_eq!(verification_count::take(), ONE_DUAL_VERIFY);
     assert_eq!(raised(&transition), vec![about(DeviceAdded, 2, theirs)]);
     // A fork whose signature does not verify teaches nothing.
-    let forged = owner.list(2, &[(1, owner.own, false), (3, new_key(), false)]);
+    let forged = owner.list(
+        2,
+        &[(1, owner.own, false), (3, device_auth_public_key(), false)],
+    );
     assert_eq!(
-        owner.try_observe(&corrupt_post_quantum(&forged), &observed),
+        owner.try_observe(
+            &flipped_device_list(&forged, SignatureHalf::PostQuantum),
+            &observed
+        ),
         Err(ObservationError::Record(RecordError::InvalidSignature))
     );
 }
@@ -422,14 +399,18 @@ fn an_equal_version_fork_addition_is_observed_and_raised() {
 #[test]
 fn the_intended_changes_of_one_operation_raise_nothing_and_nothing_else_is_exempt() {
     let owner = Owner::new();
-    let (chosen, offered, other_sibling) = (new_key(), new_key(), new_key());
+    let (chosen, offered, other_sibling) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let observed = owner.baseline(&[
         (1, owner.own, false),
         (2, chosen, false),
         (3, offered, false),
         (4, other_sibling, false),
     ]);
-    let slipped_in = new_key();
+    let slipped_in = device_auth_public_key();
     // The user revokes `chosen`; the failure rule revokes `offered`. The list
     // the operation keeps also carries what reconcile absorbed from another
     // device: `other_sibling` revoked and `slipped_in` listed.
@@ -475,7 +456,7 @@ fn a_list_of_another_account_or_against_another_accounts_set_is_refused() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
     let stranger = TestAccount::of(SEED_V2);
-    let foreign = stranger.device_list(2, &set_of(&[(1, new_key(), false)]));
+    let foreign = stranger.device_list(2, &set_of(&[(1, device_auth_public_key(), false)]));
     assert_eq!(
         owner.try_observe(&foreign, &observed),
         Err(ObservationError::Record(RecordError::WrongAccount))
@@ -500,7 +481,7 @@ fn a_list_of_another_account_or_against_another_accounts_set_is_refused() {
 #[test]
 fn a_baseline_raises_nothing_and_one_that_does_not_list_the_own_key_is_refused() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let baseline = ObservedTransition::recovery(
         &owner.verified(4, &[(1, owner.own, false), (2, sibling, true)]),
         &owner.own,
@@ -533,7 +514,10 @@ fn a_baseline_raises_nothing_and_one_that_does_not_list_the_own_key_is_refused()
 fn an_observation_with_an_anchor_that_does_not_match_the_set_is_refused() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
-    let list = owner.list(2, &[(1, owner.own, false), (2, new_key(), false)]);
+    let list = owner.list(
+        2,
+        &[(1, owner.own, false), (2, device_auth_public_key(), false)],
+    );
     // An empty set (no baseline), and the set of another profile of the
     // account, which does not hold this device's key.
     let other = Owner::new();

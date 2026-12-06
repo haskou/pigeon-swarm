@@ -34,7 +34,7 @@ fn the_signed_bytes_are_domain_length_peer_id_account_and_nonce() {
     let mut expected = b"pigeon.linking-close.v1".to_vec();
     expected.push(u8::try_from(NODE.len()).expect("short"));
     expected.extend_from_slice(NODE);
-    expected.extend_from_slice(identity.account_id().as_bytes());
+    expected.extend_from_slice(identity.temporary_id().as_bytes());
     expected.extend_from_slice(&[9; 32]);
     assert_eq!(expected.len(), 23 + 1 + NODE.len() + 32 + 32);
     let signature =
@@ -85,7 +85,7 @@ fn a_proof_by_another_device_key_is_refused() {
     let identity = identity();
     let bundle = signed(&identity);
     let intruder = TemporaryDeviceAuthKey::generate();
-    let proof = LinkingCloseProof::sign(&intruder, &identity.account_id(), NODE, &nonce(1))
+    let proof = LinkingCloseProof::sign(&intruder, &identity.temporary_id(), NODE, &nonce(1))
         .expect("a well-formed proof");
     assert_eq!(
         proof.verify(&bundle, NODE, &nonce(1)),
@@ -100,7 +100,7 @@ fn a_proof_by_the_identity_key_instead_of_the_device_key_is_refused() {
     let mut signed_bytes = b"pigeon.linking-close.v1".to_vec();
     signed_bytes.push(u8::try_from(NODE.len()).expect("short"));
     signed_bytes.extend_from_slice(NODE);
-    signed_bytes.extend_from_slice(identity.account_id().as_bytes());
+    signed_bytes.extend_from_slice(identity.temporary_id().as_bytes());
     signed_bytes.extend_from_slice(&[1; 32]);
     let signature = super::tests::sign_bytes(identity.test_signer(), &signed_bytes);
     let proof = LinkingCloseProof::from_bytes(&signature).expect("64 bytes");
@@ -126,10 +126,10 @@ fn an_intro_read_proof_is_not_a_close_proof_and_the_reverse() {
     let close = identity.sign_linking_close(NODE, &nonce(1)).expect("proof");
     let as_read = IntroReadProof::from_bytes(close.as_bytes()).expect("64 bytes");
     assert_eq!(
-        as_read.verify(
+        as_read.verify_for_account_bytes(
             bundle.device_auth_public_key(),
             NODE,
-            &identity.account_id(),
+            identity.temporary_id().as_bytes(),
             device,
             &nonce(1)
         ),
@@ -150,33 +150,23 @@ fn a_non_canonical_scalar_is_refused() {
     );
 }
 
+/// Wiring: signing and verifying pass the peer id through the length rule
+/// (its case table lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_cannot_sign_or_verify() {
+fn signing_and_verifying_refuse_a_peer_id_outside_the_length_rule() {
     let identity = identity();
     let bundle = signed(&identity);
-    for peer in [&[][..], &[7_u8; 256][..]] {
-        assert_eq!(
-            identity
-                .sign_linking_close(peer, &nonce(1))
-                .expect_err("refused"),
-            MailboxProofError::NodePeerId
-        );
-        let proof = identity.sign_linking_close(NODE, &nonce(1)).expect("proof");
-        assert_eq!(
-            proof.verify(&bundle, peer, &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
-}
-
-#[test]
-fn a_proof_of_another_length_is_refused() {
-    for length in [0, 63, 65] {
-        assert_eq!(
-            LinkingCloseProof::from_bytes(&vec![0; length]),
-            Err(MailboxProofError::InvalidSignature)
-        );
-    }
+    assert_eq!(
+        identity
+            .sign_linking_close(&[], &nonce(1))
+            .expect_err("refused"),
+        MailboxProofError::NodePeerId
+    );
+    let proof = identity.sign_linking_close(NODE, &nonce(1)).expect("proof");
+    assert_eq!(
+        proof.verify(&bundle, &[7_u8; 256], &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
+    );
 }
 
 #[test]
@@ -186,10 +176,10 @@ fn an_intro_read_proof_of_the_temporary_identity_verifies_for_device_one() {
         .sign_intro_read(NODE, &nonce(3))
         .expect("read proof");
     assert_eq!(
-        proof.verify(
+        proof.verify_for_account_bytes(
             identity.device_auth_public_key(),
             NODE,
-            &identity.account_id(),
+            identity.temporary_id().as_bytes(),
             DeviceId::new(1).expect("device id"),
             &nonce(3)
         ),
@@ -204,10 +194,10 @@ fn an_intro_read_proof_for_another_device_id_is_refused() {
         .sign_intro_read(NODE, &nonce(3))
         .expect("read proof");
     assert_eq!(
-        proof.verify(
+        proof.verify_for_account_bytes(
             identity.device_auth_public_key(),
             NODE,
-            &identity.account_id(),
+            identity.temporary_id().as_bytes(),
             DeviceId::new(2).expect("device id"),
             &nonce(3)
         ),

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the compiler-cache wiring (card PS-513).
+# Docker-free self-test of the compiler-cache wiring.
 # Run: bash tools/dev/sccache-selftest.sh
 #
-# A stub `docker` on PATH records every call; the real ./dev and the real
-# tools/dev/mutate.sh run against it. The assertions require:
+# A stub `docker` on PATH records every call; the real ./dev runs against it.
+# The assertions require:
 #   - ./dev runs cargo with RUSTC_WRAPPER=sccache, SCCACHE_DIR=/sccache, a cap,
 #     CARGO_INCREMENTAL=0 and the volume pigeon-sccache at /sccache;
 #   - DEV_SCCACHE=0 removes every one of those flags;
 #   - bad DEV_SCCACHE / SCCACHE_CACHE_SIZE values stop ./dev before docker runs;
-#   - no @clean option removes the cache volume;
-#   - the mutation helper never carries the cache (criterion 4 of PS-513).
-# Then the same assertions run on planted-bug copies of the files and each copy
+#   - no @clean option removes the cache volume.
+# The group-run mutant recipes refuse a compiler wrapper themselves
+# (docs/dev.md, "Group-run mutants"). Then the same assertions run on planted-bug copies of the files and each copy
 # must be caught.
 set -euo pipefail
 
@@ -106,12 +106,6 @@ assert_wiring() {
   (cd "$tree" && ./dev @clean --all >/dev/null 2>&1) || { echo "FAIL @clean --all failed"; return 1; }
   (cd "$tree" && DEV_VOL_SCCACHE=pigeon-x-sccache ./dev @clean --volumes >/dev/null 2>&1) || { echo "FAIL @clean --volumes failed"; return 1; }
   if grep -q 'sccache' "$STUB_LOG"; then echo "FAIL @clean touches the cache volume"; return 1; fi
-  # The mutation helper adds neither the wrapper nor the volume.
-  local plan
-  plan=$(cd "$tree" && MUTATE_IMAGE=pigeon-dev:selftest DEV_MIN_FREE_GB=0 bash tools/dev/mutate.sh --prefix selftest --dry-run -- cargo test 2>&1) \
-    || { echo "FAIL mutate.sh --dry-run failed: $plan"; return 1; }
-  has_all "$plan" "CARGO_TARGET_DIR=/target" || { echo "FAIL dry-run printed no run command"; return 1; }
-  has_none "$plan" "sccache" "SCCACHE" "RUSTC_WRAPPER" || { echo "FAIL mutation helper carries the cache"; return 1; }
 }
 
 tree=$(make_tree real)
@@ -119,7 +113,7 @@ if ! out=$(assert_wiring "$tree"); then
   echo "selftest: real wiring FAILED: $out"
   exit 1
 fi
-echo "ok: ./dev wires the cache, DEV_SCCACHE=0 removes it, @clean spares it, mutate.sh never has it"
+echo "ok: ./dev wires the cache, DEV_SCCACHE=0 removes it, @clean spares it"
 
 # Planted-bug controls: every copy must be caught.
 expect_caught() { # expect_caught <label> <tree>
@@ -151,10 +145,5 @@ expect_caught "incremental builds stay on under the wrapper" "$tree"
 tree=$(make_tree p-no-validation)
 replace_in "$tree/tools/dev/sccache.sh" "'' | *[!0-9]* | 0*)" "'NEVER')"
 expect_caught "cap is not validated" "$tree"
-
-tree=$(make_tree p-mutate)
-# shellcheck disable=SC1003 # the string ends in the backslash of a continued shell line
-replace_in "$tree/tools/dev/mutate.sh" '    -e CARGO_TARGET_DIR=/target \' '    -e CARGO_TARGET_DIR=/target -e RUSTC_WRAPPER=sccache \'
-expect_caught "mutation helper runs with the wrapper" "$tree"
 
 echo "sccache selftest: PASS"

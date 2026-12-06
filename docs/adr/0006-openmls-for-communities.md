@@ -1,30 +1,30 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0006 — OpenMLS for communities: provider, storage, credential binding and conditions
 
-- Status: **Proposed.** OpenMLS as the engine for communities is decided (spec §1 and the studio handbook). Its
-  provider, its storage route, the ciphersuite, the binding certificate and the conditions of section 2 are the
-  technical-director's recommendation and stay recommendations until review card PS-187 resolves blockers B1 to B10. The credential binding (2.4) is a custom construction (spec §9), and the
-  security review of PS-018 found blockers B1 to B10 in it; the ADR moves to **Accepted** only when review card
-  PS-187 has resolved them (the list is in 2.4, "Required before Accepted"). Versions are fixed at the start of
-  phase 3 by card PS-083, which amends this ADR.
-- Date: 2026-10-23
-- Author: TD-PS018 (technical-director), from the S4 report of CE-PS004 · Reviewer: code-reviewer (card PS-018);
-  security-lead for 2.4
-- Spec: `docs/architecture/v1-design.md` §1 (crypto for communities), §2.1 (`store`), §3.1, §3.2, §7.4 step 3,
-  §8 (S4), §9 (custom constructions, audited crypto)
-- Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), ADR 0001 (`AccountId`, rules for secret
+- Status: **Proposed.** OpenMLS as the engine for communities is decided. Its
+  provider, its storage route, the ciphersuite, the binding certificate and the conditions of section 2.6 stay
+  recommendations until a security review of the binding resolves blockers B1 to B10 (listed in 2.4; the review has not
+  been done). The credential binding (2.4) is a custom construction (threat model section 3); the ADR moves to **Accepted**
+  only when that review has resolved them. Communities are not built yet; the work is planned for milestone M6. Versions
+  are fixed at the start of that work, and that change amends this ADR.
+- Spec: the values of this ADR are not built yet and their design is not published yet (this page keeps the reasons, the
+  spike facts and the rejected alternatives). Related: ADR 0004 (crate graph), ADR 0011 section 2.2 (signing domains),
+  ADR 0028 section 2.1 (records of the store port)
+- Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), ADR 0001 section 2.1.1 (`AccountId`, rules for secret
   types), ADR 0005 (web), ADR 0004 (crate graph)
-- Evidence: spike code `spikes/s4/` (studio-internal, throwaway; 4 tests plus 3 ignored scale tests; reproduce
-  command and cold time in section 8)
+- Evidence: spike code `spikes/s4/` (throwaway, not in the public tree; 4 tests plus 3 ignored scale tests); the
+  reproduce command is in the S4 report, section 6.1 (cold time 2 min 37 s, measured 2026-10-22; the `--ignored` scale run
+  adds about 3 minutes)
 
 ## 1. Context
 
-Spec §1 chooses OpenMLS for communities of thousands of members, "with the credential signed by the libsignal
-identity". Spec §0 requires audited crypto. S4 asks three questions (audit status, storage API, binding the
+The design chooses OpenMLS for communities of thousands of members, "with the credential signed by the libsignal
+identity". The design requires audited crypto. S4 asks three questions (audit status, storage API, binding the
 credential to the libsignal identity) and ends PASS WITH CONDITIONS.
 
 Facts (S4; versions: `openmls` 0.9.2, `openmls_traits` 0.6.0, `openmls_rust_crypto` 0.6.0,
-`openmls_basic_credential` 0.6.0, `openmls_sqlite_storage` 0.3.0, SQLCipher 4.6.1, libsignal `v0.105.4`):
+`openmls_basic_credential` 0.6.0, `openmls_sqlite_storage` 0.3.0, SQLCipher 4.6.1, libsignal `v0.105.4`). The facts are named
+M1 to M9; they are not the project milestones of the same names:
 
 | # | Fact |
 |---|---|
@@ -32,7 +32,7 @@ Facts (S4; versions: `openmls` 0.9.2, `openmls_traits` 0.6.0, `openmls_rust_cryp
 | M2 | Seven advisories in about 13 months, three of them in the 8 weeks after the audit (for example GHSA-gc79-23g3-8g52, unbounded recursion decoding nested extensions, High). Code after the audited commit is unaudited. |
 | M3 | `openmls_rust_crypto` and `openmls_sqlite_storage` have no audit. `hpke-rs` lacked an all-zero X25519 shared-secret check (reported February 2026); version 0.7.0 rejects it (read in source). `openmls_libcrux_crypto` is pre-release (versions below 0.1) with no audit and disputed third-party findings. |
 | M4 | `StorageProvider` is a 72-method typed key/value trait with no transactions. The upstream SQLite provider runs unchanged on a SQLCipher-keyed `rusqlite::Connection` (file opaque without the key, group survives restart). OpenMLS mutates the in-memory group even if a storage write fails, so a failed write needs a rollback **and** a reload of the group. The bundled SQLCipher build reports `cipher_memory_security` off by default. The upstream crate does not support wasm32. |
-| M5 | One identity key is shared by all devices (spec §3.1), but RFC 9420 §7.3 requires a unique `signature_key` per member leaf, and libsignal's XEdDSA signatures carry the Edwards sign bit in the top bit of byte 63, which an RFC 8032 Ed25519 verifier rejects when it is 1. So the identity key cannot be the MLS signing key. |
+| M5 | One identity key is shared by all devices (ADR 0001 section 2.1.1), but RFC 9420 §7.3 requires a unique `signature_key` per member leaf, and libsignal's XEdDSA signatures carry the Edwards sign bit in the top bit of byte 63, which an RFC 8032 Ed25519 verifier rejects when it is 1. So the identity key cannot be the MLS signing key. |
 | M6 | OpenMLS does not look into credentials (RFC 9420 §5.3.1 makes the application responsible). A KeyPackage carrying someone else's credential on the wrong key is accepted by `add_members`. |
 | M7 | Commit sizes: about 1 to 2 KB at steady state (fit: about 520 B plus 117 B per tree level), but the first commit after a bulk add is linear (83 B per member). Welcome about 480 B per existing leaf. Persisted tree about 1.4 KB per member with the JSON codec. Leaves are devices, not accounts. |
 | M8 | MLS needs all members to apply commits in one agreed order per epoch; Pigeon has no central server. S4 did not design this. |
@@ -40,133 +40,115 @@ Facts (S4; versions: `openmls` 0.9.2, `openmls_traits` 0.6.0, `openmls_rust_cryp
 
 ## 2. Decision
 
-### 2.1 Use OpenMLS for communities (phase 3)
+The values of each part are not built yet and not published yet; the reasons are here.
 
-S4 found it fit, with the conditions of 2.6. The alternatives named by S4 stay as fallbacks if a condition fails:
+### 2.1 Use OpenMLS for communities (milestone M6)
+
+Communities are the work of milestone M6. S4 found it fit, with the conditions of 2.6. The alternatives named by S4 stay as fallbacks if a condition fails:
 (a) libsignal pairwise fan-out for communities up to a few hundred members, (b) libsignal sender-key groups,
 (c) OpenMLS with the libcrux provider after it has an audit. None of them was tested in S4.
 
 ### 2.2 Provider, ciphersuite, versions
 
-- Crypto provider: **`openmls_rust_crypto`** (RustCrypto). `openmls_libcrux_crypto` is not used until libcrux
-  reaches 0.1 and has an audit.
-- Ciphersuite: **`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`** (RFC 9420 code point 0x0001, the
-  mandatory-to-implement suite). The group's ciphersuite is part of the binding certificate (2.4).
-- Versions: exact pins (`=`) of `openmls` 0.9.x and the matching provider, credential and storage crates, chosen
-  on the day phase 3 starts. S4 tested 0.9.2. The spike is re-run against the pinned version first (condition C1).
-- `cargo-deny` runs with `advisories` on, and the workspace tracks the OpenMLS advisory list.
+Not built yet. The design of the provider, the ciphersuite and the version pins is not published yet; the work is planned
+for milestone M6. The provider is the RustCrypto one because the libcrux provider is pre-release and unaudited
+(M3). The ciphersuite is the mandatory-to-implement suite of RFC 9420, and it is part of the binding certificate
+(2.4), so a member can refuse a credential made for another suite. Versions are exact pins and `cargo-deny` runs
+with `advisories` on, because OpenMLS ships security fixes often and code after the audited commit is unaudited
+(M2).
 
 ### 2.3 Storage
 
-- **Native** (desktop, CLI, SDK, bots): the upstream `openmls_sqlite_storage` on the SQLCipher connection that
-  `crates/store` owns. `crates/store` and the provider must use the same `rusqlite` major (0.37 at S4). One
-  database, one transaction scope: libsignal state and MLS state in the same file, so one transaction covers
-  "session advanced and epoch advanced".
-- **The crypto library of `store` outside `pigeon-crypto` (ADR 0004 section 6, card PS-237).** `crates/store` enables
-  the `rusqlite` feature `bundled-sqlcipher-vendored-openssl`, which builds OpenSSL (`openssl-src`) and links it
-  (`openssl-sys`) under `libsqlite3-sys`. It is allowed for one reason, SQLCipher page encryption, and only there:
-  store code never calls OpenSSL directly (no `openssl*` dependency of `store`, enforced by `Rule::Crypto`; the
-  workspace lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto), the database key comes from
-  `pigeon-crypto` as a `PRAGMA key` statement, and `just guards` walks the dependency closure of every other crate
-  so that no second path to OpenSSL appears (`tools/guards/crypto-exceptions.txt`; the only other entries are the
-  `libp2p` transport toolkits of `node` and `sdk`, ADR 0004 section 6).
-- `crates/store` sets `PRAGMA cipher_memory_security = ON` explicitly and a CI test asserts a non-empty
-  `cipher_version` (the SQLCipher feature wins by Cargo feature unification today, which is an accident to pin).
-- **Unit of work** is the only way to call a mutating OpenMLS function: `BEGIN IMMEDIATE`, the operation,
-  `COMMIT`; on error `ROLLBACK`, drop the `MlsGroup` and `MlsGroup::load` again (M4).
-- One store thread (actor) owns the connection: `Connection` is `Send` but not `Sync`.
-- `PRAGMA secure_delete`, WAL policy and the number of past epochs kept are decided by the local-protection card
-  (PS-021), because old pages weaken forward secrecy against device compromise (security-lead decision).
-- **Web**: the upstream crate does not build for wasm32. Communities on the web need an own `StorageProvider`
-  over the `store` trait (about 72 mechanical methods, `openmls_memory_storage` as the model: S4 option B) or a
-  snapshot to encrypted IndexedDB (option C, whole state rewritten on each change, fine for small groups only).
-  The choice is made with the web `store` adapter (ADR 0005 gate G4); until then communities are desktop-only.
+Built in `crates/store`: the crypto-library rule, the source carrier and the Settings bullet (the pragma reasons are in ADR 0002 section 2.11.1). Not built: the MLS
+`StorageProvider` and the web route. The design of both is not published yet; the work is planned for milestone M6.
+
+- **Every backend.** MLS state is records of `crates/store`: a Pigeon `StorageProvider` (the trait of
+  `openmls_traits` 0.6.0 is synchronous: `src/storage.rs` has no `async`) is a typed module over the `Database`
+  handle, as the other typed modules are (ADR 0028 section 2.1). Every MLS row carries a record
+  tag and counts in the record-set sum (ADR 0002 section 2.12), and every backend inherits them. One `Database`
+  transaction covers "session advanced and epoch advanced". OpenMLS mutates the in-memory group even when a write
+  fails (M4), so the unit of work rolls back and reloads the group.
+- **The crypto library of `store` outside `pigeon-crypto`.** `crates/store` links OpenSSL for one reason, SQLCipher
+  page encryption, and only there. The rules that keep it to that (no direct use from store code, the key from
+  `pigeon-crypto`, a guard over every other crate) are in ADR 0004 section 13.3, "Cryptographic toolkits below other crates".
+- **The source carrier of SQLCipher.** No new cryptographic toolkit is linked: the libtomcrypt sources that
+  `sqlcipher-src` carries are not compiled by the native build, and a store test pins `cipher_provider`. The
+  SQLCipher route for `wasm32` would compile libtomcrypt, so the store has no `wasm32` build in v1. `SQLite` is
+  pinned by a test because of RUSTSEC-2026-0459.
+- **Settings.** `cipher_memory_security` is set explicitly because the bundled build has it off by default (M4).
+  The SQLCipher feature wins by Cargo feature unification today, which is an accident to pin. One store thread owns
+  the connection of the SQLCipher backend because `Connection` is `Send` but not `Sync`. `secure_delete` is `ON` and `journal_mode` is `DELETE` (no WAL), set and read
+  back on every open (ADR 0002 section 2.11.1, with the reason of each pragma), because old pages weaken forward secrecy against device compromise.
+- **Web.** The provider is the same on every backend, so communities on the web wait only for the web backend (ADR 0005 section 2.4, gate G4) and are desktop-only until then.
 
 ### 2.4 Credential binding to the libsignal identity (custom construction)
 
-Frozen as designed and tested in S4; the byte layout is the one the security-lead reviews.
+Not built yet. The design of the byte layout is not published yet; the work is planned for milestone M6. The design is
+frozen as tested in S4; the security review checks the layout.
 
-- Each device generates its own MLS signature key `SK_dev` (Ed25519, stored through the storage provider inside
-  SQLCipher). It is unique per device, which satisfies RFC 9420 §7.3.
-- The identity key `IK` signs a **152-byte binding certificate**, big-endian:
+- **A key per device, a certificate by the identity key.** RFC 9420 §7.3 asks for a unique signature key per leaf,
+  and the identity key cannot be the MLS signing key (M5). So each device has its own key, and the identity key
+  signs a certificate that binds it. The certificate verifies offline.
+- **Every member checks every credential.** OpenMLS does not look into credentials (M6): a KeyPackage with
+  someone else's credential on the wrong key would be accepted. The check runs in the places where a credential
+  enters a group.
+- **Length before parsing.** The credential arrives from the network, so its length is checked first.
+- **libsignal verifies the signature, never an Ed25519 library** (M5).
+- **A revocation always wins** (ADR 0011 section 2.6), and a new `IK_pub` on a verified account is an identity change.
+- The domain string `pigeon.mls-binding.v1` is in the registry of identity signing domains (ADR 0011; no code signs
+  with it yet) and must be shown not to collide with any libsignal signing context (a libsignal message starts with
+  a key-type byte; ours starts with ASCII `p`, 0x70). Blocker B7 stays open until the security review of the
+  binding.
 
-  ```
-  version(1)=1 | IK_pub(33) | device_id(4) | ciphersuite(2) | not_before(8) | not_after(8) | SK_dev_pub(32) | XEdDSA_sig(64)
-  signed message = "pigeon.mls-binding.v1" || 0x00 || (all bytes before the signature)
-  ```
-- The MLS credential is a `BasicCredential` whose identity field is that blob. `AccountId` is the one fixed by
-  ADR 0001 §2.9.
-- **Every member runs the same check on every credential** that enters a group, in this order:
-  1. length at most 256 and exactly 152, version 1, before any other parsing;
-  2. `SK_dev_pub` in the certificate equals the signature key of the MLS leaf that carries it;
-  3. the ciphersuite equals the group's;
-  4. `PublicKey::deserialize(IK_pub)` and libsignal's `PublicKey::verify_signature` over the domain-separated
-     message (never an Ed25519 library: M5);
-  5. `not_before <= now <= not_after`;
-  6. `(AccountId, device_id)` is not revoked in the latest valid `DeviceList` (a revocation always wins, spec §3.1).
-- **Where the check runs** (RFC 9420 §5.3.1, mapped to the 0.9.2 API): every KeyPackage before `add_members`;
-  every member of the tree from a Welcome before `into_group`; every received commit through
-  `StagedCommit::credentials_to_verify()` before `merge_staged_commit`; external commits and resync joins.
-- A leaf that appears with a new `IK_pub` for an already verified account is an identity change and blocks like
-  F09 (spec §3.2).
-- The domain string `pigeon.mls-binding.v1` is to be entered in the registry of identity signing domains
-  (card PS-090) and must be shown not to collide with any libsignal signing context (a libsignal message starts
-  with a key-type byte; ours starts with ASCII `p`, 0x70).
-
-Open values (not decided by the spec, the user or a spike; **not invented here**): the certificate lifetime
-(S4 used 90 days in its tests and proposes at most 90 days), the refresh policy, the maximum leaf lifetime that
-RFC 9420 §7.2 asks the application to set, and whether members drop or only queue a `Remove` for commits from
-an already revoked leaf (RFC 9420 §5.3.2 leans to tolerance). They go to the security-lead review.
-
-**Required before Accepted (blockers B1 to B10 of the PS-018 security review; owner: review card PS-187, which
-resolves them in this section and moves the ADR to Accepted).** They are not solved here. The numbering follows the
-order of the acceptance criterion of PS-187; the security-lead may renumber when resolving them.
+The open values (certificate lifetime, refresh policy, leaf lifetime, handling of commits from a revoked leaf) and
+the blockers below are open. They are not solved here: the security review of the binding resolves them and moves this ADR to
+Accepted.
 
 | # | Blocker |
 |---|---|
-| B1 | Parsing of `IK_pub`: the identity key enters only through the canonical `IdentityPublicKey` type of ADR 0001 §2.9 (exact length, type byte, canonical encoding), never as raw bytes |
-| B2 | The check "active in the latest valid `DeviceList`" uses an allow-list and fails closed, with a freshness bound on the list; today step 6 is a revocation deny-list |
+| B1 | The identity key must enter only through the canonical `IdentityPublicKey` type (exact length, type byte, canonical encoding), never as raw bytes (ADR 0001 section 2.9.1) |
+| B2 | The check "active in the latest valid `DeviceList`" must be an allow-list that fails closed, with a freshness bound on the list. The binding as tested in S4 checks a revocation deny-list instead, which does not catch a device left out of a stale or partial `DeviceList` |
 | B3 | Lifetime and clock skew: the encoding of `not_before` and `not_after`, the skew tolerance, and a maximum validity enforced by the verifier, not only by the issuer |
 | B4 | Behaviour for expired and revoked leaves already in a group |
-| B5 | Behaviour for commits made by an already revoked leaf (drop or queue a `Remove`) |
+| B5 | Behaviour for commits made by an already revoked leaf (drop it, or queue a `Remove`) |
 | B6 | A cost cap for verifying a Welcome, which carries one binding certificate per existing leaf (M7) |
-| B7 | A domain-collision test for `pigeon.mls-binding.v1` against libsignal signing contexts **and** against Pigeon's own signed records |
+| B7 | A domain-collision test for `pigeon.mls-binding.v1` against libsignal signing contexts and against Pigeon's own signed records |
 | B8 | A threat note for a compromised device, whose `IK` can mint certificates for new MLS leaves (section 3) |
-| B9 | Strict Ed25519 verification for `SK_dev` signatures (no malleable or non-canonical encodings) |
+| B9 | Verification of the device-key signatures must be strict Ed25519 verification (no malleable or non-canonical encodings) |
 | B10 | Checks on `GroupInfo` for external commits and resync joins |
 
 ### 2.5 Wording of the audit claim
 
-Spec §0 says "audited crypto". For MLS that is true only for the protocol core at an older commit (M1). Documents,
-the UI and the README say: "the OpenMLS protocol core had an independent audit (SRLabs, 2026); the providers,
-the storage and Pigeon's credential binding are not audited." Spec §9 carries this sentence.
+The design says "audited crypto". For MLS that is true only for the protocol core at an older commit (M1). Documents,
+the UI and the README use this sentence: "The OpenMLS protocol core had an independent audit (SRLabs, 2026); the providers, the storage and
+Pigeon's credential binding are not audited."
 
 ### 2.6 Conditions (each one has an owner)
 
-| # | Condition | Owner |
-|---|---|---|
-| C1 | Pin the latest 0.9.x patch at the start of phase 3 and re-run `spikes/s4` against it | PS-083 |
-| C2 | Security-lead reviews the binding (2.4) and the provider choice, including whether to commission an external review of provider plus binding (the audit excluded both) | security-lead, before phase 3 coding |
-| C3 | Unit of work plus reload is the only way to mutate groups (2.3) | the phase-3 `crates/store` card |
-| C4 | Size limits on every network-fed MLS object (KeyPackage, commit, proposal, Welcome, GroupInfo) are checked **before** OpenMLS parses it, with values in the validated config file. The values are not in the spec: they are an open decision for phase 3 (**needs-decision**). Our credential has a hard cap of 256 bytes | phase-3 node and `core` cards |
-| C5 | A commit ordering and resync design exists before phase 3 coding (M8): for example a per-community sequencer held by the owner node or by an administrator quorum (spec §4.6), plus an external-commit resync. Spec §4.5 object limits must allow the Welcome and tree sizes of M7, or the tree is stored in a swarm and referenced by hash | phase-3 design card |
-| C6 | Duplicate-crate policy: exact `cargo-deny` `skip` entries for the libsignal and OpenMLS pairs of M9, all confined to `crates/crypto` (ADR 0001 §2.7 rule 9 style) | PS-083 |
+The conditions C1 to C6 are open; each belongs to one piece of the communities work (milestone M6), and it is assigned to that piece
+when that piece is planned. Each answers a fact: C1 the version drift (M2), C2
+the audit that excluded provider and binding (M1), C3 the failed write (M4), C4 the network-fed objects, C5 the
+missing commit order (M8), C6 the duplicate crates (M9).
 
 ## 3. Consequences
 
 Positive:
 - Communities of thousands with log-size commits at steady state; the credential check is offline-verifiable.
-- No new storage code for native; the same SQLCipher file and transaction scope as libsignal.
+- The same store, record tags, record-set sum and transaction scope as libsignal, on every backend.
 
 Negative / accepted:
-- Provider, storage and the binding are unaudited as a stack (M1, M3); the claim in 2.5 must be used verbatim.
+- Provider, storage and the binding are unaudited as a stack (M1, M3); the claim of section 2.5 must be used
+  verbatim.
 - Compromise of one device means compromise of `IK`, which can mint certificates for new MLS leaves (a consequence
-  of the shared identity of spec §3.1, not new; it removes device-level containment for communities).
+  of the shared identity of ADR 0001 section 2.1.1, not new; it removes device-level containment for communities).
 - Every community member sees every other member's full `IK_pub` and `device_id`, so device counts per account
-  leak to the whole community (same class as the accepted risk in spec §9).
+  leak to the whole community (same class as the accepted risk in threat model section 3.1).
 - The first commit after a bulk add or a rebuild after mass removals is linear in the group size (M7); joining
   costs O(N) bytes (about 0.5 to 1 MB at 1 000 to 2 000 leaves, several MB at 10 000).
-- The commit-ordering problem (M8) is open; phase 3 cannot start coding before C5.
+- The commit-ordering problem (M8) is open; the communities work cannot start coding before C5.
+- The `StorageProvider` (72 methods, M4) is own code over `Database`, mechanical, modelled on
+  `openmls_memory_storage`. The security review checks its record names (one canonical name per OpenMLS key), its
+  value codec (zeroizing buffers) and its reserved prefix in the store work of milestone M6.
 - The binding certificate is 152 bytes per leaf, about 36% of the 425-byte KeyPackage measured. It can shrink
   later (drop `ciphersuite`, use a short `IK` reference plus a `DeviceList` lookup).
 
@@ -181,39 +163,18 @@ Negative / accepted:
 4. **An X.509 credential chain.** ASN.1 parsing on a network-fed path for no gain.
 5. **The libcrux provider.** Pre-release, unaudited (M3).
 6. **Wrapping `openmls_memory_storage` with snapshots for native.** Rewrites the whole state on every change.
+7. **The upstream `openmls_sqlite_storage` on the SQLCipher connection.** Its tables sit beside the records table,
+   outside the record tags and the record-set sum, and SQLCipher page authentication has no version: older MLS
+   pages put back without the key pass the open, so an epoch from before a removal comes back, consumed message
+   keys return (replay) and deleted epoch secrets return (forward secrecy). It needs the raw connection that ADR
+   0028 section 2.1 keeps inside the SQLCipher backend, ties MLS state to one backend, and has no audit (M3).
 
-## 5. Follow-ups
+## 5. References
 
-Existing: PS-083 (versions, provider, duplicate-crate policy); PS-090 already lists `mls-binding` in its signing-domain registry. Cards created by the producer from this ADR:
-
-| Card | Title | Owner | Points |
-|---|---|---|---|
-| PS-187 | Security review of the MLS credential binding (B1 to B10, C2); moves this ADR to Accepted | security-lead | 3 |
-| PS-193 | Community commit ordering and resync design (C5) and size limits for network-fed MLS objects in the validated config (C4; needs the values) | technical-director, node-engineer | 3 |
-
-## 6. References
-
-- S4 report (studio-internal): sections 2 (audit), 3 (storage), 4 (binding), 5 (scale), 7 (conditions).
+- S4 report (not in the public tree): sections 2 (audit), 3 (storage), 4 (binding), 5 (scale), 7 (conditions).
 - SRLabs, "OpenMLS Security Assurance Assessment" v1.2, 2026-03-11: https://blog.openmls.tech/SRL-OpenMLS_security_assurance_assessment.pdf
 - OpenMLS advisories: https://github.com/openmls/openmls/security/advisories
 - RFC 9420 (§5.3.1, §5.3.2, §7.2, §7.3): https://www.rfc-editor.org/rfc/rfc9420.html · RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html
-- ADR 0001 §2.9 (`AccountId`), §2.7 rule 9 (duplicate crates); ADR 0004 (graph); ADR 0005 (web).
-
-## 7. Compliance with the card
-
-- Criterion 1, item "OpenMLS": sections 2.1 to 2.6.
-- Criterion 2: decision-log row, the §9 audit-claim sentence and the S4 row of spec §8 (amendment log below).
-
-## 8. Reproduce
-
-As in S4 section 6.1: the pinned, read-only command (rust image `sha256:48b7f435…50af5b8`, spike mounted read-only,
-throwaway volumes with your own prefix, `CARGO_BUILD_JOBS=2`) runs `cargo test --locked -- --nocapture`
-(4 passed, 3 ignored). Cold time measured by TD-PS089 on 2026-10-22: 2 min 37 s; the `--ignored` scale run adds about 3 minutes.
-
-## 9. Amendments
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-23 | PS-018 | ADR written |
-| 2026-10-23 | PS-018 (rework) | Status Proposed as a whole; blockers B1 to B10 listed as required before Accepted (card PS-187); follow-ups mapped to PS-187 and PS-193 |
-| 2026-10-29 | PS-745 | Status wording only: the engine (OpenMLS for communities) is decided in the spec and the handbook; provider, ciphersuite, storage and the binding certificate stay recommendations until PS-187 and B1 to B10. No value changes |
+- ADR 0001 section 2.9.1 (`AccountId`), ADR 0001 section 2.7.1, rule 9 (crates fixed for libsignal); ADR 0004 (graph); ADR 0005 (web).
+- Open work, not built yet (milestone M6): versions, provider and duplicate-crate policy; the security review of the binding (B1 to
+  B10); commit ordering, resync and size limits for network-fed MLS objects (C4 and C5).

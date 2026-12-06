@@ -15,4 +15,4 @@ signal = { package = "libsignal-protocol", version = "0.1" }
 lp = { workspace = true }
 
 [dev-dependencies]
-r = { package = "rand", version = "0.9.4" }
+r = { package = "rand", version = "0.10.3" }

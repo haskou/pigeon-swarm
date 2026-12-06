@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ADR 0014 section 2.13, "Revival" (amended by PS-318): v4 revokes key K, v6
+//! ADR 0014 section 2.13, "Revival": v4 revokes key K, v6
 //! lists K and never saw v4, in both orders of arrival. "Refused throughout"
 //! means from the commit of the first signed list that revokes K to reach the
 //! node, whatever its version.
@@ -36,7 +36,7 @@ impl Devices {
 /// The node holds v1 and a bundle for each device.
 fn node_with_bundles(devices: &Devices) -> Fixture {
     let node = Fixture::new();
-    let v1 = node.alice.list(1, &devices.both());
+    let v1 = node.alice.device_list(1, &devices.both());
     assert_eq!(node.publish(&v1), PublishOutcome::Accepted { version: 1 });
     node.seed_bundle(1, &devices.first);
     node.seed_bundle(2, &devices.k);
@@ -47,8 +47,8 @@ fn node_with_bundles(devices: &Devices) -> Fixture {
 fn v4_then_v6_refuses_v6_as_conflict_and_k_stays_refused_from_v4() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    let v4 = node.alice.list(4, &devices.k_revoked());
-    let v6 = node.alice.list(6, &devices.both());
+    let v4 = node.alice.device_list(4, &devices.k_revoked());
+    let v6 = node.alice.device_list(6, &devices.both());
 
     assert_eq!(node.publish(&v4), PublishOutcome::Accepted { version: 4 });
     // K stops being the active holder at v4's commit, with its bundle.
@@ -62,7 +62,7 @@ fn v4_then_v6_refuses_v6_as_conflict_and_k_stays_refused_from_v4() {
     assert!(node.is_active(1, &devices.first));
 
     // The merge is accepted.
-    let v7 = node.alice.list(7, &devices.k_revoked());
+    let v7 = node.alice.device_list(7, &devices.k_revoked());
     assert_eq!(node.publish(&v7), PublishOutcome::Accepted { version: 7 });
     assert!(!node.is_active(2, &devices.k));
 }
@@ -71,8 +71,8 @@ fn v4_then_v6_refuses_v6_as_conflict_and_k_stays_refused_from_v4() {
 fn v6_then_v4_accepts_k_in_between_then_learns_the_revocation_from_the_stale_v4() {
     let devices = Devices::new();
     let node = node_with_bundles(&devices);
-    let v4 = node.alice.list(4, &devices.k_revoked());
-    let v6 = node.alice.list(6, &devices.both());
+    let v4 = node.alice.device_list(4, &devices.k_revoked());
+    let v6 = node.alice.device_list(6, &devices.both());
 
     assert_eq!(node.publish(&v6), PublishOutcome::Accepted { version: 6 });
     // Control: the node has not been told yet, so K is still the writer.
@@ -89,9 +89,9 @@ fn v6_then_v4_accepts_k_in_between_then_learns_the_revocation_from_the_stale_v4(
     assert!(!node.is_active(2, &devices.k));
 
     // A v8 that lists K is refused, and the merge v7 is accepted.
-    let v8 = node.alice.list(8, &devices.both());
+    let v8 = node.alice.device_list(8, &devices.both());
     assert_eq!(node.publish(&v8), PublishOutcome::Conflict);
-    let v7 = node.alice.list(7, &devices.k_revoked());
+    let v7 = node.alice.device_list(7, &devices.k_revoked());
     assert_eq!(node.publish(&v7), PublishOutcome::Accepted { version: 7 });
     assert!(!node.is_active(2, &devices.k));
 }
@@ -101,8 +101,8 @@ fn the_merge_after_either_order_keeps_k_refused() {
     for v4_first in [true, false] {
         let devices = Devices::new();
         let node = node_with_bundles(&devices);
-        let v4 = node.alice.list(4, &devices.k_revoked());
-        let v6 = node.alice.list(6, &devices.both());
+        let v4 = node.alice.device_list(4, &devices.k_revoked());
+        let v6 = node.alice.device_list(6, &devices.both());
         let (first, second) = if v4_first { (&v4, &v6) } else { (&v6, &v4) };
         let _ = node.publish(first);
         let _ = node.publish(second);
@@ -119,7 +119,7 @@ fn a_new_device_under_the_id_of_a_revoked_key_is_its_active_holder() {
     let mut next = devices.k_revoked();
     next.add(device(2), replacement).unwrap();
 
-    let v2 = node.alice.list(2, &next);
+    let v2 = node.alice.device_list(2, &next);
     assert_eq!(node.publish(&v2), PublishOutcome::Accepted { version: 2 });
 
     assert!(node.is_active(2, &replacement));

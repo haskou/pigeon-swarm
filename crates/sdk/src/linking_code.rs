@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The text code of a device-linking invitation, `psw1` (ADR 0025 section 2.4,
-//! spec section 3.2 step 1). The QR shows the same string, so there is one
-//! writer and one parser.
+//! The text code of a device-linking invitation, `psw1` (ADR 0025 section 2.4, spec section 3.2
+//! step 1): one writer and one parser, the QR shows the same string.
 //!
-//! The code holds {node address, temporary `AccountId`, bundle fingerprint,
-//! nonce} and no secret the node does not already see, except the nonce, which
-//! only the person who saw the code knows (ADR 0025 section 2.8.3 check N4).
+//! The code holds {node address, temporary id, bundle fingerprint, nonce} and no secret the node
+//! does not already see, except the nonce, which only the person who saw the code knows (ADR 0025
+//! section 2.8.3 check N4). The payload is `u8 len(node_address) || node_address || temporary_id
+//! (32) || fingerprint (32) || nonce (16)`, the address a binary multiaddr that re-encodes to the
+//! same bytes and ends in `/p2p/<peer id>`; the text is `PSW1` and its Crockford base32.
 //!
-//! **Binary payload** (the bytes after the version prefix):
-//!
-//! ```text
-//! u8 len(node_address) (1..=255) || node_address || temporary_account_id (32)
-//!   || fingerprint (32) || linking_nonce (16)
-//! ```
-//!
-//! `node_address` is a binary multiaddr that re-encodes to exactly the same
-//! bytes and whose last component is `/p2p/<peer id>`. The text is `PSW1`
-//! followed by the Crockford base32 of the payload (the private `crockford` module).
-//!
-//! **The parser, in this order** (so no work is done on a hostile input before
-//! its cheap limits):
-//!
-//! 1. refuse a raw input longer than [`MAX_CODE_INPUT_BYTES`] before reading it;
-//! 2. drop space, tab, CR, LF and NBSP only; any other character outside the
-//!    alphabet is refused (no folding of `I`, `L`, `O`, `U`);
-//! 3. the first four kept characters are `psw1` in either case;
-//! 4. decode the rest: one payload has one text form, up to case and
-//!    separators;
-//! 5. check the fields: the length byte, the exact total length, the canonical
-//!    multiaddr with a final peer id.
-//!
-//! A refusal is [`LinkingCodeError::NotALinkingCode`], which carries nothing of
-//! the input: it never echoes the text or a part of it.
+//! The parser works in this order, so no work is done on a hostile input before its cheap limits:
+//! refuse a raw input over [`MAX_CODE_INPUT_BYTES`] before reading it; drop space, tab, CR, LF and
+//! NBSP only (no folding of `I`, `L`, `O`, `U`); the prefix; decode, so one payload has one text
+//! form up to case and separators; check the lengths and the canonical multiaddr. A refusal
+//! ([`LinkingCodeError::NotALinkingCode`]) never echoes any part of the input.
 
 mod check_code;
 mod crockford;
@@ -41,16 +22,16 @@ mod tests;
 use std::fmt;
 
 pub use check_code::{CHECK_CODE_BYTES, CHECK_CODE_SYMBOLS, CheckCode};
+pub use pigeon_new_device::LinkingCodeError;
 
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use libp2p_identity::PeerId;
+use multiaddr::{Multiaddr, Protocol};
 use zeroize::Zeroizing;
 
-use pigeon_crypto::{
-    account::{ACCOUNT_ID_LEN, AccountId},
-    identity_records::linking_bundle::{
-        fingerprint::{LINKING_FINGERPRINT_BYTES, LinkingFingerprint},
-        temporary::LINKING_NONCE_BYTES,
-    },
+use pigeon_crypto::identity_records::linking_bundle::{
+    fingerprint::{LINKING_FINGERPRINT_BYTES, LinkingFingerprint},
+    temporary::LINKING_NONCE_BYTES,
+    temporary_id::{LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId},
 };
 
 /// The largest raw input the parser reads (ADR 0025 section 2.4, value LV3).
@@ -63,44 +44,31 @@ const PREFIX: &str = "PSW1";
 
 /// The shortest node address the code can carry (one length byte, ADR 0025
 /// section 2.4, value LV6).
-const MIN_ADDRESS_BYTES: usize = 1;
+pub(crate) const MIN_ADDRESS_BYTES: usize = 1;
 
 /// The longest node address the code can carry (a `u8` length, value LV6).
-const MAX_ADDRESS_BYTES: usize = 255;
+pub(crate) const MAX_ADDRESS_BYTES: usize = 255;
 
 /// The symbols per group of the display form.
 const DISPLAY_GROUP_SYMBOLS: usize = 4;
 
 /// The bytes of the payload that do not depend on the address: the length
-/// byte, the account, the fingerprint and the nonce.
+/// byte, the temporary id, the fingerprint and the nonce.
 const FIXED_PAYLOAD_BYTES: usize =
-    1 + ACCOUNT_ID_LEN + LINKING_FINGERPRINT_BYTES + LINKING_NONCE_BYTES;
-
-/// Why a code could not be read or built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum LinkingCodeError {
-    /// The text is not a valid linking code. It names no reason and carries no
-    /// part of the input (ADR 0025 section 2.4, parser rule 6).
-    #[error("this is not a valid linking code")]
-    NotALinkingCode,
-    /// The node address cannot go into a code: it is not a canonical multiaddr
-    /// of 1 to 255 bytes ending in `/p2p/<peer id>`.
-    #[error("the node address cannot be written into a linking code")]
-    InvalidNodeAddress,
-}
+    1 + LINKING_TEMPORARY_ID_LEN + LINKING_FINGERPRINT_BYTES + LINKING_NONCE_BYTES;
 
 /// The content of one invitation code.
 ///
 /// Public data except for the nonce, which `Debug` leaves out so that a log
 /// line never carries it. The nonce is the one secret of the code (ADR 0025
 /// section 2.8.3, N4): its field is a [`Zeroizing`] array, wiped when the code
-/// goes away, and the type is what a test holds (PS-960), not a hand-written
+/// goes away, and the type is what a test holds, not a hand-written
 /// `Drop`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LinkingCode {
     node_address: Multiaddr,
     node_peer_id: PeerId,
-    account_id: [u8; ACCOUNT_ID_LEN],
+    temporary_id: [u8; LINKING_TEMPORARY_ID_LEN],
     fingerprint: LinkingFingerprint,
     nonce: Zeroizing<[u8; LINKING_NONCE_BYTES]>,
 }
@@ -121,9 +89,9 @@ impl LinkingCode {
     /// [`LinkingCodeError::InvalidNodeAddress`] unless `node_address` is a
     /// multiaddr of 1 to 255 bytes in canonical form whose last component is
     /// `/p2p/<peer id>`.
-    pub fn new(
+    pub(crate) fn new_crypto(
         node_address: &str,
-        account_id: &AccountId,
+        temporary_id: &LinkingTemporaryId,
         fingerprint: LinkingFingerprint,
         nonce: [u8; LINKING_NONCE_BYTES],
     ) -> Result<Self, LinkingCodeError> {
@@ -131,10 +99,32 @@ impl LinkingCode {
         Ok(Self {
             node_address,
             node_peer_id,
-            account_id: *account_id.as_bytes(),
+            temporary_id: *temporary_id.as_bytes(),
             fingerprint,
             nonce: Zeroizing::new(nonce),
         })
+    }
+
+    /// Builds the code of one invitation from the bytes of the fingerprint of
+    /// the bundle.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingCodeError::InvalidNodeAddress`] unless `node_address` is a
+    /// multiaddr of 1 to 255 bytes in canonical form whose last component is
+    /// `/p2p/<peer id>`.
+    pub fn new(
+        node_address: &str,
+        temporary_id: &crate::identifiers::LinkingTemporaryId,
+        fingerprint: [u8; LINKING_FINGERPRINT_BYTES],
+        nonce: [u8; LINKING_NONCE_BYTES],
+    ) -> Result<Self, LinkingCodeError> {
+        // A `[u8; 32]` has the one length `from_bytes` accepts, so the refusal
+        // below cannot happen; `pigeon-crypto` offers no constructor from an
+        // array that cannot fail.
+        let fingerprint = LinkingFingerprint::from_bytes(&fingerprint)
+            .map_err(|_| LinkingCodeError::NotALinkingCode)?;
+        Self::new_crypto(node_address, temporary_id.as_crypto(), fingerprint, nonce)
     }
 
     /// Reads a code typed, pasted or scanned (the QR carries the same text).
@@ -208,18 +198,24 @@ impl LinkingCode {
         &self.node_peer_id
     }
 
-    /// The temporary `AccountId` the code names. It comes from the text and is
-    /// not trusted: the existing device compares it with the one it derives
-    /// from the fetched bundle.
+    /// The temporary id the code names. It comes from the text and is not
+    /// trusted: the existing device compares it with the one it derives from
+    /// the fetched bundle.
     #[must_use]
-    pub const fn account_id(&self) -> &[u8; ACCOUNT_ID_LEN] {
-        &self.account_id
+    pub const fn temporary_id(&self) -> &[u8; LINKING_TEMPORARY_ID_LEN] {
+        &self.temporary_id
     }
 
     /// The fingerprint of the bundle the code names.
     #[must_use]
-    pub const fn fingerprint(&self) -> &LinkingFingerprint {
+    pub(crate) const fn fingerprint_crypto(&self) -> &LinkingFingerprint {
         &self.fingerprint
+    }
+
+    /// The fingerprint of the bundle the code names.
+    #[must_use]
+    pub const fn fingerprint(&self) -> &[u8; LINKING_FINGERPRINT_BYTES] {
+        self.fingerprint.as_bytes()
     }
 
     /// The linking nonce (ADR 0025 section 2.1). It is secret from everyone
@@ -237,7 +233,7 @@ impl LinkingCode {
         // `canonical_address` bounded the length to 255, so it fits the byte.
         payload.push(u8::try_from(address.len()).unwrap_or(u8::MAX));
         payload.extend_from_slice(address);
-        payload.extend_from_slice(&self.account_id);
+        payload.extend_from_slice(&self.temporary_id);
         payload.extend_from_slice(self.fingerprint.as_bytes());
         payload.extend_from_slice(self.nonce.as_slice());
         payload
@@ -253,13 +249,13 @@ impl LinkingCode {
             return None;
         }
         let (address, rest) = rest.split_at(address_length);
-        let (account_id, rest) = rest.split_at(ACCOUNT_ID_LEN);
+        let (temporary_id, rest) = rest.split_at(LINKING_TEMPORARY_ID_LEN);
         let (fingerprint, nonce) = rest.split_at(LINKING_FINGERPRINT_BYTES);
         let (node_address, node_peer_id) = canonical_address(address)?;
         Some(Self {
             node_address,
             node_peer_id,
-            account_id: account_id.try_into().ok()?,
+            temporary_id: temporary_id.try_into().ok()?,
             fingerprint: LinkingFingerprint::from_bytes(fingerprint).ok()?,
             nonce: Zeroizing::new(nonce.try_into().ok()?),
         })
@@ -310,10 +306,12 @@ fn payload_after_prefix(symbols: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     crockford::decode(body)
 }
 
-/// The multiaddr of `bytes` and its final peer id, if `bytes` is 1 to 255
+/// The one canonical-form check of a node address in binary form, shared by the
+/// linking code and the contact card (`contact_card`): there is no second copy
+/// to drift apart. The multiaddr of `bytes` and its final peer id, if `bytes` is 1 to 255
 /// bytes, parses, re-encodes to exactly the same bytes and ends in `/p2p/<peer
 /// id>` (ADR 0025 section 2.4, LV6).
-fn canonical_address(bytes: &[u8]) -> Option<(Multiaddr, PeerId)> {
+pub(crate) fn canonical_address(bytes: &[u8]) -> Option<(Multiaddr, PeerId)> {
     if !(MIN_ADDRESS_BYTES..=MAX_ADDRESS_BYTES).contains(&bytes.len()) {
         return None;
     }

@@ -11,5 +11,9 @@ name = "pigeon-cli"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-sdk"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-client"
 version = "0.0.0"

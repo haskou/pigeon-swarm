@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The contact card, version 2: who to write to and where to reach them (ADR 0021 section 2.7, spec
+//! section 4.5). It names no mailbox, because a sender writes to a mailbox only with a grant, and a
+//! first message goes through the intro queue of the device.
+//!
+//! Layout, all lengths fixed or bounded before anything is read from them: `0x02 | account id (32)
+//! | count (1, 1..=4) | count x (length (u16 BE, 1..=255) | multiaddr)`. Each multiaddr is in
+//! binary form, re-encodes to the same bytes and ends in `/p2p/<peer id>` (the check of
+//! [`crate::linking_code`]), so one card has one encoding; a peer id appears once and nothing
+//! follows the last address. The addresses are the nodes where the device publishes its bundle and
+//! holds its intro queue; the first also holds the registered mailbox.
+//!
+//! The account id is a claim: the sender resolves the account through the directory of a card node
+//! and proves that the `IdentityDoc` it is served hashes to the claim before it trusts anything
+//! (`resolve_claimed_account`). Nothing here echoes the input in an error.
+
+use libp2p_identity::PeerId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+
+use crate::{
+    error::SdkError,
+    linking_code::{MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address},
+};
+
+/// The version byte of this layout.
+const CARD_VERSION: u8 = 2;
+
+/// The most node addresses one card names.
+pub const MAX_CARD_NODES: usize = 4;
+
+/// The bytes of one address length field.
+const LENGTH_FIELD_BYTES: usize = 2;
+
+/// The bytes before the addresses: version, account id, count.
+const FIXED_BYTES: usize = 1 + ACCOUNT_ID_LEN + 1;
+
+/// The largest card: the fixed part and [`MAX_CARD_NODES`] addresses of the
+/// longest size, each with its length field (ADR 0021 section 2.7). Derived from
+/// the bounds, so it cannot drift from them.
+pub const MAX_CARD_BYTES: usize =
+    FIXED_BYTES + MAX_CARD_NODES * (LENGTH_FIELD_BYTES + MAX_ADDRESS_BYTES);
+
+/// Why a card could not be built or read. Every variant is a fixed text with no
+/// byte of the input in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ContactCardError {
+    /// Larger than [`MAX_CARD_BYTES`]; refused before the version is read.
+    #[error("the contact card is too large")]
+    TooLarge,
+    /// Shorter than its own header says.
+    #[error("the contact card is truncated")]
+    Truncated,
+    /// The version byte is not 2 (a card of version 1 is refused too).
+    #[error("the contact card has an unknown version")]
+    UnknownVersion,
+    /// The count of node addresses is not 1 to 4.
+    #[error("the contact card names no node or too many")]
+    InvalidCount,
+    /// An address length is not 1 to 255.
+    #[error("the contact card has a node address of an invalid length")]
+    InvalidAddressLength,
+    /// An address is not canonical or does not end in `/p2p/<peer id>`.
+    #[error("the contact card has an invalid node address")]
+    InvalidAddress,
+    /// Two addresses name the same peer id.
+    #[error("the contact card names one node twice")]
+    DuplicateNode,
+    /// A byte follows the last address.
+    #[error("the contact card has bytes after its last address")]
+    TrailingBytes,
+}
+
+/// One node of a card: its address in the form the transport dials, and the peer
+/// id the address ends in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardNode {
+    text: String,
+    binary: Vec<u8>,
+    peer_id: PeerId,
+}
+
+/// A device's public card. Public data; no secret in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactCard {
+    account_id: [u8; ACCOUNT_ID_LEN],
+    nodes: Vec<CardNode>,
+}
+
+impl ContactCard {
+    /// A card for `account_id` at `node_addresses`, each a multiaddr in text
+    /// form ending in `/p2p/<peer id>`.
+    ///
+    /// # Errors
+    /// [`ContactCardError::InvalidCount`] for no address or more than four;
+    /// [`ContactCardError::InvalidAddress`] for an address that is not
+    /// canonical, has no `/p2p` tail or is too long;
+    /// [`ContactCardError::DuplicateNode`] for one peer id twice.
+    pub(crate) fn new_crypto(
+        account_id: &AccountId,
+        node_addresses: &[String],
+    ) -> Result<Self, ContactCardError> {
+        let mut nodes = Vec::with_capacity(node_addresses.len());
+        for text in node_addresses {
+            let (address, peer_id) = crate::linking_code::check_node_address(text)
+                .map_err(|_| ContactCardError::InvalidAddress)?;
+            nodes.push(CardNode {
+                text: address.to_string(),
+                binary: address.to_vec(),
+                peer_id,
+            });
+        }
+        Self::checked(*account_id.as_bytes(), nodes)
+    }
+
+    /// A card for `account_id` at `node_addresses`, each a multiaddr in text
+    /// form ending in `/p2p/<peer id>`.
+    ///
+    /// # Errors
+    /// [`ContactCardError::InvalidCount`] for no address or more than four;
+    /// [`ContactCardError::InvalidAddress`] for an address that is not
+    /// canonical, has no `/p2p` tail or is too long;
+    /// [`ContactCardError::DuplicateNode`] for one peer id twice.
+    pub fn new(
+        account_id: &crate::identifiers::AccountId,
+        node_addresses: &[String],
+    ) -> Result<Self, ContactCardError> {
+        Self::new_crypto(account_id.as_crypto(), node_addresses)
+    }
+
+    /// The count and duplicate rules, shared by the writer and the reader.
+    fn checked(
+        account_id: [u8; ACCOUNT_ID_LEN],
+        nodes: Vec<CardNode>,
+    ) -> Result<Self, ContactCardError> {
+        if nodes.is_empty() || nodes.len() > MAX_CARD_NODES {
+            return Err(ContactCardError::InvalidCount);
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            if nodes[..index]
+                .iter()
+                .any(|earlier| earlier.peer_id == node.peer_id)
+            {
+                return Err(ContactCardError::DuplicateNode);
+            }
+        }
+        Ok(Self { account_id, nodes })
+    }
+
+    /// The account the card claims, as bytes: a claim until the directory proves
+    /// it (see the module documentation).
+    #[must_use]
+    pub const fn account_bytes(&self) -> &[u8; ACCOUNT_ID_LEN] {
+        &self.account_id
+    }
+
+    /// The node addresses, in card order, as the transport dials them.
+    pub fn node_addresses(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().map(|node| node.text.as_str())
+    }
+
+    /// The bytes to hand out.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(MAX_CARD_BYTES);
+        bytes.push(CARD_VERSION);
+        bytes.extend_from_slice(&self.account_id);
+        // The count is at most four and an address at most 255 bytes: both were
+        // checked when the card was made or read, so these conversions hold.
+        bytes.push(u8::try_from(self.nodes.len()).unwrap_or(u8::MAX));
+        for node in &self.nodes {
+            let length = u16::try_from(node.binary.len()).unwrap_or(u16::MAX);
+            bytes.extend_from_slice(&length.to_be_bytes());
+            bytes.extend_from_slice(&node.binary);
+        }
+        bytes
+    }
+
+    /// Reads a card received from outside. The order of the checks is the rule:
+    /// the size cap first, then the version, the count, each address length
+    /// before the address is sliced, the canonical form, the duplicates and the
+    /// end of the card.
+    ///
+    /// # Errors
+    /// The first [`ContactCardError`] in that order.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ContactCardError> {
+        if bytes.len() > MAX_CARD_BYTES {
+            return Err(ContactCardError::TooLarge);
+        }
+        let (header, mut rest) = bytes
+            .split_at_checked(FIXED_BYTES)
+            .ok_or(ContactCardError::Truncated)?;
+        if header[0] != CARD_VERSION {
+            return Err(ContactCardError::UnknownVersion);
+        }
+        let count = usize::from(header[FIXED_BYTES - 1]);
+        if count == 0 || count > MAX_CARD_NODES {
+            return Err(ContactCardError::InvalidCount);
+        }
+        let mut account_id = [0_u8; ACCOUNT_ID_LEN];
+        account_id.copy_from_slice(&header[1..=ACCOUNT_ID_LEN]);
+        let mut nodes = Vec::with_capacity(count);
+        for _ in 0..count {
+            let (length_field, after) = rest
+                .split_at_checked(LENGTH_FIELD_BYTES)
+                .ok_or(ContactCardError::Truncated)?;
+            let length = usize::from(u16::from_be_bytes([length_field[0], length_field[1]]));
+            if !(MIN_ADDRESS_BYTES..=MAX_ADDRESS_BYTES).contains(&length) {
+                return Err(ContactCardError::InvalidAddressLength);
+            }
+            let (binary, after) = after
+                .split_at_checked(length)
+                .ok_or(ContactCardError::Truncated)?;
+            let (address, peer_id) =
+                canonical_address(binary).ok_or(ContactCardError::InvalidAddress)?;
+            nodes.push(CardNode {
+                text: address.to_string(),
+                binary: binary.to_vec(),
+                peer_id,
+            });
+            rest = after;
+        }
+        let card = Self::checked(account_id, nodes)?;
+        if !rest.is_empty() {
+            return Err(ContactCardError::TrailingBytes);
+        }
+        Ok(card)
+    }
+}
+
+/// The nodes of a card by role: the one place that
+/// tells the node of the mailbox from the intro nodes, for the send and for
+/// adding a contact.
+pub(crate) struct CardNodes<'a> {
+    /// The first node: the one that keeps the mailbox, where a `Put` goes.
+    pub(crate) mailbox: &'a str,
+    /// The nodes of the directory, the bundle and the intro queue: every node
+    /// after the first when the card has two or more, the one node otherwise.
+    pub(crate) intro: &'a [&'a str],
+}
+
+impl<'a> CardNodes<'a> {
+    /// The roles of `addresses`, the node addresses of a card in card order.
+    ///
+    /// # Errors
+    /// [`SdkError::NoNodeAddress`] for no address (a card always names one).
+    pub(crate) fn of(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
+        let mailbox = addresses.first().ok_or(SdkError::NoNodeAddress)?;
+        let intro = addresses.get(1..).filter(|rest| !rest.is_empty());
+        Ok(Self {
+            mailbox,
+            intro: intro.unwrap_or(addresses),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

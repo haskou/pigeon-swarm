@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `*lock` as mutable more than once at a time
+  --> tests/key_files_ui/fail/staging_promotion_two_at_once.rs:9:18
+   |
+ 8 |     let first = lock.staging_promotion();
+   |                 ---- first mutable borrow occurs here
+ 9 |     let second = lock.staging_promotion();
+   |                  ^^^^ second mutable borrow occurs here
+10 |     let _ = PlatformFiles.promote_staging(first);
+   |                                           ----- first borrow later used here

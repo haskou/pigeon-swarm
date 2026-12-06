@@ -1,0 +1,16 @@
+error[E0624]: method `send_sibling_grants` is private
+ --> tests/ui/fail/profile_send_sibling_grants_is_crate_private.rs:6:22
+  |
+6 |       let _ = Profile::send_sibling_grants::<C>;
+  |                        ^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/sibling_grant_send.rs
+  |
+  | /     pub(crate) async fn send_sibling_grants<C: NodeConnector + DirectoryConnector>(
+  | |         &self,
+  | |         account: &DeviceAccount,
+  | |         connector: &C,
+... |
+  | |         clock: Arc<dyn Clock>,
+  | |     ) -> Result<SiblingReport, SdkError> {
+  | |________________________________________- private method defined here

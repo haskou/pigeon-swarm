@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device authentication key (spec §3.2, consumed by PS-082).
+//! The device authentication key (spec section 3.2): a Curve25519 pair per
+//! device, separate from the account identity, that signs mailbox challenges
+//! with `XEdDSA`. The public half travels in the `DeviceList`; the private half
+//! never leaves the device, is not derived from the seed, and is persisted only
+//! sealed (`crate::local_protection::device_key_wrap`).
 //!
-//! Each device owns a Curve25519 key pair, separate from the account identity,
-//! that signs mailbox challenges with `XEdDSA`. The public half travels in the
-//! `DeviceList`; any node can verify with it. The private half never leaves
-//! the device and is not derived from the seed. It is persisted only sealed
-//! under the root key (`crate::local_protection::device_key_wrap`).
-//!
-//! **Two constructors (ADR 0013 row 9, card PS-750).** A profile's own key is
-//! made while the profile is unlocked, so the root key is in hand:
-//! [`DeviceAuthKey::generate_hedged`] hedges the 32 bytes with the client hedge
-//! key `HK` (ADR 0013 section 3.2), and the key stays unpredictable if either
-//! the operating system generator or `HK` is good. A stored key comes back
-//! through [`DeviceAuthKey::open_sealed`], which decrypts straight into the
-//! key block inside this file, so no writable key block ever leaves it. There
-//! is no other way to build the type: its field is private to this file.
-//!
-//! **OS-only keys are other types.** A key made when no profile is unlocked is
-//! never a device's key: the temporary device key of a linking bundle is a
-//! [`TemporaryDeviceAuthKey`] (ADR 0025 section 2.1, ADR 0013 row 16), with no
-//! conversion into this type and no sealing, and a constant-work stand-in is
-//! only a public key, [`DeviceAuthPublicKey::stand_in`], whose private half is
-//! dropped here. Tests outside this crate draw keys through
-//! `DeviceAuthKey::generate_for_tests`, compiled only with the `test-support`
-//! feature.
-//!
-//! [`TemporaryDeviceAuthKey`]: crate::identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey
+//! Two constructors (ADR 0013 row 9): [`DeviceAuthKey::generate_hedged`] hedges
+//! with `HK` while the profile is unlocked, and [`DeviceAuthKey::open_sealed`]
+//! decrypts into the key block of this file; the field is private to this file.
+//! OS-only keys are other types, never converted into this one: the
+//! `TemporaryDeviceAuthKey` of linking (ADR 0025 section 2.1, row 16) and
+//! [`DeviceAuthPublicKey::stand_in`]. Tests elsewhere use `generate_for_tests`
+//! (`test-support`). Notes: ADR 0013 section 3.9, `device_auth.rs`.
 
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
@@ -54,7 +40,7 @@ pub const DEVICE_ADDRESS_HASH_LEN: usize = 32;
 /// block (`local_protection::seal::open_device_key_into`). Its field is private
 /// to this file, so only [`DeviceAuthKey::open_sealed`] can use that opener:
 /// no other module of the crate decrypts a record sealed under the root key
-/// outside `local_protection` (card PS-750).
+/// outside `local_protection`.
 pub(crate) struct SealedKeyOpening(());
 
 /// The private half of a device authentication key pair.
@@ -83,7 +69,7 @@ impl DeviceAuthKey {
     /// `R`: the same seed gives the same root key and the same `HK`, and a
     /// device list refuses a key it ever listed, so a repeated key would make
     /// a linking retry, a re-link after removal and a recovery after a wipe
-    /// fail every time (audit finding AUD-CRY L5, card PS-746). A virtual
+    /// fail every time. A virtual
     /// machine resumed twice repeats the context too (residual risk R4, ADR
     /// 0013 section 6).
     ///
@@ -125,7 +111,7 @@ impl DeviceAuthKey {
     /// (`local_protection::seal`), and the value is returned only when the
     /// AES-256-GCM tag verifies; on a bad tag the block is dropped, and so
     /// wiped, before the error leaves. No caller ever gets a writable key
-    /// block (security-lead finding R1 on PS-743).
+    /// block.
     ///
     /// # Errors
     ///
@@ -151,7 +137,7 @@ impl DeviceAuthKey {
     /// A key from the operating system generator alone, for tests only:
     /// compiled for the unit tests of this crate and with the `test-support`
     /// feature, which a product build never enables (`tools/guards` rule
-    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `crypto-test-support`, `tools/dev/product-member-check.sh` and
     /// `tools/dev/product-artifact-check.sh`).
     ///
     /// # Errors
@@ -179,7 +165,7 @@ impl DeviceAuthKey {
 /// `block`, with the process state given so a test can use its own start time
 /// and counter. A free function on purpose: it writes only a plain block and
 /// builds no key, so [`DeviceAuthKey::generate_hedged`] stays the only
-/// constructor of a hedged key (PS-750: the type's field is private to this
+/// constructor of a hedged key (the type's field is private to this
 /// file, whose content is held by its reviewed digest in
 /// `tests/capability_files.txt`).
 ///
@@ -304,14 +290,13 @@ mod tests {
     use super::*;
     use crate::random::process_context::ProcessContext;
     use crate::random::tests::{counting, derive_with, kat, with_planted_r};
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// Binds the hand-written marker to the real field type, like the other
     /// secret types.
     #[test]
     fn device_auth_key_is_zeroize_on_drop_heap_storage() {
-        const _: fn(DeviceAuthKey) -> CurvePrivateKey = |key| key.0;
+        const _: fn(DeviceAuthKey) -> CurvePrivateKey = |DeviceAuthKey(private_key)| private_key;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<DeviceAuthKey>();
         assert_eq!(size_of::<DeviceAuthKey>(), size_of::<usize>());
@@ -362,7 +347,7 @@ mod tests {
     }
 
     /// The same rule as for identity signatures: `s + L` verifies in
-    /// libsignal but is refused here (security-lead finding on PS-020).
+    /// libsignal but is refused here.
     #[test]
     fn a_signature_with_the_group_order_added_is_refused() {
         let key = DeviceAuthKey::generate_for_tests().expect("random");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-934: `pigeon-cli` runs the ADR 0013 section 3.7 start-up health check of
-//! the random generator, right after core dumps are disabled and before
-//! anything else.
+//! `pigeon-cli` runs the ADR 0013 section 3.7 start-up health check of the
+//! random generator, right after core dumps are disabled and before anything
+//! else.
 //!
 //! The binary under test is the real `pigeon-cli`; there is no seam in it. A
 //! bad generator is planted from outside: `planted_generator.rs` is compiled
@@ -13,12 +13,13 @@
 //! every command line, also `--help`, stops at it.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod test_files;
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     fs,
     io::Write as _,
@@ -36,7 +37,7 @@ const SIGABRT: i32 = 6;
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 /// A value that must never appear in the output.
-const KEY_LOG_PATH: &str = "/tmp/pigeon-ps934-keys.log";
+const KEY_LOG_PATH: &str = "/tmp/pigeon-cli-generator-check-keys.log";
 
 /// The planted generator, built into a directory that lives as long as this.
 struct Plant {
@@ -89,7 +90,7 @@ fn cli(plant: &Plant, mode: &str) -> Command {
         .env_remove("SSLKEYLOGFILE")
         .env("NO_COLOR", "1")
         .env("LD_PRELOAD", &plant.library)
-        .env("PIGEON_PS934_PLANT_MODE", mode);
+        .env("PIGEON_PLANT_MODE", mode);
     command
 }
 
@@ -170,7 +171,10 @@ fn the_generator_check_runs_before_the_key_log_guard() {
     assert_refused_by_the_generator_check(&output, "zero with a key log");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("SSLKEYLOGFILE"), "{stderr}");
-    assert!(!stderr.contains(KEY_LOG_PATH), "the value is never printed");
+    log_forms::assert_no_leaks(
+        &stderr,
+        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+    );
 }
 
 #[test]
@@ -182,7 +186,7 @@ fn the_generator_check_runs_after_core_dumps_are_disabled() {
     let record = plant.directory.path().join("dumpable");
     let mut command = cli(&plant, "zero");
     command
-        .env("PIGEON_PS934_PLANT_DUMPABLE_OUT", &record)
+        .env("PIGEON_PLANT_DUMPABLE_OUT", &record)
         .arg("--help");
 
     let output = run(command, b"");

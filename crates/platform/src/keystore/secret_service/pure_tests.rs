@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The checks of the adapter that run before any socket opens (holder cases P2 to
-//! P7): each test points the adapter at a listener that must stay silent, so an
+//! The checks of the adapter that run before any socket opens: each test points the
+//! adapter at a listener that must stay silent, so an
 //! answer that came from the bus would show as a queued connection.
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixListener;
-use std::process::Command;
 use std::thread;
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
@@ -68,7 +67,7 @@ fn malformed_locators() -> [KeyLocator; 5] {
         KeyLocator::new(b"another-prefix:0000000000000000000000000000000000000000".to_vec()),
         KeyLocator::new(vec![0xff; 56]),
         KeyLocator::new(vec![b'a'; 4096]),
-        // The 40-digit layout of card PS-839, which no product caller ever stored.
+        // The 40-digit layout, which no product caller ever stored.
         KeyLocator::new([b"pigeon-swarm-t1:".as_slice(), &[b'0'; 40]].concat()),
     ]
 }
@@ -87,6 +86,19 @@ fn a_canonical_locator() -> KeyLocator {
 fn a_name_of_another_boot() -> ItemName {
     let this_boot = BootTag::of_this_boot().expect("a canonical boot id");
     ItemName::prepared(&this_boot.another_boot(), &StoreTag::new_unique(&this_boot))
+}
+
+/// ADR 0008 section 2.10: a locator is the fixed prefix and the name; the digits of
+/// a name without the prefix, or with another prefix, are no locator.
+#[test]
+fn a_name_without_the_locator_prefix_is_no_locator() {
+    let name = a_canonical_name();
+    let digits = name.as_str().as_bytes();
+    let other_prefix = [b"pigeon-swarm-t2:".as_slice(), digits].concat();
+
+    assert!(ItemName::from_locator(&name.to_locator()).is_some());
+    assert_eq!(ItemName::from_locator(digits), None);
+    assert_eq!(ItemName::from_locator(&other_prefix), None);
 }
 
 #[test]
@@ -234,7 +246,7 @@ fn refuse_every_new_thread() {
 #[test]
 fn a_thread_the_os_refuses_is_temporary_and_never_a_panic() {
     if std::env::var_os(THREAD_LIMIT_CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().expect("the test binary"))
+        let output = crate::test_files::command(std::env::current_exe().expect("the test binary"))
             .args([
                 "--exact",
                 "keystore::secret_service::pure_tests::a_thread_the_os_refuses_is_temporary_and_never_a_panic",

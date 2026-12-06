@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! libsignal's `PreKeyBundle`, built from and read into the key newtypes
-//! (PS-785). Nothing outside this module calls the bundle constructor or a
+//! libsignal's `PreKeyBundle`, built from and read into the key newtypes.
+//! Nothing outside this module calls the bundle constructor or a
 //! getter that returns a key.
 
 use libsignal_protocol::{IdentityKey, KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId};

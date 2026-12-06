@@ -1,0 +1,15 @@
+error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+  --> tests/ui/fail/publish_record_without_a_permit.rs:11:10
+   |
+11 |         .publish_record(RecordKind::DeviceList, record)
+   |          ^^^^^^^^^^^^^^-------------------------------- argument #3 of type `SendPermit<'_>` is missing
+   |
+note: method defined here
+  --> src/directory.rs
+   |
+   |     pub async fn publish_record(
+   |                  ^^^^^^^^^^^^^^
+help: provide the argument
+   |
+11 |         .publish_record(RecordKind::DeviceList, record, /* SendPermit<'_> */)
+   |                                                       ++++++++++++++++++++++

@@ -1,40 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLCipher` database key, wrapped under the root key (spec §3.3: the
-//! root key "wraps the key of the `SQLCipher` database"; producer decision D2
-//! on PS-021).
+//! The `SQLCipher` database key, wrapped under the root key (spec section 3.3;
+//! ADR 0002 section 2.11): 32 bytes from the OS CSPRNG once per profile, 61
+//! bytes wrapped, AAD `pigeon.store.sqlcipher.v1` and version.
 //!
-//! ```text
-//! database key    = 32 bytes from the OS CSPRNG, made once per profile
-//! wrapped form    = version (1) ‖ nonce (12) ‖ sealed key (32) ‖ GCM tag (16)   61 bytes
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.sqlcipher.v1" ‖ version
-//! ```
-//!
-//! The database key is independent of how the root key is protected: a
-//! password change, a raise or a new factor re-wraps the root key only, and
-//! the wrapped database key and the database file stay as they are. The AAD
-//! names the purpose (registered in ADR 0001 section 2.3, amendment A9), so this
-//! ciphertext cannot be taken for any other wrap under the same root key.
-//!
-//! [`DatabaseKey`] is a secret type: zeroized on drop, no `Debug`,
+//! The database key is independent of how the root key is protected: a password
+//! change, a raise or a new factor re-wraps the root key only. The AAD names
+//! the purpose (ADR 0001 section 2.3, amendment A9), so this ciphertext is no
+//! other wrap. [`DatabaseKey`] is a secret type: zeroized on drop, no `Debug`,
 //! `Display`, `Clone`, `Serialize` or bytes getter. It leaves only as the
-//! `SQLCipher` `PRAGMA key` statement, built in a zeroizing buffer and lent to
-//! the caller's closure ([`DatabaseKey::with_sqlcipher_key_statement`]).
-//! `SQLCipher` copies the statement into its own memory (SQLite's parser and
-//! the codec's key context); it wipes those copies only when its process-wide
-//! `cipher_memory_security` is on, so `pigeon-store` switches that on, and
-//! checks it, before it runs this statement on any connection (review
-//! SL-R-PS021 finding 1).
+//! `PRAGMA key` statement in a zeroizing buffer lent to a closure
+//! ([`DatabaseKey::with_sqlcipher_key_statement`]); `pigeon-store` switches on
+//! and checks `cipher_memory_security` first, so `SQLCipher` wipes its copies.
+//! Notes: ADR 0002 section 2.12.2, `local_protection/database_key.rs`.
 
+use sha2::Sha256;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::RootKey;
 use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
+use super::record_tag::{RECORD_SET_INFO, RECORD_TAG_INFO, RecordKeys};
 use super::seal::{self, DatabaseKeyRead, database_key_aad};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::secret::Secret;
+use crate::version_window::VersionWindow;
 
 /// The newest format version of the wrapped database key: the one the writer
 /// writes and the highest the reader accepts (ADR 0012 AG4).
@@ -43,7 +33,9 @@ pub(super) const FORMAT_VERSION: u8 = 1;
 /// up, by a decision-log row and a release note (ADR 0012 AG3). The
 /// coexistence window of v1 is `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 /// Length of the database key (an AES-256 key for `SQLCipher`'s raw-key mode).
 const DATABASE_KEY_LEN: usize = ROOT_KEY_LEN;
 /// `PRAGMA key = "x'` before the 64 hex digits.
@@ -55,8 +47,7 @@ const STATEMENT_LEN: usize = STATEMENT_PREFIX.len() + 2 * DATABASE_KEY_LEN + STA
 
 /// The permission of [`open_database_key`] to open a database key under the root
 /// key (`seal::open_database_key_into`). Its field is private to this file, so
-/// no other module of the crate opens one (card PS-863, the pattern of
-/// `device_auth::SealedKeyOpening`).
+/// no other module of the crate opens one (the pattern of `device_auth::SealedKeyOpening`).
 pub(super) struct DatabaseKeyOpening(());
 
 /// The key of the `SQLCipher` database. A secret type (see the module docs).
@@ -86,7 +77,7 @@ impl WrappedDatabaseKey {
         let Some(&version) = bytes.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let bytes: [u8; Self::LEN] = bytes
             .try_into()
             .map_err(|_| LocalProtectionError::Malformed)?;
@@ -138,7 +129,7 @@ impl DatabaseKey {
     /// Whatever `apply` returns, and [`LocalProtectionError::Internal`]
     /// (converted into `E`) if the statement were not valid text, in which
     /// case `apply` is never called: an empty or partial statement would open
-    /// the database unkeyed (code review CR-PS021).
+    /// the database unkeyed.
     pub fn with_sqlcipher_key_statement<E: From<LocalProtectionError>>(
         &self,
         apply: impl FnOnce(&str) -> Result<(), E>,
@@ -158,6 +149,32 @@ impl DatabaseKey {
         apply(text)
     }
 
+    /// The two keys of the record layer of the store (ADR 0002 section 2.12):
+    /// one HKDF-SHA256 extract of this key with no salt, then two expands,
+    /// `pigeon.store.record-tag.v1` for the tag key and
+    /// `pigeon.store.record-set.v1` for the record-set key, 32 bytes each,
+    /// written in place. The database key itself stays `SQLCipher`'s raw key;
+    /// the two labels keep the derived keys apart from it and from each other.
+    ///
+    /// # Errors
+    ///
+    /// [`LocalProtectionError::Internal`] never in practice (32 bytes is a
+    /// valid HKDF length); typed so that nothing panics.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "this file alone reads the database key bytes; the record keys of ADR 0002 section 2.12 derive from them here"
+    )]
+    pub fn record_keys(&self) -> Result<RecordKeys, LocalProtectionError> {
+        let mut keys = RecordKeys::zeroed();
+        let derivation = hkdf::Hkdf::<Sha256>::new(None, self.0.expose());
+        let (tag_key, set_key) = keys.fill_in_place();
+        derivation
+            .expand(RECORD_TAG_INFO, tag_key)
+            .and_then(|()| derivation.expand(RECORD_SET_INFO, set_key))
+            .map_err(|_| LocalProtectionError::Internal)?;
+        Ok(keys)
+    }
+
     /// The bytes, for the sealer alone: only `seal.rs` can make the permission.
     pub(super) fn read(&self, _permission: DatabaseKeyRead) -> &[u8; DATABASE_KEY_LEN] {
         self.0.expose()
@@ -166,10 +183,19 @@ impl DatabaseKey {
     fn zeroed() -> Self {
         Self(Secret::zeroed())
     }
+
+    /// A database key of known bytes, for the known-answer tests of the
+    /// record keys. Compiled for the tests only.
+    #[cfg(test)]
+    pub(super) fn from_test_bytes(bytes: [u8; DATABASE_KEY_LEN]) -> Self {
+        let mut key = Self::zeroed();
+        key.0.fill_in_place().copy_from_slice(&bytes);
+        key
+    }
 }
 
 /// An upper-case hex digit of `nibble` (0 to 15), without a branch or a
-/// table lookup on the secret value (review SL-R-PS021 INFO): `9 - nibble`
+/// table lookup on the secret value: `9 - nibble`
 /// wraps for 10 to 15, so its top bit adds the 7 between `'9' + 1` and `'A'`.
 const fn hex_digit(nibble: u8) -> u8 {
     let letter = (9_u8.wrapping_sub(nibble) >> 7) & 1;
@@ -239,21 +265,10 @@ pub fn open_database_key(
     Ok(database_key)
 }
 
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     fn statement(key: &DatabaseKey) -> String {
         let mut captured = String::new();
@@ -307,16 +322,6 @@ mod tests {
             text[16..80]
                 .bytes()
                 .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
-        );
-    }
-
-    /// The AAD binds the purpose (the refusal of another label is the kind-swap
-    /// tests of the other record types).
-    #[test]
-    fn the_purpose_string_is_part_of_the_aad() {
-        assert_eq!(
-            &database_key_aad(FORMAT_VERSION)[..25],
-            b"pigeon.store.sqlcipher.v1"
         );
     }
 
@@ -389,11 +394,10 @@ mod tests {
         assert_eq!(version_error(&[]), Some(LocalProtectionError::Malformed));
     }
 
-    /// Review SL-R-PS021 finding 2: the marker is bound to the field type.
+    /// The marker is bound to the field type.
     #[test]
     fn database_key_is_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(DatabaseKey) -> Secret<[u8; DATABASE_KEY_LEN]> = |key| key.0;
+        const _: fn(DatabaseKey) -> Secret<[u8; DATABASE_KEY_LEN]> = |DatabaseKey(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; DATABASE_KEY_LEN]>>();
         assert_zeroize_on_drop::<DatabaseKey>();
         assert_eq!(DATABASE_KEY_LEN, 32);

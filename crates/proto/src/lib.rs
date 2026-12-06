@@ -1,52 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Versioned network types (protobuf via `prost`), shared by node and client.
-//!
 //! Every type that arrives from the network is size-checked here, before any
-//! other code sees it (spec §4.5 and the handbook rule "everything from the
-//! network is validated against size limits before processing").
+//! other code sees it (spec section 4.5).
 //!
-//! Module graph, without cycles: `limits` ← `error` ← `mailbox_id` ←
-//! [`challenge`] ← [`mailbox`]. The first three are crate-private; their items
-//! are public through re-exports in [`challenge`] and [`mailbox`]. [`mailbox`]
-//! no longer holds a protocol: `/pigeon/mailbox/0` was retired and removed
-//! (PS-585, ADR 0021 §2.12), and only the shared [`mailbox::MailboxId`] stays.
-//!
-//! [`identity_records`] holds the identity records of spec §3.1 (`IdentityDoc`,
-//! `DeviceList`, `Profile`): their signing domains, the canonical bytes the
-//! identity signs and their protobuf form (PS-020). It depends on nothing
-//! else in the crate.
-//!
-//! [`directory`] holds the messages of `/pigeon/directory/0` that a device
-//! signs with its authentication key (ADR 0014: the static device bundle and
-//! the one-time prekey batch), their signing domains and caps (PS-310). It
-//! depends only on [`identity_records`] for the shared lengths.
-//!
-//! [`mailbox_v1`] holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
-//! the only mailbox protocol: the registration record, the write proof,
-//! challenges with a purpose and the intro requests. It depends only on the
-//! shared modules.
-//!
-//! [`one_body`] holds the check, run before protobuf reads anything, that a
-//! `oneof` envelope is one canonical body field. It is shared by the
-//! `/pigeon/mailbox/1` request decoder and the `/pigeon/directory/0` decoders
-//! of `pigeon-net` (PS-834) and depends on nothing in the crate.
-//!
-//! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
-//! signing domain and the 190 bytes the initiating device signs (PS-481).
-//!
-//! `signing_domains` (tests only) is the registry of the domain prefixes signed
-//! with the device auth key and checks that no two are prefix-related (ADR 0001
-//! §2.3, addendum A4).
+//! Modules: [`mailbox_id`] and [`challenge`] (over the crate-private `limits`
+//! and `error`, no cycle); [`identity_records`], the records of spec section
+//! 3.1, their domains and signed bytes; [`handle_entry`], the username record
+//! of spec section 3.6.4; [`directory`], `/pigeon/directory/0`
+//! (ADR 0014); [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
+//! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
+//! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
+//! 2.6); [`payload_envelope`] (ADR 0012 section 10.2 row V21); and
+//! `signing_domains` (tests only), the registry check that no two signing
+//! domains are equal or prefix-related, across every signing key: the device
+//! auth key, the account identity key, the node key, the mailbox key and the
+//! mailbox write key (ADR 0001 section 2.3, A4). The module graph: ADR
+//! 0011 section 2.6.8, `crates/proto/src/lib.rs`.
 
 pub mod challenge;
 pub mod directory;
 mod error;
+pub mod handle_entry;
 pub mod identity_records;
 mod limits;
-pub mod mailbox;
-mod mailbox_id;
+pub mod mailbox_id;
 pub mod mailbox_v1;
 pub mod one_body;
+pub mod payload_envelope;
 pub mod session_binding;
 #[cfg(test)]
 mod signing_domains;

@@ -1,0 +1,10 @@
+error[E0624]: method `account` is private
+ --> tests/ui/fail/device_account_lends_no_core_account.rs:7:20
+  |
+7 |     let _ = handle.account();
+  |                    ^^^^^^^ private method
+  |
+ ::: src/device_account.rs
+  |
+  |     pub(crate) const fn account(&self) -> &Account {
+  |     ---------------------------------------------- private method defined here

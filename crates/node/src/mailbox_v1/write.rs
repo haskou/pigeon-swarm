@@ -1,41 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The write check of `Put` on `/pigeon/mailbox/1` (ADR 0021 section 2.5): what
-//! the node verifies before it stores a blob, in the order the ADR fixes,
-//! cheap before expensive and nothing stored before the proof verified.
+//! The write check of `Put` on `/pigeon/mailbox/1` (ADR 0021 section 2.5): what the node
+//! verifies before it stores a blob, cheap before expensive, nothing stored before the proof
+//! verified. The codec did the size cap and canonical decode; [`WriteService::put`] does the rest:
 //!
-//! The wire layer (`pigeon-proto`, the codec) has already done steps 2 and 3:
-//! the size cap before decoding, the blob size (the cap only, until the outer
-//! pad of PS-033 criterion 3 makes it exactly a bucket) and the canonical
-//! decode. [`WriteService::put`] does the rest:
+//! 1. the replica flag (`INVALID` without replica treatment);
+//! 2. the timestamp window, answered with the node's time;
+//! 3. the registration, then the digest and signature under the *current* write key;
+//! 4. the replay checks (confirmed digest answered as applied, a stale timestamp `DENIED`);
+//! 5. the quota, then the store with the 72-byte proof.
 //!
-//! - **Step 1, replica flag.** The flag on a connection without replica treatment is
-//!   `INVALID`, before anything else.
-//! - **Step 4, timestamp.** More than `W` ahead is refused everywhere; more than `W`
-//!   behind unless the request has replica treatment. The answer carries the
-//!   node's time (it reveals the clock and nothing about any mailbox).
-//! - **Step 5, registration.** An unknown mailbox (or one with only a tombstone) is
-//!   answered exactly like a bad proof: `DENIED`.
-//! - **Step 6, digest and signature** under the *current* write key of the
-//!   registration. A superseded key, another mailbox, another blob and
-//!   another timestamp are all `DENIED`.
-//! - **Step 7, replay.** Without replica treatment a timestamp below the mailbox's
-//!   confirm floor is `DENIED` (the floor is for clients only); a digest in the
-//!   confirmed set is `DENIED` with or without it; a digest the mailbox holds
-//!   is answered as applied and stores nothing (the sender's own retry).
-//! - **Step 8, quota** (per-mailbox blob cap and the node quota; nothing is deleted),
-//!   then the store, with the 72-byte proof.
+//! An unknown mailbox, a tombstone, a superseded key and a bad proof are all `DENIED`, so a
+//! prober learns nothing; an unknown mailbox is checked against a stand-in key (same cost).
 //!
-//! The answer is the same for everyone who does not hold the write key
-//! (steps 5 to 7), so it does not tell a prober whether a mailbox exists or
-//! where its floor is. The work is the same too: an unknown mailbox is
-//! checked, after the hash, against a stand-in write key whose private half
-//! nobody holds, so it costs what a bad proof for a registered mailbox costs
-//! (PS-554; the read path does the same since PS-527).
-//!
-//! **Nothing here logs a mailbox id, a blob, a proof or a key.** A failing
-//! store or registry is logged with its error text only.
+//! **Nothing here logs a mailbox id, a blob, a proof or a key.** A failing store or registry
+//! is logged with its error text only.
 
-use std::{sync::Arc, time::UNIX_EPOCH};
+use std::sync::Arc;
 
 use pigeon_crypto::{
     clock::Clock,
@@ -43,15 +23,16 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWritePublicKey,
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{ErrorCode, Put, Response};
 
 use super::{
     denied,
-    replay::{ConfirmState, ReplayWindow},
+    replay::{ConfirmHorizon, ConfirmState, ReplayWindow, node_time_ms},
 };
 use crate::{
     registry::MailboxRegistry,
-    store::{MailboxStore, ProvenBlob, PutOutcome, StoreError},
+    store::{MailboxStore, ProvenBlob, PutOutcome, PutRules, StoreError},
 };
 
 /// The write check and the store behind it.
@@ -70,7 +51,7 @@ pub struct WriteService {
 
 /// The stand-in write key could not be made.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot generate the stand-in write key: {0}")]
+#[error("cannot generate the stand-in write key")]
 pub struct WriteSetupError(#[from] CryptoError);
 
 /// What the service is made of.
@@ -116,7 +97,7 @@ impl WriteService {
             return Response::Error(ErrorCode::Invalid);
         }
         let replica = put.replica && connection_has_replica_treatment;
-        let now_ms = self.now_ms();
+        let now_ms = node_time_ms(self.clock.as_ref());
         if self
             .window
             .check(now_ms, put.proof.timestamp_ms, replica)
@@ -150,50 +131,48 @@ impl WriteService {
         if registered_key.is_none() || !proof_is_valid {
             return denied();
         }
-        match self.replay_refusal(put, &digest, replica) {
-            Ok(false) => {}
-            Ok(true) => return denied(),
+        let horizon = self.window.horizon_at(now_ms);
+        match self.replay_answer(put, &digest, replica, horizon) {
+            Ok(None) => {}
+            Ok(Some(answer)) => return answer,
             Err(error) => return internal(&error, "write: confirm state failed"),
         }
         let write = ProvenBlob::verified(&put.blob, digest, proof);
-        match self.store.put(&put.mailbox_id, &write) {
-            Ok(PutOutcome::Stored | PutOutcome::Duplicate) => Response::Put,
+        let rules = PutRules { replica, horizon };
+        match self.store.put_under(&put.mailbox_id, &write, &rules) {
+            Ok(PutOutcome::Stored | PutOutcome::Duplicate | PutOutcome::Confirmed) => Response::Put,
+            Ok(PutOutcome::BelowFloor) => denied(),
             Ok(PutOutcome::QuotaExceeded) => Response::Error(ErrorCode::QuotaExceeded),
             Err(error) => internal(&error, "write: store failed"),
         }
     }
 
-    /// Step 7 (the part that refuses): below the confirm floor, without
-    /// replica treatment, or in the confirmed set, with or without it (ADR 0021
-    /// sections 2.5 step 7 and 2.8, "Confirmed set": a confirmed blob cannot be
-    /// stored again from a client connection at all, nor by replication within
-    /// the repair horizon). `true` means refuse.
-    fn replay_refusal(
+    /// Step 7 before the store (ADR 0021 sections 2.5 step 7 and 2.8): a digest in
+    /// the confirmed set is answered as applied, or a relay replaying a `Put` would
+    /// learn that the reader confirmed it; otherwise a client `Put` below the confirm
+    /// floor is `DENIED`. `None` lets the `Put` go to the store, which checks both
+    /// again in its transaction.
+    fn replay_answer(
         &self,
         put: &Put,
         digest: &BlobDigest,
         replica: bool,
-    ) -> Result<bool, StoreError> {
-        if !replica && put.proof.timestamp_ms < self.confirms.floor_ms(&put.mailbox_id)? {
-            return Ok(true);
+        horizon: ConfirmHorizon,
+    ) -> Result<Option<Response>, StoreError> {
+        if self
+            .confirms
+            .is_confirmed(&put.mailbox_id, digest, horizon)?
+        {
+            return Ok(Some(Response::Put));
         }
-        self.confirms.is_confirmed(&put.mailbox_id, digest)
-    }
-
-    /// The node's time in milliseconds since the Unix epoch. A clock before the
-    /// epoch reads 0, which refuses every timestamp as too far ahead (fail
-    /// closed).
-    fn now_ms(&self) -> u64 {
-        let since_epoch = self
-            .clock
-            .now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        if !replica && put.proof.timestamp_ms < self.confirms.floor_ms(&put.mailbox_id)? {
+            return Ok(Some(denied()));
+        }
+        Ok(None)
     }
 }
 
 fn internal(error: &StoreError, what: &str) -> Response {
-    tracing::error!(%error, "{what}");
+    tracing::error!(error = %chain_text(error), "{what}");
     Response::Error(ErrorCode::Internal)
 }

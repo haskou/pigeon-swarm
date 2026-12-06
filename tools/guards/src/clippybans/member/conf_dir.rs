@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `CLIPPY_CONF_DIR` half of [`Rule::ClippyBans`] (PS-791, PS-789, ADR 0004
-//! section 8): clippy reads the variable from the environment, so a value exported
-//! by a shell, a setup script or a build file would lint a run against another
-//! `clippy.toml` and drop the ban list every member carries.
+//! The `CLIPPY_CONF_DIR` half of [`Rule::ClippyBans`] (ADR 0004 section 8): clippy
+//! reads the variable from the environment, so a value exported by a shell, a
+//! setup script or a build file would lint a run against another `clippy.toml` and
+//! drop the ban list every member carries.
 //!
 //! Holder: a text scan, because the variable is a text artifact (a build file, a
 //! script, a configuration file). The scan is positive and closed, so nothing has
 //! to be recognised as an export:
 //! - Per file, a line that names the variable is allowed only when it equals the
 //!   file's allowed line, compared after trimming spaces, tabs and carriage
-//!   returns only: `unexport ...` in the `justfile` and `unset ...` in
-//!   `tools/dev/ci-crate.sh` ([`ALLOWED_LINES`]). The allowed line may repeat any
+//!   returns only: `unexport ...` in the `justfile` ([`ALLOWED_LINES`]). The allowed line may repeat any
 //!   number of times. Any other line that names it fails, a comment included, so trailing text, a
 //!   later `export`, a mention in a comment and an allowed line in the wrong file
 //!   all fail without the scan parsing comments, quotes or here-documents.
-//! - Both allowed lines must exist, so removing one fails.
+//! - The allowed line must exist, so removing it fails.
 //! - The self-test that proves the lines take effect has to spell the variable many
-//!   times. It is the one file at [`SELFTEST_PATH`], accepted only while the
-//!   SHA-256 of its bytes is [`SELFTEST_SHA256`]: an edit, or a copy at another path,
-//!   fails. Changing the file means changing the digest in a reviewed change.
+//!   times. It is the one file at [`SELFTEST_PATH`], accepted only while it exists and
+//!   the SHA-256 of its bytes is [`SELFTEST_SHA256`]: a missing file, an edit, or a copy
+//!   at another path, fails. Changing the file means changing the digest in a reviewed
+//!   change. It holds the variable proof only: the clippy rows have their own file,
+//!   `tools/dev/clippy-rows-selftest.sh`, which never spells the variable and is not pinned.
 //! - The scan reads the named files, every file of `.cargo/` and `.config/`, and
 //!   every non-Rust file under `tools/` except [`SKIPPED_DIRECTORIES`]. `./dev`
 //!   forwards only three variables into the container, so a host export cannot
@@ -40,20 +41,17 @@ use std::path::{Path, PathBuf};
 const VARIABLE: &str = "CLIPPY_CONF_DIR";
 
 /// Files that may hold exactly one line naming the variable, and that line.
-const ALLOWED_LINES: &[(&str, &str)] = &[
-    ("justfile", "unexport CLIPPY_CONF_DIR"),
-    ("tools/dev/ci-crate.sh", "unset CLIPPY_CONF_DIR"),
-];
+const ALLOWED_LINES: &[(&str, &str)] = &[("justfile", "unexport CLIPPY_CONF_DIR")];
 
 /// The self-test that spells the variable, relative to the workspace root.
 const SELFTEST_PATH: &str = "tools/dev/clippy-conf-dir-selftest.sh";
 
-/// SHA-256 of the bytes of [`SELFTEST_PATH`] as reviewed (PS-789). Update it, in a
-/// reviewed change, with `sha256sum tools/dev/clippy-conf-dir-selftest.sh`.
-const SELFTEST_SHA256: &str = "59fd0dc96e504ba4aabd43861d44d30c2f9f29e0991104546c95767e410a2036";
+/// SHA-256 of the bytes of [`SELFTEST_PATH`] as reviewed. Update it, in a reviewed
+/// change, with `sha256sum tools/dev/clippy-conf-dir-selftest.sh`.
+const SELFTEST_SHA256: &str = "97d18c3e1ef7343c2a23d81d8d48ab345cf8722c28744a20e2e6b96ed844d4b2";
 
 /// Build files at the workspace root that could set the variable. A file that does
-/// not exist is skipped; the two in [`ALLOWED_LINES`] must exist.
+/// not exist is skipped; the one in [`ALLOWED_LINES`] must exist.
 const NAMED_FILES: &[&str] = &[
     "justfile",
     "dev",
@@ -234,10 +232,21 @@ fn check_presence(
     Ok(())
 }
 
-/// The self-test file, when present, must be the reviewed bytes.
+/// The self-test file must exist and be the reviewed bytes. A missing file is a violation: the
+/// pin would otherwise pass with nothing behind it, and the lines the scan allows would have no
+/// proof that they take effect.
 fn check_selftest(workspace_root: &Path, report: &mut Report) -> Result<(), Error> {
     let full = workspace_root.join(SELFTEST_PATH);
     if !full.is_file() {
+        report.push(
+            Rule::ClippyBans,
+            WORKSPACE_LABEL,
+            format!(
+                "{SELFTEST_PATH}: the self-test that proves {VARIABLE} never reaches clippy is missing; \
+                 it is pinned by digest and must exist (restore it, or move the pin in \
+                 tools/guards/src/clippybans/member/conf_dir.rs in a reviewed change)"
+            ),
+        );
         return Ok(());
     }
     let actual = hex_digest(&read_bytes(&full)?);
@@ -290,14 +299,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_justfile_and_the_ci_crate_script_hold_an_allowed_line() {
-        assert_eq!(
-            ALLOWED_LINES,
-            [
-                ("justfile", "unexport CLIPPY_CONF_DIR"),
-                ("tools/dev/ci-crate.sh", "unset CLIPPY_CONF_DIR"),
-            ]
-        );
+    fn only_the_justfile_holds_an_allowed_line() {
+        assert_eq!(ALLOWED_LINES, [("justfile", "unexport CLIPPY_CONF_DIR")]);
     }
 
     #[test]

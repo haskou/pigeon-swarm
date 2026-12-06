@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The share of publishes per source prefix at the level of the service and its
-//! stores (spec 4.5, card PS-399, holder SL-HOLD-PS399 cases 11 and 24).
+//! stores (spec 4.5).
 
 use std::num::NonZeroUsize;
 
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryResponse, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, RecordKind};
 
 use super::stores::DirectoryStores;
 use super::test_support::{Account, Fixture, answer, fetch, open_admission, publish, users_limits};
 use super::{Admitted, Requester};
 use crate::connection_gate::SourcePrefix;
 use crate::records::gate_tests::support::{Saturated, gate_of};
+use crate::records::handle_entry::HandleStoreSetup;
 use crate::records::verification_gate::roomy_gate_for_tests;
 
 fn one() -> NonZeroUsize {
@@ -32,7 +33,7 @@ fn a_stale_publish_counts_against_its_own_prefix_and_no_other() {
     let stale = publish(RecordKind::Profile, alice.profile(1, "Alice"));
     // Every permit and the whole queue are taken: a request that needed a permit
     // would be dropped (`None`), so an answer is the proof that STALE needs none.
-    let saturated = Saturated::of(&gate, 1, 1, &alice.keys(), &alice.profile(1, "holder"));
+    let saturated = Saturated::of(&gate, 1, 1, alice.keys(), &alice.profile(1, "holder"));
 
     // Q: a publish below the stored version is answered STALE, takes no permit
     // of the global gate, and holds its place in the share of its prefix until
@@ -79,6 +80,7 @@ fn every_service_of_one_node_counts_in_one_share() {
         &PeerId::random(),
         open_admission(10),
         users_limits(),
+        HandleStoreSetup::for_tests(),
         &roomy_gate_for_tests(),
         NonZeroUsize::new(2).unwrap(),
     )

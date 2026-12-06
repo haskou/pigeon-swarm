@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): the feature key is missing.
+# Guard fixture: the feature key is missing.
 # The guard must stop with an error, not pass.
 [workspace]
 resolver = "3"

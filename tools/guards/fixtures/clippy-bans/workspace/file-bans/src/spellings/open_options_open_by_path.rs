@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: `OpenOptions::open(&options, path)`.
+//! A spelling of a banned file call: `OpenOptions::open(&options, path)`.
 
 use std::fs::OpenOptions;
 use std::path::Path;

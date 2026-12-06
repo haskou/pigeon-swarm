@@ -219,7 +219,7 @@ fn rfc9106_argon2id_vector_with_own_buffer() {
     );
 }
 
-/// ADR 0008 section 2.11 through the factor module (card PS-210): every
+/// ADR 0008 section 2.11 through the factor module: every
 /// kind's factor from its adapter's raw output, the hardware input each kind
 /// receives, the recomputed peer points and the label separation. The
 /// adapter is the counting `TestSource` (a software P-256 key of the device
@@ -291,7 +291,7 @@ mod factor_rows {
         TestSource::new(kind, Presence::NotEnforced, behaviour)
     }
 
-    /// Criterion 1: for every kind, the adapter's raw output and `crypto`'s HKDF
+    /// For every kind, the adapter's raw output and `crypto`'s HKDF
     /// give the `<kind>.factor` row, and the adapter received the `<kind>.raw`
     /// input path of 2.11 (peer point, HMAC message, RSA digest, nothing).
     #[test]
@@ -359,7 +359,7 @@ mod factor_rows {
         }
     }
 
-    /// ADR 0008 section 2.8 rule 3, criterion 2: the peer point is computed from
+    /// ADR 0008 section 2.8 rule 3: the peer point is computed from
     /// its DST by RFC 9380 `hash_to_curve` and equals the 2.11 vector.
     #[test]
     fn peer_point_is_recomputed_from_the_dst_and_matches_the_vector() {
@@ -379,7 +379,7 @@ mod factor_rows {
         assert_eq!(row("windows-tpm.peer_dst").as_bytes(), WINDOWS_TPM_PEER_DST);
     }
 
-    /// Criterion 2: the peer point never comes from disk. A locator that holds
+    /// The peer point never comes from disk. A locator that holds
     /// the bytes of another valid point (what a tampered locator file could
     /// carry) changes nothing: the adapter still receives the point of the DST,
     /// and the factor is still the vector.

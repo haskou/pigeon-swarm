@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opening the stores at node start-up (ADR 0014 sections 2.7 and 2.10; PS-370,
-//! PS-371): the policy comes from the validated flags, and a node whose flags
-//! make no policy, or whose file cannot be used, does not start.
+//! Opening the stores at node start-up (ADR 0014 sections 2.7 and 2.10): the
+//! policy comes from the validated flags, and a node whose flags make no
+//! policy, or whose file cannot be used, does not start.
 
 use clap::Parser as _;
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode, RecordKind};
 
 use super::stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};
 use super::test_support::{Account, answer, publish};
@@ -182,7 +182,16 @@ fn the_existence_query_tells_a_stored_identity_from_an_unknown_one() {
         publish(RecordKind::IdentityDoc, alice.doc(1, &["public"])),
     );
 
-    assert!(stores.has_identity_doc(&alice.id()).unwrap());
-    assert!(!stores.has_identity_doc(&Account::bob().id()).unwrap());
-    assert!(stores.service().has_identity_doc(&alice.id()).unwrap());
+    assert!(stores.has_identity_doc(&alice.account_id_bytes()).unwrap());
+    assert!(
+        !stores
+            .has_identity_doc(&Account::bob().account_id_bytes())
+            .unwrap()
+    );
+    assert!(
+        stores
+            .service()
+            .has_identity_doc(&alice.account_id_bytes())
+            .unwrap()
+    );
 }

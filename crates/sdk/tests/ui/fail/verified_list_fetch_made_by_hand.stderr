@@ -1,0 +1,5 @@
+error[E0451]: field `address` of struct `VerifiedListFetch` is private
+  --> tests/ui/fail/verified_list_fetch_made_by_hand.rs:10:33
+   |
+10 |     let _ = VerifiedListFetch { address };
+   |                                 ^^^^^^^ private field

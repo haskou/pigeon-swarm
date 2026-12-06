@@ -1,0 +1,11 @@
+error[E0382]: use of moved value: `authorization`
+  --> tests/ui/fail/profile_authorization_spent_twice.rs:19:36
+   |
+12 |     authorization: UserAuthorization,
+   |     ------------- move occurs because `authorization` has type `UserAuthorization`, which does not implement the `Copy` trait
+...
+16 |         .publish_device_revocation(authorization, directory, key)
+   |                                    ------------- value moved here
+...
+19 |         .publish_device_revocation(authorization, directory, key)
+   |                                    ^^^^^^^^^^^^^ value used here after move

@@ -1,0 +1,10 @@
+error[E0624]: method `canonical_database` is private
+ --> tests/key_files_ui/fail/profile_lock_canonical_database_is_private.rs:7:18
+  |
+7 |     let _ = lock.canonical_database();
+  |                  ^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: $WORKSPACE/crates/platform/src/profile_lock.rs
+  |
+  |     pub(crate) fn canonical_database(&self) -> &Path {
+  |     ------------------------------------------------ private method defined here

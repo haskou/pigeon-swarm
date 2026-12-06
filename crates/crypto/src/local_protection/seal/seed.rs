@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sealed seed (part of [`super`]; card PS-826, ADR 0001 section 2.5 \[A27\]).
+//! The sealed seed (part of [`super`]; ADR 0001 section 2.5 \[A27\]).
 
 use zeroize::Zeroizing;
 

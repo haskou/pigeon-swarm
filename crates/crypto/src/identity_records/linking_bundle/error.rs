@@ -19,7 +19,7 @@ pub enum LinkingBundleError {
     #[error("unknown linking bundle version")]
     Version,
     /// A key does not start with its type byte: `0x05` for the three curve
-    /// keys, `0x08` for the Kyber key.
+    /// keys, `0x0A` (ML-KEM-1024) for the Kyber key.
     #[error("a key of the linking bundle has the wrong type byte")]
     KeyType,
     /// The registration id is outside `1..=0x3FFC`.

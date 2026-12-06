@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-973 (holder SL-HOLD-PS973 4/7 H7): the token of a checked T1 re-wrap is not `Clone`:
+// The token of a checked T1 re-wrap is not `Clone`:
 // one re-wrap reaches one write of the T1 files, with its one attempt.
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
 

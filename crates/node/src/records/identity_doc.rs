@@ -1,45 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `IdentityDoc` store (ADR 0014 sections 2.4, 2.5, 2.9 and 2.10, card
-//! PS-352): which documents a node takes, the keys it pins from them, and the
-//! removal of an account.
+//! The `IdentityDoc` store (ADR 0014 sections 2.4, 2.5, 2.9, 2.10): documents, keys, removal.
 //!
-//! **The signature is the authorization, not the submitter** (section 2.4):
-//! anyone who holds a valid document may publish it, because the identity made
-//! it and clients, other devices and bridge nodes relay it. What the node
-//! checks, cheap before expensive (section 2.5; decided on the row as read,
-//! outside the locks, and decided again if the `BEGIN IMMEDIATE` transaction
-//! that stores it finds another row):
+//! **The signature is the authorization, not the submitter** (section 2.4). The checks, cheap
+//! before expensive (section 2.5), run on the row as read and again inside `BEGIN IMMEDIATE`:
+//! canonical decode; format ratchet, retry, floor (`STALE` before any signature); account and
+//! pinned ML-DSA key; only then `VerifiedIdentityDoc::verify`.
 //!
-//! 1. size, canonical decode and structure (`pigeon-proto`, 64 KiB before the
-//!    protobuf is touched);
-//! 2. the format ratchet, a byte-identical retry (answered as applied) and the
-//!    floor: a version at or below the stored one is `STALE` and no signature
-//!    is verified;
-//! 3. only then `VerifiedIdentityDoc::verify`: the identity key canonical and
-//!    hashing to the account, both signatures under the document's own keys,
-//!    the ML-DSA key equal to the one pinned by the stored document.
+//! The keys of an account never change once its first document is stored (both keys hash to the
+//! `AccountId`, spec 3.13.7; the ML-DSA key is pinned), so the store keeps the keys it verified
+//! in memory: a lookup must not cost an ML-DSA verification, or a replay of stale `DeviceList`s
+//! (no signature work, section 2.4) would cost one each.
 //!
-//! The keys of an account never change once its first document is stored: the
-//! identity key hashes to the `AccountId` and the ML-DSA key is pinned. So the
-//! store is the [`AccountKeyLookup`](super::device_list::AccountKeyLookup) of the other record stores, and keeps
-//! the keys it verified in memory: a lookup must not cost the ML-DSA
-//! verification that an `IdentityDoc` write costs, or a replay of stale
-//! `DeviceList`s (which cost no signature work, section 2.4) would cost one
-//! each.
-//!
-//! **Admission of a first document that a client submits** (PS-371:
-//! `REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the network this node serves) is
-//! [`IdentityDocStore::publish_from_client`], which applies the node's
-//! [`IdentityAdmission`]; [`IdentityDocStore::publish`] is the intake of records
-//! that were admitted elsewhere (replication, bridges) and applies none of it.
-//! "First" is an account without a stored document, which is what
-//! [`AccountKeyLookup::account_keys`](super::device_list::AccountKeyLookup::account_keys)
-//! answers `None` for; the store decides it on the row it reads inside its write
-//! transaction, where the count against `max_identities` is made too, so two
-//! first documents cannot both take the last place.
+//! **Admission of a first document** is [`IdentityDocStore::publish_from_client`]: the node's
+//! [`IdentityAdmission`] and `max_identities` apply inside the write transaction, so two first
+//! documents cannot both take the last place. `publish` takes records admitted elsewhere.
 
-mod admission;
-mod admitted;
+pub(super) mod admission;
+pub(super) mod admitted;
 mod pinned;
 mod sqlite;
 
@@ -59,9 +36,7 @@ mod removal_tests;
 #[cfg(test)]
 mod store_tests;
 
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
 
 use super::RecordStoreError;
@@ -108,7 +83,7 @@ pub trait IdentityDocStore: Send + Sync {
     /// Whether an `IdentityDoc` of `account_id` is stored, whoever brought it
     /// in. An existence test only: no record is copied out, decoded or
     /// verified, so its cost does not depend on the size of the stored
-    /// document (PS-632; the stored-account check of the linking publish).
+    /// document (the stored-account check of the linking publish).
     ///
     /// # Errors
     /// [`RecordStoreError`] when the database fails. The caller must treat it
@@ -117,10 +92,10 @@ pub trait IdentityDocStore: Send + Sync {
 
     /// Removes an account: its `IdentityDoc`, its `Profile`, its `DeviceList`
     /// row with the join and the floor, and its device bundles and one-time
-    /// prekey pools (PS-351), in one transaction, so a re-created account never
-    /// inherits the old join, a floor, a bundle or a key (PS-309 review; ADR
-    /// 0014 section 2.10, "until the node's owner removes the account").
-    /// Returns whether the account had a stored `IdentityDoc`.
+    /// prekey pools, in one transaction, so a re-created account never
+    /// inherits the old join, a floor, a bundle or a key (ADR 0014 section
+    /// 2.10, "until the node's owner removes the account"). Returns whether
+    /// the account had a stored `IdentityDoc`.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the database fails; nothing was removed.
@@ -136,14 +111,4 @@ pub(super) fn peek(record: &[u8]) -> Result<Header, RecordError> {
         account_id: signed.fields.account_id,
         version: signed.fields.version,
     })
-}
-
-/// The account that the document's own identity key hashes to (ADR 0001
-/// section 2.9). The verifier then requires the document's `account_id` to be
-/// this account.
-pub(super) fn account_of(record: &[u8]) -> Result<AccountId, RecordError> {
-    let signed = Signed::<IdentityDoc>::decode(record)?;
-    let identity = IdentityPublicKey::from_serialized(&signed.fields.identity_public_key)
-        .map_err(|_| RecordError::InvalidKey)?;
-    Ok(AccountId::of(&identity))
 }

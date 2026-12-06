@@ -1,0 +1,13 @@
+error[E0603]: module `capability` is private
+ --> tests/ui/fail/device_signer_is_not_nameable.rs:3:26
+  |
+3 | use pigeon_sdk::profile::capability::device_signer::DeviceSigner;
+  |                          ^^^^^^^^^^  ------------- module `device_signer` is not publicly re-exported
+  |                          |
+  |                          private module
+  |
+note: the module `capability` is defined here
+ --> $WORKSPACE/crates/sdk/src/profile.rs
+  |
+  | pub(crate) mod capability;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^

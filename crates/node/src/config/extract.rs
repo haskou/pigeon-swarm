@@ -14,9 +14,13 @@ use libp2p::Multiaddr;
 use super::{
     Command, Config, PeerAddr,
     builder::{ExtractError, optional, repeated, required, switch},
+    directory_budgets::DirectoryBudgetArgs,
+    handle_limits::HandleArgs,
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
+    mailbox_budgets::MailboxBudgetArgs,
+    mailbox_jobs::MailboxJobArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
 };
@@ -50,6 +54,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         max_pending_incoming: required::<u32>(matches, id::MAX_PENDING_INCOMING)?,
         max_connections_per_peer: required::<u32>(matches, id::MAX_CONNECTIONS_PER_PEER)?,
         max_incoming_per_prefix: required::<u32>(matches, id::MAX_INCOMING_PER_PREFIX)?,
+        max_streams_per_connection: required::<u32>(matches, id::MAX_STREAMS_PER_CONNECTION)?,
         ipv4_prefix_bits: required::<u8>(matches, id::IPV4_PREFIX_BITS)?,
         ipv6_prefix_bits: required::<u8>(matches, id::IPV6_PREFIX_BITS)?,
         requests_per_second: required::<NonZeroU32>(matches, id::REQUESTS_PER_SECOND)?,
@@ -67,6 +72,10 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         intro: IntroArgs::from_matches(matches)?,
         write: WriteArgs::from_matches(matches)?,
         verification: VerificationArgs::from_matches(matches)?,
+        handles: HandleArgs::from_matches(matches)?,
+        mailbox_jobs: MailboxJobArgs::from_matches(matches)?,
+        mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
+        directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The read proof of an intro queue, `ReadIntro` (ADR 0021 section 2.7).
+//! The read proof of an intro queue, `ReadIntro` (ADR 0021 section 2.7): after
+//! an "intro read" challenge for the queue key, the device signs with `XEdDSA`
+//! by its device authentication key, the active holder of `device_id` in the
+//! node's join (ADR 0014 section 2.4), the node-bound message
+//! `pigeon.intro-read.v1 || node_peer_id || account_id || device_id || nonce`.
 //!
-//! The device reads its intro queue after a challenge with the purpose "intro
-//! read" for the queue key, and proves it with an `XEdDSA` signature by its
-//! **device authentication key**, the active holder of `device_id` in the
-//! node's join of the `DeviceList`s (ADR 0014 section 2.4):
-//!
-//! ```text
-//! pigeon.intro-read.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || u8 device_id || nonce (32)
-//! ```
-//!
-//! The device key is the right key here because the queue is already named by
-//! the account (ADR 0021 section 2.7), and it lets the node refuse a revoked
-//! key. For linking, the key is the temporary bundle's device key. Which key is
-//! the active holder, the purpose of the challenge and the single use of the
-//! nonce are the node's checks; this module is the signature.
+//! The device key is right because the queue is named by the account, and it
+//! lets the node refuse a revoked key; for linking it is the temporary bundle's
+//! device key. The active holder, the challenge's purpose and the nonce's
+//! single use are the node's checks; this module is the signature. Notes: ADR
+//! 0021 section 2.5.3, `intro_read_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::INTRO_READ_DOMAIN;
@@ -24,10 +19,15 @@ use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
 use crate::error::CryptoError;
 use crate::identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey;
+use crate::identity_records::linking_bundle::temporary_id::{
+    LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId,
+};
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
 const _: () = assert!(INTRO_READ_DOMAIN.len() == 20);
 const _: () = assert!(ACCOUNT_ID_LEN == 32);
+// A temporary id fills the same 32-byte slot of the signed bytes.
+const _: () = assert!(LINKING_TEMPORARY_ID_LEN == ACCOUNT_ID_LEN);
 
 /// An intro read proof: the device authentication key's signature over a
 /// node-bound intro read challenge. Public data.
@@ -61,7 +61,7 @@ impl IntroReadProof {
             &device_public_key,
             |signed| device_key.sign(signed),
             node_peer_id,
-            account_id,
+            account_id.as_bytes(),
             device_id,
             nonce,
         )
@@ -78,7 +78,7 @@ impl IntroReadProof {
     pub(crate) fn sign_temporary(
         device_key: &TemporaryDeviceAuthKey,
         node_peer_id: &[u8],
-        account_id: &AccountId,
+        temporary_id: &LinkingTemporaryId,
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
@@ -89,7 +89,7 @@ impl IntroReadProof {
             &device_public_key,
             |signed| device_key.sign(signed),
             node_peer_id,
-            account_id,
+            temporary_id.as_bytes(),
             device_id,
             nonce,
         )
@@ -97,20 +97,22 @@ impl IntroReadProof {
 
     /// The body of both signers: builds the signed bytes, signs them with
     /// `sign`, and checks the fresh signature under `device_public_key`
-    /// before it is returned.
+    /// before it is returned. `account_id` is the 32 bytes of an `AccountId` or
+    /// of a linking temporary id, the same layout (spec section 3.13.7).
     fn sign_with(
         device_public_key: &DeviceAuthPublicKey,
         sign: impl FnOnce(&[u8]) -> Result<DeviceAuthSignature, CryptoError>,
         node_peer_id: &[u8],
-        account_id: &AccountId,
+        account_id: &[u8; ACCOUNT_ID_LEN],
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce)?;
+        let signed =
+            Self::signed_bytes_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
         let signature = sign(&signed).map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
-            .verify(
+            .verify_for_account_bytes(
                 device_public_key,
                 node_peer_id,
                 account_id,

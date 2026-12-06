@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the intro queues hold, in memory (ADR 0021 section 2.7): the bytes and
-//! blobs of each queue, the bytes of each slice of the budget, the bytes each
-//! source prefix holds unconfirmed over all queues, and the bytes and blobs it
-//! holds in each one queue.
+//! What the intro queues hold, in memory (ADR 0021 section 2.7): the bytes and blobs of each
+//! queue, the bytes of each slice of the budget, and the bytes each source prefix holds
+//! unconfirmed over all queues and in each one queue.
 //!
-//! **The source prefix lives here and nowhere else.** The tables of prefix to
-//! bytes, of prefix and queue to bytes and blobs, and of blob to prefix and
-//! size are never written to disk, so a stolen disk shows no blob-to-source
-//! link (ADR 0014 section 2.7).
+//! **The source prefix lives here and nowhere else**: the tables are never written to disk, so
+//! a stolen disk shows no blob-to-source link (ADR 0014 section 2.7).
 //!
-//! **A restart does not give a fresh allowance.** The queue and slice totals
-//! are restored from the stored blobs ([`Ledger::restore`]), and those blobs,
-//! whose writer is unknown, count as one unknown-source share that scales down
-//! every allowance (module `unknown_share`; spec section 4, "Residuals become
-//! code fixes"). The share drains as its blobs are released.
+//! **A restart does not give a fresh allowance.** Totals are restored from the stored blobs
+//! ([`Ledger::restore`]); those blobs, whose writer is unknown, count as one unknown-source
+//! share that scales down every allowance (module `unknown_share`). **The linking reserve is
+//! earmarked** (module `earmark`, [`Ledger::earmark`]).
 //!
-//! **The linking reserve is earmarked** (module `earmark`): a live temporary
-//! queue holds 256 KiB of it, so the reserve admits a write of another queue
-//! only while it keeps those earmarks free ([`Ledger::earmark`]).
-//!
-//! **A read changes nothing here.** The share of a prefix is released only by
-//! [`Ledger::release`], which the confirm, the expiry and the purge call: a
-//! read does not delete a blob (spec section 4.5), so releasing on read would
-//! let a prefix refill its share without limit.
+//! **A read changes nothing here.** A prefix's share is released only by [`Ledger::release`]
+//! (confirm, expiry, purge), because a read deletes nothing (spec section 4.5).
 
 use std::collections::HashMap;
 

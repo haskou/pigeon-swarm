@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Prints the public API of one workspace crate, one item per line, sorted, so a
-# refactor can be checked with a plain diff (PS-138):
+# refactor can be checked with a plain diff:
 #
 #   tools/refactor/public-api.sh pigeon-crypto > /tmp/before.txt   # before the refactor
 #   tools/refactor/public-api.sh pigeon-crypto > /tmp/after.txt    # after
@@ -31,6 +31,22 @@ validate_package_name() {
   [[ $1 =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || die "invalid package name '$1' (letters, digits, - and _ only)"
 }
 
+# Prints the tag of the derived image of tools/refactor/Dockerfile for the repository root $1, built on first use. The tag holds the
+# hash of the Dockerfile and of the base image tag. tools/guards/key-bans/recipe.sh sources this file and calls it too.
+refactor_image() {
+  local root=$1 base hash
+  [ -f /.dockerenv ] && die "run this on the host, not inside ./dev (it needs docker)"
+  command -v docker >/dev/null 2>&1 || die "docker not found in PATH"
+  base=$("$root/dev" @image) || die "cannot resolve the ./dev image"
+  "$root/dev" true || die "cannot build or start the ./dev image"
+  hash=$(cat "$root/tools/refactor/Dockerfile" <(printf '%s' "$base") | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-12)
+  if ! docker image inspect "pigeon-refactor:$hash" >/dev/null 2>&1; then
+    echo "building pigeon-refactor:$hash (first time takes several minutes) ..." >&2
+    docker build -t "pigeon-refactor:$hash" --build-arg "BASE=$base" "$root/tools/refactor" >&2
+  fi
+  echo "pigeon-refactor:$hash"
+}
+
 main() {
   [ $# -eq 1 ] || die "usage: public-api.sh <package>   (for example pigeon-crypto)"
   local package=$1
@@ -39,19 +55,8 @@ main() {
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
   [ -d "$root/crates/${package#pigeon-}" ] || die "no crate directory crates/${package#pigeon-} for package '$package'"
 
-  [ -f /.dockerenv ] && die "run this on the host, not inside ./dev (it needs docker)"
-  command -v docker >/dev/null 2>&1 || die "docker not found in PATH"
-
-  local base
-  base=$("$root/dev" @image) || die "cannot resolve the ./dev image"
-  "$root/dev" true || die "cannot build or start the ./dev image"
-  local hash tag
-  hash=$(cat "$root/tools/refactor/Dockerfile" <(printf '%s' "$base") | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-12)
-  tag="pigeon-refactor:$hash"
-  if ! docker image inspect "$tag" >/dev/null 2>&1; then
-    echo "public-api: building $tag (first time takes several minutes) ..." >&2
-    docker build -t "$tag" --build-arg "BASE=$base" "$root/tools/refactor" >&2
-  fi
+  local tag
+  tag=$(refactor_image "$root")
 
   # shellcheck disable=SC2086 # PUBLIC_API_ARGS is a flag list on purpose.
   exec docker run --rm --security-opt no-new-privileges -i \

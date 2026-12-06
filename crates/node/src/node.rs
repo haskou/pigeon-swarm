@@ -1,37 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node: one `libp2p` swarm (TCP and QUIC, Noise, Yamux) with the mailbox
-//! (`/pigeon/mailbox/1`) and directory request-response protocols, `identify`
-//! and `ping`. `/pigeon/mailbox/0` is retired: the swarm does not register its
-//! protocol id, so a dial to it fails as an unsupported protocol (PS-585).
+//! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC address, with Noise
+//! and Yamux) with the mailbox (`/pigeon/mailbox/1`) and directory request-response protocols
+//! and `identify`. There is no `ping` (ADR 0021 section 2.14, `swarm`). `/pigeon/mailbox/0` is
+//! retired: the swarm does not register its protocol id, so a dial to it fails as an
+//! unsupported protocol.
 //!
-//! Public network only (PS-015); private networks are under ADR PS-073. The
-//! node forwards nothing to its peers: a write reaches a mailbox only through
-//! the verified `Put` of `/pigeon/mailbox/1`, and replication of blobs with
-//! their proofs is the swarm card's (ADR 0021 section 2.11).
+//! Public network only; private networks are separate (ADR 0026). The node forwards nothing to
+//! its peers: a write reaches a mailbox only through the verified `Put` of `/pigeon/mailbox/1`,
+//! and replication of blobs with their proofs is the swarm card's (ADR 0021 section 2.11).
+//!
+//! The default listen address is TCP only: the QUIC transport stays built in, but it listens
+//! only on an address the owner passes to `--listen`, and the node then warns once at start
+//! (spec section 4.5, "Residual, QUIC listener turned on by its owner").
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use libp2p::{
     Multiaddr, PeerId, Swarm, futures::StreamExt as _, identify, identity::Keypair,
     request_response, swarm::SwarmEvent,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_net::{
+    budget::ByteBudget,
+    directory::codec::{DirectoryAnswer, DirectoryNodeRequest},
+};
 use tokio::sync::mpsc;
 
 use crate::{
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    registration::rate::RegisterLimiter,
 };
 
+mod directory_budget;
 mod directory_jobs;
+mod drop_summary;
+mod mailbox_budget;
+mod mailbox_jobs;
 mod mailbox_v1_events;
 mod request_policy;
+mod response_budget;
 mod swarm;
 
 use directory_jobs::{DirectoryJobs, Finished};
+use drop_summary::{Protocol, SUMMARY_INTERVAL};
+use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
-pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
+pub use swarm::{
+    Behaviour, BehaviourEvent, NodeError, STREAM_CREDIT_BYTES, build_swarm,
+    build_swarm_with_identity, transport_stream_limit,
+};
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,13 +75,43 @@ pub struct Node {
     /// section 2.5): the `--peer`s.
     replica_peers: ReplicaPeers,
     redial_interval: Duration,
-    /// The request-rate rules (PS-128).
+    /// The request-rate rules.
     request_policy: RequestPolicy,
-    /// The directory service, when this node serves one (PS-353).
+    /// The directory service, when this node serves one.
     directory: DirectoryJobs,
-    /// The `/pigeon/mailbox/1` service, when this node serves one (PS-527).
-    mailbox_v1: Option<MailboxV1Service>,
+    /// The `/pigeon/mailbox/1` service, when this node serves one, run
+    /// off the swarm loop in three classes of job, behind the `Register` rate of
+    /// the source prefix.
+    mailbox_jobs: MailboxJobs,
     connected: HashSet<PeerId>,
+}
+
+/// Whether `address` is plain TCP: an IP address followed by a TCP port and
+/// nothing else. Everything else (QUIC `quic-v1`, `quic` draft 29, a bare UDP
+/// address) is a UDP surface, which the node warns about (spec section 4.5).
+fn is_plain_tcp_listen(address: &Multiaddr) -> bool {
+    use libp2p::multiaddr::Protocol;
+    matches!(
+        address.iter().collect::<Vec<_>>().as_slice(),
+        [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(_)]
+    )
+}
+
+/// Warns once for every listen address that is not plain TCP. A QUIC Initial
+/// costs the node an ECDHE and a signature before any limit, from any spoofed
+/// source (spec section 4.5), so an owner who turns it on is told. Called once
+/// at start, never per connection: no network input writes this line. The line
+/// holds the owner's own address and no secret.
+fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
+    for address in addresses
+        .iter()
+        .filter(|address| !is_plain_tcp_listen(address))
+    {
+        tracing::warn!(
+            "QUIC listener on {address}: every incoming QUIC handshake costs this node an ECDHE \
+             and a signature before any limit; see docs/guide/node.md, QUIC listener"
+        );
+    }
 }
 
 impl Node {
@@ -77,26 +128,35 @@ impl Node {
     /// # Errors
     /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
     pub fn with_identity(config: &Config, keypair: Keypair) -> Result<Self, NodeError> {
-        let gate_limits = config
-            .gate_limits()
-            .map_err(|err| NodeError::Build(err.to_string()))?;
+        let gate_limits = config.gate_limits().map_err(NodeError::build)?;
         let job_bound = config
             .verification_limits()
-            .map_err(|err| NodeError::Build(err.to_string()))?
+            .map_err(NodeError::build)?
             .directory_jobs()
             .get();
+        let mailbox_limits = config.mailbox_job_limits().map_err(NodeError::build)?;
+        let budgets = config.mailbox_budgets().map_err(NodeError::build)?;
+        let directory_budgets = config.directory_budgets().map_err(NodeError::build)?;
+        let register_limiter = RegisterLimiter::new(
+            config.register_rate().map_err(NodeError::build)?,
+            config.parking_limits().total,
+        );
         let mut swarm = build_swarm_with_identity(
             keypair,
             config.request_timeout(),
             config.idle_connection_timeout(),
             gate_limits,
+            config.streams_per_connection_cap(),
+            ByteBudget::new(budgets.read_bytes()),
+            ByteBudget::new(directory_budgets.read_bytes()),
         )?;
+        warn_about_udp_listeners(&config.listen);
         for addr in &config.listen {
             swarm
                 .listen_on(addr.clone())
-                .map_err(|err| NodeError::Listen {
+                .map_err(|reason| NodeError::Listen {
                     addr: addr.clone(),
-                    reason: err.to_string(),
+                    reason,
                 })?;
         }
         Ok(Self {
@@ -107,8 +167,8 @@ impl Node {
             ),
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
-            directory: DirectoryJobs::none(job_bound),
-            mailbox_v1: None,
+            directory: DirectoryJobs::none(job_bound, &directory_budgets),
+            mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
             connected: HashSet::new(),
         })
     }
@@ -127,7 +187,7 @@ impl Node {
     /// or signature check, like a request over the rate limit.
     #[must_use]
     pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
-        self.mailbox_v1 = Some(service);
+        self.mailbox_jobs.serve(service);
         self
     }
 
@@ -146,16 +206,33 @@ impl Node {
         tracing::info!(peer_id = %self.local_peer_id(), "node starting");
         let mut redial = tokio::time::interval(self.redial_interval);
         redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut summary = tokio::time::interval(SUMMARY_INTERVAL);
+        summary.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first tick of an interval is immediate: nothing was counted yet.
+        summary.tick().await;
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
                 _ = redial.tick() => self.dial_missing_peers(),
+                _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
+                Some(finished) = self.mailbox_jobs.next_finished() => self.send_mailbox_answer(finished),
             }
         }
+        self.flush_summaries();
         tracing::info!("node stopped");
+    }
+
+    /// Writes the summary lines of what was dropped, and drops the `Register`
+    /// buckets that are full again (every `SUMMARY_INTERVAL`, and when the node
+    /// stops).
+    fn flush_summaries(&mut self) {
+        self.request_policy.flush_summary();
+        self.mailbox_jobs.flush_summary();
+        self.directory.flush_summary();
+        self.mailbox_jobs.sweep(Instant::now());
     }
 
     /// `address` in the form the node reports: ending in `/p2p/<own peer id>`.
@@ -178,6 +255,7 @@ impl Node {
         }
     }
 
+    #[expect(clippy::cognitive_complexity, reason = "one arm per event, 54/25")]
     fn on_swarm_event(
         &mut self,
         event: SwarmEvent<BehaviourEvent>,
@@ -249,10 +327,11 @@ impl Node {
 
     /// A request of `/pigeon/directory/0`. It spends one token of its
     /// connection like a mailbox request (ADR 0014 section 2.1); over the rate
-    /// it is dropped unanswered, before any store access or signature check.
+    /// or the read budget it is dropped unanswered, before any store access or
+    /// signature check.
     fn on_directory_event(
         &mut self,
-        event: request_response::Event<DirectoryRequest, DirectoryResponse>,
+        event: request_response::Event<DirectoryNodeRequest, DirectoryAnswer>,
     ) {
         use request_response::{Event, Message};
         match event {
@@ -264,14 +343,27 @@ impl Node {
                         request, channel, ..
                     },
             } => {
-                if !self.request_policy.admits(&peer, connection_id) {
+                if !self
+                    .request_policy
+                    .admits(&peer, connection_id, Protocol::Directory)
+                {
                     return;
                 }
-                let requester = Requester {
-                    source: self.request_policy.source_of(connection_id),
-                    at: std::time::Instant::now(),
-                };
-                self.directory.start(requester, request, channel);
+                match request {
+                    DirectoryNodeRequest::Wire { request, reserve } => {
+                        let requester = Requester {
+                            source: self.request_policy.source_of(connection_id),
+                            at: std::time::Instant::now(),
+                        };
+                        self.directory.start(requester, request, reserve, channel);
+                    }
+                    DirectoryNodeRequest::OverBudget => {
+                        // Dropped with the channel, no bytes; counted, never logged.
+                        if self.directory.serves() {
+                            self.directory.read_over_budget();
+                        }
+                    }
+                }
             }
             Event::InboundFailure { peer, error, .. } => {
                 // Includes requests rejected by the size limits of the codec.
@@ -281,26 +373,85 @@ impl Node {
         }
     }
 
-    fn send_directory_answer(&mut self, finished: Finished) {
-        let Finished {
+    fn send_mailbox_answer(&mut self, finished: mailbox_jobs::Finished) {
+        // The answer's reserve goes into the codec, which holds it to the write's end.
+        let (channel, answer, slot) = finished.into_answer();
+        // Counted, not logged: a peer can make this happen with every request it
+        // sends.
+        self.request_policy.send_answer(
+            Protocol::MailboxV1,
+            &mut self.swarm.behaviour_mut().mailbox_v1,
             channel,
-            response,
-            slot,
-        } = finished;
+            answer,
+        );
+        // The job slot returns only now, with the answer taken by the swarm.
+        drop(slot);
+    }
+
+    fn send_directory_answer(&mut self, finished: Finished) {
+        // As for the mailbox: the reserve goes into the codec with the answer.
+        let (channel, answer, slot) = finished.into_answer();
         // A request dropped by a full verification gate has no answer: the
         // channel is dropped, which ends the stream with no bytes (spec 4.5). No
         // log line: a flood must not also flood the log.
-        if let Some(response) = response {
-            let sent = self
-                .swarm
-                .behaviour_mut()
-                .directory
-                .send_response(channel, response);
-            if sent.is_err() {
-                tracing::warn!("directory response not sent: the requester went away");
-            }
+        if let Some(answer) = answer {
+            // Counted, not logged: a peer can make this happen with every
+            // request it sends.
+            self.request_policy.send_answer(
+                Protocol::Directory,
+                &mut self.swarm.behaviour_mut().directory,
+                channel,
+                answer,
+            );
         }
         // The job slot returns only now, with the answer taken by the swarm.
         drop(slot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::*;
+
+    fn address(text: &str) -> Multiaddr {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_listen_address_that_is_not_plain_tcp_is_warned_about() {
+        for text in [
+            "/ip4/0.0.0.0/udp/4001/quic-v1",
+            "/ip6/::/udp/4001/quic-v1",
+            "/ip4/0.0.0.0/udp/4001/quic",
+            "/ip4/0.0.0.0/udp/4001",
+        ] {
+            assert!(!is_plain_tcp_listen(&address(text)), "{text} must warn");
+        }
+        for text in ["/ip4/0.0.0.0/tcp/4001", "/ip6/::/tcp/4001"] {
+            assert!(is_plain_tcp_listen(&address(text)), "{text} must not warn");
+        }
+    }
+
+    #[test]
+    fn the_quic_handshake_slot_time_is_five_seconds() {
+        // The row of spec 4.5 ("Residual, QUIC listener turned on by its
+        // owner") computes its 26 spoofed Initials a second and its 8 source
+        // addresses from this timeout and the defaults of the gate.
+        let timeout = libp2p::quic::Config::new(&Keypair::generate_ed25519()).handshake_timeout;
+        assert_eq!(timeout, Duration::from_secs(5));
+        let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+        assert_eq!(config.max_pending_incoming, 128);
+        assert_eq!(config.max_incoming_per_prefix, 16);
+        let timeout_ms = u32::try_from(timeout.as_millis()).unwrap();
+        let per_second = (config.max_pending_incoming * 1000 + timeout_ms / 2) / timeout_ms;
+        assert_eq!(per_second, 26);
+        assert_eq!(
+            config
+                .max_pending_incoming
+                .div_ceil(config.max_incoming_per_prefix),
+            8
+        );
     }
 }

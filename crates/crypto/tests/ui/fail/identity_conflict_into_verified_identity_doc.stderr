@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `VerifiedIdentityDoc: From<IdentityConflict>` is not satisfied
+ --> tests/ui/fail/identity_conflict_into_verified_identity_doc.rs:7:11
+  |
+7 |     proof.into()
+  |           ^^^^ the trait `From<IdentityConflict>` is not implemented for `VerifiedIdentityDoc`
+  |
+  = note: required for `IdentityConflict` to implement `Into<VerifiedIdentityDoc>`

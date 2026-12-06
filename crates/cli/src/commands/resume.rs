@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover --resume`: ends a recovery whose `DeviceList` the node already shows
-//! and whose bundle or one-time prekeys are missing (card PS-738; ADR 0025
-//! section 2.8.4, the recovery paragraph, point 2 case 4; ADR 0014 sections 2.6
-//! and 2.9).
+//! and whose bundle or one-time prekeys are missing (ADR 0025 section 2.8.4, the
+//! recovery paragraph, point 2 case 4; ADR 0014 sections 2.6 and 2.9).
 //!
 //! It is the operation that signs no `DeviceList`: the SDK publishes the bundle
 //! and the batch, the same signed bytes again when an earlier attempt had
@@ -13,8 +12,8 @@
 //! the seed derives), like the other two; `recover` stays the only command that
 //! reads a seed.
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::Libp2pConnector;
 use zeroize::Zeroizing;
 
 use super::{CommandError, find_account, settle::write_finished};
@@ -25,13 +24,21 @@ use crate::args::RecoverArgs;
 /// `args.profile`. Standard output gets the account id and the version of the
 /// list that lists this device, as `recover --finish` does.
 ///
+/// A publication kept for another node is refused, naming that node and the
+/// time from which this node is served instead (24 hours after the first
+/// refusal; ADR 0014 section 2.9). When the private keys of a batch that this
+/// publication replaced (a move to this node, or a re-sign) wait to be wiped,
+/// one note line says until when they are kept.
+///
 /// # Errors
 /// [`CommandError::SeedNotText`], and the errors of `find_account`;
 /// [`CommandError::Recovery`] when the profile cannot be opened with the password
 /// and the seed, was not made by a recovery, is not listed by the list the node
-/// serves, holds a publication signed for another node, already published its
-/// keys, or the node refuses or does not answer. The profile is kept on every
-/// error and no `DeviceList` is signed.
+/// serves, holds a publication signed for another node less than 24 hours after
+/// the first refusal, already published its keys, or the node refuses or does
+/// not answer. The profile is kept on every error and no `DeviceList` is signed;
+/// [`CommandError::Profile`] when the state of the publication cannot be read
+/// after it, and [`CommandError::Output`] when a line cannot be written.
 pub async fn resume(
     args: &RecoverArgs,
     password: &[u8],
@@ -53,10 +60,94 @@ pub async fn resume(
         one_time_prekeys = recovered.published.one_time_prekeys_stored,
         "recovery resumed: bundle and prekeys published"
     );
+    let status = recovered.identity.publication_status()?;
+    if let Some(wipe_at) = status.next_wipe_at {
+        write_retired_note(notes, &args.node, wipe_at).map_err(CommandError::Output)?;
+    }
     write_finished(
         &mut std::io::stdout().lock(),
         &account_id,
         recovered.device_list_version,
     )
     .map_err(CommandError::Output)
+}
+
+/// The note line of a publication that replaced a batch: the node it now
+/// stands at and the Unix second from which the old batch's private keys are
+/// wiped (at the first open of the profile at or after it).
+fn write_retired_note(
+    notes: &mut impl std::io::Write,
+    node: &str,
+    wipe_at: u64,
+) -> std::io::Result<()> {
+    writeln!(
+        notes,
+        "the keys are published at {node}; the private keys of the batch they replace \
+         are kept until {wipe_at} (Unix seconds) and wiped at the first open after that"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use zeroize::Zeroizing;
+
+    use super::{resume, write_retired_note};
+    use crate::{
+        args::{ProfileArgs, RecoverArgs, RecoverMode},
+        commands::CommandError,
+    };
+
+    #[test]
+    fn the_note_of_a_replaced_batch_names_the_node_and_the_wipe_time() {
+        let mut notes = Vec::new();
+
+        write_retired_note(
+            &mut notes,
+            "/ip4/127.0.0.1/tcp/4001/p2p/node",
+            1_792_592_000,
+        )
+        .unwrap();
+
+        assert_eq!(
+            String::from_utf8(notes).unwrap(),
+            "the keys are published at /ip4/127.0.0.1/tcp/4001/p2p/node; the private keys of \
+             the batch they replace are kept until 1792592000 (Unix seconds) and wiped at the \
+             first open after that\n"
+        );
+    }
+
+    /// `recover --resume` with a seed line that is not text stops with that
+    /// refusal before any node is asked and writes no note: the entry itself is
+    /// run, so a body that did nothing and said `Ok` fails.
+    #[test]
+    fn resume_refuses_a_seed_line_that_is_not_text_and_writes_no_note() {
+        let args = RecoverArgs {
+            profile: ProfileArgs {
+                profile: "/nonexistent/profile.db".into(),
+                password_file: None,
+            },
+            node: "not an address".to_owned(),
+            one_time_prekeys: 1,
+            mode: RecoverMode::Resume,
+            accept_data_loss: false,
+            first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut notes = Vec::new();
+
+        let result = runtime.block_on(resume(
+            &args,
+            b"password",
+            Zeroizing::new(vec![0xFF, 0xFE, 0x80]),
+            &mut notes,
+        ));
+
+        assert!(
+            matches!(result, Err(CommandError::SeedNotText)),
+            "{result:?}"
+        );
+        assert!(notes.is_empty(), "no note is written for a refused seed");
+    }
 }

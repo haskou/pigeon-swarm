@@ -1,28 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands, over the `sdk`.
 
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::{self, Read as _},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 use pigeon_sdk::{
-    ChangeId, ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId,
-    NodeRoles, NoticeAnswer, Profile, ProfileError, PublishRequest, RecoveryCandidate,
-    RecoveryError, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
-};
-use zeroize::Zeroizing;
-
-use crate::{
-    args::{AnswerChangeArgs, CreateIdentityArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs},
-    hex,
-    input::Input,
-    notices::{NoticeReporter, SEED_SENTENCE},
-    profile::OpenedProfile,
+    ContactCard, Messenger, NetworkId, Profile, contact_card::MAX_CARD_BYTES, error::SdkError,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
+mod contacts;
 mod error;
+mod forget_attempts;
+pub use contacts::{add_contact, reconfirm, verify};
+mod devices;
+pub use devices::{check_password_can_be_hidden, list_devices};
+mod publish_device_list;
+mod revoke_device;
 pub use error::CommandError;
+pub use forget_attempts::{forget_key_store_attempts, full_list_text};
+pub use publish_device_list::publish_device_list;
+pub use revoke_device::revoke_device;
+mod identity;
+use identity::find_account;
+mod linking;
+pub use linking::{approve_link, link_device};
+mod messaging;
+mod recheck;
+pub use identity::{answer_change, publish_identity, recover};
+pub use messaging::{receive, resend, send};
 mod resume;
 mod settle;
+mod sinks;
 pub use resume::resume;
 pub use settle::{finish, give_up};
 
@@ -30,19 +46,19 @@ pub use settle::{finish, give_up};
 /// accepts (spec section 4.5, "Reading the own mailbox").
 const POLL_INTERVAL: Duration = MIN_RECEIVE_POLL_INTERVAL;
 
-/// The messenger of this run, on the device of the profile.
+/// The messenger of this run, over the profile of the device.
 ///
 /// The registration id of every bundle and session comes from the profile's
 /// `DeviceState` (spec §3.2); the mailbox key and write key of every mailbox
 /// come from the profile's sealed store, one pair per network (ADR 0021 section
-/// 2.1). The same device on the next run uses the same ones.
-fn messenger(profile: OpenedProfile) -> Messenger<Libp2pConnector> {
-    Messenger::new(
+/// 2.1), and every session from its sessions table (ADR 0011 section 2.6). The
+/// same device on the next run uses the same ones.
+fn messenger(profile: &Profile) -> Result<Messenger<'_, Libp2pConnector>, CommandError> {
+    Ok(Messenger::new(
         Libp2pConnector,
-        profile.account,
-        profile.vault,
+        profile,
         Arc::new(SystemClock),
-    )
+    )?)
 }
 
 /// The network of `bytes`.
@@ -51,14 +67,13 @@ fn network(bytes: &[u8]) -> Result<NetworkId, CommandError> {
 }
 
 fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
-    let bytes = card.encode().map_err(SdkError::from)?;
+    let bytes = card.encode();
     write_card_bytes(path, &bytes)
 }
 
 /// Writes the encoded card at the path the user typed. `write_user_file`
 /// refuses a path that is a key file, a database or a link to one before any
-/// file operation, so `--card-out` cannot truncate a profile (card PS-868,
-/// SL-HOLD-PS868 A4).
+/// file operation, so `--card-out` cannot truncate a profile.
 fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
     write_user_file(path, bytes).map_err(|source| CommandError::File {
         path: path.display().to_string(),
@@ -66,319 +81,40 @@ fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
     })
 }
 
+/// The card at `path`. The file is read for at most one byte more than the
+/// largest card, so a path that names a huge file or a device that never ends
+/// costs a bounded read, and the codec refuses the extra byte as too large
+/// before it reads a version (ADR 0021 section 2.7).
 fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
-    let bytes = fs::read(path).map_err(|source| CommandError::File {
+    let at_path = |source: io::Error| CommandError::File {
         path: path.display().to_string(),
         source,
-    })?;
+    };
+    let file = fs::File::open(path).map_err(at_path)?;
+    let bytes = read_at_most_a_card(file).map_err(at_path)?;
     Ok(ContactCard::decode(&bytes).map_err(SdkError::from)?)
 }
 
-/// `send`: publish an inbox of our own, then write the message to the card's
-/// mailbox.
-///
-/// Writing needs the write key of the contact's mailbox, and only a grant from
-/// the contact gives it (ADR 0021 section 2.5). This build receives no grants
-/// yet, so after the inbox is registered the command stops with
-/// [`CommandError::NoWriteGrant`].
-///
-/// # Errors
-/// [`CommandError`] for a bad card, a node that cannot be used, or a
-/// contact whose write key this device does not hold, or a profile that cannot
-/// be opened with the password.
-pub async fn send(args: &SendArgs, profile: OpenedProfile) -> Result<(), CommandError> {
-    let messenger = messenger(profile);
-    let _card = read_card(&args.to)?;
-    let roles = NodeRoles::choose(&args.node)?;
-    let (_receiver, own_card) = messenger
-        .publish_inbox(&network(&args.network.0)?, &roles)
-        .await?;
-    tracing::info!("inbox registered");
-    if let Some(path) = &args.card_out {
-        write_card(path, &own_card)?;
-    }
-    Err(CommandError::NoWriteGrant)
-}
-
-/// `receive`: publish an inbox, write its card, wait for one message.
-///
-/// # Errors
-/// [`CommandError`] for a node that cannot be used, a timeout, or
-/// (with `--expect-stdin`) a message that differs.
-pub async fn receive(
-    args: &ReceiveArgs,
-    input: &Input,
-    profile: OpenedProfile,
-    notices: &mut NoticeReporter,
-) -> Result<(), CommandError> {
-    let messenger = messenger(profile);
-    let roles = NodeRoles::choose(&args.node)?;
-    let (mut receiver, card) = messenger
-        .publish_inbox(&network(&args.network.0)?, &roles)
-        .await?;
-    write_card(&args.card_out, &card)?;
-    tracing::info!("inbox registered, contact card written, waiting for a message");
-    // This command links nothing, so the linking state of the profile has
-    // nothing pending and asks nobody's blob to be the linking handler's; the
-    // Receiver still asks it first (rule A1 of ADR 0025 section 2.8.4). The
-    // state is the profile's own: the command cannot pass another (card PS-730).
-    let outcome = receiver
-        .receive(Duration::from_secs(args.timeout_secs), POLL_INTERVAL)
-        .await?;
-    let InboxOutcome::Message(plaintext) = outcome else {
-        return Err(CommandError::UnexpectedLinkingBlob);
-    };
-    tracing::info!(bytes = plaintext.len(), "message received and decrypted");
-    deliver(
-        args,
-        input.message(),
-        &plaintext,
-        notices,
-        (&mut std::io::stderr().lock(), &mut std::io::stdout().lock()),
-    )
-}
-
-/// Hands the received `plaintext` to the user: checks it against `expected`
-/// with `--expect-stdin`, or writes it to `output`. A notice raised while the
-/// command waited is printed to `notes` first, before any output (ADR 0027
-/// section 2.5).
-fn deliver(
-    args: &ReceiveArgs,
-    expected: &[u8],
-    plaintext: &[u8],
-    notices: &mut NoticeReporter,
-    (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
-) -> Result<(), CommandError> {
-    notices.report_best_effort(notes);
-    if args.expect_stdin {
-        if plaintext != expected {
-            return Err(CommandError::PayloadMismatch);
-        }
-        return writeln!(output, "payload matches").map_err(CommandError::Output);
-    }
-    output.write_all(plaintext).map_err(CommandError::Output)
-}
-
-/// `answer-change`: answers one own-device change of `profile`, `mine` or
-/// `not-mine` (ADR 0027 section 2.4). The answer is local: nothing is signed,
-/// revoked or sent. Standard output gets one line, and for `not-mine` the
-/// pointer to the seed-exposure guidance.
-///
-/// # Errors
-/// [`CommandError::Answer`] when no notice has the change id or it was
-/// answered already; a notices record that does not decode.
-pub fn answer_change(args: &AnswerChangeArgs, profile: &Profile) -> Result<(), CommandError> {
-    profile.answer_own_device_list_change(ChangeId::new(args.change), args.answer)?;
-    let mut out = std::io::stdout().lock();
-    write_answer(&mut out, args.change, args.answer).map_err(CommandError::Output)
-}
-
-/// What `answer-change` prints once the answer is stored.
-fn write_answer(
-    out: &mut impl std::io::Write,
-    change: u64,
-    answer: NoticeAnswer,
-) -> std::io::Result<()> {
-    let word = match answer {
-        NoticeAnswer::Mine => "mine",
-        NoticeAnswer::NotMine => "not-mine",
-    };
-    writeln!(out, "change {change} answered: {word}")?;
-    writeln!(
-        out,
-        "The answer is local: nothing was signed, revoked or sent, and the account did not change."
-    )?;
-    if answer == NoticeAnswer::NotMine {
-        writeln!(out, "{SEED_SENTENCE}")?;
-    }
-    Ok(())
-}
-
-/// What `recover` says on `notes` once the account is found and before anything
-/// is made or changed: the account the seed derives, so the user can check that
-/// it is theirs (spec section 3.5; the safety number belongs to F09). A typo seed
-/// never gets here: no node holds its account.
-fn found_account_note(mode: RecoverMode, account_id: &str) -> String {
-    let next = match mode {
-        RecoverMode::Recover => {
-            "If this is not your account, stop now (Ctrl-C): nothing has been made yet.\n\
-             Making the profile of this device takes about a second."
-        }
-        RecoverMode::Finish => "Settling the unconfirmed profile of this device on it.",
-        RecoverMode::GiveUp => "Giving up the unconfirmed profile of this device on it.",
-        RecoverMode::Resume => {
-            "Publishing the bundle and the one-time prekeys of the profile of this device; \
-             no device list is signed."
-        }
-    };
-    format!("Account found on the node: {account_id}\n{next}\n")
-}
-
-/// The first half of every `recover` mode: derives the account of `typed_seed`,
-/// finds it on the node, and shows it on `notes` before the profile is touched.
-/// Returns the candidate and the account id as hexadecimal.
-///
-/// The seed is held by the SDK from here on; the typed copy is wiped before
-/// this returns, not when the command ends.
-///
-/// # Errors
-/// [`CommandError::SeedNotText`] for a seed line that is not text;
-/// [`CommandError::Recovery`] when the node does not know the account (a typo
-/// seed), serves a record that does not verify, or holds no device list;
-/// [`CommandError::Terminal`] when `notes` cannot be written.
-async fn find_account(
-    args: &RecoverArgs,
-    typed_seed: Zeroizing<Vec<u8>>,
-    notes: &mut impl std::io::Write,
-) -> Result<(RecoveryCandidate, String), CommandError> {
-    let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
-    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text).await?;
-    drop(typed_seed);
-    let account_id = hex::encode(candidate.account_id().as_bytes());
-    tracing::info!(account_id = %account_id, "account found on the node");
-    notes.write_all(found_account_note(args.mode, &account_id).as_bytes())?;
-    notes.flush()?;
-    Ok((candidate, account_id))
-}
-
-/// `recover`: find the account of `typed_seed` on the node, show it, make the
-/// profile at `args.profile` under `password`, list this device and publish its
-/// bundle and one-time prekeys (flow F08, identity part).
-///
-/// The seed is held by the SDK only until the profile has sealed it; this
-/// function keeps no copy. `notes` gets the account id before the profile is
-/// made; standard output gets the account id and the device id, as two lines,
-/// once the device is listed; the log gets the same ids and the version of the
-/// new `DeviceList`.
-///
-/// # Errors
-/// [`CommandError::SeedNotText`] for a seed line that is not text;
-/// [`CommandError::Recovery`] when the node does not know the account, serves a
-/// record that does not verify, or refuses the listing;
-/// [`CommandError::UnconfirmedProfile`] when the recovery stopped and left its
-/// profile on disk; [`CommandError::Sdk`] for the transport.
-pub async fn recover(
-    args: &RecoverArgs,
-    password: &[u8],
-    typed_seed: Zeroizing<Vec<u8>>,
-    notes: &mut impl std::io::Write,
-) -> Result<(), CommandError> {
-    let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
-    // The lowest free id of the fetched list: the id `activate` gives the
-    // device, read before the candidate is consumed.
-    let device_id = candidate.device_id()?;
-    let recovered = candidate
-        .activate_with_choice(
-            &Libp2pConnector,
-            (&args.profile.profile, password),
-            args.one_time_prekeys,
-            &SystemClock,
-            args.first_run,
-        )
-        .await
-        .map_err(|error| settled_or_failed(error, &args.profile.profile))?;
-    tracing::info!(
-        device_id = device_id.get(),
-        device_list_version = recovered.device_list_version,
-        one_time_prekeys = recovered.published.one_time_prekeys_stored,
-        "device listed and published"
-    );
-    println!("account-id {account_id}");
-    println!("device-id {}", device_id.get());
-    Ok(())
-}
-
-/// The reason `recover` gives when the node's list no longer lets this device
-/// keep the id it chose. The SDK reports two causes under one error
-/// (`RecoveryError::DeviceIdTaken`): the list the node serves already revokes
-/// this device's key, or another device took its id. Both end the same way, so
-/// the text names both and points to the operation that settles them.
-const KEY_CANNOT_STAY_LISTED: &str = "the list the node serves revokes this device's key, or another device took the device \
-     id this device chose";
-
-/// What a failed `activate` is to the user. One fact decides, never the error
-/// (ADR 0025 2.8.4, the recovery paragraph): whether the profile is still on
-/// disk. A profile the recovery left behind is unconfirmed, whatever stopped the
-/// recovery (a refusal, a timeout, a list not served back), and the message tells
-/// the user to keep it and to settle it with `--finish` or `--give-up`, or with
-/// `--resume` when only the bundle and the prekeys are missing. Without a profile
-/// nothing left the device and the error is passed on as it is.
-fn settled_or_failed(error: RecoveryError, profile: &Path) -> CommandError {
-    // A path that already held a profile is refused before anything is made: that
-    // profile is not one this recovery left.
-    let refused_existing = matches!(error, RecoveryError::Profile(ProfileError::AlreadyExists));
-    if refused_existing || !profile.exists() {
-        return CommandError::Recovery(error);
-    }
-    let reason = match error {
-        RecoveryError::DeviceIdTaken => KEY_CANNOT_STAY_LISTED.to_owned(),
-        // The SDK text ends in "try again", which a plain `recover` cannot do on
-        // a path that holds the kept profile (it is refused).
-        RecoveryError::VersionFloorNotReached => {
-            "the node kept reporting a newer device list than this device could sign above"
-                .to_owned()
-        }
-        other => other.to_string(),
-    };
-    CommandError::UnconfirmedProfile {
-        reason,
-        profile: profile.to_path_buf(),
-    }
-}
-
-/// `create-identity`, second half: publish the records and the one-time
-/// prekeys of a confirmed identity on the node.
-///
-/// The profile of `identity` keeps the device key and the registration id the
-/// records carry, the ids of the published one-time prekeys and, sealed under
-/// its root key, their private halves, written before anything is sent. The
-/// copy of the private halves in the returned value is dropped (and wiped) when
-/// the command ends. The account id is public and goes to standard output as
-/// one line.
-///
-/// # Errors
-/// [`CommandError`] for a node that cannot be reached, refuses a record or does
-/// not serve the records back.
-pub async fn publish_identity(
-    args: &CreateIdentityArgs,
-    identity: &DeviceIdentity,
-) -> Result<(), CommandError> {
-    let request = PublishRequest {
-        node_address: args.node.clone(),
-        networks: args.networks.clone(),
-        one_time_prekeys: args.one_time_prekeys,
-    };
-    let published = identity
-        .publish(&Libp2pConnector, &request, &SystemClock)
-        .await?;
-    let account_id = hex::encode(&published.account_id);
-    tracing::info!(
-        account_id = %account_id,
-        one_time_prekeys = published.one_time_prekeys_stored,
-        "identity published and read back"
-    );
-    if published.one_time_prekeys_rejected > 0 {
-        tracing::warn!(
-            rejected = published.one_time_prekeys_rejected,
-            "the node did not add some one-time prekeys"
-        );
-    }
-    println!("account-id {account_id}");
-    Ok(())
+/// What `reader` gives, up to [`MAX_CARD_BYTES`] and one byte more.
+fn read_at_most_a_card(reader: impl io::Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(u64::try_from(MAX_CARD_BYTES + 1).unwrap_or(u64::MAX))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::identity::{found_account_note, settled_or_failed, write_answer};
+    use super::messaging::deliver;
+    use super::sinks::Sinks;
     use super::*;
-    use crate::args::ProfileArgs;
+    use crate::args::{ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
+    use crate::notices::NoticeReporter;
     use pigeon_sdk::error::TransportError;
-
-    /// The fixture of the `deliver` tests (`tests/notice_support`) builds the
-    /// node binary with a nested cargo once and starts the node.
-    /// `tools/dev/nextest-groups-check.py` does not follow a `#[path]` module, so
-    /// this module names the tool itself and lands in the group `nested-cargo`.
-    #[expect(dead_code, reason = "a marker for the group check, read by no code")]
-    const FIXTURE_NESTED_TOOL: &str = "cargo";
+    use pigeon_sdk::{NoticeAnswer, ProfileError, RecoveryError};
+    use zeroize::Zeroizing;
 
     #[test]
     fn a_seed_line_that_is_not_text_is_refused_before_any_node_is_asked() {
@@ -390,6 +126,7 @@ mod tests {
             node: "not an address".to_owned(),
             one_time_prekeys: 1,
             mode: RecoverMode::Recover,
+            accept_data_loss: false,
             first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -418,8 +155,7 @@ mod tests {
         (directory, profile)
     }
 
-    /// `--card-out` at a key file of a profile must not truncate it (card
-    /// PS-868, SL-HOLD-PS868 case 26).
+    /// `--card-out` at a key file of a profile must not truncate it.
     #[test]
     fn a_card_out_at_a_key_file_is_refused_and_the_key_file_stays() {
         let directory = tempfile::tempdir().unwrap();
@@ -430,6 +166,35 @@ mod tests {
 
         assert!(matches!(error, CommandError::File { .. }), "{error}");
         assert_eq!(fs::read(&key_file).unwrap(), b"the wrapped keys");
+    }
+
+    #[test]
+    fn cli_card_read_stops_at_the_card_cap() {
+        // A reader that never ends: an unbounded read would not return.
+        let bytes = read_at_most_a_card(io::repeat(7)).unwrap();
+
+        assert_eq!(bytes.len(), MAX_CARD_BYTES + 1);
+        assert_eq!(
+            ContactCard::decode(&bytes),
+            Err(pigeon_sdk::ContactCardError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_card_file_over_the_cap_is_refused_as_too_large() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("big.card");
+        crate::test_files::write(&path, vec![2u8; MAX_CARD_BYTES + 100]).unwrap();
+
+        let error = read_card(&path).unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                CommandError::Sdk(SdkError::Contact(pigeon_sdk::ContactCardError::TooLarge))
+            ),
+            "{error}"
+        );
     }
 
     #[test]
@@ -636,7 +401,8 @@ mod tests {
         }
     }
 
-    fn receive_args(expect_stdin: bool) -> ReceiveArgs {
+    /// The arguments of a `receive` that never reaches a profile or a node.
+    pub(super) fn receive_args(expect_stdin: bool) -> ReceiveArgs {
         ReceiveArgs {
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
@@ -647,12 +413,12 @@ mod tests {
             card_out: "/nonexistent/card".into(),
             timeout_secs: 1,
             expect_stdin,
+            expect_sender: None,
         }
     }
 
     #[test]
     fn the_notices_raised_while_receive_waited_come_before_the_payload() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let fixture = crate::notice_support::account_with_a_second_device();
         let (profile, events) = crate::notice_support::open_first_device(&fixture);
         crate::notice_support::check_own_list(&profile, &fixture);
@@ -664,7 +430,10 @@ mod tests {
             b"",
             b"the decrypted payload",
             &mut notices,
-            (&mut sink.clone(), &mut sink.clone()),
+            Sinks {
+                notes: &mut sink.clone(),
+                output: &mut sink.clone(),
+            },
         )
         .unwrap();
 
@@ -676,7 +445,6 @@ mod tests {
 
     #[test]
     fn a_payload_that_differs_from_the_expected_one_prints_no_match() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let fixture = crate::notice_support::account_with_a_second_device();
         let (_profile, events) = crate::notice_support::open_first_device(&fixture);
         let mut notices = NoticeReporter::new(events);
@@ -687,7 +455,10 @@ mod tests {
             b"expected",
             b"another",
             &mut notices,
-            (&mut Shared::default(), &mut output.clone()),
+            Sinks {
+                notes: &mut Shared::default(),
+                output: &mut output.clone(),
+            },
         )
         .unwrap_err();
 
@@ -697,7 +468,6 @@ mod tests {
 
     #[test]
     fn a_payload_that_equals_the_expected_one_prints_only_that_it_matches() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let fixture = crate::notice_support::account_with_a_second_device();
         let (_profile, events) = crate::notice_support::open_first_device(&fixture);
         let mut notices = NoticeReporter::new(events);
@@ -708,12 +478,520 @@ mod tests {
             b"same",
             b"same",
             &mut notices,
-            (&mut Shared::default(), &mut output.clone()),
+            Sinks {
+                notes: &mut Shared::default(),
+                output: &mut output.clone(),
+            },
         )
         .unwrap();
 
         assert_eq!(output.text(), "payload matches\n");
     }
 
+    /// The card of the account `account` made, naming its node.
+    fn card_of(account: &crate::notice_support::OneDevice) -> ContactCard {
+        let account_id = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            account.seed.as_bytes(),
+            pigeon_sdk::RegistrationId::generate(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        ContactCard::new(&account_id, std::slice::from_ref(&account.address)).unwrap()
+    }
+
+    /// The public keys of the account of `seed`, from its own two identity
+    /// keys (the keys a safety number is made of).
+    fn account_keys_of(seed: &str) -> pigeon_crypto::identity_records::AccountKeys {
+        let seed = pigeon_crypto::seed::Seed::from_provisioning(seed.as_bytes()).unwrap();
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        pigeon_crypto::identity_records::RecordSigner::new(&identity, &identity_pq)
+            .unwrap()
+            .keys()
+            .clone()
+    }
+
+    /// Runs `add-contact` for the profile of `adder` with `card`: the result, what
+    /// reached standard output, and the profile closed again.
+    fn add(
+        adder: &crate::notice_support::OneDevice,
+        card: &ContactCard,
+    ) -> (Result<(), CommandError>, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let card_file = directory.path().join("contact.card");
+        crate::test_files::write(&card_file, card.encode()).unwrap();
+        let args = crate::args::AddContactArgs {
+            profile: ProfileArgs {
+                profile: adder.first_profile.clone(),
+                password_file: None,
+            },
+            card: card_file,
+        };
+        let profile = crate::notice_support::reopen(
+            &adder.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        );
+        let mut output = Vec::new();
+        let outcome = block_on(add_contact(&args, profile, &mut output));
+        (outcome, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn add_contact_prints_the_safety_number_and_unverified_and_stores_the_contact() {
+        let adder = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let card = card_of(&contact);
+
+        let (outcome, output) = add(&adder, &card);
+
+        outcome.unwrap();
+        let number = pigeon_crypto::safety_number::SafetyNumber::between(
+            &account_keys_of(&adder.seed),
+            &account_keys_of(&contact.seed),
+        )
+        .unwrap();
+        assert_eq!(
+            output,
+            format!("contact added: unverified\nsafety number: {number}\n")
+        );
+        let line = output.lines().nth(1).unwrap();
+        let groups: Vec<&str> = line
+            .strip_prefix("safety number: ")
+            .unwrap()
+            .split(' ')
+            .collect();
+        assert_eq!(groups.len(), 12, "the number is 12 groups");
+        assert!(
+            groups.iter().all(|group| {
+                group.len() == 5 && group.bytes().all(|byte| byte.is_ascii_digit())
+            }),
+            "each group is 5 digits"
+        );
+        assert_eq!(groups.concat(), number.digits());
+        let reopened = crate::notice_support::reopen(
+            &adder.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        );
+        let account = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            contact.seed.as_bytes(),
+            pigeon_sdk::RegistrationId::generate(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        assert!(reopened.contact(&account).unwrap().is_some());
+        assert!(reopened.is_correspondent(&account).unwrap());
+    }
+
+    #[test]
+    fn a_refused_add_contact_prints_no_number_and_no_card_byte() {
+        let adder = crate::notice_support::account_with_one_device();
+        let node = crate::notice_support::account_with_one_device();
+        // The card claims an account that the node of the card does not hold.
+        let claimed = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+            pigeon_sdk::RegistrationId::generate(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        let card = ContactCard::new(&claimed, std::slice::from_ref(&node.address)).unwrap();
+
+        let (outcome, output) = add(&adder, &card);
+
+        let error = outcome.unwrap_err().to_string();
+        assert_eq!(output, "", "nothing reaches standard output");
+        let claimed_hex = pigeon_sdk::lowercase_hex(claimed.as_bytes());
+        for card_text in [
+            claimed_hex,
+            node.address.clone(),
+            pigeon_sdk::lowercase_hex(&card.encode()),
+        ] {
+            assert!(!error.contains(&card_text), "{error}");
+        }
+        let reopened = crate::notice_support::reopen(
+            &adder.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        );
+        assert!(reopened.contact(&claimed).unwrap().is_none());
+        assert!(!reopened.is_correspondent(&claimed).unwrap());
+    }
+
+    // ---- verify, reconfirm and the send warning (flow F09) -------------------
+    //
+    // Real nodes, real profiles and records. A change of identity is marked the
+    // way a hostile node's answer marks it (an honest node refuses the record
+    // under `AccountId` v2): the profile accepts, as served, the conflict
+    // `IdentityDoc` (mode (a): the contact's account and identity key, signed by
+    // that key) that carries the post-quantum key of test account C of the
+    // shared mothers, beside the contact's own `DeviceList`.
+
+    use pigeon_crypto::{identity_records::RecordSigner, mothers, seed::Seed};
+
+    use super::messaging::{IDENTITY_CHANGED_WARNING, TRUST_UNREADABLE_WARNING, send_with_notes};
+    use crate::args::{NetworkIdBytes, SendArgs, TrustArgs};
+
+    /// Runs `future` on a runtime like the commands' own; the one copy that every
+    /// test module under `tests` uses.
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    fn account_id_of_seed(seed: &[u8]) -> pigeon_sdk::AccountId {
+        pigeon_sdk::DeviceAccount::from_seed_bytes(seed, pigeon_sdk::RegistrationId::generate())
+            .unwrap()
+            .account_id()
+            .unwrap()
+    }
+
+    /// The account of the third test seed, one that no test account knows.
+    fn a_stranger() -> pigeon_sdk::AccountId {
+        account_id_of_seed(mothers::provisioning_c())
+    }
+
+    fn account_id_of(account: &crate::notice_support::OneDevice) -> pigeon_sdk::AccountId {
+        account_id_of_seed(account.seed.as_bytes())
+    }
+
+    fn open(account: &crate::notice_support::OneDevice) -> Profile {
+        crate::notice_support::reopen(
+            &account.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        )
+    }
+
+    /// The safety number `viewer` and `contact` both show.
+    fn number_between(
+        viewer: &crate::notice_support::OneDevice,
+        contact: &crate::notice_support::OneDevice,
+    ) -> pigeon_crypto::safety_number::SafetyNumber {
+        pigeon_crypto::safety_number::SafetyNumber::between(
+            &account_keys_of(&viewer.seed),
+            &account_keys_of(&contact.seed),
+        )
+        .unwrap()
+    }
+
+    /// `card` written to a file of `directory`.
+    fn card_file(directory: &tempfile::TempDir, card: &ContactCard) -> std::path::PathBuf {
+        let path = directory.path().join("contact.card");
+        crate::test_files::write(&path, card.encode()).unwrap();
+        path
+    }
+
+    fn trust_args(
+        viewer: &crate::notice_support::OneDevice,
+        card: std::path::PathBuf,
+    ) -> TrustArgs {
+        TrustArgs {
+            profile: ProfileArgs {
+                profile: viewer.first_profile.clone(),
+                password_file: None,
+            },
+            card,
+        }
+    }
+
+    /// `viewer`'s profile, once `add-contact` of `contact`'s card stored it.
+    fn holding(
+        viewer: &crate::notice_support::OneDevice,
+        contact: &crate::notice_support::OneDevice,
+    ) -> Profile {
+        add(viewer, &card_of(contact)).0.unwrap();
+        open(viewer)
+    }
+
+    /// `viewer`'s profile is served a change of `contact`'s identity and marks it.
+    fn marks_a_change_of(viewer: &Profile, contact: &crate::notice_support::OneDevice) {
+        let seed = Seed::from_provisioning(contact.seed.as_bytes()).unwrap();
+        let foreign_pq = Seed::from_provisioning(mothers::provisioning_c())
+            .unwrap()
+            .identity_pq()
+            .unwrap();
+        let contact_id = account_id_of(contact);
+        let own = open(contact);
+        let records = own.published_records(&contact_id).unwrap().unwrap();
+        let (doc_bytes, list) = records.records_to_hand_out().unwrap();
+        let keys = account_keys_of(&contact.seed);
+        let lower_doc = pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc::verify(
+            doc_bytes,
+            keys.account_id(),
+            None,
+            None,
+        )
+        .unwrap();
+        let doc = RecordSigner::conflicting_identity_doc_for_tests(
+            &seed.identity().unwrap(),
+            &keys,
+            &foreign_pq,
+            1,
+            lower_doc.network_ids().to_vec(),
+        )
+        .unwrap();
+
+        let refused = viewer.accept_contact(&contact_id, &doc, list);
+
+        assert_eq!(
+            refused.err(),
+            Some(pigeon_sdk::error::SdkError::from(
+                pigeon_crypto::error::RecordError::WrongAccount
+            )),
+            "the changed identity is refused at the account step"
+        );
+        assert!(viewer.contact_trust(&contact_id).unwrap().changed());
+    }
+
+    /// A reader that fails the test when anything reads it.
+    struct NeverRead;
+
+    impl std::io::Read for NeverRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("the number line was read")
+        }
+    }
+
+    #[test]
+    fn verify_of_a_card_the_profile_does_not_hold_is_refused_and_reads_no_number() {
+        let viewer = crate::notice_support::account_with_one_device();
+        let stranger = a_stranger();
+        let directory = tempfile::tempdir().unwrap();
+        let card = ContactCard::new(&stranger, std::slice::from_ref(&viewer.address)).unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card));
+        let profile = open(&viewer);
+        let mut output = Vec::new();
+
+        let verified = verify(&args, &profile, NeverRead, &mut output).unwrap_err();
+        let reconfirmed = reconfirm(&args, &profile, NeverRead, &mut output).unwrap_err();
+
+        for error in [verified, reconfirmed] {
+            assert!(matches!(error, CommandError::NotAContact), "{error}");
+            assert!(error.to_string().contains("`add-contact`"), "{error}");
+        }
+        assert!(output.is_empty(), "nothing on standard output");
+        assert_eq!(
+            profile.contact_trust(&stranger).unwrap(),
+            pigeon_sdk::ContactTrust::default()
+        );
+    }
+
+    #[test]
+    fn verify_with_a_wrong_number_writes_nothing_and_with_the_number_verifies() {
+        let viewer = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let profile = holding(&viewer, &contact);
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card_of(&contact)));
+        let number = number_between(&viewer, &contact);
+        let mut wrong = number.digits().to_owned();
+        let last = wrong.pop().unwrap();
+        wrong.push(if last == '0' { '1' } else { '0' });
+        let mut output = Vec::new();
+
+        let refused = verify(
+            &args,
+            &profile,
+            format!("{wrong}\n").as_bytes(),
+            &mut output,
+        );
+
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::Trust(
+                    pigeon_sdk::error::TrustError::NumberMismatch
+                ))
+            ),
+            "{refused:?}"
+        );
+        assert!(output.is_empty(), "nothing on standard output");
+        let contact_id = account_id_of(&contact);
+        assert!(!profile.contact_trust(&contact_id).unwrap().verified());
+
+        verify(
+            &args,
+            &profile,
+            format!("{number}\r\n").as_bytes(),
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!(
+                "contact verified: account {}\n",
+                pigeon_sdk::lowercase_hex(contact_id.as_bytes())
+            )
+        );
+        assert!(profile.contact_trust(&contact_id).unwrap().verified());
+    }
+
+    #[test]
+    fn re_adding_a_verified_contact_prints_verified() {
+        let viewer = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let profile = holding(&viewer, &contact);
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card_of(&contact)));
+        let number = number_between(&viewer, &contact);
+        verify(&args, &profile, number.digits().as_bytes(), &mut Vec::new()).unwrap();
+        drop(profile);
+
+        let (outcome, output) = add(&viewer, &card_of(&contact));
+
+        outcome.unwrap();
+        assert_eq!(
+            output,
+            format!("contact added: verified\nsafety number: {number}\n")
+        );
+    }
+
+    #[test]
+    fn reconfirm_of_a_changed_contact_says_the_identity_changed_and_the_number_did_not() {
+        let viewer = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let profile = holding(&viewer, &contact);
+        marks_a_change_of(&profile, &contact);
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card_of(&contact)));
+        let number = number_between(&viewer, &contact).to_string();
+        let mut output = Vec::new();
+
+        let refused = verify(&args, &profile, number.as_bytes(), &mut output);
+        reconfirm(&args, &profile, number.as_bytes(), &mut output).unwrap();
+
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::Trust(
+                    pigeon_sdk::error::TrustError::ReconfirmRequired
+                ))
+            ),
+            "{refused:?}"
+        );
+        let contact_id = account_id_of(&contact);
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "contact reconfirmed: account {}\n{}\n",
+                pigeon_sdk::lowercase_hex(contact_id.as_bytes()),
+                super::contacts::RECONFIRMED_NOTE
+            )
+        );
+        assert!(
+            !text.contains(number.as_str()),
+            "the number is never printed"
+        );
+        let trust = profile.contact_trust(&contact_id).unwrap();
+        assert!(trust.verified() && !trust.changed(), "{trust:?}");
+    }
+
+    fn send_args(
+        sender: &crate::notice_support::OneDevice,
+        directory: &tempfile::TempDir,
+        card: &ContactCard,
+    ) -> SendArgs {
+        SendArgs {
+            profile: ProfileArgs {
+                profile: sender.first_profile.clone(),
+                password_file: None,
+            },
+            node: vec![sender.address.clone()],
+            network: NetworkIdBytes(b"public".to_vec()),
+            to: card_file(directory, card),
+            card_out: None,
+        }
+    }
+
+    /// Runs `send` of `profile` to `card` with a message: its result and what
+    /// it wrote to standard error.
+    fn sent(
+        sender: &crate::notice_support::OneDevice,
+        profile: Profile,
+        card: &ContactCard,
+    ) -> (Result<(), CommandError>, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let args = send_args(sender, &directory, card);
+        let input = crate::input::read_input(&b"a message"[..], false).unwrap();
+        let mut notes = Vec::new();
+        let outcome = block_on(send_with_notes(&args, &input, profile, &mut notes));
+        (outcome, String::from_utf8(notes).unwrap())
+    }
+
+    #[test]
+    fn send_to_a_changed_unverified_contact_warns_on_stderr_only() {
+        let sender = crate::notice_support::account_with_one_device();
+        let recipient = crate::notice_support::account_with_one_device();
+        let profile = holding(&sender, &recipient);
+        marks_a_change_of(&profile, &recipient);
+
+        let (outcome, notes) = sent(&sender, profile, &card_of(&recipient));
+
+        assert!(
+            outcome.is_ok(),
+            "an unverified contact is sent to: {outcome:?}"
+        );
+        assert_eq!(notes, format!("{IDENTITY_CHANGED_WARNING}\n"));
+    }
+
+    #[test]
+    fn a_failed_send_to_a_changed_unverified_contact_warns_on_stderr() {
+        let sender = crate::notice_support::account_with_one_device();
+        let recipient = crate::notice_support::account_with_one_device();
+        let profile = holding(&sender, &recipient);
+        marks_a_change_of(&profile, &recipient);
+        // A node that never saw the recipient takes the directory request.
+        let (_node, empty_address) = crate::notice_support::identity_node_with(&[]);
+        let card = ContactCard::new(
+            &account_id_of(&recipient),
+            &[recipient.address.clone(), empty_address],
+        )
+        .unwrap();
+
+        let (outcome, notes) = sent(&sender, profile, &card);
+
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert_eq!(notes, format!("{IDENTITY_CHANGED_WARNING}\n"));
+        assert!(!notes.contains(TRUST_UNREADABLE_WARNING));
+    }
+
+    #[test]
+    fn a_failed_send_to_a_card_of_no_held_contact_prints_no_warning() {
+        let sender = crate::notice_support::account_with_one_device();
+        // An account the node of the card does not hold: the send fails.
+        let stranger = a_stranger();
+        let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();
+
+        let (outcome, notes) = sent(&sender, open(&sender), &card);
+
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert_eq!(notes, "");
+    }
+
+    /// The `send` command itself, not only its helper with the notes: a card of
+    /// an account the node holds nothing of is a failed send.
+    #[test]
+    fn the_send_command_to_a_card_of_no_held_contact_fails() {
+        let sender = crate::notice_support::account_with_one_device();
+        let stranger = a_stranger();
+        let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let args = send_args(&sender, &directory, &card);
+        let input = crate::input::read_input(&b"a message"[..], false).unwrap();
+
+        let outcome = block_on(send(&args, &input, open(&sender)));
+
+        assert!(outcome.is_err(), "{outcome:?}");
+    }
+
+    mod device_commands;
+    mod error_causes;
+    mod linking;
+    mod publish_list_standing;
     mod real_node;
+    mod seed_check;
 }

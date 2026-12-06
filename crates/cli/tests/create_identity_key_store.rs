@@ -1,35 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-994 (mutation control n13 of card PS-959), with the real binary and a
-//! real Secret Service: `create-identity` hands the profile the first-run choice
-//! of its command line, which is the password-only choice only with
-//! `--password-only`.
+//! With the real binary and a real Secret Service: `create-identity` hands the
+//! profile the first-run choice of its command line, which is the password-only
+//! choice only with `--password-only`, so a run without the flag never lowers a
+//! refused T1 set-up to a T2 profile.
 //!
-//! The two runs differ only where the key store answers the check and then
-//! refuses the T1 set-up (here a damaged attempt list beside the database, which
-//! the check does not read): a store that is absent gives T2 whatever the flag,
-//! and a store that cannot answer is refused by the check before the seed is
-//! shown. So the tests need a store that answers, which is why they are
-//! `#[ignore]`d and run under `just secret-service`: that stage gives each test
-//! process its own session bus and keyring (`tools/dev/secret-service/session.sh`)
-//! and, like the daemon tests of the other crates, they panic without it and
-//! never skip.
+//! That run needs a key store that answers the check and then refuses the T1
+//! set-up (here a damaged attempt list beside the database, which the check does
+//! not read): a store that is absent gives T2 whatever the flag, and a store that
+//! cannot answer is refused by the check before the seed is shown. The run with
+//! the flag, which lowers that refusal to T2, has no daemon test: the profile
+//! tests of the sdk assert that choice in process and `profile.rs` of the cli its
+//! wiring. The tests need
+//! a store that answers, which is why they are `#[ignore]`d and run under
+//! `just secret-service`: that stage gives each test process its own session bus
+//! and keyring (`tools/dev/secret-service/session.sh`) and, like the daemon tests
+//! of the other crates, they panic without it and never skip.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
+// `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod kdf_slots;
+mod key_store_support;
 mod test_files;
 
+use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     io::{BufRead, BufReader, Read, Write as _},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
 };
 
 use kdf_slots::exclusive_memory_lock;
+use key_store_support::{in_the_stage, profile_with_a_damaged_attempt_list};
 
-const PASSWORD: &str = "PS994-PASSWORD-MARKER correct horse";
+const PASSWORD: &str = "IDENTITY-PASSWORD-MARKER correct horse";
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 /// The retryable message of ADR 0008 section 2.3 rule 1, which the command
@@ -37,29 +42,9 @@ const NODE_ADDRESS: &str =
 const RETRY_TEXT: &str = "The key store is not available right now";
 /// The T2 banner (ADR 0008 section 2.3, rule 6).
 const T2_BANNER: &str = "No hardware or system key store";
-/// The numbered groups of a seed (`create::write_groups`): sixteen of four, each
-/// with its number.
+/// The numbered groups of a seed (`create::write_groups`): sixteen of four
+/// characters, a dash and the check letter, each with its number.
 const SEED_WORDS: usize = 32;
-
-fn in_the_stage() {
-    assert!(
-        std::env::var_os("PIGEON_SECRET_SERVICE_SESSION").is_some(),
-        "no test daemons: run `DEV_WASM=1 ./dev just secret-service`; this test never skips"
-    );
-    let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/secret-service/control.py");
-    let output = Command::new("python3")
-        .arg("-I")
-        .arg(script)
-        .arg("start-keyring")
-        .output()
-        .expect("python3 can be started");
-    assert!(
-        output.status.success(),
-        "start-keyring: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 /// What a `create-identity` run left.
 struct Run {
@@ -137,18 +122,6 @@ fn read_the_question(stderr: &mut impl Read, notes: &mut Vec<u8>) -> Option<usiz
     after.split_whitespace().next()?.parse().ok()
 }
 
-/// A profile path in a directory that holds a damaged attempt list: the store
-/// answers, the check passes, and the record of the T1 attempt is refused.
-fn profile_with_a_damaged_attempt_list(directory: &tempfile::TempDir) -> PathBuf {
-    let profile = directory.path().join("profile.db");
-    test_files::write(
-        directory.path().join("profile.db.t1-attempts"),
-        b"not a list",
-    )
-    .unwrap();
-    profile
-}
-
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn create_identity_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_makes_no_t2_profile()
@@ -165,23 +138,39 @@ fn create_identity_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_ma
     assert!(!run.stderr.contains(T2_BANNER), "{}", run.stderr);
     assert!(!directory.path().join("profile.db.rootkey").exists());
     assert!(!profile.exists(), "no database");
-    assert!(!run.stderr.contains("PS994-PASSWORD-MARKER"));
+    log_forms::assert_no_leaks(
+        &run.stderr,
+        &[Watched::text(
+            "the password marker",
+            "IDENTITY-PASSWORD-MARKER",
+        )],
+    );
 }
 
+/// The binary the tests spawn links the sdk without `cfg(test)`, so the key file it
+/// writes carries the production tuple of ADR 0002 section 2.3 (`m` of at least
+/// 256 MiB, `t` = 3, `p` = 4), never the test cost: the test
+/// cost has no runtime selector for a spawned process to reach.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn create_identity_with_the_password_only_flag_lowers_that_refusal_to_a_t2_profile() {
+fn the_spawned_cli_writes_a_production_tuple_key_file() {
+    // The key file version (1), the wrap preamble (4) and `alg`, `version` (2)
+    // come first; then `m`, `t` and `p`, four bytes each, little endian.
+    const MEMORY_OFFSET: usize = 7;
     let _lock = exclusive_memory_lock();
     in_the_stage();
     let directory = tempfile::tempdir().unwrap();
-    let profile = profile_with_a_damaged_attempt_list(&directory);
-
-    let run = create_identity(&profile, &["--password-only"]);
+    let profile = directory.path().join("profile.db");
 
     // The run ends at the node, which does not exist: the profile was made first.
+    let run = create_identity(&profile, &["--password-only"]);
+
     assert!(!run.succeeded, "{}", run.stderr);
-    assert!(run.stderr.contains(T2_BANNER), "{}", run.stderr);
-    assert!(!run.stderr.contains(RETRY_TEXT), "{}", run.stderr);
-    assert!(directory.path().join("profile.db.rootkey").exists());
-    assert!(!run.stderr.contains("PS994-PASSWORD-MARKER"));
+    let key_file = std::fs::read(directory.path().join("profile.db.rootkey")).unwrap();
+    let field = |index: usize| {
+        let start = MEMORY_OFFSET + 4 * index;
+        u32::from_le_bytes(key_file[start..start + 4].try_into().unwrap())
+    };
+    assert!(field(0) >= 262_144, "m is at least 256 MiB");
+    assert_eq!((field(1), field(2)), (3, 4), "t and p of the product tuple");
 }

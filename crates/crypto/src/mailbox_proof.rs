@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the mailbox proofs share (ADR 0021 sections 2.4, 2.5 and 2.7, ADR 0025
-//! section 2.6.5): the typed error and the node-bound message layout of the two
-//! read proofs and of the linking close proof.
+//! What the mailbox proofs share (ADR 0021 sections 2.4, 2.5, 2.7 and 2.8, ADR
+//! 0025 section 2.6.5): the typed error and the node-bound message layout of
+//! the two read proofs and of the linking close proof.
 //!
-//! The proofs themselves are [`crate::mailbox_write_proof`] (`Put`, signed by
-//! the write key), [`crate::mailbox_read_proof`] (`Get`, signed by the
-//! mailbox key) and [`crate::intro_read_proof`] (`ReadIntro`, signed by the
-//! device authentication key). The close proof of a device-linking invitation,
-//! [`crate::identity_records::linking_bundle::close_proof::LinkingCloseProof`]
-//! (`CloseLinking`, signed by the temporary device key), uses the same
-//! node-bound layout. Each has a fixed layout of its own and none is
-//! ever parsed back from received bytes: the verifier rebuilds the signed bytes
-//! from the values it holds, so one value has one encoding.
+//! The proofs: [`crate::mailbox_write_proof`], [`crate::mailbox_read_proof`],
+//! [`crate::intro_read_proof`], the confirms [`crate::mailbox_confirm_proof`]
+//! and [`crate::intro_confirm_proof`], and the linking close proof
+//! (`close_proof::LinkingCloseProof`). Each has a fixed layout and none is
+//! parsed back from received bytes: the verifier rebuilds the signed bytes from
+//! the values it holds, so one value has one encoding. Signers and messages:
+//! ADR 0021 section 2.5.3, `mailbox_proof.rs`.
 
-use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
+use pigeon_proto::challenge::node_peer_id_length_prefix;
 use thiserror::Error;
 
 /// Why a mailbox proof could not be built, was not read, or was refused. It
@@ -45,7 +43,7 @@ pub enum MailboxProofError {
 ///
 /// The peer id is the only variable-length field, so it gets a one-byte length
 /// prefix, the one the retired `pigeon.mailbox-get.v1` proof message had (ADR
-/// 0001 [A21]). That message is no longer built or signed anywhere; only its
+/// 0001 [A21]). That message is not built or signed anywhere; only its
 /// layout lives on here.
 /// `node_peer_id` must be the peer id that the authenticated connection to the
 /// node proved, never one the node names in a message.
@@ -54,10 +52,8 @@ pub(crate) fn node_bound_message(
     node_peer_id: &[u8],
     tail: &[&[u8]],
 ) -> Result<Vec<u8>, MailboxProofError> {
-    let length_prefix = u8::try_from(node_peer_id.len())
-        .ok()
-        .filter(|length| *length > 0 && usize::from(*length) <= MAX_NODE_PEER_ID_BYTES)
-        .ok_or(MailboxProofError::NodePeerId)?;
+    let length_prefix =
+        node_peer_id_length_prefix(node_peer_id).ok_or(MailboxProofError::NodePeerId)?;
     let tail_len: usize = tail.iter().map(|part| part.len()).sum();
     let mut message = Vec::with_capacity(domain.len() + 1 + node_peer_id.len() + tail_len);
     message.extend_from_slice(domain);
@@ -72,6 +68,12 @@ pub(crate) fn node_bound_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity_records::linking_bundle::close_proof::LinkingCloseProof;
+    use crate::intro_confirm_proof::IntroConfirmProof;
+    use crate::intro_read_proof::IntroReadProof;
+    use crate::mailbox_confirm_proof::MailboxConfirmProof;
+    use crate::mailbox_read_proof::MailboxReadProof;
+    use crate::mailbox_write_proof::MailboxWriteProof;
 
     #[test]
     fn the_message_is_domain_length_peer_id_and_tail() {
@@ -79,24 +81,52 @@ mod tests {
         assert_eq!(message, [b'd', b'o', b'm', 2, 7, 8, 1, 2, 3]);
     }
 
+    /// Wiring: the peer id passes the length rule, whose case table is in the
+    /// `limits` module of `pigeon-proto`. The proofs that call
+    /// [`node_bound_message`] (mailbox read, intro read and linking close) keep
+    /// one wiring test each.
     #[test]
-    fn an_empty_peer_id_is_refused() {
-        assert_eq!(
-            node_bound_message(b"dom", &[], &[]),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
-
-    #[test]
-    fn a_peer_id_of_255_bytes_is_accepted_and_256_is_refused() {
-        let longest = [9_u8; 255];
-        let message = node_bound_message(b"dom", &longest, &[]).expect("message");
-        assert_eq!(message[3], 255);
-        assert_eq!(message.len(), 3 + 1 + 255);
+    fn a_peer_id_outside_the_length_rule_is_refused() {
         assert_eq!(
             node_bound_message(b"dom", &[9_u8; 256], &[]),
             Err(MailboxProofError::NodePeerId)
         );
+    }
+
+    /// Each proof wraps its own parser; a length is the only thing a parse
+    /// reads (`s < L` is a check of `verify`).
+    #[test]
+    fn every_proof_refuses_a_signature_that_is_not_64_bytes_at_parse() {
+        type Parse = fn(&[u8]) -> Result<(), MailboxProofError>;
+        let proofs: [(&str, Parse); 6] = [
+            ("intro read", |bytes| {
+                IntroReadProof::from_bytes(bytes).map(drop)
+            }),
+            ("mailbox read", |bytes| {
+                MailboxReadProof::from_bytes(bytes).map(drop)
+            }),
+            ("intro confirm", |bytes| {
+                IntroConfirmProof::from_bytes(bytes).map(drop)
+            }),
+            ("mailbox confirm", |bytes| {
+                MailboxConfirmProof::from_bytes(bytes).map(drop)
+            }),
+            ("mailbox write", |bytes| {
+                MailboxWriteProof::from_parts(1, bytes).map(drop)
+            }),
+            ("linking close", |bytes| {
+                LinkingCloseProof::from_bytes(bytes).map(drop)
+            }),
+        ];
+        for (proof, parse) in proofs {
+            for length in [0, 63, 65, 72] {
+                assert_eq!(
+                    parse(&vec![1; length]),
+                    Err(MailboxProofError::InvalidSignature),
+                    "{proof}: {length} bytes"
+                );
+            }
+        }
     }
 
     #[test]

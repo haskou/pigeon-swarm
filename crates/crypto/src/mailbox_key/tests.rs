@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Behaviour of the mailbox key with real `XEdDSA` keys. The frozen vectors are
-//! in `tests/mailbox_vectors.rs`.
-
-use zeroize::ZeroizeOnDrop;
+//! in `tests/it/mailbox_vectors.rs`.
 
 use super::*;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
+use crate::test_support::assert_zeroize_on_drop;
 
 fn key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("key")
@@ -17,8 +16,7 @@ fn key() -> MailboxKey {
 /// types.
 #[test]
 fn a_mailbox_key_is_zeroize_on_drop_heap_storage() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(MailboxKey) -> CurveScalar = |key| key.0;
+    const _: fn(MailboxKey) -> CurveScalar = |MailboxKey(scalar)| scalar;
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<MailboxKey>();
@@ -66,7 +64,7 @@ fn signatures_are_randomized_and_both_verify() {
     assert_eq!(public.verify(b"message", &second), Ok(()));
 }
 
-/// The same rule as for device signatures (security-lead finding on PS-020):
+/// The same rule as for device signatures:
 /// `s + L` verifies in libsignal but is refused here.
 #[test]
 fn a_signature_with_the_group_order_added_is_refused() {

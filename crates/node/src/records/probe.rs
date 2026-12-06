@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seam of the starvation tests (PS-370): a hook that runs at the point
-//! where a store is about to check signatures. A test installs one, and from it
-//! proves that no store lock and no database write lock is held there, by doing
-//! other accounts' work on another thread and seeing it finish.
+//! The seam of the starvation tests: a hook that runs at the point where a store is
+//! about to check signatures. A test installs one and proves from it that no store
+//! lock and no database write lock is held there, by doing other accounts' work on
+//! another thread and seeing it finish.
 //!
-//! A second point, after the decision and before the write lock
-//! ([`decided`], PS-371), is where the admission race tests make the window real:
-//! the first documents of two accounts both found a free place, and neither has
-//! the write lock yet.
+//! A second point, after the decision and before the write lock ([`decided`]), is
+//! where the admission race tests make the window real. A third point exists only in
+//! test builds (`writer_held`): the moment a thread holds the mutex of a write
+//! connection before it asks SQLite for the write lock, so a test knows the write is
+//! in the state it wants without a sleep.
 //!
-//! A third point exists only in test builds, with no counterpart in a product
-//! build (`writer_held`, PS-679): the moment a thread holds the mutex of a
-//! database's write connection, before it asks SQLite for the write lock. A
-//! write that waits for the database lock sits there for up to the busy
-//! timeout, so a test that holds the lock on another handle and waits for this
-//! signal knows the write is in the state it wants to read around, without a
-//! sleep that a loaded machine could outrun.
-//!
-//! The hooks are per thread, because a store runs on the thread of its caller:
-//! the work a hook starts on another thread does not trigger it again.
+//! The hooks are per thread, because a store runs on the thread of its caller.
 
 /// Called by a store right before it checks the signatures of a record. In a
 /// build that is not a test it does nothing.

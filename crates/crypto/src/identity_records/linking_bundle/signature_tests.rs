@@ -30,7 +30,7 @@ fn a_bundle_signed_by_the_honest_signer_verifies() {
     let identity = identity();
     let verified =
         VerifiedLinkingBundle::verify(parse(&bundle_bytes(&identity))).expect("verifies");
-    assert_eq!(verified.account_id(), &identity.account_id());
+    assert_eq!(verified.temporary_id(), &identity.temporary_id());
     assert_eq!(verified.created_at_ms(), CREATED_AT_MS);
 }
 
@@ -40,39 +40,32 @@ fn the_signed_message_is_1873_bytes_domain_account_and_the_first_1817_bytes() {
     let bytes = bundle_bytes(&identity);
     let bundle = parse(&bytes);
     let message = crate::identity_records::linking_bundle::verified::signed_message(
-        &identity.account_id(),
+        &identity.temporary_id(),
         bundle.fields(),
     );
     assert_eq!(message.len(), 1873);
     assert_eq!(&message[..24], LINKING_BUNDLE_DOMAIN);
-    assert_eq!(&message[24..56], identity.account_id().as_bytes());
+    assert_eq!(&message[24..56], identity.temporary_id().as_bytes());
     assert_eq!(&message[56..], &bytes[..1817]);
 }
 
+/// A foreign key over the bundle's account, and the bundle's own key over the
+/// foreign account (the verifier derives the account from the key).
 #[test]
-fn a_bundle_signed_by_a_foreign_key_is_refused() {
+fn a_bundle_signature_by_a_foreign_key_or_for_another_account_is_refused() {
     let identity = identity();
     let foreign = super::tests::identity();
-    let bytes = forge(
-        &fields_of(&identity),
-        identity.account_id().as_bytes(),
-        &foreign,
-    );
-    assert_eq!(refused(&bytes), LinkingBundleError::InvalidSignature);
-}
-
-#[test]
-fn a_bundle_signature_made_for_another_account_is_refused() {
-    // The foreign key signs the message of its own account, but the bundle
-    // names the other identity: the verifier derives the account from the key.
-    let identity = identity();
-    let foreign = super::tests::identity();
-    let bytes = forge(
-        &fields_of(&identity),
-        foreign.account_id().as_bytes(),
-        &identity,
-    );
-    assert_eq!(refused(&bytes), LinkingBundleError::InvalidSignature);
+    for (case, account, signer) in [
+        ("a foreign key", identity.temporary_id(), &foreign),
+        ("another account", foreign.temporary_id(), &identity),
+    ] {
+        let bytes = forge(&fields_of(&identity), account.as_bytes(), signer);
+        assert_eq!(
+            refused(&bytes),
+            LinkingBundleError::InvalidSignature,
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -87,7 +80,7 @@ fn a_prekey_signature_by_a_foreign_key_is_refused() {
         } else {
             fields.kyber_prekey_signature = sign_bytes(foreign_signer, &*fields.kyber_prekey);
         }
-        let bytes = forge(&fields, identity.account_id().as_bytes(), &identity);
+        let bytes = forge(&fields, identity.temporary_id().as_bytes(), &identity);
         assert_eq!(
             refused(&bytes),
             LinkingBundleError::InvalidSignature,
@@ -101,7 +94,7 @@ fn a_bundle_signed_under_another_domain_is_refused() {
     let identity = identity();
     let fields = fields_of(&identity);
     let mut other = INTRO_READ_DOMAIN.to_vec();
-    other.extend_from_slice(identity.account_id().as_bytes());
+    other.extend_from_slice(identity.temporary_id().as_bytes());
     other.extend_from_slice(&fields.signed_part());
     let mut forged = fields.clone();
     forged.bundle_signature = sign_bytes(identity.test_signer(), &other);
@@ -131,7 +124,7 @@ fn a_non_canonical_scalar_is_refused_in_each_of_the_three_signatures() {
     let bytes = bundle_bytes(&identity);
     let bundle = parse(&bytes);
     let key = identity.identity_public_key().serialize();
-    let message = message(identity.account_id().as_bytes(), bundle.fields());
+    let message = message(identity.temporary_id().as_bytes(), bundle.fields());
     let kyber = bundle.fields().kyber_prekey.to_vec();
     let signed_prekey = bundle.fields().signed_prekey.to_vec();
     for (at, signed) in [
@@ -222,7 +215,7 @@ fn the_code_check_accepts_the_bundle_the_code_names() {
     let bytes = bundle_bytes(&identity);
     let verified = VerifiedLinkingBundle::verify_for_code(
         parse(&bytes),
-        identity.account_id().as_bytes(),
+        identity.temporary_id().as_bytes(),
         &parse(&bytes).fingerprint(),
     )
     .expect("the code names this bundle");
@@ -238,7 +231,7 @@ fn a_bundle_of_another_identity_does_not_match_the_account_of_the_code() {
     let served_bytes = bundle_bytes(&served);
     let error = VerifiedLinkingBundle::verify_for_code(
         parse(&served_bytes),
-        named.account_id().as_bytes(),
+        named.temporary_id().as_bytes(),
         &parse(&served_bytes).fingerprint(),
     )
     .expect_err("another account");
@@ -252,11 +245,37 @@ fn another_bundle_of_the_same_identity_does_not_match_the_fingerprint_of_the_cod
     let second = sign_linking_bundle(&identity, CREATED_AT_MS + 1).expect("signed");
     let error = VerifiedLinkingBundle::verify_for_code(
         parse(second.as_bytes()),
-        identity.account_id().as_bytes(),
+        identity.temporary_id().as_bytes(),
         &first.fingerprint(),
     )
     .expect_err("another bundle");
     assert_eq!(error, LinkingBundleError::FingerprintMismatch);
+}
+
+/// What a holder of the temporary identity key can sign: the same identity key
+/// over a device key and prekeys of its own.
+#[test]
+fn a_bundle_with_foreign_prekeys_signed_by_the_same_identity_keeps_the_temporary_id_and_changes_the_fingerprint()
+ {
+    let identity = identity();
+    let genuine = signed(&identity);
+    let mut fields = fields_of(&super::tests::identity());
+    fields.identity_public_key = identity.identity_public_key().serialize();
+    fields.signed_prekey_signature = sign_bytes(identity.test_signer(), &fields.signed_prekey);
+    fields.kyber_prekey_signature = sign_bytes(identity.test_signer(), &*fields.kyber_prekey);
+    let bytes = forge(&fields, identity.temporary_id().as_bytes(), &identity);
+
+    let second = VerifiedLinkingBundle::verify(parse(&bytes)).expect("verifies");
+
+    assert_eq!(second.temporary_id(), genuine.temporary_id());
+    assert_ne!(
+        second.device_auth_public_key(),
+        genuine.device_auth_public_key()
+    );
+    let own = fields_of(&identity);
+    assert_ne!(fields.signed_prekey, own.signed_prekey);
+    assert_ne!(fields.kyber_prekey, own.kyber_prekey);
+    assert_ne!(second.fingerprint(), genuine.fingerprint());
 }
 
 #[test]
@@ -280,7 +299,7 @@ fn the_witness_names_the_temporary_queue_and_the_constant_device_id() {
     assert_eq!(verified.device_id().get(), 1);
     assert_eq!(
         verified.intro_queue_key(),
-        intro_queue_key(identity.account_id().as_bytes(), 1)
+        intro_queue_key(identity.temporary_id().as_bytes(), 1)
     );
     assert_eq!(verified.to_wire().as_bytes(), verified.as_bytes());
     assert_eq!(

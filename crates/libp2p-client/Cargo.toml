@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-libp2p-client"
+description = "The libp2p adapters of the node ports of the SDK."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0028 section 2.4 and ADR 0004 section 3: the adapters implement the `port` traits of
+# `pigeon-sdk` over `libp2p` and the codecs of `pigeon-net`. `pigeon-crypto` gives the proofs they
+# sign, `pigeon-proto` the wire types and `pigeon-platform` the native timer (ADR 0004 section 4).
+[dependencies]
+libp2p = { workspace = true }
+pigeon-crypto = { workspace = true }
+pigeon-net = { workspace = true }
+pigeon-platform = { workspace = true, features = ["tokio-timer"] }
+pigeon-proto = { workspace = true }
+pigeon-sdk = { workspace = true }
+
+[dev-dependencies]
+# The padding buckets, accounts and records of the tests; no product code of the crate names
+# `pigeon-core` (ADR 0004 section 3, row `pigeon-libp2p-client` -> `pigeon-core`).
+pigeon-core = { workspace = true }
+# The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
+# feature outside crypto's own unit tests: this entry compiles it into every test
+# build of this package, so a test that derives outside the nextest group
+# `argon2-heavy` fails. Never under `[dependencies]` (`tools/guards` rule
+# `crypto-test-support`; `tools/dev/nextest-groups-check.py` requires this entry).
+pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The manual clocks exist only with `test-support`, never under `[dependencies]`
+# (`tools/guards` rule `platform-test-support`).
+pigeon-platform = { workspace = true, features = ["test-support"] }
+# `Profile::device_key_for_test` and `Profile::intro_signer_for_test`, never under
+# `[dependencies]` (`tools/guards` rule `sdk-test-support`).
+pigeon-sdk = { workspace = true, features = ["test-support"] }
+# The databases of the test profiles: a dev-only edge (ADR 0004 section 9, `tools/guards` rule
+# `direction`), because the store opens key files and holds mailbox keys.
+pigeon-store = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tracing = { workspace = true }
+# The compile-fail tests of the permits and of the intro signer.
+trybuild = { workspace = true }
+zeroize = { workspace = true }

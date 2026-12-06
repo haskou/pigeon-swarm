@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-platform` (PS-748, ADR 0004 "Adding a crate").
+# Clippy configuration of `pigeon-platform` (ADR 0004 "Adding a crate").
 #
 # Clippy reads the nearest `clippy.toml` only, so every member has its own file.
 # Above the crate marker in each array sit the entries of the shared ban list
@@ -8,7 +8,7 @@
 # changed or extra entry, on `allow-invalid`, on a missing root key and on a
 # missing marker. Change the list, then every file; write only entries that
 # this crate alone carries below the marker. The two root keys repeat the root
-# `clippy.toml` (PS-111): test code may unwrap and expect.
+# `clippy.toml`: test code may unwrap and expect.
 #
 # `clock::SystemClock` is the only code in the workspace that may read the
 # system clock, through one function marked `#[expect(clippy::disallowed_methods)]`.
@@ -19,9 +19,22 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  { path = "getrandom::fill", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::fill_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u32", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u64", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "rand_core::SeedableRng::from_seed", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::seed_from_u64", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rustix::rand::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  # ---- crate-specific entries: edit only below this line ----
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
-  # ---- PS-839 (holder SL-HOLD-PS839-r2 item 7): every way into a bus. Suppressed only at the two sites of
+  # ---- Secret Service: every way into a bus. Suppressed only at the two sites of
   # tools/guards/keylint/suppression-sites.txt, whose `expect` is their negative control;
   # tools/dev/secret-service/ban-control.sh proves each row fires, in four shapes. ----
   { path = "zbus::connection::Builder::session", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
@@ -38,18 +51,70 @@ disallowed-methods = [
   { path = "zbus::connection::Connection::send_all", reason = "the Secret Service adapter calls the bus only through `Bus::call` in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
   { path = "zbus::address::Address::session", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
   { path = "zbus::address::Address::system", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  # ---- end of PS-839 ----
-  # ---- PS-982 (ruling SL-ASK-PS023 F1, F3; review SL-PS982 F-A): no read of the peer credentials that builds a
+  # ---- end of Secret Service ----
+  # ---- Peer credentials: no read of the peer credentials that builds a
   # rustix `Pid`, neither through `SO_PEERCRED` nor through an `SCM_CREDENTIALS` message, which the kernel sends
   # only to a receiver with `SO_PASSCRED` set (zbus drains it on every read of the bus socket). No site may
   # suppress these; tools/dev/secret-service/ban-control.sh proves each row fires. ----
-  { path = "rustix::net::sockopt::socket_peercred", reason = "builds a non-zero `Pid` from the pid 0 the kernel reports for a peer in another pid namespace: undefined behaviour (rustix issue 1698, ruling SL-ASK-PS023); read the peer uid as `keystore::secret_service::bus` does, through `nix` `PeerCredentials` (ADR 0008 section 2.7)" },
-  { path = "zbus::connection::Connection::peer_creds", reason = "calls `rustix::net::sockopt::socket_peercred`, undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698, ruling SL-ASK-PS023); read the peer uid as `keystore::secret_service::bus` does (ADR 0008 section 2.7)" },
-  { path = "rustix::net::sockopt::set_socket_passcred", reason = "turns `SO_PASSCRED` on, so the kernel sends `SCM_CREDENTIALS`, which rustix and zbus read into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698, ruling SL-ASK-PS023, review SL-PS982 F-A; ADR 0008 section 2.7)" },
-  { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698, review SL-PS982 F-A); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
-  { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698, review SL-PS982 F-A); this crate reads no ancillary data (ADR 0008 section 2.7)" },
-  # ---- end of PS-982 ----
+  { path = "rustix::net::sockopt::socket_peercred", reason = "builds a non-zero `Pid` from the pid 0 the kernel reports for a peer in another pid namespace: undefined behaviour (rustix issue 1698); read the peer uid as `keystore::secret_service::bus` does, through `nix` `PeerCredentials` (ADR 0008 section 2.7)" },
+  { path = "zbus::connection::Connection::peer_creds", reason = "calls `rustix::net::sockopt::socket_peercred`, undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); read the peer uid as `keystore::secret_service::bus` does (ADR 0008 section 2.7)" },
+  { path = "rustix::net::sockopt::set_socket_passcred", reason = "turns `SO_PASSCRED` on, so the kernel sends `SCM_CREDENTIALS`, which rustix and zbus read into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698; ADR 0008 section 2.7)" },
+  { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
+  { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads no ancillary data (ADR 0008 section 2.7)" },
+  # ---- end of peer credentials ----
+  # ---- durability barrier file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block, and each allowed
+  # site is a reviewed `expect` of tools/guards/keylint/suppression-sites.txt: the barrier, the named openers and mode
+  # setters of key_files, profile_lock and data_dir, and one per wrapper fn of the test wrapper `test_files`) ----
+  { path = "std::fs::write", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::rename", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through `key_files::barrier`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::copy", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::hard_link", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through `key_files::barrier`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::soft_link", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through `key_files::barrier`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::remove_file", reason = "removes a file outside the durability barrier; a profile file is removed only through `key_files::barrier`, which syncs the directory after the removal (spec section 3.15.7)" },
+  { path = "std::fs::remove_dir", reason = "removes a file outside the durability barrier; a profile file is removed only through `key_files::barrier`, which syncs the directory after the removal (spec section 3.15.7)" },
+  { path = "std::fs::remove_dir_all", reason = "removes a file outside the durability barrier; a profile file is removed only through `key_files::barrier`, which syncs the directory after the removal (spec section 3.15.7)" },
+  { path = "std::fs::create_dir", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::create_dir_all", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::set_permissions", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `key_files` and `data_dir` change one (spec section 3.15.7)" },
+  { path = "std::fs::File::create", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::File::create_new", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::File::set_permissions", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `key_files` and `data_dir` change one (spec section 3.15.7)" },
+  { path = "std::fs::OpenOptions::open", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::fs::DirBuilder::create", reason = "writes or creates a file outside the durability barrier; a profile file is written only through `key_files::barrier` (sync the file, move it, sync the directory) and the reviewed openers of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::symlink", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through `key_files::barrier`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::chown", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `key_files` and `data_dir` change one (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::lchown", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `key_files` and `data_dir` change one (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::fchown", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `key_files` and `data_dir` change one (spec section 3.15.7)" },
+  { path = "std::process::Command::new", reason = "starts a process that can write a profile file (a spawned `mv`, `cp` or `sqlite3`) outside the durability barrier of `key_files::barrier` (spec section 3.15.7)" },
+  { path = "rustix::fs::open", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::openat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::openat2", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::chmod", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::chmodat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::fchmod", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::chown", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::chownat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::fchown", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::rename", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::renameat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::renameat_with", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::unlink", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::unlinkat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::rmdir", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::link", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::linkat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::symlink", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::symlinkat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::mkdir", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::mkdirat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::mknodat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::mkfifoat", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::ftruncate", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  { path = "rustix::fs::fallocate", reason = "a raw file system call that the `std` rows of this block do not see: a profile file is opened, written, moved, linked, removed or given a mode only through `key_files::barrier` and the reviewed sites of `key_files`, `profile_lock` and `data_dir` (spec section 3.15.7)" },
+  # ---- durability barrier file bans: end ----
 ]
 disallowed-types = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
+  { path = "getrandom::SysRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
+  # ---- crate-specific entries: edit only below this line ----
 ]

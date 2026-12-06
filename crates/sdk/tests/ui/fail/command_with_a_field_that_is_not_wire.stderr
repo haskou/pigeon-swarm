@@ -1,0 +1,32 @@
+error[E0277]: the trait bound `Unclassed: Wire` is not satisfied
+  --> tests/ui/fail/../../../src/handle/wire.rs
+   |
+   |                       $($field: $crate::handle::wire::Slot<$type>,)*
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+  ::: tests/ui/fail/command_with_a_field_that_is_not_wire.rs:25:1
+   |
+25 | / commands! {
+26 | |     enum Leak {
+27 | |         Code { code: Unclassed } -> u8,
+28 | |     }
+29 | | }
+   | |_- in this macro invocation
+   |
+help: the trait `Wire` is not implemented for `Unclassed`
+  --> tests/ui/fail/command_with_a_field_that_is_not_wire.rs:22:1
+   |
+22 | struct Unclassed;
+   | ^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `Wire`:
+             ()
+             Option<T>
+             Result<T, E>
+             Vec<T>
+             u8
+note: required by a bound in `Slot`
+  --> tests/ui/fail/../../../src/handle/wire.rs
+   |
+   | pub(crate) struct Slot<T: Wire>(T);
+   |                           ^^^^ required by this bound in `Slot`
+   = note: this error originates in the macro `commands` (in Nightly builds, run with -Z macro-backtrace for more info)

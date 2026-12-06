@@ -1,35 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keystore factor (ADR 0008 sections 2.7 and 2.8): `crypto` computes the
-//! hardware input of the kind, asks the adapter of `pigeon-platform` for the
-//! raw output, checks it and turns it into the 32-byte [`Factor`] with HKDF.
-//!
-//! ```text
-//! input  = the kind's constant, recomputed at every use (section 2.8 rule 3):
-//!          ECDH kinds: hash_to_curve(msg = empty, DST = pigeon.factor.<kind>.peer.v1)
-//!          linux-tpm: "pigeon.factor.linux-tpm.input.v1"
-//!          windows-tpm-rsa: SHA-256("pigeon.factor.windows-tpm-rsa.input.v1")
-//!          os-keychain: nothing (the stored value)
-//! raw    = the adapter's output: exactly the kind's length, not all zero (rule 2)
-//! factor = HKDF-SHA256(salt = none, IKM = raw, info = pigeon.factor.<kind>.v1, L = 32)
-//! ```
-//!
-//! Rules carried from ADR 0008:
-//! - the peer point, the HMAC message and the RSA digest are computed here at
-//!   every call, never stored, read from disk or taken from `platform`
-//!   (section 2.8 rule 3): no function of this module accepts one;
-//! - a raw output of another length, or all zero bytes, is refused before HKDF
-//!   as a temporary failure with the reason `AdapterFault` (section 2.8 rule
-//!   2); the zero test is an OR over the bytes that does not branch on them;
-//! - an adapter of another kind than the one asked for is a temporary failure
-//!   (`WrongAdapter`), and no other kind is tried (section 2.7 rule 4);
-//! - at creation the adapter is asked twice and the two factors must be equal
-//!   in constant time, so a non-deterministic adapter cannot write a wrap that
-//!   never opens again (section 2.8 rule 2);
-//! - [`Factor`] is a zeroizing heap block without `Debug`, `Display`, `Clone`,
-//!   `Serialize` or a public byte getter (section 2.7 rule 5); only
-//!   `kdf/combine.rs` reads it (card PS-863). This file has no product child module,
-//!   and its content is held by its reviewed digest in
-//!   `tests/capability_files.txt`.
+//! kind's input, asks the `pigeon-platform` adapter for the raw output, checks
+//! it and makes the 32-byte [`Factor`] with HKDF (`pigeon.factor.<kind>.v1`).
+//! Rules of ADR 0008: the input (peer point, HMAC message, RSA digest) is
+//! computed here at every call, never stored, read or taken from `platform`
+//! (section 2.8 rule 3); a raw output of another length, or all zero, is
+//! refused before HKDF as `AdapterFault`, by an OR that does not branch on the
+//! bytes (rule 2); an adapter of another kind is `WrongAdapter`, and no other
+//! kind is tried (section 2.7 rule 4); at creation the two factors must be
+//! equal in constant time (section 2.8 rule 2). [`Factor`] is a zeroizing heap
+//! block with no `Debug`, `Display`, `Clone`, `Serialize` or public byte
+//! getter; only `kdf/combine.rs` reads it. This file is held by its digest in
+//! `tests/capability_files.txt`. Inputs per kind: ADR 0008 section 2.10.2,
+//! `factor.rs`.
 
 #[cfg(test)]
 pub(crate) use crate::factor_construction::{
@@ -68,8 +51,7 @@ impl Factor {
         Self(Secret::zeroed())
     }
 
-    /// The bytes, for the wrap key: only `kdf/combine.rs` can make the permission
-    /// (card PS-863).
+    /// The bytes, for the wrap key: only `kdf/combine.rs` can make the permission.
     pub(crate) fn read(&self, _permission: CombineUse) -> &[u8; FACTOR_LEN] {
         self.expose()
     }
@@ -159,7 +141,7 @@ pub fn derive_factor(
     let mut raw = RawOutput::with_length(construction.raw_length).ok_or(FactorError::Internal)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+        reason = "the raw output of a factor source is read here and nowhere else"
     )]
     let written = source.raw_output(locator, input.as_hardware_input(), &mut raw)?;
     check_raw_output(&raw, written, construction.raw_length)?;
@@ -241,7 +223,7 @@ fn check_raw_output(
     }
     #[expect(
         clippy::disallowed_methods,
-        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+        reason = "the raw output of a factor source is read here and nowhere else"
     )]
     let accumulated = raw
         .bytes()
@@ -257,13 +239,13 @@ fn check_raw_output(
 /// section 2.8 rule 1), written in place into the factor's heap block.
 #[expect(
     clippy::disallowed_types,
-    reason = "PS-863: the factor is derived from the raw output here and nowhere else"
+    reason = "the factor is derived from the raw output here and nowhere else"
 )]
 fn expand(raw: &RawOutput, label: &[u8]) -> Result<Factor, FactorError> {
     let mut factor = Factor::zeroed();
     #[expect(
         clippy::disallowed_methods,
-        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+        reason = "ADR 0008 section 2.7 rule 5: the raw output of a factor source is read here and nowhere else"
     )]
     let raw_bytes = raw.bytes();
     hkdf::Hkdf::<Sha256>::new(None, raw_bytes)

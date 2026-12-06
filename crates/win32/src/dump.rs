@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Crash-dump control of the process on Windows (spec §3.4 invariant 4, `harden_process`).
+//! Crash-dump control of the process on Windows (spec §3.4 invariant 4, `harden_process`). A dump
+//! holds the address space, where the secret types live. Windows has no `RLIMIT_CORE`: dumps come
+//! from Windows Error Reporting (WER), which machine policy (`LocalDumps`) may set to full, and a
+//! process cannot switch that off. So `disable_crash_dumps` applies the three controls the process
+//! has and reports which took: [`DumpControl::ErrorMode`] (no fault dialog),
+//! [`DumpControl::ExceptionFilter`] (an unhandled exception ends the process at once, so the
+//! default filter that starts WER never runs) and [`DumpControl::ReportingFlags`] (a report still
+//! made leaves out the heap and the window).
 //!
-//! A crash dump holds the address space of the process, and the secret types live in it.
-//! Windows has no `RLIMIT_CORE`: a crash dump comes from Windows Error Reporting (WER),
-//! which machine or user policy (`LocalDumps`) may set to write a full dump. A process
-//! cannot switch that policy off, so `disable_crash_dumps` applies the controls the
-//! process does have, and reports which of them took:
-//!
-//! | Control | Win32 call | What it does |
-//! |---|---|---|
-//! | [`DumpControl::ErrorMode`] | `SetErrorMode` with `SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX` and `SEM_NOOPENFILEERRORBOX`, merged with the current mode | No fault dialog; a fault ends the process without the error-reporting prompt |
-//! | [`DumpControl::ExceptionFilter`] | `SetUnhandledExceptionFilter` with a filter that returns `EXCEPTION_EXECUTE_HANDLER` | An unhandled exception ends the process at once, so the default filter, which is what starts WER and its dump, never runs |
-//! | [`DumpControl::ReportingFlags`] | `WerSetFlags` with `WER_FAULT_REPORTING_FLAG_NOHEAP` and `WER_FAULT_REPORTING_NO_UI` | If a report is still made, it leaves the heap out and shows no window |
-//!
-//! # What this does not cover
-//!
-//! - A fail-fast (`__fastfail`, which Rust's `abort` uses on Windows) bypasses every
-//!   exception filter and goes straight to WER, so a `LocalDumps` policy that asks for a
-//!   dump gets one. The caller that needs "no dump on abort" has to avoid `abort`, or
-//!   state the residual.
-//! - A debugger, `procdump` run by an administrator, and a dump of the whole machine are
-//!   outside the process.
-//! - The three controls are process-wide and last until the process ends; there is no way
-//!   to undo them, and they do not reach child processes.
-//!
-//! The caller decides what an incomplete report means (the CLI refuses to unlock when a
-//! control that its dump matrix requires failed).
+//! Not covered: a fail-fast (`__fastfail`, which Rust's `abort` uses) bypasses every filter and
+//! goes to WER, so a `LocalDumps` policy still gets its dump (a caller that needs no dump on abort
+//! avoids `abort` or states the residual); a debugger, an administrator's `procdump` and a
+//! whole-machine dump are outside the process; the controls are process-wide, last until exit and
+//! do not reach children. The caller decides what an incomplete report means (the CLI refuses to
+//! unlock when a control its dump matrix requires failed).
 
 /// One of the controls `disable_crash_dumps` applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,9 +91,8 @@ pub use crate::sys::dump::disable_crash_dumps;
 #[cfg(test)]
 mod tests {
     use super::{
-        ALL_CONTROLS, DumpControl, DumpControlReport, REPORTING_FLAGS, SEM_FAILCRITICALERRORS,
-        SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, WER_FAULT_REPORTING_FLAG_NOHEAP,
-        WER_FAULT_REPORTING_NO_UI, merged_error_mode,
+        ALL_CONTROLS, DumpControl, DumpControlReport, REPORTING_FLAGS,
+        WER_FAULT_REPORTING_FLAG_NOHEAP, WER_FAULT_REPORTING_NO_UI, merged_error_mode,
     };
 
     #[test]
@@ -124,14 +111,13 @@ mod tests {
         assert_eq!(merged_error_mode(merged), merged, "idempotent");
     }
 
+    /// The named flags are compared with the Windows bindings in `windows_tests`;
+    /// this holds the composition (`|`, not `&`) on every target.
     #[test]
-    fn the_constants_are_the_values_of_the_windows_headers() {
-        assert_eq!(SEM_FAILCRITICALERRORS, 0x0001);
-        assert_eq!(SEM_NOGPFAULTERRORBOX, 0x0002);
-        assert_eq!(SEM_NOOPENFILEERRORBOX, 0x8000);
-        assert_eq!(WER_FAULT_REPORTING_FLAG_NOHEAP, 1);
-        assert_eq!(WER_FAULT_REPORTING_NO_UI, 32);
-        assert_eq!(REPORTING_FLAGS, 33);
+    fn the_reporting_flags_set_both_the_no_heap_and_the_no_ui_bit() {
+        for flag in [WER_FAULT_REPORTING_FLAG_NOHEAP, WER_FAULT_REPORTING_NO_UI] {
+            assert_eq!(REPORTING_FLAGS & flag, flag);
+        }
     }
 
     #[test]

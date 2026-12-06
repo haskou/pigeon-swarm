@@ -1,29 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seed a profile keeps (PS-826): a real `SQLCipher` profile, the
+//! The seed a profile keeps: a real `SQLCipher` profile, the
 //! production Argon2id, real seeds and real accounts. The sealed record is
 //! edited, swapped and removed through the profile's own database handle.
 
-use std::sync::{Arc, Mutex};
-
-use tracing::{Event, Metadata, span};
+use crate::profile::environment::ProfileEnvironment;
+use pigeon_crypto::log_forms;
 
 use super::*;
-use crate::kdf_slots::exclusive_memory_lock;
+use pigeon_store::error::IdentityError;
+
+use crate::error::{ProtectionCause, StoreCause};
 
 const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
+const ACCOUNT_BINDING_RECORD: &str = "account.id.v1";
 
 fn create(path: &Path, seed: &[u8]) -> Profile {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(path, PASSWORD.as_bytes(), seed).unwrap()
 }
 
 fn open_password_only(path: &Path, password: &[u8]) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
-    Profile::open(path, password)
+    Profile::open_existing_in(path, password, &ProfileEnvironment::for_open())
 }
 
 fn open_with_seed(path: &Path, seed: &[u8]) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(path, PASSWORD.as_bytes(), seed)
 }
 
@@ -45,7 +44,7 @@ fn identity_of(seed: &Seed) -> Vec<u8> {
 }
 
 fn identity_of_bytes(seed: &[u8]) -> Vec<u8> {
-    identity_of(&Seed::from_provisioning(seed).unwrap())
+    identity_of(&crate::test_seed::from_provisioning(seed).unwrap())
 }
 
 /// Every run of 8 seed characters: a seed copied in part is still found.
@@ -66,11 +65,11 @@ fn a_profile_reopens_after_a_restart_with_the_password_only() {
 
     assert_eq!(public_key_of(&reopened), device_key);
     assert_eq!(
-        identity_of(&reopened.stored_seed().unwrap()),
+        identity_of(&crate::profile::test_mailboxes::stored_seed(&reopened).unwrap()),
         identity_of_bytes(SEED)
     );
     let account = reopened.stored_account().unwrap();
-    assert_eq!(account.device_id(), reopened.device_id());
+    assert_eq!(account.device_id(), reopened.device_id().to_crypto());
 }
 
 #[test]
@@ -87,7 +86,7 @@ fn a_wrong_password_opens_nothing_and_changes_no_file() {
 
     assert!(matches!(
         error,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
     assert_eq!(
         std::fs::read(directory.path().join("profile.db.rootkey")).unwrap(),
@@ -128,7 +127,9 @@ fn a_tampered_sealed_seed_is_refused_by_every_open() {
         assert!(
             matches!(
                 error,
-                ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+                ProfileError::Protection(ProtectionCause(
+                    LocalProtectionError::WrongPasswordOrFactor
+                ))
             ),
             "{error:?}"
         );
@@ -154,51 +155,60 @@ fn a_sealed_seed_swapped_in_from_another_profile_is_refused() {
 
     assert!(matches!(
         error,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
 }
 
-#[test]
-fn a_profile_without_a_sealed_seed_is_refused_by_the_password_open_and_migrated_by_a_seed_open() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let profile = create(&path, SEED);
-    // A profile made before PS-826: the binding, no sealed seed.
-    profile.database.delete(SEALED_SEED_RECORD).unwrap();
-    drop(profile);
+/// Both opens of `path` (password only, then with the seed) refuse it with
+/// [`ProfileError::RecordMissing`], and the database file is the same bytes
+/// afterwards.
+fn assert_refused_by_both_opens_and_left_unchanged(path: &Path) {
+    let before = std::fs::read(path).unwrap();
 
-    let refused = open_password_only(&path, PASSWORD.as_bytes())
-        .err()
-        .unwrap();
-    assert!(matches!(refused, ProfileError::SeedNotStored));
+    let password_only = open_password_only(path, PASSWORD.as_bytes()).err().unwrap();
+    let with_seed = open_with_seed(path, SEED).err().unwrap();
 
-    let migrated = open_with_seed(&path, SEED).unwrap();
-    assert_eq!(
-        sealed_record(&migrated).map(|record| record.len()),
-        Some(93)
-    );
-    drop(migrated);
-    let reopened = open_password_only(&path, PASSWORD.as_bytes()).unwrap();
-    assert_eq!(
-        identity_of(&reopened.stored_seed().unwrap()),
-        identity_of_bytes(SEED)
-    );
+    assert!(matches!(password_only, ProfileError::RecordMissing));
+    assert!(matches!(with_seed, ProfileError::RecordMissing));
+    assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
 #[test]
-fn the_password_open_of_a_profile_without_a_sealed_seed_writes_nothing() {
+fn a_profile_without_its_sealed_seed_is_refused_and_left_unchanged() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let profile = create(&path, SEED);
     profile.database.delete(SEALED_SEED_RECORD).unwrap();
     drop(profile);
-    let database = std::fs::read(&path).unwrap();
 
-    let _refused = open_password_only(&path, PASSWORD.as_bytes())
-        .err()
-        .unwrap();
+    assert_refused_by_both_opens_and_left_unchanged(&path);
+}
 
-    assert_eq!(std::fs::read(&path).unwrap(), database);
+#[test]
+fn a_profile_without_its_account_binding_is_refused_and_left_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let profile = create(&path, SEED);
+    profile.database.delete(ACCOUNT_BINDING_RECORD).unwrap();
+    drop(profile);
+
+    assert_refused_by_both_opens_and_left_unchanged(&path);
+}
+
+#[test]
+fn a_profile_that_holds_its_records_opens_with_both_opens() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    drop(create(&path, SEED));
+
+    let password_only = open_password_only(&path, PASSWORD.as_bytes()).unwrap();
+    drop(password_only);
+    let with_seed = open_with_seed(&path, SEED).unwrap();
+
+    assert_eq!(
+        sealed_record(&with_seed).map(|record| record.len()),
+        Some(93)
+    );
 }
 
 #[test]
@@ -225,7 +235,9 @@ fn the_account_of_a_caller_seed_must_be_the_bound_one() {
 
     assert!(matches!(
         error,
-        crate::error::SdkError::Store(StoreError::AccountMismatch)
+        crate::error::SdkError::Store(StoreCause(StoreError::Identity(
+            IdentityError::AccountMismatch
+        )))
     ));
     assert!(profile.account(SEED).is_ok());
 }
@@ -234,21 +246,21 @@ fn the_account_of_a_caller_seed_must_be_the_bound_one() {
 fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let seed = Seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     let profile = {
-        let _lock = exclusive_memory_lock();
         Profile::create_with_seed_as_device(
             &path,
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(2).unwrap(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
 
     assert_eq!(sealed_record(&profile).map(|record| record.len()), Some(93));
     assert_eq!(
-        identity_of(&profile.stored_seed().unwrap()),
+        identity_of(&crate::profile::test_mailboxes::stored_seed(&profile).unwrap()),
         identity_of_bytes(SEED)
     );
     drop(profile);
@@ -256,46 +268,16 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     assert_eq!(reopened.device_id().get(), 2);
 }
 
-/// Collects the text of every event and span field of the thread it is
-/// installed on, at every level.
-#[derive(Clone, Default)]
-struct AllEvents(Arc<Mutex<Vec<String>>>);
-
-impl tracing::Subscriber for AllEvents {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
-        let mut text = String::new();
-        attributes.record(&mut FieldText(&mut text));
-        self.0.lock().unwrap().push(text);
-        span::Id::from_u64(1)
-    }
-    fn record(&self, _: &span::Id, record: &span::Record<'_>) {
-        let mut text = String::new();
-        record.record(&mut FieldText(&mut text));
-        self.0.lock().unwrap().push(text);
-    }
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-    fn event(&self, event: &Event<'_>) {
-        let mut text = format!("{} ", event.metadata().name());
-        event.record(&mut FieldText(&mut text));
-        self.0.lock().unwrap().push(text);
-    }
-    fn enter(&self, _: &span::Id) {}
-    fn exit(&self, _: &span::Id) {}
-}
-
-/// The canary of PS-826: through creation, a password-only open, a wrong
-/// password, a tampered record and a migration, no run of the seed's bytes is
+/// The canary: through creation, a password-only open, a wrong
+/// password and a tampered record, no run of the seed's bytes is
 /// in any log line, error text or file of the profile directory (the database
 /// is read raw, as `SQLCipher` pages: the seed is only inside them, sealed).
 #[test]
 fn the_seed_appears_in_no_log_error_or_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let events = AllEvents::default();
-    let errors = tracing::subscriber::with_default(events.clone(), || {
+    let capture = Capture::install();
+    let errors = {
         let profile = create(&path, SEED);
         let mut record = sealed_record(&profile).unwrap();
         drop(profile);
@@ -311,15 +293,26 @@ fn the_seed_appears_in_no_log_error_or_file() {
             .unwrap();
         let mismatch = open_with_seed(&path, OTHER_SEED).err().unwrap();
         [wrong, tampered, mismatch]
-    });
+    };
 
+    let watched = [
+        Watched::text("seed", std::str::from_utf8(SEED).unwrap()),
+        Watched::text("other seed", std::str::from_utf8(OTHER_SEED).unwrap()),
+        Watched::text("password", PASSWORD),
+    ];
     for error in &errors {
         let shown = format!("{error} {error:?}");
         assert!(!holds_a_seed_run(shown.as_bytes(), SEED), "{shown}");
         assert!(!holds_a_seed_run(shown.as_bytes(), OTHER_SEED), "{shown}");
+        log_forms::assert_no_leaks(&shown, &watched);
     }
-    for line in events.0.lock().unwrap().iter() {
-        assert!(!holds_a_seed_run(line.as_bytes(), SEED), "{line}");
+    capture.assert_prints_none_of(&watched);
+    for entry in capture.entries() {
+        assert!(
+            !holds_a_seed_run(entry.text.as_bytes(), SEED),
+            "{}",
+            entry.text
+        );
     }
     for entry in std::fs::read_dir(directory.path()).unwrap() {
         let bytes = std::fs::read(entry.unwrap().path()).unwrap();

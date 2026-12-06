@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+ --> tests/ui/fail/send_linking_without_authorization.rs:8:21
+  |
+8 |     let _ = profile.send_linking(offer).await;
+  |                     ^^^^^^^^^^^^------- argument #2 of type `UserAuthorization` is missing
+  |
+note: method defined here
+ --> src/profile/linking_send.rs
+  |
+  |     pub async fn send_linking<N: LinkingNode>(
+  |                  ^^^^^^^^^^^^
+help: provide the argument
+  |
+8 |     let _ = profile.send_linking(offer, /* UserAuthorization */).await;
+  |                                       +++++++++++++++++++++++++

@@ -27,7 +27,7 @@ const MAX_REGISTRATION_ID: u32 = 0x3FFC;
 /// state, and pass the same value to
 /// [`crate::prekeys::generate_static_prekeys_with_registration_id`],
 /// [`crate::prekeys::generate_prekeys_with_registration_id`] and
-/// [`crate::session::Session::initiate_with_registration_id`].
+/// [`crate::session::Session::initiate_to_device_with_registration_id`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RegistrationId(u32);
 

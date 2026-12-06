@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/device_list_through_fetch_record.rs:9:36
+  |
+9 |     let _ = directory.fetch_record(RecordKind::DeviceList, account_id).await;
+  |                       ------------ ^^^^^^^^^^^^^^^^^^^^^^ expected `FetchKind`, found `RecordKind`
+  |                       |
+  |                       arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/directory.rs
+  |
+  |     pub async fn fetch_record(
+  |                  ^^^^^^^^^^^^

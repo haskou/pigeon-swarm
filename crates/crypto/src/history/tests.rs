@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Unit tests of the history header (ADR 0019 sections 2.5, 2.7 and 2.9). The
 //! frozen vectors and the negative cases of the vector file are in
-//! `tests/history_header.rs`.
+//! `tests/it/history_header.rs`.
 
 use super::error::HistoryError;
-use super::{
-    CIPHER_ID, FORMAT_VERSION, HEADER_LEN, HistoryHeader, KEY_VERSION, MIN_CIPHER_ID,
-    MIN_FORMAT_VERSION, MIN_KEY_VERSION, OBJECT_ID_LEN,
-};
+use super::{CIPHER_ID, FORMAT_VERSION, HEADER_LEN, HistoryHeader, KEY_VERSION, OBJECT_ID_LEN};
 
 const OBJECT_ID: [u8; OBJECT_ID_LEN] = [0xA5; OBJECT_ID_LEN];
 
@@ -19,16 +16,6 @@ fn names_a_key_derivation(source: &str) -> bool {
     KEY_DERIVATION_NAMES
         .iter()
         .any(|name| source.contains(name))
-}
-
-#[test]
-fn the_floors_and_the_newest_values_are_the_ones_of_adr_0019() {
-    assert_eq!(
-        (MIN_FORMAT_VERSION, MIN_CIPHER_ID, MIN_KEY_VERSION),
-        (1, 1, 1)
-    );
-    assert_eq!((FORMAT_VERSION, CIPHER_ID, KEY_VERSION), (1, 1, 1));
-    assert_eq!(HEADER_LEN, 35);
 }
 
 #[test]

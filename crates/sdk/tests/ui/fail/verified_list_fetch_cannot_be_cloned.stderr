@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `VerifiedListFetch` in the current scope
+ --> tests/ui/fail/verified_list_fetch_cannot_be_cloned.rs:7:12
+  |
+7 |     (proof.clone(), proof)
+  |            ^^^^^ method not found in `VerifiedListFetch`

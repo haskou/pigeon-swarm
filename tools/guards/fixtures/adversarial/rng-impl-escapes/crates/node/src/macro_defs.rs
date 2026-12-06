@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A macro written in one file and used from another: the `impl` is in the
-//! body here, so this file is where it is refused (PS-367).
+//! body here, so this file is where it is refused.
 
 #[macro_export]
 macro_rules! make_rng {

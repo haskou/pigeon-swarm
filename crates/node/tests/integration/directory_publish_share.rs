@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The share of publish requests one source prefix may have in flight (spec 4.5,
-//! card PS-399, holder SL-HOLD-PS399 cases 17 to 22): a real in-process node on a
-//! real `SQLite` file, real libp2p connections over loopback, real signed records.
+//! The share of publish requests one source prefix may have in flight (spec 4.5):
+//! a real in-process node on a real `SQLite` file, real libp2p connections over
+//! loopback, real signed records.
 //!
 //! Loopback is one source prefix, so every client of these tests shares one
 //! share: the cases of two prefixes are unit tests of `PublishShares`
@@ -12,7 +12,7 @@
 //! sleeps to order two events: each waits for a count to be reached.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup is a
+// `clippy.toml` do not reach their helper functions: a failed setup is a
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -31,12 +31,14 @@ use common::{TestClient, WAIT};
 use libp2p::{Multiaddr, PeerId, identity::Keypair, request_response::OutboundFailure};
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
     node::{Node, NodeEvent},
+    records::handle_entry::HandleStoreSetup,
 };
+use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use tokio::sync::{mpsc, oneshot};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
@@ -78,6 +80,10 @@ async fn serve(gate: &Arc<VerificationGate>, share: usize, args: &[String]) -> S
         &peer_id,
         config.identity_admission.policy().unwrap(),
         config.prekey_limits().unwrap(),
+        HandleStoreSetup {
+            config: config.handles.config(config.max_total_bytes).unwrap(),
+            clock: Arc::new(SystemClock),
+        },
         gate,
         NonZeroUsize::new(share).unwrap(),
     )
@@ -119,8 +125,11 @@ struct HeldPermit {
 impl HeldPermit {
     async fn take(gate: &Arc<VerificationGate>, account: &Account) -> Self {
         let (release, released) = std::sync::mpsc::channel::<()>();
-        let (held_gate, keys, record) =
-            (gate.clone(), account.keys(), account.profile(1, "holder"));
+        let (held_gate, keys, record) = (
+            gate.clone(),
+            account.keys().clone(),
+            account.profile(1, "holder"),
+        );
         let thread = thread::spawn(move || {
             let mut slot = held_gate.slot();
             VerifiedProfile::verify_gated(&record, &keys, None, &mut slot).unwrap();
@@ -161,7 +170,7 @@ fn publish(kind: RecordKind, record: Vec<u8>) -> DirectoryRequest {
 fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
     DirectoryRequest::FetchRecord {
         kind,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     }
 }
 
@@ -297,7 +306,7 @@ async fn a_fetch_is_served_while_every_permit_and_the_whole_share_are_held() {
         .directory_request(
             peer,
             DirectoryRequest::FetchBundle {
-                account_id: flight.alice.id(),
+                account_id: flight.alice.account_id_bytes(),
                 device_id: 1,
             },
         )

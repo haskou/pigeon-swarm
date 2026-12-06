@@ -1,28 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record stores of the directory protocol (ADR 0014, card PS-309): what a
-//! node keeps of the public identity records and how it decides which write to
-//! take.
+//! The record stores of the directory protocol (ADR 0014). The `DeviceList`,
+//! `IdentityDoc`, `Profile`, bundle and prekey stores ([`device_list`],
+//! [`identity_doc`], [`profile`], [`bundle`], [`prekeys`]) share one database
+//! file and the transaction that removes a revoked key's bundle and pool
+//! ([`device_list::DevicePurge`], [`bundle::BundlePurge`]). The first three
+//! keep each record's signing-domain format under one ratchet
+//! ([`RecordFormat`]). The handle store ([`handle_entry`], ADR 0030) holds the
+//! username records of every account under two index kinds in the same file;
+//! it keeps no floor of an `IdentityDoc`, and its accounts count as identities.
 //!
-//! This holds the `DeviceList` store ([`device_list`], PS-309), the
-//! `IdentityDoc` store ([`identity_doc`], PS-352) and the `Profile` store
-//! ([`profile`], PS-352). The device bundle and one-time prekey store
-//! ([`bundle`] and [`prekeys`], PS-351) joins them; all share one database file
-//! and, through [`device_list::DevicePurge`] ([`bundle::BundlePurge`]), the
-//! transaction in which a revoked key's bundle and pool are removed. The
-//! `IdentityDoc` store is the [`device_list::AccountKeyLookup`] of the others,
-//! and removing an account goes through it, in one transaction for every record
-//! of the account.
-//!
-//! **Opening and writing (PS-370).** Every store opens the file through one
-//! helper (`database`), which creates every table and guard trigger in one
-//! fixed order and gives each store a write connection and a read connection.
-//! The stores that keep a floor decide on a received record outside the locks
-//! and store it in one transaction that re-checks what was asked before the
-//! lock (`write_path`): the keys of the account, and for bundles and batches the
-//! active holder of the device id. So a signature check never holds a store's
-//! mutex or the database write lock, and an account that is removed (or created
-//! again) between the lookup and the lock cannot get a record stored under keys
-//! that are no longer its own.
+//! **Opening and writing.** Every store opens the file through one helper
+//! (`database`), which creates every table and guard trigger in one fixed
+//! order. The stores that keep a floor decide outside the locks and store in
+//! one transaction that re-checks what was asked before the lock
+//! (`write_path`), so a signature check never holds a mutex or the write lock,
+//! and an account removed or created again meanwhile cannot get a record stored
+//! under keys that are no longer its own.
 
 pub mod bundle;
 mod connection_lock;
@@ -33,6 +26,8 @@ pub mod device_list;
 mod error;
 #[cfg(test)]
 mod fixtures;
+mod format;
+pub mod handle_entry;
 pub mod identity_doc;
 pub mod prekeys;
 mod probe;
@@ -47,6 +42,8 @@ mod bundle_race_tests;
 #[cfg(test)]
 mod database_tests;
 #[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
 mod delete_guard_tests;
 #[cfg(test)]
 mod delete_lock_tests;
@@ -60,7 +57,10 @@ mod overtaken_tests;
 mod race_tests;
 #[cfg(test)]
 mod starvation_tests;
+#[cfg(test)]
+mod unknown_account_tests;
 
 pub use error::RecordStoreError;
+pub use format::RecordFormat;
 pub use refusal::Refusal;
 pub use versioned::RecordPublishOutcome;

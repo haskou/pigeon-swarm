@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// REVIEW ITEM (PS-413): this passes on purpose. The rule is syntactic and
+// REVIEW ITEM: this passes on purpose. The rule is syntactic and
 // cannot tell which `Zeroize` the call resolves to, so a local trait or type
 // with a no-op `zeroize` is only caught in the security review.
 trait Zeroize {

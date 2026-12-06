@@ -13,12 +13,12 @@ use pigeon_node::{
     config::Config,
     mailbox_v1::{
         MailboxV1Service, WriteParts, WriteService,
-        replay::{ConfirmState, NoConfirms},
+        replay::{ConfirmState, MemoryConfirmState},
     },
     node::{Node, NodeEvent},
     read_auth::MailboxReadAuth,
     registration::RegistrationService,
-    store::SqliteMailboxStore,
+    store::{MailboxStore, SqliteMailboxStore},
 };
 use pigeon_platform::clock::ManualClock;
 use tokio::sync::{mpsc, oneshot};
@@ -37,9 +37,10 @@ pub struct Served {
     _stop: oneshot::Sender<()>,
 }
 
-/// Starts a node with `extra_args` as flags, on which nothing is confirmed.
+/// Starts a node with `extra_args` as flags, on which nothing is confirmed (a
+/// confirm state of its own that no test changes).
 pub async fn serve_v1(extra_args: &[&str]) -> Served {
-    serve_v1_with(extra_args, Arc::new(NoConfirms)).await
+    serve_v1_with(extra_args, Arc::new(MemoryConfirmState::new())).await
 }
 
 /// Starts a node with `extra_args` as flags and `confirms` as the confirm floor
@@ -56,6 +57,18 @@ pub async fn serve_v1_as(
     extra_args: &[&str],
     confirms: Arc<dyn ConfirmState>,
     keypair: Keypair,
+) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
+    serve_v1_reading_through(extra_args, confirms, keypair, |store| store).await
+}
+
+/// Like [`serve_v1_as`], and the blobs a `Get` returns are read through the
+/// store `reads` makes of the node's own: a test that must hold a `Get` in the
+/// middle of its job (to fill a budget with it) wraps the store with a gate.
+pub async fn serve_v1_reading_through(
+    extra_args: &[&str],
+    confirms: Arc<dyn ConfirmState>,
+    keypair: Keypair,
+    reads_store: impl FnOnce(Arc<dyn MailboxStore>) -> Arc<dyn MailboxStore>,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
     args.extend_from_slice(extra_args);
@@ -82,7 +95,7 @@ pub async fn serve_v1_as(
         RegistrationService::new(store.clone(), config.admission_policy()),
         Arc::new(reads),
         writes,
-        store.clone(),
+        reads_store(store.clone()),
     );
     let node = Node::with_identity(&config, keypair)
         .unwrap()

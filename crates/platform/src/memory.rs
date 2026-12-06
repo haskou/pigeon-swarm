@@ -1,39 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! How much memory the process may take now: the [`MemoryProbe`] port of the
-//! password KDF (ADR 0002 sections 2.4 and 2.5).
+//! How much memory the process may take now: the [`MemoryProbe`] port (ADR 0002 sections 2.4, 2.5).
 //!
-//! `pigeon-crypto` asks this port before it allocates an Argon2 matrix of
-//! 256 MiB to 1 GiB, and before it raises the parameters on unlock. It only
-//! ever receives an `Option<MemInfo>`: the platform code stays here (spec
-//! §2.2), and `None` means "unknown".
+//! `pigeon-crypto` asks this port before it allocates an Argon2 matrix of 256 MiB to 1 GiB, and
+//! before it raises the parameters on unlock. It only ever receives an `Option<MemInfo>`: the
+//! platform code stays here (spec §2.2), and `None` means "unknown".
 //!
 //! Contract of every implementation (ADR 0002 section 2.5):
 //!
-//! - [`MemInfo::available`] is a **lower bound** of the memory the process can
-//!   take right now without swapping or being killed. It is never the total RAM.
-//! - [`MemInfo::total`] is the physical RAM, or the container limit when that is
-//!   smaller.
-//! - When a reading is not possible, the answer is `None`, never a guess: an
-//!   unknown reading lets an unlock proceed without the advisory question and
-//!   forbids every parameter raise (fail closed).
+//! - [`MemInfo::available`] is a **lower bound** of the memory the process can take right now
+//!   without swapping or being killed. It is never the total RAM.
+//! - [`MemInfo::total`] is the physical RAM, or the container limit when that is smaller.
+//! - When a reading is not possible, the answer is `None`, never a guess (fail closed).
 //!
-//! [`SystemMemoryProbe`] per target:
-//!
-//! - **Linux and Android**: `MemAvailable` and `MemTotal` of `/proc/meminfo`,
-//!   each clamped by the cgroup v2 limits of the process's own cgroup and of every
-//!   ancestor up to the root of the hierarchy (`memory.max` - `memory.current` for
-//!   `available`, `memory.max` for `total`). A container or flatpak limit is
-//!   invisible to `MemAvailable`, which is why the clamp exists. A kernel
-//!   without `MemAvailable` (before 3.14) gives `None`.
-//! - **Browser (`wasm32`)**: `None`. Browsers do not expose free memory
-//!   reliably, so the web never raises the parameters (ADR 0002 section 2.8).
-//! - **Every other target (macOS, Windows, ...)**: `None` for now. The ADR's
-//!   readings there (macOS free + inactive + purgeable pages, Windows
-//!   `ullAvailPhys` of `GlobalMemoryStatusEx`) need either `unsafe` system calls,
-//!   which this crate forbids, or a binding crate that no ADR fixes yet; the
-//!   choice is open on card PS-021. `None` is the safe answer of the contract:
-//!   unlock still works and parameters are never raised on a reading that does
-//!   not exist.
+//! [`SystemMemoryProbe`]: Linux and Android read `/proc/meminfo` (cgroup v2 clamp), else `None`.
+//! The readings per target and why: ADR 0002 section 2.5.
 
 /// One reading of the memory figures, in bytes.
 ///
@@ -141,7 +121,7 @@ struct CgroupLimit {
 ///
 /// A level without a `memory.max` file (the root of the hierarchy) or with the
 /// value `max` (no limit) contributes nothing. Everything else fails closed
-/// (code review CR-PS021): a `memory.max` that exists but cannot be read or
+/// (ADR 0002 section 2.5): a `memory.max` that exists but cannot be read or
 /// parsed counts as fully used (no memory left at that level), and a numeric
 /// `memory.max` with an unreadable `memory.current` counts as fully used too
 /// (`current = max`). An unreadable value can only lower the result.
@@ -302,8 +282,8 @@ mod tests {
     }
 
     fn write(path: &std::path::Path, text: &str) {
-        std::fs::create_dir_all(path.parent().expect("has a parent")).expect("mkdir");
-        std::fs::write(path, text).expect("write");
+        crate::test_files::create_dir_all(path.parent().expect("has a parent")).expect("mkdir");
+        crate::test_files::write(path, text).expect("write");
     }
 
     #[test]
@@ -393,8 +373,8 @@ mod tests {
         assert_eq!(clamp_by_cgroup_limits(reading, &limits).available, 0);
         assert_eq!(clamp_by_cgroup_limits(reading, &limits).total, 10_000);
         // A memory.max that exists but is not readable as a file (a directory).
-        std::fs::remove_file(root.path().join("box/memory.max")).expect("remove");
-        std::fs::create_dir(root.path().join("box/memory.max")).expect("dir");
+        crate::test_files::remove_file(root.path().join("box/memory.max")).expect("remove");
+        crate::test_files::create_dir(root.path().join("box/memory.max")).expect("dir");
         let limits = read_cgroup_limits(root.path(), "/box");
         assert_eq!(clamp_by_cgroup_limits(reading, &limits).available, 0);
     }

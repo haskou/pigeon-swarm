@@ -1,66 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mailbox key `MK` and the mailbox write key `WK`, sealed under the root
-//! key for the `SQLCipher` store (ADR 0021 section 2.2: "inside `SQLCipher`";
-//! spec §3.3: everything local is encrypted under the root key). Card PS-510.
+//! key for the `SQLCipher` store (ADR 0021 section 2.2; spec section 3.3): 61
+//! bytes, version, nonce, sealed scalar and GCM tag, with label, version,
+//! mailbox id and public key in the AAD.
 //!
-//! ```text
-//! wrapped form    = version (1) ‖ nonce (12) ‖ sealed scalar (32) ‖ GCM tag (16)   61 bytes
-//! AES-256-GCM key = the root key
-//! AAD             = label ‖ version ‖ mailbox_id (32) ‖ public key (33)
-//! label           = "pigeon.store.mailbox-key.v1"        for MK
-//!                   "pigeon.store.mailbox-write-key.v1"  for WK
-//!                   "pigeon.store.received-write-key.v1" for a received key
-//! ```
-//!
-//! The only way the store gets the bytes of a [`MailboxKey`] or a
-//! [`MailboxWriteKey`] is sealed: `wrap` for the store to write,
-//! `MailboxKey::open_sealed` and `MailboxWriteKey::open_sealed` to read them
-//! back. There is no accessor for the scalar in clear. The seal and the AAD are
-//! in `seal::scalar` (card PS-863); the opening decrypts into the block inside
-//! `mailbox_scalar.rs`, the file that owns it, so no writable block leaves it
-//! (card PS-741). This file keeps the record and the hedged nonce. The layout
-//! is the one of the sealed device key ([`super::device_key_wrap`]), with the
-//! purpose string, the mailbox id and the public half of the key in the AAD.
-//!
-//! **Kind.** Each kind has its own label, so a sealed `MK` does not open as a
-//! `WK` (or as a device key, database key or set of prekeys) even under the
-//! same root key, mailbox id and public key. The two public types differ as
-//! well, so the store cannot mix them up by accident. A write key read from a
-//! grant is a third kind, in the child module [`received`] (card PS-864).
-//!
-//! **Mailbox and key are one unit.** The mailbox id and the public half are
-//! stored next to the sealed record in clear, so nothing else would notice an
-//! edit of one of them, or a record moved to another mailbox's row (or, for a
-//! `WK`, to another registration version's row, whose public half differs).
-//! Both are in the AAD, and `open_sealed` takes the pair the store holds: the
-//! tag verifies only for the pair the key was sealed for. After the tag
-//! verified, `open_sealed` derives the public half of the opened scalar and
-//! requires it to be the one given, so the bytes the store holds are a key
-//! that signs for it.
-//!
-//! **Canonical form.** The record is exactly 61 bytes with a version inside
-//! the reader's window ([`WrappedMailboxKey::from_bytes`]); the public half
-//! and the mailbox id are validated types (33 bytes, type byte `0x05`,
-//! canonical `u` coordinate; 32 bytes). The scalar is any 32 bytes (libsignal
-//! clamps it when it reads it) and has no second form to refuse: it is the
-//! secret the key was made from, authenticated by the tag.
-//!
-//! **Nonce.** 12 bytes, hedged like the nonce of the wrapped database key (ADR
-//! 0013 section 3.2 rule D3, row 28): `HKDF(salt = R, IKM = HK ‖ scalar, info =
-//! domain ‖ 0x00 ‖ u16 BE len(AAD) ‖ AAD)`, with `HK` derived from the root key
-//! and `R` from the aborting draw path (section 3.6). A generator that repeats
-//! `R` (a cloned VM, a fork) still gives a different nonce to a different key
-//! or AAD, so two seals under one root key do not share a nonce, which would
-//! leak the XOR of two scalars and the GHASH key. The domain is one per kind
-//! (`pigeon.random.mailbox-key-nonce.v1`,
-//! `pigeon.random.mailbox-write-key-nonce.v1`, ADR 0001 \[A23\];
-//! `pigeon.random.received-write-key-nonce.v1`, \[A30\]).
-//!
-//! Residual risk, as for every secret in this crate: the AES key schedule and
-//! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section 2.10
-//! R1). The opened scalar is decrypted straight into its zeroizing heap block.
+//! The store gets the bytes of a [`MailboxKey`] or a [`MailboxWriteKey`] only
+//! sealed: `wrap`, and `open_sealed` of each type; no accessor gives the scalar
+//! in clear. Each kind has its own label (a received key is a third kind,
+//! [`received`]), so one kind never opens as another. The mailbox id and the
+//! public half are in the AAD and, after the tag, the opened scalar must derive
+//! the given public half. The record is exactly 61 bytes. The nonce is hedged
+//! per kind (ADR 0013 section 3.2 rule D3, row 28; domains ADR 0001 \[A23\],
+//! \[A30\]). Layout, reasons and the residual risk: ADR 0013 section 3.9,
+//! `local_protection/mailbox_key_wrap.rs`.
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
@@ -72,6 +26,7 @@ use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::random;
+use crate::version_window::VersionWindow;
 
 pub mod received;
 
@@ -101,7 +56,9 @@ pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 
 /// Length of the stored form: version, nonce, sealed scalar and tag.
 const RECORD_LEN: usize = 1 + NONCE_LEN + SEALED_LEN;
@@ -272,7 +229,7 @@ impl Record {
         let Some(&version) = bytes.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         bytes
             .try_into()
             .map(Self)
@@ -345,17 +302,5 @@ fn confirm_written<Key>(
         .map_err(|_| LocalProtectionError::Internal)
 }
 
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -7,7 +7,12 @@
 # (`pigeon-target-fuzz`, `pigeon-fuzz-out`), never in the repository; the repository is mounted read
 # only. The profile folder of the create chain is the container's own tmpfs (/dev/shm). A new output
 # volume takes the mode of the image's /fuzz-out (1777); one the run user cannot write is refused first,
-# with its fix (PS-1011).
+# with its fix.
+#
+# Runs in parallel: `FUZZ_RUN_NAME` names the container (default `pigeon-fuzz-run`), so several runs of
+# distinct targets can share the image, the target volume (cargo's own lock serializes their builds) and
+# the output volume (each run empties and fills only the folders of its own targets). Each run is one
+# heavy slot (docs/security/fuzzing.md, "Running").
 #
 # Exit codes: 0 every target passed, 1 a check or a target failed, 2 usage.
 
@@ -35,15 +40,15 @@ check_arguments() {
 
 # Inside the container: a snapshot of the read-only repository first, then the parity check on that
 # snapshot, then each target built from it (cargo-fuzz always creates `<fuzz dir>/artifacts/<target>`;
-# the snapshot keeps that folder out of the repository). The repository is shared with other agents,
-# so everything checked and built is the snapshot, never the live tree (guards guide: snapshot what
+# the snapshot keeps that folder out of the repository). The repository is shared with other writers,
+# so everything checked and built is the snapshot, never the live tree (snapshot what
 # you compare). The lock the parity check read is kept apart, byte for byte, and every build is
 # compared with it. The tar excludes (top-level target and .git, every node_modules) are a subset of
 # the folders the panic-abort search skips, so the snapshot holds every manifest that search reads.
 inside() {
     local seconds=$1 target failed=0 work=/tmp/fuzz-work checked=/tmp/fuzz-checked.lock
     shift
-    # First, before any cost: the output volume must be writable by the run user (PS-1011).
+    # First, before any cost: the output volume must be writable by the run user.
     fuzz_check_output_folder /fuzz-out || return 1
     mkdir -p "$work"
     tar -C /w --exclude=./target --exclude=node_modules --exclude=./.git -cf - . | tar -C "$work" -xf -
@@ -71,8 +76,9 @@ host() {
         echo "fuzz-run: neither shasum nor sha256sum found" >&2
         exit 2
     fi
-    base=$("$root/dev" @image)
-    "$root/dev" true
+    # The base image, built only when absent, without a container that would create the target volume
+    # empty in a card worktree.
+    base=$(fuzz_warm_base_image "$root/dev")
     hash=$(cat "$here/Dockerfile" <(printf '%s' "$base") | "${digest[@]}" | cut -c1-12)
     tag="pigeon-fuzz:$hash"
     # `image ls -q` prints the id of a present image and nothing for an absent one. The ids are taken
@@ -86,7 +92,7 @@ host() {
     # Taken on their own lines for the same reason: a failing `id` stops the run.
     user_id=$(id -u)
     group_id=$(id -g)
-    docker run --rm --name pigeon-fuzz-run --security-opt no-new-privileges \
+    docker run --rm --name "${FUZZ_RUN_NAME:-pigeon-fuzz-run}" --security-opt no-new-privileges \
         --shm-size=256m \
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e CARGO_TARGET_DIR=/target \
         -e DEV_UID="$user_id" -e DEV_GID="$group_id" -e FUZZ_OUT_VOLUME="$out_volume" \

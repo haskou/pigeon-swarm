@@ -1,0 +1,10 @@
+error[E0624]: method `temporary_identity_key` is private
+ --> tests/ui/fail/pending_linking_temporary_identity_key_is_crate_private.rs:6:29
+  |
+6 |     let _ = PendingLinking::temporary_identity_key;
+  |                             ^^^^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/linking/existing_side/pending.rs
+  |
+  |     pub(crate) const fn temporary_identity_key(&self) -> &IdentityPublicKey {
+  |     ----------------------------------------------------------------------- private method defined here

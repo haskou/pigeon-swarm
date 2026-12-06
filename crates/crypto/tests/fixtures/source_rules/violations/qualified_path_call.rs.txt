@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// A path in front of the name does not make the plaintext safe.
-async fn open(m: &CiphertextMessage) -> Result<Vec<u8>, SignalProtocolError> {
-    libsignal_protocol::message_decrypt(m, &remote, &local, &mut s, &mut i, &mut p, &sp, &mut k, &mut rng).await
-}

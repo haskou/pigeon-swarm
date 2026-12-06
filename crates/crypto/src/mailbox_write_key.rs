@@ -1,34 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailbox write key `WK` (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 27).
+//! The mailbox write key `WK` (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 27):
+//! a Curve25519 pair made by the owner device per mailbox and registration
+//! version. Its public half is in the registration record, signed by `MK`; its
+//! private half travels only inside an end-to-end encrypted write grant
+//! ([`crate::write_grant`]); tests use `canary_bytes`. It signs only
+//! `pigeon.mailbox-put.v1` ([`crate::mailbox_write_proof`]).
 //!
-//! A write key is a Curve25519 key pair made by the owner device, one per
-//! mailbox and per registration version. Its public half goes into the
-//! registration record, signed by the mailbox key; its private half travels
-//! only inside an end-to-end encrypted write grant to the devices that may
-//! write (section 2.5), through the grant export of [`crate::write_grant`]. It
-//! is a different key kind from the mailbox key, with its own list of signing
-//! domains (`pigeon.mailbox-put.v1`, [`crate::mailbox_write_proof`]).
-//!
-//! **Constructors (ADR 0013 row 27, card PS-741).** As for the mailbox key: a
-//! write key this device makes comes from [`MailboxWriteKey::generate`], which
-//! takes the root key of the unlocked profile (never an `Option`) and hedges
-//! the scalar with `HK`, and a stored key from [`MailboxWriteKey::open_sealed`],
-//! which decrypts inside `mailbox_scalar.rs`. A key another device made is never
-//! this type: a write grant yields a
-//! [`crate::received_write_key::ReceivedWriteKey`], with no conversion into this
-//! type (card PS-864, user decision 2026-11-01 on SL-HOLD863). The field is
-//! private to this file, held by its reviewed digest in
-//! `tests/capability_files.txt`; OS-only write keys exist only as
-//! [`crate::mailbox_stand_in::StandInMailboxWriteKey`], with no conversion into
-//! this type and no sealing, and the node gets their public halves through
-//! [`MailboxWritePublicKey::stand_in`].
+//! Constructors (row 27): [`MailboxWriteKey::generate`] takes the root key and
+//! hedges with `HK`; [`MailboxWriteKey::open_sealed`] decrypts inside
+//! `mailbox_scalar.rs`. A key another device made is a
+//! [`crate::received_write_key::ReceivedWriteKey`], never this type. The field
+//! is private to this file, held by its digest in `tests/capability_files.txt`;
+//! OS-only write keys are [`crate::mailbox_stand_in::StandInMailboxWriteKey`],
+//! with no conversion and no sealing ([`MailboxWritePublicKey::stand_in`]).
+//! Notes: ADR 0013 section 3.9, `mailbox_write_key.rs`.
 
 use std::fmt;
 
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
 use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
@@ -50,18 +42,19 @@ const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key
 /// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
 /// is private to this file, so no other module of the crate opens a sealed
 /// write key or any other record sealed under the root key through that
-/// opener (card PS-741).
+/// opener.
 pub(crate) struct MailboxWriteKeyOpening(());
 
 /// The private half of a mailbox write key pair `WK`.
 ///
 /// A secret type: zeroized on drop, no `Debug`, `Display`, `Clone`,
 /// `PartialEq`, `Serialize` or bytes getter (compile-fail tests in
-/// `tests/ui/fail/mailbox_write_key_*.rs`). The private bytes leave it in two
-/// ways only: through the grant export of [`crate::write_grant`], into a
-/// payload that a libsignal session encrypts, and sealed under the root key for
-/// the `SQLCipher` store
-/// ([`crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey`]).
+/// `tests/ui/fail/mailbox_write_key_*.rs`). In a product build the private
+/// bytes leave it in two ways only: through the grant export of
+/// [`crate::write_grant`], into a payload that a libsignal session encrypts,
+/// and sealed under the root key for the `SQLCipher` store
+/// ([`crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey`]);
+/// tests read them through `canary_bytes`.
 pub struct MailboxWriteKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxWriteKey {}
@@ -115,7 +108,7 @@ impl MailboxWriteKey {
     /// A key from the operating system generator alone, for tests only:
     /// compiled for the unit tests of this crate and with the `test-support`
     /// feature, which a product build never enables (`tools/guards` rule
-    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `crypto-test-support`, `tools/dev/product-member-check.sh` and
     /// `tools/dev/product-artifact-check.sh`).
     ///
     /// # Errors
@@ -187,7 +180,7 @@ impl PutSigner for MailboxWriteKey {
 
     #[expect(
         private_interfaces,
-        reason = "the sealed signer: the message type is private to this crate (SL-ACCEPT864 A2)"
+        reason = "the sealed signer: the message type is private to this crate"
     )]
     fn sign_put(
         &self,

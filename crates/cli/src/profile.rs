@@ -4,9 +4,9 @@
 //!
 //! The password comes from the first line of `--password-file` or, when that
 //! flag is absent, from the first line of standard input. `create-identity`
-//! asks for it twice, without echo, when standard input is a terminal (PS-408).
-//! It goes to the `sdk` as bytes in a buffer that is wiped when dropped, and is
-//! never logged.
+//! asks for it twice, without echo, when standard input is a terminal. It goes
+//! to the `sdk` as bytes in a buffer that is wiped when dropped, and is never
+//! logged.
 
 use std::{fs::File, io::Write, path::Path};
 
@@ -15,7 +15,8 @@ use pigeon_platform::{
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Account, Profile, ProfileError, SharedVault,
+    Profile, ProfileError, RecoveryError,
+    new_device_draft::ProfileEnvironment,
     profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
 };
 use zeroize::Zeroizing;
@@ -30,8 +31,7 @@ use crate::{
 /// Opens the profile of `args` with the password alone and returns the state of
 /// this device (its registration id, its device id and the seed the profile
 /// keeps sealed in itself) and the vault of the sealed keys of its mailboxes,
-/// which is the profile itself (card PS-698; PS-826), with the reporter of the
-/// own-device notices (card PS-805).
+/// which is the profile itself, with the reporter of the own-device notices.
 ///
 /// No seed is read from anywhere: the account is the one the profile is bound
 /// to, so a run cannot be pointed at another account. A path without a profile
@@ -42,34 +42,24 @@ use crate::{
 /// runtime exists.
 ///
 /// The password line of `input` is wiped as soon as the profile call returns,
-/// whether it opened or not (PS-417): the password is not needed afterwards,
-/// and the run that follows can last hours. A password from `--password-file`
-/// is in its own buffer, wiped when this function returns.
+/// whether it opened or not: the password is not needed afterwards, and the
+/// run that follows can last hours. A password from `--password-file` is in
+/// its own buffer, wiped when this function returns.
 ///
 /// The reporter is made here, before the profile moves into the vault: its
 /// first event is the report of the pending notices (ADR 0027 section 2.4).
 ///
 /// # Errors
 /// [`CommandError::Profile`] for a wrong password, a path without a profile or
-/// a damaged profile; [`CommandError::ProfileKeepsNoSeed`] for a profile made
-/// before profiles kept their seed; [`CommandError::File`] and
+/// a damaged profile (a missing record included); [`CommandError::File`] and
 /// [`CommandError::Input`] when the password file cannot be read.
 pub fn open_profile(
     args: &ProfileArgs,
     input: &mut Input,
-) -> Result<(OpenedProfile, NoticeReporter), CommandError> {
+) -> Result<(Profile, NoticeReporter), CommandError> {
     let profile = unlock_profile(args, input)?;
     let notices = notice_reporter(&profile)?;
-    // The device id comes from the profile, so a device that is not the first
-    // of its account sends and receives as the device it is.
-    let account = profile.stored_account()?;
-    Ok((
-        OpenedProfile {
-            account,
-            vault: SharedVault::new(profile),
-        },
-        notices,
-    ))
+    Ok((profile, notices))
 }
 
 /// Opens the profile of `args` with the password alone, as [`open_profile`]
@@ -99,8 +89,8 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
 /// # Errors
 /// As [`unlock_profile`], less the password sources.
 fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandError> {
-    let profile = Profile::open(path, password).map_err(|error| match error {
-        ProfileError::SeedNotStored => CommandError::ProfileKeepsNoSeed,
+    let opened = Profile::open_existing_in(path, password, &profile_environment());
+    let profile = opened.map_err(|error| match error {
         ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
             profile: path.to_path_buf(),
         },
@@ -111,6 +101,28 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
         eprintln!("pigeon-cli: {note}");
     }
     Ok(profile)
+}
+
+/// The environment of every profile entry this crate calls: the open of
+/// `open_with_password`, the check of [`new_profile_password`], the creation
+/// of `create-identity` and the recovery of `recover` (the candidate keeps it
+/// for activate, resume, finish and give up). It is the one of the default
+/// entries of the SDK ([`ProfileEnvironment::for_open`]), so a product build
+/// reads and writes key files at the product Argon2id cost and no other (ADR
+/// 0002 section 2.3). It names no cost: a product build of this crate has
+/// none to give. The binary that the integration tests spawn is such a build.
+#[cfg(not(test))]
+pub(crate) fn profile_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open()
+}
+
+/// The environment of the unit tests of this crate: the product one at the
+/// test cost of the same amendment (`m` = 16 MiB, `t` = 1), which only the
+/// `test-support` feature of `pigeon-sdk` can name (a dev-only edge, ADR 0004
+/// section 9). No variable, flag or file selects it: the `cfg(test)` build does.
+#[cfg(test)]
+pub(crate) fn profile_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().test_cost()
 }
 
 /// The T1 notice of ADR 0008 section 2.3 (the table), shown once when a profile
@@ -166,15 +178,44 @@ pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
 /// profile error in the source chain of `error`, chosen by its class
 /// ([`ProfileError::key_store_class`]), never by its message; `None` when no
 /// key-store failure is in the chain.
+///
+/// `recover` wraps its profile error in transparent variants
+/// ([`CommandError::Recovery`], [`RecoveryError::Profile`]), which forward
+/// `source()` to the inner error's source, so the walk never reaches the
+/// [`ProfileError`] inside them: [`profile_error_of`] reads it by type.
 #[must_use]
 pub fn key_store_text(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    std::iter::successors(Some(error), |error| error.source())
-        .find_map(|error| error.downcast_ref::<ProfileError>())
+    profile_error_in(error)
         .and_then(ProfileError::key_store_class)
         .map(|class| match class {
             KeyStoreClass::Temporary => RETRY_TEXT,
             KeyStoreClass::KeyLost => RESTORE_TEXT,
         })
+}
+
+/// The first [`ProfileError`] in the source chain of `error`, read by type (see
+/// [`key_store_text`]): the one walk every line chosen by the class of a profile
+/// error goes through.
+pub(crate) fn profile_error_in<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a ProfileError> {
+    std::iter::successors(Some(error), |error| error.source()).find_map(profile_error_of)
+}
+
+/// The [`ProfileError`] that `error` is or directly holds: itself, or the one
+/// inside a recovery error that is transparent to the source walk.
+fn profile_error_of<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a ProfileError> {
+    if let Some(profile) = error.downcast_ref::<ProfileError>() {
+        return Some(profile);
+    }
+    let recovery = match error.downcast_ref::<CommandError>() {
+        Some(CommandError::Recovery(recovery)) => Some(recovery),
+        _ => error.downcast_ref::<RecoveryError>(),
+    };
+    match recovery {
+        Some(RecoveryError::Profile(profile)) => Some(profile),
+        _ => None,
+    }
 }
 
 /// The reporter of the notices of a profile that was just opened.
@@ -187,15 +228,6 @@ pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError
         .own_device_events()
         .map(NoticeReporter::new)
         .ok_or(CommandError::NoticeStreamTaken)
-}
-
-/// What a command takes from the profile it opened.
-pub struct OpenedProfile {
-    /// The account of the seed as this device: the device id and the registration
-    /// id of the profile (spec §3.2, ADR 0025 A9).
-    pub account: Account,
-    /// The sealed mailbox keys of this device.
-    pub vault: SharedVault,
 }
 
 /// The password of the profile that `create-identity` makes: the first line of
@@ -232,7 +264,11 @@ pub fn new_profile_password(
         Some(path) => read_password_file(path)?,
         None => ask_new_password(stdin, notes)?,
     };
-    Profile::check_new_with_choice(&args.profile, &password, choice)?;
+    Profile::check_new_in(
+        &args.profile,
+        &password,
+        &profile_environment().with_first_run_choice(choice),
+    )?;
     Ok(password)
 }
 
@@ -350,10 +386,12 @@ fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
 }
 
 mod credentials;
-pub use credentials::{PASSWORD_CHANGED, change_password_command, unlock_command};
+pub use credentials::{
+    PASSWORD_CHANGED, change_password_command, refuse_missing_profile, unlock_command,
+};
 
-// One copy of the slot module serves the unit tests and the integration tests
-// (PS-657); the path is relative to `src/`.
+// One copy of the slot module serves the unit tests and the integration
+// tests; the path is relative to `src/`.
 #[cfg(test)]
 #[path = "../tests/kdf_slots/mod.rs"]
 pub(crate) mod kdf_slots;
@@ -362,7 +400,8 @@ pub(crate) mod kdf_slots;
 mod tests {
     use std::path::PathBuf;
 
-    use super::kdf_slots::exclusive_memory_lock;
+    use pigeon_crypto::log_forms::{Watched, assert_no_leaks, every_print_of};
+
     use super::*;
     use crate::{input::read_input, scripted::Scripted};
 
@@ -383,13 +422,15 @@ mod tests {
     }
 
     /// A profile of the account of [`SEED`] under [`PASSWORD`], made the way
-    /// `create-identity` and `recover` make one (the seed is kept in it), then
-    /// closed.
+    /// `create-identity` and `recover` make one (the seed is kept in it), at the
+    /// cost of [`profile_environment`] (the commands under test open it there
+    /// too), then closed.
     fn made_profile(directory: &tempfile::TempDir) {
-        let profile = Profile::open_or_create(
+        let profile = Profile::open_or_create_in(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             SEED.as_bytes(),
+            &profile_environment(),
         )
         .unwrap();
         drop(profile);
@@ -397,7 +438,6 @@ mod tests {
 
     #[test]
     fn a_password_on_standard_input_and_the_same_one_in_a_file_open_the_same_device() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let password_file = directory.path().join("password");
@@ -411,7 +451,10 @@ mod tests {
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
         .unwrap();
-        let typed_ids = (typed.account.registration_id(), typed.account.device_id());
+        let typed_ids = (
+            typed.device_account().unwrap().registration_id(),
+            typed.device_account().unwrap().device_id(),
+        );
         // One handle per profile file: the first is closed before the second.
         drop(typed);
         let (from_file, _file_notices) = open_profile(
@@ -423,15 +466,14 @@ mod tests {
         assert_eq!(
             typed_ids,
             (
-                from_file.account.registration_id(),
-                from_file.account.device_id()
+                from_file.device_account().unwrap().registration_id(),
+                from_file.device_account().unwrap().device_id()
             )
         );
     }
 
     #[test]
     fn the_account_is_the_one_the_profile_keeps_and_no_seed_is_read() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
@@ -441,16 +483,21 @@ mod tests {
         )
         .unwrap();
 
-        let expected = Account::from_seed_bytes(SEED.as_bytes(), opened.account.registration_id())
-            .unwrap()
-            .account_id()
-            .unwrap();
-        assert_eq!(opened.account.account_id().unwrap(), expected);
+        let expected = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            SEED.as_bytes(),
+            opened.device_account().unwrap().registration_id(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        assert_eq!(
+            opened.device_account().unwrap().account_id().unwrap(),
+            expected
+        );
     }
 
     #[test]
     fn a_line_shaped_like_the_seed_of_another_account_is_message_bytes_not_a_seed() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -459,14 +506,13 @@ mod tests {
         let opened = open_profile(&args(&directory, None), &mut input);
 
         // The profile of SEED opens: nothing compared the second line with the
-        // account, so it is no seed (card PS-698).
+        // account, so it is no seed.
         assert!(opened.is_ok());
         assert_eq!(input.message(), format!("{other_seed}\nm").as_bytes());
     }
 
     #[test]
     fn a_profile_that_another_handle_holds_open_is_refused_as_already_open() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let (_held, _held_notices) = open_profile(
@@ -490,7 +536,6 @@ mod tests {
 
     #[test]
     fn the_password_line_is_wiped_once_the_profile_is_open_but_the_message_stays() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let mut input = from_stdin(&format!("{PASSWORD}\nthe message"), true);
@@ -503,7 +548,6 @@ mod tests {
 
     #[test]
     fn the_password_line_is_wiped_when_the_profile_refuses_it_too() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let mut input = from_stdin("not it\nm", true);
@@ -533,14 +577,6 @@ mod tests {
                 && !directory.path().join("profile.db.rootkey").exists(),
             "no database and no key file were made"
         );
-    }
-
-    #[test]
-    fn a_profile_that_keeps_no_seed_is_refused_with_what_to_do() {
-        let shown = CommandError::ProfileKeepsNoSeed.to_string();
-
-        assert!(shown.contains("create-identity"), "{shown}");
-        assert!(shown.contains("recover"), "{shown}");
     }
 
     /// A password file the way a careful user makes it: owner-only.
@@ -588,7 +624,7 @@ mod tests {
     #[test]
     fn two_different_entries_on_a_terminal_are_refused_and_never_echoed() {
         let directory = tempfile::tempdir().unwrap();
-        let mut stdin = Scripted::terminal(b"first PS408-ONE\nsecond PS408-TWO\nabcd\n");
+        let mut stdin = Scripted::terminal(b"first PROMPT-ONE\nsecond PROMPT-TWO\nabcd\n");
         let mut notes = Vec::new();
 
         let error = new_password(&args(&directory, None), &mut stdin, &mut notes)
@@ -596,8 +632,19 @@ mod tests {
             .unwrap();
 
         assert!(matches!(error, CommandError::PasswordMismatch));
-        let shown = format!("{error}{}", String::from_utf8(notes).unwrap());
-        assert!(!shown.contains("PS408"), "{shown}");
+        let shown = format!(
+            "{}\n{}",
+            every_print_of(&error),
+            String::from_utf8(notes).unwrap()
+        );
+        assert_no_leaks(
+            &shown,
+            &[
+                Watched::text("the first entry", "first PROMPT-ONE"),
+                Watched::text("the second entry", "second PROMPT-TWO"),
+                Watched::given("the marker of both entries", &["PROMPT"]),
+            ],
+        );
     }
 
     #[test]
@@ -640,7 +687,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
         for mode in [0o640, 0o604, 0o644, 0o660, 0o666, 0o610] {
-            crate::test_files::write(&password_file, "PS408-FILE-PASSWORD\n").unwrap();
+            crate::test_files::write(&password_file, "PWFILE-PASSWORD\n").unwrap();
             crate::test_files::set_permissions(
                 &password_file,
                 std::fs::Permissions::from_mode(mode),
@@ -669,7 +716,13 @@ mod tests {
                 let shown = error.to_string();
                 assert!(shown.contains(&password_file.display().to_string()));
                 assert!(shown.contains("chmod 600"), "{shown}");
-                assert!(!shown.contains("PS408-FILE"), "{shown}");
+                assert_no_leaks(
+                    &every_print_of(&error),
+                    &[
+                        Watched::text("the password in the file", "PWFILE-PASSWORD"),
+                        Watched::given("the marker of the password", &["PWFILE"]),
+                    ],
+                );
             }
         }
     }
@@ -700,7 +753,6 @@ mod tests {
 
     #[test]
     fn a_new_profile_is_refused_over_an_existing_one_before_anything_else() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
@@ -716,7 +768,10 @@ mod tests {
             error,
             CommandError::Profile(pigeon_sdk::ProfileError::AlreadyExists)
         ));
-        assert!(!error.to_string().contains("another password"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::text("the refused password", "another password")],
+        );
     }
 
     #[test]
@@ -737,7 +792,6 @@ mod tests {
 
     #[test]
     fn a_wrong_password_is_a_profile_error() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
@@ -746,7 +800,10 @@ mod tests {
             .unwrap();
 
         assert!(matches!(error, CommandError::Profile(_)));
-        assert!(!error.to_string().contains("not it"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::text("the wrong password", "not it")],
+        );
     }
 
     #[test]
@@ -797,7 +854,13 @@ mod tests {
             error,
             CommandError::Input(crate::input::InputError::NoSeedLine)
         ));
-        assert!(!error.to_string().contains("no newline"));
+        assert_no_leaks(
+            &every_print_of(&error),
+            &[Watched::text(
+                "the seed line without a newline",
+                "no newline",
+            )],
+        );
     }
 
     #[test]
@@ -940,7 +1003,7 @@ the seed line
         let temporary = CommandError::Profile(ProfileError::KeyStoreSetUp(
             pigeon_sdk::profile::SetUpRefusal::AttemptListFull,
         ));
-        let key_loss = CommandError::Profile(ProfileError::Protection(
+        let key_loss = CommandError::Profile(ProfileError::from(
             pigeon_crypto::error::LocalProtectionError::Factor(
                 pigeon_crypto::factor::FactorError::KeyLost(
                     pigeon_platform::keystore::KeyLossReason::KeyMissing,
@@ -950,6 +1013,29 @@ the seed line
         let other = CommandError::Profile(ProfileError::AlreadyExists);
 
         assert_eq!(key_store_text(&temporary), Some(RETRY_TEXT));
+        assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
+        assert_eq!(key_store_text(&other), None);
+    }
+
+    #[test]
+    fn a_refused_t1_set_up_in_recover_shows_the_retry_text() {
+        // `RecoveryError::Profile` and `CommandError::Recovery` are transparent, so the
+        // source walk of `key_store_text` skips the `ProfileError` inside them.
+        let refused = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
+            ProfileError::KeyStoreSetUp(pigeon_sdk::profile::SetUpRefusal::AttemptListMalformed),
+        ));
+        let key_loss = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
+            ProfileError::from(pigeon_crypto::error::LocalProtectionError::Factor(
+                pigeon_crypto::factor::FactorError::KeyLost(
+                    pigeon_platform::keystore::KeyLossReason::KeyMissing,
+                ),
+            )),
+        ));
+        let other = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
+            ProfileError::AlreadyExists,
+        ));
+
+        assert_eq!(key_store_text(&refused), Some(RETRY_TEXT));
         assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
         assert_eq!(key_store_text(&other), None);
     }

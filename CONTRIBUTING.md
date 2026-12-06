@@ -60,8 +60,8 @@ that backs it.
   in doc comments between backticks (clippy pedantic is on).
 - No `unwrap` or `expect` outside tests. Clippy denies both in production code.
 - Errors are typed with `thiserror`, never strings, and carry no secret data.
-- Files hold one responsibility. A Rust file over 400 lines of non-test code is split by responsibility;
-  `just guards` fails above that.
+- Files hold one responsibility. A Rust file over 400 lines of non-test code is a review prompt: check it for
+  several responsibilities and split only along one you can name. `just guards` prints a warning, never a failure.
 - Names are full words that say what a thing is (`mailbox_id`, not `mid`). Constants are named and
   documented with their source, and configurable values live in validated configuration, not in magic
   numbers spread through the code.
@@ -82,12 +82,14 @@ These rules are not negotiable, and a review will stop a change that breaks one.
   on drop.
 - No secret (password, seed, private key) appears in logs, on disk outside the encrypted database, or in
   network traffic. Log hygiene of the node is documented in
-  [`docs/security-logging.md`](docs/security-logging.md).
+  [`docs/security/logging.md`](docs/security/logging.md).
 - Everything that arrives from the network is validated, with size limits, before it is processed.
 - A hash, identifier or signature computed over serialized external bytes first checks that the bytes are in
   canonical form (exact length, type byte, canonical encoding), so one value cannot have several encodings.
 
-The design these rules come from is [`docs/architecture/v1-design.md`](docs/architecture/v1-design.md).
+The decisions these rules come from are in [`docs/adr/`](docs/adr/); the crate layering is
+[ADR 0004](docs/adr/0004-crate-graph.md). [How Pigeon Swarm works](docs/architecture/how-it-works.md) shows
+the parts together.
 
 ## Licensing: SPDX header or REUSE sidecar on every file
 

@@ -27,8 +27,11 @@ pub enum MailboxField {
     Record,
     /// `bundle` of a linking request or response.
     Bundle,
-    /// A name in `names` of an intro read response or a linking confirm.
+    /// A name in `names` of an intro read response, a linking confirm or an
+    /// intro confirm.
     BlobName,
+    /// A digest in `digests` of a mailbox confirm.
+    BlobDigest,
 }
 
 impl fmt::Display for MailboxField {
@@ -45,6 +48,7 @@ impl fmt::Display for MailboxField {
             Self::Record => "record",
             Self::Bundle => "bundle",
             Self::BlobName => "names",
+            Self::BlobDigest => "digests",
         };
         formatter.write_str(name)
     }
@@ -125,12 +129,12 @@ pub enum MailboxV1Error {
         /// Names in the response.
         names: usize,
     },
-    /// A linking confirm with no name or more than `MAX_GET_BLOBS` (ADR 0025
-    /// §2.8.3).
+    /// A confirm (linking, intro or mailbox) with no name or digest, or more
+    /// than `MAX_GET_BLOBS` (ADR 0025 §2.8.3; ADR 0021 §2.7, §2.8).
     #[error("a confirm names 1 to `MAX_GET_BLOBS` blobs, not {0}")]
     ConfirmNameCount(usize),
-    /// The names of a linking confirm are not in strictly ascending byte
-    /// order, or one is repeated (ADR 0025 §2.8.3).
+    /// The names or digests of a confirm are not in strictly ascending byte
+    /// order, or one is repeated (ADR 0025 §2.8.3; ADR 0021 §2.7, §2.8).
     #[error("the names of a confirm are not strictly ascending")]
     ConfirmNamesNotAscending,
     /// A challenge request names the intro ticket purpose, which only

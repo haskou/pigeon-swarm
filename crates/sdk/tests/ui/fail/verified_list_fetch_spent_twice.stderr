@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `proof`
+  --> tests/ui/fail/verified_list_fetch_spent_twice.rs:10:10
+   |
+ 8 | fn probe(proof: VerifiedListFetch) {
+   |          ----- move occurs because `proof` has type `VerifiedListFetch`, which does not implement the `Copy` trait
+ 9 |     drop(proof);
+   |          ----- value moved here
+10 |     drop(proof);
+   |          ^^^^^ value used here after move

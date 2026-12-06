@@ -31,10 +31,11 @@ class LanguageCase(unittest.TestCase):
         self.write("docs/adr/0001.md", "The seed is shown once (see https://example.org/docs/en/la/).\n")
         for allowed in check_language.ALLOWED_FILES:
             self.write(allowed, "| ES | EN |\n| semilla | seed |\n")
-        self.write("site/index.html", "<p>A decentralized messenger.</p>\n")
         self.write("CONTRIBUTING.md", "# Contributing\n\nRun the checks first.\n")
         self.write("SECURITY.md", "# Security\n\nReport a vulnerability privately.\n")
         self.write("design/notes.md", "# Design notes\n\nThe seed is shown once.\n")
+        self.write("e2e/flows.yaml", 'title: "Create an identity"\n')
+        self.write("e2e/README.md", "# e2e\n\nA table of flows.\n")
 
     def tearDown(self):
         for current, dirs, _ in os.walk(self.root):
@@ -97,7 +98,7 @@ class PlantedSpanishCase(LanguageCase):
         self.assertIn("docs/a.md:2:", out)
 
     def test_word_inside_code_span_fails(self):
-        self.write("internal/spikes/S2.md", "says `HKDF-SHA256(semilla, info=...)`\n")
+        self.write("internal/notes/S2.md", "says `HKDF-SHA256(semilla, info=...)`\n")
         code, out = run(self.root)
         self.assertEqual(code, 1, out)
         self.assertIn("'semilla'", out)
@@ -111,6 +112,29 @@ class PlantedSpanishCase(LanguageCase):
         self.write("docs/flows.yaml", 'title: "Crear una red privada"\n')
         code, out = run(self.root)
         self.assertEqual(code, 1, out)
+
+    def test_spanish_in_the_flow_registry_fails(self):
+        self.write("e2e/flows.yaml", 'title: "Crear una red privada"\n')
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("e2e/flows.yaml:1", out)
+
+    def test_spanish_in_the_e2e_readme_fails(self):
+        self.write("e2e/README.md", "# e2e\n\nLa semilla es secreta.\n")
+        code, out = run(self.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("e2e/README.md:3", out)
+
+    def test_default_scope_names_the_two_files_that_left_docs(self):
+        for entry in ("e2e/flows.yaml", "e2e/README.md"):
+            with self.subTest(entry=entry):
+                self.assertIn(entry, check_language.DEFAULT_SCOPE)
+                self.assertNotIn(entry, check_language.OPTIONAL_SCOPE)
+
+    def test_the_real_e2e_files_pass_the_default_scope_entries(self):
+        real = Path(__file__).resolve().parents[2]
+        code, out = run(real, "e2e/flows.yaml", "e2e/README.md")
+        self.assertEqual(code, 0, out)
 
     def test_every_listed_word_is_detected(self):
         for word in check_language.SPANISH_WORDS:
@@ -200,19 +224,13 @@ class UsageCase(LanguageCase):
         self.assertEqual(code, 0, out)
         self.assertIn("internal/ absent", out)
 
-    def test_absent_site_folder_is_a_usage_error_and_present_site_is_scanned(self):
-        self.write("site/index.html", "<p>La semilla es secreta.</p>\n")
+    def test_the_landing_page_under_design_is_scanned_and_no_site_entry_remains(self):
+        self.write("design/landing/index.html", "<p>La semilla es secreta.</p>\n")
         code, out = run(self.root)
         self.assertEqual(code, 1, out)
-        self.assertIn("site/index.html:1", out)
-        shutil.rmtree(self.root / "site")
-        code, out = run(self.root)
-        self.assertEqual(code, 2, out)
-        self.assertIn("scope entry not found: site", out)
-
-    def test_site_is_not_an_optional_scope_entry(self):
-        self.assertIn("site", check_language.DEFAULT_SCOPE)
-        self.assertNotIn("site", check_language.OPTIONAL_SCOPE)
+        self.assertIn("design/landing/index.html:1", out)
+        self.assertIn("design", check_language.DEFAULT_SCOPE)
+        self.assertNotIn("site", check_language.DEFAULT_SCOPE)
 
     def test_present_internal_folder_is_still_scanned(self):
         self.write("internal/plan.md", "La semilla es secreta.\n")
@@ -237,14 +255,15 @@ class UsageCase(LanguageCase):
 
 
 class RootDocumentsAndDesignCase(unittest.TestCase):
-    """CONTRIBUTING.md, SECURITY.md and design/ are in the default scope (PS-204); fixtures: fixtures/root_scope/."""
+    """CONTRIBUTING.md, SECURITY.md and design/ are in the default scope; fixtures: fixtures/root_scope/."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         shutil.copytree(FIXTURES / "clean", self.root, dirs_exist_ok=True)
-        (self.root / "site").mkdir()
-        (self.root / "site" / "index.html").write_text("<p>Hello</p>\n", encoding="utf-8")
+        (self.root / "e2e").mkdir()
+        (self.root / "e2e" / "flows.yaml").write_text('title: "Create an identity"\n', encoding="utf-8")
+        (self.root / "e2e" / "README.md").write_text("# e2e\n", encoding="utf-8")
         for allowed in check_language.ALLOWED_FILES:  # a stale allow entry is itself a failure
             path = self.root / allowed
             path.parent.mkdir(parents=True, exist_ok=True)

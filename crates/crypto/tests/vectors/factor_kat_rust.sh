@@ -13,11 +13,11 @@
 # This is test tooling, not product code: product crates never import it.
 set -eu
 vectors_dir=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d /tmp/ps093-factor-kat.XXXXXX)
+work=$(mktemp -d /tmp/factor-kat.XXXXXX)
 mkdir -p "$work/src"
 cat > "$work/Cargo.toml" <<'TOML'
 [package]
-name = "ps093-factor-kat"
+name = "factor-kat-oracle"
 version = "0.0.0"
 edition = "2024"
 publish = false

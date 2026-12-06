@@ -2,13 +2,11 @@
 //! The intro limits of the node configuration (ADR 0021 section 2.7): the
 //! defaults, the derived caps, the floors and the ranges.
 
-use clap::Parser as _;
-
 use super::{
     IntroLimits, IntroLimitsError, IntroSettings,
     limits::{MIN_BUDGET_BYTES, MIN_LINKING_RESERVE_BYTES},
 };
-use crate::config::Config;
+use crate::config::test_support::parse;
 
 const MIB: u64 = 1024 * 1024;
 const KIB: u64 = 1024;
@@ -26,12 +24,6 @@ fn settings() -> IntroSettings {
         prefix_per_hour: 100,
         prefix_burst: 20,
     }
-}
-
-fn parse(extra: &[&str]) -> Config {
-    let mut arguments = vec!["pigeon-node"];
-    arguments.extend_from_slice(extra);
-    Config::try_parse_from(arguments).unwrap()
 }
 
 #[test]

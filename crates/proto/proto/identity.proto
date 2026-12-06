@@ -1,48 +1,70 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The public identity records of spec §3.1: `IdentityDoc`, `DeviceList` and
-// `Profile` (card PS-020). Each is dual-signed by the account identity
-// (ADR 0012 §2.8): `XEdDSA` (64 bytes) and ML-DSA-65 (3 309 bytes) over the
-// same message, `domain || canonical fields`, whose exact layout is in
-// `pigeon-proto` (`identity_records::layout`) and ADR 0011 §2.2. The
-// signatures never cover these protobuf bytes.
+// `Profile`. Each is dual-signed by the account identity (ADR 0012 §2.8):
+// `XEdDSA` (64 bytes) and ML-DSA-87 (4 627 bytes) over the same message,
+// `domain || canonical fields`, whose exact layout is in `pigeon-proto`
+// (`identity_records::layout`) and ADR 0011 §2.2. The signatures never
+// cover these protobuf bytes.
 //
 // One value, one encoding: a decoder accepts a record only if it re-encodes to
 // exactly the received bytes (no unknown field, no field out of order, no
 // explicit default, no padded varint). Size limits are NOT expressed here;
 // `pigeon-proto` enforces them before decoding.
+//
+// Every record also carries `format`, `capabilities` and `extensions` (spec
+// §3.10.3), after its signature fields: `format` is the version of the
+// record's signing domain (2) and is not in the signed layout; the
+// capabilities and extensions are, in the extras tail of ADR 0011 §2.2.
 syntax = "proto3";
 
 package pigeon.identity.v1;
 
 // The account's identity: its two public keys and the networks that list it.
 message IdentityDoc {
-  // SHA-256("pigeon.account-id.v1" || identity_public_key), 32 bytes (ADR 0001 §2.9).
+  // SHA-256("pigeon.account-id.v2" || identity_public_key || 0x87 || pq_key_hash),
+  // 32 bytes, over both identity keys (spec §3.13.7, ADR 0001 §2.9).
   bytes account_id = 1;
   // Monotonic record version.
   uint64 version = 2;
   // Canonical libsignal identity public key, 33 bytes.
   bytes identity_public_key = 3;
-  // ML-DSA-65 identity public key, 1 952 bytes (ADR 0012 §2.8).
+  // ML-DSA-87 identity public key, 2 592 bytes (ADR 0012 §2.8).
   bytes identity_pq_public_key = 4;
   // Networks that list the identity, in ascending byte order, no duplicates.
   repeated bytes network_ids = 5;
   // `XEdDSA` signature by the identity key, 64 bytes.
   bytes classical_signature = 6;
-  // ML-DSA-65 signature by the PQ identity key, 3 309 bytes.
+  // ML-DSA-87 signature by the PQ identity key, 4 627 bytes.
   bytes post_quantum_signature = 7;
+  // The version of the signing domain; only 2 is read.
+  uint32 format = 8;
+  // Capability ids, each at least 1, strictly ascending (packed).
+  repeated uint32 capabilities = 9;
+  // Extensions, strictly ascending by type.
+  repeated Extension extensions = 10;
 }
 
-// The account's devices (spec §3.1, §3.2; PS-020 decision Q3). One entry
-// per device authentication key, in ascending key byte order. A revoked key
-// is a tombstone for good; a device id can be held by another key once its
-// previous holder is revoked.
+// The account's devices (spec §3.1, §3.2; decision Q3). One entry per
+// device authentication key, in ascending key byte order. A revoked key is
+// revoked for good; a device id can be held by another key once its
+// previous holder is revoked. A list may drop the tombstones of the keys
+// first listed below its floor: the floor still revokes them (spec §3.10.4
+// point 7).
 message DeviceList {
   bytes account_id = 1;
   uint64 version = 2;
   repeated DeviceEntry devices = 3;
   bytes classical_signature = 4;
   bytes post_quantum_signature = 5;
+  uint32 format = 6;
+  repeated uint32 capabilities = 7;
+  repeated Extension extensions = 8;
+  // The checkpoint: every key first listed below it that the list omits is
+  // revoked. At most the version; 0 exactly when compacted_count is 0.
+  uint64 floor = 9;
+  // How many tombstones the compactions of the account dropped, in all.
+  uint32 compacted_count = 10;
 }
 
 message DeviceEntry {
@@ -51,15 +73,19 @@ message DeviceEntry {
   // libsignal device id, 1 to 127.
   uint32 device_id = 2;
   bool revoked = 3;
+  // The version of the first list that listed the key, 1 to the version;
+  // a writer copies it and never changes it.
+  uint64 added_at = 4;
 }
 
-// Display name and two images (spec §3.1; user decision on PS-020): a small
+// Display name and two images (spec §3.1): a small
 // inline thumbnail of the avatar and of the banner, and a reference to each
-// original, stored elsewhere. The username is not here (§3.6.4).
+// original, stored elsewhere. The username is not here: it is
+// published per network (ADR 0011 section 2.6.4).
 message Profile {
   bytes account_id = 1;
   uint64 version = 2;
-  // Free-form, untrusted UTF-8 (spec §3.6.1).
+  // Free-form, untrusted UTF-8 (ADR 0011 section 2.6.4).
   string display_name = 3;
   Thumbnail avatar_thumbnail = 4;
   Thumbnail banner_thumbnail = 5;
@@ -67,12 +93,26 @@ message Profile {
   ImageReference banner_original = 7;
   bytes classical_signature = 8;
   bytes post_quantum_signature = 9;
+  uint32 format = 10;
+  repeated uint32 capabilities = 11;
+  repeated Extension extensions = 12;
+  // Free-form, untrusted UTF-8, absent when empty (ADR 0011 section 2.6.4).
+  string bio = 13;
 }
 
-// An image carried inline (PS-299): WebP only, with its declared
-// dimensions, which must be the slot's exact size (avatar 192x192, banner
-// 768x256). Absent when there is none; never empty. `pigeon-proto` checks the
-// declared fields; decoding the image is the client's (PS-300).
+// One extension of a record (spec §3.10.3): a type of at least 1, a flag a
+// reader that does not know the type must refuse, and opaque bytes kept
+// byte-exact under both signatures. The registry of known types is empty.
+message Extension {
+  uint32 type = 1;
+  bool critical = 2;
+  bytes value = 3;
+}
+
+// An image carried inline: WebP only, with its declared dimensions, which
+// must be the slot's exact size (avatar 192x192, banner 768x256). Absent when
+// there is none; never empty. `pigeon-proto` checks the declared fields;
+// decoding the image is the client's.
 message Thumbnail {
   ImageFormat format = 1;
   uint32 width = 2;
@@ -81,8 +121,8 @@ message Thumbnail {
 }
 
 // An original stored elsewhere, described by its content: SHA-256 over the
-// stored bytes, their exact length, their format and their dimensions. No
-// image byte is inline.
+// stored bytes, their exact length, their format (WebP only) and their
+// dimensions. No image byte is inline.
 message ImageReference {
   ImageFormat format = 1;
   bytes sha256 = 2;
@@ -91,11 +131,14 @@ message ImageReference {
   uint32 height = 5;
 }
 
-// Image format. A closed list: an unknown value is refused, and
-// UNSPECIFIED is never valid inside a present image.
+// Image format. A closed list that holds only WebP, the one form a reader
+// decodes: an unknown value is refused, UNSPECIFIED is never valid inside a
+// present image, and 1 and 2 (PNG and JPEG, which a reader never decodes
+// from the network, ADR 0017 IC1) are reserved and refused like any value
+// outside the list.
 enum ImageFormat {
+  reserved 1, 2;
+  reserved "IMAGE_FORMAT_PNG", "IMAGE_FORMAT_JPEG";
   IMAGE_FORMAT_UNSPECIFIED = 0;
-  IMAGE_FORMAT_PNG = 1;
-  IMAGE_FORMAT_JPEG = 2;
   IMAGE_FORMAT_WEBP = 3;
 }

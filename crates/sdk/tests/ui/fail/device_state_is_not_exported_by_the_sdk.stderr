@@ -1,0 +1,13 @@
+error[E0432]: unresolved import `pigeon_sdk::DeviceState`
+ --> tests/ui/fail/device_state_is_not_exported_by_the_sdk.rs:4:5
+  |
+4 | use pigeon_sdk::DeviceState;
+  |     ^^^^^^^^^^^^-----------
+  |                 |
+  |                 no `DeviceState` in the root
+  |
+help: a similar name exists in the module
+  |
+4 - use pigeon_sdk::DeviceState;
+4 + use pigeon_sdk::DeviceSet;
+  |

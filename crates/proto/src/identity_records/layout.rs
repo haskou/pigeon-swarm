@@ -1,34 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The canonical bytes the identity signs for each record (ADR 0011 §2.1 and
-//! §2.2, fixed by PS-020). Every message starts with the record's domain (ASCII,
-//! no NUL, no length prefix), then `account_id` and `version`, which bind the
-//! signature to one account and one version; integers are big-endian; every
-//! variable-length part has a length prefix, and every list a count, so each
-//! message parses without the total length.
+//! The canonical bytes the identity signs for each record (ADR 0011 sections
+//! 2.1 and 2.2): `IdentityDoc`, `DeviceList` and `Profile`.
 //!
-//! ```text
-//! IdentityDoc  "pigeon.identity-doc.v1" || account_id (32) || u64 version
-//!              || identity_public_key (33) || identity_pq_public_key (1 952)
-//!              || u8 count || count x (u8 len || network_id)       ascending
-//! DeviceList   "pigeon.device-list.v1"  || account_id (32) || u64 version
-//!              || u16 count || count x (auth_public_key (33) || u8 device_id
-//!                                       || u8 state)          ascending key
-//!              state: 0x01 listed, 0x02 revoked (closed list, never reused)
-//! Profile      "pigeon.profile.v1"      || account_id (32) || u64 version
-//!              || u16 len || display_name (UTF-8)
-//!              || thumbnail(avatar) || thumbnail(banner)
-//!              || reference(avatar original) || reference(banner original)
-//!   thumbnail  0x00 (none) | u8 format || u16 width || u16 height
-//!                            || u32 len || image bytes
-//!   reference  0x00 (none) | u8 format || sha256 (32) || u32 byte_length
-//!                            || u16 width || u16 height
-//!   format     0x01 PNG, 0x02 JPEG, 0x03 WebP (closed list; 0x00 = none)
-//! ```
-//!
-//! The functions take validated values (`IdentityRecordFields::signed_message`
-//! validates before it calls them), so every count and length fits its prefix.
+//! Every message starts with the record's domain (ASCII, no NUL, no length
+//! prefix), then `account_id` and `version`, which bind the signature to one
+//! account and one version; integers are big-endian; every variable-length part
+//! has a length prefix and every list a count, so each message parses without
+//! the total length. The record's `format` is not in the layout: it is the
+//! version of the domain (spec section 3.10.3). The functions take validated
+//! values (`IdentityRecordFields::signed_message` validates first), so every
+//! count and length fits its prefix. The layouts: ADR 0011 section 2.6.8,
+//! `identity_records/layout.rs`.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::device_fields::{DeviceList, DeviceState};
+use super::extensions::RecordExtras;
 use super::fields::IdentityDoc;
 use super::profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
 use super::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
@@ -49,11 +35,14 @@ pub(super) fn identity_doc(record: &IdentityDoc) -> Vec<u8> {
         message.push(saturating_u8(network_id.as_bytes().len()));
         message.extend_from_slice(network_id.as_bytes());
     }
+    push_extras(&mut message, &record.extras);
     message
 }
 
 pub(super) fn device_list(record: &DeviceList) -> Vec<u8> {
     let mut message = header(DEVICE_LIST_DOMAIN, &record.account_id, record.version);
+    message.extend_from_slice(&record.floor.to_be_bytes());
+    message.extend_from_slice(&record.compacted_count.to_be_bytes());
     let count = u16::try_from(record.devices.len()).unwrap_or(u16::MAX);
     message.extend_from_slice(&count.to_be_bytes());
     for entry in &record.devices {
@@ -63,7 +52,9 @@ pub(super) fn device_list(record: &DeviceList) -> Vec<u8> {
             DeviceState::Listed => STATE_LISTED,
             DeviceState::Revoked => STATE_REVOKED,
         });
+        message.extend_from_slice(&entry.added_at.to_be_bytes());
     }
+    push_extras(&mut message, &record.extras);
     message
 }
 
@@ -72,11 +63,31 @@ pub(super) fn profile(record: &Profile) -> Vec<u8> {
     let name = record.display_name.as_bytes();
     message.extend_from_slice(&u16::try_from(name.len()).unwrap_or(u16::MAX).to_be_bytes());
     message.extend_from_slice(name);
+    let bio = record.bio.as_bytes();
+    message.extend_from_slice(&u16::try_from(bio.len()).unwrap_or(u16::MAX).to_be_bytes());
+    message.extend_from_slice(bio);
     push_thumbnail(&mut message, record.avatar_thumbnail.as_ref());
     push_thumbnail(&mut message, record.banner_thumbnail.as_ref());
     push_reference(&mut message, record.avatar_original.as_ref());
     push_reference(&mut message, record.banner_original.as_ref());
+    push_extras(&mut message, &record.extras);
     message
+}
+
+/// The extras tail the three layouts share (ADR 0011 §2.2).
+fn push_extras(message: &mut Vec<u8>, extras: &RecordExtras) {
+    message.push(saturating_u8(extras.capabilities().len()));
+    for capability in extras.capabilities() {
+        message.extend_from_slice(&capability.to_be_bytes());
+    }
+    message.push(saturating_u8(extras.extensions().len()));
+    for extension in extras.extensions() {
+        message.extend_from_slice(&extension.extension_type().to_be_bytes());
+        message.push(u8::from(extension.is_critical()));
+        let len = u16::try_from(extension.value().len()).unwrap_or(u16::MAX);
+        message.extend_from_slice(&len.to_be_bytes());
+        message.extend_from_slice(extension.value());
+    }
 }
 
 fn push_thumbnail(message: &mut Vec<u8>, thumbnail: Option<&Thumbnail>) {
@@ -109,8 +120,6 @@ fn push_reference(message: &mut Vec<u8>, reference: Option<&ImageReference>) {
 /// The layout byte of an image format (equal to its protobuf value).
 pub(super) const fn image_format_byte(format: ImageFormat) -> u8 {
     match format {
-        ImageFormat::Png => 0x01,
-        ImageFormat::Jpeg => 0x02,
         ImageFormat::Webp => 0x03,
     }
 }

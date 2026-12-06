@@ -8,7 +8,10 @@ use std::{
     io::{BufRead as _, BufReader},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -20,22 +23,36 @@ use libp2p::{
     request_response::{self, OutboundFailure},
     swarm::SwarmEvent,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_net::budget::ByteBudget;
 use pigeon_node::{
     config::Config,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
 };
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1 as v1};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 as v1};
 
 pub mod intro_node;
 pub mod linking;
 pub mod log_watch;
 pub mod mailbox_owner;
+pub mod raw_streams;
 pub mod raw_v1;
 pub mod records;
 pub mod served;
+pub mod stall;
 
 pub const WAIT: Duration = Duration::from_secs(30);
+
+/// The stream cap of a test client: the largest the node accepts, so a client
+/// never stops itself before the node's own cap is the one under test.
+const CLIENT_STREAM_CAP: usize = 99;
+
+/// The read budget of a test client or a bare swarm: 1 GiB, which no test
+/// fills, so the budget under test is the one of the node and never the
+/// client's own.
+pub fn client_read_budget() -> std::sync::Arc<ByteBudget> {
+    ByteBudget::new(1 << 30)
+}
 
 /// The wall clock in milliseconds since the Unix epoch: what a `pigeon-node`
 /// process under test reads as its own time.
@@ -49,9 +66,16 @@ pub fn unix_ms() -> u64 {
     .unwrap()
 }
 
-/// A fresh random 256-bit mailbox id (what a client picks for a new mailbox).
+/// A mailbox id no earlier call of this test process returned and that no
+/// other test process returns: the process id in bytes 16 to 23 and a counter
+/// in the last eight bytes. The tests need distinct ids, not unpredictable
+/// ones, and the node under test cannot tell the two apart.
 pub fn random_mailbox() -> MailboxId {
-    MailboxId::new(rand::random())
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let mut id = [0_u8; 32];
+    id[16..24].copy_from_slice(&u64::from(std::process::id()).to_be_bytes());
+    id[24..].copy_from_slice(&COUNTER.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    MailboxId::new(id)
 }
 
 /// A request any peer may send and that costs the node one token of the
@@ -90,19 +114,37 @@ impl TestClient {
 
     /// A client with a known identity, for a node that lists it with `--peer`.
     pub fn with_keypair(keypair: Keypair) -> Self {
+        Self::with_keypair_and_timeout(keypair, Duration::from_secs(30))
+    }
+
+    /// A client whose own request timeout is `request_timeout`, for a test that
+    /// waits for a request the node never answers.
+    pub fn with_request_timeout(request_timeout: Duration) -> Self {
+        Self::with_keypair_and_timeout(Keypair::generate_ed25519(), request_timeout)
+    }
+
+    fn with_keypair_and_timeout(keypair: Keypair, request_timeout: Duration) -> Self {
         Self {
             swarm: build_swarm_with_identity(
                 keypair,
-                Duration::from_secs(30),
+                request_timeout,
                 Duration::from_secs(60),
                 Config::try_parse_from(["pigeon-node"])
                     .unwrap()
                     .gate_limits()
                     .unwrap(),
+                CLIENT_STREAM_CAP,
+                client_read_budget(),
+                client_read_budget(),
             )
             .unwrap(),
             authenticated: HashSet::new(),
         }
+    }
+
+    /// The peer id of this client, as a node it connects to names it.
+    pub fn local_peer_id(&self) -> PeerId {
+        *self.swarm.local_peer_id()
     }
 
     /// The peer id of a node this client is connected to, as the handshake
@@ -185,7 +227,7 @@ impl TestClient {
                                 },
                             ..
                         },
-                    )) if request_id == id => return Ok(response),
+                    )) if request_id == id => return Ok(response.into_response()),
                     SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
                         request_response::Event::OutboundFailure {
                             request_id, error, ..
@@ -228,7 +270,7 @@ impl TestClient {
             .swarm
             .behaviour_mut()
             .directory
-            .send_request(&peer, request);
+            .send_request(&peer, request.into());
         tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
@@ -241,7 +283,7 @@ impl TestClient {
                                 },
                             ..
                         },
-                    )) if request_id == id => return Ok(response),
+                    )) if request_id == id => return Ok(response.into_response()),
                     SwarmEvent::Behaviour(BehaviourEvent::Directory(
                         request_response::Event::OutboundFailure {
                             request_id, error, ..
@@ -299,7 +341,7 @@ impl NodeProcess {
             .arg(data_dir)
             .env("NO_COLOR", "1")
             .env("RUST_LOG", rust_log)
-            // The node refuses to start with a TLS key log (PS-097).
+            // The node refuses to start with a TLS key log.
             .env_remove("SSLKEYLOGFILE")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -324,8 +366,15 @@ impl NodeProcess {
     pub fn listen_addr(&self, needle: &str) -> Multiaddr {
         let deadline = Instant::now() + WAIT;
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            let Ok(line) = self.stdout.recv_timeout(left) else {
-                break;
+            let line = match self.stdout.recv_timeout(left) {
+                Ok(line) => line,
+                // The node closed its stdout: it has exited. Say what it said, so
+                // a refused start is not read as a missing address.
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!(
+                    "the node exited before it reported a listen address containing {needle}; its stderr:\n{}",
+                    drain(&self.stderr)
+                ),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
             };
             if let Some(addr) = line.strip_prefix("LISTEN ")
                 && addr.contains("127.0.0.1")

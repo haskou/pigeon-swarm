@@ -9,7 +9,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 
 use crate::{error::TransportError, port::DirectoryNode, scripted::MemoryDirectory};
 
@@ -34,7 +34,8 @@ fn answer_now(
     directory: &mut MemoryDirectory,
     request: DirectoryRequest,
 ) -> Result<DirectoryResponse, TransportError> {
-    let mut answer = pin!(directory.request(request));
+    let via = crate::port::ViaClient::for_test();
+    let mut answer = pin!(directory.request(request, &via));
     match answer
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))
@@ -51,7 +52,10 @@ fn kind_of(request: &DirectoryRequest) -> Option<Kind> {
         DirectoryRequest::PublishBundle(_) => Some(Kind::Bundle),
         DirectoryRequest::PublishPrekeys(_) => Some(Kind::Prekeys),
         DirectoryRequest::FetchBundle { .. } => Some(Kind::FetchBundle),
-        DirectoryRequest::Unreadable(_) => None,
+        DirectoryRequest::PublishHandle { .. }
+        | DirectoryRequest::LookupHandle { .. }
+        | DirectoryRequest::SearchHandles { .. }
+        | DirectoryRequest::Unreadable(_) => None,
     }
 }
 
@@ -68,9 +72,15 @@ struct State {
     directory: MemoryDirectory,
     peer_id: Vec<u8>,
     loses: Option<(Kind, Loss)>,
+    /// Requests the node answers `STALE` once instead of handling them: the kind
+    /// and the floor the answer reports (`None` for a faulty node that reports
+    /// none).
+    stales: Vec<(Kind, Option<u64>)>,
 }
 
 /// A shared handle: the tests keep one and give a clone to the client.
+/// Stays a hand double: it wraps a `MemoryDirectory` that keeps what is published,
+/// which `Mesh` does not, and orders its requests by `Kind`.
 #[derive(Clone)]
 pub(super) struct Node(Arc<Mutex<State>>);
 
@@ -80,6 +90,7 @@ impl Node {
             directory: MemoryDirectory::default(),
             peer_id: peer_id.to_vec(),
             loses: None,
+            stales: Vec::new(),
         })))
     }
 
@@ -90,6 +101,13 @@ impl Node {
     /// The next request of `kind` is lost the way `loss` says, once.
     pub(super) fn lose_once(&self, kind: Kind, loss: Loss) {
         self.state().loses = Some((kind, loss));
+    }
+
+    /// The next request of `kind` is answered `STALE` reporting `current`, once;
+    /// the node does not handle it (its state is as it was), and the request is
+    /// in its log.
+    pub(super) fn answer_stale_once(&self, kind: Kind, current: Option<u64>) {
+        self.state().stales.push((kind, current));
     }
 
     /// The kinds of the requests that reached the node, in order.
@@ -119,6 +137,10 @@ impl Node {
     }
 
     /// The ids of the one-time prekeys of every batch that reached the node.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`DirectoryRequest` is a request enum, not a state: only `PublishPrekeys` is read"
+    )]
     pub(super) fn published_prekey_ids(&self) -> Vec<u32> {
         self.requests(Kind::Prekeys)
             .into_iter()
@@ -142,6 +164,7 @@ impl DirectoryNode for Node {
     fn request(
         &mut self,
         request: DirectoryRequest,
+        _via: &crate::port::ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
         let mut state = self.state();
         let loss = match state.loses {
@@ -151,6 +174,18 @@ impl DirectoryNode for Node {
             }
             _ => None,
         };
+        let answered_stale = state
+            .stales
+            .iter()
+            .position(|(kind, _)| kind_of(&request) == Some(*kind))
+            .map(|at| state.stales.remove(at).1);
+        if let Some(current) = answered_stale {
+            state.directory.requests.push(request);
+            return std::future::ready(Ok(DirectoryResponse::Error {
+                code: ErrorCode::Stale,
+                current,
+            }));
+        }
         // A request that never reaches the node is not handed to it at all.
         let answer = if loss == Some(Loss::BeforeTheNode) {
             Err(TransportError::TimedOut)

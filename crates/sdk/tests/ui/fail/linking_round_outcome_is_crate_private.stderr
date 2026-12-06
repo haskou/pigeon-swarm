@@ -1,0 +1,11 @@
+error[E0603]: enum `RoundOutcome` is private
+ --> tests/ui/fail/linking_round_outcome_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::RoundOutcome;
+  |                          ^^^^^^^^^^^^ private enum
+  |
+note: the enum `RoundOutcome` is defined here
+ --> src/linking.rs
+  |
+  | pub(crate) use new_device_side::{ProvisioningRounds, RoundOutcome};
+  |                                                      ^^^^^^^^^^^^

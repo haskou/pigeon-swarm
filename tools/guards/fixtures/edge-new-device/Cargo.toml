@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: ADR 0004 section 12. The new-device crate takes `crypto`, `proto` and `core`, and only `sdk` names it: all four edges are allowed.
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/platform",
+    "crates/crypto",
+    "crates/core",
+    "crates/new-device",
+    "crates/sdk",
+]

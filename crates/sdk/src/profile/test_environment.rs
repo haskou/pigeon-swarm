@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The memory reading of the unit tests that open a profile with
-//! [`super::Profile::open_or_create`] (PS-650), and the T1 store every
-//! environment of the unit tests holds (card PS-959, holder SL-HOLD-PS959-r3
-//! A2): [`UnitKeyStore`], absent and refusing every call, unless a test runs
-//! under [`with_key_store`] with a [`CountingKeyStore`], which keeps its items
-//! in memory, logs every call and can be scripted to fail or to crash.
+//! [`super::Profile::open_or_create`], and the T1 store every environment of
+//! the unit tests holds: [`UnitKeyStore`], absent and refusing every call,
+//! unless a test runs under [`with_key_store`] with a [`CountingKeyStore`],
+//! which keeps its items in memory, logs every call and can be scripted to fail
+//! or to crash.
 //!
 //! The store of a test goes through the environments the product code makes
 //! itself (an open, an activation, a confirmation), not through a parameter, so
@@ -59,7 +59,7 @@ pub(super) fn key_store_of_this_thread() -> Box<dyn FactorSource> {
 /// The prefix of a T1 item name (ADR 0008 section 2.10, the 160-byte layout).
 pub(crate) const NAME_PREFIX: &[u8] = b"pigeon-swarm-t1:";
 
-/// The length of a T1 item name of the layout of card PS-966 (SL-ASK-PS966).
+/// The length of a T1 item name of the layout (ADR 0008 section 2.10).
 pub(crate) const NAME_LEN: usize = 160;
 
 /// One call a [`CountingKeyStore`] answered, with the name it was about.
@@ -356,6 +356,13 @@ impl FactorSource for UnitKeyStore {
     ) -> Result<usize, FactorSourceError> {
         Err(NO_STORE)
     }
+}
+
+/// A key store that is locked now, so a first run cannot set up T1.
+pub(crate) fn a_locked_store() -> CountingKeyStore {
+    CountingKeyStore::new(Script::answering(Availability::Temporary(
+        TemporaryReason::StoreLocked,
+    )))
 }
 
 #[cfg(test)]

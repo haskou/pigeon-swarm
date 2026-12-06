@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (CR-PS011-r2 probe): src/plat is a symbolic link to
+# Adversarial fixture: src/plat is a symbolic link to
 # ../../../plat, outside the crate, holding platform cfg.
 [workspace]
 resolver = "3"

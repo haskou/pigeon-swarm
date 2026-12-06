@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04: the Secret Service sidecar (card PS-023, holder SL-HOLD-PS959 S1 to S3,
-# ADR 0008 section 2.3 rule 5 (d)): its image, its container, the oracle that
-# reads and changes the keyring past the product, and its clean-up. Functions only,
-# sourced by flow.sh. Needs `log`, `die`, `ROOT` and `ART`, the names of flow.sh and
-# `f01_wait_for`.
+# Flow F04: the Secret Service sidecar (ADR 0008 section 2.3 rule 5 (d)): its
+# image, its container, the oracle that reads and changes the keyring past the
+# product, and its clean-up. Functions only, sourced by flow.sh. Needs `log`,
+# `die`, `ROOT` and `ART`, the names of flow.sh and `f01_wait_for`.
 #
 # The sidecar is a test image (e2e/secret-service): `dbus-daemon` and
 # `gnome-keyring-daemon` as uid 65532 on a pinned Debian base, no network, a
@@ -85,10 +84,10 @@ f04_sidecar_healthy() {
 # healthcheck (the default collection of the keyring exists, so the first item
 # can be stored).
 f04_start_sidecar() {
-  docker volume create "$F04_BUS_VOLUME" >"$F01_DIR/bus-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F04_BUS_VOLUME" >"$F01_DIR/bus-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/bus-volume-create.log" >&2; die "F04: cannot create the bus volume"; }
   f04_own "$F04_BUS_VOLUME"
-  docker volume create "$F04_KEYRING_VOLUME" >"$F01_DIR/keyring-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F04_KEYRING_VOLUME" >"$F01_DIR/keyring-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/keyring-volume-create.log" >&2; die "F04: cannot create the keyring volume"; }
   f04_own "$F04_KEYRING_VOLUME"
   docker run -d --name "$F04_SIDECAR" --network none --init \

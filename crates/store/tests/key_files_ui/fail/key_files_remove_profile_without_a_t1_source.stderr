@@ -1,0 +1,31 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+ --> tests/key_files_ui/fail/key_files_remove_profile_without_a_t1_source.rs:8:19
+  |
+8 |     let _ = files.remove_profile(lock);
+  |                   ^^^^^^^^^^^^^^------ argument #2 of type `&dyn FactorSource` is missing
+  |
+note: method defined here
+ --> src/key_files/removal.rs
+  |
+  |     pub fn remove_profile(
+  |            ^^^^^^^^^^^^^^
+help: provide the argument
+  |
+8 |     let _ = files.remove_profile(lock, /* &dyn FactorSource */);
+  |                                      +++++++++++++++++++++++++
+
+error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+  --> tests/key_files_ui/fail/key_files_remove_profile_without_a_t1_source.rs:13:13
+   |
+13 |     let _ = remove(files, lock);
+   |             ^^^^^^------------- argument #3 of type `&dyn FactorSource` is missing
+   |
+note: method defined here
+  --> src/key_files/removal.rs
+   |
+   |     pub fn remove_profile(
+   |            ^^^^^^^^^^^^^^
+help: provide the argument
+   |
+13 |     let _ = remove(files, lock, /* &dyn FactorSource */);
+   |                               +++++++++++++++++++++++++

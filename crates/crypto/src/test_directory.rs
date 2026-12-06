@@ -4,14 +4,18 @@
 //! accounts from test seeds, real device keys, real signed `DeviceList`s. No
 //! doubles.
 
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use pigeon_proto::directory::OneTimePrekey;
 
+use crate::account::IdentityPqKeyHash;
+use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
+use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
@@ -25,6 +29,8 @@ use crate::session::binding::{BindingError, SessionBinding};
 use crate::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use crate::session::peer::SessionPeer;
+use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 pub(crate) const SEED_V1: &[u8; 64] =
@@ -32,6 +38,34 @@ pub(crate) const SEED_V1: &[u8; 64] =
 /// ADR 0001 section 2.4 vector 2 seed.
 pub(crate) const SEED_V2: &[u8; 64] =
     b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+
+/// A seen-base-key port over a list the test fills with what a caller
+/// committed, as the sdk's store answers after its commits. It counts the
+/// questions it is asked.
+#[derive(Default)]
+pub(crate) struct SeenSet {
+    committed: RefCell<Vec<SeenBaseKey>>,
+    asks: Cell<usize>,
+}
+
+impl SeenSet {
+    /// What a commit of `key` leaves behind.
+    pub(crate) fn commit(&self, key: SeenBaseKey) {
+        self.committed.borrow_mut().push(key);
+    }
+
+    /// How many lookups this port answered.
+    pub(crate) fn asks(&self) -> usize {
+        self.asks.get()
+    }
+}
+
+impl SeenBaseKeys for SeenSet {
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        self.asks.set(self.asks.get() + 1);
+        Ok(self.committed.borrow().contains(base_key))
+    }
+}
 
 /// The private keys of a test account.
 pub(crate) struct TestAccount {
@@ -59,7 +93,7 @@ impl TestAccount {
     /// A signed `DeviceList` of `version` with `devices`.
     pub(crate) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         self.signer()
-            .device_list(version, devices)
+            .device_list(version, devices, &[])
             .expect("signed device list")
     }
 
@@ -101,6 +135,8 @@ pub(crate) struct DevicePeer {
     /// The account's own held `DeviceList`, which a sending device is checked
     /// against before it signs a binding (ADR 0011 section 2.6, I2).
     list: VerifiedDeviceList,
+    /// The base keys this device committed as a receiver.
+    seen_base_keys: SeenSet,
 }
 
 impl DevicePeer {
@@ -119,13 +155,15 @@ impl DevicePeer {
             keys,
             contact,
             list,
+            seen_base_keys: SeenSet::default(),
         }
     }
 
     /// The bundle `public` signed by this device and verified, as a sender
     /// that fetched it holds it.
     fn verified_bundle(&self, public: &PublicBundle) -> VerifiedDeviceBundle {
-        let wire = sign_device_bundle(&self.device_key, 1, public).expect("signed bundle");
+        let wire =
+            sign_device_bundle(&self.device_key, &self.keys, 1, public).expect("signed bundle");
         VerifiedDeviceBundle::verify(&wire, &self.keys, &self.contact).expect("verifies")
     }
 
@@ -141,6 +179,7 @@ impl DevicePeer {
     ) -> Session {
         Session::initiate_to_device_with_registration_id(
             &self.account.identity,
+            &self.keys,
             self.contact.device_id(),
             registration_id,
             &responder.contact,
@@ -175,14 +214,41 @@ impl DevicePeer {
         clock: Arc<dyn Clock>,
     ) -> Result<BoundFirstMessage, BindingError> {
         let unbound = UnboundFirstMessage::open(
-            ReceiverDevice::new(&self.account.identity, public(&self.device_key), prekeys),
-            &ProvisionalSender::held(&initiator.contact),
+            ReceiverDevice::new(
+                &self.account.identity,
+                &self.keys,
+                public(&self.device_key),
+                prekeys,
+                &self.seen_base_keys,
+            )?,
+            &ProvisionalSender::held(
+                &initiator.contact,
+                initiator.keys.identity_public_key(),
+                &initiator.claim(),
+            )?,
             held as &dyn HeldSessions,
             ciphertext,
             clock,
         )?;
         let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
-        unbound.bind(&initiator.contact, &binding)
+        unbound.bind(&initiator.peer(), &binding)
+    }
+
+    /// This device with its account's classical key, as a verified peer.
+    pub(crate) fn peer(&self) -> SessionPeer {
+        SessionPeer::new(&self.keys, &self.contact).expect("same account")
+    }
+
+    /// The `pq_key_hash` claim an honest envelope of this account carries.
+    pub(crate) fn claim(&self) -> ClaimedPqKeyHash {
+        ClaimedPqKeyHash::from_bytes(
+            *IdentityPqKeyHash::of(self.keys.identity_pq_public_key()).as_bytes(),
+        )
+    }
+
+    /// The verified keys of this device's account.
+    pub(crate) const fn keys(&self) -> &AccountKeys {
+        &self.keys
     }
 }
 
@@ -206,10 +272,10 @@ pub(crate) fn offer_holding(
         generate_static_prekeys_with_registration_id(identity, device_id, registration_id, clock)
             .expect("prekeys");
     let (offered, secrets) = generate_one_time_prekeys(1, &|_| false).expect("offered prekey");
-    private.add_one_time_prekeys(secrets);
+    private.add_one_time_prekeys(secrets).expect("merged");
     let held = private.one_time_prekey_ids();
     let (_, more) = generate_one_time_prekeys(extra, &|id| held.contains(&id)).expect("batch");
-    private.add_one_time_prekeys(more);
+    private.add_one_time_prekeys(more).expect("merged");
     let one_time = *offered.first().expect("one prekey");
     (Offer { public, one_time }, private)
 }

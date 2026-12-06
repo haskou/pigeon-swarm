@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
@@ -42,7 +42,7 @@ pub(super) fn in_child() -> bool {
 /// Runs `test` again in a child process with its environment changed: the adapter
 /// reads the process environment and the variables of this process stay as they are.
 pub(super) fn run_in_child(test: &str, set: &[(&str, &OsStr)], removed: &[&str]) -> Output {
-    let mut command = Command::new(std::env::current_exe().expect("the test binary"));
+    let mut command = crate::test_files::command(std::env::current_exe().expect("the test binary"));
     command
         .args([
             "--exact",
@@ -76,8 +76,10 @@ fn control_script() -> PathBuf {
 }
 
 /// Runs the control script against the bus at `address` (`None`: the session bus).
+/// Its stderr reaches the stderr of the test on success too, so the lines of its
+/// first-call race repeats (ADR 0008 section 2.7 Create) reach the log of a run.
 fn run_control(address: Option<&str>, arguments: &[&str]) -> String {
-    let mut command = Command::new("python3");
+    let mut command = crate::test_files::command("python3");
     command.arg("-I").arg(control_script()).args(arguments);
     if let Some(address) = address {
         command.env("DBUS_SESSION_BUS_ADDRESS", address);
@@ -88,6 +90,7 @@ fn run_control(address: Option<&str>, arguments: &[&str]) -> String {
         "control {arguments:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).expect("the control script prints text")
 }
 
@@ -153,7 +156,7 @@ impl<'a> Control<'a> {
         unlocked_and_locked(&self.run(&["search", account]))
     }
 
-    /// The store marks in the whole store (card PS-966): (unlocked, locked).
+    /// The store marks in the whole store: (unlocked, locked).
     pub(super) fn marks(self) -> (Vec<String>, Vec<String>) {
         unlocked_and_locked(&self.run(&["marks"]))
     }
@@ -236,7 +239,7 @@ impl PrivateBus {
 
     fn listening(listen: &str, directory: TempDir) -> Self {
         let config = directory.path().join("bus.conf");
-        fs::write(
+        crate::test_files::write(
             &config,
             format!(
                 "<busconfig><type>session</type><listen>{listen}</listen>\
@@ -245,7 +248,7 @@ impl PrivateBus {
             ),
         )
         .expect("the bus configuration");
-        let mut child = Command::new("dbus-daemon")
+        let mut child = crate::test_files::command("dbus-daemon")
             .arg("--nofork")
             .arg("--print-address=1")
             .arg(format!("--config-file={}", config.display()))
@@ -335,8 +338,8 @@ fn wait_for_stopped_state(process: i32) {
 }
 
 /// Stops every `gnome-keyring-daemon` (`/proc/<pid>/comm` holds 15 bytes of the
-/// name) and asserts that each is in state `T`. Every process: `pgrep -n` picked
-/// the wrong one in the holder's probe and gave a false pass. A zombie of an earlier
+/// name) and asserts that each is in state `T`. Every process: `pgrep -n` can pick
+/// the wrong one and give a false pass. A zombie of an earlier
 /// test is left out: the container has no init that reaps it, and it can never stop.
 pub(super) fn stop_every_keyring_process() -> Stopped {
     let processes: Vec<i32> = processes_named("gnome-keyring-d")

@@ -1,40 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `ConfirmLinkingIntro`: the new device deletes blobs of its temporary intro
-//! queue that it has processed, so a `ReadIntro` capped at `MAX_GET_BLOBS`
-//! blobs or 1 MiB can page past them (ADR 0025 section 2.8.3, "The confirm").
+//! `ConfirmLinkingIntro`: the new device deletes blobs of its temporary intro queue that
+//! it has processed (ADR 0025 section 9.5, "`ConfirmLinkingIntro`"). The names were checked
+//! at decode: 1 to `MAX_GET_BLOBS` of 32 bytes, strictly ascending (`IntroBlobNames`), so
+//! the signed bytes have one encoding. A failing step answers `DENIED`, deleting nothing:
 //!
-//! In order, each step answering `DENIED` and deleting nothing when it fails:
-//!
-//! 1. the nonce: an "intro read" challenge for the intro queue key of
-//!    (temporary account, 1), issued to the same authenticated peer,
-//!    unexpired, and spent whatever the rest of the request answers (ADR 0021
-//!    section 2.4: the intro confirm redeems the intro read purpose);
-//! 2. the owner, under the state lock: the temporary device key the queue is
-//!    bound to. Only a linking binding counts: a device's intro queue, or a
-//!    queue closed, expired or never opened, has none;
-//! 3. the proof, verified with the lock released, against the owner or, when
-//!    there is none, against the stand-in key, and the result passed through
-//!    `black_box`, so a queue with no binding costs the same signature check
-//!    as a bound queue with a bad proof (SL-PS584 F3);
-//! 4. the owner again under the lock (the queue may have been closed or
-//!    expired while the proof was checked), then the oldest window of the
-//!    queue, the one `ReadIntro` answers with;
+//! 1. the nonce (an "intro read" challenge, same peer, spent whatever follows);
+//! 2. the owner under the state lock (only a linking binding counts);
+//! 3. the proof, verified unlocked against the owner or a stand-in key (same cost unbound);
+//! 4. the owner again (the queue may have closed or expired during the verify), then the
+//!    oldest window of the queue (what `ReadIntro` returns);
 //! 5. the names of that window, hashed with the lock released;
-//! 6. the owner a third time under the lock, then the delete of the blobs of
-//!    the window whose name the request lists, and the release of their
-//!    writers' shares.
+//! 6. the owner a third time, then the delete of the named blobs of the window.
 //!
-//! The names were checked before any of this, when the request was decoded:
-//! 1 to `MAX_GET_BLOBS` names of 32 bytes in strictly ascending order
-//! (`IntroBlobNames`), so the signed bytes have one encoding.
-//!
-//! **Why the window is enough.** A device names only blobs a `ReadIntro`
-//! returned, and a read returns the oldest blobs of the queue up to the two
-//! caps. Later writes come after them in that order, and a delete only removes
-//! blobs, so every named blob that is still stored is still inside the oldest
-//! window: the confirm never reads or hashes more than a read returns. A name
-//! that is not in the window (a blob already deleted or expired, or a name
-//! never served) deletes nothing and is not an error, so the answer tells
+//! A name outside the window deletes nothing and is not an error, so the answer tells
 //! nothing about how many blobs went.
 
 use libp2p::PeerId;
@@ -95,7 +73,8 @@ impl IntroService {
         let Some(owner) = owner.filter(|_| proof_is_valid) else {
             return Ok(ConfirmOutcome::Denied);
         };
-        // Step 4.
+        // Step 4. The window is enough: a device names only blobs a read returned,
+        // and later writes sort after them, so a read-sized window holds every name.
         let now = self.now();
         let window = {
             let mut state = lock(&self.state);
@@ -127,7 +106,7 @@ impl IntroService {
         // name the same blobs because the store never issues an id twice
         // (`AUTOINCREMENT`, pinned by `intro/store_tests.rs`), so a blob
         // written after the window read cannot be hit. This owner check is
-        // therefore defence in depth (SL-PS827 item 2).
+        // therefore defence in depth.
         let mut state = lock(&self.state);
         if Self::linking_owner(&state, &queue) != Some(owner) {
             return Ok(ConfirmOutcome::Denied);

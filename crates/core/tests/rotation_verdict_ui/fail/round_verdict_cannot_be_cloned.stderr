@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/rotation_verdict_ui/fail/round_verdict_cannot_be_cloned.rs:6:5
+  |
+5 | fn probe(verdict: &RoundVerdict) -> RoundVerdict {
+  |                                     ------------ expected `RoundVerdict` because of return type
+6 |     verdict.clone()
+  |     ^^^^^^^^^^^^^^^ expected `RoundVerdict`, found `&RoundVerdict`
+  |
+note: `RoundVerdict` does not implement `Clone`, so `&RoundVerdict` was cloned instead
+ --> tests/rotation_verdict_ui/fail/round_verdict_cannot_be_cloned.rs:6:5
+  |
+6 |     verdict.clone()
+  |     ^^^^^^^

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The suppression-site rule on planted facts: each escape E1-E17 of PS-833 as the facts the driver
+//! The suppression-site rule on planted facts: each escape E1-E17 of the fixtures as the facts the driver
 //! would file for it, and the rule that must refuse it. The driver's fixture workspaces plant the same
 //! escapes in real code (`tools/guards/keylint/driver/tests/suppressions.rs`).
 
 use super::*;
 use crate::report::UnitReport;
+use crate::unit_graph::RunScope;
 
 const PIN: &str = "21b707e3f97e0b522ebd2f277a862339625ad83f";
 const OBSERVE_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -92,7 +93,6 @@ fn report(package: &str, entry: &str, test: bool, section: SuppressionSection) -
         violations: 0,
         adapter: None,
         suppressions: section,
-        macros: crate::macro_origin::MacroSection::empty(""),
     }
 }
 
@@ -646,7 +646,7 @@ fn lint_paths_are_classified_by_their_segments_and_not_their_spacing() {
         ("clippy::all", Group),
         ("clippy::style", Group),
         ("warnings", Group),
-        // A bare name is read by rustc as the clippy group (SL-PS833 F1).
+        // A bare name is read by rustc as the clippy group.
         ("all", Group),
         ("style", Group),
         (" style ", Group),
@@ -767,4 +767,154 @@ fn a_stage_with_fewer_or_more_runs_than_required_is_refused() {
             "{plain}+{wasm}: {problems:?}"
         );
     }
+}
+
+// ---- the scope of a card run
+
+fn scope(names: &[&str]) -> RunScope {
+    RunScope::of(names.iter().map(|name| (*name).to_owned()))
+}
+
+fn union_in(reports: &[UnitReport], names: &[&str]) -> Vec<String> {
+    union_problems_for(&table(), &table_text(), PIN, reports, &scope(names))
+}
+
+const STALE: &str = "which no analysed unit compiled";
+
+#[test]
+fn a_stale_row_of_an_untouched_crate_is_red_on_the_whole_workspace_run_and_deferred_on_a_subset() {
+    // No unit compiles the sdk site any more: its row is stale.
+    let mut reports = clean_reports();
+    reports[0].suppressions.entries.clear();
+    assert!(mentions(&union(&reports), STALE), "the gate");
+    assert!(
+        mentions(&union_in(&reports, &["pigeon-sdk"]), STALE),
+        "a subset that selects the sdk judges its rows"
+    );
+    let crypto = union_in(&reports, &["pigeon-crypto"]);
+    assert!(!mentions(&crypto, STALE), "{crypto:?}");
+    assert_eq!(
+        deferred_packages(&table(), &scope(&["pigeon-crypto"])),
+        vec!["pigeon-sdk".to_owned()]
+    );
+    assert_eq!(
+        deferred_packages(&table(), &scope(&["pigeon-sdk"])),
+        vec!["pigeon-crypto".to_owned()]
+    );
+    assert_eq!(
+        deferred_packages(&table(), &RunScope::Whole),
+        Vec::<String>::new()
+    );
+    // A package outside the subset that filed no report at all is deferred too; the gate still needs its report.
+    let crypto_only = vec![clean_reports().remove(1)];
+    assert_eq!(
+        union_in(&crypto_only, &["pigeon-crypto"]),
+        Vec::<String>::new()
+    );
+    assert!(mentions(
+        &union(&crypto_only),
+        "no unit of pigeon-sdk filed a report"
+    ));
+    assert!(mentions(
+        &union_in(&crypto_only, &["pigeon-sdk"]),
+        "no unit of pigeon-sdk filed a report"
+    ));
+}
+
+#[test]
+fn an_unlisted_site_outside_the_subset_is_red() {
+    let unlisted = Entry {
+        file: "src/profile/new_file.rs".to_owned(),
+        owner: "profile::new_file::f".to_owned(),
+        ..observe_entry()
+    };
+    let changed = Entry {
+        digest: OTHER_DIGEST.to_owned(),
+        ..observe_entry()
+    };
+    for names in [
+        &["pigeon-crypto"][..],
+        &["pigeon-sdk"][..],
+        &["pigeon-cli"][..],
+    ] {
+        let mut reports = clean_reports();
+        reports[0].suppressions.entries.push(unlisted.clone());
+        let problems = union_in(&reports, names);
+        assert!(
+            mentions(&problems, "have no row"),
+            "{names:?}: {problems:?}"
+        );
+        let mut reports = clean_reports();
+        reports[0].suppressions.entries = vec![changed.clone()];
+        let problems = union_in(&reports, names);
+        assert!(
+            mentions(&problems, "meets a site it does not pin"),
+            "{names:?}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn the_gated_pair_of_the_adapter_is_judged_when_the_crypto_crate_is_selected() {
+    let mut reports = clean_reports();
+    reports[1]
+        .suppressions
+        .entries
+        .retain(|entry| entry.level != "allow");
+    let whole = union(&reports);
+    assert!(!whole.is_empty(), "the gate");
+    assert_eq!(
+        union_in(&reports, &["pigeon-crypto"]),
+        whole,
+        "a subset that selects the crypto crate judges the gated pair as the gate does"
+    );
+    assert_eq!(
+        union_in(&reports, &["pigeon-sdk"]),
+        Vec::<String>::new(),
+        "deferred"
+    );
+}
+
+#[test]
+fn the_parser_counts_of_a_selected_package_are_judged_and_the_others_deferred() {
+    let mut reports = clean_reports();
+    reports[0].suppressions.parsed = vec![parsed("src/profile/own_observation.rs", 2, 0)];
+    assert!(mentions(&union(&reports), "R6:"));
+    assert!(mentions(&union_in(&reports, &["pigeon-sdk"]), "R6:"));
+    assert!(!mentions(&union_in(&reports, &["pigeon-crypto"]), "R6:"));
+}
+
+#[test]
+fn the_wasm_run_is_required_exactly_when_the_platform_crate_is_selected() {
+    let platform = scope(&[WASM_PACKAGE]);
+    let others = scope(&["pigeon-sdk", "pigeon-crypto"]);
+    for (scope, wasm_runs) in [
+        (&RunScope::Whole, REQUIRED_WASM_RUNS),
+        (&platform, REQUIRED_WASM_RUNS),
+        (&others, 0),
+    ] {
+        assert_eq!(
+            run_count_problems_for(REQUIRED_PLAIN_RUNS, wasm_runs, scope),
+            Vec::<String>::new(),
+            "{scope:?}"
+        );
+        for (plain, wasm) in [
+            (REQUIRED_PLAIN_RUNS, wasm_runs + 1),
+            (REQUIRED_PLAIN_RUNS - 1, wasm_runs),
+            (REQUIRED_PLAIN_RUNS + 1, wasm_runs),
+        ] {
+            assert!(
+                mentions(&run_count_problems_for(plain, wasm, scope), "partial run"),
+                "{scope:?} {plain}+{wasm}"
+            );
+        }
+    }
+    assert!(mentions(
+        &run_count_problems_for(REQUIRED_PLAIN_RUNS, 0, &platform),
+        "partial run"
+    ));
+    assert!(mentions(
+        &run_count_problems_for(REQUIRED_PLAIN_RUNS, 0, &RunScope::Whole),
+        "partial run"
+    ));
 }

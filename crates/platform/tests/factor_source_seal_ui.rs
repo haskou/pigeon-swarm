@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Compile-fail probes of the seal of the factor port (ADR 0008 section 2.3 rule 5
-//! (a), holder cases P22 to P24): no product crate can plant its own store. Card
-//! PS-966 adds the recorded attempt: no struct literal, no `Clone`, and no mint at
+//! (a)): no product crate can plant its own store, and a recorded attempt has
+//! no struct literal, no `Clone`, and no mint at
 //! all in a product build.
 //!
 //! Which `.stderr` applies follows the feature set of this build, because the

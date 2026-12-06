@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-307: the writer and the reader refuse the no-password mode for the
-//! pairs of ADR 0008 section 2.9 rule 1 as amended by PS-226 (`linux-tpm`,
+//! The writer and the reader refuse the no-password mode for the
+//! pairs of ADR 0008 section 2.9 rule 1 (`linux-tpm`,
 //! `windows-tpm-rsa` without the Windows Hello presence policy, any key whose
 //! adapter does not report "presence enforced", the web and mobile), before
 //! any factor, HKDF or AEAD work.
@@ -22,6 +22,7 @@ use super::mode::{FactorKindId, Mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
 use super::{PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
+use crate::kdf::cost::KdfCost;
 use crate::kdf::header::SALT_LEN;
 use crate::kdf::{RamPolicy, UnlockBudget};
 
@@ -56,6 +57,7 @@ fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> 
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: KdfCost::PRODUCTION,
     }
 }
 
@@ -88,7 +90,15 @@ fn crafted_authentic_wrap(kind_byte: u8, factor: [u8; 32]) -> (RootKey, WrappedR
     };
     let enforced = gated(factor, Presence::Enforced);
     let secrets = no_password(&enforced);
-    let (key, _) = wrap_key(&wrap, &secrets, None, RamPolicy::Checked, None).expect("wrap key");
+    let (key, _) = wrap_key(
+        &wrap,
+        &secrets,
+        None,
+        RamPolicy::Checked,
+        None,
+        KdfCost::PRODUCTION,
+    )
+    .expect("wrap key");
     wrap.sealed = seal::seal_root_key(&key, &wrap, &root_key).expect("seal");
     let opened = seal::open_root_key(&key, &wrap).expect("authentic");
     assert!(opened.same_as(&root_key), "the crafted wrap is authentic");
@@ -97,7 +107,7 @@ fn crafted_authentic_wrap(kind_byte: u8, factor: [u8; 32]) -> (RootKey, WrappedR
     (root_key, read)
 }
 
-/// ADR 0008 section 2.9 rule 1 [PS-226]: `linux-tpm` never goes without a
+/// ADR 0008 section 2.9 rule 1: `linux-tpm` never goes without a
 /// password, even when its adapter claims "presence enforced".
 #[test]
 fn the_writer_refuses_no_password_with_linux_tpm() {
@@ -112,7 +122,7 @@ fn the_writer_refuses_no_password_with_linux_tpm() {
     );
 }
 
-/// A well-formed, authentic no-password `linux-tpm` wrap (one a pre-PS-226
+/// A well-formed, authentic no-password `linux-tpm` wrap (one an older
 /// writer or an attacker could store) is refused by the reader, not opened.
 #[test]
 fn the_reader_refuses_a_crafted_authentic_linux_tpm_no_password_wrap() {
@@ -162,7 +172,7 @@ fn the_reader_refuses_an_edited_linux_tpm_kind_before_the_tag_is_checked() {
     );
 }
 
-/// ADR 0008 section 2.9 rule 1 [PS-226]: `windows-tpm-rsa` goes without a
+/// ADR 0008 section 2.9 rule 1: `windows-tpm-rsa` goes without a
 /// password only when its key carries the Windows Hello presence policy.
 #[test]
 fn the_writer_refuses_windows_tpm_rsa_without_the_hello_presence_policy() {
@@ -269,7 +279,7 @@ fn the_engine_takes_the_capability_from_the_platform_not_the_caller() {
     }
 }
 
-/// Security-lead PS-307 (card PS-210 criterion 4): `write` checks the pair
+/// Defence in depth: `write` checks the pair
 /// itself, so a caller that skipped the gate still cannot seal a refused
 /// no-password wrap. Called directly, with no gate before it.
 #[test]
@@ -296,7 +306,8 @@ fn write_refuses_a_pair_the_gate_refuses_when_called_directly() {
                 rule,
                 &no_password(&factor),
                 None,
-                None
+                None,
+                KdfCost::PRODUCTION,
             )
             .err(),
             NOT_ALLOWED,
@@ -324,6 +335,7 @@ fn write_seals_an_allowed_pair_when_called_directly() {
         &no_password(&factor),
         None,
         None,
+        KdfCost::PRODUCTION,
     )
     .expect("an allowed pair");
     assert!(elapsed.is_none());

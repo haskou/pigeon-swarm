@@ -12,7 +12,7 @@ test-support = []
 libsignal-core = { path = "../../../stubs/libsignal-core" }
 
 [dev-dependencies]
-# The same line as `crates/crypto/Cargo.toml` (PS-832): every run that builds a dev unit compiles the library
+# The same line as `crates/crypto/Cargo.toml`: every run that builds a dev unit compiles the library
 # with `test-support`.
 pigeon-crypto = { path = ".", features = ["test-support"] }
 

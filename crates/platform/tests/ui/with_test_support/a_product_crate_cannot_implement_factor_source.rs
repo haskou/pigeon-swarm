@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A crate outside `pigeon-platform` cannot implement the factor port (holder P22).
+//! A crate outside `pigeon-platform` cannot implement the factor port.
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,

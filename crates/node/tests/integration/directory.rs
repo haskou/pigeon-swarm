@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `/pigeon/directory/0` end to end (ADR 0014; PS-353): real `pigeon-node`
+//! `/pigeon/directory/0` end to end (ADR 0014): real `pigeon-node`
 //! processes with their own data directories, real libp2p connections over
 //! loopback, real signed records. A publisher node and a reader node are two
 //! separate libp2p peers; what one publishes the other fetches.
@@ -8,11 +8,12 @@
 //! in-process node (the same code the binary runs, with a test-chosen rate).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::{
     num::NonZeroUsize,
@@ -28,15 +29,16 @@ use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
     mailbox_v1,
     node::{Node, NodeEvent},
+    records::handle_entry::HandleStoreSetup,
     store::SqliteMailboxStore,
 };
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use tokio::sync::{mpsc, oneshot};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
@@ -44,7 +46,7 @@ const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
 fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
     DirectoryRequest::FetchRecord {
         kind,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     }
 }
 
@@ -77,7 +79,7 @@ fn open_node(data_dir: &std::path::Path) -> NodeProcess {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_one_node_publishes_another_node_fetches() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let server = open_node(data.path());
     let addr = server.listen_addr("/tcp/");
     let server_peer = peer_of(&addr);
@@ -139,7 +141,7 @@ async fn what_one_node_publishes_another_node_fetches() {
         assert_eq!(&record_of(answer), stored, "{kind:?}");
     }
     let request = DirectoryRequest::FetchBundle {
-        account_id: alice.id(),
+        account_id: alice.account_id_bytes(),
         device_id: 1,
     };
     let mut handed_out = Vec::new();
@@ -167,7 +169,7 @@ async fn what_one_node_publishes_another_node_fetches() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_record_survives_a_restart_of_the_node() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let alice = Account::alice();
     let doc = alice.doc(1, &[SERVED_NETWORK]);
     {
@@ -197,7 +199,7 @@ async fn a_record_survives_a_restart_of_the_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_started_without_the_admission_switch_refuses_a_first_identity_over_the_wire() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let server = NodeProcess::spawn(data.path(), &["--listen", LISTEN_TCP]);
     let addr = server.listen_addr("/tcp/");
     let alice = Account::alice();
@@ -224,7 +226,7 @@ async fn a_node_started_without_the_admission_switch_refuses_a_first_identity_ov
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_identity_quota_of_the_flags_is_enforced_over_the_wire() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let server = NodeProcess::spawn(
         data.path(),
         &[
@@ -275,7 +277,7 @@ struct Served {
 /// An in-process node that serves the directory and `/pigeon/mailbox/1`, with
 /// `extra_args`.
 async fn serve_both(extra_args: &[&str]) -> Served {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let mut args = vec!["pigeon-node", "--listen", LISTEN_TCP, "--data-dir"];
     args.push(data.path().to_str().unwrap());
     args.extend_from_slice(extra_args);
@@ -454,7 +456,7 @@ async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_oth
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_without_a_directory_service_answers_nothing_on_the_protocol() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let config = Config::try_parse_from([
         "pigeon-node",
         "--listen",
@@ -510,7 +512,11 @@ impl FullGate {
 
     fn hold(&mut self, gate: &Arc<VerificationGate>, account: &Account) {
         let (release, released) = std::sync::mpsc::channel::<()>();
-        let (gate, keys, record) = (gate.clone(), account.keys(), account.profile(1, "holder"));
+        let (gate, keys, record) = (
+            gate.clone(),
+            account.keys().clone(),
+            account.profile(1, "holder"),
+        );
         self.threads.push(thread::spawn(move || {
             let mut slot = gate.slot();
             VerifiedProfile::verify_gated(&record, &keys, None, &mut slot).unwrap();
@@ -542,7 +548,7 @@ impl Drop for FullGate {
 /// holds: a node of the product builds its own from its flags and has nothing a
 /// test could fill.
 async fn serve_directory_over(gate: &Arc<VerificationGate>) -> Served {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let config = Config::try_parse_from([
         "pigeon-node",
         "--listen",
@@ -564,6 +570,10 @@ async fn serve_directory_over(gate: &Arc<VerificationGate>) -> Served {
         &peer_id,
         config.identity_admission.policy().unwrap(),
         config.prekey_limits().unwrap(),
+        HandleStoreSetup {
+            config: config.handles.config(config.max_total_bytes).unwrap(),
+            clock: Arc::new(SystemClock),
+        },
         gate,
         config.publish_share().unwrap(),
     )

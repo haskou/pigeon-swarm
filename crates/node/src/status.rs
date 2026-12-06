@@ -1,32 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node status: a few facts the running node publishes so that a separate
-//! `pigeon-node health` process can judge it (PS-099).
+//! `pigeon-node health` process can judge it. The image has no shell, so a container
+//! healthcheck can only run the binary itself; the running node writes this status to
+//! one small file under its data directory and [`crate::health`] reads it back. It
+//! holds counts, a flag and a timestamp, never an address, a key or a blob.
 //!
-//! The image has no shell, so a container healthcheck can only run the binary
-//! itself, and a second process cannot look inside the first. The running node
-//! therefore writes this status to one small file under its data directory;
-//! [`crate::health`] reads it back. The status holds counts, a flag and a
-//! timestamp, never an address, a key or a blob.
-//!
-//! The text format is deliberately tiny and strict (no `serde` needed):
-//!
-//! ```text
-//! pigeon-node-status v1
-//! updated_unix_secs=1761140000
-//! listen_addresses=2
-//! store_writable=true
-//! admission=open
-//! registered_mailboxes=3
-//! max_mailboxes=250
-//! ```
-//!
-//! `admission` is `open` or `closed` (the node owner's `--allow-new-mailboxes`
-//! with `--max-mailboxes`, spec §4.5). `max_mailboxes` is `0` exactly when the
-//! admission is closed; the parser refuses any other combination.
-//!
-//! Every key must appear exactly once; an unknown key, a duplicate, a blank
-//! line or a wrong header is an error, so a stale or foreign file never reads
-//! as healthy by accident.
+//! The text format is tiny and strict (no `serde`): the header `pigeon-node-status
+//! v1`, then `updated_unix_secs`, `listen_addresses`, `store_writable`, `admission`,
+//! `registered_mailboxes` and `max_mailboxes`, one `key=value` line each.
+//! `admission` is `open` or `closed` (spec §4.5) and `max_mailboxes` is `0` exactly
+//! when it is closed. Every key appears once; an unknown key, a duplicate, a blank
+//! line or a wrong header is an error, so a stale or foreign file never reads as
+//! healthy.
 
 use std::time::UNIX_EPOCH;
 

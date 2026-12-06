@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 1 of SL-HOLD-PS868 and case 3 of SL-HOLD-PS967 8/6: the 31 forms of the
-//! PS-868 block and the 4 of the PS-967 block (the fourth of card PS-843), one
+//! The planted uses of the sdk file bans: the 31 forms of the `file bans` block
+//! and the 5 forms of the `attempt bans` block of `crates/sdk/clippy.toml`, one
 //! function each, in the order of
 //! `file-bans-planted.txt`.
 
@@ -53,4 +53,5 @@ pub fn database_create(p: &Path, key: &DatabaseKey) { let _ = Database::create(p
 pub fn key_files_record_attempt(target: KeyFileTarget<'_>) { let _ = key_files::record_attempt(target, PreparedLocator); }
 pub fn key_files_retire_attempts(target: KeyFileTarget<'_>) { let _ = key_files::retire_attempts(target, &[KeyLocator]); }
 pub fn key_files_record_superseded_name(target: KeyFileTarget<'_>) { let _ = key_files::record_superseded_name(target, &KeyLocator); }
+pub fn key_files_remove_attempts_anyway(target: KeyFileTarget<'_>) { let _ = key_files::remove_attempts_anyway(target, &[KeyLocator]); }
 pub fn recorded_attempt_lock_mut(attempt: &mut RecordedAttempt<'_>) { let _ = attempt.lock_mut(); }

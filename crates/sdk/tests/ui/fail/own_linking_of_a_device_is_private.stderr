@@ -4,7 +4,7 @@ error[E0624]: associated function `of_device` is private
 7 |     let _ = OwnLinking::of_device(device);
   |                         ^^^^^^^^^ private associated function
   |
- ::: src/linking/own.rs
+ ::: src/linking/existing_side/own.rs
   |
   |     pub(crate) fn of_device(device: ExistingDevice) -> Self {
   |     ------------------------------------------------------- private associated function defined here

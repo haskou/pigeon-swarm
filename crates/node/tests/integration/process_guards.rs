@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-097, with the real binary: the node refuses `SSLKEYLOGFILE` before it
-//! builds anything, disables core dumps first thing, and discards a previous
-//! status file before it opens the store.
+//! With the real binary: the node refuses `SSLKEYLOGFILE` before it builds
+//! anything, disables core dumps first thing, and discards a previous status
+//! file before it opens the store.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::{
     fs,
@@ -25,7 +27,7 @@ use pigeon_node::status::STATUS_FILE;
 const TEMPORARY_STATUS_FILE: &str = "node-status.txt.tmp";
 const DB_FILE: &str = "mailboxes.db";
 /// A value that must never appear in the node's output.
-const KEY_LOG_PATH: &str = "/tmp/pigeon-ps097-keys.log";
+const KEY_LOG_PATH: &str = "/tmp/pigeon-node-process-guards-keys.log";
 
 /// What a node run that was expected to stop by itself left behind.
 struct Stopped {
@@ -92,7 +94,7 @@ fn plant_previous_status(data_dir: &Path) {
 
 #[test]
 fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     plant_previous_status(data_dir.path());
 
     let output = run_node(data_dir.path(), Some(KEY_LOG_PATH));
@@ -101,7 +103,10 @@ fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
     assert!(!output.status.success(), "the node must not start");
     assert!(stderr.contains("SSLKEYLOGFILE"), "{stderr}");
     assert!(stderr.contains("refusing to start"), "{stderr}");
-    assert!(!stderr.contains(KEY_LOG_PATH), "the value is never logged");
+    log_forms::assert_no_leaks(
+        stderr,
+        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+    );
     // Nothing ran: no listener reported, no store created, the previous
     // status untouched (the start-up path would have removed it).
     assert!(output.stdout.is_empty(), "no LISTEN line");
@@ -112,7 +117,7 @@ fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
 
 #[test]
 fn an_empty_key_log_variable_also_stops_the_node() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let output = run_node(data_dir.path(), Some(""));
     assert!(!output.status.success());
     let stderr = &output.stderr;
@@ -123,14 +128,14 @@ fn an_empty_key_log_variable_also_stops_the_node() {
 fn without_the_key_log_variable_the_node_starts_and_listens() {
     // Negative control for the two tests above: same binary, same arguments,
     // only the variable removed.
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(data_dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     node.listen_addr("/tcp/");
 }
 
 #[test]
 fn the_previous_status_is_discarded_before_the_store_is_opened() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     plant_previous_status(data_dir.path());
     // A directory where the database file goes: opening the store fails, so
     // the node stops right there. Whatever it removed, it removed before.
@@ -170,7 +175,7 @@ fn a_running_node_has_core_dumps_disabled() {
         eprintln!("note: /proc checks need Linux; run this test through ./dev");
         return;
     }
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(data_dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     node.listen_addr("/tcp/");
     let pid = node.pid();

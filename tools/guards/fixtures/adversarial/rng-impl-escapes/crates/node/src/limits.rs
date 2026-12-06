@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Known limit, pinned as a pass (PS-367 decision, module docs of
+//! Known limit, pinned as a pass (module docs of
 //! `rngimpl.rs`, "Macros, derives and attributes"): a macro or derive from a
 //! dependency that spells the trait in its own body writes the `impl` where
 //! the guard cannot read it, and nothing here names a trait. It is closed by
@@ -12,7 +12,7 @@ crate::macros::implement!(Wrapper);
 struct Derived;
 
 // A `build.rs`-style writer: a plain call (not a macro) with the impl in a
-// string, and an `include!` that names no trait (PS-376 covers it).
+// string, and an `include!` that names no trait (the generated-code rule covers it).
 fn write_generated(out_dir: &std::path::Path) {
     let _ = std::fs::write(
         out_dir.join("generated_rng.rs"),

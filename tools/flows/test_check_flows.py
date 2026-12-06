@@ -14,8 +14,8 @@ import check_flows
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
 BASE = FIX / "flows_base.yaml"
-REAL = HERE.parent.parent / "docs" / "flows.yaml"
-SPEC = HERE.parent.parent / "docs" / "architecture" / "v1-design.md"
+REAL = HERE.parent.parent / "e2e" / "flows.yaml"
+SPEC = HERE.parent.parent / "e2e" / "README.md"
 REAL_E2E = HERE.parent.parent / "e2e" / "flows"
 
 
@@ -70,7 +70,7 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E), "--spec", str(SPEC)])
         self.assertEqual(code, 0, out.getvalue())
 
-    def test_default_spec_path_is_the_english_spec(self):
+    def test_default_spec_path_is_the_e2e_readme(self):
         self.assertEqual(check_flows.DEFAULT_SPEC, SPEC)
         self.assertTrue(SPEC.is_file(), SPEC)
 
@@ -80,10 +80,42 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E)])
         self.assertEqual(code, 0, out.getvalue())
 
-    def test_real_spec_lists_f01_to_f28_with_the_f08_split(self):
-        expected = [fid for n in range(1, 29)
+    def test_real_spec_lists_f01_to_f31_with_the_f08_split(self):
+        expected = [fid for n in range(1, 32)
                     for fid in (["F08a", "F08b"] if n == 8 else ["F%02d" % n])]
         self.assertEqual([fid for fid, _ in check_flows.spec_rows(SPEC)], expected)
+
+    def test_a_planted_missing_row_in_the_real_readme_fails(self):
+        text = SPEC.read_text(encoding="utf-8")
+        row = [line for line in text.splitlines() if line.startswith("| F12 | ")]
+        self.assertEqual(len(row), 1, row)
+        planted = tmpfile(".md", text.replace(row[0] + "\n", "", 1))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E), "--spec", str(planted)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("F12 is not a known flow id", out.getvalue())
+
+    def test_a_planted_missing_f30_row_in_the_real_readme_fails(self):
+        text = SPEC.read_text(encoding="utf-8")
+        row = [line for line in text.splitlines() if line.startswith("| F30 | Rename the handle")]
+        self.assertEqual(len(row), 1, row)
+        planted = tmpfile(".md", text.replace(row[0] + "\n", "", 1))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E), "--spec", str(planted)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("F30 is not a known flow id", out.getvalue())
+
+    def test_a_planted_changed_title_in_the_real_readme_fails(self):
+        text = SPEC.read_text(encoding="utf-8")
+        planted = tmpfile(".md", text.replace("| F05 | Change the local password |", "| F05 | Change the password |", 1))
+        self.assertNotEqual(planted.read_text(encoding="utf-8"), text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E), "--spec", str(planted)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("title: F05 differs from the flow table", out.getvalue())
 
     def test_real_spec_has_the_two_f08_titles(self):
         rows = dict(check_flows.spec_rows(SPEC))
@@ -148,12 +180,25 @@ class PendingInClosedMilestoneCase(unittest.TestCase):
                  {"id": "PS-029", "epic": "Gate", "milestone": "M1.6", "status": "review"}]
         self.assertEqual(check_flows.closed_from_kw(cards), {"M0"})
 
+    def test_open_gate_card_in_the_last_slice_keeps_the_milestone_open_in_either_order(self):
+        done = {"id": "PS-1343", "epic": "Gate", "milestone": "M1.5", "status": "done"}
+        open_card = {"id": "PS-029", "epic": "Gate", "milestone": "M1.5", "status": "review"}
+        self.assertEqual(check_flows.closed_from_kw([done, open_card]), set())
+        self.assertEqual(check_flows.closed_from_kw([open_card, done]), set())
+
+    def test_every_gate_card_of_the_last_slice_done_closes_the_milestone(self):
+        cards = [{"id": "PS-1343", "epic": "Gate", "milestone": "M1.5", "status": "done"},
+                 {"id": "PS-029", "epic": "Gate", "milestone": "M1.5", "status": "done"},
+                 {"id": "PS-929", "epic": "Gate", "milestone": "M1.2", "status": "review"}]
+        self.assertEqual(check_flows.closed_from_kw(cards), {"M1"})
+
     def test_closed_from_kw_json_uses_done_gate_cards(self):
         cards = [{"id": "PS-019", "epic": "Gate", "milestone": "M0", "status": "done"},
                  {"id": "PS-029", "epic": "Gate", "milestone": "M1", "status": "review"},
                  {"id": "PS-022", "epic": "Identity", "milestone": "M1", "status": "done"}]
         self.assertEqual(check_flows.closed_from_kw(cards), {"M0"})
-        kw = tmpfile(".json", json.dumps(cards + [{"id": "PS-038", "epic": "Gate", "milestone": "M1", "status": "done"}]))
+        closed_m1 = [dict(card, status="done") if card["id"] == "PS-029" else card for card in cards]
+        kw = tmpfile(".json", json.dumps(closed_m1))
         code, out = run(BASE, FIX / "e2e_ok", "--kw-json", str(kw))
         self.assertEqual(code, 1)
         self.assertIn("pending-in-closed: F04", out)
@@ -212,16 +257,16 @@ class SchemaCase(unittest.TestCase):
         rows[0] = ("F01", "Another title")
         code, out = run_spec(BASE, spec_text(rows))
         self.assertEqual(code, 1)
-        self.assertIn("title: F01 differs from spec", out)
+        self.assertIn("title: F01 differs from the flow table", out)
 
     def test_unsupported_syntax_is_usage_error(self):
         code, _ = run(tmpfile(".yaml", "flows:\n  - {id: F01}\n"), FIX / "e2e_ok")
         self.assertEqual(code, 2)
 
 
-def spec_text(rows, heading="### 7.2 v1 flows (each with its e2e test in `docs/flows.yaml`)", sep="| %s | %s |",
+def spec_text(rows, heading="## v1 flows (each with its e2e test in `e2e/flows.yaml`)", sep="| %s | %s |",
               header="| ID | Flow |"):
-    lines = [heading, "", header, "|---|---|"] + [sep % row for row in rows] + ["", "CI fails if ...", "", "### 7.3 Other"]
+    lines = [heading, "", header, "|---|---|"] + [sep % row for row in rows] + ["", "CI fails if ...", "", "## Other"]
     return "\n".join(lines) + "\n"
 
 
@@ -240,21 +285,21 @@ def run_spec(flows, spec_text_, e2e=None, *extra):
 
 
 class SpecDerivedIdsCase(unittest.TestCase):
-    """TD-PS012 finding 1: the expected ids come from spec 7.2, not from a hardcoded list."""
+    """The expected ids come from the flow table of e2e/README.md, not from a hardcoded list."""
 
     def test_spec_matching_the_flows_passes(self):
         code, out = run_spec(BASE, spec_text(base_rows()))
         self.assertEqual(code, 0, out)
 
     def test_new_flow_in_spec_fails(self):
-        code, out = run_spec(BASE, spec_text(base_rows() + [("F29", "A new flow")]))
+        code, out = run_spec(BASE, spec_text(base_rows() + [("F32", "A new flow")]))
         self.assertEqual(code, 1, out)
-        self.assertIn("flow F29 is missing", out)
+        self.assertIn("flow F32 is missing", out)
 
     def test_flow_removed_from_spec_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows()[:-1]))
         self.assertEqual(code, 1, out)
-        self.assertIn("F28 is not a known flow id", out)
+        self.assertIn("F31 is not a known flow id", out)
 
     def test_table_format_change_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows(), sep="|%s|%s"))  # no spaces, no closing pipe
@@ -280,12 +325,12 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertIn("no flow rows", out)
 
     def test_missing_section_fails(self):
-        code, out = run_spec(BASE, spec_text(base_rows(), heading="### 7.9 Something else"))
+        code, out = run_spec(BASE, spec_text(base_rows(), heading="## Something else"))
         self.assertEqual(code, 1, out)
-        self.assertIn("section 7.2 not found", out)
+        self.assertIn("section 'v1 flows' not found", out)
 
     def test_rows_outside_section_are_not_taken(self):
-        text = spec_text(base_rows()) + "\n| F29 | Outside 7.2 |\n"
+        text = spec_text(base_rows()) + "\n| F32 | Outside the section |\n"
         code, out = run_spec(BASE, text)
         self.assertEqual(code, 0, out)
 
@@ -305,7 +350,7 @@ class SpecDerivedIdsCase(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = check_flows.main(argv)
         self.assertEqual(code, 2, out.getvalue())
-        self.assertIn("spec not found", out.getvalue())
+        self.assertIn("flow table file not found", out.getvalue())
 
     def test_no_spec_flag_overrides_a_missing_spec_path(self):
         code, out = run(BASE, FIX / "e2e_ok", "--spec", str(HERE / "no-such-spec.md"))
@@ -325,7 +370,7 @@ class SpecDerivedIdsCase(unittest.TestCase):
 
 
 class TopLevelKeysCase(unittest.TestCase):
-    """TD-PS012 finding 2: only milestones/closed/flows, and the first two are lists."""
+    """The only top-level keys are milestones, closed and flows; the first two are lists."""
 
     def test_typo_in_top_level_key_fails(self):
         flows = variant([("closed: []", "closd: [M0, M1]")])
@@ -359,7 +404,7 @@ class TopLevelKeysCase(unittest.TestCase):
 
 
 class DuplicateKeyInFlowCase(unittest.TestCase):
-    """TD-PS012 finding 3: a key repeated inside one flow must not keep the last value silently."""
+    """A key repeated inside one flow must not keep the last value silently."""
 
     def test_duplicate_key_in_flow_fails(self):
         flows = variant([("    card: PS-025\n", "    card: PS-025\n    card: PS-999\n")])
@@ -375,7 +420,7 @@ class DuplicateKeyInFlowCase(unittest.TestCase):
 
 
 class DuplicateTestIdCase(unittest.TestCase):
-    """TD-PS012 finding 4: f01_a.rs + f01_a.sh + f01_a/ share one id and must not merge silently."""
+    """Files f01_a.rs, f01_a.sh and f01_a/ share one id and must not merge silently."""
 
     def make_dir(self, files=(), dirs=()):
         d = Path(tempfile.mkdtemp(dir=_TMP.name))

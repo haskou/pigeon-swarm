@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reads `cargo clippy --message-format=json` for the ban list (PS-748).
+//! Reads `cargo clippy --message-format=json` for the ban list.
 //!
 //! Two things matter, and `-D warnings` shows neither:
 //! - a hit of `disallowed_methods` / `disallowed_types`, with the path the
@@ -7,8 +7,7 @@
 //!   resolved one);
 //! - a warning on `clippy.toml` itself. A path that "does not refer to a
 //!   reachable function" is only a warning, so `clippy -D warnings` exits 0
-//!   and the entry forbids nothing (spike G1, internal/spikes/G1-clippy-coverage.md
-//!   section 1). Every such warning is returned so the caller can fail on it.
+//!   and the entry forbids nothing (spike G1). Every such warning is returned so the caller can fail on it.
 //!
 //! The same source is checked by several compilation units (the library and
 //! its test unit), so hits are deduplicated by position and path.

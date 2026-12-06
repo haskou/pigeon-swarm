@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-242), a crate that has the node's draw site.
+//! Adversarial fixture: a crate that has the node's draw site.
 
 mod nonce_source;
 
@@ -29,7 +29,7 @@ pub fn through_another_path() {
 }
 
 // Known limits, pinned as passes: a name built by a macro, and a type alias
-// made inside the approved site and used from here.
+// made inside `nonce_source.rs` and used from here.
 pub fn built_by_a_macro() {
     paste::paste! { let _ = [<Sys Rng>]; }
     concat_idents!(Os, Rng);

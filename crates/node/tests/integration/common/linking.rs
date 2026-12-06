@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Helpers of the device-linking tests (PS-610, ADR 0025): a real
+//! Helpers of the device-linking tests: a real
 //! `TemporaryIdentity` with the bundle it signed, the requests of §2.5 against
 //! an [`IntroNode`], and the byte-level edits a forgery needs.
 //!
@@ -9,15 +9,18 @@
 #![allow(dead_code, reason = "each test binary uses a subset")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::time::{Duration, UNIX_EPOCH};
-
+use super::intro_node::{INTRO_BLOB_BYTES, IntroNode, denied};
 use libp2p::PeerId;
 use pigeon_crypto::{
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::linking_bundle::{
+        bundle::LinkingBundle,
         temporary::{TemporaryIdentity, sign_linking_bundle},
         verified::{LINKING_DEVICE_ID, VerifiedLinkingBundle},
     },
     intro_queue_key::intro_queue_key,
+    intro_read_proof::IntroReadProof,
     registration_id::RegistrationId,
 };
 use pigeon_node::{
@@ -32,13 +35,12 @@ use pigeon_platform::clock::{Clock as _, ManualClock};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengeRequest, CloseLinking, FetchLinkingBundle, IntroQueueKey, IntroTicket,
-        LinkingBundleBytes, PutIntro, ReadIntro, Request, ReserveIntro, Response,
+        ChallengeRequest, CloseLinking, FetchLinkingBundle, INTRO_READ_DOMAIN, IntroQueueKey,
+        IntroTicket, LinkingBundleBytes, PutIntro, ReadIntro, Request, ReserveIntro, Response,
         limits::{ACCOUNT_ID_BYTES, INTRO_TICKET_BYTES, LINKING_BUNDLE_BYTES},
     },
 };
-
-use super::intro_node::{INTRO_BLOB_BYTES, IntroNode, denied};
+use std::time::{Duration, UNIX_EPOCH};
 
 /// Offsets of the fixed layout of ADR 0025 §2.2 in the 1 881-byte bundle.
 pub const VERSION_AT: usize = 0;
@@ -52,7 +54,7 @@ pub const REGISTRATION_ID_AT: usize = 67;
 pub const SIGNED_PREKEY_AT: usize = 75;
 /// `signed_prekey_signature`.
 pub const SIGNED_PREKEY_SIGNATURE_AT: usize = 108;
-/// `kyber_prekey`, type byte `0x08` and 1 568 bytes.
+/// `kyber_prekey`, type byte `0x0A` (ML-KEM-1024) and 1 568 bytes.
 pub const KYBER_PREKEY_AT: usize = 176;
 /// `kyber_prekey_signature`.
 pub const KYBER_PREKEY_SIGNATURE_AT: usize = 1_745;
@@ -107,13 +109,13 @@ impl Invitation {
     }
 
     /// The invitation, with every value that must never be logged registered
-    /// with the log watch (SL-T610 A36): the account, the queue key, the
+    /// with the log watch: the account, the queue key, the
     /// identity key, the device key and the signed fields of the bundle.
     fn planted(temporary: TemporaryIdentity, bundle: VerifiedLinkingBundle) -> Self {
         let invitation = Self { temporary, bundle };
         let bytes = invitation.bytes();
         let watch = super::log_watch::plant_bytes;
-        watch("temporary account id", &invitation.account_id());
+        watch("temporary account id", &invitation.temporary_id());
         watch("temporary queue key", invitation.queue_key().as_bytes());
         watch("bundle head", bytes);
         watch("temporary identity key", &bytes[IDENTITY_AT..DEVICE_AT]);
@@ -138,8 +140,8 @@ impl Invitation {
         Self::at(node.clock.as_ref(), now_ms(node))
     }
 
-    /// An invitation whose registration id is `registration_id` (the PS-611
-    /// builder), signed for real.
+    /// An invitation whose registration id is `registration_id`, signed for
+    /// real.
     pub fn with_registration_id(node: &IntroNode, registration_id: u32) -> Self {
         let registration_id = RegistrationId::new(registration_id).unwrap();
         let temporary =
@@ -157,10 +159,12 @@ impl Invitation {
             .as_bytes()
     }
 
-    /// The temporary account: the hash of the identity key, derived from the
-    /// key and never read from the bundle (ADR 0025 §2.6.1 step 8).
-    pub fn account_id(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.temporary.account_id().as_bytes()
+    /// The temporary id: the classical-only hash of the identity key (spec
+    /// section 3.13.7), derived from the key and never read from the bundle
+    /// (ADR 0025 §2.6.1 step 8). It fills the `account_id` field of the
+    /// linking requests, and is never an `AccountId`.
+    pub fn temporary_id(&self) -> [u8; ACCOUNT_ID_BYTES] {
+        *self.temporary.temporary_id().as_bytes()
     }
 
     /// The 1 881 bundle bytes as published (ADR 0025 §2.2).
@@ -170,7 +174,7 @@ impl Invitation {
 
     /// The queue key of the temporary intro queue (ADR 0025 §2.6.2).
     pub fn queue_key(&self) -> IntroQueueKey {
-        queue_key(&self.account_id())
+        queue_key(&self.temporary_id())
     }
 }
 
@@ -297,7 +301,7 @@ pub fn read_challenge(
 /// and the valid read proof of its own temporary device key.
 pub fn read(node: &IntroNode, invitation: &Invitation) -> Response {
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = read_challenge(node, &reader, &account_id);
     let proof = invitation
         .temporary
@@ -364,7 +368,7 @@ pub fn close_as(
 /// temporary device key, `CloseLinking`.
 pub fn close(node: &IntroNode, invitation: &Invitation) -> Response {
     let requester = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = close_challenge(node, &requester, &account_id);
     let proof = invitation
         .temporary
@@ -377,7 +381,7 @@ pub fn close(node: &IntroNode, invitation: &Invitation) -> Response {
 /// queue is bound and no bundle is stored, so fetch, reserve, put and a read
 /// with a valid proof are all `DENIED` (ADR 0021 §2.7, ADR 0025 §2.6.2).
 pub fn assert_nothing_bound(node: &IntroNode, invitation: &Invitation) {
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     assert_eq!(fetch(node, &account_id), denied(), "fetch");
     assert_eq!(reserve(node, &account_id), denied(), "reserve");
     assert_eq!(put(node, &account_id), denied(), "put");
@@ -608,7 +612,7 @@ pub fn linking_service_in(
     })
 }
 
-// --- the life of the temporary queue (PS-617) ---
+// --- the life of the temporary queue ---
 
 /// The node settings that lift the publish rate to its ceiling, so a test that
 /// counts live slots is never refused for a spent token instead.
@@ -687,4 +691,118 @@ pub fn stored_intro_rows(node: &IntroNode) -> usize {
         .usage()
         .unwrap()
         .len()
+}
+
+// ----------------------------------------------------------------------
+// The temporary account with its witness
+//
+// A real temporary account for the tests that open a linking queue directly
+// (ADR 0025 §2.6.2): a `TemporaryIdentity`, the bundle
+// it signed with `sign_linking_bundle`, and the witness that a node holds
+// after its own checks, built through `VerifiedLinkingBundle::verify` on the
+// parsed bytes exactly as `PublishLinkingBundle` builds it. There is no
+// test-only witness constructor and no stub verifier: a witness exists only
+// because three real `XEdDSA` signatures verified.
+// ----------------------------------------------------------------------
+
+/// The node clock the tests start at, in seconds and milliseconds.
+pub const START_SECS: u64 = 1_800_000_000;
+pub const START_MS: u64 = START_SECS * 1000;
+
+/// The witness of `bytes`: parse, key forms, derived account, three
+/// signatures (`VerifiedLinkingBundle::verify`). Panics on a bundle that does
+/// not verify: a test of a forgery asserts the `Err` itself.
+pub fn verified(bytes: &[u8; LINKING_BUNDLE_BYTES]) -> VerifiedLinkingBundle {
+    VerifiedLinkingBundle::verify(LinkingBundle::parse(bytes).unwrap()).unwrap()
+}
+
+/// A temporary account with its identity (to sign reads and closes), the
+/// bundle bytes it published and the witness a node derives from them.
+pub struct Temporary {
+    pub identity: TemporaryIdentity,
+    pub bytes: [u8; LINKING_BUNDLE_BYTES],
+    pub witness: VerifiedLinkingBundle,
+}
+
+impl Temporary {
+    /// A fresh account whose bundle is stamped [`START_MS`].
+    pub fn new() -> Self {
+        Self::at(START_MS)
+    }
+
+    /// A fresh account whose bundle is stamped `created_at_ms`.
+    pub fn at(created_at_ms: u64) -> Self {
+        let clock = ManualClock::at_unix_secs(START_SECS);
+        let identity = TemporaryIdentity::generate(&clock).unwrap();
+        let bytes = *sign_linking_bundle(&identity, created_at_ms)
+            .unwrap()
+            .as_bytes();
+        let witness = verified(&bytes);
+        Self {
+            identity,
+            bytes,
+            witness,
+        }
+    }
+
+    /// The derived temporary id (spec section 3.13.7), never an `AccountId`.
+    pub fn id(&self) -> [u8; ACCOUNT_ID_BYTES] {
+        *self.identity.temporary_id().as_bytes()
+    }
+
+    /// The bundle as `PublishLinkingBundle` carries it.
+    pub fn wire(&self) -> LinkingBundleBytes {
+        LinkingBundleBytes::new(self.bytes)
+    }
+
+    /// The temporary device key the queue is bound to.
+    pub fn device_key(&self) -> DeviceAuthPublicKey {
+        *self.witness.device_auth_public_key()
+    }
+
+    /// The `ReadIntro` proof of the temporary device key at the node `node`.
+    pub fn read_proof(&self, node: &PeerId, nonce: &ChallengeNonce) -> [u8; 64] {
+        *self
+            .identity
+            .sign_intro_read(&node.to_bytes(), nonce)
+            .unwrap()
+            .as_bytes()
+    }
+
+    /// A self-consistent `ReadIntro` proof of device `device_id` of this
+    /// temporary id at `node`, signed by `key`, a key the queue is not bound
+    /// to: what an attacker who knows the 32 id bytes can make.
+    ///
+    /// `IntroReadProof::sign` takes an `AccountId` and the temporary signer
+    /// holds the temporary key only, so the signed bytes are laid out here
+    /// (`domain || u8 len(node) || node || id || device || nonce`, ADR 0021
+    /// section 2.7) and signed with `key`. The product verifier then takes the
+    /// proof under `key`, so the layout is the product's and the proof is
+    /// refused at the node only for its key.
+    pub fn foreign_read_proof(
+        &self,
+        key: &DeviceAuthKey,
+        device_id: u8,
+        node: &PeerId,
+        nonce: &ChallengeNonce,
+    ) -> [u8; 64] {
+        let node_bytes = node.to_bytes();
+        let mut signed = INTRO_READ_DOMAIN.to_vec();
+        signed.push(u8::try_from(node_bytes.len()).unwrap());
+        signed.extend_from_slice(&node_bytes);
+        signed.extend_from_slice(&self.id());
+        signed.push(device_id);
+        signed.extend_from_slice(nonce.as_bytes());
+        let proof = IntroReadProof::from_bytes(key.sign(&signed).unwrap().as_bytes()).unwrap();
+        proof
+            .verify_for_account_bytes(
+                &key.public_key().unwrap(),
+                &node_bytes,
+                &self.id(),
+                DeviceId::new(device_id).unwrap(),
+                nonce,
+            )
+            .expect("the layout is the product's");
+        *proof.as_bytes()
+    }
 }

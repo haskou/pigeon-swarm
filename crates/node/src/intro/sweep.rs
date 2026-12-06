@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The periodic expiry of the intro queues (ADR 0021 section 2.7, "Expiry"; PS-515).
+//! The periodic expiry of the intro queues (ADR 0021 section 2.7, "Expiry").
 //!
 //! An unread intro blob expires after at most 30 days. `PutIntro` and
 //! `ReadIntro` delete the expired blobs they find, and `ReadIntro` never serves
@@ -9,12 +9,14 @@
 
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
+use pigeon_platform::error_chain::chain_text;
+
 use super::service::IntroService;
 
 /// Valid `--intro-expiry-sweep-secs`: a minute to a day. A shorter interval
 /// would only spend disk writes on a delete that finds nothing (blobs live for
 /// days); a longer one would let expired blobs hold budget for more than a day
-/// when the queue is idle. Decision of the producer on PS-515.
+/// when the queue is idle.
 pub const EXPIRY_SWEEP_SECS_RANGE: RangeInclusive<u64> = 60..=86_400;
 
 /// The configured sweep interval is outside [`EXPIRY_SWEEP_SECS_RANGE`].
@@ -53,13 +55,17 @@ impl ExpirySweepInterval {
 ///
 /// [`IntroService::expire`] first runs every registered
 /// [`PeriodicExpiry`](super::ports::PeriodicExpiry), so the same task ends the
-/// grace of a temporary linking queue with no request (ADR 0025 section 2.6.3,
-/// card PS-617).
+/// grace of a temporary linking queue with no request (ADR 0025 section
+/// 2.6.3).
 ///
 /// The delete is a blocking `SQLite` call under the service's lock, so it runs
 /// on the blocking pool, not on a runtime worker. A failure is logged without
 /// detail beyond the error text of the store (which never holds blob bytes) and
 /// the next interval tries again.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "the score comes from the `tracing` macro expansions inside one four-arm match in the sweep loop (26/25)"
+)]
 pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
     let mut ticks = tokio::time::interval(every);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -71,7 +77,9 @@ pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
         match tokio::task::spawn_blocking(move || sweeping.expire()).await {
             Ok(Ok(0)) => {}
             Ok(Ok(removed)) => tracing::debug!(removed, "expired intro blobs deleted"),
-            Ok(Err(error)) => tracing::error!(%error, "the intro expiry sweep failed"),
+            Ok(Err(error)) => {
+                tracing::error!(error = %chain_text(&error), "the intro expiry sweep failed");
+            }
             Err(error) => tracing::error!(%error, "the intro expiry sweep task failed"),
         }
     }
@@ -79,20 +87,12 @@ pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser as _;
-
     use super::*;
-    use crate::config::Config;
-
-    fn config(extra: &[&str]) -> Config {
-        let mut args = vec!["pigeon-node"];
-        args.extend_from_slice(extra);
-        Config::try_parse_from(args).unwrap()
-    }
+    use crate::config::test_support::parse;
 
     #[test]
     fn the_sweep_runs_every_hour_unless_configured() {
-        let config = config(&[]);
+        let config = parse(&[]);
         config.validate().unwrap();
         assert_eq!(
             config
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn the_sweep_interval_flag_sets_the_interval() {
-        let config = config(&["--intro-expiry-sweep-secs", "90"]);
+        let config = parse(&["--intro-expiry-sweep-secs", "90"]);
         config.validate().unwrap();
         assert_eq!(
             config
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn a_node_refuses_to_start_with_a_sweep_interval_out_of_range() {
         for refused in ["0", "59", "86401"] {
-            let error = config(&["--intro-expiry-sweep-secs", refused])
+            let error = parse(&["--intro-expiry-sweep-secs", refused])
                 .validate()
                 .unwrap_err();
             assert!(error.contains("--intro-expiry-sweep-secs"), "{error}");

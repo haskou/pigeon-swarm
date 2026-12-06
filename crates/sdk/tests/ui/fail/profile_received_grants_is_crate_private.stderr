@@ -1,0 +1,10 @@
+error[E0624]: method `received_grants` is private
+ --> tests/ui/fail/profile_received_grants_is_crate_private.rs:6:22
+  |
+6 |     let _ = Profile::received_grants;
+  |                      ^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/devices/grants/listing.rs
+  |
+  |     pub(crate) fn received_grants(&self) -> Result<Vec<CarriedGrant>, ProfileError> {
+  |     ------------------------------------------------------------------------------- private method defined here

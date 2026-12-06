@@ -1,4 +1,4 @@
-error[E0451]: fields `devices`, `version_floor` and `account_id` of struct `VerifiedJoin` are private
+error[E0451]: fields `devices`, `version_floor`, `account_id` and `inputs` of struct `VerifiedJoin` are private
   --> tests/ui/fail/verified_join_by_struct_literal.rs:9:9
    |
  8 |     let _ = VerifiedJoin {
@@ -9,3 +9,5 @@ error[E0451]: fields `devices`, `version_floor` and `account_id` of struct `Veri
    |         ^^^^^^^^^^^^^ private field
 11 |         account_id,
    |         ^^^^^^^^^^ private field
+12 |         inputs: Vec::new(),
+   |         ^^^^^^ private field

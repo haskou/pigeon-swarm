@@ -21,7 +21,6 @@ fn package(name: &str, version: &str, local: bool, dependencies: &[&str]) -> Loc
 fn member<'a>(name: &'a str, package: &'a Value) -> Member<'a> {
     Member {
         name,
-        version: "0.0.0",
         package,
         directory: PathBuf::new(),
     }
@@ -204,7 +203,7 @@ fn every_rand_core_series_and_lookalike_counts() {
 
 #[test]
 fn a_macro_named_like_rand_core_is_checked_like_any_other() {
-    // PS-376 rework: candidates once skipped every package whose name is a
+    // Candidates once skipped every package whose name is a
     // `rand_core` lookalike, so these two were never looked at. This test
     // fails if that exclusion comes back.
     for name in [

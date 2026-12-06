@@ -1,4 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Violation: a flag name spelled with an escape in a value, so the text never reads crate-attr.
-[build]
-rustflags = ["-Zcrate\u002dattr=feature(macro_attr)"]

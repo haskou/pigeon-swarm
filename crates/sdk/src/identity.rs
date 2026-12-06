@@ -1,64 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Creating an identity and publishing it on a node (flow F01; spec sections
-//! 3.1, 3.2 and 3.5).
+//! Creating an identity and publishing it on a node (flow F01; spec sections 3.1, 3.2 and 3.5). Two
+//! steps, in this order:
+//! 1. [`begin_identity`] makes a seed. The client shows it once
+//!    ([`PendingIdentity::expose_for_display`]) and checks a retyped group; a wrong answer discards
+//!    the seed (ADR 0001 section 2.5). This module only moves the `PendingSeed`; it never reads,
+//!    copies, stores or logs the text the closure receives.
+//! 2. [`DeviceIdentity::publish`] signs the first records, the bundle and a batch of one-time
+//!    prekeys and sends them in the node's order (ADR 0014 section 2.4).
 //!
-//! Two steps, in this order:
-//!
-//! 1. [`begin_identity`] makes a seed. The client shows it **once**
-//!    ([`PendingIdentity::expose_for_display`]) and asks the user to retype the
-//!    display group named by [`PendingIdentity::confirmation_group`]
-//!    ([`PendingIdentity::confirm`]). A wrong answer discards the seed: the
-//!    client begins again with a new one (ADR 0001 section 2.5). This module
-//!    only moves the `PendingSeed`; it never reads, copies, stores or logs the
-//!    text the client's closure receives.
-//! 2. [`DeviceIdentity::publish`] signs the first `IdentityDoc`, the first
-//!    `DeviceList` that lists this device, the device bundle and a batch of
-//!    one-time prekeys, and sends them to a node in the order the node accepts
-//!    them (ADR 0014 section 2.4). It then reads the two records back to check
-//!    that the node serves what it was given.
-//!
-//! The identity lives in a profile (`crate::profile`, PS-392, PS-411): the
-//! confirmed seed is turned into a [`DeviceIdentity`] by
-//! [`ConfirmedIdentity::open_profile`], which creates the profile, so the device
-//! key and the registration id the records carry are the ones the profile keeps
-//! for `send` and `receive`, and the profile is bound to the account. The ids of
-//! the published one-time prekeys are written to the profile before they are
-//! sent and are never drawn again (ADR 0014 section 2.6 rule 4). The private
-//! halves are sealed under the profile's root key and written to the profile
-//! before anything is sent (PS-421): if that fails nothing is published, and if
-//! the publication fails afterwards the keys stay, which is safe. A profile
-//! that already holds private prekeys refuses a second publication, because the
-//! held set cannot be extended yet (`pigeon_store::private_prekeys`).
-//!
-//! The exact signed `IdentityDoc` and `DeviceList` bytes are written to the
-//! profile too, before the first request (PS-478), and
-//! [`DeviceIdentity::published_records`] returns them verified: the records are
-//! signed once and never again, because a second randomized signature at one
-//! version is a fork every receiver reports.
+//! [`ConfirmedIdentity::open_profile`] creates the profile, so the records carry the profile's
+//! device key. The prekey ids are written to the profile before they are sent and never drawn again
+//! (ADR 0014 section 2.6 rule 4), and the private halves are sealed under the root key first: if
+//! that fails nothing is published. The signed `IdentityDoc` and `DeviceList` bytes are kept before
+//! the first request ([`DeviceIdentity::published_records`]) and signed once: a second randomized
+//! signature at one version is a fork. Further reasoning: ADR 0014 section 2.13.
 
 use std::path::Path;
 
 use pigeon_core::{
     account::Account,
-    registration::{
-        FIRST_VERSION, FirstRecords, first_records, network_ids, one_time_prekey_batch,
-    },
+    registration::{FIRST_VERSION, FirstRecords, network_ids},
 };
 use pigeon_crypto::{
     clock::Clock,
     creation::{self, PendingSeed},
     error::ConfirmError,
-    prekeys::PrivatePrekeys,
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use crate::{
-    directory::DirectoryClient,
-    error::SdkError,
+    directory::{DirectoryClient, FetchKind},
+    error::{SdkError, StoreCause},
     port::{DirectoryConnector, DirectoryNode},
     profile::{
-        FirstRunChoice, KeyProtection, Profile, ProfileError, own_records::PublishedRecords,
+        KeyProtection, Profile, ProfileError, environment::ProfileEnvironment,
+        own_records::PublishedRecords,
     },
 };
 
@@ -92,6 +69,10 @@ pub fn begin_identity() -> Result<PendingIdentity, SdkError> {
 }
 
 /// What the user's answer to the confirmation did.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the answer to the identity confirmation is right or wrong: the two answers of the prompt"
+)]
 pub enum Confirmation {
     /// The answer was the asked group: the seed is confirmed and waits for a
     /// profile ([`ConfirmedIdentity::open_profile`]).
@@ -101,9 +82,11 @@ pub enum Confirmation {
 }
 
 impl PendingIdentity {
-    /// Shows the seed once: calls `show` with its 64 canonical characters and
-    /// returns what it returns. The closure belongs to the client; it must not
-    /// store, copy or log the text (ADR 0001 section 2.5).
+    /// Shows the seed once: calls `show` with its 80 display characters (per
+    /// group of the seed, its 4 characters and then its check letter, no
+    /// separators; spec §3.13.3) and returns what it returns. The closure
+    /// belongs to the client, which lays the text out; it must not store, copy
+    /// or log it (ADR 0001 section 2.5).
     ///
     /// # Errors
     /// [`SdkError::SeedAlreadyDisplayed`] on every call after the first.
@@ -118,7 +101,9 @@ impl PendingIdentity {
         self.seed.confirmation_group()
     }
 
-    /// Checks the user's retyped group. A wrong answer consumes the seed.
+    /// Checks the user's retyped group: its 4 seed characters, or those and
+    /// the check letter shown with them (spec §3.13.3). A wrong answer
+    /// consumes the seed.
     ///
     /// # Errors
     /// [`SdkError::SeedConfirmation`] if the seed was never displayed.
@@ -144,7 +129,7 @@ impl ConfirmedIdentity {
     /// identity of its device: the registration id and the device key are the
     /// profile's, and the profile is bound to this account.
     ///
-    /// Use [`Profile::check_new`] first, before the seed is shown. Argon2id
+    /// Use [`Profile::check_new_in`] first, before the seed is shown. Argon2id
     /// runs for about a second and uses 256 MiB.
     ///
     /// # Errors
@@ -155,34 +140,36 @@ impl ConfirmedIdentity {
         database_path: &Path,
         password: &[u8],
     ) -> Result<DeviceIdentity, ProfileError> {
-        self.open_profile_with_choice(database_path, password, FirstRunChoice::FollowSelection)
+        self.open_profile_in(database_path, password, &ProfileEnvironment::for_open())
     }
 
-    /// As [`ConfirmedIdentity::open_profile`], with the caller's first-run
-    /// choice for the new profile (ADR 0008 section 2.3 rule 3, card PS-959):
-    /// with [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up
+    /// As [`ConfirmedIdentity::open_profile`], in `environment`: the profile
+    /// keeps the Argon2id cost of `environment` for every read and write of its
+    /// key files. The default entry passes [`ProfileEnvironment::for_open`]; a
+    /// test passes the test cost of ADR 0002 section 2.3, which only a
+    /// `test-support` build of `pigeon-crypto` can name.
+    ///
+    /// The first-run choice for the new profile is the one of `environment`
+    /// ([`ProfileEnvironment::with_first_run_choice`], ADR 0008 section 2.3 rule
+    /// 3): with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up
     /// that the OS credential store cannot serve now, and that wrote nothing but
     /// the record of its attempt, makes a T2 profile instead. Use
-    /// [`Profile::check_new_with_choice`] with the same choice first.
+    /// [`Profile::check_new_in`] in the same environment first.
     ///
     /// # Errors
     /// As [`ConfirmedIdentity::open_profile`]; with
-    /// [`FirstRunChoice::FollowSelection`] also the temporary key-store errors
+    /// `FirstRunChoice::FollowSelection` also the temporary key-store errors
     /// of the set-up ([`ProfileError::key_store_class`]).
-    pub fn open_profile_with_choice(
+    pub fn open_profile_in(
         self,
         database_path: &Path,
         password: &[u8],
-        choice: FirstRunChoice,
+        environment: &ProfileEnvironment,
     ) -> Result<DeviceIdentity, ProfileError> {
-        let profile = Profile::open_or_create_with_seed_and_choice(
-            database_path,
-            password,
-            &self.seed,
-            choice,
-        )?;
-        let registration_id = profile.device().registration_id();
-        let account = Account::for_device(self.seed, profile.device_id(), registration_id);
+        let profile =
+            Profile::open_or_create_with_seed(database_path, password, &self.seed, environment)?;
+        let registration_id = profile.signer().registration_id();
+        let account = Account::for_device(self.seed, profile.crypto_device_id(), registration_id);
         Ok(DeviceIdentity { account, profile })
     }
 }
@@ -197,6 +184,10 @@ pub struct DeviceIdentity {
 
 /// Where and what to publish.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the request of one publication, built by the caller field by field"
+)]
 pub struct PublishRequest {
     /// The node: a multiaddr ending in `/p2p/<peer-id>`.
     pub node_address: String,
@@ -206,8 +197,9 @@ pub struct PublishRequest {
     pub one_time_prekeys: usize,
 }
 
-/// What a node took, and what the device must keep. No `Debug`, `Clone` or
-/// `Serialize`: the private prekeys are secrets.
+/// What a node took: public values only. The private prekeys stay sealed in the profile. No
+/// `Debug`, `Clone` or `Serialize`.
+#[non_exhaustive]
 pub struct Published {
     /// The account the records belong to (public).
     pub account_id: [u8; 32],
@@ -215,10 +207,6 @@ pub struct Published {
     pub one_time_prekeys_stored: u32,
     /// One-time prekeys of the batch that the node did not add.
     pub one_time_prekeys_rejected: u32,
-    /// The private halves of the published prekeys. The profile keeps its own
-    /// sealed copy (PS-421); this one is for a caller that needs the keys now,
-    /// and it is wiped when dropped.
-    pub private_prekeys: PrivatePrekeys,
 }
 
 impl DeviceIdentity {
@@ -252,10 +240,21 @@ impl DeviceIdentity {
         self.profile.key_protection()
     }
 
+    /// Where the publication of this device's keys stands: a publication in
+    /// progress and its node, when another node may take it over, and when the
+    /// private keys of a replaced batch are wiped (ADR 0014 section 8, decision row
+    /// "Re-sign window and publication exits: values": the user sees the state).
+    ///
+    /// # Errors
+    /// As [`Profile::publication_status`].
+    pub fn publication_status(&self) -> Result<crate::PublicationStatus, ProfileError> {
+        self.profile.publication_status()
+    }
+
     /// The `IdentityDoc` and `DeviceList` this device published, as the exact
     /// signed bytes the profile stored before the first request left, verified
     /// again; `None` before the first publication. Never sign the account's
-    /// records again (a second signature at one version is a fork, PS-478).
+    /// records again (a second signature at one version is a fork).
     ///
     /// **Hand the bytes out with [`PublishedRecords::records_to_hand_out`]**,
     /// which refuses unless [`PublishedRecords::is_settled`] holds. After a
@@ -268,7 +267,8 @@ impl DeviceIdentity {
     /// [`SdkError::OwnRecordInvalid`] when a stored record no longer verifies;
     /// [`SdkError::Store`] for a stored record the store cannot read.
     pub fn published_records(&self) -> Result<Option<PublishedRecords>, SdkError> {
-        self.profile.published_records(&self.account.account_id()?)
+        self.profile
+            .published_records_crypto(&self.account.account_id()?)
     }
 
     /// Opens a connection to `request.node_address` and publishes through it
@@ -299,7 +299,7 @@ impl DeviceIdentity {
     /// or already holds own records that these would fork or go back from
     /// (`OwnRecordsNotNewer`) or that another handle wrote in between
     /// (`OwnRecordsChanged`), [`SdkError::OwnRecordInvalid`] if a record just
-    /// signed does not verify for the account before it is stored (PS-478),
+    /// signed does not verify for the account before it is stored,
     /// [`SdkError::Transport`] if the node refuses or fails,
     /// [`SdkError::NotServedBack`] if a record read back differs from the one
     /// published.
@@ -309,23 +309,26 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
-        // A removed device publishes nothing (ADR 0027 section 2.4).
-        self.profile.refuse_sending_when_removed()?;
+        // A removed device publishes nothing (ADR 0027 section 2.4). Checked
+        // first, so a refused publication draws and keeps nothing.
+        let _ = self.profile.refuse_sending_when_removed()?;
         let networks = network_ids(&request.networks)?;
         // Before an id is drawn, so a refused publication burns none.
-        self.profile
+        let room = self
+            .profile
             .check_room_for_publication(request.one_time_prekeys)?;
-        let device_key = self.profile.device().auth_key();
-        // The one product call of `first_records` (PS-960): the first list has
+        // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
         // pass a fork of the own records for a first publication. The keep
         // below refuses a profile that already holds own records
         // (`OwnRecordsNotNewer`).
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (PS-960): the first records of a new account, signed once, here"
-        )]
-        let first = first_records(&self.account, device_key, networks, clock);
+        let creation = AccountCreation(());
+        let first = self.profile.permitted_signer()?.first_records(
+            &self.account,
+            networks,
+            clock,
+            &creation,
+        );
         let FirstRecords {
             identity_doc,
             device_list,
@@ -333,65 +336,92 @@ impl DeviceIdentity {
             mut private_prekeys,
         } = first?;
         // The predicate records each id it accepts, so an id another process
-        // took meanwhile is drawn again (PS-417). Recorded before the batch is
+        // took meanwhile is drawn again. Recorded before the batch is
         // sent: an id recorded and never sent costs one of 2^24 values, an id
         // sent and not recorded could be drawn again after a sender was served
         // it (ADR 0014 section 2.6 rule 4).
-        let claims = self.profile.prekey_id_claims()?;
-        let batch = one_time_prekey_batch(
-            &self.account,
-            device_key,
+        let batch = self.profile.signed_first_batch(
+            room,
+            self.profile.permitted_signer()?,
             &mut private_prekeys,
             &directory.node_peer_id(),
             FIRST_VERSION,
-            request.one_time_prekeys,
-            &|id| claims.is_used(id),
-        );
-        // A store failure inside the predicate shows up as a failed draw; the
-        // failure itself is the better error.
-        claims.finish()?;
-        let batch = batch?;
+        )?;
         let account = self.account.account_id()?;
         let account_id = *account.as_bytes();
         // Sealed and stored before the first byte leaves: a publication whose
-        // private keys are not kept would publish keys nobody can use.
-        self.profile.keep_private_prekeys(&private_prekeys)?;
-        // The exact signed bytes are stored too (PS-478): signatures are
+        // private keys are not kept would publish keys nobody can use. The
+        // ledger entry of the batch goes in the same transaction.
+        self.profile
+            .keep_first_keys(&private_prekeys, &directory.node_peer_id(), &batch)
+            .map_err(custody_failure)?;
+        // The profile holds the sealed copy: this one is wiped before the first
+        // request, so none waits in memory for an answer.
+        drop(private_prekeys);
+        // The exact signed bytes are stored too: signatures are
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
         // from the profile, never signed again.
-        self.profile.keep_created_records(
-            &account,
-            &identity_doc,
-            &device_list,
-            &AccountCreation(()),
-        )?;
+        self.profile
+            .keep_created_records(&account, &identity_doc, &device_list, &creation)?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
-        // accepted only after a `DeviceList` that lists the device.
+        // accepted only after a `DeviceList` that lists the device. One
+        // refusal per send (ADR 0027 section 2.4).
+        let permit = self.profile.refuse_sending_when_removed()?;
         directory
-            .publish_record(RecordKind::IdentityDoc, identity_doc.clone())
+            .publish_record_proto(RecordKind::IdentityDoc, identity_doc.clone(), permit)
             .await?;
+        let permit = self.profile.refuse_sending_when_removed()?;
         directory
-            .publish_record(RecordKind::DeviceList, device_list.clone())
+            .publish_record_proto(RecordKind::DeviceList, device_list.clone(), permit)
             .await?;
-        directory.publish_bundle(device_bundle).await?;
-        let receipt = directory.publish_prekeys(batch).await?;
+        let permit = self.profile.refuse_sending_when_removed()?;
+        directory.publish_bundle(device_bundle, permit).await?;
+        let permit = self.profile.refuse_sending_when_removed()?;
+        let receipt = directory.publish_prekeys(batch.clone(), permit).await?;
+        self.profile
+            .confirm_published_batch(&directory.node_peer_id(), &batch, receipt)
+            .map_err(custody_failure)?;
 
-        for (kind, published) in [
-            (RecordKind::IdentityDoc, identity_doc),
-            (RecordKind::DeviceList, device_list),
-        ] {
-            if directory.fetch_record(kind, account_id).await? != published {
-                return Err(SdkError::NotServedBack);
-            }
+        // The read-back compares and takes no bytes out: the first list was
+        // just kept, so nothing is observed from it.
+        if directory
+            .fetch_record(FetchKind::IdentityDoc, account_id)
+            .await?
+            != identity_doc
+            || !directory
+                .fetch_device_list(account_id)
+                .await?
+                .is(&device_list)
+        {
+            return Err(SdkError::NotServedBack);
         }
         Ok(Published {
             account_id,
             one_time_prekeys_stored: receipt.stored,
             one_time_prekeys_rejected: receipt.rejected,
-            private_prekeys,
         })
+    }
+}
+
+/// The SDK's error for a failed write of the custody ledger: the store's own, a
+/// damaged ledger as itself, or else the records changed under the call.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a `map_err` function: the store error is moved out of the variant"
+)]
+fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
+    match error {
+        crate::profile::ProfileError::Store(StoreCause(store)) => {
+            SdkError::Store(StoreCause(store))
+        }
+        crate::profile::ProfileError::StoredRecordMalformed(
+            crate::profile::StoredRecord::CustodyLedger,
+        ) => SdkError::CustodyLedgerMalformed,
+        _ => SdkError::Store(StoreCause(pigeon_store::error::StoreError::Prekey(
+            pigeon_store::error::PrekeyError::PrivatePrekeysChanged,
+        ))),
     }
 }
 

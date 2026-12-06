@@ -27,13 +27,13 @@ impl fmt::Display for Severity {
     }
 }
 
-/// One breached oracle: its severity, its name (`O1` to `O10`, as in `docs/security/fuzzing.md`) and
+/// One breached oracle: its severity, its name (`O1` to `O11`, as in `docs/security/fuzzing.md`) and
 /// what it saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Breach {
     /// How the crash rule ranks it.
     pub severity: Severity,
-    /// The oracle, `O1` to `O10`.
+    /// The oracle, `O1` to `O11`.
     pub oracle: &'static str,
     /// What the oracle saw: names and counts only.
     pub detail: String,

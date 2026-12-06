@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The Forgejo gate executor (docs/dev.md, "Done evidence and the Forgejo gate executor").
+# `pull_request_target`: this file and the job script always come from the base branch, never from the
+# pull request, so a pull request cannot change the gate that judges it. The pull request head is only the
+# tree under test. The job's exit status is the commit status of the head; nobody writes it by hand.
+# The title of the pull request picks the mode of the job: `group-run PS-NNN ...` or `milestone-gate <milestone>`.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  group-run:
+    runs-on: pigeon-host
+    timeout-minutes: 720
+    steps:
+      - name: group run, gate from the base
+        env:
+          CI_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_SERVER: ${{ github.server_url }}
+          CI_REPO: ${{ github.repository }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_TITLE: ${{ github.event.pull_request.title }}
+          CI_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          CI_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          CI_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d)
+          trap 'rm -rf "$base"' EXIT
+          git -C "$base" init -q
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: token $CI_TOKEN" \
+              git -C "$base" fetch -q --depth=1 "$CI_SERVER/$CI_REPO" "$CI_BASE_SHA"
+          git -C "$base" show "$CI_BASE_SHA:.forgejo/scripts/ci-job.sh" > "$base/ci-job.sh"
+          bash "$base/ci-job.sh"

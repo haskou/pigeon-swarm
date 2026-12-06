@@ -6,7 +6,7 @@
 //! nothing, which makes the same fetch right for every operation.
 
 use pigeon_core::own_list::VerifiedOwnList;
-use pigeon_net::directory::{ErrorCode, RecordKind};
+use pigeon_proto::directory::ErrorCode;
 
 use super::{OwnListError, OwnListSubject};
 use crate::{
@@ -26,11 +26,11 @@ pub(crate) async fn fetch_served<N: DirectoryNode>(
     profile: &Profile,
     subject: &OwnListSubject<'_>,
 ) -> Result<VerifiedOwnList, OwnListError> {
-    let bytes = match directory
-        .fetch_record(RecordKind::DeviceList, *subject.account_id.as_bytes())
+    let served = match directory
+        .fetch_device_list(*subject.account_id.as_bytes())
         .await
     {
-        Ok(bytes) => bytes,
+        Ok(served) => served,
         Err(
             error @ TransportError::DirectoryRefused {
                 code: ErrorCode::NotFound | ErrorCode::UnknownAccount,
@@ -39,6 +39,7 @@ pub(crate) async fn fetch_served<N: DirectoryNode>(
         ) => return Err(OwnListError::DeviceListMissing(error)),
         Err(error) => return Err(error.into()),
     };
-    profile.observe_received_own_list(subject.account_id, subject.keys, &bytes)?;
-    VerifiedOwnList::verify(bytes, subject.keys).map_err(OwnListError::ServedInvalid)
+    let observed = served.observe_crypto(profile, subject.account_id, subject.keys)?;
+    VerifiedOwnList::verify(observed.into_bytes(), subject.keys)
+        .map_err(OwnListError::ServedInvalid)
 }

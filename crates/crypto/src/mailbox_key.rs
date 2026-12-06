@@ -2,38 +2,23 @@
 //! The mailbox key `MK`, the mailbox id and the `XEdDSA` signature type of the
 //! mailbox keys (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 26).
 //!
-//! A mailbox key is a Curve25519 key pair made for one mailbox on one device.
-//! It is never the device authentication key, the identity key or any key in
-//! a record, and never derived from them or from the seed. Its private half
-//! stays inside this type: [`MailboxKey`] leaves it only sealed under the root
-//! key for the `SQLCipher` store ([`crate::local_protection::mailbox_key_wrap`],
-//! ADR 0021 section 2.2, ADR 0001 `[A23]`). The mailbox id is the `SHA-256` of a fixed prefix
-//! and the validated public half, so only the holder of `MK` can register that
-//! id (section 2.1, "Self-certifying id").
-//!
-//! **Two constructors (ADR 0013 row 26, card PS-741).** A mailbox key is made
-//! while the profile is unlocked, so the root key is in hand:
-//! [`MailboxKey::generate`] takes it (never an `Option`) and hedges the scalar
-//! with `HK`. A stored key comes back through [`MailboxKey::open_sealed`],
-//! which decrypts straight into the key block inside `mailbox_scalar.rs`, so
-//! no writable block leaves that file. There is no other way to build the
-//! type: its field is private to this file, whose content is held by its
-//! reviewed digest in `tests/capability_files.txt`. Keys made with no profile
-//! unlocked exist only as the stand-ins of [`crate::mailbox_stand_in`], with
-//! no conversion into this type and no sealing; the node gets their public
-//! halves through [`MailboxPublicKey::stand_in`]. Tests outside this crate
-//! draw keys through `MailboxKey::generate_for_tests`, compiled only with the
-//! `test-support` feature.
-//!
-//! `MK` signs only its registered domains (`pigeon.mailbox-keys.v1` in
-//! [`crate::mailbox_registration`] and `pigeon.mailbox-read.v1` in
-//! [`crate::mailbox_read_proof`]); there is no public "sign these bytes"
-//! method.
+//! A Curve25519 pair for one mailbox on one device, never another key and never
+//! derived from one or the seed; its private half leaves only sealed
+//! (`mailbox_key_wrap`, ADR 0001 `[A23]`). The mailbox id is the `SHA-256` of a
+//! prefix and the validated public half, so only the holder of `MK` can
+//! register it. Two constructors: [`MailboxKey::generate`] takes the root key
+//! and hedges with `HK`; [`MailboxKey::open_sealed`] decrypts into the block of
+//! `mailbox_scalar.rs`. The field is private to this file, held by its digest
+//! in `tests/capability_files.txt`. Stand-ins ([`crate::mailbox_stand_in`])
+//! never convert into it. `MK` signs only its registered domains, through
+//! [`crate::mailbox_registration`], [`crate::mailbox_read_proof`] and
+//! [`crate::mailbox_confirm_proof`]; no "sign these bytes" method. Notes: ADR
+//! 0013 section 3.9, `mailbox_key.rs`.
 
 use std::fmt;
 
 use pigeon_platform::clock::Clock;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use sha2::{Digest as _, Sha256};
 use zeroize::ZeroizeOnDrop;
 
@@ -57,7 +42,7 @@ const MAILBOX_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-key.v1";
 /// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
 /// is private to this file, so no other module of the crate opens a sealed
 /// mailbox key or any other record sealed under the root key through that
-/// opener (card PS-741).
+/// opener.
 pub(crate) struct MailboxKeyOpening(());
 
 /// The private half of a mailbox key pair `MK`.
@@ -66,9 +51,11 @@ pub(crate) struct MailboxKeyOpening(());
 /// mailbox exists. Built only by [`Self::generate`] (hedged with `HK`) and
 /// [`Self::open_sealed`] (the stored key, decrypted in place). A secret type: zeroized on drop, no `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter, and no function that
-/// returns the private bytes in clear. They leave the type only encrypted, as
-/// a [`crate::local_protection::mailbox_key_wrap::WrappedMailboxKey`]
-/// (compile-fail tests in `tests/ui/fail/mailbox_key_*.rs`).
+/// returns the private bytes in clear, in a product build: they leave the type
+/// only encrypted, as a
+/// [`crate::local_protection::mailbox_key_wrap::WrappedMailboxKey`]
+/// (compile-fail tests in `tests/ui/fail/mailbox_key_*.rs`); tests read them
+/// through `canary_bytes`.
 pub struct MailboxKey(CurveScalar);
 
 impl ZeroizeOnDrop for MailboxKey {}
@@ -120,7 +107,7 @@ impl MailboxKey {
     /// A key from the operating system generator alone, for tests only:
     /// compiled for the unit tests of this crate and with the `test-support`
     /// feature, which a product build never enables (`tools/guards` rule
-    /// `crypto-test-support`, the standalone member check of PS-782 and
+    /// `crypto-test-support`, `tools/dev/product-member-check.sh` and
     /// `tools/dev/product-artifact-check.sh`).
     ///
     /// # Errors

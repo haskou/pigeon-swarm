@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the PS-864 fail tests (`received_*`, `put_signer_*`,
+//! Negative control of the fail tests (`received_*`, `put_signer_*`,
 //! `own_grant_has_no_key_exit`): with the same imports and argument types, the
 //! allowed shapes compile, so each fail test fails for the reason it names and
 //! not for a typo. A grant parsed from a payload is checked against the
 //! registration, signs a `Put` proof, is sealed and opened as its own kind and
-//! is carried on through a new received grant; an own key signs and goes into
+//! is carried on through a new received grant that takes the key by value; an own key signs and goes into
 //! an own grant; the signer goes through a generic and through `dyn`.
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use pigeon_crypto::local_protection::RootKey;
@@ -19,7 +19,7 @@ use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::plaintext::ProvisioningPlaintext;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 
 fn parsed_grant(
     bytes: &[u8],
@@ -45,7 +45,7 @@ fn parsed_grant(
 fn carried_on(
     network: NetworkId,
     mailbox: MailboxId,
-    key: &ReceivedWriteKey,
+    key: ReceivedWriteKey,
     payload: &mut SecretPayload,
     plaintext: &mut ProvisioningPlaintext,
 ) -> Result<usize, SecretPayloadError> {

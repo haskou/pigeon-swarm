@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unknown-source share (ADR 0021 section 2.7, Q11; user decision
-//! 2026-10-30 and 2026-10-31, backlog audit Q2 option F).
+//! The unknown-source share (ADR 0021 section 2.7).
 //!
-//! **Why.** The source prefix of a stored blob lives in memory only, so after a
-//! restart the node holds blobs whose writer it cannot name. If the accounting
-//! simply started at zero, an attacker would gain one full allowance per
-//! restart. Instead the bytes restored from disk count as one *unknown-source
-//! share*: the allowance of every prefix shrinks by it until those blobs are
-//! confirmed, expire or are purged.
+//! **Why.** The source prefix of a stored blob lives in memory only, so after a restart
+//! the node holds blobs whose writer it cannot name. If the accounting started at
+//! zero, an attacker would gain one full allowance per restart. Instead the bytes
+//! restored from disk count as one *unknown-source share*: every prefix's allowance
+//! shrinks by it until those blobs are confirmed, expire or are purged.
 //!
-//! **The rule.** With `U` the restored bytes with no known writer that are
-//! still stored, an allowance `cap` becomes
-//! `cap - min(U, cap - 256 KiB)`: it never drops below one largest-bucket blob,
-//! so a stranger is never locked out for the whole life of the restored blobs
-//! (up to 30 days), and the bytes one prefix can hold on the node after `R`
-//! restarts stay inside `cap + R x 256 KiB`. It is applied to the share of a
-//! prefix over all queues (with the node-wide `U`) and to the sub-cap of a
-//! prefix in one queue (with the `U` of that queue), for both slices of the
-//! budget.
-//!
-//! Nothing here is written to disk, and no prefix is involved: only sizes.
+//! **The rule.** With `U` the restored bytes with no known writer still stored, an
+//! allowance `cap` becomes `cap - min(U, cap - 256 KiB)`: never below one largest
+//! bucket blob, so a stranger is never locked out, and one prefix holds at most
+//! `cap + R x 256 KiB` after `R` restarts. It applies to the share of a prefix over
+//! all queues (node-wide `U`) and to its sub-cap in one queue (`U` of that queue),
+//! for both slices of the budget. Nothing here is written to disk: only sizes.
 
 use std::collections::HashMap;
 

@@ -227,18 +227,18 @@ fn a_registry_failure_is_internal() {
 
         fn registration(
             &self,
-            _: &pigeon_proto::mailbox::MailboxId,
+            _: &pigeon_proto::mailbox_id::MailboxId,
         ) -> Result<Option<MailboxRegistration>, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
 
-        fn remove(&self, _: &pigeon_proto::mailbox::MailboxId) -> Result<bool, StoreError> {
+        fn remove(&self, _: &pigeon_proto::mailbox_id::MailboxId) -> Result<bool, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
 
         fn floor(
             &self,
-            _: &pigeon_proto::mailbox::MailboxId,
+            _: &pigeon_proto::mailbox_id::MailboxId,
         ) -> Result<crate::registry::StoredFloor, StoreError> {
             Err(StoreError::from(rusqlite::Error::InvalidQuery))
         }
@@ -252,6 +252,52 @@ fn a_registry_failure_is_internal() {
         service.register(&on_the_wire(&Owner::new().record(1))),
         RegisterDecision::Internal
     );
+}
+
+/// A registry whose answer to every `register` is the one it was given.
+struct Answering(RegisterOutcome);
+
+impl MailboxRegistry for Answering {
+    fn register(
+        &self,
+        _: &MailboxRegistration,
+        _: AdmissionPolicy,
+    ) -> Result<RegisterOutcome, StoreError> {
+        Ok(self.0)
+    }
+
+    fn registration(
+        &self,
+        _: &pigeon_proto::mailbox_id::MailboxId,
+    ) -> Result<Option<MailboxRegistration>, StoreError> {
+        Ok(None)
+    }
+
+    fn remove(&self, _: &pigeon_proto::mailbox_id::MailboxId) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
+    fn floor(
+        &self,
+        _: &pigeon_proto::mailbox_id::MailboxId,
+    ) -> Result<crate::registry::StoredFloor, StoreError> {
+        Ok(crate::registry::StoredFloor::Unset)
+    }
+
+    fn mailbox_count(&self) -> Result<u64, StoreError> {
+        Ok(0)
+    }
+}
+
+/// The per-mailbox commit bound is answered as the mailbox quota is, with no
+/// protocol change (ADR 0021 section 2.3): `QUOTA_EXCEEDED`, "retry later".
+#[test]
+fn a_commit_rate_refusal_answers_quota_exceeded() {
+    let registry = Answering(RegisterOutcome::Refused(RegisterRefusal::CommitRate));
+    let service = RegistrationService::new(Arc::new(registry), open(5));
+    let decision = service.register(&on_the_wire(&Owner::new().record(2)));
+    assert_eq!(decision, RegisterDecision::QuotaExceeded);
+    assert_eq!(decision.error_code(), Some(ErrorCode::QuotaExceeded));
 }
 
 #[test]

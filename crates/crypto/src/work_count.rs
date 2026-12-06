@@ -1,55 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Exact operation counts of the constant-work checks, for tests only (card
-//! PS-652; user decision 2026-10-28: constant-work properties are proved by
-//! counts, not by wall-clock ratios; ADR 0021 sections 2.3, 2.5, 2.14 and ADR
-//! 0025 section 2.6.1).
+//! Exact operation counts of the constant-work checks, for tests only:
+//! constant-work properties are proved by counts, not by wall-clock ratios (ADR
+//! 0021 sections 2.3, 2.5, 2.14 and ADR 0025 section 2.6.1).
 //!
 //! Compiled only with the `test-support` feature, which a product build never
-//! enables: `tools/dev/product-artifact-check.sh` lists this module in
-//! `PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
-//! The record hooks are `#[inline(never)]` so their mangled path
-//! (`10work_count`) survives in every artifact that contains them.
+//! enables (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`; the hooks
+//! are `#[inline(never)]`, path `10work_count`). Counted:
+//! `classical_signature_checks` (after the `s < L` refusal),
+//! `post_quantum_signature_checks`, `canonical_key_checks` and `hashed_bytes`,
+//! at Pigeon's own verifiers and hash sites only; libsignal's internal checks,
+//! HKDF and HMAC are not counted.
 //!
-//! # What is counted, and where
-//!
-//! - `classical_signature_checks`: one per `XEdDSA` signature handed to
-//!   libsignal, after the canonical-scalar refusal (`s < L`), so a signature
-//!   refused before the check is not counted. Sites: `CurvePublicKey::verify_xeddsa`
-//!   (mailbox key, write key, the three checks of
-//!   `CanonicalLinkingBundle::verify`), `dual_signature::dual_verify`,
-//!   `DeviceAuthPublicKey::verify` and the signed-prekey check of the device
-//!   bundle.
-//! - `post_quantum_signature_checks`: one per ML-DSA-65 signature handed to
-//!   `identity_pq::verify` by `dual_verify`, after the classical one passed.
-//! - `canonical_key_checks`: one per curve public key that reaches the
-//!   libsignal decode in `CurvePublicKey::from_serialized`, after the length and
-//!   type-byte refusals. It is the one canonical-form check behind every
-//!   `from_serialized` of the identity, device, mailbox and write keys, and
-//!   behind the key checks of bundles and linking bundles.
-//! - `hashed_bytes`: the bytes fed to SHA-256: `BlobDigest::of`, the mailbox
-//!   id, the account id, the intro queue key, the device address, the linking
-//!   fingerprint, the device fingerprint, the profile image reference and the
-//!   prekey batch digest.
-//!
-//! The counts cover Pigeon's own verifiers and hash sites only. The checks that
-//! libsignal makes inside session setup and message decryption (its own
-//! signature and key re-checks), and every HKDF and HMAC-SHA-256 computation,
-//! are not counted.
-//!
-//! # Invariants
-//!
-//! - The counts belong to the calling thread. Work that runs on another thread
-//!   (a multi-thread runtime, `spawn_blocking`) is not seen: a test that counts
-//!   must run the step under test on its own thread.
-//! - Counting never changes a result or an error: every hook is a statement
-//!   placed before the work it counts, with no value flowing back.
-//! - Counts saturate instead of overflowing.
+//! Invariants: the counts belong to the calling thread; counting never changes
+//! a result or an error; counts saturate. The sites: ADR 0025 section 2.8.8,
+//! `work_count.rs`.
 
 use std::cell::Cell;
 
 /// Runs `access` on the counts of this thread. The `thread_local!` sits inside
 /// the function so it is not a macro in item position, which the public
-/// inventory (`tests/public_inventory.rs`) refuses because it cannot see what
+/// inventory (`tests/it/public_inventory.rs`) refuses because it cannot see what
 /// such a macro defines.
 fn with_counts<T>(access: impl FnOnce(&Cell<WorkCounts>) -> T) -> T {
     thread_local! {
@@ -65,11 +35,11 @@ fn with_counts<T>(access: impl FnOnce(&Cell<WorkCounts>) -> T) -> T {
 pub struct WorkCounts {
     /// `XEdDSA` signatures that libsignal checked.
     pub classical_signature_checks: u32,
-    /// ML-DSA-65 signatures that were checked.
+    /// ML-DSA-87 signatures that were checked.
     pub post_quantum_signature_checks: u32,
     /// Curve public keys that went through the canonical-form check.
     pub canonical_key_checks: u32,
-    /// Bytes hashed with SHA-256.
+    /// Bytes hashed with SHA-256 or, for the safety number, SHA-512.
     pub hashed_bytes: usize,
 }
 
@@ -111,7 +81,7 @@ pub(crate) fn record_classical_signature_check() {
     });
 }
 
-/// One ML-DSA-65 signature is about to be checked.
+/// One ML-DSA-87 signature is about to be checked.
 #[inline(never)]
 pub(crate) fn record_post_quantum_signature_check() {
     update(|counts| {
@@ -128,7 +98,7 @@ pub(crate) fn record_canonical_key_check() {
     });
 }
 
-/// `byte_count` bytes are about to be hashed with SHA-256.
+/// `byte_count` bytes are about to be hashed with SHA-256 or, for the safety number, SHA-512.
 #[inline(never)]
 pub(crate) fn record_hashed_bytes(byte_count: usize) {
     update(|counts| {

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/messenger_without_a_profile_cannot_send.rs:20:39
+   |
+20 |     let _ = Messenger::new(connector, account, clock);
+   |             --------------            ^^^^^^^ expected `&Profile`, found `&DeviceAccount`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&pigeon_sdk::Profile`
+              found reference `&DeviceAccount`
+note: associated function defined here
+  --> src/messenger.rs
+   |
+   |     pub fn new(
+   |            ^^^

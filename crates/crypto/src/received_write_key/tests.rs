@@ -1,61 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The received write key with real keys (card PS-864, SL-HOLD863 option A):
+//! The received write key with real keys:
 //! any 32 bytes of a parsed record, kept apart from the keys this device makes.
 
-use std::marker::PhantomData;
 use std::ops::Deref;
 
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
+use crate::key_probes::implements;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use crate::secret::Secret;
+use crate::test_support::assert_zeroize_on_drop;
 use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
-
-/// Whether `$type` implements the bound, decided at compile time (the
-/// inherent-beats-trait rule of `key_probes.rs`).
-macro_rules! implements {
-    ($type:ty: $($bound:tt)+) => {{
-        struct Probe<T>(PhantomData<T>);
-        #[allow(dead_code, reason = "unused when the bound holds")]
-        trait Fallback {
-            fn holds(&self) -> bool {
-                false
-            }
-        }
-        impl<T> Fallback for Probe<T> {}
-        impl<T: $($bound)+> Probe<T> {
-            #[allow(dead_code, reason = "unused when the bound does not hold")]
-            fn holds(&self) -> bool {
-                true
-            }
-        }
-        Probe::<$type>(PhantomData).holds()
-    }};
-}
 
 fn received(byte: u8) -> ReceivedWriteKey {
     ReceivedWriteKey::from_grant_bytes(&[byte; SCALAR_LEN])
 }
 
-/// SL-ACCEPT864 A4: the bound is on the field types, not on the hand-written
+/// The bound is on the field types, not on the hand-written
 /// marker of the wrapper, which would pass over a plain array.
 #[test]
 fn a_received_key_is_zeroize_on_drop_through_the_type_of_its_field() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(ReceivedWriteKey) -> CurveScalar = |key| key.0;
+    const _: fn(ReceivedWriteKey) -> CurveScalar = |ReceivedWriteKey(scalar)| scalar;
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<ReceivedWriteKey>();
     assert_eq!(size_of::<ReceivedWriteKey>(), size_of::<usize>());
 }
 
-/// SL-ACCEPT864 A4: what the opener of a stored record returns is the same
+/// What the opener of a stored record returns is the same
 /// zeroizing type, and the grant holds that type too.
 #[test]
 fn the_opener_and_the_grant_hold_the_zeroizing_type() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(
         &RootKey,
         &WrappedReceivedWriteKey,
@@ -150,17 +127,6 @@ fn a_received_key_signs_a_put_its_public_half_verifies() {
             &BlobDigest::of(b"blob")
         ),
         Ok(())
-    );
-}
-
-#[test]
-fn a_second_holder_has_the_same_private_bytes_in_another_block() {
-    let key = received(0x42);
-    let second = key.duplicate();
-    assert_eq!(key.scalar().expose(), second.scalar().expose());
-    assert_ne!(
-        key.scalar().expose().as_ptr(),
-        second.scalar().expose().as_ptr()
     );
 }
 

@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The evidence test of ADR 0027 section 2.2 step 2: which entries of a list
 //! would change the observed set or raise a notice. It runs before any
-//! signature and costs map lookups only, so a list with no evidence (a
-//! replay, an identical copy, an older list already learned, a list this
-//! device signed itself) costs a decode and those lookups and nothing else.
-//! It shares its lookups with the stale step's `new_tombstones`
-//! ([`HeldStates`], `identity_records::device_join::stale`).
+//! signature and costs map lookups only, so a list with no evidence costs a
+//! decode and those lookups; it shares its lookups with the stale step's
+//! `new_tombstones` ([`HeldStates`]).
 //!
 //! Displacing entries (section 2.4) are judged on this list alone against the
-//! fixed anchor (listing id L, baseline tombstone set T), never against the
-//! ids of the observed set:
-//!
-//! - (a) a key larger than the own key, not revoked, not in T, under L;
-//! - (b) the own key under an id other than L;
-//! - (c) when the list lists the own key as not revoked, each key of T that
-//!   the list does not revoke (absent, or present and not revoked).
-//!
-//! Each counts only while its mark is unset: (a) and (c) once per key, (b)
-//! once per id.
+//! fixed anchor (L, T), never the ids of the observed set: (a) a key larger
+//! than the own key, not revoked, not in T, under L; (b) the own key under an
+//! id other than L; (c) when the own key is listed live, each key of T the list
+//! does not revoke. Each counts only while its mark is unset: (a) and (c) once
+//! per key, (b) once per id. Notes: ADR 0027 section 10.2,
+//! `observation/evidence.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -172,7 +166,7 @@ fn displacing_entries(
         // Rule (a), only for a key the set holds or takes in (the
         // `ObservationFull` notice covers one it cannot hold).
         let held = observed.entry(&key_bytes).is_some() || admitted.contains(&key_bytes);
-        if !entry.revoked
+        if !entry.is_revoked()
             && key_bytes > own_bytes
             && entry.device_id == anchor.listing_id()
             && !anchor.is_baseline_tombstone(&key_bytes)
@@ -203,7 +197,7 @@ fn revived_tombstones(
         .collect();
     let lists_own_key = by_key
         .get(&anchor.own_key().serialize())
-        .is_some_and(|entry| !entry.revoked);
+        .is_some_and(|entry| !entry.is_revoked());
     if !lists_own_key {
         return Vec::new();
     }
@@ -213,7 +207,7 @@ fn revived_tombstones(
         .filter(|(key_bytes, _)| !marks.keys.contains(*key_bytes))
         .filter_map(|(key_bytes, key)| {
             let device_id = match by_key.get(key_bytes) {
-                Some(entry) if entry.revoked => return None,
+                Some(entry) if entry.is_revoked() => return None,
                 Some(entry) => entry.device_id,
                 // Absent: shown under its id in the observed set, which holds
                 // every key of T (display only).

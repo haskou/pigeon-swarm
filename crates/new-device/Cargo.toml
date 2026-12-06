@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-new-device"
+description = "The new-device side of device linking: a port-driven state machine with no file, store, platform or process access."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0004 section 12: the three internal edges of this crate are `crypto`, `proto`
+# (the wire types of `/pigeon/directory/0` that its connector port names) and
+# `core`, and no other. `pigeon-store` and `pigeon-platform` are never named, in any
+# dependency kind: the state machine reaches the disk only through the ports that
+# `pigeon-sdk` implements. `[direction]` of `tools/guards/metadata_check.py` fails `just guards` on any other internal
+# edge.
+[dependencies]
+pigeon-core = { workspace = true }
+pigeon-crypto = { workspace = true }
+pigeon-proto = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# The Argon2 group holder of `pigeon-crypto` exists outside its own unit tests only
+# under `test-support`; `tools/dev/nextest-groups-check.py` requires this entry in every
+# package whose graph reaches `pigeon-crypto` (ADR 0004 section 9). Never under
+# `[dependencies]` (`tools/guards` rule `crypto-test-support`).
+pigeon-crypto = { workspace = true, features = ["test-support"] }

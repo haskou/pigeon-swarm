@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F05 (docs/flows.yaml, PS-023): change the local password, with the real
+# Flow F05 (e2e/flows.yaml): change the local password, with the real
 # `pigeon-cli` in containers against a real `pigeon-node` container (see flow.sh for
 # what each step checks). The profile is on tier T2; the same change on a T1 profile
 # is a step of flow F04.
@@ -9,13 +9,13 @@
 #
 # It needs Docker and nothing else of the harness (like F01 and F08a, whose parsers,
 # image builder, capture sidecar and canary it reuses, and F04, whose runners and
-# scan it shares). The self-test of the parsers (docker-free) runs first.
+# scan it shares). The harness self-test and its control, then the self-test of the parsers (docker-free), run first.
 #
 # Environment (the variables of F01 apply; the prefix has its own name):
 #   E2E_F05_PREFIX=pigeon-f05   name prefix of every container, volume and network of
 #                               the run (`pigeon-` and then lower-case letters, digits
 #                               and hyphens, 30 characters at most). Use
-#                               pigeon-<card>-... when you run it by hand.
+#                               pigeon-<name>-... when you run it by hand.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
 #   e2e/flows/f01_create_identity/run.sh.
@@ -30,6 +30,8 @@ export E2E_F01_PREFIX
 . e2e/harness/checks.sh
 # shellcheck source=../../harness/canary.sh
 . e2e/harness/canary.sh
+# shellcheck source=../../harness/selftest_gate.sh
+. e2e/harness/selftest_gate.sh
 # shellcheck source=../f01_create_identity/parse.sh
 . e2e/flows/f01_create_identity/parse.sh
 # shellcheck source=../f01_create_identity/flow.sh
@@ -44,6 +46,7 @@ die() { echo "e2e: $*" >&2; exit 2; }
 pass() { echo "e2e: PASS $*" >&2; }
 fail() { echo "e2e: FAIL $*" >&2; FAILS=$((FAILS + 1)); }
 
+harness_selftest_gate
 f01_selftests
 e2e/flows/f04_unlock_with_factor/selftest.sh || die "F05 parser self-test failed"
 f01_prefix_ok "$F01_PREFIX" || die "F05: E2E_F05_PREFIX='$F01_PREFIX' is not usable (reason above)"

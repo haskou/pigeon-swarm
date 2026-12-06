@@ -244,7 +244,7 @@ fn a_second_body_after_a_linking_request_is_refused() {
     // A close request is 137 bytes, inside its cap of 176; a fetch request
     // appended makes 173 bytes with two bodies. The last body would win in
     // protobuf; the check that the body is the one field of the envelope
-    // refuses it before protobuf runs (SL-PS827 approval item 1).
+    // refuses it before protobuf runs.
     let mut bytes = Request::CloseLinking(close_linking()).encode().unwrap();
     bytes.extend(
         Request::FetchLinkingBundle(fetch_linking_bundle())

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro requests of `/pigeon/mailbox/1` over a real libp2p connection
-//! (PS-515): a stranger and the device are two separate peers on loopback TCP,
+//! The intro requests of `/pigeon/mailbox/1` over a real libp2p connection:
+//! a stranger and the device are two separate peers on loopback TCP,
 //! the node is wired by the production function, and the records and proofs are
 //! real. The rules with every adapter are `tests/integration/intro_node.rs`; here the
 //! requests travel through the codec, the connection gate and the request
@@ -8,7 +8,7 @@
 //! connection.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -26,7 +26,7 @@ use common::{
 use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::MailboxStore as _;
 use pigeon_proto::{
-    mailbox::MailboxId,
+    mailbox_id::MailboxId,
     mailbox_v1::{IntroTicket, Put, Request, Response, WriteProof},
 };
 

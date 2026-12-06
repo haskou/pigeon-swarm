@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The libp2p adapters of the node ports of `pigeon-sdk` (ADR 0028 section 2.4): the native client's
+//! connection to a node.
+//!
+//! [`libp2p_node`] speaks `/pigeon/mailbox/1` with one type per connection class (ADR 0021 section
+//! 2.13) and [`directory_node`] speaks `/pigeon/directory/0` (ADR 0014); both run over `transport`.
+//! This crate and `pigeon-net` are the only client crates that name `libp2p`.
+//!
+//! The crate holds no rule and mints no permit: the witnesses the port methods take are made inside
+//! `pigeon-sdk` alone, and the intro proofs are signed by the `IntroSigner` a caller hands over.
+
+#![deny(missing_docs, clippy::exhaustive_enums, clippy::exhaustive_structs)]
+
+pub mod directory_node;
+pub mod libp2p_node;
+pub(crate) mod transport;
+
+pub use libp2p_node::Libp2pConnector;

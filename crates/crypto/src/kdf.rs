@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The password KDF of ADR 0002: Argon2id over the NFKC password, the header
-//! that carries its parameters, the raise-on-unlock policy and the HKDF
-//! combination with the hardware factor (spec §3.3).
+//! The password KDF of ADR 0002: Argon2id over the NFKC password, the header of
+//! its parameters, the raise-on-unlock policy and the HKDF combination with the
+//! hardware factor (spec section 3.3).
 //!
-//! This module is the **only** place in the product that names the `argon2`
-//! types (`clippy.toml` forbids them everywhere else, and the architecture
-//! guard allows the one suppression only below `src/kdf`). The forbidden
-//! one-shot and PHC entry points stay forbidden here too: the derivation goes
-//! through `Argon2::hash_password_into_with_memory` with a matrix this module
-//! allocates fallibly and wipes (ADR 0002 section 2.4).
-//!
-//! - `header`: the 30-byte header, its strict reader window (section 2.3);
-//! - `derivation`: `pw_key`, the mandatory sequence of section 2.4;
-//! - `combine`: the unlock labels and wrap keys (section 2.6, ADR 0008 2.9);
-//! - `upgrade`: `plan_upgrade` and the floor header (section 2.5).
-//!
-//! Public here: the policy and budget values a caller passes in
-//! ([`RamPolicy`], [`UnlockBudget`]) and the errors of the derivation
-//! ([`KdfError`], [`HeaderError`]). The derivation itself is crate-private:
-//! callers reach it through [`crate::local_protection`].
+//! This module is the only place in the product that names the `argon2` types
+//! (`clippy.toml`; the architecture guard allows the one suppression only below
+//! `src/kdf`). The one-shot and PHC entry points stay forbidden here too: the
+//! derivation uses `Argon2::hash_password_into_with_memory` with a matrix
+//! allocated fallibly and wiped (ADR 0002 section 2.4). Children: `header`
+//! (section 2.3), `derivation` (section 2.4), `combine` (section 2.6),
+//! `upgrade` (section 2.5) and [`cost`] ([`cost::KdfCost::PRODUCTION`] in every
+//! product build). Public: [`RamPolicy`], [`UnlockBudget`], [`KdfError`],
+//! [`HeaderError`] and [`cost::KdfCost`]; the derivation is crate-private,
+//! reached through [`crate::local_protection`]. Notes: ADR 0002 section 2.12.2,
+//! `kdf.rs`.
 
 pub(crate) mod combine;
+pub mod cost;
 pub(crate) mod derivation;
 pub(crate) mod header;
 pub(crate) mod upgrade;
@@ -131,7 +127,7 @@ pub enum HeaderError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum KdfError {
     /// The header is outside the reader window; final.
-    #[error("invalid KDF header: {0}")]
+    #[error("invalid KDF header")]
     Header(#[from] HeaderError),
     /// Advisory and retryable: the memory probe reads less than the matrix plus
     /// the 256 MiB headroom. Nothing was allocated. The UI offers Retry and
@@ -185,8 +181,27 @@ mod tests {
         }
     }
 
+    /// ADR 0002 section 2.4 step 2: a call that takes the default policy gets
+    /// the advisory free-RAM check. A 256 MiB matrix needs 512 MiB free with
+    /// the 256 MiB headroom, so a reading of 511 MiB is refused before any
+    /// allocation (a `Proceed` default would start the derivation instead).
     #[test]
-    fn checked_is_the_default_ram_policy() {
-        assert_eq!(RamPolicy::default(), RamPolicy::Checked);
+    fn the_default_ram_policy_refuses_a_raise_that_does_not_fit() {
+        const MIB: u64 = 1024 * 1024;
+        let password = crate::password::Password::for_unlock("correct horse battery staple")
+            .expect("valid password");
+        let header =
+            header::KdfHeader::with_memory(262_144, [0; header::SALT_LEN]).expect("the floor");
+        let reading = pigeon_platform::memory::MemInfo {
+            available: 511 * MIB,
+            total: 16 * 1024 * MIB,
+        };
+        assert_eq!(
+            derivation::pw_key(&password, &header, Some(reading), RamPolicy::default()).err(),
+            Some(KdfError::NotEnoughMemory {
+                needed: 512 * MIB,
+                available: 511 * MIB,
+            })
+        );
     }
 }

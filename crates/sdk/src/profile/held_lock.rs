@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a `Profile` holds of the single-open lock of its file (card PS-867,
-//! holder decision SL-HOLD-PS867; review SL-PS862 F2, SL-HOLD865 finding E8).
+//! Doc-dense by design: each pin is a compile-time contract.
 //!
-//! A product handle always holds the lock: an unlock stores a raised wrap under
-//! it (ADR 0002 section 2.5), and a skipped raise leaves the wrap at old
-//! parameters with no sign of it. So the handle that holds no lock exists only
-//! in the build of the unit tests: `HeldLock::Shared` is the play of a second
-//! process (`Profile::sharing_the_file`) and no other build has the variant.
-//!
-//! The enum has no methods and no derive, and every site uses an exhaustive
-//! match with no wildcard arm: the work is in the `HeldLock::Held` arm, and
-//! the test arm stores nothing, creates nothing and removes nothing.
-//!
-//! The constants below are the signature pin. They compile in every build and
-//! none of them is under `cfg(test)`, so moving a site back to an optional lock
-//! does not compile (`E0308`), and a `Shared` variant in a product build does
-//! not either (`E0005`). They live in the crate because the items they name are
-//! not reachable from a compile-fail crate.
+//! What a `Profile` holds of the single-open lock of its file. A product handle
+//! always holds it: an unlock stores a raised wrap under it (ADR 0002 section
+//! 2.5), and a skipped raise would leave old parameters unseen. The handle
+//! without the lock exists only in the unit-test build (`HeldLock::Shared`, the
+//! play of a second process); the enum has no methods or derive and every site
+//! matches it exhaustively. The constants below are the signature pin: none is
+//! under `cfg(test)`, so an optional lock or a product `Shared` does not
+//! compile (`E0308`, `E0005`); they live in the crate because a compile-fail
+//! crate cannot reach them.
 
 use std::path::Path;
 
@@ -41,6 +34,18 @@ pub(super) enum HeldLock {
     Shared {},
 }
 
+/// Pin of the unlock: it takes a `HeldLock`, never an optional lock. A `let`
+/// statement, the one kind a pinned lint-suppression site admits for a
+/// method; it comes before the pin under `cfg(not(test))`, so its owner path
+/// is the same in every build.
+const _: () = {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: names the unlock, which returns the root key, only to pin its signature (ADR 0028 section 2.5.5, holder 2)"
+    )]
+    let _: UnlockSignature = unlock;
+};
+
 /// Pin of the variants: `Held` is the only one in a product build, or this
 /// pattern does not cover the type (`E0005`).
 #[cfg(not(test))]
@@ -54,19 +59,17 @@ const _: fn(HeldLock) -> ProfileLock = |lock| {
 type UnlockSignature = fn(
     &KeyFiles<'_>,
     &mut HeldLock,
-    (&KeyFile, Option<&Locator>),
+    &KeyFile,
+    Option<&Locator>,
     &str,
     &Path,
     &Environment,
 ) -> Result<OpenedKeyFile, ProfileError>;
 
-/// Pin of the unlock: it takes a `HeldLock`, never an optional lock.
-const _: UnlockSignature = unlock;
-
 /// Pin of the removal of stray locators: it takes a `HeldLock` too.
 const _: fn(&KeyFiles<'_>, &mut HeldLock, Option<UnlockedKind>) = remove_other_locators;
 
-/// Pin of the clean-up of an open (card PS-959, holder SL-HOLD-PS959-r3 6/8): it
+/// Pin of the clean-up of an open: it
 /// takes a `HeldLock` too, never an optional lock.
 const _: fn(&KeyFiles<'_>, &mut HeldLock, &Environment) = clean_up_key_store;
 

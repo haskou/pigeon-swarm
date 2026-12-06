@@ -6,12 +6,14 @@ use pigeon_proto::mailbox_v1::limits::LINKING_BUNDLE_BYTES;
 use super::tests::{bundle_bytes, identity, parse};
 use crate::identity_records::linking_bundle::bundle::LinkingBundle;
 use crate::identity_records::linking_bundle::error::LinkingBundleError;
+use crate::keys::test_support::real_kyber1024_pair_bytes;
 
 const IDENTITY_AT: usize = 1;
 const DEVICE_AT: usize = 34;
 const REGISTRATION_ID_AT: usize = 67;
 const SIGNED_PREKEY_AT: usize = 75;
 const KYBER_PREKEY_AT: usize = 176;
+const KYBER_PREKEY_LEN: usize = 1569;
 
 fn refused(bytes: &[u8]) -> LinkingBundleError {
     LinkingBundle::parse(bytes).expect_err("the bundle must be refused")
@@ -71,12 +73,26 @@ fn a_curve_key_without_the_curve_type_byte_is_refused() {
 #[test]
 fn a_kyber_key_with_another_type_byte_is_refused() {
     let mut bytes = bundle_bytes(&identity());
-    // 0x05 is the curve type; 0x07 and 0x0a are the Kyber768 and ML-KEM-1024
-    // types that libsignal builds read behind cargo features (ADR 0012 V8).
-    for wrong in [0x00, 0x05, 0x07, 0x0a, 0xff] {
+    // 0x05 is the curve type; 0x07 and 0x08 are the Kyber768 and round-3
+    // Kyber1024 types that libsignal reads (ADR 0012 section 4 card PQ-15).
+    for wrong in [0x00, 0x05, 0x07, 0x08, 0x09, 0xff] {
         bytes[KYBER_PREKEY_AT] = wrong;
         assert_eq!(refused(&bytes), LinkingBundleError::KeyType);
     }
+}
+
+/// The Kyber half of step 3 alone: a real round-3 `Kyber1024` key (type byte
+/// `0x08`, which libsignal reads) in place of the ML-KEM-1024 key, with the
+/// curve keys and every other field unchanged.
+#[test]
+fn a_linking_bundle_with_a_kyber1024_prekey_is_refused_with_key_type() {
+    let mut bytes = bundle_bytes(&identity());
+    assert_eq!(bytes[KYBER_PREKEY_AT], 0x0A);
+    assert!(LinkingBundle::parse(&bytes).is_ok(), "control");
+    let (kyber1024, _) = real_kyber1024_pair_bytes();
+    assert_eq!(kyber1024[0], 0x08);
+    bytes[KYBER_PREKEY_AT..KYBER_PREKEY_AT + KYBER_PREKEY_LEN].copy_from_slice(&kyber1024);
+    assert_eq!(refused(&bytes), LinkingBundleError::KeyType);
 }
 
 #[test]

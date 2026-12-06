@@ -1,0 +1,5 @@
+error[E0599]: no method named `with_monotonic_clock` found for struct `pigeon_sdk::Profile` in the current scope
+  --> tests/ui/fail/profile_cannot_replace_its_linking_state.rs:14:21
+   |
+14 |     let _ = profile.with_monotonic_clock(clock, monotonic);
+   |                     ^^^^^^^^^^^^^^^^^^^^ method not found in `pigeon_sdk::Profile`

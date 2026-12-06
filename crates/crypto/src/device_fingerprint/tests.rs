@@ -18,7 +18,6 @@
 //! section 2.10).
 
 use super::*;
-use crate::device_auth::DeviceAuthKey;
 use crate::error::IdentityKeyError;
 
 /// ADR 0001 section 2.4 vector 1 public key, taken as a device key.
@@ -69,12 +68,6 @@ fn device_key(bytes: &[u8]) -> DeviceAuthPublicKey {
 }
 
 #[test]
-fn the_prefix_is_the_registered_28_ascii_bytes() {
-    assert_eq!(DEVICE_FINGERPRINT_PREFIX, b"pigeon.device-fingerprint.v1");
-    assert_eq!(DEVICE_FINGERPRINT_PREFIX.len(), 28);
-}
-
-#[test]
 fn the_fingerprint_of_each_vector_key_is_the_independent_known_answer() {
     for (key, bytes, text) in KNOWN_ANSWERS {
         let fingerprint = DeviceFingerprint::of(&device_key(key));
@@ -85,10 +78,7 @@ fn the_fingerprint_of_each_vector_key_is_the_independent_known_answer() {
 
 #[test]
 fn the_fingerprint_is_the_first_ten_bytes_of_the_prefixed_hash_of_a_fresh_key() {
-    let key = DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public half");
+    let key = crate::mothers::device_auth_public_key();
     let mut input = b"pigeon.device-fingerprint.v1".to_vec();
     input.extend_from_slice(&key.serialize());
     assert_eq!(input.len(), 61);

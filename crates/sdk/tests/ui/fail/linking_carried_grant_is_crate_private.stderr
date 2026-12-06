@@ -1,0 +1,11 @@
+error[E0603]: struct `CarriedGrant` is private
+ --> tests/ui/fail/linking_carried_grant_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::CarriedGrant;
+  |                          ^^^^^^^^^^^^ private struct
+  |
+note: the struct `CarriedGrant` is defined here
+ --> src/linking.rs
+  |
+  |     CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
+  |     ^^^^^^^^^^^^

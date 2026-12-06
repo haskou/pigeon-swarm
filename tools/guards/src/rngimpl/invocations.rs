@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The macro, derive and attribute half of the generator-trait rule (PS-367,
-//! see "Macros, derives and attributes" in [`super`]): an `impl` that a macro
+//! The macro, derive and attribute half of the generator-trait rule (see
+//! "Macros, derives and attributes" in [`super`]): an `impl` that a macro
 //! writes is not in this file's tokens, so the guard refuses the places that
 //! hand a generator trait name to code it cannot read.
 //!
@@ -17,8 +17,8 @@
 //! A macro definition (`macro_rules! name { … }`) is not an invocation: its
 //! body is plain tokens of the file and the `impl` scan reads it.
 
-use super::{RNG_TRAIT_NAMES, RngImplFinding, group_end};
-use crate::lexer::{Token, TokenKind};
+use super::{RNG_TRAIT_NAMES, RngImplFinding};
+use crate::lexer::{Token, TokenKind, group_end};
 
 /// Words that can stand before a `!` that is a negation, not a macro call
 /// (`if !(a && b)`). They are keywords, so none can be a macro name; a word

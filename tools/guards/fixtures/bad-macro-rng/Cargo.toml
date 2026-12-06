@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-376, ADR 0013 section 3.8 rule 8): procedural macros with rand_core in their closure.
+# Guard fixture (ADR 0013 section 3.8 rule 8): procedural macros with rand_core in their closure.
 # - net: derive-gen (direct rand_core), wrapper -> deeper-derive -> rand -> rand_core (through a library),
 #   and hax-lib-macros 0.3.8, whose version is not the approved 0.3.7;
 # - node: derive-gen again (reported for each member) and rules-gen, a library, which passes.

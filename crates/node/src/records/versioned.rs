@@ -13,9 +13,8 @@ use pigeon_crypto::error::RecordError;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use crate::records::RecordStoreError;
-use crate::records::device_list::RecordFormat;
 use crate::records::identity_doc::AdmissionRefusal;
+use crate::records::{RecordFormat, RecordStoreError};
 
 /// What the node answers to a published `IdentityDoc` or `Profile` (ADR 0014
 /// section 2.2). Each variant is one wire answer.
@@ -40,8 +39,8 @@ pub enum RecordPublishOutcome {
         current: u64,
     },
     /// The record is in a signing-domain format below the account's ratchet
-    /// (ADR 0012 AG6). The wire code is decided with the format ratchet card
-    /// (PS-261), which is the only way to produce a higher format.
+    /// (ADR 0012 AG6). The wire code is decided with the format ratchet card,
+    /// which is the only way to produce a higher format.
     FormatRefused,
     /// `INVALID`: size, structure, key form, account, pinned key or signature
     /// failed.
@@ -74,7 +73,7 @@ impl RecordTable {
     }
 
     /// Creates the table if it is missing. `format` is the ratchet of
-    /// ADR 0014 section 2.9: room for a `.v2` that PS-261 will produce.
+    /// ADR 0014 section 2.9: room for a `.v2` of the format ratchet.
     pub(super) fn create(self, connection: &Connection) -> Result<(), RecordStoreError> {
         connection.execute_batch(&format!(
             "CREATE TABLE IF NOT EXISTS {name} (
@@ -163,7 +162,7 @@ pub(super) fn fetch(
 /// This is an upsert (`ON CONFLICT DO UPDATE`), never `INSERT OR REPLACE`: that
 /// statement deletes the old row, and the `BEFORE DELETE` guard of
 /// `identity_docs` refuses every such delete outside the removal or purge
-/// helper (PS-767). The upsert is an update of the row and needs no flag.
+/// helper. The upsert is an update of the row and needs no flag.
 pub(super) fn write(
     connection: &Connection,
     table: RecordTable,
@@ -215,12 +214,12 @@ pub(super) fn check_floor(
     header: Header,
 ) -> FloorVerdict {
     let Some(stored) = stored else {
-        return FloorVerdict::Above(RecordFormat::V1);
+        return FloorVerdict::Above(RecordFormat::of_received_record());
     };
-    // The format of a received `IdentityDoc` or `Profile` is the one signing
-    // domain that `pigeon-proto` has today; PS-261 replaces this with the
-    // decoder that tells a `.v2` apart, and the ratchet is already the rule.
-    let Some(format) = stored.format.ratchet(RecordFormat::V1) else {
+    // A received `IdentityDoc` or `Profile` has the one format `pigeon-proto`
+    // decodes, as a `DeviceList` does; the ratchet is already the rule a later
+    // format needs.
+    let Some(format) = stored.format.ratchet(RecordFormat::of_received_record()) else {
         return FloorVerdict::Settled(RecordPublishOutcome::FormatRefused);
     };
     if record == stored.record.as_slice() {

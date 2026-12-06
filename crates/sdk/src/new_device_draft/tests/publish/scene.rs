@@ -3,11 +3,13 @@
 //! device 1, the new device 2 with a real profile, the lists that list or
 //! revoke it, and a contact that writes to it.
 
+use crate::test_seed::device_id as id;
 use std::sync::Arc;
 
 use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
+    payload::{OutgoingPayload, SizeClass},
     registration::network_ids,
 };
 use pigeon_crypto::{
@@ -23,29 +25,24 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::RecordKind;
 
 use super::node::Node;
 use crate::{
     directory::DirectoryClient,
-    kdf_slots::exclusive_memory_lock,
     new_device_draft::publish::{KeyFacts, PublishKeysError, PublishedKeys, publish_through},
     profile::Profile,
 };
 
 /// The seed of the account the tests link.
 pub(in crate::new_device_draft::tests) const SEED_TEXT: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"a password for the tail tests";
 /// The device id the new device takes.
 const NEW_DEVICE: u8 = 2;
 /// The address the tests connect to the node of the scene at.
 pub(super) const NODE_ADDRESS: &str = "the node of the tail";
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
-}
 
 pub(super) struct Scene {
     _directory: tempfile::TempDir,
@@ -60,6 +57,8 @@ pub(super) struct Scene {
     new_key: DeviceAuthPublicKey,
     /// The key the facts name as the device key of the linking.
     facts_key: DeviceAuthPublicKey,
+    /// The device id the facts name for the linked device.
+    facts_device_id: DeviceId,
     listed_version: u64,
 }
 
@@ -84,18 +83,18 @@ impl Scene {
     /// A node that serves the `IdentityDoc` and no `DeviceList`.
     pub(super) async fn unlisted() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let seed = Seed::from_provisioning(SEED_TEXT).unwrap();
+        let seed = crate::test_seed::from_provisioning(SEED_TEXT).unwrap();
         let profile = {
-            let _slot = exclusive_memory_lock();
             Profile::create_with_seed_as_device(
                 &directory.path().join("profile.db"),
                 PASSWORD,
                 &seed,
                 id(NEW_DEVICE),
+                &crate::profile::environment::ProfileEnvironment::for_open(),
             )
             .unwrap()
         };
-        let new_key = profile.device().auth_key().public_key().unwrap();
+        let new_key = profile.signer().public_key().unwrap();
         let existing_account =
             Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
         let existing_key = DeviceAuthKey::generate_for_tests().unwrap();
@@ -121,6 +120,7 @@ impl Scene {
             account_id,
             new_key,
             facts_key: new_key,
+            facts_device_id: id(NEW_DEVICE),
             listed_version: 2,
         };
         scene
@@ -132,7 +132,7 @@ impl Scene {
 
     async fn serve_record(&self, kind: RecordKind, bytes: Vec<u8>) {
         DirectoryClient::new(self.node.clone())
-            .publish_record(kind, bytes)
+            .publish_record_proto(kind, bytes, crate::port::SendPermit::for_test())
             .await
             .unwrap();
     }
@@ -175,10 +175,7 @@ impl Scene {
         devices
             .add(id(1), self.existing_key.public_key().unwrap())
             .unwrap();
-        let other = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let other = pigeon_crypto::mothers::device_auth_public_key();
         devices.add(id(NEW_DEVICE), other).unwrap();
         Self::sign(&self.existing_account, version, &devices)
     }
@@ -186,7 +183,7 @@ impl Scene {
     /// A list at `version` signed by the keys of another account.
     pub(super) fn list_of_another_account(&self, version: u64) -> Vec<u8> {
         let other = Account::from_seed_bytes(
-            &b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01"[..],
+            &pigeon_crypto::mothers::provisioning_b()[..],
             RegistrationId::generate(),
         )
         .unwrap();
@@ -201,7 +198,7 @@ impl Scene {
             seed: &self.seed,
             account_id: &self.account_id,
             keys: self.doc.keys(),
-            device_id: id(NEW_DEVICE),
+            device_id: self.facts_device_id,
             device_key: self.facts_key,
             listed_version: self.listed_version,
         }
@@ -214,10 +211,13 @@ impl Scene {
 
     /// The facts name a key that is not the profile's.
     pub(super) fn facts_name_another_key(&mut self) {
-        self.facts_key = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        self.facts_key = pigeon_crypto::mothers::device_auth_public_key();
+    }
+
+    /// The facts name a device id that is not the profile's, with the
+    /// profile's own key.
+    pub(super) fn facts_name_another_device_id(&mut self) {
+        self.facts_device_id = id(NEW_DEVICE + 1);
     }
 
     /// The tail over this scene's node.
@@ -247,12 +247,48 @@ impl Scene {
         .await
     }
 
+    /// As [`Scene::publish_to`], on `clock` (the first refusal at another node
+    /// and its 24 hours are on the clock of the call).
+    pub(super) async fn publish_to_at(
+        &self,
+        node: &Node,
+        node_address: &str,
+        one_time_prekeys: usize,
+        clock: &dyn pigeon_platform::clock::Clock,
+    ) -> Result<PublishedKeys, PublishKeysError> {
+        publish_through(
+            &mut DirectoryClient::new(node.clone()),
+            node_address,
+            &self.facts(),
+            &self.profile,
+            one_time_prekeys,
+            clock,
+        )
+        .await
+    }
+
+    /// A second node that serves the list at `version` that lists the new
+    /// device, and has seen no other request.
+    pub(super) async fn other_node_listing(&self, version: u64) -> Node {
+        let other = Node::new(b"another node");
+        DirectoryClient::new(other.clone())
+            .publish_record_proto(
+                RecordKind::DeviceList,
+                self.list(version, false),
+                crate::port::SendPermit::for_test(),
+            )
+            .await
+            .unwrap();
+        other.clear();
+        other
+    }
+
     /// The account of the seed as the new device.
     pub(super) fn new_device_account(&self) -> Account {
         Account::for_device(
-            Seed::from_provisioning(SEED_TEXT).unwrap(),
+            crate::test_seed::from_provisioning(SEED_TEXT).unwrap(),
             id(NEW_DEVICE),
-            self.profile.device().registration_id(),
+            self.profile.signer().registration_id(),
         )
     }
 
@@ -292,7 +328,11 @@ impl Contact {
     /// The node serves this contact's `IdentityDoc`.
     pub(super) async fn publish_identity_doc_to(&self, node: &Node) {
         DirectoryClient::new(node.clone())
-            .publish_record(RecordKind::IdentityDoc, self.doc_bytes.clone())
+            .publish_record_proto(
+                RecordKind::IdentityDoc,
+                self.doc_bytes.clone(),
+                crate::port::SendPermit::for_test(),
+            )
             .await
             .unwrap();
     }
@@ -300,7 +340,7 @@ impl Contact {
 
 pub(super) fn contact() -> Contact {
     let account = Account::from_seed_bytes(
-        &b"contactcontactcontactcontactcontactcontactcontactcontactcontact0123"[..64],
+        pigeon_crypto::mothers::provisioning_c(),
         RegistrationId::generate(),
     )
     .unwrap();
@@ -354,5 +394,11 @@ pub(super) async fn sealed_for(scene: &Scene, text: &[u8]) -> Vec<u8> {
         &contact.list_bytes,
     )
     .unwrap();
-    conversation.seal_from_device(text, &sending).unwrap()
+    conversation
+        .seal_from_device(
+            &OutgoingPayload::text(text),
+            SizeClass::MailboxPut,
+            &sending,
+        )
+        .unwrap()
 }

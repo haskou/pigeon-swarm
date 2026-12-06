@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the outbox tests share: devices of two accounts with real verified
+//! device lists, their session addresses and a builder of queued copies.
+
+use pigeon_core::outbox::MessageId;
+use pigeon_core::outbox::settings::{OutboxSettings, OutboxValues};
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::seed::Seed;
+use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
+use pigeon_store::database::Database;
+use pigeon_store::error::StoreError;
+use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in};
+
+pub(crate) const SEED_A: &[u8] =
+    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub(crate) const SEED_B: &[u8] =
+    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+
+pub(crate) const SEED_C: &[u8] =
+    b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+
+/// The clock of the tests, in unix seconds.
+pub(crate) const NOW: u64 = 1_800_000_000;
+
+/// The account of `seed`.
+pub(crate) fn account(seed: &[u8]) -> AccountId {
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    *RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .account_id()
+}
+
+/// The session address of device `id` holding `key` in the account of `seed`,
+/// from a real verified `DeviceList`.
+pub(crate) fn address(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> SessionRecordAddress {
+    SessionRecordAddress::of(&crate::shared::remote_device(seed, id, key)).unwrap()
+}
+
+/// The prefix that holds every address of `key` in the account of `seed`.
+pub(crate) fn key_prefix(seed: &[u8], key: &DeviceAuthPublicKey) -> SessionRecordKeyPrefix {
+    SessionRecordKeyPrefix::of(&account(seed), key)
+}
+
+/// A fresh device key.
+pub(crate) fn key() -> DeviceAuthPublicKey {
+    pigeon_crypto::mothers::device_auth_public_key()
+}
+
+/// The id made of two bytes, so a test can queue hundreds of distinct copies.
+pub(crate) const fn id(high: u8, low: u8) -> MessageId {
+    let mut bytes = [0xEE; 16];
+    bytes[0] = high;
+    bytes[1] = low;
+    MessageId::from_bytes(bytes)
+}
+
+/// A mailbox copy of `id`, queued at `at`, with a blob of three bytes.
+pub(crate) fn copy(id: MessageId, at: u64) -> QueuedCopy {
+    QueuedCopy::new(id, at, Route::Mailbox { network: vec![1] }, vec![1, 2, 3]).unwrap()
+}
+
+/// A mailbox copy of `id` with a blob of `len` bytes.
+pub(crate) fn copy_of_len(id: MessageId, at: u64, len: usize) -> QueuedCopy {
+    QueuedCopy::new(id, at, Route::Mailbox { network: vec![1] }, vec![0x5A; len]).unwrap()
+}
+
+/// The settings of the defaults with `change` applied.
+pub(crate) fn settings(change: impl FnOnce(&mut OutboxValues)) -> OutboxSettings {
+    let mut values = OutboxValues::default();
+    change(&mut values);
+    OutboxSettings::new(values).unwrap()
+}
+
+/// Queues `copy` for `address` in a transaction of its own.
+pub(crate) fn enqueue(
+    database: &Database,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    copy: &QueuedCopy,
+) -> Result<(), StoreError> {
+    database.transaction(|transaction| enqueue_in(transaction, settings, address, copy))
+}
+
+/// How many queued rows the database holds.
+pub(crate) fn queued_rows(database: &Database) -> usize {
+    database.names_with_prefix("outbox.q.v1.").unwrap().len()
+}
+
+/// How many finished records the database holds.
+pub(crate) fn finished_rows(database: &Database) -> usize {
+    database.names_with_prefix("outbox.t.v1.").unwrap().len()
+}

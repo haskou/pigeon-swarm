@@ -33,7 +33,7 @@ pub const ADAPTER_PACKAGE: &str = "pigeon-crypto";
 pub const ADAPTER_ENTRY: &str = "src/lib.rs";
 
 /// The library root of the adapter package, relative to the repository root. The adapter folder is the
-/// `keys` folder next to it (PS-785 A2).
+/// `keys` folder next to it.
 pub const ADAPTER_ROOT_FILE: &str = "crates/crypto/src/lib.rs";
 
 /// What the driver learned about the unit it compiles.
@@ -50,7 +50,7 @@ pub struct UnitFacts<'a> {
 /// [`ADAPTER_PACKAGE`], the entry is [`ADAPTER_ENTRY`], and the root file is `root`/[`ADAPTER_ROOT_FILE`].
 /// Every other unit is outside, whatever its crate name or its folders are called: a test, example or
 /// bench named like the library, or another package with a `keys` folder, must not be taken for the
-/// adapter (SL-PS796 round 2, finding 1).
+/// adapter.
 #[must_use]
 pub fn is_adapter_unit(unit: &UnitFacts<'_>, base: &Path, root: &Path) -> bool {
     unit.package == ADAPTER_PACKAGE

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal of a profile that kept no list of its own (ADR 0025 2.8.4, the
-//! recovery paragraph; card PS-733 rework). Such a profile is removed only on
+//! recovery paragraph). Such a profile is removed only on
 //! two facts: the record that a recovery made it, and a verified served list
 //! that does not list its key. The profile of a linked new device or of a first
 //! device also keeps no list for a while, so neither fact alone is enough.
 //! Seeds, keys, records and signatures are real; only the transport is a
 //! double.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::profile::environment::ProfileEnvironment;
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, identity_records::device_list::DeviceSet};
 
 use super::*;
@@ -15,11 +17,11 @@ use crate::{
     recovery::{Finish, GateResult, Removal},
 };
 
-const PASSWORD: &[u8] = b"a password for the leftover tests";
+pub(super) const PASSWORD: &[u8] = b"a password for the leftover tests";
 
 /// A `DeviceList` of the account of `SEED` at `version` with these (id, key)
 /// pairs listed.
-fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
+pub(super) fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
     let mut devices = DeviceSet::new();
     for (device_id, key) in entries {
         devices.add(id(*device_id), *key).unwrap();
@@ -37,25 +39,22 @@ fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
     .unwrap()
 }
 
-fn other_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
-}
-
-/// A candidate that found the account with the first device listed.
-async fn candidate() -> RecoveryCandidate {
-    let (doc, list) = records(SEED, 1, &[1]);
-    let node = OneNode::answering(vec![record(doc), record(list)]);
-    begin(&node, SEED).await.unwrap()
+pub(super) fn other_key() -> DeviceAuthPublicKey {
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// The profile a recovery creates for device 2 (`activate` does the same).
-fn recovery_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile) {
+pub(super) fn recovery_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile) {
     let path = directory.path().join("profile.db");
-    let seed = Seed::from_provisioning(SEED.as_bytes()).unwrap();
-    let profile = Profile::create_with_seed_as_device(&path, PASSWORD, &seed, id(2)).unwrap();
+    let seed = crate::test_seed::from_provisioning(SEED.as_bytes()).unwrap();
+    let profile = Profile::create_with_seed_as_device(
+        &path,
+        PASSWORD,
+        &seed,
+        id(2),
+        &crate::profile::environment::ProfileEnvironment::for_open(),
+    )
+    .unwrap();
     (path, profile)
 }
 
@@ -63,13 +62,19 @@ fn recovery_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profi
 /// device, for example), with the same id.
 fn other_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile) {
     let path = directory.path().join("profile.db");
-    let profile =
-        Profile::open_or_create_as_device(&path, PASSWORD, SEED.as_bytes(), id(2)).unwrap();
+    let profile = Profile::open_or_create_as_device_in(
+        &path,
+        PASSWORD,
+        SEED.as_bytes(),
+        SdkDeviceId::from_crypto(id(2)),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap();
     (path, profile)
 }
 
-fn own_key(profile: &Profile) -> DeviceAuthPublicKey {
-    profile.device().auth_key().public_key().unwrap()
+pub(super) fn own_key(profile: &Profile) -> DeviceAuthPublicKey {
+    profile.signer().public_key().unwrap()
 }
 
 async fn finish_over(connector: &OneNode, path: &std::path::Path) -> Result<Finish, RecoveryError> {

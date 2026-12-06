@@ -23,17 +23,98 @@ warm, plus the flows.
 
 | Flow | Script | What it runs |
 | --- | --- | --- |
-| `skeleton` (PS-016) | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
-| F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
-| F08a (PS-026, PS-692) | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2, PS-684) is pending |
+| `skeleton` | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
+| F01 | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
+| F08a | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2) is pending |
+| F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
+| F06 | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
+| F07 | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
+| F29 | `flows/f29_add_contact_by_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs` against a real node: a handle is found by its full suffix, added as a contact from the entry, the safety number is equal on both sides and a wrong number does not verify; a handle that is not published, mistyped or withdrawn finds nothing; no CLI step; not part of `harness/run.sh` |
+| F30 | `flows/f30_rename_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f30_rename_handle.rs` against a real node: a rename withdraws the old name, publishes the new one and keeps a verified contact verified; a second rename inside 24 hours, a full name key and a reserved name are refused; no CLI step; not part of `harness/run.sh` |
+| F31 | `flows/f31_publish_handle_states/run.sh` | the SDK test `crates/libp2p-client/tests/it/f31_publish_handle_states.rs` against a real node: the three publication states and what a lookup by full handle and a search by name find in each; a full name key refuses a third account; no CLI step; not part of `harness/run.sh` |
 
-`harness/run.sh` runs all three. F08a reuses F01's functions under its own prefix
+`harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
-`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06
-(`flows/f06_link_device`) is a cargo test with its own `run.sh`, not part of
-`harness/run.sh`.
+`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06 and F07
+(`flows/f06_link_device`, `flows/f07_revoke_device`) are cargo tests with their
+own `run.sh`, not part of `harness/run.sh`; each `run.sh` runs its SDK test through
+`harness/sdk_flow.sh` (in `./dev`) and then its `cli.sh` on the host (Docker and python3), and fails when
+either fails (see "Flows F06 and F07 through the CLI").
 
-## Flow F01: create an identity, capture its traffic (PS-022, PS-407)
+## v1 flows (each with its e2e test in `e2e/flows.yaml`)
+
+| ID | Flow |
+|---|---|
+| F01 | Create an identity on a node that allows it |
+| F02 | A node refuses to create the identity; it is created on another node and then enters the first one |
+| F03 | Enter another node of the same network and see the same state |
+| F04 | Unlock with password + factor; a wrong factor fails |
+| F05 | Change the local password |
+| F06 | Link a device with a link code (a QR in the client, pasted text in the CLI) and confirm the account number |
+| F07 | Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys |
+| F08a | Recover the identity with the seed on a new device |
+| F08b | Recover the account state and history on a new device |
+| F09 | Verify the fingerprint; a change of a verified identity blocks sending |
+| F10 | Claim a node with the first-start code |
+| F11 | Configure the node from the UI; a value locked by the file cannot be changed |
+| F12 | A node joins and leaves the public network |
+| F13 | Create a private network |
+| F14 | A node requests to join a private network and is approved by threshold |
+| F15 | Add and remove administrators with quorum; an operation without quorum is rejected |
+| F16 | Expel a node and rotate the key; the expelled node cannot get back in |
+| F17 | An identity enters a private network according to its policy |
+| F18 | A client sees only the node ∩ identity intersection, with a notice of the unavailable networks |
+| F19 | Propagation between networks by the client |
+| F20 | Propagation by bridge node; with the bridge disabled, nothing propagates |
+| F21 | Quota full: explicit rejection and retry on another node |
+| F22 | A swarm node goes down and the swarm repairs itself |
+| F23 | A Node.js bot creates its identity, connects and receives events |
+| F24 | The web serves the same UI: smoke test of flows F01 and F06 |
+| F25 | A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay |
+| F26 | A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache |
+| F27 | The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them |
+| F28 | The network switches from full replication to k copies as it grows, and back as it shrinks, without losing data (T reduced in the test configuration) |
+| F29 | Add a contact by full handle: the lookup finds only a published handle, the safety number of the new contact matches on both sides and a wrong number does not verify |
+| F30 | Rename the handle once per 24 hours: a verified contact stays verified, the old name is withdrawn and a second rename inside 24 hours is refused |
+| F31 | Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account |
+
+CI fails if a flow has no test or if a test does not correspond to any flow.
+
+Flow F07 (`f07_revoke_device`) revokes the second device of an account behind the password-or-presence gate and then runs the due rotation of the remaining devices on a manual clock; its last step is the DENIED case of §7.3: a `Put` signed with the mailbox write key that the revoked device holds is refused with `DENIED` once a node holds registration version + 1 (§4.5.7), while the same `Put` before the rotation is accepted.
+
+Flows F29 to F31 (`f29_add_contact_by_handle`, `f30_rename_handle`, `f31_publish_handle_states`) are modules of the `it` test binary of
+`pigeon-libp2p-client` at the SDK level, with no CLI step and no container: each `run.sh` is one call of the shared runner `harness/sdk_flow.sh`, which builds the node (`just node-prebuild`)
+inside `./dev` and runs its module against real `pigeon-node` processes on the loopback address, with real accounts and
+every call on the owned `Handle`. The same runner serves the SDK step of F06 and F07 with the name of their own test binary as a second argument. They have no variables; passwords and safety numbers are never in an argument. F30 runs the
+renaming account on a manual clock that starts 25 hours behind, because the node reads the real clock.
+
+## Flows F06 and F07 through the CLI
+
+`flows/f06_link_device/cli.sh` and `flows/f07_revoke_device/cli.sh` are the CLI step
+of the two flows: the real `pigeon-cli` image against a real `pigeon-node` image on
+an internal Docker network (no relay, no published port), the same pattern as F01
+(prefixed names, the digest check of the images, the tcpdump sidecar, a canary
+scan after planted controls). They reuse F01's functions, and F07 sources F06's
+`flow.sh`, `link.sh` and `scan.sh` as a library. The two devices of an account live on two volumes (`<prefix>-profile`,
+`<prefix>-newdev`), the public contact cards on a third. Every answer is typed
+only after the script compared the two screens; the linking code and the passwords
+go by standard input, never by argument or environment. A run publishes three
+linking codes (F06), under the limits of spec 3.8.12 LV2, and makes new node
+volumes each time.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2E_F06_PREFIX` | `pigeon-f06` | name prefix of the containers, volumes and network of F06's CLI step |
+| `E2E_F07_PREFIX` | `pigeon-f07` | the same for F07's |
+
+The other variables of F01 apply (`E2E_SKIP_BUILD`, `E2E_ALLOW_STALE_IMAGES`, `E2E_IMAGE`, `E2E_CLI_IMAGE`,
+`E2E_ARTIFACTS`, `E2E_RUN_ID`, `E2E_CAPTURE_GRACE`). Use a `pigeon-<name>-...`
+prefix of your own when you run one by hand. The rotation of the mailbox write keys after a
+revocation is proven by the SDK test of F07 (`crates/libp2p-client/tests/f07_revoke_device/
+rotation.rs`), not by the CLI step, which shows only that `devices` names the
+network whose rotation is not finished.
+
+## Flow F01: create an identity, capture its traffic
 
 `flows/f01_create_identity/run.sh` runs the flow alone; `harness/run.sh` runs the
 same functions. The flow is split by responsibility, all in
@@ -44,6 +125,8 @@ same functions. The flow is split by responsibility, all in
 canary scan), `assertions.sh` (what the runs must show), `parse.sh` (pure,
 docker-free functions) with `parse-buggy.sh` and `selftest.sh`. The harness
 selftest runs the AND-OR scan over every `.sh` of every flow directory.
+The canary scan that the skeleton flow and F01 to F09 share (`scan_place`, `scan_control`,
+`collect_run_output`) lives once in `harness/flow_scan.sh`; each flow's `scan.sh` keeps only its patterns, plants and places.
 
 The flow owns a node that takes new identities for the network
 `public`, its own internal network (Docker picks a free subnet), and a `tcpdump`
@@ -74,7 +157,7 @@ collide (the subnet is picked by Docker, the artifacts directory name ends with
 the prefix). A run whose names already exist exits 2 before it creates anything,
 and its cleanup removes only what it created itself (`F01_OWNED`; it returns 1 and the run fails when a removal fails, and the harness teardown check also looks the flow's names up, `f01_leftover_count`), so a run that
 lost a race for a name never deletes the resources of the run that won it. Use
-`pigeon-<card>-...` when you run it by hand, as the handbook asks.
+a `pigeon-<name>-...` prefix of your own when you run it by hand.
 
 **Self-test, by name.** `flows/f01_create_identity/selftest.sh` is docker-free
 (one temporary directory). `selftest.sh --control` loads `parse-buggy.sh`, whose
@@ -84,7 +167,7 @@ lost a race for a name never deletes the resources of the run that won it. Use
 by a case of the group of that name; 3 and the names when one slipped through; 0
 when nothing failed. `run.sh` of both kinds runs it first and refuses anything but 1.
 
-## Images are built from this tree (PS-407)
+## Images are built from this tree
 
 `f01_images_prepare` (in `setup.sh`, used by both `run.sh`) builds the node and CLI
 images and labels them `dev.pigeon.e2e.inputs-sha256=<digest>`: the SHA-256 over
@@ -101,9 +184,7 @@ after each build and the run stops if the inputs changed meanwhile. With
 label equals the digest of the tree being tested; otherwise the run exits 2 naming
 both digests. `E2E_ALLOW_STALE_IMAGES=1` turns the refusal into a warning. A
 digest and not a clock: a fully cached rebuild keeps its old creation time but
-gets the new label, and BSD and GNU `date` parse timestamps differently. The
-2026-10-25 images had no label and no `recover`; they gave 8 false F01 failures
-with `E2E_SKIP_BUILD=1` before this check.
+gets the new label, and BSD and GNU `date` parse timestamps differently.
 
 ## Topology (`compose.yml`)
 
@@ -117,10 +198,11 @@ All containers except `tcpdump` run as uid 65532, `read_only: true`,
 `cap_drop: ALL`, `no-new-privileges`, with one writable mount (`/data`). The
 network `pigeon-e2e-swarm` (10.231.77.0/24, override with `E2E_SUBNET`) is
 `internal: true`: no route to the Internet, no published ports. The fixed name
-lets later cards attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
+lets other tools attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
 
 Node configuration (`crates/node/src/config.rs`): every node and the `dht` listen
-on `tcp/4001` and `udp/4001/quic-v1` (`PIGEON_LISTEN`); the image sets
+on `tcp/4001` only (`PIGEON_LISTEN`; the harness fails on any other listen
+address, see "Checks the harness runs"); the image sets
 `PIGEON_DATA_DIR=/data`. A libp2p peer id is random per start, so the harness
 starts `dht` first, reads its `LISTEN /ip4/<dht ip>/tcp/4001/p2p/<id>` line from
 stdout and starts the nodes with `PIGEON_PEERS` set to it. The `dht` has the
@@ -136,21 +218,46 @@ after all checks), `healthy` (real mode: required, see "Health"), numeric non-ro
 NAMED volume on `/data`, rw; an anonymous volume, a 64-hex name, fails), an
 empty `HostConfig.Tmpfs` (compose `tmpfs:` is reported there and never in
 `.Mounts`, so the mount check alone cannot see it), only the swarm network, no
-process with uid 0. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
+process with uid 0. Listen surface: `PIGEON_LISTEN` of every node container
+(the compose nodes and the nodes of the skeleton, F01 and F08a flows) is set and
+every entry is `/ip4|ip6/<address>/tcp/<port>`, and in real mode the whole stdout of
+each of them, from `docker logs <container>`, holds only
+`LISTEN /ip4|ip6/<address>/tcp/<port>/p2p/<id>` lines (`ck_listen_env_tcp_ok`,
+`ck_tcp_listen_ok`; selftest groups `listen_env` and `tcp_listen`). The compose nodes
+are read again after the flows, so a listener that reports late is seen; the flows read
+their own nodes before removing them. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
 containers: no volume shared; network internal. Capture: `capture.pcap` has a
 valid pcap header and holds IP packets between containers (in real mode: the
 nodes dialling the `dht`). After `down -v`, teardown must leave nothing, looked
 up by compose label, by name, by image ancestor, by the volume names the
-containers used, and as any dangling volume that did not exist at all when the
-run started. That last computation is one sourced function, `volume_leaks`
-(`harness/checks.sh`): `run.sh` hands it the raw `docker volume ls -q` taken
-before the run and the raw `docker volume ls -q -f dangling=true` taken after
-teardown, and it prints the leaked names (exit 0 none, 1 leaks, 2 malformed
-input such as an error message in the listing). The baseline is every volume
-present before the run, so a volume that was in use before and turned dangling
-during it is ignored; a baseline of dangling volumes only would report it, and
-the selftest group `volume_leaks` holds that case with a planted twin in
-`checks-buggy.sh`. Nothing is ever removed. The Docker daemon is shared: if another card creates a container
+containers used, and as any harness dangling volume that did not exist at all
+when the run started. That last computation is one sourced function,
+`volume_leaks` (`harness/checks.sh`): `run.sh` hands it the raw `docker volume
+ls -q` taken before the run and, taken after teardown, the raw
+`docker volume ls -q -f dangling=true -f label=<label>`, the raw
+`docker volume ls -q -f dangling=true` and the run prefixes, and it prints the leaked names (exit 0
+none, 1 leaks, 2 malformed input such as an error message in the listing).
+Label rule: every volume the harness creates carries one fixed label,
+`E2E_VOLUME_LABEL` (`pigeon.e2e=harness`, set in `harness/checks.sh`): the
+volumes of `compose.yml` get it from the `x-volume` anchor, and every explicit
+`docker volume create` of a flow passes `--label "$E2E_VOLUME_LABEL"`. Two
+selftest groups keep the rule from rotting: `volume_creates` reads the live text
+of every `e2e/**/*.sh` and refuses a create without the label (a label only in a
+comment does not count; zero creates found is refused), and `compose_volumes`
+refuses a `compose.yml` volume that is not `<name>: *volume` or an anchor
+without the label line. A leak is a new dangling volume that is labelled; or
+anonymous (a 64-hex-digit name: an image `VOLUME` line made it, and it cannot
+carry the harness label); or named with one of the run's own prefixes
+(`<prefix>-*` or `<prefix>_*` for the compose project and the prefix of every
+flow), which covers an implicit create by `-v name:/x` or `--mount`. Any other
+named volume belongs to another process on the shared Docker daemon (a build's
+`pigeon-target-psNNNN` volume, created while a run is in progress) and is ignored.
+The baseline is every volume present before the run,
+so a volume that was in use before and turned dangling during it is ignored too;
+a baseline of dangling volumes only would report it, and the selftest group
+`volume_leaks` holds that case, the labelled leak, the anonymous leak, the prefix leak and the
+unlabelled named volume of another process with a planted twin in `checks-buggy.sh`. Nothing is
+ever removed. The Docker daemon is shared: if another process creates a container
 during the run and removes it without `-v`, its anonymous volume is new and
 dangling, and the final check fails loudly (it names the volumes and removes
 none); re-run when the daemon is quiet.
@@ -263,8 +370,7 @@ What the harness asserts in **real** mode (`ck_health_ok`, `ck_healthcmd_ok`
 in `harness/checks.sh`, wired in `run.sh`):
 
 * every service reports `healthy`. A container without any healthcheck (docker
-  prints no health status) **fails** the run; before this check an absent
-  healthcheck was skipped;
+  prints no health status) **fails** the run;
 * the healthcheck is exactly `["CMD","/usr/local/bin/pigeon-node","health"]`,
   so `healthy` cannot come from `CMD true` or a shell form;
 * negative control: `docker exec node1 pigeon-node --data-dir /nonexistent health`
@@ -273,7 +379,7 @@ in `harness/checks.sh`, wired in `run.sh`):
 
 Selftest groups `health` and `healthcmd` hold the cases (empty, `starting`,
 `unhealthy`, lookalikes, shell forms, wrong binary, extra arguments);
-`checks-buggy.sh` plants the old behaviour (empty status passes, substring
+`checks-buggy.sh` plants a permissive matcher (empty status passes, substring
 match) and a substring command match, and `selftest.sh --control` must catch
 them. In **stub** mode there is no node to ask: `run.sh` exports
 `E2E_HEALTH_DISABLE=true`, which turns the compose healthcheck off, and an empty
@@ -284,10 +390,10 @@ The unit and process tests of the command itself are in `crates/node`
 running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 (with `E2E_KEEP=1`).
 
-## Skeleton flow: two CLIs, one mailbox, a canary (PS-016)
+## Skeleton flow: two CLIs, one mailbox, a canary
 
 `e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
-`docs/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
+`e2e/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
 least 2 nodes. The nodes of `compose.yml` accept new mailboxes
 (`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` does not.
 
@@ -296,30 +402,30 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    is non-root with a read-only root; its writable paths are `/share` (the public
    contact card) and `/profile` (the profile, below). Both exist in the image
    owned by uid 65532, so a fresh named volume mounted there is writable.
-2. The harness draws a random payload (`PS016-CANARY-...`) and two random profile
+2. The harness draws a random payload (`SKELETON-CANARY-...`) and two random profile
    passwords, and starts a node of its own that takes new identities
-   (`pigeon-ps016-idnode`, memory-only `/data`; the mailbox nodes of the harness
+   (`pigeon-skeleton-idnode`, memory-only `/data`; the mailbox nodes of the harness
    do not). Each CLI makes its account and profile with `create-identity` on it:
    the harness types the password and retypes the asked seed group, and keeps the
    seed shown on standard output (the two seeds are the test keys). The profile
    keeps the seed sealed in itself, so `send` and `receive` open it with the
-   password alone and read no seed (PS-698). The payload, the passwords and the
+   password alone and read no seed. The payload, the passwords and the
    seeds live in shell variables only (the seeds also in the `create-*` output
    files, which are outside the scanned places) and reach the CLI containers on
    standard input, never as a file in a scanned place, an argument or an
    environment variable. The CLIs keep the keys in memory for one run; the only
    thing that reaches a disk is the profile (below).
-3. CLI `b` (container `pigeon-ps016-cli-b`, on node2) registers a mailbox
+3. CLI `b` (container `pigeon-skeleton-cli-b`, on node2) registers a mailbox
    (challenge, proof of possession), writes its public contact card to the
-   volume `pigeon-ps016-share` and waits. CLI `a` (on node1) reads the card
+   volume `pigeon-skeleton-share` and waits. CLI `a` (on node1) reads the card
    through a read-only mount, starts a libsignal session from the card's prekey
    bundle and stores the padded, encrypted blob in `b`'s mailbox. How the card
    travels (a shared volume) is the out-of-band channel of the skeleton; node
-   discovery through the DHT is a later card. The card names node2, so `a`
+   discovery through the DHT is not built yet. The card names node2, so `a`
    writes to node2 directly and replication between nodes is not exercised.
-   **What the profile writes** (PS-392, `docs/guide/cli.md` section "The
-   profile"): each CLI gets its own named volume, `pigeon-ps016-profile-a` and
-   `pigeon-ps016-profile-b`, mounted at `/profile` (`--memory 768m`: the password
+   **What the profile writes** (`docs/guide/cli.md` section "The
+   profile"): each CLI gets its own named volume, `pigeon-skeleton-profile-a` and
+   `pigeon-skeleton-profile-b`, mounted at `/profile` (`--memory 768m`: the password
    takes 256 MiB of Argon2). A profile is two files and nothing else:
    `<name>.db` (a `SQLCipher` database with the registration id, the device
    authentication key and the seed, sealed) and `<name>.db.rootkey` (the database
@@ -339,7 +445,7 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    the real scans, a **control** plants a copy of each canary in each of the four
    places and the scan must find it (exit 1); a scan that cannot is a failed run.
    The profile place is planted for real: a seed is written into a throwaway
-   volume (`pigeon-ps016-profile-control`, owned by uid 65532, written by a
+   volume (`pigeon-skeleton-profile-control`, owned by uid 65532, written by a
    no-network helper) and collected exactly like the real profile volumes.
    The scan itself is `canary_scan` in `harness/canary.sh`: exit 0 clean, 1 hit,
    2 "nothing proven" (no paths, a missing path, an empty or too short pattern,
@@ -367,7 +473,7 @@ the last run. Node volumes disappear at `down -v`; a test that needs to scan
 them must do it before teardown (`E2E_KEEP=1` leaves the stack up). A canary
 scan is `grep -a -F -f canaries.txt capture.pcap` (also search hex and base64
 forms of each canary). `e2e/.gitignore` keeps `artifacts/` and `.cache/` out
-of any future git; there is no git yet.
+of git.
 
 ## Environment
 
@@ -389,11 +495,11 @@ of any future git; there is no git yet.
 | `E2E_HEALTH_DISABLE` | `false` | set to `true` by `run.sh` in stub mode only: switches the compose healthcheck off |
 | `E2E_DHT_CONDITION` | `service_healthy` | `depends_on` condition of the nodes on `dht`; `run.sh` sets `service_started` in stub mode only (no healthcheck there) |
 
-Ad-hoc containers and the share volume of the skeleton flow are named `pigeon-ps016-*` and removed by the flow (also on failure, from the teardown trap). The F01 flow's are named `$E2E_F01_PREFIX-*` (see "Flow F01").
+Ad-hoc containers and the share volume of the skeleton flow are named `pigeon-skeleton-*` and removed by the flow (also on failure, from the teardown trap). The F01 flow's are named `$E2E_F01_PREFIX-*` (see "Flow F01").
 
 Only one run at a time (single-flight): project name `pigeon-e2e`, network and
 subnet are fixed, and `run.sh` refuses to start when the project exists. Ad-hoc
-containers the harness starts itself are named `pigeon-ps013-*`. The Docker VM
+containers the harness starts itself are named `pigeon-clicopy-*`, `pigeon-sockgid-*` and `pigeon-pcapread-*`. The Docker VM
 has ~3.9 GiB: check `docker ps` before a heavy build.
 
 ## Risks

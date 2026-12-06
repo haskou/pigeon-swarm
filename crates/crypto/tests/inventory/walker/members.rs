@@ -30,9 +30,8 @@ pub(super) struct InherentImpl {
 
 /// The impl's own parameters and bounds, appended to every member line
 /// (` in impl<T:Clone> where T:Send`): the self type `W<T>` alone does not
-/// say which `T` the methods exist for, so a changed bound changes the line
-/// (PS-145). Empty for an impl without generics, so those lines read as
-/// before.
+/// say which `T` the methods exist for, so a changed bound changes the line.
+/// Empty for an impl without generics, so those lines carry no suffix.
 pub(super) fn inherent_impl_suffix(generics: &Generics) -> String {
     let parameters = compact(generics);
     let where_clause = compact(&generics.where_clause);
@@ -91,7 +90,7 @@ impl Walker {
     ///
     /// The trait fixes the method and constant signatures, but the impl picks
     /// its associated types (`type Item = ..`), which reach callers through
-    /// `<S as Iterator>::Item` (SL-PS134). So the associated types go into the
+    /// `<S as Iterator>::Item`. So the associated types go into the
     /// impl line, and every member's types are watched like a public signature
     /// when the impl is surface.
     pub(super) fn trait_impl_members(

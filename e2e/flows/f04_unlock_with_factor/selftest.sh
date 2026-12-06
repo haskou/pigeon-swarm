@@ -22,8 +22,12 @@ fail() { FAILED=$((FAILED + 1)); }
 log() { :; }
 # shellcheck source=../../harness/canary.sh
 . "$HERE/../../harness/canary.sh"
+# shellcheck source=../../harness/flow_scan.sh
+. "$HERE/../../harness/flow_scan.sh"
 # shellcheck source=scan.sh
 . "$HERE/scan.sh"
+# shellcheck source=assertions.sh
+. "$HERE/assertions.sh"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/e2e-f04-selftest.XXXXXX") || { echo "selftest: mktemp failed (reason above)" >&2; exit 2; }
 trap 'rm -rf "$WORK"' EXIT
@@ -187,8 +191,9 @@ run f04_raw_scan "$(printf '%s' "$NUL_NEWLINE_HEX" | tr 'a-f' 'A-F')" "$WORK/raw
 expect "a raw scan of an upper-case value proves nothing" 2 "" "$RC" "$OUT"
 
 # ---- the raw scan inside the scan and its control -------------------------
-# f04_scan_place and f04_raw_control, driven with the real canary scan, so a place
-# that skips the raw search, or a control that cannot fire, is caught here.
+# scan_place (with the T1 search of f04_item_scan as its SCAN_EXTRA) and
+# f04_raw_control, driven with the real canary scan, so a place that skips the raw
+# search, or a control that cannot fire, is caught here.
 SCAN_VALUE=00112233445566770a8899aabbccddee00112233445566778899aabbccddee0a
 F01_DIR="$WORK/scan-dir"; F01_TMP="$WORK/scan-tmp"
 mkdir -p "$F01_DIR" "$F01_TMP" "$WORK/place-leak" "$WORK/place-clean"
@@ -196,21 +201,22 @@ printf 'a-pattern-of-sixteen-bytes-or-more\n' >"$WORK/place-patterns"
 { printf 'dump\000'; f04_raw_bytes "$SCAN_VALUE"; printf '\n'; } >"$WORK/place-leak/dump.bin"
 printf 'clean\n' >"$WORK/place-clean/clean.txt"
 F04_ITEM_VALUE=$SCAN_VALUE
+SCAN_RAW_PATTERNS=""; SCAN_EXTRA=f04_item_scan
 PASSES=0; FAILED=0
-f04_scan_place T place-leak "$WORK/place-patterns" "$WORK/place-leak" 2>/dev/null
+scan_place T place-leak "$WORK/place-patterns" "$WORK/place-leak" 2>/dev/null
 CASES=$((CASES + 1))
 if [ "$PASSES" -ne 0 ] || [ "$FAILED" -ne 1 ]; then
   FAILS=$((FAILS + 1)); echo "selftest: FAIL a place that holds the raw T1 value fails its scan ($PASSES passed, $FAILED failed)" >&2
 fi
 PASSES=0; FAILED=0
-f04_scan_place T place-clean "$WORK/place-patterns" "$WORK/place-clean" 2>/dev/null
+scan_place T place-clean "$WORK/place-patterns" "$WORK/place-clean" 2>/dev/null
 CASES=$((CASES + 1))
 if [ "$PASSES" -ne 1 ] || [ "$FAILED" -ne 0 ]; then
   FAILS=$((FAILS + 1)); echo "selftest: FAIL a clean place passes its scan ($PASSES passed, $FAILED failed)" >&2
 fi
 F04_ITEM_VALUE=""
 PASSES=0; FAILED=0
-f04_scan_place T place-leak "$WORK/place-patterns" "$WORK/place-leak" 2>/dev/null
+scan_place T place-leak "$WORK/place-patterns" "$WORK/place-leak" 2>/dev/null
 CASES=$((CASES + 1))
 if [ "$PASSES" -ne 1 ] || [ "$FAILED" -ne 0 ]; then
   FAILS=$((FAILS + 1)); echo "selftest: FAIL without a T1 value (flow F05) the scan has no raw search ($PASSES passed, $FAILED failed)" >&2
@@ -221,6 +227,66 @@ f04_raw_control T 2>/dev/null
 CASES=$((CASES + 1))
 if [ "$PASSES" -ne 2 ] || [ "$FAILED" -ne 0 ]; then
   FAILS=$((FAILS + 1)); echo "selftest: FAIL the raw control finds the planted value and not another one ($PASSES passed, $FAILED failed)" >&2
+fi
+
+# ---- the shared scan of flow_scan.sh: controls, raw patterns, collection -------
+# scan_counts <name> <passes> <fails> <command>...: runs the command with `pass` and
+# `fail` counting; it must pass <passes> checks and fail <fails>.
+scan_counts() {
+  sc_name=$1; sc_passes=$2; sc_fails=$3; shift 3
+  PASSES=0; FAILED=0
+  "$@" 2>/dev/null
+  CASES=$((CASES + 1))
+  if [ "$PASSES" -ne "$sc_passes" ] || [ "$FAILED" -ne "$sc_fails" ]; then
+    FAILS=$((FAILS + 1)); echo "selftest: FAIL $sc_name (expected $sc_passes passed and $sc_fails failed, got $PASSES and $FAILED)" >&2
+  fi
+}
+F04_ITEM_VALUE=""; SCAN_RAW_PATTERNS=""; SCAN_EXTRA=""
+mkdir -p "$WORK/ctl-leak" "$WORK/ctl-clean"
+printf 'leak a-pattern-of-sixteen-bytes-or-more\n' >"$WORK/ctl-leak/leak.txt"
+printf 'clean\n' >"$WORK/ctl-clean/clean.txt"
+scan_counts "a control finds a planted text secret" 1 0 scan_control T ctl "$WORK/place-patterns" "$WORK/ctl-leak"
+scan_counts "a control that finds nothing in a planted place fails" 0 1 scan_control T ctl "$WORK/place-patterns" "$WORK/ctl-clean"
+scan_counts "a control with a missing patterns file fails" 0 1 scan_control T ctl "$WORK/no-patterns" "$WORK/ctl-leak"
+scan_counts "a place with a text leak fails" 0 1 scan_place T ctl "$WORK/place-patterns" "$WORK/ctl-leak"
+scan_counts "a place with a missing path fails" 0 1 scan_place T ctl "$WORK/place-patterns" "$WORK/no-such-place"
+# The raw bytes of a key (no text form of them is in the file): only the scan with
+# a raw patterns file sees them, and a raw patterns file that is gone is no scan.
+canary_bytes_patterns_file "$WORK/key-text" "$WORK/key-raw" "$SCAN_VALUE" || { echo "selftest: cannot build the key patterns" >&2; exit 2; }
+scan_counts "without a raw patterns file a place of raw bytes is not seen" 1 0 scan_place T raw "$WORK/key-text" "$WORK/place-leak"
+SCAN_RAW_PATTERNS="$WORK/key-raw"
+scan_counts "with a raw patterns file a place of raw bytes fails" 0 1 scan_place T raw "$WORK/key-text" "$WORK/place-leak"
+scan_counts "with a raw patterns file a clean place passes" 1 0 scan_place T raw "$WORK/key-text" "$WORK/place-clean"
+scan_counts "with a raw patterns file a control finds the raw bytes" 1 0 scan_control T raw "$WORK/key-text" "$WORK/place-leak"
+SCAN_RAW_PATTERNS="$WORK/no-raw-patterns"
+scan_counts "a raw patterns file that is missing fails a clean place" 0 1 scan_place T raw "$WORK/key-text" "$WORK/place-clean"
+SCAN_RAW_PATTERNS=""
+# collect_run_output: both streams go to their places, the docker logs only when
+# asked, and a missing file is refused.
+F01_DIR="$WORK/collect-dir"; F01_TMP="$WORK/collect-tmp"
+mkdir -p "$F01_DIR/run-a" "$F01_TMP"
+for CO_FILE in stdout stderr docker.stdout docker.stderr; do printf '%s\n' "$CO_FILE" >"$F01_DIR/run-a/$CO_FILE"; done
+RC=0; collect_run_output run-a out-place err-place || RC=$?
+CASES=$((CASES + 1))
+if [ "$RC" -ne 0 ] || [ ! -f "$F01_TMP/out-place/run-a.stdout" ] || [ ! -f "$F01_TMP/err-place/run-a.stderr" ] \
+  || [ -e "$F01_TMP/out-place/run-a.docker.stdout" ] || [ -e "$F01_TMP/err-place/run-a.docker.stderr" ]; then
+  FAILS=$((FAILS + 1)); echo "selftest: FAIL collect_run_output copies the two streams and no docker logs (exit $RC)" >&2
+fi
+RC=0; collect_run_output run-a out-place err-place docker || RC=$?
+CASES=$((CASES + 1))
+if [ "$RC" -ne 0 ] || [ "$(cat "$F01_TMP/out-place/run-a.docker.stdout")" != docker.stdout ] || [ "$(cat "$F01_TMP/err-place/run-a.docker.stderr")" != docker.stderr ]; then
+  FAILS=$((FAILS + 1)); echo "selftest: FAIL collect_run_output with docker copies the logs of the container (exit $RC)" >&2
+fi
+rm "$F01_DIR/run-a/docker.stderr"
+RC=0; collect_run_output run-a out-place err-place docker 2>/dev/null || RC=$?
+CASES=$((CASES + 1))
+if [ "$RC" -ne 1 ]; then
+  FAILS=$((FAILS + 1)); echo "selftest: FAIL collect_run_output refuses a run that lacks a docker log (exit $RC)" >&2
+fi
+RC=0; collect_run_output run-none out-place err-place 2>/dev/null || RC=$?
+CASES=$((CASES + 1))
+if [ "$RC" -ne 1 ]; then
+  FAILS=$((FAILS + 1)); echo "selftest: FAIL collect_run_output refuses a run that does not exist (exit $RC)" >&2
 fi
 
 # ---- the flags of the runs and the S3 probe ----------------------------------
@@ -361,6 +427,46 @@ run f04_stream_lacks "$WORK/stream" "device key is wrong"
 expect "a text that is there is not lacking" 1 "" "$RC" "$OUT"
 run f04_stream_lacks "$WORK/missing" "anything"
 expect "a missing stream is not a clean one" 1 "" "$RC" "$OUT"
+
+# ---- the closed list of the PASS lines of a run (f04_missing_passes) -----------
+f04_required_passes >"$WORK/required"
+cp "$WORK/required" "$WORK/required-list"
+CASES=$((CASES + 1))
+if [ "$(grep -c '' "$WORK/required")" -lt 19 ] || [ "$(sort "$WORK/required" | uniq -d | grep -c '')" -ne 0 ]; then
+  FAILS=$((FAILS + 1))
+  echo "selftest: FAIL the required PASS lines are at least 19 and none is listed twice" >&2
+fi
+run f04_missing_passes "$WORK/required"
+expect "a ledger with every required line once is complete" 0 "" "$RC" "$OUT"
+{ cat "$WORK/required"; echo "F04: a line that is not required"; } >"$WORK/ledger-extra"
+run f04_missing_passes "$WORK/ledger-extra"
+expect "a ledger with an extra line is complete" 0 "" "$RC" "$OUT"
+while IFS= read -r required_line; do
+  grep -v -x -F -e "$required_line" "$WORK/required" >"$WORK/ledger-short"
+  run f04_missing_passes "$WORK/ledger-short"
+  expect "a run that did not print '$required_line' is refused and names it" 1 "$required_line (printed 0 times)" "$RC" "$OUT"
+  { cat "$WORK/required"; echo "$required_line"; } >"$WORK/ledger-twice"
+  run f04_missing_passes "$WORK/ledger-twice"
+  expect "a run that printed '$required_line' twice is refused and names it" 1 "$required_line (printed 2 times)" "$RC" "$OUT"
+done <"$WORK/required-list"
+: >"$WORK/ledger-empty"
+run f04_missing_passes "$WORK/ledger-empty"
+CASES=$((CASES + 1))
+if [ "$RC" -ne 1 ] || [ "$(printf '%s\n' "$OUT" | grep -c '')" -ne "$(grep -c '' "$WORK/required")" ]; then
+  FAILS=$((FAILS + 1))
+  echo "selftest: FAIL an empty ledger misses every required line (exit $RC)" >&2
+fi
+run f04_missing_passes "$WORK/no-such-ledger"
+expect "a ledger that cannot be read never passes" 2 "" "$RC" "$OUT"
+# The run writes the ledger from `pass` and asks for the check once after the scan:
+# a run.sh that dropped either would make the closed list decoration.
+CASES=$((CASES + 1))
+# shellcheck disable=SC2016 # the text searched for holds a variable name, not its value
+if [ "$(grep -c -F '>>"$ART/pass-ledger.txt"' "$HERE/run.sh")" -ne 1 ] \
+  || [ "$(grep -c -F 'f04_missing_passes "$ART/pass-ledger.txt"' "$HERE/run.sh")" -ne 1 ]; then
+  FAILS=$((FAILS + 1))
+  echo "selftest: FAIL run.sh writes the ledger of PASS lines and checks the closed list once" >&2
+fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "selftest: $FAILS of $CASES cases failed" >&2

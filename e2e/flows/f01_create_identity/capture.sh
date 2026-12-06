@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F01, traffic capture (PS-407): the tcpdump sidecar of a run, started before
+# Flow F01, traffic capture: the tcpdump sidecar of a run, started before
 # the node and stopped after the last CLI run, and the checks that its pcap holds
 # what a scan can be trusted on. Sourced by flow.sh; functions only. Needs the
 # variables and helpers of flow.sh, `log`, `pass`, `fail`, `die` and `F01_DIR`.
@@ -24,7 +24,7 @@ f01_start_capture() {
   f01_ensure_capture_image
   fc_subnet=$(f01_subnet "$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' "$F01_NETWORK")") \
     || die "F01: the network $F01_NETWORK has no IPv4 subnet to capture"
-  docker volume create "$F01_CAPTURE_VOLUME" >"$F01_DIR/capture-volume-create.log" 2>&1 \
+  docker volume create --label "$E2E_VOLUME_LABEL" "$F01_CAPTURE_VOLUME" >"$F01_DIR/capture-volume-create.log" 2>&1 \
     || { cat "$F01_DIR/capture-volume-create.log" >&2; die "F01: cannot create the capture volume"; }
   f01_own "$F01_CAPTURE_VOLUME"
   docker run -d --name "$F01_CAPTURE" --network host --read-only --cap-drop ALL \

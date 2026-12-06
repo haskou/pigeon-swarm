@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The passes of the key-type lint that no recipe of the justfile makes: the workspace passes, the wasm32 run of the platform crate and the
+# release builds of the two shipped binaries, each alone (the Dockerfile builds `-p pigeon-node` alone, the CLI image `-p pigeon-cli` alone: cargo unifies
+# features per invocation, so code under cfg(not(debug_assertions)) that depends on the feature set of one binary is compiled only by its own build).
+# The product and wasm build rows are in product-runs.tsv. The plan of a run is both tables (`keylint_plan`); the merge stage compares what ran with it.
+# name<TAB>kind<TAB>triple<TAB>profile<TAB>features<TAB>units<TAB>gate. The tuple of a pass is triple|profile|features|units; no two rows may share one.
+# kind: workspace (check_workspace: every unit of every member, driver in judge mode), wasm-platform (check_wasm_platform), release-alone (product_run).
+# gate: `-` (every run) or the packages whose selection runs the row on a card run (comma separated; the gate runs every row).
+workspace-all	workspace	host	dev	all	--workspace --all-targets	-
+workspace-default	workspace	host	dev	default	--workspace --all-targets	-
+workspace-all-release	workspace	host	release	all	--workspace --all-targets	-
+workspace-default-release	workspace	host	release	default	--workspace --all-targets	-
+wasm-platform	wasm-platform	wasm32-unknown-unknown	dev	all	-p pigeon-platform --all-targets	pigeon-platform
+release-node-alone	release-alone	host	release	default	-p pigeon-node	pigeon-node
+release-cli-alone	release-alone	host	release	default	-p pigeon-cli	pigeon-cli

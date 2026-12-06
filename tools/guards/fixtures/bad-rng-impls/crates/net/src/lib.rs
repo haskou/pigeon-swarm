@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture crate (PS-243): a crate with no approved generator site.
+//! Guard fixture crate: a crate with no approved generator site.
 //! `random.rs` is named like the crypto crate's site and must still be refused.
 
 mod only_tests;

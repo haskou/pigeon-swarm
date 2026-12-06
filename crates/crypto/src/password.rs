@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The local password (spec §3.4.1, ADR 0002 section 2.2).
+//! The local password (ADR 0001 section 2.7.2 item 1, ADR 0002 section 2.2).
 //!
-//! # Normalization
+//! Unicode NFKC of the typed text (`unicode-normalization` 0.1.25, Unicode
+//! 17.0.0), streamed into the fixed 1024-byte block; never trimmed, case-folded
+//! or truncated: at most 1024 input bytes and 1 to 1024 normalized bytes, else
+//! [`PasswordError::TooLong`] or [`PasswordError::Empty`].
+//! [`Password::for_set`] also refuses an unassigned, noncharacter or
+//! private-use code point ([`PasswordError::UnassignedCodePoint`]);
+//! [`Password::for_unlock`] never does. No error carries a character, a
+//! position or a length of the input.
 //!
-//! Unicode NFKC (UAX #15) of the typed text, computed by
-//! `unicode-normalization` 0.1.25 (Unicode 17.0.0) as a streaming iterator
-//! straight into the fixed 1024-byte block. Never trimmed, never case-folded,
-//! never truncated: the input is at most 1024 bytes and the normalized result
-//! 1 to 1024 bytes, otherwise [`PasswordError::TooLong`] or
-//! [`PasswordError::Empty`]. [`Password::for_set`] (creating or changing a
-//! password) also refuses any input code point that is unassigned, a
-//! noncharacter or private-use in the pinned Unicode version
-//! ([`PasswordError::UnassignedCodePoint`]); [`Password::for_unlock`] never
-//! does, so a mismatch at unlock is just a wrong password. No error carries a
-//! character, a position or a length of the input.
-//!
-//! # Residues we cannot wipe (ADR 0002 section 2.10, R1 items 3 and 4)
-//!
-//! The normalizer's iterators keep up to 4 decomposed characters inline on the
-//! stack (`TinyVec`), and a segment longer than that (a base letter with 4 or
-//! more combining marks, or a compatibility expansion such as U+FDFA, 18
-//! characters) spills to a heap `Vec` that is freed without wiping. Ordinary
-//! text never spills. These are accepted risks of the ADR; the mitigation is
-//! process hardening. `tests::the_normalizer_is_the_reviewed_version` fails when
-//! the locked `unicode-normalization` version changes, so a bump re-opens the
-//! residue review (and the vectors of section 2.9) before it lands.
+//! Residues we cannot wipe (ADR 0002 section 2.10, R1 items 3 and 4): the
+//! normalizer's inline stack buffer and a heap spill for a long segment. The
+//! allow list of `deny.toml` refuses any other normalizer version. Notes: ADR
+//! 0002 section 2.12.2, `password.rs`.
 
 use crate::kdf::derivation::PasswordRead;
 use unicode_normalization::UnicodeNormalization as _;
@@ -61,12 +50,12 @@ pub struct Password {
     /// The whole block; `buf[len..]` is always zero.
     buf: Secret<[u8; PASSWORD_MAX_BYTES]>,
     /// Bytes of `buf` in use. Wiped on drop too: the length of a password is
-    /// itself a fact about the secret (review SL-PS017-r2).
+    /// itself a fact about the secret.
     len: Zeroizing<usize>,
     /// Which constructor built it. Not secret. Writers of a new wrap accept
     /// only [`Purpose::Set`]: a password that skipped the set-time checks of
     /// ADR 0002 section 2.2 (unassigned code points) must never protect a new
-    /// wrap (review SL-R-PS021 finding 3).
+    /// wrap.
     purpose: Purpose,
 }
 
@@ -150,8 +139,7 @@ impl Password {
     }
 
     /// The bytes in use (valid UTF-8), for the Argon2 wrapper alone (ADR 0002
-    /// section 2.2): only `kdf/derivation.rs` can make the permission (card
-    /// PS-863).
+    /// section 2.2): only `kdf/derivation.rs` can make the permission.
     pub(crate) fn read(&self, _permission: PasswordRead) -> &[u8] {
         self.as_bytes()
     }
@@ -206,8 +194,7 @@ impl Password {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The `ZeroizeOnDrop` marker is hand-written, so this binds the storage:
     /// the destructuring pattern lists every field (a new field does not
@@ -232,9 +219,9 @@ mod tests {
         assert_eq!(size_of::<Password>(), 3 * size_of::<usize>());
     }
 
-    /// SL-PS017-r2 INFO: `len` was a plain `usize`, left on the stack after
-    /// drop. It is `Zeroizing<usize>` now; the field binding above fails to
-    /// compile if it goes back, and `zeroize` on it really clears the count.
+    /// `len` is a `Zeroizing<usize>`, so the count is not left on the stack
+    /// after drop: the field binding above fails to compile on a plain `usize`,
+    /// and `zeroize` on it really clears the count.
     #[test]
     fn password_length_is_a_zeroizing_value_that_clears_to_zero() {
         use zeroize::Zeroize;
@@ -411,26 +398,6 @@ mod tests {
         );
         for error in [PasswordError::Empty, PasswordError::UnassignedCodePoint] {
             assert!(!error.to_string().chars().any(|c| c.is_ascii_digit()));
-        }
-    }
-
-    /// ADR 0002 section 2.10 R1 items 1 to 4 were read in these exact versions;
-    /// a bump must re-read the residues (and pass the vectors) before this pin
-    /// moves. Read from the lockfile, the version actually built.
-    #[test]
-    fn the_normalizer_is_the_reviewed_version() {
-        let lock =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
-                .expect("the workspace lockfile");
-        for (name, version) in [
-            ("unicode-normalization", "0.1.25"),
-            ("argon2", "0.5.3"),
-            ("blake2", "0.10.6"),
-        ] {
-            let entry = format!("name = \"{name}\"\nversion = \"{version}\"\n");
-            assert!(lock.contains(&entry), "{name} is not locked at {version}");
-            let versions = lock.matches(&format!("name = \"{name}\"\n")).count();
-            assert_eq!(versions, 1, "{name} has a second version in the lockfile");
         }
     }
 

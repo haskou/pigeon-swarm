@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The temporary device authentication key of a linking invitation (ADR 0025
-//! section 2.1, ADR 0013 rows 9 and 16; card PS-750, security-lead finding R1
-//! on PS-743).
+//! section 2.1, ADR 0013 rows 9 and 16): made before any profile exists, so
+//! with no `HK` to hedge with, from the operating system generator alone
+//! through the aborting draw path.
 //!
-//! The new device makes this key before it has a profile, so there is no
-//! client hedge key `HK` to hedge with: the 32 bytes come from the operating
-//! system generator alone, through the crate's aborting draw path. It is never
-//! a device's key, so it is its own type:
-//! - no conversion into [`DeviceAuthKey`]: no `From` or `Into`, and no field
-//!   path, because the field of each type is private to its own file and
-//!   neither file names the other's constructor;
-//! - no sealing: `local_protection::device_key_wrap` seals only a
-//!   [`DeviceAuthKey`], and this type has no bytes getter;
-//! - one holder: the [`TemporaryIdentity`] of the invitation keeps it in a
-//!   private field, and only this module's parent (`linking_bundle`) can draw
-//!   one.
-//!
-//! It signs the three proofs of the temporary intro queue (read, close and
-//! confirm, ADR 0025 section 2.1, amendment PS-827) and gives its public half
-//! to the linking bundle. No `Clone`, `Debug`, `Display`, `Serialize`,
-//! `Default` or `PartialEq`; wiped on drop.
-//!
-//! [`DeviceAuthKey`]: crate::device_auth::DeviceAuthKey
-//! [`TemporaryIdentity`]: super::temporary::TemporaryIdentity
+//! It is never a device's key, so it is its own type: no conversion into
+//! `crate::device_auth::DeviceAuthKey` (no `From`, `Into` or field path), no
+//! sealing (`local_protection::device_key_wrap` seals only a `DeviceAuthKey`,
+//! and this type has no bytes getter), and one holder, the `TemporaryIdentity`
+//! of the invitation; only `linking_bundle` draws one. It signs the three
+//! proofs of the temporary intro queue (read, close and confirm) and gives its
+//! public half to the bundle. No `Clone`, `Debug`, `Display`, `Serialize`,
+//! `Default` or `PartialEq`; wiped on drop. Notes: ADR 0025 section 2.8.8,
+//! `linking_bundle/temporary_device_key.rs`.
 
 use zeroize::ZeroizeOnDrop;
 
@@ -80,14 +70,14 @@ impl TemporaryDeviceAuthKey {
 mod tests {
     use super::*;
     use crate::random::tests::with_planted_r;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// Binds the hand-written marker to the real field type, like the other
     /// secret types.
     #[test]
     fn temporary_device_key_is_zeroize_on_drop_heap_storage() {
-        const _: fn(TemporaryDeviceAuthKey) -> CurvePrivateKey = |key| key.0;
+        const _: fn(TemporaryDeviceAuthKey) -> CurvePrivateKey =
+            |TemporaryDeviceAuthKey(private_key)| private_key;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<TemporaryDeviceAuthKey>();
         assert_eq!(size_of::<TemporaryDeviceAuthKey>(), size_of::<usize>());

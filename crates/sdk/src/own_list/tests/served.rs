@@ -6,10 +6,15 @@
 use std::time::SystemTime;
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{identity_records::device_list::DeviceSet, registration_id::RegistrationId};
+use pigeon_crypto::{
+    error::RecordError, identity_records::device_list::DeviceSet, registration_id::RegistrationId,
+};
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::identity_records::RecordEncodingError;
 
-use super::{Bench, MULTI_ROUND, OPS, OwnListOperation, new_key, publish_own_device_list};
+use super::{
+    Bench, MULTI_ROUND, OPS, OwnListOperation, fetch_served, new_key, publish_own_device_list,
+};
 use crate::{
     linking::{Publish, test_support::Existing},
     own_list::OwnListError,
@@ -17,7 +22,7 @@ use crate::{
     recovery::TypedSeedProof,
 };
 
-const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 #[tokio::test]
 async fn a_valid_list_of_another_account_served_after_a_refusal_signs_nothing_on_every_operation() {
@@ -25,10 +30,7 @@ async fn a_valid_list_of_another_account_served_after_a_refusal_signs_nothing_on
     let other = Existing::with_seed(OTHER_SEED, &clock);
     let mut devices = DeviceSet::new();
     devices
-        .add(
-            other.account.device_id(),
-            other.device_key.public_key().unwrap(),
-        )
+        .add(other.account.device_id(), other.device_public_key())
         .unwrap();
     let foreign = other.signed_list(5, &devices);
     for op in MULTI_ROUND {
@@ -40,8 +42,12 @@ async fn a_valid_list_of_another_account_served_after_a_refusal_signs_nothing_on
         let result = bench.run(op).await;
 
         assert!(
-            result.is_err(),
-            "{op:?}: a list of another account is not believed"
+            matches!(
+                result,
+                Err(OwnListError::ServedInvalid(RecordError::WrongAccount))
+            ),
+            "{op:?}: a list of another account is not believed: {:?}",
+            result.as_ref().err()
         );
         assert_eq!(bench.node.published().len() - before, 1, "{op:?}");
     }
@@ -61,7 +67,16 @@ async fn a_non_canonical_served_list_teaches_nothing_and_signs_nothing() {
 
         let result = bench.run(op).await;
 
-        assert!(result.is_err(), "{op:?}");
+        assert!(
+            matches!(
+                result,
+                Err(OwnListError::ServedInvalid(RecordError::Encoding(
+                    RecordEncodingError::NotCanonical
+                )))
+            ),
+            "{op:?}: {:?}",
+            result.as_ref().err()
+        );
         assert_eq!(bench.node.published().len() - before, 1, "{op:?}");
         let learned = bench
             .scene
@@ -118,4 +133,25 @@ async fn a_publication_with_a_spent_authorization_of_another_device_signs_nothin
     .await;
     assert!(matches!(recovery, Err(OwnListError::WrongWitness)));
     assert_eq!(bench.node.requests().len(), before, "no request was sent");
+}
+
+/// The fetch of a publication (`own_list/fetch.rs`) goes through X1 of
+/// `ServedDeviceList`: a served own list that lists a key this device never
+/// saw raises its notice before the list is verified (ADR 0027 section 2.2).
+#[tokio::test]
+async fn an_own_list_fetch_with_a_key_never_seen_raises_its_notice() {
+    let mut bench = Bench::new();
+    let hidden = new_key();
+    bench.node.serve(bench.sibling(2, &[hidden]));
+    let subject = bench.fixture.subject();
+
+    let fetched = fetch_served(&mut bench.directory, &bench.scene.profile, &subject).await;
+
+    assert_eq!(fetched.unwrap().version(), 2);
+    let raised = bench
+        .scene
+        .pending()
+        .iter()
+        .any(|stored| stored.notice().key().is_some_and(|(_, key)| key == hidden));
+    assert!(raised, "the key never seen raised its notice");
 }

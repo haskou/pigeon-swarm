@@ -5,11 +5,16 @@
 # from crates.io at the exact version, from its own lockfile (ADR 0004, fetch row of the fuzz image).
 ARG BASE
 FROM ${BASE}
-RUN cargo install --locked cargo-fuzz@0.13.2 --root /usr/local \
+# The base image sets CARGO_TARGET_DIR=/target and a layer must not carry it: the install builds in its
+# own folder and removes it in the same RUN (same pattern as the wasm-bindgen-cli RUN of
+# tools/dev/wasm/Dockerfile), so /target stays empty and keeps the mode of the base image.
+RUN CARGO_TARGET_DIR=/tmp/cargo-fuzz-build \
+    cargo install --locked cargo-fuzz@0.13.2 --root /usr/local \
+    && rm -rf /tmp/cargo-fuzz-build \
     && cargo fuzz --version
 # /fuzz-out is the mount point of the output volume. Docker copies the mode of a mount point into a volume
 # that is empty when mounted, so a fresh `pigeon-fuzz-out` is writable by the run user, the host user,
 # unknown at build time. Without the folder a new volume is root-owned 0755 and the run user cannot
-# create its target folder (PS-1011). A root-owned volume that is not empty keeps its owner and is
+# create its target folder. A root-owned volume that is not empty keeps its owner and is
 # refused by run.sh, which names the fix. A layer of its own: the cargo-fuzz layer above stays cached.
 RUN mkdir -m 1777 /fuzz-out

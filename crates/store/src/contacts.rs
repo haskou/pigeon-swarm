@@ -1,91 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contacts of a profile: for each account, the key it is pinned to and the
-//! signed `IdentityDoc` and `DeviceList` bytes the profile last accepted (spec
-//! section 3.1, ADR 0014 section 2.9, PS-446).
+//! The contacts of a profile: per account, the key it is pinned to and the signed `IdentityDoc`
+//! and `DeviceList` bytes the profile last accepted (spec section 3.1, ADR 0014 section 2.9).
 //!
-//! The store keeps the bytes and the two versions; it verifies no signature.
-//! The caller derives each version from the **verified** bytes (never from the
-//! wire or from a field the bytes do not cover) and re-verifies the bytes it
-//! reads back, so an edited record is caught where the keys are known.
-//!
-//! One record per account, `contact.v1.<account id, 64 hex digits>`, so the
-//! two records, the pin and the revoked keys are written together or not at
-//! all. Layout, all integers big endian:
-//!
-//! ```text
-//! format (1)                        = 1, 2 (legacy) or 3 (revoked keys)
-//! identity_doc_version (8)
-//! device_list_version (8)
-//! pinned ML-DSA-65 identity key (1952)
-//! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
-//! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
-//! count (2)                         format 3 only: 1..=MAX_REVOKED_KEYS
-//! stale_count (1)                   format 2 only: 1..=8
-//! identity_doc bytes, device_list bytes
-//! per revoked key (format 3 only): device id (1), key (33), ascending by key
-//! per stale list (format 2 only): len (4) 1..=MAX_SIGNED_RECORD_BYTES, bytes
-//! ```
-//!
-//! **Revoked keys** (PS-464) are the `(device id, device key)` entries the
-//! profile learned were revoked, from the newest `DeviceList` or from older or
-//! forked ones (ADR 0011 section 2.6 points 4, 6 and 6.1). The newest list may
-//! omit them, and the joined list exists only in memory, so the set is kept
-//! beside it and **only grows**: a replacement must hold the key of every
-//! entry the stored contact had, whatever the list version ([`replace`]), and
-//! a set over [`MAX_REVOKED_KEYS`] is refused whole, never trimmed. The store
-//! checks the shape (canonical keys, one entry per key, ascending order, the
-//! cap, so one set has one encoding); signatures are the caller's business.
-//! An encoder writes format 1 when there are no keys and format 3 otherwise.
-//!
-//! **Format 2** is what PS-449 wrote: older signed `DeviceList` bytes that
-//! taught a revocation, to be learned again (with their signatures verified)
-//! on each load. It is only **read**, as the contact's legacy lists, and
-//! written back byte for byte, so the compare-and-swap of [`replace`] keeps
-//! matching what is stored. The caller migrates such a contact on first load:
-//! it verifies the lists, then replaces the record by one that holds the
-//! revoked keys and no legacy list (format 3).
-//!
-//! **Replacing is a compare-and-swap.** [`replace`] takes the contact the
-//! caller read (`expected`) and writes the new one only if the stored value is
-//! still exactly that value, in one `UPDATE ... WHERE value = <expected>`
-//! statement. Two handles that read version 5 and write 6 and 7 cannot both
-//! win, and a writer holding an older read cannot overwrite a newer record:
-//! the loser gets [`StoreError::ContactChanged`] and reads again. The store
-//! also refuses on its own a new contact whose versions go down, whose bytes
-//! differ at an equal version, or whose pin changed, so a buggy caller cannot
-//! roll a contact back either.
-//!
-//! **Listing** ([`stored_account_ids`]) derives each account from the stored
-//! `IdentityDoc` and checks no signature, because it runs at every open (PS-920).
-//!
-//! The stored value is canonical: [`load`] refuses anything that
-//! [`ContactRecord`]'s encoder would not have written (format byte, lengths,
-//! trailing bytes), and the compare-and-swap compares the re-encoded
-//! `expected` against the stored bytes.
+//! The store keeps the bytes and the two versions and verifies no signature: the caller derives
+//! each version from the verified bytes and re-verifies what it reads back. One record per account,
+//! `contact.v1.<account id>`, in one format (5; every other format byte is refused), so the pin,
+//! the records, the revoked keys, the reload guard and the checkpoint are written together or not
+//! at all. Revoked keys (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1) only grow but for
+//! those the floor of the replacement revokes (row D22); a set over [`MAX_REVOKED_KEYS`] is refused
+//! whole, never trimmed. The reload guard (`reload_pairs`) is capped at 1024 entries in all; the
+//! checkpoint (`checkpoint`, spec section 3.10.4 points 7.1 and 7.7) keeps the floor, the compacted
+//! count and every held key's `added_at`. [`replace`] is a compare-and-swap on `expected`
+//! ([`ContactError::ContactChanged`]) and refuses lower versions, other bytes at an equal version
+//! and a changed pin. Listing checks no signature (point 6.5). [`load`] refuses what the encoder
+//! would not write. Layout: ADR 0011 section 2.6.7, `contacts.rs`.
 
+mod checkpoint;
 mod codec;
+mod listing;
+mod reload_pairs;
 mod revoked;
 
-use std::fmt::Write as _;
-
-use pigeon_crypto::account::AccountId;
-use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::hex;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
-use pigeon_proto::identity_records::{IdentityDoc, Signed};
+use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
+pub use self::checkpoint::KeyAddedAt;
+use self::checkpoint::{HeldCheckpoint, KeyBytes};
+pub(crate) use self::listing::account_of_contact_named;
+pub use self::listing::{held_account_of_claim, stored_account_ids};
+pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
-use crate::database::{Database, RecordWriter, Transaction};
-use crate::error::StoreError;
+use crate::database::{Database, RawRecords, Transaction};
+use crate::error::{ContactError, StoreError};
 
 /// The prefix of a record name; the account id in hex follows.
 const NAME_PREFIX: &str = "contact.v1.";
 
-/// Largest signed record the store holds: the control-plane message cap of
-/// spec section 4.3 (64 KiB), the same value as
-/// `pigeon_proto::identity_records::MAX_RECORD_BYTES` (a test in `pigeon-sdk`
-/// pins the two together).
-pub const MAX_SIGNED_RECORD_BYTES: usize = 64 * 1024;
+/// Largest signed record the store holds: the record cap of spec section 3.10.3
+/// by construction: it is `pigeon_proto::identity_records::MAX_RECORD_BYTES`,
+/// never a second number.
+pub const MAX_SIGNED_RECORD_BYTES: usize = MAX_RECORD_BYTES;
 
 /// A signed record and the version the caller verified in it. Public data.
 #[derive(Clone, PartialEq, Eq)]
@@ -99,11 +56,11 @@ impl SignedRecord {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactMalformed`] when `bytes` is empty or longer than
+    /// [`ContactError::ContactMalformed`] when `bytes` is empty or longer than
     /// [`MAX_SIGNED_RECORD_BYTES`].
     pub fn new(version: u64, bytes: Vec<u8>) -> Result<Self, StoreError> {
         if bytes.is_empty() || bytes.len() > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::ContactMalformed);
+            return Err(malformed());
         }
         Ok(Self { version, bytes })
     }
@@ -122,7 +79,7 @@ impl SignedRecord {
 
     /// Whether replacing `self` by `newer` goes forward: a higher version, or
     /// the very same record.
-    fn is_followed_by(&self, newer: &Self) -> bool {
+    pub(crate) fn is_followed_by(&self, newer: &Self) -> bool {
         newer.version > self.version || (newer.version == self.version && newer.bytes == self.bytes)
     }
 }
@@ -134,7 +91,8 @@ pub struct ContactRecord {
     identity_doc: SignedRecord,
     device_list: SignedRecord,
     revoked_keys: RevokedKeys,
-    legacy_stale_device_lists: Vec<Vec<u8>>,
+    reload_guard: Option<ReloadGuard>,
+    checkpoint: HeldCheckpoint,
 }
 
 impl ContactRecord {
@@ -151,26 +109,51 @@ impl ContactRecord {
             identity_doc,
             device_list,
             revoked_keys: RevokedKeys::empty(),
-            legacy_stale_device_lists: Vec::new(),
+            reload_guard: None,
+            checkpoint: HeldCheckpoint::none(),
         }
     }
 
     /// This contact with `revoked` as its revoked keys (see the module
-    /// documentation), in any order. It holds no legacy stale list: those are
-    /// what a contact is migrated away from, and a record has one form.
+    /// documentation), in any order.
     ///
     /// # Errors
     ///
-    /// [`StoreError::ContactRevokedKeysFull`] for more than
+    /// [`ContactError::ContactRevokedKeysFull`] for more than
     /// [`MAX_REVOKED_KEYS`] entries (nothing is trimmed);
-    /// [`StoreError::ContactMalformed`] when two entries hold the same key.
+    /// [`ContactError::ContactMalformed`] when two entries hold the same key, or
+    /// a key is also in the reload guard the record holds, or the sets
+    /// together pass the entry cap.
     pub fn with_revoked_keys(mut self, revoked: Vec<RevokedKey>) -> Result<Self, StoreError> {
-        self.revoked_keys = RevokedKeys::new(revoked)?;
-        self.legacy_stale_device_lists = Vec::new();
+        let revoked = RevokedKeys::new(revoked)?;
+        if let Some(guard) = &self.reload_guard {
+            guard.fits(&revoked)?;
+        }
+        self.revoked_keys = revoked;
         Ok(self)
     }
 
-    /// The ML-DSA-65 identity key the contact is pinned to.
+    /// This contact with the reload guard of `allowed` and `pinned` pairs (see
+    /// the module documentation), each in any order.
+    ///
+    /// # Errors
+    ///
+    /// [`ContactError::ContactMalformed`] when a key repeats within or across the
+    /// two sets or the revoked keys of the record, two allowed pairs share an
+    /// id, or a count passes its cap (127 allowed, 1024 pinned, 1024 entries
+    /// with the revoked keys).
+    pub fn with_reload_guard(
+        mut self,
+        allowed: Vec<ReloadPair>,
+        pinned: Vec<ReloadPair>,
+    ) -> Result<Self, StoreError> {
+        let guard = ReloadGuard::new(allowed, pinned)?;
+        guard.fits(&self.revoked_keys)?;
+        self.reload_guard = Some(guard);
+        Ok(self)
+    }
+
+    /// The ML-DSA-87 identity key the contact is pinned to.
     #[must_use]
     pub const fn identity_pq(&self) -> &IdentityPqPublicKey {
         &self.identity_pq
@@ -195,52 +178,73 @@ impl ContactRecord {
         self.revoked_keys.as_slice()
     }
 
-    /// The older `DeviceList` bytes a format 2 record holds (PS-449), in the
-    /// order they were learned; empty for every other record. The caller
-    /// verifies them and migrates the contact to revoked keys; they are never
-    /// written by this build (see the module documentation).
+    /// The reload guard of the record; `None` when it holds none.
     #[must_use]
-    pub fn legacy_stale_device_lists(&self) -> &[Vec<u8>] {
-        &self.legacy_stale_device_lists
+    pub const fn reload_guard(&self) -> Option<&ReloadGuard> {
+        self.reload_guard.as_ref()
     }
 
     /// Whether replacing `self` by `newer` keeps the pin, goes forward on both
-    /// records and never forgets a revoked key: `newer` holds the key of every
-    /// entry of `self`, whatever its `DeviceList` version, because a revocation
-    /// learned once must not be dropped by a newer list that omits it or by a
-    /// writer that only re-wrote the contact (PS-464).
+    /// records and on the checkpoint, never forgets a revoked key and never
+    /// gives up a held pin that the floor of `newer` does not revoke: `newer`
+    /// holds the key of every revoked entry of `self` whatever its `DeviceList`
+    /// version, unless its floor is above that key's `added_at`, because a
+    /// revocation learned once must not be dropped by a newer list that omits
+    /// it or by a writer that only re-wrote the contact (ADR 0011 section 2.6,
+    /// merge list, point 4; spec section 3.10.4 point 7.7); the rule for the
+    /// reload guard is `ReloadGuard::is_followed_by`.
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
-            return Err(StoreError::ContactPinChanged);
+            return Err(StoreError::Contact(ContactError::ContactPinChanged));
         }
+        let covered = |key: &KeyBytes| self.checkpoint.covers(&newer.checkpoint, key);
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
-            && self.revoked_keys.is_kept_by(&newer.revoked_keys)
+            && self.checkpoint.is_followed_by(&newer.checkpoint)
+            && self.revoked_keys.is_kept_by(&newer.revoked_keys, covered)
+            && ReloadGuard::is_followed_by(
+                self.reload_guard.as_ref(),
+                newer.reload_guard.as_ref(),
+                &newer.revoked_keys,
+                self.device_list.version == newer.device_list.version,
+                covered,
+            )
         {
             Ok(())
         } else {
-            Err(StoreError::ContactNotNewer)
+            Err(StoreError::Contact(ContactError::ContactNotNewer))
         }
     }
 }
 
+/// The one error every unreadable or mismatched contact record gives.
+const fn malformed() -> StoreError {
+    StoreError::Contact(ContactError::ContactMalformed)
+}
+
+/// `account_id` in lower case hex (64 digits): the end of the name of every
+/// record the store keeps for one contact.
+pub(crate) fn account_hex(account_id: &AccountId) -> String {
+    hex::encode(account_id.as_bytes())
+}
+
 /// The name of the record of `account_id`.
 fn record_name(account_id: &AccountId) -> String {
-    let mut name = String::with_capacity(NAME_PREFIX.len() + 2 * account_id.as_bytes().len());
-    name.push_str(NAME_PREFIX);
-    for byte in account_id.as_bytes() {
-        // Writing to a `String` cannot fail.
-        let _ = write!(name, "{byte:02x}");
-    }
-    name
+    name_of_account_bytes(account_id.as_bytes())
+}
+
+/// The record name of the account bytes `bytes`: the prefix, then lower-case
+/// hex, so one account has one name.
+fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
+    format!("{NAME_PREFIX}{}", hex::encode(bytes))
 }
 
 /// The contact stored for `account_id`, or `None` when the profile has none.
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// [`ContactError::ContactMalformed`] for a record that is not exactly what
+/// this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn load(
     database: &Database,
     account_id: &AccountId,
@@ -251,63 +255,22 @@ pub fn load(
         .transpose()
 }
 
-/// The accounts this profile holds a contact of, one entry per stored contact in
-/// row name order, for a sweep at the open of a profile (PS-348, PS-920). It
-/// checks no signature: see `account_of_record`.
-///
-/// A stored contact this cannot read is its own `Err` entry, so one bad contact
-/// does not hide the others; only a failure of the database stops the listing.
-///
-/// # Errors
-///
-/// [`StoreError::Sqlite`]. An entry is [`StoreError::ContactMalformed`].
-pub fn stored_account_ids(
-    database: &Database,
-) -> Result<Vec<Result<AccountId, StoreError>>, StoreError> {
-    let names = database.names_with_prefix(NAME_PREFIX)?;
-    let mut accounts = Vec::with_capacity(names.len());
-    for name in names {
-        if let Some(record) = database.get(&name)? {
-            accounts.push(account_of_record(&name, &record));
-        }
-    }
-    Ok(accounts)
-}
-
-/// The account of the stored contact `record` of the row `name`.
-///
-/// An [`AccountId`] exists only as the hash of a canonical identity key (ADR 0001
-/// section 2.9), so the row name is not parsed back into one: the key comes from
-/// the stored `IdentityDoc`, in canonical form, and the name must be the one of
-/// its account, so a document cannot speak for the row of another account. No
-/// signature is checked: that is the caller's when it uses the contact.
-fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError> {
-    let contact = ContactRecord::decode(record)?;
-    let document = Signed::<IdentityDoc>::decode(contact.identity_doc.bytes())
-        .map_err(|_| StoreError::ContactMalformed)?;
-    let identity = IdentityPublicKey::from_serialized(&document.fields.identity_public_key)
-        .map_err(|_| StoreError::ContactMalformed)?;
-    let account_id = AccountId::of(&identity);
-    if record_name(&account_id) == name {
-        Ok(account_id)
-    } else {
-        Err(StoreError::ContactMalformed)
-    }
-}
-
 /// Writes `new` as the contact of `account_id`, if the stored contact is still
 /// `expected` (`None`: still none), in one statement.
 ///
 /// # Errors
 ///
-/// [`StoreError::ContactPinChanged`] when `new` is pinned to another key than
-/// `expected`; [`StoreError::ContactNotNewer`] when a version of `new` is
-/// below the one in `expected`, equal with other bytes, or when `new` forgets
-/// the key of a revoked entry of `expected` (whatever its `DeviceList`
-/// version);
-/// [`StoreError::ContactChanged`] when the stored value is no longer
+/// [`ContactError::ContactMalformed`] when `new` holds a key without an
+/// `added_at` or breaks another rule of its checkpoint (nothing is written);
+/// [`ContactError::ContactPinChanged`] when `new` is pinned to another key than
+/// `expected`; [`ContactError::ContactNotNewer`] when a version of `new` is
+/// below the one in `expected`, equal with other bytes, when its floor or count
+/// is lower, or when `new` forgets the key of a revoked entry of `expected`
+/// (whatever its `DeviceList` version) or gives up a pin of its reload guard
+/// (the rule is `ReloadGuard::is_followed_by`) that its floor does not revoke;
+/// [`ContactError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     account_id: &AccountId,
@@ -319,7 +282,7 @@ pub fn replace(
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
-/// [`StoreError::ContactChanged`], which the caller returns from its closure to
+/// [`ContactError::ContactChanged`], which the caller returns from its closure to
 /// roll the transaction back.
 ///
 /// # Errors
@@ -335,43 +298,38 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     account_id: &AccountId,
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
 ) -> Result<(), StoreError> {
     let name = record_name(account_id);
+    let encoded = new.encode()?;
     let written = match expected {
-        None => writer.put_if_absent(&name, &new.encode())?,
+        None => writer.put_if_absent(&name, &encoded)?,
         Some(expected) => {
             expected.is_followed_by(new)?;
-            writer.replace_if(&name, &expected.encode(), &new.encode())?
+            writer.replace_if(&name, &expected.encode()?, &encoded)?
         }
     };
     if written {
         Ok(())
     } else {
-        Err(StoreError::ContactChanged)
+        Err(StoreError::Contact(ContactError::ContactChanged))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::seed::Seed;
+    use pigeon_crypto::mothers;
 
     use super::*;
 
     #[test]
     fn a_record_name_is_the_account_id_in_lower_case_hex() {
-        let identity = Seed::from_provisioning(
-            b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-        )
-        .expect("seed")
-        .identity()
-        .expect("identity")
-        .public_key()
-        .expect("public key");
-        let account_id = AccountId::of(&identity);
+        let account_id = *mothers::account_keys_a()
+            .expect("account keys")
+            .account_id();
         // Written out with a digit table, so it does not repeat the code under
         // test.
         let mut hex = String::new();
@@ -387,11 +345,11 @@ mod tests {
     fn an_empty_or_oversized_signed_record_is_refused() {
         assert_eq!(
             SignedRecord::new(1, Vec::new()).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         assert_eq!(
             SignedRecord::new(1, vec![0; MAX_SIGNED_RECORD_BYTES + 1]).err(),
-            Some(StoreError::ContactMalformed)
+            Some(StoreError::Contact(ContactError::ContactMalformed))
         );
         assert!(SignedRecord::new(1, vec![0; MAX_SIGNED_RECORD_BYTES]).is_ok());
     }

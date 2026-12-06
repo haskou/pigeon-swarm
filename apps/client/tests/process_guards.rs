@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-140 criterion 2 for the client: `secure_process` disables core dumps
+//! The process guards of the client: `secure_process` disables core dumps
 //! and the binary calls it first, before anything else can run.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
+// `clippy.toml` do not reach their helper functions: a failed setup is a
+// test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{fs, process::Command};
 
 use pigeon_client::startup::{StartupError, secure_process};
-use pigeon_platform::Hardening;
+use pigeon_platform::{HardenError, Hardening, error_chain::chain_text};
 
 /// The `Max core file size` soft and hard values from `/proc/self/limits`.
 fn own_core_limits() -> (String, String) {
@@ -46,7 +46,10 @@ fn the_binary_runs_the_guards_first() {
     // With the variable set the binary stops with the guard's message: the
     // guard is reached before anything else in `main`.
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-client"))
-        .env("SSLKEYLOGFILE", "/tmp/pigeon-ps140-keys.log")
+        .env(
+            "SSLKEYLOGFILE",
+            "/tmp/pigeon-client-process-guards-keys.log",
+        )
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -59,4 +62,16 @@ fn a_key_log_refusal_is_a_typed_error() {
     // The error type carries the platform error and no value.
     let err = StartupError::from(pigeon_platform::KeyLogEnvSet);
     assert!(err.to_string().contains("SSLKEYLOGFILE"));
+}
+
+#[test]
+fn a_refused_core_limit_prints_its_cause_once() {
+    let err = StartupError::from(HardenError::SystemCall {
+        step: "setrlimit(RLIMIT_CORE)",
+        source: std::io::Error::other("refused by the test"),
+    });
+    assert_eq!(
+        chain_text(&err),
+        "cannot disable core dumps: setrlimit(RLIMIT_CORE): refused by the test"
+    );
 }

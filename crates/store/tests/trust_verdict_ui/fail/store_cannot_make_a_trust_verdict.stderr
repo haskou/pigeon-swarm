@@ -1,0 +1,13 @@
+error[E0451]: fields `subject`, `read`, `transition` and `next` of struct `TrustVerdict` are private
+  --> tests/trust_verdict_ui/fail/store_cannot_make_a_trust_verdict.rs:10:9
+   |
+ 9 |     let verdict = TrustVerdict {
+   |                   ------------ in this type
+10 |         subject,
+   |         ^^^^^^^ private field
+11 |         read: None,
+   |         ^^^^ private field
+12 |         transition: Transition::Verify,
+   |         ^^^^^^^^^^ private field
+13 |         next: None,
+   |         ^^^^ private field

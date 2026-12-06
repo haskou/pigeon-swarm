@@ -2,6 +2,7 @@
 //! The notices record and its strict decoding (layout in the module
 //! documentation of `own_device_notices`). Pure functions, no I/O.
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
@@ -14,10 +15,16 @@ use pigeon_proto::identity_records::{
 };
 
 use super::{ChangeId, NoticeId, StoredNotice};
-use crate::error::StoreError;
+use crate::error::{OwnDeviceError, StoreError};
 
 /// Format byte of the record.
-const FORMAT: u8 = 0x01;
+const FORMAT: u8 = 0x02;
+/// Subject byte of a notice that names nothing (`ObservationFull`).
+const SUBJECT_NONE: u8 = 0x00;
+/// Subject byte of a notice that names a device id and a key.
+const SUBJECT_KEY: u8 = 0x01;
+/// Subject byte of the aggregate `DeviceAddedAndRemoved`: a count follows.
+const SUBJECT_COUNT: u8 = 0x02;
 
 /// The most notices a profile can hold (ADR 0027 section 2.4, "Bound"; no new
 /// value): each of the at most [`MAX_DEVICE_ENTRIES`] observed keys raises at
@@ -26,10 +33,13 @@ const FORMAT: u8 = 0x01;
 /// and its removal (`SiblingRemoved` or `ThisDeviceRemoved`); the own key's
 /// `ThisDeviceDisplaced` of rule (b) is raised once per device id other than
 /// its listing id, at most `MAX_DEVICE_ID - 1` = 126 instead of one, so 125
-/// more; plus the single `ObservationFull` record: 3 × 1 024 + 125 + 1.
-pub(super) const MAX_NOTICES: usize = 3 * MAX_DEVICE_ENTRIES + (MAX_DEVICE_ID as usize - 1 - 1) + 1;
+/// more; plus the single `ObservationFull` record and the single aggregate
+/// `DeviceAddedAndRemoved` record (ADR 0027 section 2.10 point 4): 3 × 1 024 +
+/// 125 + 1 + 1.
+pub(super) const MAX_NOTICES: usize =
+    3 * MAX_DEVICE_ENTRIES + (MAX_DEVICE_ID as usize - 1 - 1) + 1 + 1;
 
-const _: () = assert!(MAX_NOTICES == 3_198);
+const _: () = assert!(MAX_NOTICES == 3_199);
 
 /// Every notice of the profile and the next ids to give.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -50,6 +60,11 @@ impl Default for Notices {
 }
 
 impl Notices {
+    /// The single aggregate `DeviceAddedAndRemoved` record, if it exists.
+    pub(super) fn aggregate_mut(&mut self) -> Option<&mut StoredNotice> {
+        self.stored.iter_mut().find(|stored| is_aggregate(stored))
+    }
+
     /// The version the single `ObservationFull` record stores, if it exists.
     pub(super) fn observation_full_version(&self) -> Option<u64> {
         self.stored
@@ -59,39 +74,45 @@ impl Notices {
     }
 
     pub(super) fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.push(FORMAT);
-        out.extend_from_slice(&self.next_notice_id.to_be_bytes());
-        out.extend_from_slice(&self.next_change_id.to_be_bytes());
+        let mut out = RecordWriter::new(FORMAT);
+        out.put_u64(self.next_notice_id);
+        out.put_u64(self.next_change_id);
         // At most `MAX_NOTICES`, which fits a `u32` (the writers check it).
-        let count = u32::try_from(self.stored.len()).unwrap_or(u32::MAX);
-        out.extend_from_slice(&count.to_be_bytes());
+        out.put_u32(u32::try_from(self.stored.len()).unwrap_or(u32::MAX));
         for stored in &self.stored {
-            out.extend_from_slice(&stored.notice_id.get().to_be_bytes());
-            out.extend_from_slice(&stored.change_id.get().to_be_bytes());
-            out.push(stored.notice.kind().to_byte());
-            out.extend_from_slice(&stored.list_version.to_be_bytes());
-            out.extend_from_slice(&stored.raised_at_unix_seconds.to_be_bytes());
-            out.push(stored.answer.to_byte());
-            if let Some((device_id, key)) = stored.notice.key() {
-                out.push(device_id.get());
-                out.extend_from_slice(&key.serialize());
+            out.put_u64(stored.notice_id.get());
+            out.put_u64(stored.change_id.get());
+            out.put_u8(stored.notice.kind().to_byte());
+            out.put_u64(stored.list_version);
+            out.put_u64(stored.raised_at_unix_seconds);
+            out.put_u8(stored.answer.to_byte());
+            match (stored.notice.key(), stored.notice.removed_count()) {
+                (Some((device_id, key)), _) => {
+                    out.put_u8(SUBJECT_KEY);
+                    out.put_u8(device_id.get());
+                    out.put(&key.serialize());
+                }
+                (None, Some(count)) => {
+                    out.put_u8(SUBJECT_COUNT);
+                    out.put_u32(count);
+                }
+                (None, None) => out.put_u8(SUBJECT_NONE),
             }
         }
-        out
+        out.finish()
     }
 
     /// Reads a record back, refusing anything [`Self::encode`] would not have
     /// written or the writers would not have made (module documentation).
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let mut reader = Reader(record);
-        if reader.byte()? != FORMAT {
-            return Err(StoreError::OwnDeviceNoticesMalformed);
-        }
-        let next_notice_id = reader.u64()?;
-        let next_change_id = reader.u64()?;
-        let count = usize::try_from(reader.u32()?).map_err(|_| malformed())?;
-        if !(1..=MAX_NOTICES).contains(&count) {
+        let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
+        let next_notice_id = reader.u64().map_err(layout)?;
+        let next_change_id = reader.u64().map_err(layout)?;
+        let count = usize::try_from(reader.u32().map_err(layout)?).map_err(|_| malformed())?;
+        // An empty record exists only once a deletion emptied it (ADR 0027
+        // section 2.10 point 2): it keeps the next ids, so it was written
+        // after a notice; a record that never held one is not stored.
+        if count > MAX_NOTICES || (count == 0 && next_notice_id <= 1) {
             return Err(malformed());
         }
         let mut notices: Vec<StoredNotice> = Vec::with_capacity(count);
@@ -105,7 +126,7 @@ impl Notices {
             }
             notices.push(stored);
         }
-        reader.finish()?;
+        reader.finish().map_err(layout)?;
         let decoded = Self {
             next_notice_id,
             next_change_id,
@@ -115,14 +136,19 @@ impl Notices {
         Ok(decoded)
     }
 
-    /// At most one `ObservationFull` record, and one answer state per change
-    /// (a change is answered as a whole), checked in one pass with a map from
-    /// change id to state.
+    /// At most one `ObservationFull` record, at most one aggregate record, and
+    /// one answer state per change (a change is answered as a whole), checked
+    /// in one pass with a map from change id to state.
     fn check_relations(&self) -> Result<(), StoreError> {
         let full_records = self
             .stored
             .iter()
             .filter(|stored| stored.notice.kind() == OwnDeviceNoticeKind::ObservationFull)
+            .count();
+        let aggregate_records = self
+            .stored
+            .iter()
+            .filter(|stored| is_aggregate(stored))
             .count();
         let mut state_of_change: BTreeMap<ChangeId, NoticeAnswerState> = BTreeMap::new();
         let one_state_per_change = self.stored.iter().all(|stored| {
@@ -131,7 +157,7 @@ impl Notices {
                 .or_insert(stored.answer)
                 == stored.answer
         });
-        if full_records <= 1 && one_state_per_change {
+        if full_records <= 1 && aggregate_records <= 1 && one_state_per_change {
             Ok(())
         } else {
             Err(malformed())
@@ -141,73 +167,57 @@ impl Notices {
 
 /// One notice, with every field decoded strictly.
 fn read_notice(
-    reader: &mut Reader<'_>,
+    reader: &mut RecordReader<'_>,
     next_notice_id: u64,
     next_change_id: u64,
 ) -> Result<StoredNotice, StoreError> {
-    let notice_id = reader.u64()?;
-    let change_id = reader.u64()?;
+    let notice_id = reader.u64().map_err(layout)?;
+    let change_id = reader.u64().map_err(layout)?;
     if !(1..next_notice_id).contains(&notice_id) || !(1..next_change_id).contains(&change_id) {
         return Err(malformed());
     }
-    let kind = OwnDeviceNoticeKind::from_byte(reader.byte()?).map_err(|_| malformed())?;
-    let list_version = reader.u64()?;
-    let raised_at_unix_seconds = reader.u64()?;
-    let answer = NoticeAnswerState::from_byte(reader.byte()?).map_err(|_| malformed())?;
-    let key = if kind.names_a_key() {
-        let device_id = DeviceId::new(reader.byte()?).map_err(|_| malformed())?;
-        let key = DeviceAuthPublicKey::from_serialized(reader.take(DEVICE_AUTH_PUBLIC_KEY_BYTES)?)
+    let kind =
+        OwnDeviceNoticeKind::from_byte(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
+    let list_version = reader.u64().map_err(layout)?;
+    let raised_at_unix_seconds = reader.u64().map_err(layout)?;
+    let answer =
+        NoticeAnswerState::from_byte(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
+    let notice = match reader.u8().map_err(layout)? {
+        SUBJECT_NONE => OwnDeviceNotice::new(kind, None),
+        SUBJECT_KEY => {
+            let device_id = DeviceId::new(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
+            let key = DeviceAuthPublicKey::from_serialized(
+                reader.take(DEVICE_AUTH_PUBLIC_KEY_BYTES).map_err(layout)?,
+            )
             .map_err(|_| malformed())?;
-        Some((device_id, key))
-    } else {
-        None
-    };
+            OwnDeviceNotice::new(kind, Some((device_id, key)))
+        }
+        SUBJECT_COUNT if kind == OwnDeviceNoticeKind::DeviceAddedAndRemoved => {
+            OwnDeviceNotice::aggregate(reader.u32().map_err(layout)?)
+        }
+        _ => return Err(malformed()),
+    }
+    .map_err(|_| malformed())?;
     Ok(StoredNotice {
         notice_id: NoticeId(notice_id),
         change_id: ChangeId(change_id),
-        notice: OwnDeviceNotice::new(kind, key).map_err(|_| malformed())?,
+        notice,
         list_version,
         raised_at_unix_seconds,
         answer,
     })
 }
 
-const fn malformed() -> StoreError {
-    StoreError::OwnDeviceNoticesMalformed
+/// Whether `stored` is the aggregate `DeviceAddedAndRemoved` record.
+pub(super) const fn is_aggregate(stored: &StoredNotice) -> bool {
+    stored.notice.removed_count().is_some()
 }
 
-/// Reads the fields front to back; every shortfall is the same error.
-struct Reader<'record>(&'record [u8]);
+const fn malformed() -> StoreError {
+    StoreError::OwnDevice(OwnDeviceError::OwnDeviceNoticesMalformed)
+}
 
-impl<'record> Reader<'record> {
-    fn take(&mut self, len: usize) -> Result<&'record [u8], StoreError> {
-        let (taken, rest) = self.0.split_at_checked(len).ok_or_else(malformed)?;
-        self.0 = rest;
-        Ok(taken)
-    }
-
-    fn byte(&mut self) -> Result<u8, StoreError> {
-        self.take(1)?.first().copied().ok_or_else(malformed)
-    }
-
-    fn u32(&mut self) -> Result<u32, StoreError> {
-        Ok(u32::from_be_bytes(
-            self.take(4)?.try_into().map_err(|_| malformed())?,
-        ))
-    }
-
-    fn u64(&mut self) -> Result<u64, StoreError> {
-        Ok(u64::from_be_bytes(
-            self.take(8)?.try_into().map_err(|_| malformed())?,
-        ))
-    }
-
-    /// Nothing may follow the last notice.
-    fn finish(self) -> Result<(), StoreError> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(malformed())
-        }
-    }
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }

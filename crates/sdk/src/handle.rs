@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! An owned, `'static` handle on one profile for a front end that cannot borrow it (a Node.js
+//! binding, a Dioxus client): [`Handle`] is `Send`, `Sync`, `Clone` and not generic.
+//!
+//! [`Profile`] is not `Sync` and a [`Messenger`](crate::Messenger) borrows it, so one dedicated
+//! thread owns the profile, the messenger and every [`Receiver`](crate::Receiver) as locals and
+//! serves a closed set of commands over a bounded queue (ADR 0028 section 2.9). The handle holds
+//! no key, offers no accessor to the profile and no closure to run on it. Only types classed in
+//! `wire.rs` cross the queue, and message plaintext is classed secret: it has no `Debug`, `Display`
+//! or `Serialize`.
+//!
+//! A call queues its command when it is made, not when its future is first polled; a full queue
+//! answers [`HandleError::Busy`] and queues nothing. [`Handle::close`] has its own signal and never
+//! waits behind the queue; dropping the last clone does the same without waiting for the end.
+
+mod call;
+mod classes;
+mod command;
+mod delivery;
+mod error;
+mod history;
+mod interrupts;
+mod lifecycle;
+mod limits;
+mod linking;
+mod outbox;
+mod owner;
+mod payload;
+mod profile_calls;
+mod receivers;
+mod session;
+mod shared;
+#[cfg(test)]
+mod tests;
+mod trust_calls;
+mod typed_number;
+mod username_calls;
+mod username_command;
+mod username_status;
+mod wire;
+
+use std::{future::Future, sync::Arc, time::Duration};
+
+use pigeon_crypto::clock::Clock;
+use tokio::sync::{mpsc, oneshot};
+
+pub use self::error::HandleError;
+pub use self::history::{HistoryCursor, HistoryDirection, HistoryMessage, HistoryPage};
+pub use self::limits::{
+    DEFAULT_HISTORY_PAGE_SIZE, DEFAULT_QUEUE_DEPTH, HandleLimits, HandleLimitsError,
+    HistoryPageSize, HistoryPageSizeError, MAX_HISTORY_PAGE_SIZE, MAX_QUEUE_DEPTH,
+    MAX_RECEIVE_WAIT, MIN_HISTORY_PAGE_SIZE, MIN_QUEUE_DEPTH,
+};
+pub use self::linking::{
+    CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, LinkConfirmation,
+    LinkedView, LinkingCodeText, LinkingCodeTextError, OfferId, OfferStarted,
+};
+pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
+pub use self::receivers::ReceiverId;
+pub use self::typed_number::TypedSafetyNumber;
+pub use self::username_status::UsernameStatus;
+use self::{
+    call::{Back, Call, Taking},
+    command::{Command, Reply},
+    delivery::{Handed, Returned, unnamed, unnamed_offer},
+    lifecycle::{Shared, lifecycle},
+    owner::OwnerParts,
+    wire::{Slot, Wire},
+};
+use crate::{
+    ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
+    error::TransportError,
+    identifiers::AccountId,
+    linking::{ProvisioningReceipt, ReplyEvent},
+    messenger::{AddedContact, RotationRunReport, SendReport},
+    own_recheck::NetworkNodes,
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    profile::{Profile, ProfileError},
+};
+pub use pigeon_core::handle_publication::PublicationState;
+pub use pigeon_crypto::handle::index_key::HandleSuffix;
+
+/// The name of the owner thread: fixed, so no profile detail shows in a process listing.
+const OWNER_THREAD_NAME: &str = "pigeon-sdk-owner";
+
+/// One profile, owned by a thread of its own, reached by commands. Cloning shares the thread.
+#[derive(Clone)]
+pub struct Handle {
+    commands: mpsc::Sender<Command>,
+    /// The way back to the owner thread of what a caller left unread (module `delivery`).
+    returns: mpsc::UnboundedSender<Returned>,
+    shared: Arc<Shared>,
+}
+
+impl Handle {
+    /// Starts the owner thread for the profile that `open` returns, and waits until it is open. The
+    /// connector and `open` move into the thread; `open` runs there, so the profile never crosses
+    /// a thread. A password that `open` holds moves with it once, so the caller keeps it in a
+    /// wiping type.
+    ///
+    /// The bound names [`LinkingConnector`]: the commands `link_offer` and `link_apply_reply`
+    /// dial the node of a code and the directory of step four with the one connector.
+    ///
+    /// # Errors
+    /// [`HandleError::UsernameConfig`] when the standard configuration of the usernames is not
+    /// valid (nothing started); [`HandleError::Spawn`] when the thread or its runtime cannot
+    /// start;
+    /// [`HandleError::OpenFailed`] when `open` fails (the thread ended, nothing leaks);
+    /// [`HandleError::Sdk`] when no messenger can be made over the profile;
+    /// [`HandleError::ActorPanicked`] when `open` or the connector panicked before the answer.
+    /// Each of the three last errors comes after the thread ended: the file lock is free. A
+    /// caller that drops the future before it completes leaves the thread to end by itself, the
+    /// same way.
+    pub async fn spawn<C, F>(
+        limits: HandleLimits,
+        clock: Arc<dyn Clock>,
+        connector: C,
+        open: F,
+    ) -> Result<Self, HandleError>
+    where
+        C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+        F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static,
+    {
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        runtime.enable_all();
+        Self::spawn_on(runtime, limits, clock, connector, open).await
+    }
+
+    /// As [`Handle::spawn`] on the runtime `runtime` builds; the tests of this crate pass a runtime
+    /// with a paused clock.
+    pub(crate) async fn spawn_on<C, F>(
+        runtime: tokio::runtime::Builder,
+        limits: HandleLimits,
+        clock: Arc<dyn Clock>,
+        connector: C,
+        open: F,
+    ) -> Result<Self, HandleError>
+    where
+        C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+        F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static,
+    {
+        let usernames = limits.resolve_usernames()?;
+        let (commands, queue) = mpsc::channel(limits.queue_depth());
+        let (returns, returned) = mpsc::unbounded_channel();
+        let (shared, shutdown, end) = lifecycle();
+        let (opened, opening) = oneshot::channel();
+        let parts = OwnerParts {
+            connector,
+            clock,
+            commands: queue,
+            returned,
+            shutdown,
+            end,
+            opened,
+            usernames,
+        };
+        std::thread::Builder::new()
+            .name(OWNER_THREAD_NAME.to_owned())
+            .spawn(move || owner::run(parts, open, runtime))
+            .map_err(HandleError::Spawn)?;
+        let shared = Arc::new(shared);
+        match opening.await {
+            Ok(Ok(())) => Ok(Self {
+                commands,
+                returns,
+                shared,
+            }),
+            // The thread is ending: wait for it, so "the profile is not open" is true when the
+            // error arrives and a new open of the same file does not find the lock held.
+            Ok(Err(error)) => {
+                let _ = shared.wait_ended().await;
+                Err(error)
+            }
+            Err(_) => {
+                let _ = shared.wait_ended().await;
+                Err(HandleError::ActorPanicked)
+            }
+        }
+    }
+
+    /// Ends the owner thread and waits until it did: the receivers, the messenger, the profile and
+    /// its file lock are gone when this completes. Shutdown is requested when this is called and
+    /// does not wait behind the queue: a read or a rotation run in progress is dropped (a message
+    /// it opened is handed to the waiting call, and with none waiting it is dropped with the receiver,
+    /// as the library does), a send in progress completes, and a queued command never runs. A
+    /// `link_send` whose send began completes too, and the close waits for it, about 12 minutes at
+    /// most (see [`Handle::link_send`]). Every clone may call it; later calls complete at once.
+    ///
+    /// # Errors
+    /// [`HandleError::ActorPanicked`] when the thread ended by a panic.
+    pub fn close(&self) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.shared.request_shutdown();
+        self.shared.wait_ended()
+    }
+
+    /// Queues the command `build` makes for a reply, or refuses at once.
+    fn call<T: Wire>(&self, build: impl FnOnce(Reply<T>) -> Command) -> Call<T> {
+        self.call_back(build, None)
+    }
+
+    /// [`Handle::call`] for an answer that must reach the owner again when the caller never reads
+    /// it: `undo` says what the owner is told.
+    fn call_back<T: Wire>(
+        &self,
+        build: impl FnOnce(Reply<T>) -> Command,
+        undo: Option<fn(T) -> Option<Returned>>,
+    ) -> Call<T> {
+        let (reply, answer) = Reply::channel();
+        let back = undo.map(|undo| Back {
+            returns: self.returns.clone(),
+            undo,
+        });
+        match self.commands.try_send(build(reply)) {
+            Ok(()) => Call::Queued(answer, back),
+            Err(mpsc::error::TrySendError::Full(_dropped)) => {
+                Call::Refused(Some(HandleError::Busy))
+            }
+            Err(mpsc::error::TrySendError::Closed(_dropped)) => {
+                Call::Refused(Some(HandleError::Closed))
+            }
+        }
+    }
+
+    /// Queues a read whose answer is a message: its reading is told to the owner, and so is its
+    /// dropping unread.
+    fn taking(&self, build: impl FnOnce(Reply<Handed>) -> Command) -> Taking {
+        Taking {
+            call: self.call_back(build, Some(Handed::returned)),
+            returns: self.returns.clone(),
+        }
+    }
+
+    /// A read that was refused at the call.
+    fn refused_taking(&self, error: HandleError) -> Taking {
+        Taking {
+            call: Call::Refused(Some(error)),
+            returns: self.returns.clone(),
+        }
+    }
+
+    /// The card that lets others reach this device at `roles`: [`Messenger::contact_card`].
+    ///
+    /// [`Messenger::contact_card`]: crate::Messenger::contact_card
+    pub fn contact_card(
+        &self,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Result<ContactCard, HandleError>> + Send + use<> {
+        self.call(|reply| Command::ContactCard {
+            roles: Slot::new(roles.clone()),
+            reply,
+        })
+    }
+
+    /// Opens the receiver of the own mailbox in `network` and returns its id:
+    /// [`Messenger::publish_inbox`]. A network has one live receiver, and a handle at most
+    /// `MAX_NETWORKS` (64); both are checked before any node is asked.
+    ///
+    /// [`Messenger::publish_inbox`]: crate::Messenger::publish_inbox
+    pub fn publish_inbox(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Result<ReceiverId, HandleError>> + Send + use<> {
+        self.call_back(
+            |reply| Command::PublishInbox {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                reply,
+            },
+            Some(unnamed),
+        )
+    }
+
+    /// Adds the contact of `card`: [`Messenger::add_contact`].
+    ///
+    /// [`Messenger::add_contact`]: crate::Messenger::add_contact
+    pub fn add_contact(
+        &self,
+        card: &ContactCard,
+    ) -> impl Future<Output = Result<AddedContact, HandleError>> + Send + use<> {
+        self.call(|reply| Command::AddContact {
+            card: Slot::new(card.clone()),
+            reply,
+        })
+    }
+
+    /// Sends `text` to the account of `card` from the mailbox `receiver` names:
+    /// [`Messenger::send`].
+    ///
+    /// [`Messenger::send`]: crate::Messenger::send
+    pub fn send(
+        &self,
+        receiver: ReceiverId,
+        card: &ContactCard,
+        network: &NetworkId,
+        text: OutgoingText,
+    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<> {
+        self.call(|reply| Command::Send {
+            receiver: Slot::new(receiver),
+            card: Slot::new(card.clone()),
+            network: Slot::new(network.clone()),
+            text: Slot::new(text),
+            reply,
+        })
+    }
+
+    /// Accepts the message request of `card`: [`Messenger::accept`].
+    ///
+    /// [`Messenger::accept`]: crate::Messenger::accept
+    pub fn accept(
+        &self,
+        receiver: ReceiverId,
+        card: &ContactCard,
+        network: &NetworkId,
+    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<> {
+        self.call(|reply| Command::Accept {
+            receiver: Slot::new(receiver),
+            card: Slot::new(card.clone()),
+            network: Slot::new(network.clone()),
+            reply,
+        })
+    }
+
+    /// Fetches the device list of the account of `card` and sends nothing:
+    /// [`Messenger::confirm_senders`].
+    ///
+    /// [`Messenger::confirm_senders`]: crate::Messenger::confirm_senders
+    pub fn confirm_senders(
+        &self,
+        card: &ContactCard,
+    ) -> impl Future<Output = Result<AccountId, HandleError>> + Send + use<> {
+        self.call(|reply| Command::ConfirmSenders {
+            card: Slot::new(card.clone()),
+            reply,
+        })
+    }
+
+    /// Runs the rotation rounds of `network` that are due, delivering their grant-only messages
+    /// through this handle's own messenger: [`Messenger::run_due_rotations`]. A front end calls it
+    /// at the open and every [`ROTATION_TICK`](crate::messenger::ROTATION_TICK) while unlocked.
+    ///
+    /// [`Messenger::run_due_rotations`]: crate::Messenger::run_due_rotations
+    pub fn run_due_rotations(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Result<RotationRunReport, HandleError>> + Send + use<> {
+        self.call(|reply| Command::RunDueRotations {
+            network: Slot::new(network.clone()),
+            roles: Slot::new(roles.clone()),
+            reply,
+        })
+    }
+
+    /// The rotations that wait for a node: [`Messenger::rotation_status`].
+    ///
+    /// [`Messenger::rotation_status`]: crate::Messenger::rotation_status
+    pub fn rotation_status(
+        &self,
+    ) -> impl Future<Output = Result<Vec<PendingRotation>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::RotationStatus { reply })
+    }
+
+    /// Starts the re-check of the own device list over `networks`, beside the commands and while
+    /// this handle lives: [`Messenger::own_list_recheck`] run until
+    /// [`Handle::stop_own_list_recheck`]. It is not held up by a long read.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::RecheckRunning`] when one already runs.
+    ///
+    /// [`Messenger::own_list_recheck`]: crate::Messenger::own_list_recheck
+    pub fn start_own_list_recheck(
+        &self,
+        networks: Vec<NetworkNodes>,
+        settings: RecheckSettings,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::StartRecheck {
+            networks: Slot::new(networks),
+            settings: Slot::new(settings),
+            reply,
+        })
+    }
+
+    /// Stops the re-check; nothing happens when none runs.
+    pub fn stop_own_list_recheck(
+        &self,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::StopRecheck { reply })
+    }
+
+    /// Fetches and checks the offer of a code (E1 to E7) and gives the check code to compare with
+    /// the new device's. Refused with `LinkingInProgress` while another offer is live or its
+    /// account was sent and the linking runs; nothing is dialled then.
+    pub fn link_offer(
+        &self,
+        code: LinkingCodeText,
+    ) -> impl Future<Output = Result<OfferStarted, HandleError>> + Send + use<> {
+        self.call_back(
+            |reply| Command::LinkOffer {
+                code: Slot::new(code),
+                reply,
+            },
+            Some(unnamed_offer),
+        )
+    }
+
+    /// Records the user's answer to the check code of `offer` (E8).
+    pub fn link_confirm(
+        &self,
+        offer: OfferId,
+        how: LinkConfirmation,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::LinkConfirm {
+            offer: Slot::new(offer),
+            how: Slot::new(how),
+            reply,
+        })
+    }
+
+    /// Asks the gate for `password` and, when it is right, sends the account to the new device of
+    /// `offer` (E9). The password is spent here: a refusal ends the offer.
+    ///
+    /// The account leaves only for a caller that still waits and a handle that still runs: a call
+    /// that was dropped while it waited in the queue, or a [`close`](Self::close) that arrived
+    /// before the send began (the check comes after the gate), puts nothing, ends the offer and
+    /// answers `Closed`. Once the send began it runs to its end: it makes at most nine puts, 20 s
+    /// apart, each with a reservation and a request of up to 30 s, so the bound is nine tries of
+    /// 60 s and eight waits of 20 s, about 12 minutes, and a `close` waits for it.
+    pub fn link_send(
+        &self,
+        offer: OfferId,
+        password: GatePassword,
+    ) -> impl Future<Output = Result<ProvisioningReceipt, HandleError>> + Send + use<> {
+        self.call(|reply| Command::LinkSend {
+            offer: Slot::new(offer),
+            password: Slot::new(password),
+            reply,
+        })
+    }
+
+    /// Records the user's yes to the account number of the linking whose account `offer` sent
+    /// (A6); `false` when the linking is over.
+    pub fn link_confirm_account_number(
+        &self,
+        offer: OfferId,
+    ) -> impl Future<Output = Result<bool, HandleError>> + Send + use<> {
+        self.call(|reply| Command::LinkConfirmAccountNumber {
+            offer: Slot::new(offer),
+            reply,
+        })
+    }
+
+    /// Lists the new device that answered the account of `offer` (step four), through the
+    /// directory of the node `roles` names for it ([`NodeRoles::named`], class N). The node of the
+    /// own mailbox is never asked: it must not learn which account the mailbox belongs to. `None`
+    /// while no confirmed reply is held.
+    pub fn link_apply_reply(
+        &self,
+        offer: OfferId,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Result<Option<LinkedView>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::LinkApplyReply {
+            offer: Slot::new(offer),
+            roles: Slot::new(roles.clone()),
+            reply,
+        })
+    }
+
+    /// The linking in progress on this device, if any: [`Messenger::linking`] reduced to a view.
+    ///
+    /// [`Messenger::linking`]: crate::Messenger::linking
+    pub fn linking_status(
+        &self,
+    ) -> impl Future<Output = Result<Option<LinkingStatus>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::LinkingStatus { reply })
+    }
+
+    /// Ends the linking in progress and wipes it.
+    pub fn cancel_linking(&self) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::CancelLinking { reply })
+    }
+
+    /// Reads the own mailbox and intro queue once: [`Receiver::poll`].
+    ///
+    /// [`Receiver::poll`]: crate::Receiver::poll
+    pub fn poll(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<Option<InboxOutcome>, HandleError>> + Send + use<> {
+        self.taking(|reply| Command::Poll {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+
+    /// Reads once for the blob the linking handler takes: [`Receiver::poll_linking`].
+    ///
+    /// [`Receiver::poll_linking`]: crate::Receiver::poll_linking
+    pub fn poll_linking(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<Option<ReplyEvent>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::PollLinking {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+
+    /// Polls every `interval` until a message opens or `timeout` passes: [`Receiver::receive`].
+    /// Dropping the future, or closing the handle, ends the wait at once; a message that was opened
+    /// by then is not lost: the next call returns it, and a close hands it to the waiting call.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::ReceiveWaitTooLong`] for a `timeout` above
+    /// [`MAX_RECEIVE_WAIT`] (60 s): a longer wait would hold the owner thread, and with it the
+    /// rotation of the write keys. Nothing is queued then.
+    ///
+    /// [`Receiver::receive`]: crate::Receiver::receive
+    pub fn receive(
+        &self,
+        receiver: ReceiverId,
+        timeout: Duration,
+        interval: Duration,
+    ) -> impl Future<Output = Result<InboxOutcome, HandleError>> + Send + use<> {
+        let taking = if timeout > MAX_RECEIVE_WAIT {
+            self.refused_taking(HandleError::ReceiveWaitTooLong)
+        } else {
+            self.taking(|reply| Command::Receive {
+                receiver: Slot::new(receiver),
+                timeout: Slot::new(timeout),
+                interval: Slot::new(interval),
+                reply,
+            })
+        };
+        async move { taking.await?.ok_or(HandleError::Closed) }
+    }
+
+    /// Confirms to the nodes what the caller took: [`Receiver::confirm_delivered`].
+    ///
+    /// [`Receiver::confirm_delivered`]: crate::Receiver::confirm_delivered
+    pub fn confirm_delivered(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::ConfirmDelivered {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+
+    /// The error of the last read of the own mailbox: [`Receiver::last_mailbox_error`].
+    ///
+    /// [`Receiver::last_mailbox_error`]: crate::Receiver::last_mailbox_error
+    pub fn last_mailbox_error(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<Option<TransportError>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::LastMailboxError {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+
+    /// The error of the last read of the own intro queue: [`Receiver::last_intro_error`].
+    ///
+    /// [`Receiver::last_intro_error`]: crate::Receiver::last_intro_error
+    pub fn last_intro_error(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<Option<TransportError>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::LastIntroError {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+
+    /// Ends the receiver `receiver` names: its mailbox key is wiped and its network is free again.
+    pub fn close_receiver(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::CloseReceiver {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+}
+
+/// The handle crosses threads and outlives every borrow, and so does everything that rides the
+/// queue.
+const _: () = {
+    const fn handle_is_send_sync_clone_static<T: Send + Sync + Clone + 'static>() {}
+    const fn rides_the_queue<T: Send + 'static>() {}
+    handle_is_send_sync_clone_static::<Handle>();
+    rides_the_queue::<Command>();
+};

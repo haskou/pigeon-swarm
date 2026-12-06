@@ -1,33 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The secret values of one device-linking invitation (ADR 0025 §2.1) and the
-//! signer of the linking bundle (§2.3).
+//! The secret values of one device-linking invitation (ADR 0025 section 2.1)
+//! and the signer of the linking bundle (section 2.3).
 //!
-//! The new device makes a [`TemporaryIdentity`] per invitation. It lives in
-//! memory only and is wiped when the invitation ends. It is the **only** type
-//! that can sign the domain `pigeon.linking-bundle.v1`: the account identity
-//! has no function that does, and a `TemporaryIdentity` is never built from a
-//! seed.
-//!
-//! It holds, each in a wiped heap block: the identity private key (a scalar
-//! drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
-//! the temporary device authentication key (row 9, OS only; its own type
-//! [`TemporaryDeviceAuthKey`], never a `DeviceAuthKey`), the private halves
-//! of the signed prekey and the Kyber prekey (rows 13 and 14; no one-time
-//! prekey) as the prekey set of device [`LINKING_DEVICE_ID`],
-//! and the 16-byte linking nonce (row 16, OS only, no domain). The registration
-//! id and the public halves are public data. The identity key and the prekey
-//! set are held in the types a first message is opened with, so the
-//! provisioning open (`session::linking`, ADR 0025 §2.8.1) borrows them and
-//! never copies a secret out.
-//!
-//! Besides the bundle, the temporary device key signs exactly three proofs of
-//! the temporary intro queue (ADR 0025 §2.1, amendment PS-827): the read proof,
-//! the close proof and the confirm, each through its own method here.
-//!
-//! No `Clone`, `Debug`, `Display`, `Serialize`, bytes getter, wrap or store.
-//! The libsignal `PrivateKey` and `KeyPair` values that exist for the length of
-//! one call during generation and signing are `Copy` and cannot be wiped (ADR
-//! 0001 \[A1\], \[A15\]); the same residual as every other key of this crate.
+//! The new device makes a [`TemporaryIdentity`] per invitation; it lives in
+//! memory only and is wiped when the invitation ends. It is the only type that
+//! can sign `pigeon.linking-bundle.v1`, and is never built from a seed. It
+//! holds, each in a wiped heap block, the identity key (ADR 0013 row 14), the
+//! temporary device key (row 9, its own type [`TemporaryDeviceAuthKey`]), the
+//! signed and Kyber prekeys of device [`LINKING_DEVICE_ID`] (no one-time
+//! prekey) and the 16-byte linking nonce (row 16); the provisioning open
+//! borrows them and never copies a secret out. The temporary device key signs
+//! exactly three proofs: read, close and confirm. No `Clone`, `Debug`,
+//! `Display`, `Serialize`, bytes getter, wrap or store; libsignal's `Copy` key
+//! values cannot be wiped (ADR 0001 \[A1\], \[A15\]). Notes: ADR 0025 section
+//! 2.8.8, `linking_bundle/temporary.rs`.
 
 use libsignal_protocol::{KyberPreKeyId, SignedPreKeyId, Timestamp};
 use rand09::Rng as _;
@@ -39,8 +25,8 @@ use super::close_proof::LinkingCloseProof;
 use super::confirm_proof::LinkingConfirmProof;
 use super::error::{LinkingBundleError, internal};
 use super::temporary_device_key::TemporaryDeviceAuthKey;
+use super::temporary_id::LinkingTemporaryId;
 use super::verified::{LINKING_DEVICE, LINKING_DEVICE_ID, VerifiedLinkingBundle, signed_message};
-use crate::account::AccountId;
 use crate::clock::{Clock, epoch_millis};
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
@@ -56,6 +42,7 @@ use crate::random::{self, AbortingRng};
 use crate::registration_id::RegistrationId;
 use crate::secret::Secret;
 use crate::session::first_message::ReceiverDevice;
+use crate::session::linking::responder::ProvisioningSeenBaseKeys;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::IntroBlobNames;
 
@@ -86,6 +73,9 @@ pub struct TemporaryIdentity {
     pub(super) template: Fields,
     identity_public_key: IdentityPublicKey,
     device_public_key: DeviceAuthPublicKey,
+    /// Public data: the base keys of the provisionings this identity bound,
+    /// the seen-base-key port of its one provisioning (ADR 0025 §2.8.1).
+    seen_base_keys: ProvisioningSeenBaseKeys,
 }
 
 impl ZeroizeOnDrop for TemporaryIdentity {}
@@ -107,7 +97,7 @@ impl TemporaryIdentity {
     }
 
     /// The same values as [`Self::generate`], with `registration_id` instead of
-    /// a fresh draw (PS-611). Compiled only with the `test-support` feature, so
+    /// a fresh draw. Compiled only with the `test-support` feature, so
     /// a product build cannot choose the registration id of a temporary
     /// device; it exists so a real signed linking bundle can be tested at both
     /// ends of the accepted range (`1` and `0x3FFC`).
@@ -145,6 +135,7 @@ impl TemporaryIdentity {
             one_time: Vec::new(),
             signed: prekeys.signed_secret,
             kyber: prekeys.kyber_secret,
+            retired: None,
         };
         Ok(Self {
             identity,
@@ -154,14 +145,15 @@ impl TemporaryIdentity {
             template,
             identity_public_key,
             device_public_key,
+            seen_base_keys: ProvisioningSeenBaseKeys::default(),
         })
     }
 
-    /// The temporary `AccountId`: the hash of the identity public key, as every
-    /// reader derives it from the bundle.
+    /// The temporary id: the hash of the identity public key, as every reader
+    /// derives it from the bundle (spec section 3.13.7). Never an `AccountId`.
     #[must_use]
-    pub fn account_id(&self) -> AccountId {
-        AccountId::of(&self.identity_public_key)
+    pub fn temporary_id(&self) -> LinkingTemporaryId {
+        LinkingTemporaryId::of(&self.identity_public_key)
     }
 
     /// The temporary identity public key.
@@ -223,7 +215,7 @@ impl TemporaryIdentity {
     ) -> Result<LinkingCloseProof, MailboxProofError> {
         LinkingCloseProof::sign(
             &self.device_key,
-            &self.account_id(),
+            &self.temporary_id(),
             node_peer_id,
             challenge_nonce,
         )
@@ -249,7 +241,7 @@ impl TemporaryIdentity {
         IntroReadProof::sign_temporary(
             &self.device_key,
             node_peer_id,
-            &self.account_id(),
+            &self.temporary_id(),
             LINKING_DEVICE,
             challenge_nonce,
         )
@@ -274,7 +266,7 @@ impl TemporaryIdentity {
         challenge_nonce: &ChallengeNonce,
         names: &IntroBlobNames,
     ) -> Result<LinkingConfirmProof, MailboxProofError> {
-        let queue = intro_queue_key(self.account_id().as_bytes(), LINKING_DEVICE_ID);
+        let queue = intro_queue_key(self.temporary_id().as_bytes(), LINKING_DEVICE_ID);
         LinkingConfirmProof::sign(
             &self.device_key,
             node_peer_id,
@@ -286,10 +278,23 @@ impl TemporaryIdentity {
 
     /// This invitation as the receiver of the provisioning (ADR 0025 §2.8.1,
     /// new device): the temporary identity key, the temporary device key (the
-    /// responder key of the CB1 binding) and the temporary prekeys, borrowed.
+    /// responder key of the CB1 binding), the temporary prekeys, borrowed, and
+    /// the base keys this identity already bound.
     /// Crate-private: only `session::linking` opens a provisioning with it.
-    pub(crate) const fn receiver(&self) -> ReceiverDevice<'_> {
-        ReceiverDevice::new(&self.identity, self.device_public_key, &self.prekeys)
+    pub(crate) fn receiver(&self) -> ReceiverDevice<'_> {
+        ReceiverDevice::for_linking(
+            &self.identity,
+            &self.temporary_id(),
+            self.device_public_key,
+            &self.prekeys,
+            &self.seen_base_keys,
+        )
+    }
+
+    /// The base keys this identity bound: `session::linking` adds the one of a
+    /// provisioning it binds.
+    pub(crate) const fn seen_base_keys(&self) -> &ProvisioningSeenBaseKeys {
+        &self.seen_base_keys
     }
 
     /// The identity signer. Private: only this module signs with the temporary
@@ -325,7 +330,7 @@ pub fn sign_linking_bundle(
 ) -> Result<VerifiedLinkingBundle, LinkingBundleError> {
     let mut fields = identity.template.clone();
     fields.created_at_ms = created_at_ms;
-    let message = signed_message(&identity.account_id(), &fields);
+    let message = signed_message(&identity.temporary_id(), &fields);
     fields.bundle_signature = identity.signer().sign(&message).map_err(internal)?;
     let bundle = LinkingBundle::from_fields(&fields)?;
     VerifiedLinkingBundle::verify(bundle).map_err(|_| LinkingBundleError::Internal)

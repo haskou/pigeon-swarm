@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The intro queues on `/pigeon/mailbox/1` with every production adapter and no
-//! port double (PS-515): the custodian lookup over the real directory records,
+//! port double: the custodian lookup over the real directory records,
 //! the queue key and the read proof of `pigeon-crypto`, the combined purge, the
 //! expiry, and the linking queue. The node is wired by the function `main`
 //! calls (`pigeon_node::mailbox_v1::wiring::build`); records are real, signed
@@ -9,7 +9,7 @@
 //! The wire itself (a real libp2p connection) is `tests/integration/intro_wire.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -33,7 +33,6 @@ use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, intro_queue_key,
     signature_gate::VerificationGate,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
     challenge::ChallengeBook,
     connection_gate::SourcePrefix,
@@ -41,8 +40,8 @@ use pigeon_node::{
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
         adapters::{
-            CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier,
-            StoredIntroDevices,
+            CryptoIntroConfirmVerifier, CryptoIntroQueueKeys, CryptoIntroReadVerifier,
+            CryptoLinkingConfirmVerifier, StoredIntroDevices,
         },
         purge::CombinedPurge,
         sweep::run_expiry_sweep,
@@ -51,11 +50,13 @@ use pigeon_node::{
         RecordStoreError,
         bundle::SqliteBundleStore,
         device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore},
+        handle_entry::{HandleStoreSetup, SqliteHandleStore},
         identity_doc::SqliteIdentityDocStore,
         profile::SqliteProfileStore,
     },
 };
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
@@ -145,7 +146,7 @@ fn the_queue_is_named_by_the_hash_of_pigeon_crypto() {
     node.make_custodian(&account, &device);
     let stranger = PeerId::random();
     write(&node, &stranger, &account, 1, 0xB1);
-    let expected = intro_queue_key::intro_queue_key(&account.id(), 1);
+    let expected = intro_queue_key::intro_queue_key(&account.account_id_bytes(), 1);
     assert_eq!(
         common::intro_node::queue_key_of(&account, &device),
         expected
@@ -197,6 +198,49 @@ fn only_a_node_that_holds_the_prekey_pool_of_the_active_key_is_the_custodian() {
         node.handle(&client, &reserve_request(&account, 1)),
         Response::ReserveIntro { .. }
     ));
+}
+
+/// The Key custody residual of ADR 0021 section 4: a `ReserveIntro` for a
+/// device the node does not serve is refused
+/// without charging any bucket, so a prober from one source prefix can ask at
+/// the request rate of its connection for ever, and what it learns (a ticket or
+/// `DENIED`) is whether the node is the custodian of a device. That fact is
+/// already public through `FetchBundle`, which answers `NOT_FOUND` for a device
+/// the node holds no bundle of.
+#[test]
+fn a_prober_from_one_prefix_learns_custody_at_the_request_rate_and_nothing_else_is_charged() {
+    use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
+
+    let node = IntroNode::new(&[]);
+    let (account, custodian_device) = (Account::alice(), Device::new(1));
+    node.make_custodian(&account, &custodian_device);
+    let prober = PeerId::random();
+
+    // More than the burst of the source prefix (20): every one is `DENIED`, for
+    // devices the node does not serve, and the repeats of one device too.
+    for attempt in 0..30_u8 {
+        let unserved = 2 + attempt % 25;
+        assert_eq!(
+            node.handle(&prober, &reserve_request(&account, unserved)),
+            denied(),
+            "attempt {attempt}"
+        );
+    }
+    // The refusals charged nothing: the same prefix, with a full allowance, still
+    // gets a ticket for the device the node is the custodian of.
+    assert!(matches!(
+        node.handle(&prober, &reserve_request(&account, 1)),
+        Response::ReserveIntro { .. }
+    ));
+    // The fact the probe shows is public anyway: a bundle the node does not hold
+    // is `NOT_FOUND` on the directory.
+    assert_eq!(
+        node.directory_request(DirectoryRequest::FetchBundle {
+            account_id: account.account_id_bytes(),
+            device_id: 2,
+        }),
+        DirectoryResponse::error(DirectoryErrorCode::NotFound)
+    );
 }
 
 #[test]
@@ -296,8 +340,8 @@ fn a_key_that_stops_being_the_active_holder_loses_its_queue_with_its_bundle() {
 
 /// A purge hook that lets the real hook run inside the transaction and then
 /// runs a function of the test, once: a `PutIntro` landing in the window between
-/// the purge and the commit (SL-PS499 finding 5). With `repurge` off it also
-/// drops the after-commit call, which is the node before this card.
+/// the purge and the commit. With `repurge` off it also
+/// drops the after-commit call, as a node without that call would.
 struct RacingPurge {
     inner: Arc<CombinedPurge>,
     repurge: bool,
@@ -365,6 +409,7 @@ impl RacingNode {
             )
             .unwrap(),
         );
+        let handles = handle_store(&path, &config, &gate);
         let combined = Arc::new(CombinedPurge::new());
         let racing = Arc::new(RacingPurge {
             inner: combined.clone(),
@@ -400,6 +445,7 @@ impl RacingNode {
                     queue_keys: Arc::new(CryptoIntroQueueKeys),
                     verifier: Arc::new(CryptoIntroReadVerifier::new(&peer)),
                     confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&peer)),
+                    intro_confirm_verifier: Arc::new(CryptoIntroConfirmVerifier::new(&peer)),
                     clock,
                 },
             )
@@ -417,6 +463,7 @@ impl RacingNode {
             &peer,
             config.identity_admission.policy().unwrap(),
             config.prekey_limits().unwrap(),
+            handle_setup(&config),
             &gate,
             config.publish_share().unwrap(),
         )
@@ -427,6 +474,7 @@ impl RacingNode {
             lists,
             profiles,
             bundles,
+            handles,
             shares,
         );
         Self {
@@ -479,7 +527,7 @@ impl RacingNode {
     /// Arms the window: a stranger writes one blob to `account`'s device 1.
     fn arm_a_put_in_the_window(&self, account: &Account) {
         let intro = self.intro.clone();
-        let account_id = account.id();
+        let account_id = account.account_id_bytes();
         *self.racing.window.lock().unwrap() = Some(Box::new(move || {
             let who = Requester {
                 prefix: SourcePrefix::V4(9),
@@ -525,7 +573,7 @@ fn leave_a_blob(intro: &IntroService, account: &Account) {
     };
     let ReserveOutcome::Ticket(ticket) = intro.reserve(
         &ReserveIntro {
-            account_id: account.id(),
+            account_id: account.account_id_bytes(),
             device_id: 1,
         },
         &who,
@@ -533,7 +581,7 @@ fn leave_a_blob(intro: &IntroService, account: &Account) {
         panic!("the node is the custodian");
     };
     let put = PutIntro {
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
         device_id: 1,
         ticket,
         blob: vec![0xD2; INTRO_BLOB_BYTES],
@@ -597,9 +645,9 @@ fn a_blob_put_between_the_purge_and_the_commit_is_deleted_after_the_commit() {
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 }
 
-/// Negative control: without the call after the commit (the node before this
-/// card) the same race leaves the old key's blob in a queue the new holder of
-/// the id would read. It proves the window above is real.
+/// Negative control: without the call after the commit the same race leaves
+/// the old key's blob in a queue the new holder of the id would read. It
+/// proves the window above is real.
 #[test]
 fn control_without_the_purge_after_the_commit_the_blob_of_the_window_stays() {
     let node = RacingNode::new(false);
@@ -693,7 +741,7 @@ fn a_challenge_is_spent_by_one_try_and_is_for_the_peer_and_purpose_it_was_issued
     let mailbox_nonce = nonce_of(node.handle(
         &owner,
         &Request::Challenge(ChallengeRequest::MailboxRead(
-            pigeon_proto::mailbox::MailboxId::new(queue_bytes),
+            pigeon_proto::mailbox_id::MailboxId::new(queue_bytes),
         )),
     ));
     let proof = account.intro_read_proof(&device, 1, &node.peer, &mailbox_nonce);
@@ -731,7 +779,7 @@ fn a_put_that_does_not_fit_after_its_ticket_is_quota_exceeded_and_deletes_nothin
     let client = PeerId::random();
     let big = |fill: u8, ticket: IntroTicket| {
         Request::PutIntro(PutIntro {
-            account_id: account.id(),
+            account_id: account.account_id_bytes(),
             device_id: 1,
             ticket,
             blob: vec![fill; 200 * 1024],
@@ -807,10 +855,10 @@ async fn the_periodic_sweep_deletes_expired_blobs_and_gives_their_budget_back() 
 fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_service() {
     let node = IntroNode::new(&[]);
     // A temporary account: no identity document, no device list, no pool. The
-    // publish handler opens its queue with the witness of the signed bundle
-    // (PS-615); the close handler, after the proof check, closes it.
+    // publish handler opens its queue with the witness of the signed bundle;
+    // the close handler, after the proof check, closes it.
     let invitation = Invitation::now(&node);
-    let temporary_id = invitation.account_id();
+    let temporary_id = invitation.temporary_id();
     let client = PeerId::random();
     let reserve = Request::ReserveIntro(ReserveIntro {
         account_id: temporary_id,
@@ -836,8 +884,8 @@ fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_servi
     );
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 
-    // The read of a temporary account is checked from its raw account bytes
-    // (PS-582); the proofs and refusals are `tests/integration/intro_linking.rs`. Here only
+    // The read of a temporary account is checked from its raw account bytes;
+    // the proofs and refusals are `tests/integration/intro_linking.rs`. Here only
     // that a proof nobody signed is still refused.
     let queue = pigeon_crypto::intro_queue_key::intro_queue_key(&temporary_id, 1);
     let nonce = nonce_of(node.handle(
@@ -867,7 +915,7 @@ fn the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not() {
     first.make_custodian(&account, &device);
     write(&first, &PeerId::random(), &account, 1, 0x55);
     let invitation = Invitation::now(&first);
-    let temporary_id = invitation.account_id();
+    let temporary_id = invitation.temporary_id();
     assert_eq!(
         invitations::publish(&first, invitation.bytes()),
         Response::PublishLinkingBundle
@@ -913,4 +961,29 @@ fn the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not() {
         .len(),
         1
     );
+}
+
+/// The handle store setup of a node configured by `config`, with a clock fixed in time.
+fn handle_setup(config: &pigeon_node::config::Config) -> HandleStoreSetup {
+    HandleStoreSetup {
+        config: config.handles.config(config.max_total_bytes).unwrap(),
+        clock: Arc::new(ManualClock::at_unix_secs(1_800_000_000)),
+    }
+}
+
+/// The handle store of the file at `path`, under the admission policy of `config`.
+fn handle_store(
+    path: &std::path::Path,
+    config: &pigeon_node::config::Config,
+    gate: &Arc<VerificationGate>,
+) -> Arc<SqliteHandleStore> {
+    Arc::new(
+        SqliteHandleStore::open(
+            path,
+            config.identity_admission.policy().unwrap(),
+            handle_setup(config),
+            gate.clone(),
+        )
+        .unwrap(),
+    )
 }

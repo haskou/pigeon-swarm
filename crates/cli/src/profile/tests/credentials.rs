@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `unlock` and `change-password` (flows F04 and F05, card PS-023) at the level
-//! of the command functions: real profiles, the real Argon2id, scripted standard
-//! input. The unit-test machine has no session bus, so these profiles are on tier
+//! `unlock` and `change-password` (flows F04 and F05) at the level
+//! of the command functions: real profiles, the real Argon2id at the test cost
+//! of this crate's unit tests (`profile_environment`), scripted standard input.
+//! The unit-test machine has no session bus, so these profiles are on tier
 //! T2; the T1 path of the same commands is proven by the F04 flow against the
 //! sidecar (`e2e/flows/f04_unlock_with_factor`) and by the SDK tests of
 //! `Profile::change_password`.
@@ -54,35 +55,117 @@ fn opens_with(directory: &tempfile::TempDir, password: &str) -> bool {
 fn is_wrong_password_or_factor(result: &Result<impl Sized, CommandError>) -> bool {
     matches!(
         result,
-        Err(CommandError::Profile(ProfileError::Protection(
-            LocalProtectionError::WrongPasswordOrFactor
-        )))
+        Err(CommandError::Profile(ProfileError::Protection(cause)))
+            if cause.to_string() == LocalProtectionError::WrongPasswordOrFactor.to_string()
     )
 }
 
 #[test]
 fn unlock_says_password_only_for_a_profile_without_a_key_store() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
 
     let line = unlock_command(
         &args(&directory, None),
-        &mut from_stdin(&format!("{PASSWORD}\n"), true),
+        &mut Scripted::piped(format!("{PASSWORD}\n").as_bytes()),
     );
 
     assert_eq!(line.unwrap(), UNLOCKED_PASSWORD_ONLY);
 }
 
 #[test]
+fn unlock_reads_the_password_line_and_leaves_the_rest_of_standard_input() {
+    let directory = tempfile::tempdir().unwrap();
+    made_profile(&directory);
+    let mut stdin = Scripted::piped(format!("{PASSWORD}\nnot for unlock").as_bytes());
+
+    unlock_command(&args(&directory, None), &mut stdin).unwrap();
+
+    assert_eq!(stdin.rest(), b"not for unlock");
+}
+
+#[test]
+fn unlock_on_a_missing_profile_is_refused_before_standard_input_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut stdin = Scripted::piped(format!("{PASSWORD}\n").as_bytes());
+
+    let refused = unlock_command(&args(&directory, None), &mut stdin);
+
+    assert!(
+        matches!(&refused, Err(CommandError::NoProfile { profile }) if profile.ends_with("profile.db")),
+        "{refused:?}"
+    );
+    assert!(stdin.echoes.is_empty(), "no line was asked for");
+    assert_eq!(stdin.rest(), format!("{PASSWORD}\n").as_bytes());
+    assert!(
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing was made"
+    );
+}
+
+#[test]
+fn change_password_on_a_missing_profile_is_refused_before_standard_input_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let lines = format!("{PASSWORD}\n{NEW_PASSWORD}\n");
+    let mut stdin = Scripted::piped(lines.as_bytes());
+
+    let refused = change(&directory, &mut stdin, None);
+
+    assert!(
+        matches!(&refused, Err(CommandError::NoProfile { profile }) if profile.ends_with("profile.db")),
+        "{refused:?}"
+    );
+    assert!(stdin.echoes.is_empty(), "no line was asked for");
+    assert_eq!(stdin.rest(), lines.as_bytes());
+    assert!(
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing was made"
+    );
+}
+
+#[test]
+fn unlock_with_a_password_file_reads_no_standard_input_at_all() {
+    let directory = tempfile::tempdir().unwrap();
+    made_profile(&directory);
+    let password_file = directory.path().join("password");
+    private_file(&password_file, &format!("{PASSWORD}\n"));
+    let mut stdin = Scripted::piped(b"left alone");
+
+    let line = unlock_command(&args(&directory, Some(password_file)), &mut stdin);
+
+    assert_eq!(line.unwrap(), UNLOCKED_PASSWORD_ONLY);
+    assert_eq!(stdin.rest(), b"left alone");
+}
+
+#[test]
+fn unlock_refuses_a_password_typed_on_a_terminal_that_would_show_it() {
+    let directory = tempfile::tempdir().unwrap();
+    made_profile(&directory);
+
+    let refused = unlock_command(&args(&directory, None), &mut Scripted::terminal(b"x\n"));
+
+    assert!(matches!(
+        refused,
+        Err(CommandError::Input(
+            crate::input::InputError::PasswordOnTerminal
+        ))
+    ));
+}
+
+#[test]
 fn unlock_refuses_a_wrong_password_with_the_one_error_of_a_wrong_factor() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
 
     let refused = unlock_command(
         &args(&directory, None),
-        &mut from_stdin("not the password\n", true),
+        &mut Scripted::piped(b"not the password\n"),
     );
 
     assert!(is_wrong_password_or_factor(&refused));
@@ -102,7 +185,6 @@ fn unlock_names_the_tier_the_key_file_names() {
 
 #[test]
 fn change_password_takes_the_current_and_the_new_password_from_two_lines() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
 
@@ -118,7 +200,6 @@ fn change_password_takes_the_current_and_the_new_password_from_two_lines() {
 
 #[test]
 fn after_a_change_the_old_password_opens_nothing() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
     change(
@@ -138,7 +219,6 @@ fn after_a_change_the_old_password_opens_nothing() {
 
 #[test]
 fn change_password_reads_the_new_password_from_its_file() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
     let new_file = directory.path().join("new-password");
@@ -156,7 +236,6 @@ fn change_password_reads_the_new_password_from_its_file() {
 
 #[test]
 fn a_wrong_current_password_leaves_the_key_file_as_it_was() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
     let before = key_file_bytes(&directory);
@@ -174,7 +253,6 @@ fn a_wrong_current_password_leaves_the_key_file_as_it_was() {
 
 #[test]
 fn a_missing_new_password_line_leaves_the_key_file_as_it_was() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
     let before = key_file_bytes(&directory);
@@ -191,7 +269,6 @@ fn a_missing_new_password_line_leaves_the_key_file_as_it_was() {
 
 #[test]
 fn an_empty_new_password_is_refused_and_the_old_password_still_opens() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
 
@@ -213,7 +290,6 @@ fn an_empty_new_password_is_refused_and_the_old_password_still_opens() {
 
 #[test]
 fn on_a_terminal_the_new_password_is_asked_twice_without_echo_and_a_typo_changes_nothing() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
     let before = key_file_bytes(&directory);
@@ -231,7 +307,6 @@ fn on_a_terminal_the_new_password_is_asked_twice_without_echo_and_a_typo_changes
 #[test]
 fn a_new_password_file_that_others_can_read_is_refused_before_the_profile_is_opened() {
     use std::os::unix::fs::PermissionsExt as _;
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     made_profile(&directory);
     let before = key_file_bytes(&directory);

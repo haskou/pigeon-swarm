@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-236, review SL-R-PS236): a `#![cfg(test)]` that is
+# Adversarial fixture: a `#![cfg(test)]` that is
 # not the file's own leading inner attribute (inside the token tree of a
 # macro call or definition, in `()`, `[]` and `{}` forms) must not make the
 # guard skip the file or its module tree. Checked in pigeon-crypto

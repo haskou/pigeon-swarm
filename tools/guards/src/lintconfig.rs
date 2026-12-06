@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finds suppressions of the guarded lints in the `[lints]` tables of a
-//! `Cargo.toml`, and enabling of the negative-control feature (PS-098, ADR
+//! `Cargo.toml`, and enabling of the negative-control feature (ADR
 //! 0002 section 5, follow-up 1). [`crate::lintscan`] reads the attributes in
-//! `.rs` files and [`crate::lintflags`] the compiler flags of build files.
+//! `.rs` files.
 //!
 //! The scan is textual, line by line, because the guard carries no TOML
 //! parser. It fails closed: a line of a lints table that is not

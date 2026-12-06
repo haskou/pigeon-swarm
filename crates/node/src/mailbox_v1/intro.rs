@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro requests of `/pigeon/mailbox/1` (ADR 0021 section 2.7): decoded
-//! messages in, [`IntroService`](crate::intro::IntroService) calls, wire
-//! answers out.
+//! The intro requests of `/pigeon/mailbox/1` (ADR 0021 section 2.7): decoded messages
+//! in, [`IntroService`](crate::intro::IntroService) calls, wire answers out.
 //!
-//! **No replica rule is checked here.** The wire messages of the intro requests
-//! have no replica field (`PutIntro` says so in `pigeon-proto`), so a client
-//! that sets one sends a field the decoder does not know and the request is
-//! refused at decode, before it reaches this service (the canonical-form check
-//! of `pigeon_proto::mailbox_v1`). An intro write never has replica treatment
-//! because the message cannot say it has.
+//! **No replica rule is checked here.** The wire messages of the intro requests have no
+//! replica field, so a client that sets one is refused at decode (the canonical-form
+//! check of `pigeon_proto::mailbox_v1`): an intro write never has replica treatment.
 //!
-//! **One answer shape.** `ReserveIntro`, `ReadIntro` and `ConfirmLinkingIntro`
-//! refuse as `DENIED`;
-//! `PutIntro` refuses as `DENIED` and, for a blob that does not fit after its
-//! ticket was spent, as `QUOTA_EXCEEDED` (section 2.7 step 2). A store failure
-//! is `INTERNAL`; it is logged without the request.
+//! **One answer shape.** Every refusal is `DENIED`, except that a `PutIntro` blob that
+//! does not fit after its ticket was spent is `QUOTA_EXCEEDED` (section 2.7 step 2). A
+//! store failure is `INTERNAL`; it is logged without the request.
 
 use libp2p::PeerId;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
-    ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro, Response,
+    ConfirmIntro, ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro,
+    Response,
 };
 
 use super::{MailboxV1Service, Peers, denied};
@@ -99,6 +95,22 @@ impl MailboxV1Service {
     }
 }
 
+impl MailboxV1Service {
+    /// `ConfirmIntro`: the named blobs of a device's own intro queue deleted,
+    /// or `DENIED` (ADR 0021 section 2.7). The answer is the same empty one
+    /// whether a named blob was held or not.
+    pub(super) fn confirm_intro(&self, peers: Peers<'_>, confirm: &ConfirmIntro) -> Response {
+        let Some(intro) = &self.intro else {
+            return denied();
+        };
+        match intro.confirm_intro(confirm, peers.remote) {
+            Ok(ConfirmOutcome::Confirmed) => Response::ConfirmIntro,
+            Ok(ConfirmOutcome::Denied) => denied(),
+            Err(error) => internal(&error, "confirm_intro failed"),
+        }
+    }
+}
+
 /// Who asks: the source prefix the gate cut and the peer the transport
 /// authenticated. `None` without a prefix.
 fn requester_of(peers: Peers<'_>) -> Option<Requester> {
@@ -109,6 +121,6 @@ fn requester_of(peers: Peers<'_>) -> Option<Requester> {
 }
 
 fn internal(error: &crate::intro::IntroStoreError, what: &str) -> Response {
-    tracing::error!(%error, "{what}");
+    tracing::error!(error = %chain_text(error), "{what}");
     Response::Error(ErrorCode::Internal)
 }

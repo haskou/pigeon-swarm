@@ -2,19 +2,19 @@
 //! Behaviour of the OS-only stand-in mailbox keys and of the three named
 //! stand-ins the node uses, with real `XEdDSA` keys.
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
 use crate::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
 use crate::random::tests::with_planted_r;
+use crate::test_support::assert_zeroize_on_drop;
 
 /// Binds the hand-written markers to the real field type, like the other
 /// secret types.
 #[test]
 fn stand_in_keys_are_zeroize_on_drop_heap_storage() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(StandInMailboxKey) -> CurvePrivateKey = |key| key.0;
-    const _: fn(StandInMailboxWriteKey) -> CurvePrivateKey = |key| key.0;
+    const _: fn(StandInMailboxKey) -> CurvePrivateKey =
+        |StandInMailboxKey(private_key)| private_key;
+    const _: fn(StandInMailboxWriteKey) -> CurvePrivateKey =
+        |StandInMailboxWriteKey(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<StandInMailboxKey>();
     assert_zeroize_on_drop::<StandInMailboxWriteKey>();

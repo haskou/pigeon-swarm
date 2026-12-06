@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The table of the suppression fixtures (PS-833): the reviewed site of every row file of the base
+# The table of the suppression fixtures: the reviewed site of every row file of the base
 # workspace `fixtures/suppressions`.
 row pigeon-platform src/clock.rs disallowed_methods
 site clock::read_system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937
 row pigeon-crypto src/kdf/derivation.rs disallowed_types
-site kdf::derivation::argon2id fn_item a5cca1d7f8b162fa88a91995fa85f469c831f7d2f6e3bf3c31959514c99b83c3
+site kdf::derivation::argon2id fn_item 1991ee91c9e6c5af9625d19375c5bd2bdcb1f3d16a0d96a54372684f0d8a279c
 row pigeon-crypto src/kdf/vectors.rs disallowed_types
 site kdf::vectors::rfc9106_argon2id_vector_with_own_buffer#1 fn_item 07e0fafcc7a7cebda2dd06533182a66b25426c53d863a9dc4912f86ae03b8a83
 gated pigeon-crypto src/keys/mod.rs disallowed_types keys

@@ -1,34 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A batch of one-time prekeys (`PublishPrekeysRequest`, ADR 0014 §2.2,
-//! §2.6 rule 3): its validated values, the bytes the device key signs and its
-//! protobuf form.
+//! A batch of one-time prekeys (`PublishPrekeysRequest`, ADR 0014 sections 2.2
+//! and 2.6 rule 3): its validated values, the bytes the device key signs
+//! (`pigeon.prekey-batch.v1`, ADR 0001 section 2.3 \[A14\]) and its protobuf
+//! form.
 //!
-//! The signed layout (ADR 0014 §2.6; ADR 0001 §2.3 \[A14\]), integers big-endian:
-//!
-//! ```text
-//! "pigeon.prekey-batch.v1" || u8 len(node_peer_id) || node_peer_id
-//! || account_id (32) || u8 device_id || u64 sequence || u8 count
-//! || count x (u32 id || public_key (33))
-//! ```
-//!
-//! The node peer id is not in the request: the node puts its own in, so a
-//! batch signed for one node never verifies at another (ADR 0014 §2.9). The
+//! The node peer id is not in the request: the node puts its own in, so a batch
+//! signed for one node never verifies at another (ADR 0014 section 2.9). The
 //! one variable part has a length prefix and the list a count, so the message
-//! parses without its total length.
+//! parses without its total length. Layout: ADR 0014 section 2.6.3,
+//! `directory/prekey_batch.rs`.
 
 use prost::Message as _;
 
 use super::error::{DirectoryEncodingError, DirectoryField};
 use super::limits::{
-    CURVE_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
-    MAX_PUBLISH_PREKEYS_REQUEST_BYTES, SIGNATURE_BYTES,
+    CURVE_PUBLIC_KEY_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
+    SIGNATURE_BYTES,
 };
 use super::prekey_count::check_one_time_prekey_count;
 use super::{PREKEY_BATCH_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
+use crate::limits::{MAX_NODE_PEER_ID_BYTES, node_peer_id_length_prefix};
 
 /// One one-time prekey: libsignal's id and the 33-byte key. Unsigned by the
-/// identity (ADR 0011 §2.6 point 3); the batch signature covers it. Public
+/// identity (ADR 0011 §2.6, bundle list, point 3); the batch signature covers it. Public
 /// data; `pigeon-crypto` checks the key form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OneTimePrekey {
@@ -89,13 +84,12 @@ impl PrekeyBatch {
     /// values break.
     pub fn signed_message(&self, node_peer_id: &[u8]) -> Result<Vec<u8>, DirectoryEncodingError> {
         self.validate()?;
-        let peer_id_length = u8::try_from(node_peer_id.len())
-            .ok()
-            .filter(|length| *length > 0)
-            .ok_or(DirectoryEncodingError::FieldLength {
+        let peer_id_length = node_peer_id_length_prefix(node_peer_id).ok_or(
+            DirectoryEncodingError::FieldLength {
                 field: DirectoryField::NodePeerId,
                 len: node_peer_id.len(),
-            })?;
+            },
+        )?;
         let count = u8::try_from(self.one_time_prekeys.len()).map_err(|_| {
             DirectoryEncodingError::TooManyPrekeys {
                 count: self.one_time_prekeys.len(),
@@ -161,7 +155,7 @@ impl PrekeyBatch {
     /// Fields in any order pass here; the canonical re-encode check after
     /// protobuf refuses an order the encoder never writes. [`PrekeyBatch::decode`]
     /// runs this walk itself; a decoder of an envelope that carries the body
-    /// (`DirectoryRequest` in `pigeon-net`) must run it before its own
+    /// (`DirectoryRequest`) must run it before its own
     /// `prost` call.
     ///
     /// # Errors

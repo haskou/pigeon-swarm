@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+  --> tests/ui/fail/directory_request_without_via.rs:10:18
+   |
+10 |     let _ = node.request(DirectoryRequest::PublishRecord { kind, record }).await;
+   |                  ^^^^^^^-------------------------------------------------- argument #2 of type `&ViaClient` is missing
+   |
+note: method defined here
+  --> src/port.rs
+   |
+   |     fn request(
+   |        ^^^^^^^
+help: provide the argument
+   |
+10 |     let _ = node.request(DirectoryRequest::PublishRecord { kind, record }, /* &ViaClient */).await;
+   |                                                                          ++++++++++++++++++

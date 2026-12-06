@@ -6,20 +6,24 @@
 //! for the intro ticket purpose) is answered `INVALID` here, whatever the
 //! reason, and never reaches the service.
 
-use libp2p::request_response::{self, Event, Message};
-use pigeon_net::mailbox_v1::WireRequest;
-use pigeon_proto::mailbox_v1::{ErrorCode, Response};
+use std::time::Instant;
 
-use super::Node;
-use crate::mailbox_v1::Peers;
+use libp2p::request_response::{self, Event, Message};
+use pigeon_net::mailbox_v1::{Answer, NodeRequest, WireRequest};
+use pigeon_proto::mailbox_v1::ErrorCode;
+
+use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
-    /// like every other request (PS-128); over the rate it is dropped
-    /// unanswered, before any store access, challenge or signature check.
+    /// like every other request; over the rate it is dropped
+    /// unanswered, before any store access, challenge or signature check. A
+    /// request that passes goes to the mailbox jobs, which run it off the swarm
+    /// loop (`mailbox_jobs`); the answer comes back through
+    /// [`Node::send_mailbox_answer`].
     pub(super) fn on_mailbox_v1_event(
         &mut self,
-        event: request_response::Event<WireRequest, Response>,
+        event: request_response::Event<NodeRequest, Answer>,
     ) {
         match event {
             Event::Message {
@@ -30,40 +34,66 @@ impl Node {
                         request, channel, ..
                     },
             } => {
-                if !self.request_policy.admits(&peer, connection_id) {
+                if !self
+                    .request_policy
+                    .admits(&peer, connection_id, Protocol::MailboxV1)
+                {
                     return;
                 }
-                let Some(service) = &self.mailbox_v1 else {
-                    // Not served: the channel is dropped, the stream ends.
-                    return;
-                };
-                let response = match request {
-                    WireRequest::Request(request) => {
-                        let local = *self.swarm.local_peer_id();
-                        service.handle(
-                            Peers {
-                                local: &local,
-                                remote: &peer,
-                                source: self.request_policy.source_of(connection_id),
-                                replica_treatment: self.replica_peers.grants(&peer),
-                            },
-                            &request,
-                        )
+                match request {
+                    NodeRequest::Wire {
+                        wire: WireRequest::Request(request),
+                        reserve,
+                    } => {
+                        let caller = Caller {
+                            local: *self.swarm.local_peer_id(),
+                            remote: peer,
+                            source: self.request_policy.source_of(connection_id),
+                            replica_treatment: self.replica_peers.grants(&peer),
+                        };
+                        // Not served, over the `Register` rate, class full or
+                        // over the response budget: see `MailboxJobs::start`. The
+                        // read reserve goes with the request.
+                        self.mailbox_jobs
+                            .start(caller, request, reserve, channel, Instant::now());
                     }
-                    WireRequest::Refused(reason) => {
+                    NodeRequest::Wire {
+                        wire: WireRequest::Refused(reason),
+                        ..
+                    } => {
+                        if !self.mailbox_jobs.serves() {
+                            return;
+                        }
                         // The reason names a limit or a rule, never content.
                         tracing::debug!(%peer, %reason, "mailbox/1 request refused");
-                        Response::Error(ErrorCode::Invalid)
+                        // A requester that closed its stream is counted, not
+                        // logged: a peer can make this happen with every request.
+                        self.request_policy.send_answer(
+                            Protocol::MailboxV1,
+                            &mut self.swarm.behaviour_mut().mailbox_v1,
+                            channel,
+                            Answer::inline(ErrorCode::Invalid),
+                        );
                     }
-                };
-                if self
-                    .swarm
-                    .behaviour_mut()
-                    .mailbox_v1
-                    .send_response(channel, response)
-                    .is_err()
-                {
-                    tracing::warn!(%peer, "response not sent: the requester went away");
+                    NodeRequest::OverBudget => {
+                        if !self.mailbox_jobs.serves() {
+                            return;
+                        }
+                        // The codec read the first byte and no other: the
+                        // request did not fit the read budget. `INTERNAL`, not
+                        // `INVALID`: the SDK returns the first as a transport
+                        // error that its caller may retry, the second as a
+                        // permanent refusal, and a peer that only fills the budget
+                        // must not be able to make honest writes fail for good. Counted,
+                        // not logged: a peer can do this with every stream.
+                        self.mailbox_jobs.read_over_budget();
+                        self.request_policy.send_answer(
+                            Protocol::MailboxV1,
+                            &mut self.swarm.behaviour_mut().mailbox_v1,
+                            channel,
+                            Answer::inline(ErrorCode::Internal),
+                        );
+                    }
                 }
             }
             Event::InboundFailure { peer, error, .. } => {

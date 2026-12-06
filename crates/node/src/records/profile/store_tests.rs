@@ -27,7 +27,7 @@ fn a_profile_for_an_account_without_an_identity_doc_is_unknown_account() {
 
     assert_eq!(outcome, RecordPublishOutcome::UnknownAccount);
     assert_eq!(
-        node.profiles.fetch(&node.bob.account_bytes()).unwrap(),
+        node.profiles.fetch(&node.bob.account_id_bytes()).unwrap(),
         None
     );
 }
@@ -41,7 +41,7 @@ fn the_first_profile_is_stored_and_served_unchanged() {
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
     assert_eq!(
-        node.profiles.fetch(&node.alice.account_bytes()).unwrap(),
+        node.profiles.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(profile)
     );
 }
@@ -59,7 +59,7 @@ fn a_higher_version_replaces_the_stored_profile() {
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 2 });
     assert_eq!(
-        node.profiles.fetch(&node.alice.account_bytes()).unwrap(),
+        node.profiles.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(renamed)
     );
 }
@@ -91,7 +91,7 @@ fn a_lower_or_equal_version_with_other_bytes_is_stale_and_the_profile_stays() {
         );
     }
     assert_eq!(
-        node.profiles.fetch(&node.alice.account_bytes()).unwrap(),
+        node.profiles.fetch(&node.alice.account_id_bytes()).unwrap(),
         Some(current)
     );
 }
@@ -126,7 +126,7 @@ fn a_profile_with_a_bad_signature_is_invalid_and_nothing_is_stored() {
         );
     }
     assert_eq!(
-        node.profiles.fetch(&node.alice.account_bytes()).unwrap(),
+        node.profiles.fetch(&node.alice.account_id_bytes()).unwrap(),
         None
     );
 }
@@ -148,7 +148,7 @@ fn a_profile_signed_by_another_account_is_refused_as_not_the_writer() {
         RecordPublishOutcome::Invalid(RecordError::InvalidSignature)
     );
     assert_eq!(
-        node.profiles.fetch(&node.alice.account_bytes()).unwrap(),
+        node.profiles.fetch(&node.alice.account_id_bytes()).unwrap(),
         None
     );
 }
@@ -208,7 +208,7 @@ fn a_profile_under_a_ratchet_above_its_format_is_refused() {
         .publish(&node.alice.profile(1, "Alice"))
         .unwrap();
     node.raw()
-        .execute("UPDATE profiles SET format = 2", [])
+        .execute("UPDATE profiles SET format = 3", [])
         .unwrap();
 
     let outcome = node

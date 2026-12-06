@@ -4,9 +4,12 @@
 //! and the rates of the intro limiter. They live in the node configuration
 //! (`crate::config`), never as constants in the code that uses them.
 
-use std::{num::NonZeroU32, time::Duration};
+use std::{num::NonZeroU32, ops::RangeInclusive, time::Duration};
 
+use pigeon_proto::handle_entry::SECONDS_PER_DAY;
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+
+use crate::flag_range::{OutOfRange, nonzero_u32};
 
 /// The largest bucket of a first message, 256 KiB (spec section 4.5).
 pub(super) const LARGEST_BUCKET_BYTES: u64 = MAX_BLOB_BYTES as u64;
@@ -18,7 +21,7 @@ const MIN_BUDGET_BUCKETS: u64 = 64;
 
 /// How many largest-bucket blobs the cap of one queue holds at least, so that
 /// the per-(prefix, queue) sub-cap of 1/4 still admits one largest blob at the
-/// budget floor (user decision 2026-10-31, backlog audit Q1 option d).
+/// budget floor.
 const MIN_QUEUE_CAP_BUCKETS: u64 = 4;
 
 /// How many largest-bucket blobs the linking reserve must hold at least, so a
@@ -31,26 +34,24 @@ pub const MIN_BUDGET_BYTES: u64 = MIN_BUDGET_BUCKETS * LARGEST_BUCKET_BYTES;
 /// Smallest linking reserve: 4 x 256 KiB = 1 MiB (ADR 0021 section 2.7).
 pub const MIN_LINKING_RESERVE_BYTES: u64 = MIN_RESERVE_BUCKETS * LARGEST_BUCKET_BYTES;
 
-/// The budget is `network quota / 16` unless set (user decision 2026-10-24,
-/// Q6; ADR 0021 section 2.7).
+/// The budget is `network quota / 16` unless set (ADR 0021 section 2.7).
 pub const BUDGET_DIVISOR: u64 = 16;
 
-/// The linking reserve is `budget / 16` unless set (user decision 2026-10-24,
-/// Q10; ADR 0021 section 2.7).
+/// The linking reserve is `budget / 16` unless set (ADR 0021 section 2.7).
 pub const RESERVE_DIVISOR: u64 = 16;
 
 /// The per-queue cap and the per-prefix share are `budget / 64` (ADR 0021
 /// section 2.7), each with its own floor.
 pub const SHARE_DIVISOR: u64 = 64;
 
-/// Smallest per-queue byte cap: 4 x 256 KiB = 1 MiB (user decision 2026-10-31,
-/// Q1 option d). Below a 64 MiB budget `budget / 64` is smaller, and the cap of
-/// a queue would be too small for a sub-cap of 1/4 to admit one largest blob.
+/// Smallest per-queue byte cap: 4 x 256 KiB = 1 MiB. Below a 64 MiB budget
+/// `budget / 64` is smaller, and the cap of a queue would be too small for a
+/// sub-cap of 1/4 to admit one largest blob.
 pub const MIN_QUEUE_CAP_BYTES: u64 = MIN_QUEUE_CAP_BUCKETS * LARGEST_BUCKET_BYTES;
 
 /// The per-(source prefix, queue) sub-cap is `1 / divisor` of the cap of the
-/// queue unless set (user decision 2026-10-30, backlog audit Q2; spec section
-/// 4, "Residuals become code fixes").
+/// queue unless set (ADR 0021 section 10, row "Residuals
+/// become code fixes; intro sub-cap").
 pub const DEFAULT_PREFIX_QUEUE_DIVISOR: u32 = 4;
 
 /// Smallest `--intro-prefix-queue-divisor`: 1 would give one prefix the whole
@@ -58,29 +59,20 @@ pub const DEFAULT_PREFIX_QUEUE_DIVISOR: u32 = 4;
 pub const MIN_PREFIX_QUEUE_DIVISOR: u32 = 2;
 
 /// An unread intro blob expires after at most 30 days, the value of libsignal's
-/// `MAX_UNACKNOWLEDGED_SESSION_AGE` (ADR 0011; ADR 0021 section 2.7, user
-/// decision 2026-10-24, Q9). A longer wait would keep a session start that is
-/// unusable anyway.
+/// `MAX_UNACKNOWLEDGED_SESSION_AGE` (ADR 0011; ADR 0021 section 2.7). A longer
+/// wait would keep a session start that is unusable anyway.
 pub const MAX_EXPIRY_DAYS: u32 = 30;
 
 /// Valid `--intro-requester-per-hour`.
-pub const REQUESTER_PER_HOUR_RANGE: (u32, u32) = (1, 60);
+pub const REQUESTER_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=60;
 /// Valid `--intro-requester-burst`.
-pub const REQUESTER_BURST_RANGE: (u32, u32) = (1, 20);
+pub const REQUESTER_BURST_RANGE: RangeInclusive<u32> = 1..=20;
 /// Valid `--intro-target-per-hour`.
-pub const TARGET_PER_HOUR_RANGE: (u32, u32) = (1, 1_000);
+pub const TARGET_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=1_000;
 /// Valid `--intro-prefix-per-hour`.
-pub const PREFIX_PER_HOUR_RANGE: (u32, u32) = (1, 1_000);
+pub const PREFIX_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=1_000;
 /// Valid `--intro-prefix-burst`.
-pub const PREFIX_BURST_RANGE: (u32, u32) = (1, 100);
-
-/// Until the outer pad makes every blob exactly one bucket (PS-033 criterion 3),
-/// an intro blob must be longer than the 4 KiB bucket, that is, at least one
-/// byte more (ADR 0021 section 2.7, `PutIntro` step 2). Then the check becomes
-/// exactly 16, 64 or 256 KiB.
-pub const MIN_INTRO_BLOB_BYTES: usize = 4 * 1024 + 1;
-
-const SECONDS_PER_DAY: u64 = 86_400;
+pub const PREFIX_BURST_RANGE: RangeInclusive<u32> = 1..=100;
 
 /// Why a set of intro limits is refused at start-up. The text names the flag,
 /// never a value that was given.
@@ -139,6 +131,16 @@ pub enum IntroLimitsError {
     /// be zero.
     #[error("--max-blobs-per-mailbox must be at least --intro-prefix-queue-divisor")]
     TooFewBlobsForPrefixQueueDivisor,
+}
+
+impl From<OutOfRange> for IntroLimitsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::RateOutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
 }
 
 /// The raw numbers, before validation. See [`IntroLimits::new`].
@@ -330,30 +332,30 @@ impl IntroLimits {
 
 impl IntroRates {
     fn new(settings: &IntroSettings) -> Result<Self, IntroLimitsError> {
-        let requester_per_hour = checked(
+        let requester_per_hour = nonzero_u32(
             "--intro-requester-per-hour",
             settings.requester_per_hour,
-            REQUESTER_PER_HOUR_RANGE,
+            &REQUESTER_PER_HOUR_RANGE,
         )?;
-        let requester_burst = checked(
+        let requester_burst = nonzero_u32(
             "--intro-requester-burst",
             settings.requester_burst,
-            REQUESTER_BURST_RANGE,
+            &REQUESTER_BURST_RANGE,
         )?;
-        let target_per_hour = checked(
+        let target_per_hour = nonzero_u32(
             "--intro-target-per-hour",
             settings.target_per_hour,
-            TARGET_PER_HOUR_RANGE,
+            &TARGET_PER_HOUR_RANGE,
         )?;
-        let prefix_per_hour = checked(
+        let prefix_per_hour = nonzero_u32(
             "--intro-prefix-per-hour",
             settings.prefix_per_hour,
-            PREFIX_PER_HOUR_RANGE,
+            &PREFIX_PER_HOUR_RANGE,
         )?;
-        let prefix_burst = checked(
+        let prefix_burst = nonzero_u32(
             "--intro-prefix-burst",
             settings.prefix_burst,
-            PREFIX_BURST_RANGE,
+            &PREFIX_BURST_RANGE,
         )?;
         if requester_burst > requester_per_hour {
             return Err(IntroLimitsError::BurstAboveRate {
@@ -386,14 +388,4 @@ const fn queue_cap_of(budget_bytes: u64) -> u64 {
     } else {
         MIN_QUEUE_CAP_BYTES
     }
-}
-
-fn checked(
-    flag: &'static str,
-    value: u32,
-    (min, max): (u32, u32),
-) -> Result<NonZeroU32, IntroLimitsError> {
-    NonZeroU32::new(value)
-        .filter(|value| (min..=max).contains(&value.get()))
-        .ok_or(IntroLimitsError::RateOutOfRange { flag, min, max })
 }

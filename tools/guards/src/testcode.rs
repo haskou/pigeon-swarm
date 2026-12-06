@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which tokens of a Rust file are test-only code: the syntax under an
 //! outer `#[cfg(test)]`, or the whole file under a `#![cfg(test)]` in the
-//! file's leading block of inner attributes (PS-236: anywhere else, such as
+//! file's leading block of inner attributes (anywhere else, such as
 //! inside the token tree of a macro call or definition, it is normal code).
 //!
 //! Only the exact attribute `cfg(test)` counts. `cfg(all(test, …))`,
@@ -24,7 +24,7 @@
 //! positions: the skipped range ends where the annotated syntax ends, or
 //! earlier (then the guard scans test code as normal code, which can only
 //! add findings). The rule is lexical, so syntax not listed above, such as
-//! an unstable form, is not covered; a reviewer finding one adds a test and
+//! an unstable form, is not covered; finding one means adding a test and
 //! an adversarial fixture (`fixtures/adversarial/cfg-test-positions`).
 
 use crate::lexer::{Token, TokenKind};
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_cfg_test_generic_parameter_does_not_hide_the_item() {
-        // SL-PS130 E1 and C4: the parameter ends at its `>` or `,`.
+        // The parameter ends at its `>` or `,`.
         assert_split(
             "fn real<#[cfg(test)] t1>() -> u64 { real2() }",
             &["test", "t1"],
@@ -353,7 +353,6 @@ mod tests {
 
     #[test]
     fn an_inline_const_block_ends_at_its_brace() {
-        // SL-PS130 E2.
         assert_split(
             "fn f() -> u64 {\n    #[cfg(test)]\n    const { t1() }\n    let real: u64 = real2();\n    real\n}",
             &["test", "t1"],
@@ -403,7 +402,6 @@ mod tests {
             "fn f(#[cfg(test)] t1: u8, real: u8) -> u64 { real2() }",
             &["test", "t1"],
         );
-        // SL-PS130 C2.
         assert_split(
             "fn f(real: u8, #[cfg(test)] t1: u8) -> u64 { real2() }",
             &["test", "t1"],

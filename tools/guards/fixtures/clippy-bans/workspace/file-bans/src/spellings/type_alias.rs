@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: a type alias of `File`.
+//! A spelling of a banned file call: a type alias of `File`.
 
 use std::path::Path;
 type Handle = std::fs::File;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The custodian lookup makes progress while writes wait for the database
-//! (PS-654, PS-679): a lookup is asked for every `ReserveIntro`, `PutIntro` and
+//! The custodian lookup makes progress while writes wait for the database:
+//! a lookup is asked for every `ReserveIntro`, `PutIntro` and
 //! `ReadIntro`, inside the intro service's lock, so it must not queue behind a
 //! write that holds the mutex of a store's write connection while it waits for
 //! the database lock (up to the busy timeout).
@@ -38,7 +38,7 @@ fn the_custodian_lookup_does_not_wait_for_a_write_that_waits_for_the_database() 
     let bob_device = Device::new(1);
     node.bob_list(1, &set_of(&[&bob_device]));
     let bobs_batch = batch_for(&node.peer, &node.bob, &bob_device, 1, fresh_keys(5));
-    let bobs_list = node.bob.list(2, &set_of(&[&bob_device]));
+    let bobs_list = node.bob.device_list(2, &set_of(&[&bob_device]));
 
     let blocker = node.raw();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -71,7 +71,7 @@ fn the_custodian_lookup_does_not_wait_for_a_write_that_waits_for_the_database() 
 
         let custodian = node
             .store
-            .custodian_key(&node.alice.bytes(), alice_device.device_id())
+            .custodian_key(&node.alice.account_id_bytes(), alice_device.device_id())
             .unwrap();
 
         assert_eq!(

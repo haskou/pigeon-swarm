@@ -1,229 +1,116 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0012 — Crypto agility and the post-quantum roadmap
 
-- Status: **Accepted** (2026-10-29: the condition "moves to Accepted only when the security lead approves card
-  PS-227" is met by PS-227 Done, 2026-10-23). Two parts are custom constructions or new rules and were flagged for that review:
-  the migration rules (2.1 to 2.4) and the post-quantum community layer of 2.7.3 (spec §9). Open values are listed
-  in section 5 and are not invented here.
-- Date: 2026-10-23
-- Author: TD-PS227 (technical-director) · Reviewer: security-lead (card PS-227)
-- Spec: `docs/architecture/v1-design.md` §1 (crypto for 1:1 and for communities), §3.1 (identity), §3.2 (devices),
-  §3.5 (recovery: rotating the identity is a new account), §4.4 (history key), §8 (S1, S4), §9 (custom constructions,
-  audited-crypto claim)
-- Inputs: ADR 0001 (labels, `AccountId`, registry [A4]), ADR 0002 (wrap header, parameter upgrade), ADR 0006 (OpenMLS,
-  ciphersuite 0x0001, binding certificate), ADR 0008 (factor kinds), ADR 0011 (signing domains), spike S4 report,
-  the libsignal pin `v0.105.4`, and the user decision of 2026-10-23: even if OpenMLS has no officially supported
-  post-quantum ciphersuite, the project wants a post-quantum alternative for communities.
-- Evidence: primary sources read on 2026-10-23 (section 8); the pinned libsignal and the SPQR crate read in the cargo
-  volumes (`pigeon-cargo-git`, `pigeon-cargo-registry`); the crates `openmls` 0.9.2, `openmls_traits` 0.6.0,
-  `openmls_rust_crypto` 0.6.0, `openmls_libcrux_crypto` 0.4.0 and the RustCrypto crates `ml-dsa` 0.1.1, `slh-dsa`
-  0.2.0-rc.5, `ml-kem` 0.3.3 and `x-wing` 0.1.1, downloaded from crates.io and read; and two throwaway measurement
-  programs run inside `./dev` (appendices A and B; their output is in section 3). The programs are not part of the
-  product and are never imported by it.
+- Status: **Accepted**. The migration rules (2.1 to 2.4) and the post-quantum community layer of 2.7.3 are custom constructions, flagged for security review (threat model section 3). The values this ADR needs are decided in section 5; none is invented here.
+- Where the values are: section 10 of this ADR (the rules AG1 to AG9, the registry V1 to V23, windows, what forces a new account, the stages, the dual signatures, the ML-DSA implementation). The community layer is not built yet, and its design is not published yet. Sections 1 to 9 give the reasons and link the values.
+- Inputs: ADR 0001 section 2.1.1 (labels, `AccountId`, registry), ADR 0002 section 2.3.1 (wrap header), ADR 0006 (OpenMLS, ciphersuite `0x0001`, binding certificate), ADR 0008 (factor kinds), ADR 0011 (signing domains), a spike on OpenMLS (its report is not in the repository), the libsignal pin, and the decision that, even if OpenMLS has no officially supported post-quantum ciphersuite, the project wants a post-quantum alternative for communities.
+- Evidence: primary sources read on 2026-10-23 (section 9); the pinned libsignal and the SPQR crate; the crates `openmls` 0.9.2, `openmls_traits` 0.6.0, `openmls_rust_crypto` 0.6.0, `openmls_libcrux_crypto` 0.4.0, `ml-dsa` 0.1.1, `slh-dsa` 0.2.0-rc.5, `ml-kem` 0.3.3 and `x-wing` 0.1.1, downloaded and read; two throwaway measurement programs run inside `./dev` (output in section 3). The programs were never part of the product; their source is in git `498983b`.
 
 ## 1. Context
 
 ### 1.1 The question
 
-The v1 formats are being frozen now (identity records, wrap formats, signing domains, the MLS binding). Every one
-carries a version, but nothing says how a version 2 replaces a version 1 without breaking an account or a network,
-or what the project does about quantum computers. Two different quantum threats need two different answers:
+The v1 formats are being frozen now (identity records, wrap formats, signing domains, the MLS binding). Every one carries a version, but nothing says how a version 2 replaces a version 1 without breaking an account or a network, or what the project does about quantum computers. Two different quantum threats need two different answers:
 
-- **Harvest now, decrypt later (confidentiality).** An attacker records ciphertext today and decrypts it when a
-  quantum computer exists. The defence is a post-quantum key agreement, in hybrid with a classical one, *before* the
-  traffic is recorded. This is the urgent threat for message content.
-- **Forgery (authentication).** An attacker with a quantum computer computes a private key from a public key and
-  signs as its owner. It needs the computer at the time of the forgery, so it cannot be done to past traffic. The
-  defence is a post-quantum or hybrid signature, rolled out before such a computer exists. NIST's transition plan
-  (NIST IR 8547, initial public draft, November 2024; the NIST page read on 2026-10-23 lists no final version) says
-  in its Table 2 that ECDSA, EdDSA and RSA at 112 bits of strength are deprecated after 2030, and that all of them,
-  including those at 128 bits or more (Ed25519 is one), are disallowed after 2035; it expects hybrid solutions to be
-  temporary measures (§3.2).
+- **Harvest now, decrypt later (confidentiality).** An attacker records ciphertext today and decrypts it when a quantum computer exists. The defence is a post-quantum key agreement, in hybrid with a classical one, *before* the traffic is recorded. This is the urgent threat for message content.
+- **Forgery (authentication).** An attacker with a quantum computer computes a private key from a public key and signs as its owner. It needs the computer at the time of the forgery, so it cannot be done to past traffic. The defence is a post-quantum or hybrid signature, rolled out before such a computer exists. NIST's transition plan (NIST IR 8547, initial public draft, November 2024; no final version listed on 2026-10-23) says in its Table 2 that ECDSA, EdDSA and RSA at 112 bits of strength are deprecated after 2030, and that all of them, including those at 128 bits or more (Ed25519 is one), are disallowed after 2035; it expects hybrid solutions to be temporary (§3.2).
 
 ### 1.2 Facts (each one read in a primary source)
 
 | # | Fact | Source |
 |---|---|---|
-| F1 | The pin `v0.105.4` (commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`) is the latest libsignal release listed on 2026-10-23 (dated 22 Oct). | GitHub releases page; `Cargo.toml` |
-| F2 | PQXDH at the pin uses **Kyber1024 as in NIST PQC round 3**, not the final ML-KEM: `rust/protocol/src/kem/kyber1024.rs` calls `libcrux_ml_kem::kyber1024`, the libcrux module documented "Kyber 1024 (NIST PQC Round 3)", the key type byte is `0x08` and the KDF label is `WhisperText_X25519_SHA-256_CRYSTALS-KYBER-1024` (`pqxdh.rs`). The final FIPS 203 ML-KEM-1024 exists in the same crate as key type `0x0A`, behind the libsignal cargo feature `mlkem1024`, which is off. The card text "ML-KEM prekeys" is therefore not exact for v1. | `pigeon-cargo-git` `libsignal-2a193a9867decbc4/b2a5c30`; `libcrux-ml-kem-0.0.10/src/lib.rs` |
-| F3 | The pin already has a **post-quantum ratchet**. `rust/protocol/src/triple_ratchet.rs` combines the Double Ratchet with SPQR (`spqr` 1.6.0, tag `v1.6.0` in the libsignal `Cargo.toml`), and `ratchet.rs` starts every session with `version: V1, min_version: V1` and the comment "Require that all clients speak SPQR". SPQR uses an incremental ML-KEM-768 (`spqr` `Cargo.toml`: `libcrux-ml-kem` features `incremental`, `mlkem768`). The spec's "Double Ratchet" (§1, §3.2) is the Triple Ratchet in practice. | `ratchet.rs`; `SparsePostQuantumRatchet` checkout `06959b4`; Signal blog 2025-10-02 |
-| F4 | libsignal refuses downgrades by itself at the pin: starting a session reads `bundle.kyber_pre_key_public()?` (no Kyber prekey, no session); an incoming first message with the pre-Kyber version 3 is refused with "X3DH no longer supported" (`session.rs`); SPQR refuses a message below `min_version` (`spqr` `lib.rs`, `Error::MinimumVersion`) and negotiates a version down only while the state is still negotiating. `SessionUsabilityRequirements::{EstablishedWithPqxdh, Spqr}` exist for callers that want to refuse older sessions already stored. **No Pigeon code uses them** (searched `crates/` and `apps/`). | `session.rs`, `protocol.rs`, `state/session.rs`; `spqr/src/lib.rs` |
-| F5 | Signal's own text states the limit of PQXDH: "Authentication in PQXDH is not quantum-secure" (§4.1) and it "is not designed to provide protection against active quantum attackers" (§4.8). Prekey signatures are XEdDSA. | https://signal.org/docs/specifications/pqxdh/ |
-| F6 | OpenMLS 0.9.2 / `openmls_traits` 0.6.0 contain post-quantum ciphersuites behind the cargo feature **`draft-ietf-mls-pq-ciphersuites`**, forwarded by `openmls`, `openmls_rust_crypto` 0.6.0 and `openmls_libcrux_crypto` 0.4.0 (changelog of 2026-08-25, PRs #2046 and #2118: "behind the `draft-ietf-mls-pq-ciphersuites` feature flag"; draft v5). The feature is off by default. The enum has 10 such suites with **provisional code points** (for example `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` = `0x004F`, `MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65` = `0x0051`). Three of the draft's suites (TBD3 to TBD5, the `MLKEM768P256` and `MLKEM1024P384` hybrids) are "currently not supported because there are no implementations". | `openmls_traits-0.6.0/src/types.rs`; changelogs |
-| F7 | The two providers support **different** suites: `openmls_rust_crypto` (our provider, ADR 0006 §2.2) supports the hybrid ML-KEM-768 + X25519 suites, the pure ML-KEM suites and the ML-DSA suites, but **not** `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (`0x004D`); `openmls_libcrux_crypto` supports only `0x004D` among the post-quantum ones. ADR 0006 M3 says `openmls_libcrux_crypto` is "below 0.1"; it is now 0.4.0 (2026-08-25). | `provider.rs`, `crypto.rs` of the two crates; crates.io |
-| F8 | **The post-quantum primitives are already in the S4 dependency graph.** `openmls_rust_crypto` 0.6.0 depends unconditionally on `ml-dsa` 0.1 and enables `hpke-rs` features `hazmat`, `serialization`, `experimental`; `hpke-rs-rust-crypto`'s `experimental` pulls `ml-kem` and `x-wing`. `spikes/s4/Cargo.lock` contains `ml-dsa` 0.1.1, `ml-kem` 0.3.3 and `x-wing` 0.1.1 although the pq feature is off. | `Cargo.toml` of the crates; `spikes/s4/Cargo.lock` |
-| F9 | The README of each of `ml-dsa`, `slh-dsa`, `ml-kem` and `x-wing` says "The implementation contained in this crate has never been independently audited!". `ml-dsa` 0.1.1 (FIPS 204 final) was released 2026-06-05; `ml-kem` 0.3.3 (FIPS 203 final) 2026-10-17; `x-wing` 0.1.1 matches "draft RFC version 06" (2026-10-01); `slh-dsa` (FIPS 205) has as its latest version a release candidate (`0.2.0-rc.5`, 2026-04-28). `ml-dsa` signs from a 32-byte seed (`SigningKey::from_seed`) and verifies with a context string (`verify_with_context`). | READMEs and sources in the crates |
-| F10 | IETF: `draft-ietf-mls-pq-ciphersuites-06` (R. Mahy, R. L. Barnes, 2026-07-21, expires 2027-01-22), datatracker state "Submitted to IESG for Publication", standards track. It defines 11 suites, still with placeholder values `TBD1` to `TBD11`; no code point is registered. Eight use a traditional signature (Ed25519 or ECDSA) and "provide authenticity against classical attacks only ... only post-quantum confidentiality"; three use ML-DSA-44, -65 and -87. The hybrid KEM is ML-KEM-768 + X25519 (KEM code point `0x647a`, which `hpke-rs` 0.7.0 names `XWingDraft06`). The predecessor `draft-mahy-mls-xwing` expired. | https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-06.txt |
-| F11 | RFC 9420 §8.4 allows injecting an external PSK into the key schedule "if the external group key establishment mechanism provides stronger security against classical or quantum adversaries"; §8 (Figure 22) shows `joiner_secret → KDF.Extract(psk_secret) → welcome_secret, epoch_secret → init_secret` so an epoch secret depends on the PSK and on the previous `init_secret`. §11.2 and §12.1.5 define **ReInit**: a group moves to a new ciphersuite by creating a new group linked by a resumption PSK. OpenMLS 0.9.2 has `propose_pre_shared_key` (non-resumption PSKs). | RFC 9420; `openmls-0.9.2/src/group/mls_group/proposal.rs` |
-| F12 | libp2p negotiates the secure-channel protocol first, over an unauthenticated multistream-select, and the muxer and stream protocols afterwards over the encrypted channel. | https://github.com/libp2p/specs/blob/master/connections/README.md |
-| F13 | The identity key and the history key (`pigeon.identity.v1`, `pigeon.history.v1`) are derived by HKDF-SHA256 from a seed with 330.9 bits of entropy (ADR 0001 §2.3). Local protection is Argon2id, HKDF-SHA256 and AES-256-GCM (ADR 0002, spec §3.3). | ADR 0001, ADR 0002 |
-| F14 | Measured sizes and times of the OpenMLS suites and of the signature and KEM primitives are in section 3. | appendices A and B |
+| F1 | The libsignal pin `v0.105.4` (commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`) is the latest release listed on 2026-10-23. | GitHub releases; `Cargo.toml` |
+| F2 | PQXDH at the pin supports two KEMs. By default it uses **Kyber1024 as in NIST PQC round 3** (`rust/protocol/src/kem/kyber1024.rs` calls `libcrux_ml_kem::kyber1024`, key type `0x08`, always built). The final FIPS 203 **ML-KEM-1024** is in the same crate (`kem/mlkem1024.rs` calls `libcrux_ml_kem::mlkem1024`, key type `0x0A`) behind the libsignal feature `mlkem1024`, which adds no crate because libsignal already builds libcrux with it. Pigeon turns the feature on and uses `0x0A` only (section 10.2 V8). The KDF label is `WhisperText_X25519_SHA-256_CRYSTALS-KYBER-1024` for both. libcrux states post-conditions for ML-KEM and none for the Kyber variant (2.6 weighs the two). | `pqxdh.rs`; `kem.rs`; `libcrux-ml-kem-0.0.10/src/lib.rs`, `variant.rs` |
+| F3 | The pin already has a **post-quantum ratchet**: `triple_ratchet.rs` combines the Double Ratchet with SPQR (`spqr` 1.6.0, tag `v1.6.0` in the libsignal `Cargo.toml`; incremental ML-KEM-768: `libcrux-ml-kem` features `incremental`, `mlkem768`), and `ratchet.rs` starts every session with `version: V1, min_version: V1` ("Require that all clients speak SPQR"). The spec's "Double Ratchet" is the Triple Ratchet in practice. | `ratchet.rs`; SPQR checkout `06959b4`; Signal blog 2025-10-02 |
+| F4 | libsignal refuses downgrades by itself at the pin: no Kyber prekey in the bundle, no session; an incoming first message with the pre-Kyber version 3 is refused ("X3DH no longer supported"); SPQR refuses a message below `min_version` and negotiates a version down only while the state is still negotiating. `SessionUsabilityRequirements::{EstablishedWithPqxdh, Spqr}` let a caller refuse older sessions already stored. | `session.rs`, `protocol.rs`, `state/session.rs`; `spqr/src/lib.rs` |
+| F5 | Signal's own text states the limit of PQXDH: "Authentication in PQXDH is not quantum-secure" (§4.1), and it "is not designed to provide protection against active quantum attackers" (§4.8). Prekey signatures are XEdDSA. | https://signal.org/docs/specifications/pqxdh/ |
+| F6 | OpenMLS 0.9.2 contains post-quantum ciphersuites behind the cargo feature **`draft-ietf-mls-pq-ciphersuites`**, forwarded by `openmls`, `openmls_rust_crypto` 0.6.0 and `openmls_libcrux_crypto` 0.4.0 (changelog of 2026-08-25, PRs #2046 and #2118; draft v5; off by default), 10 suites with **provisional code points** (for example `0x004F` hybrid ML-KEM-768 + X25519 with Ed25519, `0x0051` ML-KEM-768 with ML-DSA-65). Three of the draft's suites (TBD3 to TBD5, the `MLKEM768P256` and `MLKEM1024P384` hybrids) are "currently not supported because there are no implementations". | `openmls_traits-0.6.0/src/types.rs`; changelogs |
+| F7 | The two providers support **different** suites: `openmls_rust_crypto` (our provider, not built yet) supports the hybrid ML-KEM-768 + X25519, the pure ML-KEM and the ML-DSA suites but **not** `0x004D` (X-Wing); `openmls_libcrux_crypto` supports only `0x004D` among the post-quantum ones. ADR 0006 M3 calls `openmls_libcrux_crypto` "below 0.1"; it is 0.4.0. | `provider.rs`, `crypto.rs` of the two crates |
+| F8 | **The post-quantum primitives are already in the OpenMLS dependency graph.** `openmls_rust_crypto` 0.6.0 depends unconditionally on `ml-dsa` and enables `hpke-rs` features `hazmat`, `serialization` and `experimental` (`hpke-rs-rust-crypto`'s `experimental` pulls `ml-kem` and `x-wing`); the lockfile of the OpenMLS spike (not in the repository) holds them although the pq feature is off. | `Cargo.toml` of the crates on crates.io (the checkable source) |
+| F9 | The README of each of `ml-dsa`, `slh-dsa`, `ml-kem` and `x-wing` says "The implementation contained in this crate has never been independently audited!". `ml-dsa` 0.1.1 (FIPS 204 final) was released 2026-06-05; `ml-kem` 0.3.3 (FIPS 203 final) 2026-10-17; `x-wing` 0.1.1 matches "draft RFC version 06"; `slh-dsa` (FIPS 205) has as its latest version a release candidate, `0.2.0-rc.5`. `ml-dsa` signs from a 32-byte seed and verifies with a context string. | READMEs and sources |
+| F10 | IETF `draft-ietf-mls-pq-ciphersuites-06` (2026-07-21, "Submitted to IESG for Publication") (R. Mahy, R. L. Barnes; expires 2027-01-22) defines 11 suites with placeholder values `TBD1` to `TBD11`; no code point is registered. The hybrid KEM is ML-KEM-768 + X25519 (KEM code point `0x647a`, which `hpke-rs` 0.7.0 names `XWingDraft06`). Eight use a traditional signature and "provide authenticity against classical attacks only"; three use ML-DSA. The predecessor `draft-mahy-mls-xwing` expired. | the draft text |
+| F11 | RFC 9420 §8.4 allows injecting an external PSK into the key schedule "if the external group key establishment mechanism provides stronger security against classical or quantum adversaries"; an epoch secret depends on the PSK and on the previous `init_secret`. §11.2 defines **ReInit**: a group moves to a new ciphersuite by a new group linked by a resumption PSK. | RFC 9420 §8, §8.4, §11.2 |
+| F12 | libp2p negotiates the secure-channel protocol first, over an unauthenticated multistream-select, and the muxer and stream protocols afterwards over the encrypted channel. | libp2p connections spec |
+| F13 | The identity key and the history key are derived by HKDF-SHA256 from a seed with 330.9 bits of entropy (ADR 0001 section 2.4.1). Local protection is Argon2id, HKDF-SHA256 and AES-256-GCM (ADR 0002, ADR 0002 section 2.1.1). | ADR 0001 section 2.1.1, ADR 0002 |
+| F14 | Measured sizes and times of the OpenMLS suites and of the signature and KEM primitives: section 3. | section 3 |
 
 ### 1.3 Where v1 is exposed (inventory)
 
 | Surface | Primitive today | Harvest now, decrypt later | Forgery by a future quantum computer |
 |---|---|---|---|
-| 1:1 messages | PQXDH (X25519 + Kyber1024 round 3) then Triple Ratchet (X25519 + SPQR ML-KEM-768) | **Protected** (F2, F3) | Open: identity key and prekey signatures are XEdDSA (F5) |
-| Device linking (seed in a libsignal session, spec §3.2) | The same session | **Protected**: the seed travels inside a PQXDH session | Open (authentication is the safety number) |
-| Small groups on libsignal (phase 2) | Pairwise sessions, possibly sender keys | Protected for the distribution of keys inside pairwise sessions (assumption: the design card keeps that); sender-key chains are symmetric | Open |
-| Communities (OpenMLS, ciphersuite 0x0001, ADR 0006) | HPKE with DHKEM X25519 in every Welcome and every commit | **Not protected.** A recorded Welcome and recorded commits let a quantum attacker derive every later epoch secret | Open: Ed25519 leaf keys and XEdDSA binding certificates |
-| Identity records, `DeviceList`, governance log, handle entries, mailbox proofs | XEdDSA | n/a (public or signed data) | Open |
-| History and account state in swarms | AES-256-GCM under a key from HKDF-SHA256 (spec §4.4) | **Protected** (symmetric 256 bit: Grover leaves about 128 bits) | n/a |
+| 1:1 messages | PQXDH (X25519 + ML-KEM-1024) then Triple Ratchet (X25519 + SPQR ML-KEM-768) | **Protected** (F2, F3) | Open: identity key and prekey signatures are XEdDSA (F5), until the per-device ML-DSA-87 signature of R3 is built (planned for milestone M2); libsignal's own handshake stays classical |
+| Device linking (seed in a libsignal session, ADR 0025 section 10) | The same session | **Protected**: the seed travels inside a PQXDH session | Open (authentication is the account number) |
+| Small groups (not built yet) | MLS, like communities (decision of 2026-10-24; the design is not published yet) | The same exposure as communities | Open |
+| Communities (OpenMLS, ciphersuite `0x0001`, ADR 0006) | HPKE with DHKEM X25519 in every Welcome and every commit | **Not protected.** A recorded Welcome and recorded commits let a quantum attacker derive every later epoch secret | Open: Ed25519 leaf keys and XEdDSA binding certificates |
+| `IdentityDoc`, `DeviceList`, `Profile` (in code) and governance operations (not yet in code) | XEdDSA and ML-DSA-87, both required (2.8, Q7); the `AccountId` commits to the ML-DSA-87 key (2.4) | n/a (public or signed data) | **Protected**, at first sight too, on every path anchored by an `AccountId`: a record with another PQ key is another account and is refused before any signature (2.4). An `AccountId` that came by a route the attacker controls is an account the attacker chose, as always |
+| Handle entries, mailbox proofs | `HandleEntry`: XEdDSA and ML-DSA-87 by the identity keys, both required, with the ML-DSA-87 key carried in the entry (built, 10.6, ADR 0030); mailbox proofs: XEdDSA | n/a (public or signed data) | Handle entries: closed by the design of 10.6 and built (ADR 0030). A quantum attacker who derives the classical identity key cannot sign entries or withdrawals without the ML-DSA-87 key, and cannot point a handle at a key set of its own without an 80-bit `AccountId` match. Device authentication keys stay XEdDSA, 2.8. The mailbox proofs (the mailbox key `MK` and the write key `WK`, ADR 0021 section 2.1.1) and the intro read and confirm by the device authentication key (ADR 0021 section 2.7.1) are open too: a quantum attacker fills, locks or empties a mailbox or an intro queue and reads no content; the residual, its bound and its closer are [threat model §2.12, "Mailbox and intro-queue proofs"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals) |
+| History and account state in swarms | AES-256-GCM under a key from HKDF-SHA256 (not built yet) | **Protected** (symmetric 256 bit: Grover leaves about 128 bits) | n/a |
 | Local data (SQLCipher, wraps) | AES-256, Argon2id, HKDF-SHA256 | Protected | n/a |
 | Transport (libp2p Noise or TLS, `pnet`) | X25519 | Open for metadata only: content is end-to-end encrypted | Open (active attacker) |
 
-Consequence for the roadmap: the only content-confidentiality gap in v1 is **communities**; everything else is a
-signature or metadata question.
+Consequence for the roadmap: the only content-confidentiality gap in v1 is **groups on MLS** (communities and small groups); everything else is a signature or metadata question.
 
 ## 2. Decision
 
 ### 2.1 Rules of crypto agility (AG1 to AG9)
 
-These rules apply to every construction in 2.2 and to every one a later ADR adds. They extend, and do not replace,
-the rules of ADR 0001 [A4] and [A5] and ADR 0011 §2.1.
+Section 10.1 holds the nine rules. They apply to every versioned construction and extend ADR 0001 section 2.3.1 and [A5] and ADR 0011. The reasoning behind them:
 
-- **AG1. The version is inside the authenticated bytes.** A construction carries its version in bytes that its own
-  authenticator covers: the AEAD additional data, the signed message (the domain), the HKDF `info`. A version that
-  sits outside them (a cleartext selector, a parser byte) only chooses a parser and is never used for a security
-  decision.
-- **AG2. A definition never changes.** A change is a new string, byte value or enum member with a new row in the
-  registry; a retired value stays registered (ADR 0001 [A4], ADR 0011 §2.1).
-- **AG3. Every verifier has a floor.** For each construction the reader has a minimum accepted version, a constant
-  or a validated configuration value. Accepting below the floor is a defect. The floor only goes up; raising it is a
-  decision-log row and a release note.
-- **AG4. Writers write the newest, readers read from the floor to the newest.** The span between the floor and the
-  newest version a release can read is the **coexistence window**. A window has three states, recorded in the
-  decision log: *introduced* (readers accept v2, writers still write v1), *current* (writers write v2, readers accept
-  both) and *closed* (the floor is v2).
-- **AG5. Negotiation is never unauthenticated.** A peer's capabilities are read from a signed record (`IdentityDoc`,
-  `DeviceList`, a KeyPackage, a community policy), from inside an already authenticated channel, or from the
-  protocol that owns the negotiation (libsignal, SPQR). The chosen version is the highest both sides support that is
-  not below either floor. If there is none, the operation is refused; there is no fallback to an unversioned or
-  weaker form. libp2p's choice of the secure-channel protocol is the one unauthenticated step (F12); every secure
-  channel Pigeon enables must therefore be as strong as the others, and a card that enables a weaker one says so.
-- **AG6. A format ratchet per subject.** Once a verifier has accepted a valid object of version *n* for a subject (an
-  account, a session, a community), it refuses version *m < n* for that subject afterwards. The ratchet is stored with
-  the subject's pinned data and cleared only by an explicit user action (re-verification, leaving the community). The
-  first object seen for a subject is trusted at whatever version it has, bounded by the floor (a trust-on-first-use
-  gap that is written down, not hidden).
-- **AG7. Hybrid before replacement.** A new asymmetric family enters as a hybrid: the classical and the post-quantum
-  part must both verify (signatures) or both contribute to the key (agreement). A classical-only form is retired by a
-  decision-log row, not by the migration of the day, and not before the post-quantum part has had an external review.
-- **AG8. Cost is budgeted before a version ships.** A new version states its size and CPU cost against the limits of
-  the spec (section 3 shows why: a post-quantum KeyPackage is 6 times larger and a Welcome 5.6 times larger).
-- **AG9. Old and new are both tested.** Every version in the registry has a frozen vector, and every floor has a test
-  that an input below it is refused (a negative control that fires). A guard (card PQ-1) keeps the registry in 2.2
-  and the code in step, in both directions, in the pattern of ADR 0011 §2.5.
+- A version an attacker can change is no version, so it sits inside bytes the construction's own authenticator covers (AG1), and a definition never changes (AG2).
+- Every verifier has a floor that only goes up (AG3); writers write the newest and readers read from the floor, so a window has a defined start and end (AG4).
+- Negotiation happens only over authenticated data (AG5). The one unauthenticated step, libp2p's choice of the secure channel (F12), is named: every channel Pigeon enables must be as strong as the others.
+- A format ratchet per subject (AG6) stops an attacker from replaying an old version after a new one was seen. Its price, that the first object seen for a subject is trusted at whatever version it has, is written down (R1).
+- A new asymmetric family enters as a hybrid, both parts required, and a classical-only form is retired by a decision-log row after the post-quantum part has had an external review (AG7), because the post-quantum libraries are unaudited (F9).
+- Cost is budgeted before a version ships (AG8), because a post-quantum KeyPackage is 6 times larger and a Welcome 5.6 times larger (section 3). Every version has a frozen vector and every floor a negative test (AG9).
 
-### 2.2 Registry of versioned constructions and how each one gets a v2
+### 2.2 Registry of versioned constructions
 
-"Window" is the coexistence window of AG4. Its lengths are decided (section 5, Q1: local formats 24 months, network objects their lifetime plus 30 days, protocol ids 180 days); the rule is
-that a window is not closed before every live object of the old version has had the chance to be rewritten.
-
-| # | Construction and its version carrier | How a v2 is introduced | Coexistence and downgrade protection | Forces a new account? |
-|---|---|---|---|---|
-| V1 | Seed derivations: HKDF `info` `pigeon.identity.v1`, `pigeon.history.v1` (ADR 0001 §2.3) | A new label (`pigeon.history.v2`) from the **same seed**. For the history key: re-encrypt the objects (V13). | Local: no negotiation. Readers hold both keys until the rewrite finishes; the object header names the key version (AG1). | `pigeon.identity.v2`: **yes**, see 2.4. `pigeon.history.v2`: no. |
-| V2 | `AccountId` prefix `pigeon.account-id.v1` and the canonical key form (ADR 0001 §2.9) | Not migrated in place. | `AccountId` is the primary key of every record; a second form would be a second account. | **Yes** (2.4). |
-| V3 | Local-protection labels `pigeon.unlock*.v1`, `pigeon.factor.*.v1`, factor kind bytes (ADR 0002 §2.6, ADR 0008 §2.8) | New label or new kind byte, new registry row (A7). | Local. The kind and mode are in the wrap's AAD; a tier never downgrades silently (ADR 0008). | No. |
-| V4 | Wrap format: `FORMAT_VERSION` 1, mode, kind, flags, and the Argon2 header `alg` = 1 (ADR 0002 §2.3, `crates/crypto/src/local_protection/format.rs`) | A new format version, or a new `alg` id for a new KDF shape (ADR 0002 §2.3 already says "a later `t` is a new `alg` id"). Re-wrap on unlock (ADR 0002 §2.5). | Local. Version, mode, kind and flags are in the AAD. The reader accepts [floor, newest]; the writer writes the newest. Restoring an older complete file is not detectable (ADR 0002 R7, accepted). | No. |
-| V5 | Identity-key signing domains `pigeon.<purpose>.vN`, kind byte (ADR 0011 §2.2); also `pigeon.linking-bundle.v1`, signed by the **temporary** identity key of a linking invitation, classical only (ADR 0025 §2.3: a bundle lives for minutes; designed, not yet in code, PS-594) | A new domain for the new record format (`pigeon.device-list.v2`); records are already dual-signed from v1 (2.8), so a v2 domain is for the next change. | Capability: the record's `format` is its domain version. Format ratchet per account (AG6): after a valid `v2` `IdentityDoc`/`DeviceList` is seen, `v1` of the same account is refused. The monotonic record `version` counter is separate from the format and keeps its meaning. | No. |
-| V6 | Device-auth-key domains `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` (both **retired** by ADR 0021 §2.10: still registered, never signed again once PS-498 and PS-501 land), `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1` (the last two: ADR 0014 §2.6 and §2.12, in `crates/proto/src/directory.rs`), `pigeon.session-binding.v1` (ADR 0011 §2.6), `pigeon.intro-read.v1` (ADR 0021 §2.7) and `pigeon.linking-close.v1` (the temporary device key's close proof, ADR 0025 §2.6.5, designed, not yet in code, PS-594), and `pigeon.linking-confirm.v1` (the temporary device key's confirm of its intro queue, ADR 0025 §2.6.8, PS-827); and the domains of the two mailbox key kinds of ADR 0021 §2.10, `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` (mailbox key) and `pigeon.mailbox-put.v1` (mailbox write key), none of them yet in code | New domains. | The node and the client both read the protocol id (V10); a node floor refuses `v1` once closed. For the two directory domains the stored floor row of a bundle (`version`) and of a prekey batch (`sequence`) keeps room for the signing-domain version, so the format ratchet of card PQ-3 can refuse `v1` after a `v2` was accepted (ADR 0014 §2.9); the batch is also bound to one node by its peer id. | No. |
-| V7 | Hash prefixes of index keys `pigeon.handle-index-key.v1`, `pigeon.handle-name-key.v1` (spec §3.6.4) and of the swarm keys of the identity records and the device bundle `pigeon.identity-doc-key.v1`, `pigeon.device-list-key.v1`, `pigeon.profile-key.v1`, `pigeon.device-bundle-key.v1` (ADR 0014 §2.3 and §2.12), and the mailbox hash prefixes `pigeon.mailbox-id.v1` (the mailbox id, ADR 0021 §2.1) and `pigeon.intro-queue-key.v1` (the intro queue key, ADR 0021 §2.7) | A new prefix makes a **new key**: publish under both during the window, look up the new one first. | Handle entries: lifetime is 90 days (spec §1), so a window of at least one renewal cycle re-publishes every live entry. The four directory keys have no entry lifetime (ADR 0014 §2.10), so that argument does not apply: the window closes only when every live record and bundle has been re-published under the new key, and the card that introduces such a prefix must say how. | No. |
-| V8 | Prekey bundle wire: `WIRE_VERSION` 1 and libsignal `KeyType` `0x08` (`crates/crypto/src/bundle_wire.rs`, ADR 0011 §2.3) | A bundle wire v2 with an explicit list of allowed KEM types (`0x0A` ML-KEM-1024 has the same 1569-byte serialized key length as `0x08`, so only the type byte and the canonical check change). Enabling `mlkem1024` first needs `0x0A` in ADR 0011 §2.4 and in `LIBSIGNAL_SIGNING_CONTEXTS`. Even when the feature is unified in for Track B (2.7.3 rule 3), the bundle allow-list stays `0x08` only until card PQ-15. | The Kyber prekey type is inside the identity-signed prekey message (the serialized key starts with its type byte), so it cannot be swapped. The bundle parser refuses every type not on its list. | No. |
-| V9 | libsignal session: message version 4, PQXDH, SPQR `V1` (pin `v0.105.4`) | Taken with a pin bump (ADR 0001 §2.8 [A6] checklist). | libsignal's own rules (F4) plus a Pigeon floor: every session in use must satisfy both `EstablishedWithPqxdh` and `Spqr` (card PQ-2). A pin bump re-reads `min_version` and the usability flags. | No (identity key unchanged; sessions are re-established). |
-| V10 | Protobuf package and libp2p protocol id (`pigeon.mailbox.v0`, `/pigeon/mailbox/0`, replaced without a window by `pigeon.mailbox.v1`, `/pigeon/mailbox/1`, ADR 0021 §2.12: v1 is a greenfield and `/0` is removed, not run side by side; `pigeon.directory.v0`, `/pigeon/directory/0`, ADR 0014 §2.1). The `/1` wire types are `pigeon_proto::mailbox_v1` (`crates/proto/proto/mailbox_v1.proto`, PS-495): the registration record, the `Put` write proof, challenge purposes, `ReserveIntro`, `PutIntro`, `ReadIntro` and the timestamp refusal that names the node's time; ADR 0025 §2.5 adds, inside `/1`, `PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking` and the challenge purpose `LINKING_CLOSE` (designed, PS-594) | A new package version and protocol id for any change of meaning; additive fields inside a version only. Inside `/1` a message is accepted only in its one canonical encoding (it must re-encode to the received bytes, as for `/pigeon/directory/0`), so a reader refuses a field it does not know instead of skipping it: an additive field ships with a reader update. A node can serve `/0` and `/1` at once only while the mailbox moves over (PS-498, PS-501); after that `/0` is removed (ADR 0021 §2.12). | The choice is made inside the authenticated, encrypted connection (F12). The client keeps a per-network `min_protocol_version` in the validated configuration (card PQ-4), one entry per protocol, so `/pigeon/directory/0` has its own floor next to the mailbox one (ADR 0014 §2.1, §4 and O2); a node that answers only the old id is refused once the floor is raised. | No. |
-| V11 | MLS ciphersuite of a group (RFC 9420 §8.1, ADR 0006 §2.2) | **A group never changes suite in place.** A new community, or ReInit (RFC 9420 §11.2): a new group with the same members, linked by a resumption PSK. | KeyPackages state their suites; `add_members` refuses a KeyPackage of another suite; the community policy record (signed) names the required suite and a floor; a member refuses a Welcome whose suite is below the floor (card PQ-12). | No. |
-| V12 | MLS binding certificate: version byte 1, 152 bytes, ciphersuite field (ADR 0006 §2.4) | A certificate v2 (variable length, signature-scheme id, hash of any post-quantum key) for suites that need it (2.7, card PQ-9). | The verifier reads the version first and refuses unknown values; the certificate names its ciphersuite and the group's must equal it; the format ratchet applies per community. | No. |
-| V13 | History and account-state objects under `HistoryKey` (format fixed by ADR 0019: format version, cipher id and key version bytes at offsets 0 to 2, all in the AAD and the object-key `info`) | The object header carries the key version and cipher id (AG1); a new key version is re-encrypted in the background. | Local to the account. Readers keep both keys until the rewrite is finished, then the floor rises. | No. |
-| V14 | Constructions with no format yet: membership certificate, join request, node-administration actions (ADR 0011 §2.2), governance operations | Follow AG1 to AG9 from their first version: a versioned domain, a floor and a signed capability. | As above. | No. |
-| V15 | First-message frame (ADR 0011 §2.6, PS-482): version byte `FRAME_VERSION` = 1 at offset 0, then the 64-byte CB1 binding, two records with 4-byte lengths and the payload (`crates/core/src/frame.rs`); it sits inside the padded Signal plaintext, so the version is inside the authenticated bytes (AG1) | A frame v2 is a new version byte and, if the binding changes, a new binding domain (ADR 0011 §2.1); the writer writes the newest, the reader accepts from its floor to the newest. | The reader floor and the newest are both 1: any other version is refused (`FrameError::UnknownVersion`). Frozen vector: `frame::tests::the_frozen_vector_is_what_encode_writes` (AG9). Size budget (AG8): 73 bytes of frame overhead plus the records, at most 64 KiB per record, and never below the 16 KiB bucket. | No. |
-| V16 | Linking invitation (ADR 0025): the code's version prefix `psw1` (in the text, outside any signature, so it only chooses the parser, AG1); the `LinkingBundle` version byte `0x01` inside the bytes the domain `pigeon.linking-bundle.v1` signs; the fingerprint hash prefix `pigeon.linking-fingerprint.v1`; the provisioning payload version byte `0x01` and the step-3 reply version byte `0x01`, both inside the session-encrypted plaintext | A new code prefix (`psw2`) with a new bundle domain and fingerprint prefix for any change of the bundle; a new payload version byte for a change of the provisioning. The writer writes the newest; the reader accepts from its floor to the newest | No window is needed beyond the client update time: an invitation lives 120 s plus the grace (ADR 0025 §2.6.3), so no old object outlives it. Floor and newest are both 1 today; a code, bundle or payload of any other version is refused before a field is read; a mismatch between two devices is a refusal, never a fallback (AG5). Frozen vectors for the bundle, the fingerprint, the code and the close proof (AG9, PS-594) | No. |
-| V17 | Device part of the libsignal address name: hash prefix `pigeon.device-address.v1`, the name `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" \|\| device_auth_public_key (33)))` (ADR 0011 §2.6 decision S2; ADR 0001 [A4], A13; `crates/crypto/src/address.rs`). The name is the key under which each device stores its libsignal sessions; it is never sent and is outside the message MAC (ADR 0011 §2.6) | A new prefix `pigeon.device-address.v2` changes every address name, so no session stored under a v1 name is found under the new one. The card that introduces it either renames the stored session keys in one local migration on each device, or lets those sessions be re-established from the peer's bundle (`SessionNotFound`, the path a reused device id already takes, ADR 0011 §2.6). | Local to each device: no negotiation, and two devices of one account may differ, because nothing on the wire changes. During a rename the reader looks up the v2 name first and the v1 name second, the writer writes v2 only; the window closes by a floor that drops the v1 lookup. Frozen vector: `address::tests::the_device_key_hash_is_the_known_answer_of_the_prefixed_canonical_key` (AG9). | No (sessions are re-established at worst). |
-| V18 | Short device fingerprint: hash prefix `pigeon.device-fingerprint.v1`, the first 10 bytes of `SHA-256("pigeon.device-fingerprint.v1" \|\| device_auth_public_key (33))` shown as 16 Crockford base32 symbols (ADR 0001 §2.10; `crates/crypto/src/device_fingerprint.rs`). **Display only**: nothing stores, sends, parses or compares it; the own-device notices and the Devices rows show it (ADR 0027 §2.4) | A new prefix `pigeon.device-fingerprint.v2` (ADR 0001 §2.10 rule 2; for example the `AccountId`-bound input that rule 3 keeps as the v2 option). | Nothing is read back, so there is no reader floor and no object to rewrite. The risk is **version skew**: the user compares the text a notice shows with the text on a device's own row, often on two devices of one account, and two devices on different versions show **different text for the same key**, a false mismatch that teaches the user to ignore mismatches. So, during the window, a v2 client either marks the version inside the text (so that texts of two versions are visibly not comparable) or shows the v1 and the v2 form side by side; the card that introduces v2 chooses and fixes its window under AG4. Frozen vectors: ADR 0001 §2.10 vectors 1 to 3, `device_fingerprint::tests::the_fingerprint_of_each_vector_key_is_the_independent_known_answer` (AG9). | No. |
-| V19 | Rendezvous blob of a private network (ADR 0010 §2.3.1, §2.3.4, §2.3.5): the **blob version byte** `0x01`, the first byte of the sealed 4 125-byte IPNS `Value`; it is also inside the AEAD additional data (`0x01 \|\| N(e,s) \|\| u64 BE seq`) and inside the signed message (`pigeon.rendezvous-envelope.v1 \|\| 0x01 \|\| N(e,s) \|\| u64 BE seq \|\| body`), so it is authenticated twice (AG1). It selects the whole format, inner envelope included: no other version exists. The HKDF labels `pigeon.rendezvous.name-key.v1`, `pigeon.rendezvous.seal-key.v1`, `pigeon.rendezvous.nonce-key.v1` and `pigeon.random.rendezvous-nonce.v1` carry their own `.v1` (ADR 0001 [A19], ADR 0013 row 25) | Any new, removed or re-defined envelope field, or a change of the padding or the sealing, is a new blob version byte (`0x02`) and, for a changed key use, new labels with `.v2`; the old labels stay registered (AG2). The writer writes the newest; the reader accepts from its floor to the newest. | **Reader floor and newest are both 1.** A reader refuses any other first byte before any AEAD work (`EnvelopeError::UnknownFormatVersion`, ADR 0010 §2.3.7 step 5) and never guesses; there is **no negotiation** (AG5): the records come from Amino, where anyone can store a value, and only the membership `M(net)` that the signer is checked against comes from the signed log (ADR 0010 §2.3.5); a record of a version a node does not know is a refusal, not a fallback. Raising the floor is a decision-log row (AG3). A window, if one is ever opened, follows section 5, Q1 (user decision 2026-10-23): for a network object, its lifetime plus 30 days, which here is one epoch plus 30 days; it is not closed before that. Size budget (AG8): sealed value exactly 4 125 bytes, IPNS record at most 4 290 bytes, envelope cap 4 094 bytes; the fields of version 1 at their caps use 2 447 bytes. Frozen vector and the negative test `UnknownFormatVersion` (first byte `0x02`): ADR 0010 §2.3.11, implemented by PS-030 (AG9). The post-quantum note of ADR 0010 §2.3.5 applies: the record stays classical | No (a name is derived from the network key and the epoch, not from an account). |
-| V20 | Stored received-grant record (`crates/store/src/received_grants/records.rs`, ADR 0021 §2.5): format byte `GRANT_FORMAT` = 2 at offset 0 of the record named `grant.v1.<sender device address>.<network id>`; the mailbox-record format `mailbox_names::FORMAT` stays 1. Format 1 held a received key sealed under the label of an own write key; format 2 holds it sealed under `pigeon.store.received-write-key.v1` (ADR 0001 [A30]). Frozen vector (AG9): `the_frozen_format_2_record_decodes_to_its_fields_and_encodes_to_the_same_bytes`, an inline 135-byte record in that file; floor test: `a_record_from_before_the_received_kind_is_refused_before_any_aead` (`crates/store/tests/received_grants.rs`) | A new format byte; the record name keeps its `v1`, which names the name and not the body. | Local: no negotiation. The decoder refuses every other format byte before any AEAD (`StoreError::ReceivedGrantMalformed`), and the store does not overwrite or skip such a record. Pre-release (user decision 2026-11-01): no format 1 record exists, so there is no migration. | No. |
+Section 10.2 holds the registry, one row per construction (V1 to V23): its version carrier, how a v2 is introduced, its floor and downgrade protection, and whether it forces a new account. A registry exists because a version that is not written down is a version nobody refuses: each row names the carrier, and the guard of PQ-1 (planned) keeps the rows and the code in step in both directions.
 
 ### 2.3 Negotiation, window and downgrade protection by class
 
-- **Data at rest on one device (V1, V3, V4, V13, V17).** There is no negotiation: the reader accepts [floor, newest], the
-  writer writes the newest, and a rewrite on unlock or on write moves the data. The window is closed by raising the
-  floor in a later release. An older complete copy of a file is not detected (accepted in ADR 0002 R7). For V17 the
-  "data" is the session store keyed by the address name; sessions not moved are re-established from bundles.
-- **Display only (V18).** Nothing is stored, sent or parsed, so there is no floor and no downgrade to defend; the only
-  rule is that the user never compares texts of two versions as if they were one (V18, version skew).
-- **Sealed record of a private network (V19).** There is no negotiation (AG5): the reader accepts the blob version from its floor to the newest (both 1 today) and refuses any other first byte before any AEAD work; the version is authenticated by the AEAD and by the signature. The records come from Amino and only `M(net)` comes from the signed log. A record names one epoch, but a coexistence window is one epoch plus 30 days (section 5, Q1). The downgrade defence is the floor (AG3); a forged old-version value needs the network key to seal and a name key to sign.
-- **Signed public records and signing domains (V5, V6, V7, V14).** The record names its format by its domain. A
-  v2 reader verifies both v1 and v2 during the window. Capability for "I can verify v2" is read from the peer's last
-  valid `IdentityDoc` (a field its card adds under AG5). The downgrade defences are the format ratchet per account
-  (AG6) and the floor (AG3). Two attacks are named and tested: an attacker replays an old v1 record after a v2 one
-  was seen (refused by the ratchet and by the monotonic version), and an attacker strips the second signature of a
-  hybrid record (refused because the domain requires both signatures, AG7 and 2.8).
-- **Sessions (V8, V9).** libsignal and SPQR do the negotiation; Pigeon adds a floor (F4, card PQ-2) and, for the
-  bundle, a canonical parser that accepts only listed KEM types.
-- **Wire protocols (V10).** The version is a protocol id negotiated by libp2p inside the secure channel, plus a
-  configured floor. A malicious *node* can answer "unsupported" to refuse the new version; the floor makes that a
-  refusal and not a silent downgrade.
-- **Groups (V11, V12).** The suite is part of the group context that every member confirms (RFC 9420 §8.1); it is chosen at
-  creation by the community policy. A change needs a new group (ReInit). The floor is part of the signed policy, so no
-  single member can lower it.
-- **Coexistence window.** Opening and closing are decision-log rows. A window is never shorter than the longest
-  lifetime of an object of the old version (90 days for a `HandleEntry`, spec §1; at most 90 days for a binding
-  certificate, ADR 0006 §2.4) plus the time clients need to update, as Q1 sets: network objects their lifetime plus 30 days, protocol ids 180 days, local formats 24 months. The numbers are decided (Q1, section 5).
+Section 10.3 holds the rules per class (data at rest, display only, sealed network records, signed public records, sessions, wire protocols, groups) and the window lengths (Q1). Two attacks on signed records are named and tested: replay of an old v1 record after a v2 one was seen (refused by the ratchet and by the monotonic version), and stripping the second signature of a hybrid record (refused because the domain requires both, AG7). A malicious node that answers "unsupported" to refuse a new protocol version causes a refusal, never a silent downgrade, because the floor is configured on the client.
 
 ### 2.4 What forces a new account
 
-The seed is the only root that cannot be migrated: `AccountId = SHA-256("pigeon.account-id.v1" || identity_public_key)`
-is the identifier in every record, `DeviceList`, handle suffix, safety number, pinned contact, governance list and
-community credential, and spec §3.5 states that rotating the identity is creating an account.
+The seed is the only root that cannot be migrated: `AccountId` is the identifier in every record, `DeviceList`, handle suffix, safety number, pinned contact, governance list and community credential, and ADR 0001 section 2.5.2 states that rotating the identity is creating an account. Section 10.4 lists what forces a new account and what does not.
 
-**Forces a new account (a new `AccountId`):**
-1. A different identity key type, or a different derivation of it (`pigeon.identity.v2`, a new curve, a PQ key that
-   is part of the identity).
-2. A different `AccountId` construction (prefix, hash, input encoding), including adding a post-quantum key to the
-   hashed input.
-3. A different seed format, because the 64 canonical seed bytes feed both the identity key and the history key.
+**Decision on the identity key (Q3): the `AccountId` commits to the ML-DSA-87 identity key.** The construction is ADR 0001 section 2.9.1 (`pq_key_hash`, the v2 `AccountId`, the key kind byte `0x87`); the refusal order and the conflict proof are section 10.6. The reasons:
 
-**Does not force a new account:** a wrap format, KDF parameters, a record format or signing domain (V5, V6), an index
-key (V7), a protobuf or protocol version (V10), a libsignal pin bump (V9), a new MLS ciphersuite (V11, a new group), a
-binding certificate (V12), the history key (V13: new label, same seed, re-encrypt), a device key, and a
-post-quantum signing key derived from the seed and carried in `IdentityDoc` under the classical identity (2.8).
+- **The first-sight attack was real.** The v1 `AccountId` covered the classical identity key only. An attacker who had derived the classical key of a victim (a quantum computer, or a leak) could sign a dual-signed `IdentityDoc` for the victim's `AccountId` with an ML-DSA key of its own, and the contact pinned the attacker's key. That worked at every first sight anchored by an `AccountId`: the full handle (its 80-bit suffix is part of the `AccountId`), a QR code, a link, an invitation, a contact card, the first store of a record on a node and a swarm after churn, and every new joiner of a governance list (not built yet) that names `AccountId`s. It did not work after a pin, nor on linking and recovery, where both keys come from the seed. Now such a record carries a key set that hashes to another account, so it is refused at the `AccountId` step, before any signature.
+- **The costs are already paid.** The dual signatures (Q7, 2.8) already put the ML-DSA-87 key and signature into `IdentityDoc` (sizes: section 10.6) and the unaudited ML-DSA code (F9) onto the trust path; the commitment adds no byte to a record and only hashes public bytes that were already validated. libsignal sessions still authenticate by the classical identity key whatever Pigeon hashes (F5).
+- **Greenfield makes it the cheapest moment.** No account is stored before the first public release, so every fixture and vector is regenerated and no migration exists. After the release, committing to a post-quantum key is a new account for every user (2.12).
 
-**Same seed, new account.** `pigeon.identity.v2` would derive a new `IdentityKeyPair` from the same recovery seed. The
-user keeps the words and the recovery story; contacts, communities and the handle must be re-established. That flow
-is the guided move of card PS-230. A **successor statement** (the old identity signs "my successor is X" under its own
-domain, so contacts can follow after reconfirming) would make it smoother, but it adds a mechanism that spec §3.5 does
-not have; it is Q3 and a conditional card (PQ-17), not a decision here.
+What it gives: the identity root is post-quantum; the account number and the 60-digit safety number cover the post-quantum key at no cost to the user (ADR 0025 section 10, ADR 0001 section 2.11.1); node first pins and swarm churn are closed; a later post-quantum session design needs no new account, because its anchor is `AccountId` → ML-DSA-87 key → a dual-signed `IdentityDoc` that lists the session key (AG6).
 
-**Decision on the identity key now (greenfield, no migration, spec §0): keep it classical and keep `AccountId`
-unchanged.** A post-quantum key inside `AccountId` would not make libsignal sessions authenticate any better (F5: the
-authentication of PQXDH stays classical whatever Pigeon hashes), it would add about 5.3 KB to every identity record
-(section 3), and the only libraries available are unaudited (F9). Post-quantum authentication of Pigeon's own records
-is added as a dual signature from v1 with a seed-derived key (2.8) and, if the project decides so later, as a new
-account that commits to the post-quantum key (Q3: not in v1).
+What it does not give: libsignal sessions and device authentication keys stay classical, so an active attacker with a quantum computer still impersonates a listed device (2.6, R3), until the per-device ML-DSA-87 signature of R3 is built (planned for milestone M2); the MLS binding certificate (not built yet) stays signed by the classical identity key, the same class of residual (threat model §2.12).
+
+Consequences, each fixed in the spec section named:
+
+- One classical key can now belong to many `AccountId`s. No code trusts that "the key hashes to the address": every place that needs the keys of an account looks up the verified identity key set of that `AccountId` and refuses an account it holds none for. The construction alone, without this lookup, would let a classical attacker impersonate an account, so the construction, the session layer and the stores change together (ADR 0001 section 2.1.1).
+- The temporary identity of device linking is classical only and lives for minutes (ADR 0025); it keeps the v1 formula in its own type that is never convertible into an `AccountId` (ADR 0001 section 2.9.1).
+- A `HandleEntry` carries the ML-DSA-87 key itself and no `pq_key_hash` field, so a node that holds no `IdentityDoc` can check both signatures, and it recomputes the `AccountId` from the carried keys before any signature. Its size cap is the exact maximum of its encoding, 7 646 bytes of fields (built; 10.6, ADR 0030).
+- A record whose keys do not hash to its account costs no signature verification: the refusal order is fixed (section 10.6).
+
+**No successor statement in v1** (Q3). A statement in which the old identity signs "my successor is X" would let contacts follow after reconfirming, but it adds a mechanism that ADR 0001 section 2.5.2 does not have, and v1 moves no account; PQ-17 stays conditional. Its anchor is fixed now. The `AccountId` formula is kept with no construction tag of its own: the prefix `pigeon.account-id.v2` is the tag, and v2 is frozen from the first public release. The successor anchor is a commitment in the `IdentityDoc` to a successor key that is not derived from the seed, ratcheted like every format of a subject (AG6). A successor verifies against the commitment the contact pinned, never against the `IdentityDoc` the successor presents. Seed-only recovery stays. Rejected: a pre-rotation commitment inside the `AccountId`, because it breaks seed-only recovery and adds a second root. The wire form and values belong to PQ-17 and are not fixed here.
 
 ### 2.5 Stages of the post-quantum roadmap
 
-| Stage | Meaning | State |
-|---|---|---|
-| Q0 | Content confidentiality post-quantum for 1:1 (PQXDH + SPQR). Everything else classical. | **v1** |
-| Q1 | Content confidentiality post-quantum for communities (2.7). | Phase 3, behind a flag; target M6 |
-| Q2 | Hybrid signatures, both required, on `IdentityDoc`, `DeviceList`, `Profile` (M1) and governance operations (M3), with the PQ key derived from the seed and `AccountId` unchanged (2.8); the MLS leaf stays Ed25519 (Track A) or XEdDSA-certified. | **v1** (user decision 2026-10-23, Q7) |
-| Q3 | Optionally, accounts whose `AccountId` commits to the post-quantum key; PQ signature on the MLS leaf (suite `0x0051` class). | Not planned (Q3: no for v1) |
-| Q4 | Classical-only forms retired. | Not planned; AG7, a decision-log row |
+Section 10.5 holds the table. Q0 (1:1 confidentiality, PQXDH + SPQR) and Q2 (dual signatures on the records) are v1. Q1 (communities) is the communities work (milestone M6), behind a flag. Q3 is split by the decision of 2.4: an `AccountId` that commits to the post-quantum key is in v1 with Q2; a PQ signature on the MLS leaf and post-quantum authentication inside libsignal are not planned (PQ-16 watches upstream for both at each gate); Pigeon's own session binding gets a second, post-quantum signature by a per-device ML-DSA-87 key in milestone M2 (R3). Q4 (classical-only forms retired) is not planned.
 
 ### 2.6 One-to-one chats (stage Q0)
 
-- **Status.** PQXDH with a Kyber1024 (round 3) prekey, then the Triple Ratchet with SPQR (F2, F3). Both are mandatory
-  at the pin: no Kyber prekey, no session; SPQR `min_version` is V1.
-- **Not final ML-KEM.** Round-3 Kyber is not the FIPS 203 object. Decision: keep `0x08` for v1, because it is the
-  pinned library's default and audited path and Pigeon does not interoperate with Signal. Move to `0x0A` (feature
-  `mlkem1024`) when the libsignal default moves, by a pin bump and bundle wire v2 (V8, card PQ-15). Until then the
-  docs say "Kyber1024 as in the PQXDH specification", not "ML-KEM".
-- **Floor.** Card PQ-2 makes every session use require both `EstablishedWithPqxdh` and `Spqr` and tests it with a stored
-  pre-PQXDH session fixture (refused) and a session without SPQR state (refused), with a control that a normal
-  session passes.
-- **Open and accepted.** Authentication (identity key, prekey signatures, safety number) stays classical (F5). It is
-  covered by pinning and the safety number (spec §3.2) and by stage Q2 for Pigeon's own records.
+- **Status.** PQXDH with an ML-KEM-1024 prekey (FIPS 203, key type `0x0A`), then the Triple Ratchet with SPQR (F2, F3). Both are mandatory at the pin: no Kyber prekey, no session; SPQR `min_version` is V1.
+- **ML-KEM-1024 in place of round-3 Kyber.** Decision (Q8): the prekey is ML-KEM-1024, `0x0A`, replacing the round-3 Kyber1024 `0x08` in place, with no second accepted type and no bundle wire version bump (section 10.2 V8). Reasons:
+  - The category is the same (both are category 5) and so are the sizes and times, so nothing is lost.
+  - FIPS 203 ML-KEM is the standard object, and NIST publishes ACVP vectors for it and none for round-3 Kyber. In the pinned libcrux, the formally verified variant is ML-KEM: it states "We only have post-conditions for ML-KEM, not Kyber".
+  - The two variants differ in key generation (it domain-separates the seed by k), in encapsulation (it does not pre-hash its randomness) and in the shared secret (it does not hash the ciphertext; ML-KEM still binds the ciphertext through re-encryption and the implicit-rejection hash). In PQXDH with honest, identity-signed prekeys none of the three is a loss or a gain.
+  - ML-KEM is already on the trust path through SPQR, and a switch after the public release would be a forced, windowed rework (2.12).
+  - Risk, small: Signal itself ships `0x08`, so the `0x0A` glue (about 50 lines) is less used in production. Pigeon does not interoperate with Signal, so no wire concern follows.
+  - The comment of the libsignal feature ("may still change incompatibly") is stale. A frozen ACVP known-answer test through libsignal's `kem` API fails at the pin bump of ADR 0001 [A6] if an upstream change is incompatible.
+- **V8, the prekey bundle wire.** `0x0A` has the same 1 569-byte serialized key length as `0x08`, so the type byte and the canonical check are the only difference. The Kyber prekey type is inside the identity-signed prekey message, so it cannot be swapped; the bundle parser accepts exactly one KEM type, `0x0A`. libsignal always parses `0x08`, so every point where a KEM key or ciphertext enters has a refusal test for it. Track B (2.7.3 rule 3) uses the same key type and does not widen what the parser accepts.
+- **Floor.** Every session record Pigeon keeps or imports must have been established with PQXDH and carry the SPQR state (section 10.5, PQ-2). The flags mean something only while libsignal itself rejects downgrades (F4), so a pin bump re-reads both.
+- **Open and accepted.** Authentication (identity key, prekey signatures, safety number) stays classical for sessions (F5). Pinning and the safety number (ADR 0025 section 10) defend against a classical attacker. They do not defend a session against an active attacker with a quantum computer: libsignal sessions authenticate by the classical identity key (F5), and the session binding by the classical device authentication key (ADR 0011 section 2.6.3), so that attacker, who derives those private keys from the public ones, can open a session as a listed device of the account whatever the peer pinned, and the safety number does not show it, because it covers the same classical keys (R3). This holds until the per-device ML-DSA-87 signature of R3 is built (planned for milestone M2). For Pigeon's own records, stage Q2 and the `AccountId` commitment are the defence: the dual signatures stop that attacker from forging the records (no added device, no replaced key, no changed `Profile`), at first sight as well as after a pin, because a foreign PQ key is another account (2.4).
 
 ### 2.7 Communities (stage Q1)
 
@@ -231,150 +118,58 @@ account that commits to the post-quantum key (Q3: not in v1).
 
 | Option | What it is | Verdict |
 |---|---|---|
-| O1 | Wait for an official, audited, registered post-quantum suite. | Rejected as the only plan: the IETF draft is at the IESG with no registered code point (F10), OpenMLS's feature is a draft (F6), and the user wants an alternative. Kept as the exit: when final values exist, move by ReInit. |
-| O2 (**Track A**) | OpenMLS hybrid suite `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (provisional `0x004F`) behind the feature `draft-ietf-mls-pq-ciphersuites`, provider `openmls_rust_crypto`. Real PQ TreeKEM. | **Target** under gates G1 to G6 (2.7.2). |
-| O3 (**Track B**) | A hybrid post-quantum KEM layer over the Welcome: a PSK injected into the MLS key schedule (RFC 9420 §8.4), delivered with a post-quantum KEM. Keeps ciphersuite 0x0001 and the audited MLS core. A creation-time property of the group, never a toggle. | **Fallback**, specified in 2.7.3 as a custom construction flagged for the security lead. Built only if a Track A gate fails. |
+| O1 | Wait for an official, audited, registered post-quantum suite. | Rejected as the only plan: the IETF draft is at the IESG with no registered code point (F10), OpenMLS's feature is a draft (F6), and an alternative is wanted. Kept as the exit: when final values exist, move by ReInit. |
+| O2 (**Track A**) | OpenMLS hybrid suite `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (provisional `0x004F`) behind the feature `draft-ietf-mls-pq-ciphersuites`, provider `openmls_rust_crypto`. Real PQ TreeKEM. | **Target** under gates G1 to G6. |
+| O3 (**Track B**) | A hybrid post-quantum KEM layer over the Welcome: a PSK injected into the MLS key schedule (RFC 9420 §8.4), delivered with a post-quantum KEM. Keeps ciphersuite `0x0001` and the audited MLS core. A creation-time property of the group, never a toggle. | **Fallback**, a custom construction flagged for security review. Built only if a Track A gate fails. |
 | O4 | libsignal pairwise fan-out for communities of a few hundred (the ADR 0006 §2.1 fallback). | Stays a fallback for small communities; it is already post-quantum (F3). Not a scale answer. |
 | O5 | Pure post-quantum suite with ML-DSA leaves (`0x0051`). | Not first: 25 times the KeyPackage, 8 MB Welcome at 1 000 members (section 3), and a new binding certificate per leaf. Revisit at stage Q3. |
 
 #### 2.7.2 Track A: the OpenMLS hybrid suite behind a flag
 
-- **What it gives.** Every HPKE operation of TreeKEM and every Welcome uses the X-Wing-class hybrid KEM, so a
-  recorded transcript is protected by ML-KEM-768 as well as X25519. Signatures stay Ed25519, so the binding
-  certificate of ADR 0006 §2.4 is unchanged except for its `ciphersuite` field. Authentication is classical, as the
-  draft itself says (F10).
-- **Measured.** All four suites of appendix A created a group, added members, joined from a Welcome and committed
-  end to end with the feature on (`openmls_rust_crypto` 0.6.0). Costs are in section 3.
-- **The flag.** The suite is selectable only through `crates/crypto` (the only crate with cryptographic
-  dependencies), through a cargo feature named `pq-communities` there, off by default, and a per-community setting.
-  `openmls` and its providers are never named outside `crates/crypto` (spec §2.2).
-- **Gates (all must hold before the flag is turned on for users):**
-  - **G1.** Security-lead review of the provider path: `ml-kem`, `x-wing`, `hpke-rs` experimental code and the
-    suite's key schedule are unaudited (F8, F9). F8 also means these crates are in the graph already; the review
-    covers whether to keep them there with the feature off.
-  - **G2.** The S4 spike is re-run on the pinned versions with the feature (card PQ-8): create, add, join, commit,
-    persist in SQLCipher, ReInit from 0x0001 to the PQ suite and back, with the real binding certificate.
-  - **G3.** Provisional code points are accepted (decided, Q2) only as Pigeon-internal values, with an allow-list of the
-    suites Pigeon enables and a test that maps each code point to its suite name: all members run Pigeon code, so the
-    number only has to be stable inside the pinned version. The migration to the final IANA values is a ReInit (V11).
-    Evidence that numbers move: HPKE's X-Wing code point already has an "obsolete" value (`hpke-rs-crypto` 0.7.0
-    `XWingDraft06Obsolete` = `0x004D`, current `0x647a`). A pin bump that renumbers a suite fails a test (card PQ-8).
-  - **G4.** Object limits: the largest mailbox blob is 256 KiB (spec §4.5) and a hybrid Welcome with the ratchet-tree
-    extension for 100 members is already 287 527 bytes, and the hybrid bulk-add commit for 100 members is 292 062 bytes,
-    also over 256 KiB (section 3; appendix A). The tree is stored in a swarm and referenced by
-    hash (ADR 0006 C5), or the limits change (card PQ-14).
-  - **G5.** `cargo-deny` and the guards show no cryptographic dependency outside `crates/crypto` and the exact pins
-    of ADR 0006 §2.2 (`=`), including `ml-kem`, `x-wing`, `ml-dsa`, `hpke-rs*`.
-  - **G6.** Known-answer tests for the suite's HPKE and key schedule from an independent oracle where one exists;
-    the two providers share no post-quantum suite today (F7), so there is no second implementation to compare with, and
-    G1 must say whether that is acceptable.
-- **Removal and update behave as in MLS.** A hybrid TreeKEM gives post-compromise security and removal against a passive quantum attacker.
+Not built yet. The design of the flag is not published yet; the communities work is planned for milestone M6. The gates, in short:
 
-#### 2.7.3 Track B: a post-quantum PSK layer over the Welcome (custom construction, flagged for security-lead)
+- **G1.** A security review of the provider path: `ml-kem`, `x-wing`, the experimental `hpke-rs` code and the suite's key schedule are unaudited and already in the dependency graph with the feature off; the review also decides whether to keep them there.
+- **G2.** The OpenMLS spike is re-run on the pinned versions with the feature on: create, add, join, commit, persist in SQLCipher, ReInit from `0x0001` to the post-quantum suite and back, with the real binding certificate.
+- **G3.** Provisional code points are accepted only as Pigeon-internal values (Q2), through an allow-list of the suites Pigeon enables and a test that maps each code point to its suite name; a pin bump that renumbers a suite fails that test.
+- **G4.** Object limits: a hybrid Welcome with the ratchet tree and the hybrid bulk-add commit for 100 members are over the 256 KiB blob limit, so the tree is stored by reference, or the limits change (PQ-14).
+- **G5.** `cargo-deny` and the guards show no cryptographic dependency outside `crates/crypto`, and every post-quantum crate (`ml-kem`, `x-wing`, `ml-dsa`, `hpke-rs*`) is pinned to an exact version.
+- **G6.** Known-answer tests for the suite's HPKE and key schedule from an independent oracle where one exists.
 
-**Scope: a creation-time property of the group.** Track B is fixed when a community is created. It is a field of the
-signed community policy and a GroupContext extension (type to be fixed by PQ-10) that is also listed in the group's
-RequiredCapabilities; a GroupContextExtensions proposal that adds, removes or changes it is refused by every member.
-It is never a toggle. A group that ran classically, even for one Welcome, cannot become Track B: a quantum attacker
-who recorded that Welcome knows that epoch's secrets, therefore `pqs_e` of every later epoch (below), therefore every
-later chain PSK. A classical community moves in only by **ReInit** (RFC 9420 §11.2) into a new Track B group; what it
-said before the ReInit stays classical.
+Why the gates:
 
-**Idea.** Keep ciphersuite 0x0001. In a Track B group, every Welcome carries a PSK that an attacker who has broken every
-classical HPKE key still cannot compute. Because the key schedule is `Extract(joiner_secret, psk_secret)` (F11) and
-`init_secret` chains every epoch to the one before, then, **if the group is Track B from its epoch 0** (a state held by
-one member and never transmitted), one such PSK per Welcome keeps the new epoch and all later ones secret from a passive
-quantum attacker. The result is hybrid: it is secret if either the MLS classical path or the PSK is.
+- **What it gives.** Every HPKE operation of TreeKEM and every Welcome uses the X-Wing-class hybrid KEM, so a recorded transcript is protected by ML-KEM-768 as well as X25519. Signatures stay Ed25519, so the binding certificate changes only in its `ciphersuite` field. Authentication is classical, as the draft itself says (F10).
+- **Measured.** All four suites of section 3.1 created a group, added members, joined from a Welcome and committed end to end with the feature on (`openmls_rust_crypto` 0.6.0).
+- **G1** because the primitives are unaudited (F8, F9) and already in the graph.
+- **G3** because provisional code points move: HPKE's X-Wing code point already has an "obsolete" value (`hpke-rs-crypto` 0.7.0 `XWingDraft06Obsolete` = `0x004D`, current `0x647a`). All members run Pigeon code, so a number only has to be stable inside the pinned version.
+- **G4** because the hybrid Welcome and the hybrid bulk-add commit for 100 members are over the 256 KiB blob limit (section 3.1).
+- **G6** because the two providers share no post-quantum suite (F7), so there is no second implementation to compare with.
 
-**Objects (names to be registered by the implementing card under ADR 0001 [A4]).** `H(x)` is SHA-256 of `x`, where `x` is
-always a fixed-length serialization named below. `group_id` is length-prefixed with a `u16` big-endian length wherever it
-is hashed or derived from; `be64` is a big-endian 64-bit integer; `0x00` ends a registered `pigeon.` string (ADR 0013
-§3.2 uses the same form, and no registered string contains `0x00`).
-- `pqs_e`: the *PQ chain secret* of epoch *e*, `MLS-Exporter("pigeon.mls-pq.chain.v1", "", 32)` of epoch *e*. Every member
-  of epoch *e* can compute it. It depends on every earlier PSK, so it is post-quantum secret from the first injected PSK
-  on, given the creation-time rule above.
-- `psk_(e+1)`: `HKDF-Expand(PRK = pqs_e, info = "pigeon.mls-pq.psk.v1" || 0x00 || u16(len(group_id)) || group_id ||
-  be64(e+1), L = 32)`, HKDF-SHA-256. `pqs_e` is already a uniform 32-byte key, so there is no Extract step. It is the PSK
-  of the commit that moves the group to epoch *e+1*. Existing members compute it locally right after they merge epoch
-  *e* and store it before they process the commit; nothing travels to them (card PQ-8 checks that OpenMLS can be given
-  the PSK ahead of processing).
-- The **PSK id**: an MLS `PreSharedKeyID` with `psktype = external (1)`, `psk_id = "pigeon.mls-pq.psk-id.v1" || 0x00 ||
-  u16(len(group_id)) || group_id || be64(e+1)` and `psk_nonce` = 32 fresh bytes from the OS generator (RFC 9420 §8.4 asks
-  for `KDF.Nh` bytes; it is not secret). Every receiver compares `psktype` and `psk_id` byte for byte with the value it
-  rebuilds, and checks only the length of the nonce.
-- A **PQ KEM key per KeyPackage** (the "one-time key"): an ML-KEM-1024 key pair whose public key (1 569 bytes, libsignal's
-  serialization: type byte `0x0A` then 1 568) is carried in a **KeyPackage extension** of a private-use type (fixed by
-  PQ-10). The extension is inside `KeyPackageTBS`, so the KeyPackage signature, made by the leaf signature key that the
-  binding certificate certifies (ADR 0006 §2.4), binds it; the binding certificate does **not** hash it (a certificate
-  lives up to 90 days and covers a device key, a KeyPackage is used once). The extension type is listed in the group's
-  RequiredCapabilities, so a client that does not support it cannot be added. RequiredCapabilities does not force the
-  extension to be *present*; every member therefore checks, on each Add proposal it receives, that the KeyPackage
-  carries exactly one well-formed extension, and the adder checks it before `add_members`. The private half is deleted
-  once the sidecar is decapsulated, and when the KeyPackage expires unused (forward secrecy as for `init_key`).
-- **Last-resort KeyPackages** (RFC 9420 §16.8: an application may allow one to be reused) would reuse their PQ key and so
-  lose the forward secrecy of the sidecar. A Track B group refuses to add a KeyPackage that is marked as last resort (PQ-10
-  fixes the marker): the Add fails and the joiner is invited again with a fresh
-  KeyPackage. The KeyPackage supply (the analogue of PS-163 for MLS) must therefore keep enough one-time KeyPackages
-  published.
-- The **sidecar**, one per joiner, delivered next to the Welcome: `version(1) || purpose(1) || epoch(8) || h_pub(32) ||
-  kem_ciphertext(1 569, libsignal serialization) || sealed_psk(32 + 16)`, 1 659 bytes. `purpose` is `0x01` for a Welcome
-  and `0x02` for a removal rekey (rule 5); `h_pub` is `H(joiner_pq_pub)` over the 1 569-byte serialization. The sealing
-  key and nonce come from
-  `PRK = HKDF-Extract(salt = H(kem_ciphertext), IKM = kem_shared_secret)` and
-  `OKM(44) = HKDF-Expand(PRK, info_wrap, 44)` split as key (32) then nonce (12), with
-  `info_wrap = "pigeon.mls-pq.wrap.v1" || 0x00 || purpose || u16(len(group_id)) || group_id || be64(epoch) || h_pub`.
-  The AEAD is AES-256-GCM with additional data `info_wrap || H(kem_ciphertext)` and plaintext the 32-byte PSK. The
-  receiver finds the private key by `h_pub` before any KEM operation (rule 7).
-- HPKE (RFC 9180) is not used for the sidecar: its post-quantum modes are an unfinished draft (`draft-ietf-hpke-pq`, F10)
-  and `hpke-rs` carries them as `experimental` (F8); libsignal gives the KEM alone. The sidecar is a plain KEM, HKDF and
-  AEAD composition with every context field bound, which is what the one-shot use needs.
+#### 2.7.3 Track B: a post-quantum PSK layer over the Welcome (custom construction, flagged for security review)
 
-**Rules:**
-1. An Add commit MUST carry the PSK proposal for `psk_(e+1)`; every member refuses an Add commit without it (the check runs
-   on `StagedCommit` before merge, in the same place as the credential check of ADR 0006 §2.4), and compares the PSK id
-   as above.
-2. **Every Welcome of a Track B group carries the chain PQ PSK.** That covers Add Welcomes, the Welcome of a ReInit and
-   the Welcomes of a branch (RFC 9420 §11.3). ReInit and branch Welcomes are produced as an Add of members with fresh
-   KeyPackages to the new group, so they take the same path; the resumption PSK of the old group is classical and does
-   not count. A joiner refuses a Welcome without the PSK id, and without the sidecar it fails closed: the Welcome's group
-   info is encrypted under `welcome_secret`, which includes the PSK, so a wrong or missing PSK means the Welcome does not
-   decrypt.
-3. The KEM is **ML-KEM-1024 through libsignal's `kem` module** (feature `mlkem1024`, key type `0x0A`): no new crate, the
-   libcrux ML-KEM code that libsignal already runs for PQXDH and SPQR, and hybrid at the MLS level already (the key
-   schedule mixes the PSK with the classical secrets), so no hand-written combiner. Enabling the feature needs `0x0A`
-   registered first (ADR 0001 [A5], ADR 0011 §2.4). The bundle allow-list of V8 stays `0x08` only, even though the
-   feature makes `0x0A` parseable, until card PQ-15. ADR 0006 M3 records disputed third-party findings about libcrux. This
-   is decided (Q4). libsignal returns the shared secret as a plain `Box<[u8]>` (`kem.rs`, `type SharedSecret`), so
-   `crates/crypto` wraps it in a zeroizing type at the call and never lets the raw box out.
-4. **External commits are not allowed and no GroupInfo is ever published** in a Track B community: an external joiner would
-   encrypt to the group's classical external public key and no member can hand it a post-quantum PSK. Resync is by
-   re-invitation. This narrows the resync design of ADR 0006 C5 and B10 and card PS-193.
-5. **Removal (conditional on card PQ-10b).** Without more, a removed member keeps `init_secret_e` and could use a quantum
-   computer on the recorded removal commit to read later epochs. The optional **PQ rekey on removal** has a target key
-   that exists in the tree: each member holds a **per-member PQ key** (an ML-KEM-1024 key pair) whose public half is a
-   **LeafNode extension** (inside the leaf's signed TBS, listed in the leaf capabilities). The member rotates it on each
-   of its own commits and Update proposals (a fresh key in the new leaf) and deletes the old private half when that
-   commit is merged; while its own commit is pending it keeps both. The removing commit carries a fresh random PSK,
-   sealed separately to the leaf PQ key of every remaining member (sidecar `purpose = 0x02`, the same format, delivered
-   next to the commit as one mailbox object per member and read before the commit is processed). A member that cannot
-   obtain its sidecar cannot process the commit and is re-invited. The rekey PSK is hedged per ADR 0013 §3.2 (domain
-   `pigeon.random.mls-pq-rekey-psk.v1`, a new row for ADR 0013 §3.3 added by PQ-10b). Costs: about 1.6 KB more per leaf
-   in the tree, in every KeyPackage, Welcome and update path (section 3.2), and `1 659 x N` bytes per removal. The
-   community policy sets `pq_removal` at creation with a cap on the number of remaining members (validated
-   configuration; decided by the user, Q5: on by default, cap 1 000 remaining members); above the cap rule 5 is off and the community setting text says so in plain words: **removed members are not excluded
-   against a future quantum attacker.** Until tree-by-reference exists (PQ-14), the 256 KiB Welcome limit is reached at
-   about 126 members with the leaf PQ keys (section 3.2), well below the cap, so the cap is not the first limit.
-6. **Secrets.** `pqs_e`, every PSK, the KEM shared secret and every KEM private key are `zeroize` types with no `Debug`,
-   `Display`, `Clone` or `Serialize`. The PSK is deleted from OpenMLS's PSK storage as soon as the commit that used it is
-   merged, and `pqs_e` is zeroized as soon as `psk_(e+1)` is derived; a precomputed `psk_(e+1)` that no commit used (another
-   commit won the epoch, or the group moved on) is deleted when epoch *e+1* is merged, so a later device compromise does not reveal past
-   PSKs (forward secrecy; the SQLCipher `secure_delete` and WAL policy of ADR 0006 §2.3 decides whether the pages are
-   overwritten).
-7. **Match before decapsulation.** The receiver of a sidecar looks up the private key whose public hash equals `h_pub`; if
-   there is none, or the key was already used, the sidecar is refused before any KEM operation. A sidecar has exactly
-   one length and is parsed before anything is derived from it.
+Not built yet. The design of the objects, the derivations and the sidecar layout is not published yet; Track B is built only if a Track A gate fails, in the communities work (milestone M6). Its rules, in short:
 
-**Threat model.**
+1. Every Add commit carries the PSK proposal for the next epoch's chain PSK; every member refuses an Add commit without it or with another PSK id.
+2. Every Welcome of a Track B group carries the chain post-quantum PSK: Add Welcomes, the Welcome of a ReInit and the Welcomes of a branch.
+3. The KEM is ML-KEM-1024 through libsignal's `kem` module, key type `0x0A` (Q4).
+4. No external commits and no published GroupInfo in a Track B community; resync is by re-invitation.
+5. Optional post-quantum rekey on removal, to a per-member ML-KEM-1024 key carried in a LeafNode extension (Q5).
+6. Every secret (`pqs_e`, every PSK, the KEM shared secret, every KEM private key) is a zeroizing type with no `Debug`, `Display`, `Clone` or `Serialize`, and a PSK is deleted from the OpenMLS storage once the commit that used it is merged.
+7. Match before decapsulation: a sidecar whose `h_pub` matches no unused private key is refused before any KEM operation, and a sidecar has exactly one length.
+8. Every random draw of the construction has a row in the inventory of ADR 0013 section 3.3, with its source and hedging.
+
+Why it is built this way:
+
+- **A creation-time property, never a toggle.** A group that ran classically, even for one Welcome, cannot become Track B: a quantum attacker who recorded that Welcome knows that epoch's secrets, therefore `pqs_e` of every later epoch, therefore every later chain PSK. A classical community moves in only by ReInit; what it said before stays classical.
+- **A PSK, not new HPKE keys.** Because the key schedule is `Extract(joiner_secret, psk_secret)` and `init_secret` chains every epoch to the one before, one post-quantum PSK per Welcome keeps the new epoch and all later ones secret from a passive quantum attacker, while ciphersuite `0x0001` and the audited MLS core stay. The result is hybrid: secret if either the classical path or the PSK is.
+- **A plain KEM, HKDF and AEAD sidecar.** HPKE's post-quantum modes are an unfinished draft and `hpke-rs` carries them as `experimental` (F8, F10); libsignal gives the KEM alone. The one-shot use needs only a composition with every context field bound.
+- **ML-KEM-1024 through libsignal** (Q4): no new crate, the libcrux ML-KEM code libsignal already runs for PQXDH and SPQR, and hybrid at the MLS level already, so no hand-written combiner. ADR 0006 M3 records disputed third-party findings about libcrux.
+- **The KeyPackage extension binds the PQ key** through `KeyPackageTBS` and not through the binding certificate, because a certificate lives up to 90 days and covers a device key while a KeyPackage is used once.
+- **No last-resort KeyPackages**, because reuse of the PQ key would lose the forward secrecy of the sidecar.
+- **No external commits and no published GroupInfo**, because an external joiner would encrypt to the group's classical external public key and no member can hand it a post-quantum PSK. Resync is by re-invitation.
+- **Match before decapsulation**, so an unknown `h_pub` costs no KEM operation.
+- **Removal needs the optional rule 5**: without it a removed member keeps `init_secret_e` and could use a quantum computer on the recorded removal commit to read later epochs. Its cost is O(N) bytes per removal, which is why the community policy caps it (Q5).
+
+**Abuse cases of Track B** (an adversary table, kept in full):
 
 | Adversary | Protected? |
 |---|---|
@@ -387,384 +182,257 @@ is hashed or derived from; `be64` is a big-endian 64-bit integer; `0x00` ends a 
 | An active attacker who replaces the sidecar, even with a validly encapsulated one carrying a PSK of its own | Join fails (DoS), no leak: the Welcome does not decrypt |
 | A member who is malicious | Out of scope (members know the epoch secrets) |
 
-**Tests the implementing card must ship** (all with real cryptography, no fake KEM):
-- T1. Known-answer vectors for the sidecar (KEM, HKDF, AES-GCM) and for the PSK and PSK-id derivation, with an independent
-  oracle (OpenSSL 3.5 and later has ML-KEM and HKDF).
-- T2. End to end: join with the layer works; no sidecar, a sidecar for another group, another epoch, another purpose or
-  another joiner, and a flipped bit in each field, all fail (a loop over every byte). Also a **validly encapsulated attacker
-  sidecar**: the attacker encapsulates to the joiner's real PQ public key and seals a PSK of its own; the joiner must
-  reject it, and the test names what rejects it: the Welcome's AEAD, because `welcome_secret` includes the PSK, and the
-  commit confirmation tag, which the joiner verifies before accepting the group.
-- T3. **Quantum-oracle test.** A test adversary holding the full transcript and *the private key of every X25519 public key
-  that appears in it* (what a quantum computer would compute: tree nodes, init keys, the external key) must fail to derive
-  the epoch secret or read an application message in a Track B group; the same adversary must succeed on a plain 0x0001
-  group (control: the harness detects exposure); and an adversary that also holds the ML-KEM private key must succeed
-  (control: the layer is what protects). **Negative case "Track B enabled late":** a group created classically, whose
-  first Welcome the adversary recorded, and in which Track B is then switched on, must be refused by the members
-  (GroupContextExtensions proposal refused); and the harness must show that if the switch were allowed the same adversary
-  derives the later epochs, which is why the property is creation-time. The ReInit case: a ReInit Welcome without the
-  chain PSK is refused; with it the adversary fails.
-- T4. (PQ-10b) Removal: without rule 5 the removed member with all classical keys reads the next epoch (documents the
-  limit); with rule 5 it cannot. A rekey sealed to a leaf PQ key that was rotated away fails.
-- T5. An Add commit without the PSK proposal, or with a different PSK id, is refused by every receiver; an external commit
-  is refused; a GroupContextExtensions proposal that touches the Track B extension is refused; a last-resort KeyPackage and
-  a KeyPackage without the extension, or with two, are refused.
-- T6. Domain separation: each label is registered and distinct; the wrap context binds purpose, group, epoch, `h_pub` and
-  the KEM ciphertext hash; a `group_id` that is a prefix of another does not collide (length prefix).
-- T7. Size caps: the sidecar has exactly one length and is parsed before any KEM operation; an `h_pub` with no matching key
-  is refused without a KEM operation (counted by a test double of the KEM port).
-- T8. No `Debug`/`Display`/`Clone`/`Serialize` on the secret types (compile-fail tests, as ADR 0001 §2.5); after a merge the
-  PSK is absent from the OpenMLS storage (a query of the test store).
-- **ADR 0013 compliance** for PQ-10 and PQ-10b: every random draw (the `psk_nonce`, the rekey PSK, the KEM encapsulation
-  randomness, the leaf PQ keys) has a row in ADR 0013 §3.3 with its source and hedging, and the encapsulation randomness
-  inside libsignal is listed as the unhedgeable case of ADR 0013 §3.5.
+**Tests the implementation must ship** (all with real cryptography, no fake KEM; PQ-10 for rules 1 to 4, 6 and 7 and T1 to T3 and T5 to T8, PQ-10b for rule 5 and T4):
+
+- T1. Known-answer vectors for the sidecar (KEM, HKDF, AES-GCM) and for the PSK and PSK-id derivation, with an independent oracle (OpenSSL 3.5 and later has ML-KEM and HKDF).
+- T2. End to end: join with the layer works; no sidecar, a sidecar for another group, another epoch, another purpose or another joiner, and a flipped bit in each field, all fail (a loop over every byte). Also a **validly encapsulated attacker sidecar**: the attacker encapsulates to the joiner's real PQ public key and seals a PSK of its own; the joiner must reject it, and the test names what rejects it: the Welcome's AEAD, because `welcome_secret` includes the PSK, and the commit confirmation tag, which the joiner verifies before accepting the group.
+- T3. **Quantum-oracle test.** A test adversary holding the full transcript and *the private key of every X25519 public key that appears in it* (what a quantum computer would compute: tree nodes, init keys, the external key) must fail to derive the epoch secret or read an application message in a Track B group; the same adversary must succeed on a plain `0x0001` group (control: the harness detects exposure); and an adversary that also holds the ML-KEM private key must succeed (control: the layer is what protects). **Negative case "Track B enabled late":** a group created classically, whose first Welcome the adversary recorded, and in which Track B is then switched on, must be refused by the members (GroupContextExtensions proposal refused); and the harness must show that if the switch were allowed the same adversary derives the later epochs, which is why the property is creation-time. The ReInit case: a ReInit Welcome without the chain PSK is refused; with it the adversary fails.
+- T4. (PQ-10b) Removal: without rule 5 the removed member with all classical keys reads the next epoch (documents the limit); with rule 5 it cannot. A rekey sealed to a leaf PQ key that was rotated away fails.
+- T5. An Add commit without the PSK proposal, or with a different PSK id, is refused by every receiver; an external commit is refused; a GroupContextExtensions proposal that touches the Track B extension is refused; a last-resort KeyPackage and a KeyPackage without the extension, or with two, are refused.
+- T6. Domain separation: each label is registered and distinct; the wrap context binds purpose, group, epoch, `h_pub` and the KEM ciphertext hash; a `group_id` that is a prefix of another does not collide (length prefix).
+- T7. Size caps: the sidecar has exactly one length and is parsed before any KEM operation; an `h_pub` with no matching key is refused without a KEM operation (counted by a test double of the KEM port).
+- T8. No `Debug`/`Display`/`Clone`/`Serialize` on the secret types (compile-fail tests, as ADR 0001 section 2.5.1); after a merge the PSK is absent from the OpenMLS storage (a query of the test store).
 
 #### 2.7.4 Decision
 
-Track A is the target. Track B is the specified fallback, used if a Track A gate fails or if phase 3 starts without
-G1. The choice is made at creation. The two are never active in the same community. Neither is turned on in v1; the docs say so (2.10). The review of
-both belongs to card PQ-11, before any code.
+Track A is the target. Track B is the specified fallback, used if a Track A gate fails or if the communities work (milestone M6) starts without G1. The choice is made at creation. The two are never active in the same community. Neither is turned on in v1; the docs say so (2.10). The review of both belongs to PQ-11, before any code.
 
 ### 2.8 Signatures (stage Q2)
 
-**User decision of 2026-10-23 (Q7): dual signatures in v1.** The user chose, against the security lead's recommendation to
-make the second signature optional first, that the records below carry **both** a classical (XEdDSA) and an ML-DSA-65
-signature from v1, and that verifiers **require both**. The security lead's recommendation is kept in the record as the
-rejected alternative (7, item 10).
+**Decision (Q7): dual signatures in v1.** The records carry **both** a classical (`XEdDSA`) and an ML-DSA-87 signature from v1, and verifiers **require both**. Making the second signature optional first was recommended and rejected (alternative 10 in section 7). Section 10.6 holds the plan and the values: which records, the domains, the key derivation, the sizes, signing with the domain as context, the pin, the identity-conflict exception and the signer pairing.
 
-- **Plan.**
-  - Which records: `IdentityDoc`, `DeviceList` and `Profile` (M1, the milestone that signs them; the user decided on
-    2026-10-23 that `Profile` is dual-signed too), then the governance operations (M3, when PS-042 designs them).
-    `HandleEntry` stays classical, bound to `AccountId` (Q6). The sealed rendezvous (IPNS) record stays as ADR 0010 has it. The MLS binding certificate keeps its v1 layout; its v2 (PQ-9)
-    hashes the PQ signature key.
-  - The domains `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` and `pigeon.governance-op.v1` are registered but not
-    yet in code (ADR 0011 §2.2, `DESIGNED_NOT_YET_IN_CODE`), so they are defined as dual-signed from the start: no `v2`
-    is needed. The signed bytes are the same `domain || fields` for both signatures; a record carries two signature
-    fields and a verifier accepts it only if both verify. A record with one signature, or with a malformed second one,
-    is refused (the strip attack of 2.3).
-  - The ML-DSA-65 key is derived from the seed with a new label `pigeon.identity-pq.v1` (ML-DSA keys are generated from
-    a 32-byte seed, F9; deterministic, so every device and a recovery derive the same key). Its public key (1 952 bytes) is
-    a field of `IdentityDoc`, inside the signed bytes. `AccountId` does not change.
-  - Signatures are made with `sign_randomized` and the ASCII domain as the context string (FIPS 204 context, at most 255
-    bytes; `ml-dsa` 0.1.1 `signing.rs`); the `Signer::sign` trait method is deterministic with an empty context and is not
-    used. The signing key is held in a Pigeon wrapper type (zeroize on drop, no `Debug`, no `Clone`, no `Serialize`) that
-    stores the 32-byte seed and expands it per use, not `ml_dsa::SigningKey`, which derives `Clone`, has a `Debug`
-    implementation and zeroizes only with the `zeroize` feature. Signing randomness follows ADR 0013 (PQ-13).
-  - Contacts that saw the PQ key under a classical signature pin it. **A verifier that has pinned a PQ key for an account
-    refuses any different PQ key for that account.** The key is a deterministic function of the seed under the label
-    `pigeon.identity-pq.v1`, so a legitimate change does not exist under that label; a different key needs a new label
-    (`pigeon.identity-pq.v2`) and a new `IdentityDoc` format (V1, V5), never an in-place replacement.
-  - Verification must not panic on network input: lengths are checked before any decode, and the verifier is fuzzed with
-    malformed keys and signatures (both candidates below have had a verification panic or a wrongly accepted signature
-    fixed in 2026).
-  - Optional, Q3 (no for v1): accounts whose `AccountId` commits to the PQ key.
-  - SLH-DSA (hash-based) is kept as a possible second post-quantum family for rare, large, offline signatures (governance
-    operations): 7 856-byte signatures and about 113 ms to sign (section 3.4), and the latest `slh-dsa` is a release
-    candidate (F9). Not before a card says why.
-- **Decision point D-SIG for the security lead (card PQ-13a): which ML-DSA implementation.** The choice is recorded here,
-  by amendment, **before any code**. Facts at 2026-10-23 (sources in section 8):
+Why it is shaped this way:
 
-  | | RustCrypto `ml-dsa` 0.1.1 | `libcrux-ml-dsa` 0.0.11 |
-  |---|---|---|
-  | Audit | None ("never been independently audited", README) | None found; the README claims formal verification (hax and F*) of the field arithmetic, the NTT and the serialization only, not of the whole scheme |
-  | Advisories | RUSTSEC-2025-0144 (timing side channel in decomposition, Medium 6.4, fixed in 0.1.0-rc.3, 2025-12-12); CVE-2026-24850 (verification accepted duplicate hint indices, Medium 5.3, fixed in 0.1.0-rc.4, 2026-01-28); added by PS-264: GHSA-h37v-hp6w-2pp8 (`use_hint` off by two when r0 = 0, fixed in 0.1.0-rc.5). All fixed in 0.1.1 | RUSTSEC-2026-0076 (High 8.7, verification panic on a crafted hint, fixed 0.0.8); RUSTSEC-2026-0125 (High 8.2, AVX2 `use_hint` accepted a crafted invalid signature under a malicious key, fixed 0.0.9); RUSTSEC-2026-0126 (informational, AVX2 reduction, fixed 0.0.9); added by PS-264: RUSTSEC-2026-0077 (incorrect norm check of the signer response in verification, fixed 0.0.8) and RUSTSEC-2025-0133 (incorrect results on aarch64, fixed 0.0.4); third-party findings by Symbolic Software (2026-02), ADR 0006 M3 |
-  | Maturity | 0.1.x; first stable-looking line since 2026-05 (0.1.0, 2026-05-17); FIPS 204 final | 0.0.x, pre-1.0; FIPS 204 final |
-  | In our locks | Root `Cargo.lock`: no. `spikes/s4/Cargo.lock`: yes, 0.1.1, because `openmls_rust_crypto` 0.6.0 depends on it | Root `Cargo.lock`: no. Not in the S4 lock |
-  | API fit | Seed-based key (`from_seed`), `sign_randomized` with a context, `verify_with_context`; the caller passes an RNG object | `sign` takes the context and the 32 bytes of randomness as arguments, so the randomness can be hedged under ADR 0013 §3.2; keys are plain byte types |
-  | Graph cost | Already in the OpenMLS graph; one implementation if Track A or B is built | Needs `libcrux-sha3 =0.0.11` and `libcrux-intrinsics =0.0.9`, while libsignal's graph has `libcrux-sha3` 0.0.10 and `libcrux-intrinsics` 0.0.8: duplicate crates and `cargo-deny` skips (ADR 0001 §2.7 rule 9), confined to `crates/crypto`. Measured by PS-264: six duplicates, not two (see the decision below) |
+- **The key comes from the seed under its own label**, so every device and a recovery derive the same key; the `AccountId` commits to it (2.4), so a different key is another account, never an in-place replacement. A verifier that pinned a PQ key refuses any other for that account, and under the commitment it would already have refused it at the `AccountId` step.
+- **Randomized signing with the domain as context.** The deterministic trait method has an empty context and is not used. The signing key lives in a Pigeon wrapper that stores the 32-byte seed and expands it per use, not in `ml_dsa::SigningKey`, which derives `Clone`, has a `Debug` implementation and zeroizes only with the `zeroize` feature.
+- **Proof of an identity conflict**. A record of a pinned account that carries another PQ key stays refused by every verifier, before any signature work: under the commitment its keys do not hash to the pinned `AccountId` (2.4). One separate, classical-only function reads such an `IdentityDoc` when it names the pinned `AccountId` and carries the pinned classical key, and proves the conflict from the classical signature alone (the steps are section 10.6 and ADR 0011); it never checks the ML-DSA-87 signature, because its key is the one in question, and never accepts the record. This is the one accepted exception to "both must verify". **Meaning under v2:** the pinned classical key signed a conflicting PQ key, so that classical key is broken (a leak or a quantum attacker) and every session it authenticated is suspect (F5). Blocking the conversation therefore stays the fail-closed answer and nothing is re-pinned; an alert-only mode would keep open a conversation that a key known to be broken authenticates, and it would change that decision. A quantum forger of `XEdDSA` could raise a false conflict, which blocks a conversation (availability) and never adopts a key (threat model §2.12, "False identity conflict").
+- **A signer refuses a PQ key not paired with its identity key**, so no product path signs a record with a PQ key the account never had; the test-only signers of a conflicting record sit behind two locks today, and a third is planned (R9).
+- **Verification must not panic on network input**: both candidate implementations had a verification panic or a wrongly accepted signature fixed in 2026, so lengths are checked before any decode and the verifier is fuzzed.
+- **Per-leaf credentials stay small.** A per-leaf ML-DSA-87 signature in the MLS credential would add about 4.6 MB to a 1 000-member Welcome (not built yet; 1 000 times the signature of section 10.6), so the v2 binding certificate carries only a 32-byte hash of the PQ key, which is the `pq_key_hash` of ADR 0001 section 2.9.1.
+- **Device authentication keys stay `XEdDSA`** (mailbox proofs, V6): forging one gives access to ciphertext and deletion of a mailbox, not content. Revisit with transport. Since ADR 0021 a mailbox is registered, read and confirmed with its own mailbox key `MK` and written with its write key `WK`, both `XEdDSA` too, and the device authentication key signs the intro read and confirm (ADR 0021 section 2.1.1); the planned hybrid transport changes none of these signatures, and their residual and its closer are R17 and [threat model §2.12, "Mailbox and intro-queue proofs"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals).
+- **SLH-DSA** (hash-based) stays a possible second family for rare, large, offline signatures (governance operations): 7 856-byte signatures and about 113 ms to sign (3.4), and the latest `slh-dsa` is a release candidate (F9). Not before a written decision says why.
+- **What it does not give.** Libsignal sessions still authenticate by the classical identity key (F5), and the session binding by the classical device authentication key (ADR 0011 section 2.6.3): an active attacker with a quantum computer who derives those private keys from the public ones can open a session as a listed device of the account whatever the peer pinned, and the safety number does not show it, because the classical keys it covers are unchanged. This holds until the per-device ML-DSA-87 signature of R3 is built (planned for milestone M2). The dual signatures and the `AccountId` commitment stop that attacker from forging the records, at first sight and after a pin (2.4). The safety number covers the PQ key through the `AccountId` (ADR 0025 section 10); it does not make sessions post-quantum authenticated. PQ-18 keeps only the part of its scope that this does not cover.
+- **Size check against the spec.** The sizes are section 10.6. Against the specification's limits: the largest exact `IdentityDoc` (64 network ids) is 23 876 bytes, and 28 247 bytes with capabilities and extensions at their caps; the largest `DeviceList` is about 47.6 KiB, and about 51.9 KiB with capabilities and extensions at their caps (section 10.6). Both are inside the 65 520-byte record cap of ADR 0011. `MAX_IDENTITY_DOC_ENCODED` is derived from the field limits, so it follows the lengths. The tight limit is the 16 KiB mailbox bucket of the first message: the payload room left after the records falls from 4 328 to 1 044 bytes, and the frame alone passes the bucket at about 28 devices instead of 108 to 113, so a session-starting message with more than about 1 KB of payload, or a large device list, moves to the 64 KiB bucket (4 times the bytes of that one message and nothing else); [ADR 0011, The records in the first message](0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket) states the figures. The other limits of the spec do not apply to these records. **No spec limit is exceeded.**
 
-  The technical director's reading, not a decision: neither is audited and both have had verification defects fixed in
-  2026, so the implementation must be pinned with `=`, run NIST ACVP known-answer vectors, and be checked against the
-  other candidate and OpenSSL 3.5 or later as independent oracles. The classical signature is also required, so a
-  defect that wrongly accepts a PQ signature does not by itself let a forged record through, while a defect that panics
-  or wrongly rejects is a denial of service. RustCrypto `ml-dsa` avoids duplicate crates and is the one already in the
-  OpenMLS graph; `libcrux-ml-dsa` brings partial formal verification and caller-supplied randomness. The security
-  lead decides.
+**Decision D-SIG: RustCrypto `ml-dsa`, pinned `=0.1.1`.** Audit status that day: neither candidate has an independent audit. Open advisories that day: none for `ml-dsa` 0.1.1 or `libcrux-ml-dsa` 0.0.11 (OSV query of 2026-10-23). Fixed before the compared versions: for `ml-dsa` RUSTSEC-2025-0144, CVE-2026-24850 and GHSA-h37v-hp6w-2pp8 (all in 0.1.1); for `libcrux-ml-dsa` RUSTSEC-2026-0076, RUSTSEC-2026-0125, RUSTSEC-2026-0126, RUSTSEC-2026-0077 and RUSTSEC-2025-0133, and third-party findings by Symbolic Software (2026-02, ADR 0006 M3). The probes ran on ML-DSA-65; ML-DSA-87 (2.11) uses the same crate, the same API and no new dependency, and its vectors are section 10.7 condition 8. Both crates were read from source and run on the same probes: both passed every probed case (fixed-seed key equal in `ml-dsa`, `libcrux-ml-dsa` and OpenSSL 3.6.3; ML-DSA-65 cases of the NIST ACVP keyGen, sigVer and hedged sigGen files; cross-verification under a Pigeon context; malformed contexts, hints, signatures and keys refused without a panic; a negative control).
 
-  **Decision D-SIG (security lead, card PS-264, 2026-10-23): RustCrypto `ml-dsa`, pinned `=0.1.1`.** Audit status on
-  that day: neither candidate has an independent audit. Open advisories on that day: none for `ml-dsa` 0.1.1 or for
-  `libcrux-ml-dsa` 0.0.11 (OSV query of 2026-10-23; the fixed ones are in the table above). Both crates were read from
-  source (`ml-dsa` 0.1.1 in `pigeon-cargo-registry`; `libcrux-ml-dsa` 0.0.11 fetched into a throwaway volume) and both
-  were run (the probe below).
+| Checked item | RustCrypto `ml-dsa` 0.1.1 | `libcrux-ml-dsa` 0.0.11 |
+|---|---|---|
+| Key from a 32-byte seed (FIPS 204 ξ) | `KeyInit::new(&ξ)`, deterministic | `generate_key_pair(ξ)`, deterministic; returns the expanded key (4 032 bytes at the ML-DSA-65 probe) |
+| Signing with a context | `ExpandedSigningKey::sign_randomized(message, context, rng)` (a context over 255 bytes or an RNG error is an `Err`); from a `SigningKey` it is reached through `expanded_key()`, which is `#[doc(hidden)]` in 0.1.1; the trait impls use an empty context | `sign(key, message, context, rnd)`; the rejection loop is bounded (814 tries) and returns an error |
+| Signing randomness and ADR 0013 | Both implement the hedged variant: ρ″ = H(K ‖ rnd ‖ μ) with the 32-byte secret K; a bad `rnd` falls back to the deterministic variant FIPS 204 also allows and does not leak the key. Caller-supplied randomness is no advantage: the caller passes a one-shot RNG holding a block it drew itself | same construction |
+| Constant time | `ctutils` and `cmov` selections; Barrett reduction instead of a division (the RUSTSEC-2025-0144 fix); no proof | Field arithmetic, NTT and serialization formally verified (hax, F*); its 2026 defects were in the AVX2 path |
+| Zeroization | With the `zeroize` feature, `Drop` of `SigningKey` and `ExpandedSigningKey` wipes the seed and all secret state; the SHAKE sponges are wiped only with `shake/zeroize`, which the `ml-dsa` feature does not turn on | None: no `zeroize` dependency, no `Drop`; the signing key is a `Clone` byte array |
+| Traits on secret types | `Clone`, constant-time `PartialEq`, a `Debug` that prints no key bytes; `to_seed` and `KeyExport::to_bytes` return the seed by copy | `Clone`, `as_slice` |
+| `no_std` and wasm32 | `no_std`; key derivation, signing and verification build for `wasm32-unknown-unknown`; no `getrandom` in the wasm32 graph | `no_std`; builds for wasm32 |
+| Graph against the root lock | New crates `ml-dsa`, `module-lattice`, `shake`, `keccak`, `sponge-cursor`; every other dependency is already in the lock. **No new duplicate, no new `bans.skip`**: `cargo deny check bans licenses sources` passes on a copy of the workspace | Six duplicates of crates libsignal already brings, each needing a `bans.skip`, because `libcrux-ml-dsa` pins them with `=`; every libsignal bump would move them |
+| Vectors in upstream | Runs the NIST ACVP keyGen, sigGen and sigVer files and ships Wycheproof tests | ACVP vectors from `libcrux-kats` |
+| Maintenance | RustCrypto organisation; 0.1.1 released 2026-06-05; its three advisories were fixed during the release candidates | Cryspen, repository moved to `celabshq/libcrux`; 0.0.11 released 2026-10-07; two High advisories after 0.0.4 |
 
-  | Checked item | RustCrypto `ml-dsa` 0.1.1 | `libcrux-ml-dsa` 0.0.11 |
-  |---|---|---|
-  | Key from a 32-byte seed (FIPS 204 ξ, `KeyGen_internal`, Algorithm 6) | `KeyInit::new(&ξ)`, the same code as `SigningKey::from_seed` (`signing.rs`); deterministic | `ml_dsa_65::generate_key_pair(ξ)`; deterministic; returns the 4 032-byte expanded key |
-  | Signing with a context | `ExpandedSigningKey::sign_randomized(message, context, rng)` (Algorithm 2: a context over 255 bytes or an RNG error is an `Err`, not a panic); from a `SigningKey` it is reached through `expanded_key()`, which is `#[doc(hidden)]` in 0.1.1. The `Signer`, `RandomizedSigner` and `Verifier` trait impls use an empty context | `ml_dsa_65::sign(key, message, context, rnd)`; the rejection loop is bounded (814 tries) and returns an error |
-  | Signing randomness and ADR 0013 | Both implement the hedged variant: ρ″ = H(K ‖ rnd ‖ μ) with the 32-byte secret K (Algorithm 7 line 7; `raw_sign_mu`). A bad `rnd` falls back to the deterministic variant that FIPS 204 also allows; it does not leak the key. Caller-supplied randomness is therefore no advantage: with `ml-dsa` the caller passes a one-shot RNG holding a 32-byte block it drew itself | same construction |
-  | Constant time | `ctutils` and `cmov` selections; Barrett reduction instead of a division (the RUSTSEC-2025-0144 fix); no proof | Field arithmetic, NTT and serialization formally verified (hax, F*); optional `libcrux-secrets` classification for valgrind; its 2026 defects were in the AVX2 path |
-  | Zeroization of secrets | With the `zeroize` feature, `Drop` of `SigningKey` wipes the seed and `Drop` of `ExpandedSigningKey` wipes ρ, K, tr, s1, s2, t0 and their NTT forms (`signing.rs`). The SHAKE sponges that absorb ξ, K and `rnd` are wiped only with `shake/zeroize`, which the `ml-dsa` feature does not turn on (shown by `cargo tree -e features`) | None: no `zeroize` dependency and no `Drop`; the signing key is a `Clone` byte array |
-  | Traits on secret types | `SigningKey` and `ExpandedSigningKey`: `Clone`, constant-time `PartialEq`, a `Debug` that prints no key bytes; `to_seed` and `KeyExport::to_bytes` return the seed by copy | `MLDSASigningKey`: `Clone`, `as_slice` |
-  | `no_std` and wasm32 | `#![no_std]`; ML-DSA-65 key derivation, signing and verification build for `wasm32-unknown-unknown` with the features `alloc`, `rand_core`, `zeroize`, and the wasm32 graph has no `getrandom` | `#![no_std]`; builds for `wasm32-unknown-unknown` |
-  | Graph against the root `Cargo.lock` | New crates: `ml-dsa`, `module-lattice`, `shake`, `keccak`, `sponge-cursor` (plus lock-only entries `pkcs8` 0.11.0, `der` 0.8.2, `spki` 0.8.1 of the disabled `pkcs8` feature, never built). Every other dependency resolves to a version already in the lock (`signature` 3.0.0, `rand_core` 0.10.1, `crypto-common` 0.2.2, `hybrid-array` 0.4.15, `ctutils` 0.4.4, `cmov` 0.5.4, `digest` 0.11.3, `cpufeatures` 0.3.1). **No new duplicate and no new `bans.skip`**: `cargo deny check bans licenses sources` passes on a copy of the workspace with the dependency added | Six duplicates of crates libsignal already brings, each needing a `bans.skip` of the older version, because `libcrux-ml-dsa` pins them with `=`: `libcrux-sha3` 0.0.11/0.0.10, `libcrux-intrinsics` 0.0.9/0.0.8, `libcrux-platform` 0.0.4/0.0.3, `libcrux-secrets` 0.0.7/0.0.6, `libcrux-traits` 0.0.9/0.0.8, `libcrux-macros` 0.0.4/0.0.3. Every libsignal bump would move them again |
-  | Vectors in upstream | The repository runs the NIST ACVP keyGen, sigGen and sigVer files (`tests/README.md`, ACVP-Server `65370b8`; not shipped in the crate) and ships Wycheproof tests | Tests with ACVP vectors from `libcrux-kats` |
-  | Maintenance | RustCrypto organisation; 0.1.1 released 2026-06-05; its three advisories were fixed during the release candidates | Cryspen, repository moved to `celabshq/libcrux`; 0.0.11 released 2026-10-07; two High advisories after 0.0.4 |
-
-  Why `ml-dsa`: (1) it wipes its secret state and `libcrux-ml-dsa` does not, so with libcrux a 4 032-byte expanded
-  signing key and the signing intermediates stay in freed memory after every signature, and Pigeon could wipe only its
-  own copy; (2) it adds no duplicate crate and no `cargo-deny` skip, where libcrux adds six that move with every
-  libsignal bump; (3) the API advantage of libcrux disappears because FIPS 204 hedged signing already mixes the secret K
-  into the randomness; (4) it is the implementation `openmls_rust_crypto` 0.6.0 uses, so Track A would not bring a
-  second one. That provider asks for `ml-dsa = "0.1.0"` with the default features (`alloc`, `getrandom`, `pkcs8`;
-  its `Cargo.toml`), so when it enters the root lock the two uses unify on one `ml-dsa` with `getrandom` on, the
-  feature ban of condition 2 fails `just deny`, and the card that brings it relaxes the ban (conditions 1 and 2). The partial formal verification of libcrux is a real advantage, but it covers the arithmetic, not the
-  scheme or the memory handling; and the classical signature is also required (a wrongly accepted ML-DSA signature
-  does not by itself pass a forged record), while an unwiped signing key is a direct exposure.
-
-  **Proof run (throwaway, 2026-10-23).** A scratch crate in the container's `/tmp` (Rust 1.99.1, `ml-dsa =0.1.1` with
-  `alloc`, `rand_core`, `zeroize`; `shake =0.1.0` with `zeroize`; `libcrux-ml-dsa =0.0.11`), throwaway volumes
-  `pigeon-ps264-registry`, `pigeon-ps264-git` and `pigeon-target-ps264-probe` (removed afterwards); vectors from the
-  NIST ACVP-Server repository at commit `975de31eb83d87039ec88934fdc47d8c312b892d`, files
-  `gen-val/json-files/ML-DSA-{keyGen,sigVer,sigGen}-FIPS204/internalProjection.json` (SHA-256 `e67ee654…463baf`,
-  `47cdd631…ba55437`, `72dcaf5f…2b93af22`). Every line passed, in both crates where both apply:
-  - fixed seed ξ = `00 01 … 1f`: the same ML-DSA-65 public key twice, and equal to the key of `libcrux-ml-dsa` and of
-    OpenSSL 3.6.3 (`openssl genpkey -algorithm ML-DSA-65 -pkeyopt hexseed:000102…1f`, the last 1 952 bytes of the SPKI);
-  - ACVP keyGen, ML-DSA-65 group, tcId 26: public key and expanded secret key equal;
-  - ACVP sigVer, ML-DSA-65, external interface, pure, tcId 33 (valid, 142-byte context) accepted; tcIds 31, 32, 34 and
-    35 (modified z, hint, commitment, message) rejected;
-  - ACVP sigGen, ML-DSA-65, hedged, external, pure, tcId 211 (73-byte context): `sign_randomized` with the vector's
-    `rnd` handed through a one-shot RNG gives the expected signature, and draws exactly one 32-byte block;
-  - cross checks: a signature of `ml-dsa` under the context `pigeon.identity-doc.v1` verifies in `libcrux-ml-dsa` and
-    the reverse; one made by OpenSSL 3.6.3 (`openssl pkeyutl -sign -rawin -pkeyopt context-string:pigeon.identity-doc.v1`)
-    verifies in `ml-dsa`; the same signature under an empty context or `pigeon.device-list.v1` is refused;
-  - a context of 256 bytes and an RNG that fails are errors; a garbage hint section, an all-`0xff` signature, a
-    signature of 3 308 or 3 310 bytes, a key of 1 951 bytes and an all-`0xff` key are refused without a panic;
-  - negative control: one changed hex digit in the expected keyGen public key makes both keyGen lines fail (exit 1).
-
-  **Reproduce.** Before PS-265 lands, three steps can be rerun by anyone from the public repository: the vector hashes,
-  the OpenSSL oracle and the graph and `cargo-deny` check, below. The scratch-crate probe that produced the results
-  above (its source, the script that cuts the ACVP cases, the `./dev` command, the throwaway volumes and the cleanup)
-  is studio-internal and kept for the studio at `internal/spikes/PS264-mldsa-probe/`, which is not part of the public
-  repository. **The durable public reproduction is PS-265 condition 8**: the committed ACVP and OpenSSL vectors and the
-  tests that run them on every `just ci`.
-
-  ```sh
-  # 1. Host: the NIST ACVP files, pinned by commit and checked by SHA-256
-  C=975de31eb83d87039ec88934fdc47d8c312b892d
-  for f in keyGen sigVer sigGen; do
-    curl -sSfL -o "$f.json" \
-      "https://raw.githubusercontent.com/usnistgov/ACVP-Server/$C/gen-val/json-files/ML-DSA-$f-FIPS204/internalProjection.json"
-  done
-  shasum -a 256 keyGen.json sigVer.json sigGen.json
-  # e67ee6540d40e11506c3c4e3b1f79fc1cefcd49820db99fc61f87cc8ba463baf  keyGen.json
-  # 47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437  sigVer.json
-  # 72dcaf5f69853ca267ccd16af9cb40949786aca0fcfbf05d1ebeba132b93af22  sigGen.json
-
-  # 2. Host: OpenSSL 3.5 or later as the oracle (fixed seed 00..1f, then a signature under a Pigeon domain as context)
-  openssl genpkey -algorithm ML-DSA-65 \
-    -pkeyopt hexseed:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f -out k.pem
-  openssl pkey -in k.pem -pubout -outform DER | tail -c 1952 | xxd -p | tr -d '\n' > fixed-seed-pk.hex
-  openssl pkey -in k.pem -pubout -out pub.pem
-  printf 'probe message' > msg
-  openssl pkeyutl -sign -rawin -inkey k.pem -in msg -pkeyopt context-string:pigeon.identity-doc.v1 -out sig.bin
-  openssl pkeyutl -verify -rawin -pubin -inkey pub.pem -in msg -sigfile sig.bin \
-    -pkeyopt context-string:pigeon.identity-doc.v1          # "Signature Verified Successfully"
-  openssl pkeyutl -verify -rawin -pubin -inkey pub.pem -in msg -sigfile sig.bin \
-    -pkeyopt context-string:pigeon.device-list.v1           # "Signature Verification Failure", exit 1
-
-  # 3. Repository root: the graph and cargo-deny check on a copy of the workspace in the container's /tmp
-  #    (nothing is written to the repository; crates are downloaded into the registry volume; check `docker ps` first)
-  DEV_VOL_TARGET=pigeon-target-<prefix>-probe ./dev sh -c '
-    set -e
-    rm -rf /tmp/ws && mkdir /tmp/ws
-    tar -C /w --exclude=node_modules --exclude=target -cf - Cargo.toml Cargo.lock deny.toml rust-toolchain.toml crates apps | tar -xf - -C /tmp/ws
-    cd /tmp/ws
-    dups() { cargo tree -d --locked -e normal,build --target all | grep -E "^[a-z0-9_-]+ v" | sort -u; }
-    dups > /tmp/before.txt
-    sed -i "0,/^\[dependencies\]/s//[dependencies]\nml-dsa = { version = \"=0.1.1\", default-features = false, features = [\"alloc\", \"rand_core\", \"zeroize\"] }\nshake = { version = \"=0.1.0\", default-features = false, features = [\"zeroize\"] }/" crates/crypto/Cargo.toml
-    cargo update -p pigeon-crypto
-    dups > /tmp/after.txt
-    echo "new duplicates:"; comm -13 /tmp/before.txt /tmp/after.txt
-    cargo deny --all-features check bans licenses sources
-    printf "\n[[bans.features]]\ncrate = \"ml-dsa\"\ndeny = [\"default\", \"getrandom\", \"pkcs8\"]\n\n[[bans.deny]]\ncrate = \"libcrux-ml-dsa\"\n" >> deny.toml
-    cargo deny --all-features check bans
-    sed -i "s/features = \[\"alloc\", \"rand_core\", \"zeroize\"\]/features = [\"alloc\", \"rand_core\", \"zeroize\", \"getrandom\"]/" crates/crypto/Cargo.toml
-    if cargo deny --all-features check bans; then echo "UNEXPECTED: planted getrandom passed"; exit 1; else echo "planted getrandom refused (expected)"; fi'
-  docker volume rm pigeon-target-<prefix>-probe
-  ```
-
-  Expected from step 3 (run on 2026-10-23): an empty list after `new duplicates:`, `bans ok, licenses ok, sources ok`,
-  then `bans ok` with the two entries of condition 2, then `error[feature-banned]: feature 'getrandom' for crate
-  'ml-dsa = 0.1.1' is explicitly denied`, `bans FAILED` and `planted getrandom refused (expected)`, exit 0. Step 2's
-  `fixed-seed-pk.hex` is the key the probe compares against.
-
-  **What PS-265 (PQ-13) must do with this choice** (binding; these are the D-SIG conditions):
-  1. Dependencies, in `crates/crypto` only: `ml-dsa = { version = "=0.1.1", default-features = false, features =
-     ["alloc", "rand_core", "zeroize"] }` and `shake = { version = "=0.1.0", default-features = false, features =
-     ["zeroize"] }`, the second only to turn on the wiping of the SHAKE state (feature unification, as `hmac` is used for
-     `hkdf`). Never the `getrandom` feature (it adds `crypto_common::Generate::generate` and `try_generate`, an OS draw
-     through `getrandom::SysRng` outside ADR 0013 §3.6; both are `#[cfg(feature = "getrandom")]` in `crypto-common`
-     0.2.2 `src/generate.rs`) and never `pkcs8`. **[PS-265, review SL-R-PS242]** In our graph `crypto-common`'s
-     `getrandom` feature is already on, independently of `ml-dsa`'s features: `libsignal-protocol` → `aes-gcm-siv`
-     (default features) → `aead` `getrandom` → `crypto-common` `getrandom` (`cargo tree -e features -i
-     crypto-common@0.2.2`). With `ml-dsa`'s `rand_core` (which re-exports `Generate`), `generate` and `try_generate`
-     are therefore reachable in `pigeon-crypto` today; condition 6 now lists them. The lock must keep `ctutils` ≥ 0.4.4 (RUSTSEC-2026-0385) and `cmov` ≥ 0.5.4 (GHSA-3rjw-m598-pq24), which
-     it already has (0.4.4 and 0.5.4); `keccak` is not in the root lock today and arrives with this dependency at 0.2.2,
-     above the 0.1.6 that fixed RUSTSEC-2026-0012. **Track A conflict:** `openmls_rust_crypto` 0.6.0 depends on
-     `ml-dsa` 0.1.0 with its default features (`alloc`, `getrandom`, `pkcs8`). When it enters the root lock, Cargo
-     unifies features, so `pigeon-crypto`'s `ml-dsa` also gets `getrandom` and `pkcs8`, and
-     `crypto_common::Generate::generate` and `try_generate` come into existence there.
-  2. `cargo-deny` entries: no `bans.skip` and no advisory ignore are needed. Add a feature ban and a second-implementation
-     ban: `[[bans.features]] crate = "ml-dsa", deny = ["default", "getrandom", "pkcs8"]` and `[[bans.deny]] crate =
-     "libcrux-ml-dsa"` (an M6 card that needs libcrux revisits it). Measured here on a copy of the workspace: with the
-     chosen features `bans ok`; with `getrandom` planted, `error[feature-banned]` and `bans FAILED`. The feature ban
-     turns `just deny` red the day `openmls_rust_crypto` enters the root lock (condition 1). The card that brings it
-     relaxes the ban in the same change: **PS-267** (spike S9) if the spike puts it in the root lock, otherwise
-     **PS-241** (the Pigeon `OpenMlsProvider`). **[PS-265, review SL-R-PS242]** The feature ban acts on `ml-dsa`'s own
-     `default`, `getrandom` and `pkcs8` features (the first two would add `ml-dsa`'s direct `getrandom` dependency and
-     its `Generate` entry points through `ml-dsa`); it does not, and cannot, keep `crypto-common`'s `getrandom` off,
-     which `aead` turns on (condition 1). The rule "no OS draw by `ml-dsa` outside ADR 0013 §3.6" is therefore carried
-     by the `clippy.toml` entries of condition 6 from PS-265 on, not only after the PS-267 or PS-241 change. The card that relaxes the ban keeps every entry of condition 6 and
-     records its change in this section by amendment.
-  3. The wrapper holds only ξ (32 bytes, derived from the seed under `pigeon.identity-pq.v1`) in a zeroizing field. It
-     has no `Clone`, `Copy`, `Debug`, `Display`, `Serialize` or bytes getter, with one `trybuild` compile-fail test per
-     trait and a zeroize test bound to the field's real type (not a hand-written marker impl). Per use it builds
-     `<ml_dsa::SigningKey<MlDsa65> as KeyInit>::new(&ξ)` (not `from_seed`: the randomness guard refuses that name in
-     `pigeon-crypto` and accepts no allow comment there), signs, and drops it at the end of the call. Neither
-     `ml_dsa::SigningKey` nor `ExpandedSigningKey` appears in a public signature (public-surface test). The `zeroize`
-     features of `ml-dsa` and `shake` are proven on by compile-time bounds `T: ZeroizeOnDrop` for
-     `ml_dsa::SigningKey<MlDsa65>`, `ml_dsa::ExpandedSigningKey<MlDsa65>` and `shake::Shake256`: those marker impls exist
-     only under the same `cfg(feature = "zeroize")` as the wiping `Drop` bodies read above, so the bound shows the feature
-     is on, and the wiping itself rests on that reading, which every bump of the pin repeats. The squeezing state, the
-     reader `finalize_xof` returns (`shake::Shake256Reader`, `ShakeReader<136>`), cannot be bounded the same way:
-     `shake` 0.1.0 gives it a wiping `Drop` under the same `cfg(feature = "zeroize")` but no `ZeroizeOnDrop` impl
-     (`src/lib.rs`, read 2026-10-23), so the `Shake256` bound is what proves the feature for both. If a later `shake`
-     adds the impl, the test adds `Shake256Reader` to the bounds; the pin-bump line of condition 10 checks it.
-  4. Signing: `key.expanded_key().sign_randomized(message, domain_ascii, &mut rng)`, where `rng` is a crate-private
-     one-shot type implementing `ml_dsa::signature::rand_core::{TryRng, TryCryptoRng}` that holds one 32-byte block drawn
-     through the ADR 0013 §3.6 aborting draw path (an all-zero block is refused like `R`, §3.7) and refuses any other
-     request with an error. No direct `rand_core` 0.10 dependency is needed: the traits are re-exported. The
-     `#[doc(hidden)]` `expanded_key()` is accepted under the `=` pin; a bump re-checks it, and the ACVP and frozen
-     vectors catch a change of behaviour.
-  5. Verification: exact lengths before any decode (`EncodedVerifyingKey::<MlDsa65>::try_from`, 1 952 bytes;
-     `Signature::<MlDsa65>::try_from`, 3 309 bytes, which refuses non-canonical hints and an out-of-range z), then
-     `verify_with_context(message, domain_ascii, &signature)`. Every 1 952-byte string decodes to exactly one key (t1 is
-     packed 10 bits per coefficient, all values valid), so a pinned key is compared byte for byte.
-  6. `clippy.toml` of `crates/crypto` disallows the paths below, each with a negative control in `examples/` and no
-     `allow-invalid`. Every path was checked on 2026-10-23 against the pinned sources (`ml-dsa` 0.1.1, `signature`
-     3.0.0, `crypto-common` 0.2.2) with its `cfg` gate, and exists under the chosen features (`alloc`, `rand_core`,
-     `zeroize`; `ml-dsa` turns on `signature/digest` itself). Trait methods use the public path of the defining crate
-     (its modules `signer`, `verifier` and `generate` are private and re-exported at the crate root), not the `ml_dsa::`
-     re-export; inherent methods use the `ml_dsa::` root re-export of the type, because `ml-dsa`'s `signing` and
-     `verifying` modules are private. Clippy's own report of an unreachable path, which `tests/clippy_disallowed.rs`
-     turns into a failure, is the final check of each one.
-     - `ml-dsa` inherent methods (no `cfg` gate unless named): `ml_dsa::SigningKey::from_seed`, `as_seed`, `to_seed`;
-       `ml_dsa::ExpandedSigningKey::from_seed`, `sign_internal`, `sign_deterministic`, `sign_mu_deterministic`,
-       `sign_mu_randomized` (`rand_core`), `from_expanded` and `to_expanded` (both `#[deprecated]`, still public);
-       `ml_dsa::VerifyingKey::verify_internal`, `verify_mu`, `compute_mu`. (`expanded_key`, `sign_randomized`,
-       `verify_with_context`, `encode` and `decode` are the allowed API.)
-     - `signature` traits that `ml-dsa` implements or that cover it by a blanket impl (all with an empty context or a
-       caller-chosen μ): `signature::Signer::sign`, `try_sign`; `signature::MultipartSigner::multipart_sign`,
-       `try_multipart_sign`; `signature::DigestSigner::sign_digest`, `try_sign_digest` (`digest`);
-       `signature::RandomizedSigner::sign_with_rng`, `try_sign_with_rng` (`rand_core`);
-       `signature::RandomizedMultipartSigner::multipart_sign_with_rng`, `try_multipart_sign_with_rng` (`rand_core`);
-       `signature::RandomizedDigestSigner::sign_digest_with_rng`, `try_sign_digest_with_rng` (`digest` and
-       `rand_core`); `signature::RandomizedSignerMut::sign_with_rng`, `try_sign_with_rng` (`rand_core`, blanket over
-       `RandomizedSigner`); `signature::AsyncSigner::sign_async` (blanket over `Signer`, no gate);
-       `signature::AsyncRandomizedSigner::sign_with_rng_async`, `try_sign_with_rng_async` (`rand_core`, blanket);
-       `signature::Verifier::verify`; `signature::MultipartVerifier::multipart_verify`;
-       `signature::DigestVerifier::verify_digest` (`digest`); `signature::AsyncVerifier::verify_async` and
-       `signature::AsyncMultipartVerifier::multipart_verify_async` (blankets, no gate).
-     - `crypto-common`: `crypto_common::KeyExport::to_bytes` (returns the seed by copy; no gate);
-       `crypto_common::Generate::try_generate_from_rng` and `crypto_common::Generate::generate_from_rng` (`rand_core`;
-       a draw from a caller RNG, not through condition 4).
-     - **[PS-265, security-lead decision SL-R-PS265]** The two `from_seed` controls live in a test target,
-       `crates/crypto/tests/forbidden_ml_dsa_seed_calls.rs`, compiled out without the `lint-negative-controls`
-       feature, because the PS-236 randomness guard refuses the name `from_seed` in every non-test file of
-       `pigeon-crypto` (example roots included) and accepts no allow comment; the guard gets no exemption. Also added:
-       `crypto_common::KeyInit::generate_key` (deprecated, but `allow(deprecated)` would silence its only warning).
-     - **[PS-265, review SL-R-PS242]** `crypto_common::Generate::generate` and `crypto_common::Generate::try_generate`
-       (`getrandom` of `crypto-common`, already on through `aead`, condition 1): listed by PS-265 with their negative
-       control; the source rule of `tests/source_rules.rs` refuses the trait name `Generate` and `try_generate`, and,
-       parsing every file with `syn` (nested modules and blocks, groups and `::` roots included), **every glob import
-       under `ml_dsa`, `crypto_common` and `signature`** and any rename of those three crates (`use … as`, `extern crate
-       … as`; raw identifiers `r#…` included). Known escape classes of that source rule: `use` items produced by
-       macros (card PS-297) and module aliases or re-exports of a guarded crate's modules (`use ml_dsa::common; use
-       common::*;`, card PS-296); for those the `clippy.toml` entries of this condition carry the rule, since they forbid
-       the methods themselves whatever the import.
-     - Not listed, because they do not exist under the chosen features: the `pkcs8` encoding traits (`pkcs8`,
-       banned in condition 2).
-  7. ADR 0013 compliance (criterion 8 of PQ-13): a new row in ADR 0013 §3.3, "ML-DSA signing randomness `rnd`, 32
-     bytes, drawn by `pigeon-crypto` through the aborting path and handed to `sign_randomized`; OS; hedged by FIPS 204
-     itself (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal". The card needs ADR 0013 in its paths.
-  8. Vectors and oracles: every ML-DSA-65 case of the three ACVP files above (keyGen 25, sigVer 15 of the external pure
-     group, the hedged external pure sigGen group through the one-shot RNG), committed with their source commit and
-     SHA-256; the `pigeon.identity-pq.v1` known-answer vector and one frozen signature per domain checked against
-     OpenSSL 3.5 or later (`openssl genpkey -algorithm ML-DSA-65 -pkeyopt hexseed:…`, `openssl pkeyutl -verify -rawin
-     -pkeyopt context-string:…`). **[PS-265, security-lead decision SL-R-PS265]** The hedged sigGen group is checked by verifying its
-     15 ACVP signatures with the pinned verifier (each verifies, a changed byte does not), not by re-signing: the
-     group gives only the expanded secret key, and building a signer from it needs `ExpandedSigningKey::from_expanded`,
-     which condition 6 forbids in every target. The signer is checked byte for byte on its real path
-     (`sign_randomized` with the one-shot block) against OpenSSL 3.6.3 signatures made with a fixed `hextest-entropy`,
-     one per record domain (`crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt`). `libcrux-ml-dsa` stays an oracle for one-off probes only: as a dev-dependency it would
-     bring the six duplicates into the lock.
-  9. Residual risk, accepted (low): `ml-dsa` 0.1.1 does not wipe some stack intermediates (`rnd` inside
-     `sign_randomized`, ρ″ and the mask y inside `raw_sign_mu`, and the copies a move of the expanded key leaves before
-     it is boxed). Reading them needs the process memory, where ξ itself lives while the profile is unlocked. Follow-up:
-     report upstream and re-read at each bump.
-  10. What PS-265 needs in its paths and criteria to meet these conditions:
-      - ADR 0001 §2.3 [A4]: the registry row for the HKDF label `pigeon.identity-pq.v1`;
-      - ADR 0001 §2.8 (pin): a pin-bump checklist line for `ml-dsa` and `shake`. On every bump: re-read the zeroizing
-        `Drop` bodies and their `cfg` (condition 3), whether `ShakeReader` gained a `ZeroizeOnDrop` impl, the
-        `#[doc(hidden)]` status of `expanded_key()` (condition 4), the names on the shared clippy ban list
-        `tools/guards/clippy-bans.toml` (condition 6; the `ml_dsa`, `signature` and `crypto_common` entries and the five
-        `argon2` and `password_hash` method entries of ADR 0002 section 2.4 are marked `pinned`), and the advisories; then rerun the ACVP and OpenSSL vectors. The exact-version pin table
-        `REVIEWED_PINS` in `tools/guards/src/lockfile/pins.rs` has a row for `ml-dsa`, `signature`, `crypto-common`, `argon2` and `password-hash` (and,
-        ahead of their entry sets, for `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`,
-        `web-sys` and `libsignal-protocol`): `Rule::ClippyBans` (`just guards`) fails on any other locked version, so a
-        bump cannot land until the reader has read the new methods against the entries and changed the row (PS-748);
-      - ADR 0013 §3.3: the new row of condition 7;
-      - `crates/crypto`: `Cargo.toml`, `clippy.toml`, `src/`, `tests/` (with the `trybuild` cases and their `.stderr`
-        and `.stderr.license` files), `examples/` if used, `public_items.txt`, a fuzz target for verification (malformed
-        keys and signatures, condition 5), and the vector files of condition 8, each with a `.license` sidecar;
-      - the root `Cargo.toml` (`[workspace.dependencies]`), `Cargo.lock` and `deny.toml` (condition 2);
-      - `tools/guards/tests/`: a committed negative control for the new `[[bans.features]]` and `[[bans.deny]]` entries,
-        in the style of `tests/deny_rng_bans.rs`: path stubs named `ml-dsa` (with the features `default`, `getrandom`,
-        `pkcs8`) and `libcrux-ml-dsa`, in scratch workspaces outside the workspace root, where `cargo deny check bans`
-        must fail for each planted stub and pass for a stub with only the allowed features (positive control).
-      Adding `shake*`, `keccak` and `module-lattice` to the guard's crypto library patterns is a separate card, PS-282
-      (technical-director).
-- **Per-leaf credentials stay small.** The v2 binding certificate carries only a 32-byte hash of the PQ key, never a
-  3 309-byte signature per leaf: a Welcome carries one certificate per existing leaf (ADR 0006 B6), so a per-leaf
-  ML-DSA-65 signature would add 3.3 MB to a 1 000-member Welcome.
-- **What it does not give.** Libsignal sessions still authenticate by the classical identity (F5); a quantum forger can
-  impersonate an account to someone who never pinned its PQ key (the first sight of an account is trust on first use).
-  The safety number remains the defence (PQ-18 would extend its reach).
-- **Size check against the spec (needs-decision only if a limit is exceeded).** `IdentityDoc` carries +1 952 (key) +
-  3 309 (signature), about 5.3 KB more than a classical record; `DeviceList`, `Profile` (+3 309 B on every update) and a
-  governance operation +3 309 each. The spec fixes no size for `IdentityDoc`, `DeviceList`, `Profile` or a governance
-  operation (the avatar size of `Profile` is a value PS-020 must set, and it counts against the same 64 KiB cap). The limit that applies is the 64 KiB
-  control-plane message cap (§4.3): an `IdentityDoc` of about 5.5 KB, a `DeviceList` of about 3.4 KB and the 3.3 KB signature part of a `Profile` plus a few
-  tens of bytes per device are well inside it. The other limits named in the spec do not apply to these records:
-  `HandleEntry` (256 bytes) stays classical, the IPNS record (10 240 bytes) is unchanged, the mailbox buckets carry
-  messages, and the MLS credential cap (256 bytes, ADR 0006 C4) concerns leaves. **No spec limit is exceeded, so nothing
-  is flagged needs-decision.** The design card PS-020 must set any record cap at or above these sizes.
-- **Device authentication keys** (mailbox proofs, V6) stay XEdDSA: forging one gives access to ciphertext and deletion
-  of a mailbox, not content. Revisit with transport.
+Why `ml-dsa`: (1) it wipes its secret state and `libcrux-ml-dsa` does not, so with libcrux an expanded signing key (4 032 bytes at the ML-DSA-65 probe, larger for ML-DSA-87) and the signing intermediates stay in freed memory after every signature, and Pigeon could wipe only its own copy; (2) it adds no duplicate crate and no `cargo-deny` skip, where libcrux adds six that move with every libsignal bump; (3) the API advantage of libcrux disappears because FIPS 204 hedged signing already mixes the secret K into the randomness; (4) it is the implementation `openmls_rust_crypto` 0.6.0 uses, so Track A brings no second one. That provider asks for `ml-dsa = "0.1.0"` with the default features, so when it enters the root lock the two uses unify on one `ml-dsa` with `getrandom` on, the feature ban of section 10.7 condition 2 fails `just deny`, and the change that brings it relaxes the ban. The partial formal verification of libcrux is a real advantage, but it covers the arithmetic, not the scheme or the memory handling; and the classical signature is also required (a wrongly accepted ML-DSA signature does not by itself pass a forged record), while an unwiped signing key is a direct exposure. The binding conditions of the decision are section 10.7. The durable public reproduction of the vectors is the committed set under `crates/crypto/tests/vectors/ml_dsa_87/` and the tests that run it on every `just ci`; the throwaway probe is in git `498983b`.
 
 ### 2.9 History key and the symmetric parts
 
-`HistoryKey` is 256 bits from HKDF-SHA256 over a 330.9-bit seed, used with a 256-bit AEAD (F13): Grover leaves about
-128 bits, which is the target of the spec. **No algorithm change is needed.** The real quantum exposure of the
-history is the way the seed reaches a new device, and that path is a PQXDH + SPQR session (stage Q0). What the roadmap
-adds is agility: the object header names the key version and cipher (V13, PQ amendment to card PS-074), so a
-`pigeon.history.v2` or another cipher can be introduced by re-encryption with the same seed and without a new account.
-The wrap keys, SQLCipher keys and Argon2id parameters are symmetric or hash based and need no change.
+`HistoryKey` is 256 bits from HKDF-SHA256 over a 330.9-bit seed, used with a 256-bit AEAD (F13): Grover leaves about 128 bits, which is the target of the spec. **No algorithm change is needed** (HKDF-SHA-256 stays, 2.11). The real quantum exposure of the history is the way the seed reaches a new device, and that path is a PQXDH + SPQR session (stage Q0). What the roadmap adds is agility: the object header names the key version and cipher (V13, ADR 0019), so a `pigeon.history.v2` or another cipher can be introduced by re-encryption with the same seed and without a new account. The wrap keys, SQLCipher keys and Argon2id parameters are symmetric or hash based and need no change.
 
 ### 2.10 What the project says
 
-The README, the UI and the docs say, until stage Q1 ships: "The content of one-to-one messages is protected against
-recorded traffic being decrypted by a future quantum computer (PQXDH with Kyber1024 and a post-quantum ratchet). The
-content of community messages is not, yet. Authentication (who is who) is classical, and the transport protecting
-metadata uses X25519; compare safety numbers." This sits next to the audited-crypto sentence
-of ADR 0006 §2.5 (card PQ-7). It does not say "ML-KEM" for the 1:1 prekeys (F2).
+The README, the UI and the docs say, until stage Q1 ships: "The content of one-to-one messages is protected against recorded traffic being decrypted by a future quantum computer (PQXDH with ML-KEM-1024 and a post-quantum ratchet). The content of community messages is not, yet. Identity records are signed with a post-quantum signature, and the account identifier commits to that key, so the key cannot be swapped for another one under the same identifier. Authentication of the conversations themselves is classical, and the transport protecting metadata uses X25519; compare safety numbers." This sits next to the audited-crypto sentence of [ADR 0006 section 2.5](0006-openmls-for-communities.md#25-wording-of-the-audit-claim) (PQ-7). It names the 1:1 prekey as ML-KEM-1024, the FIPS 203 object (F2), and it does not claim that sessions are post-quantum authenticated (2.6).
+
+### 2.11 Parameter choices
+
+Decided as Q8 (section 5). Four proposals were weighed, each against the property an attacker must break. The values they lead to are in the spec sections named.
+
+**HKDF and HMAC stay SHA-256.**
+
+- Every output of our HKDF and HMAC uses is 32 bytes or less: AES-256 keys, X25519 scalars, the ML-DSA seed ξ (fixed at 32 bytes by FIPS 204), PRKs, nonce hedges and the history object keys. The strength of a derived key is the minimum of the input entropy, the PRF strength and the output length, and the output length is 256 bits. Classically that is 2^256 key search and, under Grover, about 2^128, the AES-256 key search, which is **category 5**, the highest NIST category. SHA-512 lifts none of these bounds, so the gain is 0.
+- HMAC as a MAC: a 256-bit key makes a category-5 PRF under Grover and a 256-bit tag gives 2^128 forgery work under Grover, the same category. Length extension is not a concern, because HMAC and HKDF are immune and no bare-hash MAC exists in the code.
+- libsignal (the ratchet KDFs, PQXDH, sealed sender, the message MAC) and SPQR use SHA-256, and changing them means a fork. Our own layer would move to SHA-512 for a gain of 0 and a second identity break, because `derive.rs` feeds the identity key (ADR 0001 section 2.4.1).
+- Permanent: a later move is justified only by a break of SHA-256 as a PRF, and that would hit libsignal first.
+
+**Identifiers and digests stay SHA-256.**
+
+| Property | Identifiers | Why SHA-256 is enough |
+|---|---|---|
+| Second preimage (the attacker hits a victim's value) | `AccountId` (with `pq_key_hash`), the swarm keys (not built yet), the mailbox id, the intro queue key, the device address, `pq_key_hash` | 2^256 classical and about 2^128 under Grover: category 5 order. Against every account at once (N up to about 2^33): classically 2^223, and a Grover search at the NIST depth limit of 2^64 still costs about 2^192 |
+| Display truncation (the truncation is the bound) | The handle suffix (80 bits), the device fingerprint, the linking fingerprint, the safety number (libsignal SHA-512) | The bound is the length of the display; SHA-384 would not change it |
+| Collision (one party chooses both inputs) | Governance entry ids (ADR 0011 §2.7, ADR 0024), the prekey batch `body_digest`, `SHA-256(blob)` in `pigeon.mailbox-put.v1`, the profile image `sha256` | Category 2 (2^128 classical; quantum gives no practical gain once hardware cost is counted). Every case is self-equivocation by a signer, except the governance entry ids |
+
+The governance entry id (not in code) is the one case where a third party, the witness, relies on collision resistance: a malicious administrator who finds a collision of two operations gets witness votes for one that also cover the other. It costs 2^128 SHA-256 work on structured inputs and needs an administrator, who is already inside the trust boundary of governance. It is accepted as a justified value. **Condition on the governance design:** when the implementation of the entry ids of ADR 0024 re-reads this paragraph, and its design ever lets a non-admin choose an entry's bytes, it uses SHA-384 there. That is a condition on the design, not a residual. A full-strength change of every identifier needs 48-byte values in every record, envelope header, address name and vector and grows every `HandleEntry` by 16 bytes; `libp2p-kad` (not a dependency today) hashes its keys with SHA-256 as well.
+
+**ML-KEM-1024 is adopted** for the 1:1 prekey (2.6).
+
+**ML-DSA-87 is adopted** for the identity signature, replacing ML-DSA-65 in place.
+
+- NIST category 3 becomes **category 5**. Core-SVP estimates (the Dilithium round-3 specification, cited and not re-read here): ML-DSA-65 about 2^182 classical and 2^165 quantum; ML-DSA-87 about 2^252 and 2^229.
+- This is the deciding item for the threat model. ML-DSA is the only post-quantum authenticator in v1: XEdDSA falls to a quantum attacker, and the dual signature (both required, Q7) is as strong as ML-DSA against that attacker. The key is the non-rotatable identity root, a deterministic function of the seed for the life of the account, and under the commitment of 2.4 it is the root the `AccountId` names. A key made in 2027 must resist forgery for decades, so a margin against lattice cryptanalysis counts more here than anywhere else; an ephemeral KEM is protected by its short life, this key is not.
+- With 65 the root would be the weakest post-quantum link: PQXDH is category 5 and the identifiers are category 5 order for second preimage. ML-DSA-87 aligns them, and it is the CNSA 2.0 set.
+- ML-DSA is not in libsignal, so the change lives only in our code: the same `ml-dsa` `=0.1.1` with `MlDsa87`, no new dependency (section 10.7). FIPS 204 key generation already domain-separates by (k, l), so one ξ never gives related keys across parameter sets and the choice of label has no cryptographic effect; for consistency with the v2 `AccountId` of the same break the label is `pigeon.identity-pq.v2` (ADR 0001 section 2.4.1).
+- Cost: sizes in section 10.6; sign 53 to 177 µs and verify 22 to 31 µs (section 3.4), so a bogus record costs a node at most one XEdDSA verification plus one ML-DSA-87 verification (about +22 % per record), still bounded by the record-verification gate. A session-starting message with a large device list moves to the 64 KiB bucket sooner (2.8).
+- It had to land inside the `AccountId` break: moving to 87 afterwards would redefine `pq_key_hash` and with it every `AccountId`, a second identity break.
+
+### 2.12 Pre-release amendment to AG2, AG4, Q1 and V8: no legacy
+
+Rule: before the public release a definition is replaced in place, with no coexistence window (Q9). Rules 2.1 to 2.3 and the decided values contradicted it: AG2 says "a definition never changes; a retired value stays registered", AG4 and Q1 give windows of 24 months, the lifetime plus 30 days and 180 days.
+
+Resolution, in section 10.1 (the values live there): until the first public release a changed definition gets a new label or value, the old form is removed from the code (no old path, no migration, no dual accept, no shim), every vector and fixture is regenerated, and only the retired string stays registered, for domain separation, so it is never reused with another meaning. AG2, AG4 and the windows of Q1 apply as written from the first public release on. V8 accepts only `0x0A`.
+
+### 2.13 Module notes: the dual signatures and the post-quantum identity of `crates/crypto`
+
+Each note holds the longer module doc of the named file; the module doc keeps the purpose, the invariants and the anchor, and points here. Where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
+
+**Module notes: `crates/crypto/src/dual_signature.rs`.**
+
+Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes (ADR
+0012 section 2.8).
+
+The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
+governance operations) carry both signatures and a verifier requires both:
+
+```text
+message   = domain || fields          the same bytes for both signatures
+classical = `XEdDSA`(identity key, message)                    64 bytes (libsignal)
+pq        = ML-DSA-87.Sign(ξ, message, context = domain)     4 627 bytes (FIPS 204)
+```
+
+The domain is the record's registered signing domain (ADR 0011 section 2.2)
+and doubles as the FIPS 204 context string; `pigeon_proto::identity_records`
+owns the domain constants and the `fields` encoding. A record with one signature,
+a malformed second one, swapped fields, a wrong domain or a PQ key other
+than the pinned one is refused. Lengths are checked before any decode, and
+nothing here panics on network input.
+
+**Module notes: `crates/crypto/src/identity_pq.rs`.**
+
+The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
+section 2.8, decision D-SIG and its conditions 3 to 5).
+
+- `IdentityPqKey` holds the 32-byte FIPS 204 seed ξ, derived from the
+  account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
+  the public pairing tag: the 33-byte serialized identity public key of the
+  same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
+  2.8), and its ML-DSA-87 public key, computed once when the key is built:
+  expanding ξ costs about 1 ms, and every record signer and identity
+  document asks for the public key. Per signature it builds
+  `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)`, signs and drops it at
+  the end of the call; `ml_dsa::SigningKey` derives `Clone` and has a
+  `Debug`, so it never leaves this module. Its wiping relies on the
+  `zeroize` features of `ml-dsa` and `shake`, pinned by the compile-time
+  bounds of `tests::the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on`.
+- Signing is `expanded_key().sign_randomized(message, context, rng)` where
+  `rng` is `OneShotBlock`: one 32-byte block drawn through ADR 0013's
+  aborting path (an all-zero block aborts), and an error for any other
+  request. FIPS 204 hedges it itself: ρ″ = H(K ‖ rnd ‖ μ) (ADR 0013 row 21).
+- Verification checks exact lengths before any decode (2 592-byte key,
+  4 627-byte signature, which refuses non-canonical hints and an
+  out-of-range z) and then calls `verify_with_context`. It never panics on
+  network input (`tests/it/fuzz_pq_verify.rs`).
+
+Residual risk (ADR 0012 condition 9): `ml-dsa` 0.1.1 leaves some stack
+intermediates unwiped (`rnd` inside `sign_randomized`, ρ″ and the mask y,
+copies left by a move of the expanded key).
+
+**Module notes: `crates/crypto/src/identity_records/conflicting_signer.rs`.**
+
+The test-only signers of a record with a foreign PQ key: an `IdentityDoc`
+or a `DeviceList`, `XEdDSA`-signed by an identity key and ML-DSA-87-signed
+by a PQ key of another seed (ADR 0012 section 2.8).
+
+The `AccountId` commits to both identity keys (ADR 0001 section 2.9.1), so a
+classical key with a foreign PQ key gives one of two records, and each has
+its own pair of signers:
+
+- **(a) a conflict record** (`conflicting_*_for_tests`): the `account_id` is
+  the victim's real account, taken from the victim's own `AccountKeys`,
+  and the record carries the victim's classical key with the foreign PQ key.
+  Its keys do not hash to its account, so `VerifiedIdentityDoc::verify`
+  refuses it (`RecordError::WrongAccount`) before any signature, with or
+  without a pin; only `IdentityConflict::prove` reads it.
+- **(b) a shared-classical-key account** (`shared_classical_key_*_for_tests`):
+  the `account_id` is the account of the classical key and the foreign PQ
+  key, so the record is self-consistent. It is another account than the
+  victim's, with the same classical key: a verifier with no pin takes it
+  under trust on first use, and the pin of the seed's PQ key refuses it
+  (`RecordError::PinnedKeyChanged`).
+
+A seed holder can always make either record. The product must never make
+one, so `RecordSigner::new` refuses the pair and this module exists only
+for tests and the `test-support` feature, which only dev-dependencies enable
+(`Rule::CryptoTestSupport`); `tools/dev/product-artifact-check.sh` refuses a
+product artifact that carries a symbol of it (`PAC_MARKERS`).
+
+**Module notes: `crates/crypto/src/identity_records/identity_conflict.rs`.**
+
+The proof of an identity conflict: an `IdentityDoc` of a pinned account,
+signed by its pinned identity key, that carries another PQ key (ADR 0012 section 2.8, "Proof of an
+identity conflict"; ADR 0011 section 2.6, "Which keys verify").
+
+The `AccountId` commits to both identity keys (ADR 0001 section 2.9.1), so such a
+record is inconsistent by construction: its keys do not hash to its
+`account_id`, because its PQ key is foreign.
+`VerifiedIdentityDoc::verify`
+refuses it at the `AccountId` step (`WrongAccount`) before any signature
+work, and keeps doing so: a pinned PQ key is never replaced. The meaning of
+a proof: the pinned classical identity key signed a conflicting PQ key, so
+that classical key is broken; the conversation stays blocked and nothing is
+re-pinned. `IdentityConflict::prove`
+is a separate reader of the same bytes, not a mode of `dual_verify`. It shows
+only that the holder of the account's identity key signed identity material
+that conflicts with the pin, and nothing else:
+
+- it rests on the classical signature alone and never checks the ML-DSA-87
+  signature, because its key is the one in question;
+- it never returns a verified record, an `AccountKeys` or a PQ public key,
+  and it takes the pinned keys by reference, so it cannot re-pin;
+- it costs at most one `XEdDSA` check, and nothing on every refusal before
+  the signature (steps 1 to 8 of `IdentityConflict::prove`).
+
+**Custom construction** (flagged for security review): the classical-only
+proof is the one accepted exception to the rule that a verifier requires both
+signatures (ADR 0012 section 2.8). A quantum forger of `XEdDSA` could raise
+a false conflict, which blocks a conversation (availability) and never
+adopts a key (`docs/security/threat-model.md` section 2.12, "False identity
+conflict"). It is for a client that holds the pin; a node caller would need
+a gated entry (`crate::signature_gate`) of its own.
+
+**Module notes: `crates/crypto/src/session/floor.rs`.**
+
+The session floor (ADR 0012 section 10.5, Session floor; ADR 0001 section 2.8 pin-bump
+checklist): every session record Pigeon keeps or imports has a current state
+that was established with PQXDH and carries the SPQR state, judged by libsignal's
+own `has_usable_sender_chain` with `FLOOR` (and so also has a sender chain).
+
+**One predicate, two entries, no per-call check.**
+
+- **Import** (`require`, called by `record::parse`): a stored record whose
+  current state is below the floor is `SessionRecordError::Refused`, so it
+  counts as no record (ADR 0011 section 2.6, R2) and a fresh session commit
+  replaces it, never a `CommitConflict` for good.
+- **Store** (`meets`, called by `GuardedSessions::store_session`): a record
+  whose current state is below the floor is never written, whoever asks:
+  libsignal after a decrypt, the handshake, the first-message copies and the
+  binding write-back. Every record in `GuardedSessions` therefore meets the
+  floor on its current state, and `encrypt`, `decrypt`, `confirm_send_ready`
+  and `session_binding` read only from that store, so none of them checks again
+  (a second check would be unreachable).
+
+**Archived states.** libsignal's decrypt of a `SignalMessage` tries the archived
+previous states of a record (at most 40) and promotes the one that decrypts to
+the current state, then stores the record. `previous_session_states` is
+crate-private in libsignal, so Pigeon cannot judge an archived state ahead of
+time; it judges the current state at every write instead. A message that only an
+archived state below the floor can decrypt promotes it, the store refuses the
+write with `CryptoError::SessionBelowFloor`, and the plaintext is dropped: the
+below-floor state is never used. The cost of that refusal is libsignal's normal
+trial of the archived states, not a new one.
+
+The flags mean something only while libsignal rejects downgrades: at the pinned
+commit its ratchet hardcodes PQXDH and SPQR `min_version` V1, so a state it
+starts always meets the floor. A pin bump re-reads both (ADR 0001 section 2.8).
 
 ## 3. Costs (measured or cited)
 
-All measured numbers come from the programs of appendices A and B: release builds in the `./dev` container (Docker VM
-on Apple silicon, 3.9 GiB), one run each, a 152-byte credential in every leaf (the size of the ADR 0006 certificate),
-in-memory storage, `use_ratchet_tree_extension(true)`. Times are single runs and vary (ML-DSA signing uses rejection
-sampling); use them as orders of magnitude. Method for the steady state is the one of spike S4.
+All measured numbers come from two throwaway programs (git `498983b`): release builds in the `./dev` container (Docker VM on Apple silicon, 3.9 GiB), one run each, a 152-byte credential in every leaf (the size of the binding certificate of ADR 0006, not built yet), in-memory storage, `use_ratchet_tree_extension(true)`. Times are single runs and vary (ML-DSA signing uses rejection sampling); use them as orders of magnitude. The method for the steady state is the one of the OpenMLS spike.
 
 ### 3.1 MLS ciphersuites (OpenMLS 0.9.2, `openmls_rust_crypto` 0.6.0, feature on)
 
@@ -772,28 +440,20 @@ Sizes in bytes.
 
 | Suite (provisional code point) | KeyPackage | Steady self-update commit N=16 / 64 / 128 | Ratchet tree N=128 | Welcome N=100 | Welcome N=1 000 | First self-update after a bulk add of 1 000 |
 |---|---|---|---|---|---|---|
-| 0x0001 X25519 / AES-128-GCM / Ed25519 (baseline) | 445 | 1 007 / 1 241 / 1 358 | 54 815 | 50 645 | 497 251 | 82 897 |
-| 0x004F ML-KEM-768 + X25519 / AES-128-GCM / Ed25519 | 2 815 (6.3x) | 11 288 / 16 070 / 18 465 (13.6x at 128) | 356 990 (6.5x) | 287 527 | 2 784 286 (5.6x) | 1 184 940 (14.3x) |
-| 0x0052 hybrid / ChaCha20 / ML-DSA-44 | 8 808 | not measured | not measured | 662 180 | 6 475 487 | 1 207 965 |
-| 0x0051 ML-KEM-768 / AES-256-GCM / ML-DSA-65 | 11 162 (25x) | 19 513 / 24 201 / 26 547 (19.5x) | 1 014 142 (18.5x) | 810 842 | 7 942 553 (16x) | 1 178 031 |
+| `0x0001` X25519 / AES-128-GCM / Ed25519 (baseline) | 445 | 1 007 / 1 241 / 1 358 | 54 815 | 50 645 | 497 251 | 82 897 |
+| `0x004F` ML-KEM-768 + X25519 / AES-128-GCM / Ed25519 | 2 815 (6.3x) | 11 288 / 16 070 / 18 465 (13.6x at 128) | 356 990 (6.5x) | 287 527 | 2 784 286 (5.6x) | 1 184 940 (14.3x) |
+| `0x0052` hybrid / ChaCha20 / ML-DSA-44 | 8 808 | not measured | not measured | 662 180 | 6 475 487 | 1 207 965 |
+| `0x0051` ML-KEM-768 / AES-256-GCM / ML-DSA-65 | 11 162 (25x) | 19 513 / 24 201 / 26 547 (19.5x) | 1 014 142 (18.5x) | 810 842 | 7 942 553 (16x) | 1 178 031 |
 
-Per tree level the hybrid commit grows about 2.4 KB (classical: about 120 bytes, S4). Labelled extrapolation, not
-measured: a hybrid steady commit of about 28 KB at 2 000 members and 33 KB at 10 000; a hybrid ratchet tree of about
-2.8 KB per leaf (28 MB at 10 000 leaves).
+Per tree level the hybrid commit grows about 2.4 KB (classical: about 120 bytes, measured on OpenMLS). Labelled extrapolation, not measured: a hybrid steady commit of about 28 KB at 2 000 members and 33 KB at 10 000; a hybrid ratchet tree of about 2.8 KB per leaf (28 MB at 10 000 leaves).
 
-CPU, N=128 (creator): classical self-update 1.6 ms, hybrid 2.9 ms, 0x0051 14.3 ms; a member processing it: 1.3 ms,
-3.5 ms, 16.1 ms; building a KeyPackage: 72 us, 154 us, 845 us; bulk add of 1 000: 228 ms, 771 ms, 4 653 ms; joining
-from a 1 000-member Welcome: 32 ms, 49 ms, 181 ms. The wire is the cost; the CPU is the same order of magnitude.
-Cryspen's April 2024 numbers for the older X-Wing suite (`0x004D`) agree in shape: key package 2 669 B
-against 299 B, Welcome 5 457 B against 716 B, about 2x the computation.
+CPU, N=128 (creator): classical self-update 1.6 ms, hybrid 2.9 ms, `0x0051` 14.3 ms; a member processing it: 1.3 ms, 3.5 ms, 16.1 ms; building a KeyPackage: 72 us, 154 us, 845 us; bulk add of 1 000: 228 ms, 771 ms, 4 653 ms; joining from a 1 000-member Welcome: 32 ms, 49 ms, 181 ms. The wire is the cost; the CPU is the same order of magnitude. Cryspen's April 2024 numbers for the older X-Wing suite (`0x004D`) agree in shape: key package 2 669 B against 299 B, Welcome 5 457 B against 716 B, about 2x the computation.
 
-Object limits (spec §4.5, largest blob 256 KiB = 262 144 bytes): a classical Welcome with the tree reaches the limit
-at about 517 members (506 bytes per leaf); a hybrid one at about 91 (2 875 bytes per leaf).
+Object limits (ADR 0021 section 2.0, largest blob 256 KiB = 262 144 bytes): a classical Welcome with the tree reaches the limit at about 517 members (506 bytes per leaf); a hybrid one at about 91 (2 875 bytes per leaf). The hybrid bulk-add commit for 100 members is 292 062 bytes, also over the limit.
 
 ### 3.2 Track B (2.7.3)
 
-Bytes of the KEM, sidecar and extension rows follow from the sizes of section 3.4 (ML-KEM-1024) and the layouts of 2.7.3;
-the rows marked "estimate" add the extension to the measured 0x0001 sizes of 3.1 and were not run.
+The bytes of the KEM, sidecar and extension rows follow from section 3.4 (ML-KEM-1024) and the Track B layouts, whose design is not published yet (the table lists their fields); the rows marked "estimate" add the extension to the measured `0x0001` sizes of 3.1 and were not run.
 
 | Item | Bytes | CPU |
 |---|---|---|
@@ -803,7 +463,7 @@ the rows marked "estimate" add the extension to the measured 0x0001 sizes of 3.1
 | PSK proposal and PSK ids in the commit and the Welcome | about 100 per proposal (id about 60, nonce 32) | negligible |
 | **Only with rule 5 (PQ-10b):** per-member PQ key as a LeafNode extension, in every leaf of the tree, Welcome tree, KeyPackage and update path (estimate) | about 1 575 per leaf: Welcome tree per leaf about 2 080 (506 + 1 575), so the 256 KiB blob is reached at about 126 members instead of 517; KeyPackage about 3 600; a steady commit about 3 000 instead of 1 400 | one more key generation (19 us) per own commit |
 | **Only with rule 5:** rekey sidecars for N remaining members | 1 659 x N (1.7 MB at 1 000, 8.3 MB at 5 000), one mailbox object (under the 4 KiB bucket) per member | 20 us x N (0.1 s at 5 000) |
-| Everything else | unchanged from 0x0001 | unchanged |
+| Everything else | unchanged from `0x0001` | unchanged |
 
 ### 3.3 One-to-one (cited and read from source)
 
@@ -813,7 +473,7 @@ the rows marked "estimate" add the extension to the measured 0x0001 sizes of 3.1
 | Kyber ciphertext in the session-starting message | 1 569 | libsignal `kem.rs` docs (1568 + 1) |
 | SPQR ML-KEM-768 encapsulation key / ciphertext, sent in 37 / 34 chunks | 1 184 / 1 088 (about 32 bytes per chunk, derived) | Signal SPQR blog; the blog gives no per-message figure |
 
-### 3.4 Signatures and KEMs (appendix B)
+### 3.4 Signatures and KEMs
 
 | Algorithm | Public key | Signature or ciphertext | Sign / encapsulate | Verify / decapsulate |
 |---|---|---|---|---|
@@ -826,703 +486,253 @@ the rows marked "estimate" add the extension to the measured 0x0001 sizes of 3.1
 | ML-KEM-768 (libcrux-ml-kem 0.0.10) | 1 184 | 1 088 | 13 us | 14 us |
 | ML-KEM-1024 (libcrux-ml-kem 0.0.10) | 1 568 | 1 568 | 20 us | 21 us |
 
-The key, signature and ciphertext sizes are the lengths of the crates' own encodings and equal the tables of FIPS 203,
-204 and 205. Added bytes of the v1 dual signature (decided Q7) next to XEdDSA: `IdentityDoc` +5 261 (key 1 952 + signature 3 309);
-`DeviceList`, `Profile` (per update) and governance operations +3 309 each; the size check against the spec is in 2.8; a per-leaf MLS credential would be +3 309 per
-leaf (rejected in 2.8).
+The key, signature and ciphertext sizes are the lengths of the crates' own encodings and equal the tables of FIPS 203, 204 and 205. ML-DSA-87 is the set Pigeon uses (2.11). Added bytes of the v1 dual signature (Q7) next to `XEdDSA`: `IdentityDoc` +7 219 (key 2 592 + signature 4 627); `DeviceList`, `Profile` (per update) and governance operations +4 627 each; a per-leaf MLS credential would be +4 627 per leaf (rejected in 2.8).
 
-## 4. Roadmap items (cards)
+## 4. Open work
 
-The cards exist on the board; each one's single criterion reads "Implements ADR 0012 §4 card PQ-n exactly as written
-there", so **4.2 is the specification of each card**: its numbered, testable criteria. Milestones are those of
-`planning/tasks.yaml`; M6 is "Phase 3 preparation (MLS communities)" and also holds the post-v1 post-quantum work.
-Every card also keeps the Definition of Done of the handbook (tests, `just ci`, no fake crypto, SPDX headers).
+The labels `PQ-n` name the work items of the roadmap and are used throughout the spec and the code. Their status is not recorded here.
 
-### 4.1 Table
+| Id | Title |
+|---|---|
+| PQ-0 | Spec text alignment: Triple Ratchet and prekey wording (the prekey wording is ML-KEM-1024, 2.6) |
+| PQ-1 | Guard: registry of versioned constructions against code constants |
+| PQ-2 | Session floor: `EstablishedWithPqxdh` and `Spqr` on every session use |
+| PQ-3 | Format ratchet and floor for signed records |
+| PQ-4 | Version floors in config and protocol-id rules |
+| PQ-5 | Wrap-format versioning tests |
+| PQ-6 | History object header with key version and cipher id (ADR 0019) |
+| PQ-7 | Claims wording on post-quantum status |
+| PQ-8 | Spike S9: PQ community suites on the pinned OpenMLS |
+| PQ-9 | MLS binding certificate v2 |
+| PQ-10 | Track B without rule 5 (only if PQ-8 or PQ-11 fails a gate) |
+| PQ-10b | Track B rule 5: leaf PQ key and rekey on removal |
+| PQ-11 | Security review of the PQ community path |
+| PQ-12 | Community ciphersuite policy, floor and ReInit flow |
+| PQ-13 | Hybrid identity signatures, crypto part |
+| PQ-13a | Decision point D-SIG: choose the ML-DSA implementation |
+| PQ-14 | Spec values for PQ-sized objects and tree-by-reference |
+| PQ-15 | libsignal ML-KEM-1024 (`0x0A`) replaces Kyber1024 (`0x08`) in place: the feature `mlkem1024` on, no second accepted type, no bundle wire version bump (2.6, 2.12) |
+| PQ-16 | Crypto-agility review, repeated at each gate (re-checks F1 to F14) |
+| PQ-17 | Identity successor anchor: a commitment in the `IdentityDoc` to an off-seed successor key (conditional; no successor statement in v1, 2.4) |
+| PQ-18 | Verification string covering the PQ identity key; the `AccountId` commitment (2.4) and the safety number already cover the key, so the item keeps only the part of its scope that they do not |
 
-| Id | Board | Title | Owner | Reviewer | Milestone | Points | Depends on and notes |
-|---|---|---|---|---|---|---|---|
-| PQ-0 | PS-258 | Spec text alignment: Triple Ratchet and Kyber round 3 wording | technical-director | security-lead | M1 | 1 | none; spec edits outside §1 need this card to own the paths. Stays at M1 (user decision 2026-10-29) |
-| PQ-1 | PS-259 | Guard: registry of versioned constructions vs code constants | technical-director | security-lead | M5 | 3 | PS-090. Moved from M1 to M5 by the M1 scope review of 2026-10-24; the card on the board is M5 |
-| PQ-2 | PS-260 | Session floor: `EstablishedWithPqxdh` and `Spqr` on every session use | crypto-engineer | security-lead | M1 | 2 | none |
-| PQ-3 | PS-261 | Format ratchet and floor for signed records | crypto-engineer | security-lead | M1 | 2 | PS-020 |
-| PQ-4 | PS-262 | Version floors in config and protocol-id rules | network-engineer | code-reviewer | M2 | 2 | PS-016 |
-| PQ-5 | PS-263 | Wrap-format versioning tests | crypto-engineer | security-lead | M1 | 1 | PS-021 |
-| PQ-6 | PS-074 (criterion) | History object header with key version and cipher id | crypto-engineer | security-lead | M1 | 0 | a criterion on PS-074, not a card |
-| PQ-7 | PS-266 | Claims wording on post-quantum status | ux-designer | security-lead | M4 | 1 | PS-258 |
-| PQ-8 | PS-267 | Spike S9: PQ community suites on the pinned OpenMLS | crypto-engineer | security-lead | M6 | 5 | PS-083, PS-187 |
-| PQ-9 | PS-268 | MLS binding certificate v2 | technical-director | security-lead | M6 | 2 | PS-187 |
-| PQ-10 | PS-270 | Track B without rule 5 | crypto-engineer | security-lead | M6 | 8 | only if PS-267 or PS-269 fails a gate; PS-269 |
-| PQ-10b | PS-271 | Track B rule 5: leaf PQ key and rekey on removal | crypto-engineer | security-lead | M6 | 5 | PS-270 |
-| PQ-11 | PS-269 | Security review of the PQ community path | security-lead | technical-director | M6 | 3 | PS-267 |
-| PQ-12 | PS-272 | Community ciphersuite policy, floor and ReInit flow | sdk-engineer | security-lead | M6 | 5 | PS-267, PS-193 |
-| PQ-13 | PS-265 | Hybrid identity signatures, crypto part | crypto-engineer | security-lead | **M1** | 5 | PS-264, PS-090. **PS-020 depends on PS-265** (10 points, in backlog until then) |
-| PQ-13a | PS-264 | Decision point D-SIG: choose the ML-DSA implementation | security-lead | technical-director | **M1** | 1 | none; blocks PS-265 |
-| PQ-14 | PS-273 | Spec values for PQ-sized objects and tree-by-reference | technical-director | security-lead | M6 | 1 | PS-086, PS-193; needs the producer or the user |
-| PQ-15 | PS-274 | Libsignal `mlkem1024` (`0x0A`) and bundle wire v2 | crypto-engineer | security-lead | M6 | 2 | conditional on libsignal changing its default |
-| PQ-16 | PS-275 | Crypto-agility review | technical-director | security-lead | M5 | 1 | repeat at every gate |
-| PQ-17 | PS-276 | Identity successor statement (conditional; Q3 is no for v1) | sdk-engineer | security-lead | M6 | 5 | PS-230 |
-| PQ-18 | PS-277 | Verification string covering the PQ identity key (optional) | sdk-engineer | security-lead | M6 | 3 | PS-265 |
+Work that amends other designs: dual-signed governance operations; recording `openmls_libcrux_crypto` 0.4.0 and the pq feature in the pin; the certificate v2 of PQ-9; no external commits in a Track B community and object limits with PQ sizes.
 
-Amendments to existing cards: PS-074 (PQ-6), PS-020 (the dual-signed fields of `IdentityDoc`, `DeviceList` and `Profile`,
-PQ-3 and the `format` rule of 2.3; now 10 points and depends on PS-265), PS-021 (PQ-5, rescoped), PS-042 (dual-signed
-governance operations, M3), PS-083 (record `openmls_libcrux_crypto` 0.4.0 and the pq feature in the pin), PS-187 (the
-certificate v2 of PQ-9), PS-193 (no external commits in a Track B community; object limits with PQ sizes). PS-160 is
-done and needs no change.
+## 5. Decided values (Q1 to Q9)
 
-### 4.2 Criteria per card
+The column "Decided" gives the date of each decision: Q3 was reversed in part and Q8 and Q9 were added on 2026-11-12, and Q6 was changed on 2026-12-03. The values are in section 10.
 
-**PQ-0 (PS-258) Spec text alignment.**
-1. Spec §1 (crypto for 1:1) and §3.2 say "Triple Ratchet (Double Ratchet plus SPQR)", and the prekey is described as
-   "Kyber1024 as in NIST round 3, key type 0x08", not "ML-KEM".
-2. The §8 S1 row notes that the pin includes SPQR.
-3. A search of the spec for "Double Ratchet" and "ML-KEM" lists every hit in the submit note, each changed or left on
-   purpose with a reason.
-4. `just flows` passes.
-
-**PQ-1 (PS-259) Registry guard.**
-1. ADR 0012 §2.2 gets machine-readable markers; the guard parses the table and fails loudly on missing markers,
-   duplicate rows, unknown columns or an empty table.
-2. The guard compares the registry with the code in both directions: a version carrier in code with no row (wrap
-   `FORMAT_VERSION`, bundle `WIRE_VERSION`, KDF `alg`, the signing-domain lists, protocol ids, the MLS binding version)
-   fails, and a row whose constant is not found in code fails.
-3. Every registered construction has a floor constant; a missing floor, or a floor above the newest version, fails.
-4. Planted-bad fixtures, each firing: unregistered version byte, row with no code, missing floor, floor above newest,
-   malformed table. A clean corpus passes. Each escape found in review becomes a permanent fixture.
-5. The guard runs in `just guards` and so in `just ci`.
-
-**PQ-2 (PS-260) Session floor.**
-1. Every place in `crates/crypto` that uses a stored session checks `SessionUsabilityRequirements` with both
-   `EstablishedWithPqxdh` and `Spqr`.
-2. Test: a stored pre-PQXDH session fixture is refused.
-3. Test: a session without SPQR state is refused.
-4. Control test: a normal session is accepted.
-5. Test names state the behaviour; the ADR 0001 §2.8 pin-bump checklist gains the line "re-read `min_version` and the
-   usability flags".
-
-**PQ-3 (PS-261) Format ratchet and floor for signed records.**
-1. The verifier stores the highest accepted format per account with the account's pinned data.
-2. Test: a record of format 1 after a valid record of format 2 for the same account is refused (synthetic format 2
-   fixture).
-3. Test: the first object seen for an account is accepted at any format from the floor up (the documented
-   trust-on-first-use gap).
-4. Test: a record below the floor is refused with a typed error, for each record type.
-5. The ratchet is cleared only through an explicit call (user action); a test shows nothing else clears it.
-
-**PQ-4 (PS-262) Version floors and protocol-id rules.**
-1. A validated configuration key `min_protocol_version` per protocol, per network; start-up refuses a zero, a value
-   above the newest, and unknown keys (tests).
-2. Test with a real protocol and a test node: the client refuses a node that answers only a version below the floor,
-   and says why.
-3. Test: a node serves `/0` and `/1` of a protocol at once and each client gets the highest both support.
-4. The rule "negotiation only inside the authenticated channel" is stated in `docs/` and checked by a test that the
-   negotiation code does not run before the secure channel is up.
-
-**PQ-5 (PS-263) Wrap-format versioning tests.**
-1. A frozen v1 wrap (bytes in the test) unlocks with the known password and factor.
-2. Test: a wrap whose format version is below the floor is refused before any key derivation.
-3. Test: a wrap with an unknown format version is refused before any key derivation.
-4. Negative control: a planted change of the floor to 0 makes test 2 fail.
-
-**PQ-6 (criterion on PS-074) History object header.**
-1. The header carries a key version and a cipher id inside the authenticated additional data.
-2. Test: an unknown key version or cipher id is refused before decryption; a flipped bit in either fails the AEAD.
-3. A known-answer vector for the header is in the ADR that PS-074 writes.
-
-**PQ-7 (PS-266) Claims wording.**
-1. README, the security documentation under `docs/` and the About screen copy carry the sentence of 2.10 in substance:
-   message content of 1:1 is protected against recorded traffic being decrypted later; community message content is
-   not yet; authentication is classical and transport metadata uses X25519; compare safety numbers.
-2. The UI string is in the translation layer (no concatenation).
-3. A check (test or `grep` in the card's evidence) shows the 1:1 prekey is never called "ML-KEM".
-4. security-lead reviews the wording.
-
-**PQ-8 (PS-267) Spike S9.**
-1. A result document in `internal/spikes/` with PASS, FAIL or PASS WITH CONDITIONS, versions used, URLs, the exact
-   reproduce command (through `./dev`, with a name-prefix knob for volumes), and the cold-build time.
-2. On the pinned versions with the feature on: create, add, join, commit, persist in SQLCipher and survive a restart for
-   the hybrid suite, with the real binding certificate.
-3. ReInit from 0x0001 to the PQ suite and back works end to end.
-4. A test holds the allow-list of enabled suites and a code-point-to-name map; a renumbering by a pin bump fails it.
-5. It shows whether OpenMLS accepts a PSK stored ahead of processing a commit, enforces a GroupContext extension that
-   is in RequiredCapabilities, and refuses a GroupContextExtensions proposal that removes it.
-6. The sizes of ADR 0012 §3.1 are re-run at the pinned versions and compared.
-7. Each gate G1 to G6 of 2.7.2 gets a status in the document.
-
-**PQ-9 (PS-268) MLS binding certificate v2.**
-1. ADR 0006 §2.4 is amended with a byte-exact v2 layout: version byte, signature-scheme id, hash of the PQ
-   **signature** key, length, with the parse order and the size cap before any parsing.
-2. The Welcome verification cost (ADR 0006 B6) with the v2 size is stated with numbers.
-3. Test vectors for v1 and v2 (a v1 certificate still verifies in a v1 group; a v2 is refused in a v1 group).
-
-**PQ-10 (PS-270) Track B without rule 5.** Specification: 2.7.3 rules 1 to 4, 6 and 7, tests T1 to T3 and T5 to T8.
-1. Track B is a creation-time property: a policy field and a GroupContext extension in RequiredCapabilities; tests that
-   a GroupContextExtensions proposal adding, removing or changing it is refused.
-2. The KeyPackage extension (inside `KeyPackageTBS`), the presence check on every Add, and the refusal of a last-resort
-   or duplicate-extension KeyPackage (T5).
-3. The PSK, PSK id and sidecar derivations are byte-exact as in 2.7.3, with known-answer vectors and an independent
-   oracle (T1).
-4. T2 (including the validly encapsulated attacker sidecar and what rejects it), T3 (quantum oracle with its controls,
-   the "enabled late" case and the ReInit case), T6, T7 and T8.
-5. Every Welcome (Add, ReInit, branch) carries the chain PSK; external commits are refused; no GroupInfo is published.
-6. libsignal's `SharedSecret` is wrapped in a zeroizing type at the call; secret types have no `Debug`, `Display`,
-   `Clone` or `Serialize` (compile-fail tests); the PSK is absent from OpenMLS storage after the merge.
-7. The new `pigeon.` strings are registered in ADR 0001 [A4] and the registry tests pass; `mlkem1024` is enabled only
-   after `0x0A` is registered (ADR 0011 §2.4) and the V8 allow-list still refuses it.
-8. **ADR 0013 compliance:** every random draw (`psk_nonce`, KEM encapsulation randomness, KEM key generation) has a row
-   in ADR 0013 §3.3, and the encapsulation randomness inside libsignal is listed as the unhedgeable case of §3.5.
-
-**PQ-10b (PS-271) Track B rule 5.** Specification: 2.7.3 rule 5 and test T4.
-1. Each member holds a per-member ML-KEM-1024 key as a LeafNode extension inside the leaf's signed TBS and listed in the
-   leaf capabilities; it is rotated on every own commit and Update and the old private half is deleted at merge
-   (both kept while the member's own commit is pending); tests for rotation and deletion.
-2. **(a)** Receivers check that every new or updated leaf carries exactly one well-formed PQ key, different from the
-   previous one; tests for zero, two, malformed and unchanged keys.
-3. **(b)** The byte-exact PSK id and the sidecar epoch semantics for `purpose = 0x02` are specified in the ADR by
-   amendment and tested: a sidecar for another epoch, another group or sealed to a rotated-away key fails.
-4. The removing commit carries a fresh PSK sealed to every remaining member; a member without its sidecar cannot
-   process the commit and is re-invited (test).
-5. T4: without rule 5 a removed member with all classical keys reads the next epoch; with it, it cannot.
-6. The policy field `pq_removal` and its cap (validated configuration, default on, cap 1 000 remaining members); above the
-   cap the setting text says removed members are not excluded against a future quantum attacker (test of the text and
-   of the cap).
-7. **ADR 0013 compliance:** the rekey PSK is hedged per ADR 0013 §3.2 under `pigeon.random.mls-pq-rekey-psk.v1`, a new
-   row in §3.3.
-
-**PQ-11 (PS-269) Security review of the PQ community path.**
-1. A written review of the Track A provider path (G1): `ml-kem`, `x-wing`, `hpke-rs` experimental code and the suite's
-   key schedule, with the decision whether the crates stay in the graph with the feature off.
-2. A written review of the Track B construction (2.7.3) with every finding either fixed in the ADR or filed as a card.
-3. The outcome (Track A go, Track B go, both, neither) is recorded in ADR 0012 by amendment.
-4. The card ends with `./kw approve` or `./kw changes` on the cards it reviews.
-
-**PQ-12 (PS-272) Community ciphersuite policy, floor and ReInit flow.**
-1. The signed community policy record names the ciphersuite and a floor.
-2. Tests: `add_members` refuses a KeyPackage of another suite; a member refuses a Welcome whose suite is below the floor.
-3. Test: no single member can lower the floor.
-4. An end-to-end test of ReInit from 0x0001 to the PQ suite with the same members and the resumption PSK.
-5. A downgrade test: a Welcome for a classical group presented to a community whose floor is the PQ suite is refused.
-
-**PQ-13a (PS-264) Decision point D-SIG.**
-1. The security lead chooses the ML-DSA implementation (RustCrypto `ml-dsa` or `libcrux-ml-dsa`) and records the choice in
-   ADR 0012 §2.8 by amendment, with the exact `=` pin, the audit status on that day and the advisories.
-2. The amendment lists the duplicate-crate consequences (`cargo-deny` skips) and the independent oracles for the vectors.
-3. No code in `crates/` changes under this card.
-
-**PQ-13 (PS-265) Hybrid identity signatures, crypto part.** Specification: 2.8.
-1. The label `pigeon.identity-pq.v1` is registered in ADR 0001 [A4]; the ML-DSA-65 key is derived from the seed with a
-   known-answer vector checked against an independent oracle.
-2. A Pigeon wrapper type holds the signing key: compile-fail tests show no `Clone`, `Debug`, `Display` or `Serialize`; a
-   test shows the seed is zeroized on drop.
-3. A dual-sign API signs `domain || fields` with XEdDSA and with `sign_randomized` using the domain as the context
-   string; a dual-verify API requires both. Each of these is refused by a test: missing second signature, malformed
-   second signature, wrong context, signatures swapped, wrong pinned key.
-4. A pinned PQ key is never replaced: a different key for a pinned account is refused (test).
-5. Verification never panics on network input: lengths are checked before decoding and a fuzz or property test feeds
-   malformed keys and signatures.
-6. The chosen implementation passes the NIST ACVP vectors; it is pinned with `=` and the `cargo-deny` entries exist.
-7. `public_items.txt` and the public-surface tests are updated.
-8. **ADR 0013 compliance:** the signing randomness has a row in ADR 0013 §3.3.
-
-**PQ-14 (PS-273) Spec values for PQ-sized objects.**
-1. A table of every spec size limit that a PQ object meets (`HandleEntry` 256 B, IPNS 10 240 B, mailbox buckets, MLS
-   object limits, the 64 KiB control-plane cap) against the sizes of ADR 0012 §3, with the proposed value for each.
-2. The tree-by-reference design for Welcomes is decided or escalated.
-3. Values the spec lacks go to the producer as needs-decision; none is invented.
-4. Decided values enter the spec by a decision-log row.
-
-**PQ-15 (PS-274) Libsignal `mlkem1024` and bundle wire v2.** Conditional on libsignal changing its default.
-1. `0x0A` is registered in ADR 0011 §2.4 and in `LIBSIGNAL_SIGNING_CONTEXTS`, with the collision tests passing.
-2. Bundle wire v2 has an explicit allow-list of KEM types; a v1 bundle with `0x0A` is refused and a v2 bundle with an
-   unlisted type is refused (tests).
-3. The ADR 0001 §2.8 pin-bump checklist has the entry.
-4. A frozen vector of a v1 bundle still parses.
-
-**PQ-16 (PS-275) Crypto-agility review.**
-1. Each fact F1 to F14 of ADR 0012 is re-checked in its primary source and its status (unchanged, changed, obsolete)
-   is recorded in an amendment row.
-2. Anything that changes a decision (a new IETF revision, an OpenMLS or libsignal release, an audit, a new advisory)
-   is listed with a proposed card.
-3. The review is repeated at each milestone gate.
-
-**PQ-17 (PS-276) Identity successor statement.** Conditional: only if the user reverses Q3.
-1. A registered signing domain for the statement, signed by the old identity, with the successor's `AccountId` inside the
-   signed bytes.
-2. A verifier test: a contact follows only after the user reconfirms the safety number; a statement for another
-   account, a replay and a forged one are refused.
-3. A UX flow reviewed by security-lead, reusing PS-230.
-
-**PQ-18 (PS-277) Verification string covering the PQ identity key.** Optional.
-1. A user-comparable check value that includes a hash of the pinned ML-DSA key, with a test vector.
-2. Test: two accounts with the same classical key but different PQ keys produce different strings.
-3. Test: a PQ key change for a pinned account is shown as an identity change.
-
-## 5. Open values and questions (not invented here)
-
-Q2 and Q4 are security parameters **decided** by the security lead (review SL-R-PS227). Q1, Q3, Q5, Q6 and Q7 were the
-user's: they are **decided by the user on 2026-10-23** (recorded here by the coordinator's request, card PS-227). The
-spec §1 decision-log row carries them.
-
-| # | Question | Status | Value |
+| # | Question | Decided | Value (where) |
 |---|---|---|---|
-| Q1 | Length of each coexistence window | **decided** (user, 2026-10-23) | Local formats (wrap, history) stay readable for 24 months; network objects for their lifetime plus 30 days; protocol ids for 180 days |
-| Q2 | Accept the provisional OpenMLS code points as Pigeon-internal values (G3) | **decided** (security-lead) | Yes: only through an allow-list of the suites Pigeon enables and a test mapping each code point to its suite name; Pigeon-internal only; exit by ReInit when final values exist |
-| Q3 | Add a successor statement to ease a new account (spec §3.5 says a rotation is a new account) | **decided** (user, 2026-10-23) | No successor statement in v1; PQ-17 stays conditional |
-| Q4 | KEM for Track B | **decided** (security-lead) | ML-KEM-1024 through libsignal's `mlkem1024`, with the V8 bundle allow-list kept at `0x08` until PQ-15 |
-| Q5 | Default of PQ rekey on removal (rule 5, O(N) bytes) | **decided** (user, 2026-10-23) | On by default, capped at 1 000 remaining members. Above the cap the community setting text says removed members are not excluded against a future quantum attacker. Until tree-by-reference exists (PQ-14) the 256 KiB Welcome limit is reached at about 126 members |
-| Q6 | Which records get a PQ signature first and how the 256-byte `HandleEntry` and the 10 240-byte IPNS record cope | **decided** (user, 2026-10-23) | `IdentityDoc`, `DeviceList` and `Profile` first (M1; `Profile` added by the user on 2026-10-23), then governance operations (M3); `HandleEntry` stays classical; the IPNS record stays as it is |
-| Q7 | When the PQ signature becomes required | **decided** (user, 2026-10-23), **against the security lead's recommendation** | Dual signatures in v1: the records of Q6 carry a classical and an ML-DSA-65 signature from v1 and verifiers require both (2.8). PQ-13 and what it depends on move to M1. The security lead's recommendation (optional first, required by a decision-log row at the earliest of NIST IR 8547 final or an audited ML-DSA plus a credible timeline, and by 2033-01-01 at the latest) is kept in 7, item 10 |
+| Q1 | Length of each coexistence window | 2026-10-23 | Local formats 24 months; network objects their lifetime plus 30 days; protocol ids 180 days, from the first public release on; before it there is no window (Q9; section 10.3) |
+| Q2 | Accept the provisional OpenMLS code points as Pigeon-internal values (G3) | 2026-10-23 | Yes: only through an allow-list of the suites Pigeon enables and a test mapping each code point to its suite name; Pigeon-internal only; exit by ReInit when final values exist (not built yet) |
+| Q3 | Add a successor statement to ease a new account, and keep the `AccountId` classical | successor statement 2026-10-23; `AccountId` reversed 2026-11-12 | **Successor statement:** none in v1; PQ-17 stays conditional, with a commitment in the `IdentityDoc` as its anchor (2.4; section 10.4). **`AccountId`:** reversed, it commits to the ML-DSA-87 identity key (2.4; section 10.4, ADR 0001 section 2.9.1) |
+| Q4 | KEM for Track B | 2026-10-23 | ML-KEM-1024 through libsignal's `mlkem1024` (Track B rule 3, 2.7.3). `0x0A` is the only accepted KEM type of the bundle (2.6; section 10.2 V8) |
+| Q5 | Default of PQ rekey on removal (rule 5, O(N) bytes) | 2026-10-23 | On by default, capped at 1 000 remaining members; above the cap the setting text says removed members are not excluded against a future quantum attacker (Track B rule 5, 2.7.3) |
+| Q6 | Which records get a PQ signature first, and how the `HandleEntry` and the 10 240-byte IPNS record cope | 2026-10-23; `HandleEntry` changed 2026-12-03 | `IdentityDoc`, `DeviceList` and `Profile` first, then governance operations. `HandleEntry` is dual-signed too, and its cap is the exact maximum of its encoding, 7 646 bytes of fields: every layer ends post-quantum. The IPNS record stays as it is (section 10.6) |
+| Q7 | When the PQ signature becomes required | 2026-10-23 | Dual signatures in v1: both required (section 10.6), **not optional first** (optional first would be required by a decision-log row at the earliest of NIST IR 8547 final or an audited ML-DSA plus a credible timeline, and by 2033-01-01 at the latest), which is alternative 10 in section 7 |
+| Q8 | Parameter choices: the post-quantum signature set, the hash of the KDFs and of the identifiers, the prekey KEM | 2026-11-12 | ML-DSA-87 (category 5) replaces ML-DSA-65; HKDF, HMAC and the identifiers stay SHA-256; ML-KEM-1024 `0x0A` replaces Kyber1024 (2.6, 2.11; section 10.6, section 10.7) |
+| Q9 | Before the public release a definition is replaced in place, with no coexistence window | 2026-11-12 | AG2, AG4 and Q1 apply from the first public release on (2.12; section 10.1) |
 
 ## 6. Consequences
 
 Positive:
 - Every v1 format has a written way to a v2 and a test that the way cannot be walked backwards (AG1 to AG9).
-- The one irreversible object, the identity key, is named, and the decision is explicit: classical now, attested
-  PQ key later, new account only by choice.
-- 1:1 and the device-linking path are already post-quantum for confidentiality, and the project can say so with
-  evidence.
+- The one irreversible object, the identity key, is named, and the decision is explicit: the `AccountId` commits to the identity key set, the classical key and an ML-DSA-87 key derived from the seed, which is attested in `IdentityDoc` and signs the records of Q6 from v1 (Q7, 2.4, 2.8). No account has to move for a later post-quantum session design.
+- 1:1 and the device-linking path are already post-quantum for confidentiality, and the project can say so with evidence.
 - Communities have a target (Track A) and a specified fallback (Track B) that do not wait for the IETF.
 
 Negative or accepted:
 - Communities are not post-quantum in v1. The docs say so (2.10).
-- Track A costs 6x the KeyPackage, 14x the steady commit and 5.6x the Welcome, and moves the practical size limits
-  down (section 3, G4). Track B costs a custom construction, a narrower resync (no external commits, no published GroupInfo), and it is chosen at community creation: an existing classical community moves in only by ReInit.
-- Both rest on unaudited crates (F8, F9); F8 means that is already true of the S4 dependency graph with the feature off.
-- Authentication stays classical through stage Q1. A quantum forger can impersonate an account to someone who never
-  pinned it.
-- Round-3 Kyber is not FIPS 203 until libsignal moves (F2).
-- Dual signatures in v1 (Q7): unaudited ML-DSA code is on the v1 trust path (2.8, D-SIG), `IdentityDoc` grows by about 5.3 KB and `DeviceList` by 3.3 KB, PS-020 grows (about +2 points), and a defect that makes the verifier panic or reject is a denial of service, so the verifier is fuzzed.
+- Track A costs 6x the KeyPackage, 14x the steady commit and 5.6x the Welcome, and moves the practical size limits down (section 3, G4). Track B costs a custom construction and a narrower resync (no external commits, no published GroupInfo), and it is chosen at community creation: an existing classical community moves in only by ReInit.
+- Both rest on unaudited crates (F8, F9); F8 means that is already true of the OpenMLS dependency graph with the feature off.
+- Authentication of libsignal sessions stays classical (F5): an active attacker with a quantum computer can impersonate an account in a session whatever the peer pinned (R3), until the per-device ML-DSA-87 signature of R3 is built (planned for milestone M2). The records of Q6 are dual-signed from v1 and the `AccountId` commits to the ML-DSA-87 key, so that attacker cannot forge them, at first sight or after a pin.
+- One classical key now belongs to many `AccountId`s, so every check that trusted "the key hashes to the address" is a lookup of verified keys (2.4).
+- Dual signatures in v1 (Q7): unaudited ML-DSA code is on the v1 trust path (2.8, D-SIG), `IdentityDoc` and `DeviceList` grow by the sizes of section 10.6 (ML-DSA-87, 2.11), and a defect that makes the verifier panic or reject is a denial of service, so the verifier is fuzzed.
 
 ## 7. Alternatives rejected
 
-1. **Wait for the IETF and OpenMLS only.** No date, no registered values (F10); the user asked for an alternative.
-2. **A post-quantum identity key inside `AccountId` now.** Libsignal authentication would stay classical (F5); +5.3 KB
-   per identity record; unaudited libraries; and nothing is lost by this, because the PQ key is derived from the seed and carried in `IdentityDoc` under the classical identity (2.8), with no new account.
-3. **Replace instead of hybridize.** A lattice-only or hash-only step with no classical part removes the safety net
-   while the libraries have no audit (AG7).
-4. **A per-leaf post-quantum signature in the MLS credential.** +3.3 MB on a 1 000-member Welcome (2.8).
+1. **Wait for the IETF and OpenMLS only.** No date, no registered values (F10); and the project wants a post-quantum alternative for communities.
+2. **Keeping the `AccountId` classical and carrying the PQ key under it**. Its three reasons: libsignal authentication stays classical whatever is hashed (F5; true, and not a reason against); +5.3 KB per identity record and unaudited libraries (both paid already by the dual signatures of Q7). What it left open was the first-sight attack of 2.4 on every `AccountId`-anchored path, and a forced new account for every user if the root ever had to become post-quantum after the release (2.4, 2.12). Replaced by the commitment of 2.4.
+3. **Replace instead of hybridize.** A lattice-only or hash-only step with no classical part removes the safety net while the libraries have no audit (AG7).
+4. **A per-leaf post-quantum signature in the MLS credential.** About +4.6 MB on a 1 000-member Welcome (2.8).
 5. **SLH-DSA as the main signature.** 7.8 KB or 17 KB per signature and 113 ms to sign (3.4), and the latest `slh-dsa` is a release candidate.
-6. **Our own hybrid combiner or our own post-quantum TreeKEM.** Hand-rolled cryptography (handbook rules).
-7. **A post-quantum KEM ciphertext to every member on every commit (Track B with a PSK per commit).** O(N) per
-   commit destroys the logarithmic cost of MLS. Joins alone are O(1); removals are optional O(N) (2.7.3 rule 5).
+6. **Our own hybrid combiner or our own post-quantum TreeKEM.** Hand-rolled cryptography: every primitive goes through libsignal, OpenMLS or the RustCrypto crates an ADR fixes.
+7. **A post-quantum KEM ciphertext to every member on every commit (Track B with a PSK per commit).** O(N) per commit destroys the logarithmic cost of MLS. Joins alone are O(1); removals are optional O(N) (2.7.3 rule 5).
 8. **Negotiation by an unauthenticated field or a version outside the authenticated bytes.** AG1 and AG5.
-9. **Post-quantum transport (Noise, QUIC) in this roadmap.** Content is end-to-end encrypted; the transport protects
-   metadata only. A watch item for PQ-16, not a card.
-10. **Dual signatures optional first, required later by a decision-log row** (the security lead's recommendation, Q7). The
-    user chose to require both signatures in v1. Consequence: the unaudited ML-DSA code is on the v1 trust path and the
-    records are larger (2.8); the decision point D-SIG (PQ-13a) and the panic-safe verifier are the mitigations.
+9. **Post-quantum transport (Noise, QUIC) in this roadmap.** Content is end-to-end encrypted; the transport protects metadata only. A watch item for PQ-16, not a work item of its own. **For the key exchange only:** metadata recorded now can be read later, so the planned transport change puts the hybrid X25519MLKEM768 group on the libp2p TLS handshake for QUIC, and for TCP if TCP moves to libp2p TLS, and a classical-only peer is refused between nodes and clients; that change settles whether TCP keeps Noise (with the reason stated) or moves to libp2p TLS. If TCP keeps Noise, the TCP half of R5 stays open, and that change names its closer. What stays rejected here is a post-quantum authenticated transport: the transport's authentication stays classical and the "Open (active attacker)" column of 1.3 stands, a watch item of PQ-16. The 1.3 transport row keeps its text until that change is built (not built yet).
+10. **Dual signatures optional first, required later by a decision-log row** (the recommendation recorded under Q7). Q7 requires both signatures in v1. Consequence: the unaudited ML-DSA code is on the v1 trust path and the records are larger (2.8); the decision point D-SIG (PQ-13a) and the panic-safe verifier are the mitigations.
 
-## 8. References
+## 8. Residuals and abuse cases
 
-- Spec `docs/architecture/v1-design.md` §1, §3.1, §3.2, §3.5, §4.4, §8, §9. ADRs 0001 [A4]-[A7], §2.3, §2.8, §2.9;
-  0002 §2.3, §2.5, §2.6; 0006 §2.2, §2.4, C4, C5; 0008 §2.8; 0010; 0011 §2.1-§2.4. Spike S4 report (studio-internal).
-- libsignal releases: https://github.com/signalapp/libsignal/releases · pinned source:
-  https://github.com/signalapp/libsignal/tree/b2a5c30f3245c1bcad04b27b1e752a38321c793d
-  (`rust/protocol/src/{ratchet,triple_ratchet,session,protocol,pqxdh}.rs`, `kem.rs`, `kem/kyber1024.rs`,
-  `kem/mlkem1024.rs`, `state/session.rs`) · SPQR: https://github.com/signalapp/SparsePostQuantumRatchet (tag `v1.6.0`)
-- Signal: PQXDH specification https://signal.org/docs/specifications/pqxdh/ (§4.1, §4.8) · PQXDH post
-  https://signal.org/blog/pqxdh/ · SPQR and the Triple Ratchet https://signal.org/blog/spqr/ (2025-10-02)
-- OpenMLS crates read from crates.io: `openmls` 0.9.2 https://crates.io/crates/openmls ·
-  `openmls_traits` 0.6.0 (`src/types.rs`) · `openmls_rust_crypto` 0.6.0 (`src/provider.rs`, `CHANGELOG.md`) ·
-  `openmls_libcrux_crypto` 0.4.0 (`src/crypto.rs`, `CHANGELOG.md`); sources at https://docs.rs/crate/openmls_traits/0.6.0/source/
-  and the same pattern for the others · Cryspen, "Post-Quantum OpenMLS" (2024-04-11) https://cryspen.com/post/pq-openmls/
-- IETF: `draft-ietf-mls-pq-ciphersuites` https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/ ·
-  revision 06 text https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-06.txt ·
-  `draft-mahy-mls-xwing` (expired) https://datatracker.ietf.org/doc/draft-mahy-mls-xwing/ ·
-  RFC 9420 https://www.rfc-editor.org/rfc/rfc9420.html (§8, §8.4, §11.2, §12.1.5) ·
-  RFC 9750 https://www.rfc-editor.org/rfc/rfc9750.html
-- NIST: FIPS 203 https://csrc.nist.gov/pubs/fips/203/final · FIPS 204 https://csrc.nist.gov/pubs/fips/204/final
-  (final 2024-08-13) · FIPS 205 https://csrc.nist.gov/pubs/fips/205/final · IR 8547 (initial public draft, read in the PDF
-  https://nvlpubs.nist.gov/nistpubs/ir/2024/NIST.IR.8547.ipd.pdf; page https://csrc.nist.gov/pubs/ir/8547/ipd)
-- RustCrypto: https://crates.io/crates/ml-dsa · https://crates.io/crates/slh-dsa · https://crates.io/crates/ml-kem ·
-  https://crates.io/crates/x-wing · libcrux https://github.com/cryspen/libcrux
-- libp2p connections: https://github.com/libp2p/specs/blob/master/connections/README.md
-- ML-DSA implementations: `libcrux-ml-dsa` 0.0.11 https://crates.io/crates/libcrux-ml-dsa (README: verification claim) ·
-  RUSTSEC-2026-0076 https://rustsec.org/advisories/RUSTSEC-2026-0076 · RUSTSEC-2026-0125
-  https://rustsec.org/advisories/RUSTSEC-2026-0125 · RUSTSEC-2026-0126 https://osv.dev/vulnerability/RUSTSEC-2026-0126 ·
-  RustCrypto `ml-dsa`: RUSTSEC-2025-0144 https://osv.dev/vulnerability/RUSTSEC-2025-0144 · CVE-2026-24850
-  https://advisories.gitlab.com/cargo/ml-dsa/CVE-2026-24850/ · Symbolic Software series on Cryspen
-  https://symbolic.software/blog/2026-02-05-cryspen (third-party findings, not an audit)
-- Decision D-SIG (PS-264, read and run on 2026-10-23): crate sources `ml-dsa` 0.1.1 (`src/signing.rs`,
-  `src/verifying.rs`, `src/hint.rs`, `src/crypto.rs`, `tests/README.md`, `CHANGELOG.md`), `shake` 0.1.0 (`src/lib.rs`),
-  `libcrux-ml-dsa` 0.0.11 (`src/types.rs`, `src/ml_dsa_65.rs`, `src/constants.rs`, `Cargo.toml`, `README.md`,
-  `CHANGELOG.md`) · advisories: OSV queries https://api.osv.dev/v1/query for `ml-dsa`, `libcrux-ml-dsa`, `keccak`,
-  `ctutils`, `cmov`; GHSA-h37v-hp6w-2pp8 https://github.com/advisories/GHSA-h37v-hp6w-2pp8 · RUSTSEC-2026-0077
-  https://rustsec.org/advisories/RUSTSEC-2026-0077 · RUSTSEC-2025-0133 https://rustsec.org/advisories/RUSTSEC-2025-0133 ·
-  RUSTSEC-2026-0012 https://rustsec.org/advisories/RUSTSEC-2026-0012 · RUSTSEC-2026-0385
-  https://rustsec.org/advisories/RUSTSEC-2026-0385 · GHSA-3rjw-m598-pq24 https://github.com/advisories/GHSA-3rjw-m598-pq24
-  · NIST ACVP vectors https://github.com/usnistgov/ACVP-Server/tree/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files
-  (`ML-DSA-keyGen-FIPS204`, `ML-DSA-sigVer-FIPS204`, `ML-DSA-sigGen-FIPS204`) · RustCrypto repository
-  https://github.com/RustCrypto/signatures/tree/master/ml-dsa · libcrux repository https://github.com/celabshq/libcrux ·
-  OpenSSL 3.6.3 on the host as the independent oracle (FIPS 204 Algorithms 2, 6 and 7 for the hedged signing argument)
+Residuals accepted or open, each with the date its text was first recorded and what closes it. The abuse cases of Track B are the table in 2.7.3.
 
-## 9. Compliance with the card
+| # | Recorded | Residual | Closer |
+|---|---|---|---|
+| R1 | 2026-10-23 | **Trust on first use.** The first object seen for a subject is trusted at whatever version it has, bounded by the floor (AG6): the gap is written down, not hidden. | Accepted; the format ratchet of PQ-3 closes replay after the first object. **Bound:** a session below the floor never enters the store or is used, and a first object whose post-quantum key the `AccountId` does not commit to is refused, so first use trusts only a version at or above the floor and a key pair the account id names. **Pins:** `a_record_below_the_floor_never_enters_the_session_store` and `an_archived_state_below_the_floor_is_never_used` (`crates/crypto/src/session/floor/tests.rs`); `a_doc_with_the_real_classical_key_and_a_foreign_pq_key_is_refused_without_a_pin` (`crates/crypto/src/identity_records/tests.rs`); `a_first_sight_proves_nothing` (`crates/sdk/src/contacts/conflict/tests.rs`). **Closed by** the signed-record format ratchet work, before Gate M5 (PQ-3, planned, not built yet). |
+| R2 | 2026-10-23 | Restoring an older complete wrap file is not detectable (ADR 0002 R7). | Accepted in ADR 0002. **Pins:** those of ADR 0002 R7, among them `a_restored_profile_copy_shares_no_cipher_block_beyond_the_header_and_the_peer_refuses_the_repeat` (`rolled_back_profile.rs`). **Closed by** the restored-profile detection work, before Gate M3: planned work that detects a restored profile copy and resets its ratchets (not built yet). |
+| R3 | 2026-11-07 | **Session authentication is classical.** An active attacker with a quantum computer can open a session as a listed device whatever the peer pinned, and the safety number does not show it (2.6, 2.8). The first sight of a foreign PQ key under an `AccountId` is closed by the commitment (2.4); the MLS binding certificate (not built yet) stays classical, the same class. | Sessions are classical today: libsignal authenticates by the classical identity key, and the CB1 binding (the bound reply session of [ADR 0011 section 2.6.3](0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)) is one `XEdDSA` signature by the classical device authentication key. Post-quantum authentication inside libsignal is not planned; PQ-16 watches upstream at each gate. PQ-9 gives the certificate a post-quantum root to chain to. Threat model §2.12. **Bound today:** the attacker needs a quantum computer that breaks the classical keys and an active position on the path; what it gets is the session it opens, in which it acts as a listed device towards the peer; it reads no message of a session it did not open, since content keys are PQXDH and SPQR. **Pins:** `a_full_mlkem1024_session_runs_pqxdh_and_first_messages` (`crates/crypto/tests/it/session.rs`), `a_session_the_pinned_libsignal_started_meets_the_floor_on_both_sides` (`crates/crypto/src/session/floor/tests.rs`), `a_doc_with_the_real_classical_key_and_a_foreign_pq_key_is_refused_without_a_pin` (`crates/crypto/src/identity_records/tests.rs`, the commitment of 2.4). **Closed by** a second signature by the device's own ML-DSA-87 key, whose hash its `DeviceList` entry lists (planned, not built yet): the key is drawn at random, never derived from the seed or the identity key, and the device bundle, the CB1 binding, the intro read and confirm, the one-time prekey batch and the history request carry the device `XEdDSA` signature and that ML-DSA-87 signature, both required. The per-device ML-DSA-87 key, its hash in the `DeviceList` entry, the dual-signed bundle and the dual-signed CB1 binding land in milestone M2.6a; the intro read and confirm and the one-time prekey batch in milestone M2.6b; the history request in milestone M2.10; all before Gate M2. libsignal's own handshake stays classical: PQ-16, the crypto-agility review at each gate. |
+| R4 | 2026-11-12 | A quantum forger of `XEdDSA` could raise a false identity conflict, which blocks a conversation (availability) and never adopts a key. | Accepted (threat model §2.12, "False identity conflict"). **Pins:** `a_record_signed_by_the_pinned_identity_key_with_another_pq_key_proves_a_conflict`, `a_forged_classical_signature_gives_no_proof`, `a_classical_signature_with_scalar_plus_l_gives_no_proof` and `a_record_with_another_identity_key_is_refused_before_any_signature` (`crates/crypto/src/identity_records/identity_conflict/tests.rs`). **Closed by** the crypto-agility review work, before Gate M5 (PQ-16, planned, not built yet: the review at each gate re-checks the classical proof). |
+| R5 | 2026-10-23 | Transport authentication is classical and metadata exchanged by X25519 is open to harvest. | The key exchange: planned, not built yet. Authentication: watch item of PQ-16. **Bound:** content stays end-to-end encrypted under PQXDH and SPQR; the harvest yields addresses, protocol ids and the timing of the transport. **Pins:** `a_full_mlkem1024_session_runs_pqxdh_and_first_messages` (`crates/crypto/tests/it/session.rs`). **Closed by** the QUIC post-quantum key-exchange work, before Gate M2 (planned, not built yet): the key exchange of QUIC, and of TCP if that change moves TCP from Noise to libp2p TLS; if TCP keeps Noise, the TCP half stays open and that change names its closer (section 7 item 9). Authentication: the crypto-agility review work, before Gate M5 (PQ-16). |
+| R6 | 2026-10-23 | Communities are not post-quantum in v1. | Stage Q1: PQ-8 to PQ-12. The docs say so (2.10). **Closed by** the post-quantum community suite spike work, the MLS binding certificate version 2 work, the post-quantum community path review work, the Track B work without rule 5 (only if it is needed), the Track B rule 5 work and the community ciphersuite policy and ReInit work, before Gate M6. |
+| R7 | 2026-10-23 | Unaudited ML-DSA code is on the v1 trust path, and a verifier defect is a denial of service. | Accepted with Q7; lengths checked before decode, verifier fuzzed (section 10.6); advisories re-read at every pin bump (section 10.7 condition 10). **Pins:** `keys_of_the_wrong_length_are_refused`, `signatures_of_the_wrong_length_or_all_one_value_are_refused`, `every_acvp_sigver_case_of_the_external_pure_group_is_judged_as_expected` and `the_signing_path_matches_openssl_for_every_record_domain` (`crates/crypto/src/identity_pq/tests.rs`); the verifier is a target of `fuzz/fuzz_targets/identity_records.rs`. **Closed by** the crypto-agility review work, before Gate M5 (PQ-16, planned, not built yet: the review at each gate re-reads the advisories of the pin). |
+| R8 | 2026-10-23 | `ml-dsa` 0.1.1 does not wipe some stack intermediates (`rnd` inside `sign_randomized`, ρ″ and the mask y inside `raw_sign_mu`, and the copies a move of the expanded key leaves before it is boxed), and `shake` 0.1.0's reader has no `ZeroizeOnDrop` marker. Reading them needs the process memory, where ξ itself lives while the profile is unlocked. Risk: low. | Accepted with D-SIG. Report upstream and re-read at each bump. **Pins:** `the_pq_key_secret_field_zeroizes_on_drop` and `the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on` (`crates/crypto/src/identity_pq/tests.rs`, what our side wipes). **Closed by** the upstream report work for the ml-dsa stack residue, before Gate M5: planned work that reports the residue upstream (not built yet). |
+| R9 | 2026-11-09 | The test-only conflicting signers exist under `test-support`. | Two locks hold today (dev-dependency feature, product-artifact scan); the closed caller list on the clippy ban list is planned, not built yet. **Pins:** `crypto_test_support_outside_dev_dependencies_fails` (`tools/guards/tests/fixtures.rs`), `crypto_test_support_is_reported_for_normal_and_build_but_not_dev` (`tools/guards/src/tests.rs`). **Closed by** the closed caller list work for the test-support signers, before Gate M5: the closed caller list on the clippy ban list (planned, not built yet). |
+| R10 | 2026-10-23 | **Known escape classes of the source rule on `ml_dsa`, `crypto_common` and `signature` imports:** `use` items produced by macros, and module aliases or re-exports of a guarded crate's modules (`use ml_dsa::common; use common::*;`). | The `clippy.toml` entries (section 10.7 condition 6) carry the rule for these, since they forbid the methods themselves whatever the import. **Bound:** the escape needs a deliberate repository write (the attacker class of ADR 0029), and the method bans of `clippy.toml` refuse the forbidden methods whatever the import. **Pins:** `the_forbidden_ml_dsa_calls_are_refused_by_clippy` and `the_forbidden_ml_dsa_seed_constructors_are_refused_by_clippy` (`crates/crypto/tests/clippy_disallowed.rs`). **Closed by** the crypto-agility review work, before Gate M5 (PQ-16, planned, not built yet: the review at each gate re-reads the rule against the pinned crates). |
+| R11 | 2026-10-23 | `#[doc(hidden)]` `expanded_key()` is the signing path. | Accepted under the `=` pin; a bump re-checks it and the vectors catch a change of behaviour (section 10.7 condition 4). **Pins:** `every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not` and `the_signing_path_matches_openssl_for_every_record_domain` (`crates/crypto/src/identity_pq/tests.rs`). **Closed by** the crypto-agility review work, before Gate M5 (PQ-16, planned, not built yet). |
+| R12 | 2026-10-23 | Track B without rule 5, or above the `pq_removal` cap: a removed member is not excluded against a future quantum attacker. | Accepted and said in plain words in the community setting text (Q5). No community code ships before a later stage, so no test can pin it yet; the pin is due with the closer. **Closed by** the Track B rule 5 work, before Gate M6 (PQ-10b, planned, not built yet: Track B rule 5). |
+| R13 | 2026-10-23 | Provisional OpenMLS code points are Pigeon-internal and may be renumbered by a pin bump. | The allow-list and the renumbering test (G3, PQ-8); exit by ReInit when final values exist. **Closed by** the post-quantum community suite spike work and the community ciphersuite policy and ReInit work, before Gate M6. |
+| R14 | 2026-11-15 | The `0x0A` glue of libsignal (about 50 lines) is less used in production than `0x08`, and its feature comment still says "may still change incompatibly" (2.6). | The frozen ACVP known-answer test through libsignal's `kem` API fails at a pin bump if upstream changes it incompatibly. **Pins:** `every_acvp_keygen_case_gives_the_expected_mlkem1024_keys`, `every_acvp_encapsulation_case_gives_the_expected_ciphertext_and_secret` and `every_acvp_decapsulation_case_gives_the_expected_secret_with_implicit_rejection` (`crates/crypto/src/keys/canary_tests.rs`). **Closed by** the crypto-agility review work, before Gate M5 (PQ-16, planned, not built yet: the review at each gate and pin bump). |
+| R15 | 2026-10-23 | A hybrid Welcome with the ratchet tree is over the 256 KiB blob limit from about 91 members; with Track B rule 5 from about 126. | PQ-14 (tree by reference). **Closed by** the tree-by-reference work, before Gate M6. |
+| R16 | 2026-10-23 | The two OpenMLS providers share no post-quantum suite, so G6 has no second implementation to compare with. | G1 says whether that is acceptable. **Closed by** the post-quantum community path review work, before Gate M6. |
+| R17 | 2026-11-21 | **Mailbox and intro-queue proofs are classical.** `MK`, `WK` and the intro read and confirm by the device authentication key are `XEdDSA` (ADR 0021 section 2.1.1): an attacker with a quantum computer fills a mailbox up to its byte cap, locks a node out of the owner's registrations, deletes unread blobs and empties an intro queue; it reads no content (1.3, 2.8). | Open today; the closer is below (threat model §2.12, "Mailbox and intro-queue proofs"). **Bound:** the attacker reads no content and forges no message; it can fill a mailbox up to its byte cap (ADR 0021 2.14), delete unread blobs and empty an intro queue (availability), which the missing acknowledgements of the senders show. **Pins:** `a_flipped_bit_in_any_signature_byte_is_refused` (`crates/crypto/src/mailbox_write_proof/tests.rs`, `crates/crypto/src/intro_read_proof/tests.rs`), `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing` (`crates/node/tests/integration/mailbox_v1_put.rs`). **Closed by** (planned, not built yet) the mailbox registration, read and confirm signed under a hybrid mailbox key, and a dual `WK` proof on every Put (milestone M2.5a); and a second signature by the device's own ML-DSA-87 key of R3 on the intro read and confirm (milestone M2.6b); all before Gate M2. Whatever stays classical after milestone M2 is listed by the classical-parts review (milestone M2.11, before Gate M2); PQ-16 re-checks at each gate. |
 
-- Criterion 1 (migration of every versioned construction; negotiation, coexistence, downgrade protection, what forces
-  a new account): 2.1 (rules), 2.2 (the 14 constructions), 2.3 (by class), 2.4 (new account).
-- Criterion 2 (post-quantum roadmap): 1:1 in 2.6 (and F2 to F5 with the correction of "ML-KEM"); communities in 2.7
-  (Track A target, Track B custom fallback with threat model and tests T1 to T8, flagged for the security lead);
-  signatures and their cost in 2.8 and 3.4; the history key in 2.9.
-- Criterion 3 (each roadmap item a card with owner and milestone; spec §1 row): section 4 (PQ-0 to PQ-18, with PQ-10b and PQ-13a); the spec
-  §1 decision-log row "Crypto agility and post-quantum roadmap" is added by this card.
+## 9. References
 
-## 10. Reproduce
+- Section 10 of this ADR; ADRs 0001 [A4]-[A7], sections 2.1.1, 2.3, 2.5.2, 2.8, 2.9; 0002 sections 2.3, 2.5, 2.6; 0006 (values not built yet); 0008 (values in ADR 0008 section 2.8); 0010; 0011 sections 2.1 to 2.4 and 2.6.4; 0025 section 10; [threat model section 3.1](../security/threat-model.md#31-risks-and-points-to-verify). The report of the OpenMLS spike (not in the repository).
+- libsignal releases: https://github.com/signalapp/libsignal/releases · pinned source: https://github.com/signalapp/libsignal/tree/b2a5c30f3245c1bcad04b27b1e752a38321c793d (`rust/protocol/src/{ratchet,triple_ratchet,session,protocol,pqxdh}.rs`, `kem.rs`, `kem/kyber1024.rs`, `kem/mlkem1024.rs`, `state/session.rs`) · SPQR: https://github.com/signalapp/SparsePostQuantumRatchet (tag `v1.6.0`)
+- Signal: PQXDH specification https://signal.org/docs/specifications/pqxdh/ (§4.1, §4.8) · PQXDH post https://signal.org/blog/pqxdh/ · SPQR and the Triple Ratchet https://signal.org/blog/spqr/
+- OpenMLS crates read from crates.io: `openmls` 0.9.2 · `openmls_traits` 0.6.0 (`src/types.rs`) · `openmls_rust_crypto` 0.6.0 (`src/provider.rs`, `CHANGELOG.md`) · `openmls_libcrux_crypto` 0.4.0 (`src/crypto.rs`, `CHANGELOG.md`); Cryspen, "Post-Quantum OpenMLS" https://cryspen.com/post/pq-openmls/
+- IETF: `draft-ietf-mls-pq-ciphersuites` https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/ · revision 06 text https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-06.txt · `draft-mahy-mls-xwing` (expired) · RFC 9420 https://www.rfc-editor.org/rfc/rfc9420.html (§8, §8.4, §11.2, §12.1.5) · RFC 9750 https://www.rfc-editor.org/rfc/rfc9750.html
+- NIST: FIPS 203 https://csrc.nist.gov/pubs/fips/203/final · FIPS 204 https://csrc.nist.gov/pubs/fips/204/final · FIPS 205 https://csrc.nist.gov/pubs/fips/205/final · IR 8547 (initial public draft) https://nvlpubs.nist.gov/nistpubs/ir/2024/NIST.IR.8547.ipd.pdf
+- RustCrypto: https://crates.io/crates/ml-dsa · https://crates.io/crates/slh-dsa · https://crates.io/crates/ml-kem · https://crates.io/crates/x-wing · libcrux https://github.com/cryspen/libcrux · libp2p connections https://github.com/libp2p/specs/blob/master/connections/README.md
+- Decision D-SIG (read and run on 2026-10-23): crate sources `ml-dsa` 0.1.1 (`src/signing.rs`, `src/verifying.rs`, `src/hint.rs`, `src/crypto.rs`, `tests/README.md`, `CHANGELOG.md`), `shake` 0.1.0 (`src/lib.rs`), `libcrux-ml-dsa` 0.0.11 (`src/types.rs`, `src/ml_dsa_65.rs`, `src/constants.rs`, `Cargo.toml`, `README.md`, `CHANGELOG.md`) · advisories: OSV https://api.osv.dev/v1/query for `ml-dsa`, `libcrux-ml-dsa`, `keccak`, `ctutils`, `cmov`; RUSTSEC-2026-0076, RUSTSEC-2026-0125, RUSTSEC-2026-0126, RUSTSEC-2026-0077, RUSTSEC-2025-0133, RUSTSEC-2025-0144, RUSTSEC-2026-0012, RUSTSEC-2026-0385 at https://rustsec.org/advisories/ · CVE-2026-24850 · GHSA-h37v-hp6w-2pp8 · GHSA-3rjw-m598-pq24 · Symbolic Software series on Cryspen https://symbolic.software/blog/2026-02-05-cryspen (third-party findings, not an audit) · NIST ACVP vectors https://github.com/usnistgov/ACVP-Server/tree/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files · OpenSSL 3.6.3 as the independent oracle of the probe (the committed ML-DSA-87 vectors are made with OpenSSL 4.1.0, section 10.7 condition 8).
 
-Both programs are throwaway: they are not in the repository and never imported by a product crate. Save the script
-of appendix A (or B) as `<prefix>-probe.sh` outside the repository and run, from the repository root:
+## 10. Values and rules of crypto agility and the post-quantum stages
 
-```sh
-DEV_VOL_TARGET=pigeon-target-<prefix>-probe ./dev sh -c "$(cat <prefix>-probe.sh)" > <prefix>-probe.out 2>&1; echo exit=$?
-docker volume rm pigeon-target-<prefix>-probe
-```
+This section holds the rules every versioned construction follows (10.1), the registry of those constructions (10.2), how a version changes and what cannot change in place (10.3, 10.4), the post-quantum stages and one-to-one chats (10.5), the dual signatures (10.6), the ML-DSA implementation (10.7) and the decision rows about crypto agility (10.8). The migration rules (10.1 to 10.4) are custom constructions flagged for security review (threat model section 3). The community layer (stage Q1) is not built yet, is not on in v1 and is not part of this section; its decision is section 2.7, and its design is not published yet. The reasons, the facts read in primary sources, the measured costs and the rejected alternatives are in sections 1 to 9.
 
-The script builds a scratch crate in the container's `/tmp` (nothing is written to the repository or to a shared
-volume except crates downloaded into the shared registry volume), with `CARGO_TARGET_DIR=/tmp/...` and
-`CARGO_BUILD_JOBS=2`. Build times measured on 2026-10-23 with an empty target volume: about 30 s (A) and 46 s (B); a
-run takes well under a minute. Expected: lines starting `PROBE|` (A) and `PRIM|`, `STEADY|` (B). Wait while two heavy
-builds are already running (`docker ps`). The OpenMLS, provider and RustCrypto crates are pinned with `=`; the other
-transitive crates float because the scratch crate has no lockfile, which can change times but not the sizes, which
-depend only on the pinned crates.
+### 10.1 Rules (AG1 to AG9)
 
-## 11. Amendments
+These rules apply to every construction in section 10.2 and to every one a later change adds. They extend, and do not replace, the rules of [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) and [A5] and [ADR 0011, The rules](0011-identity-signing-domains.md#the-rules).
 
-| Date | Card | Change |
+- **AG1. The version is inside the authenticated bytes.** A construction carries its version in bytes that its own authenticator covers: the AEAD additional data, the signed message (the domain), the HKDF `info`. A version that sits outside them (a cleartext selector, a parser byte) only chooses a parser and is never used for a security decision.
+- **AG2. A definition never changes.** A change is a new string, byte value or enum member with a new row in the registry; a retired value stays registered ([ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4), [ADR 0011, The rules](0011-identity-signing-domains.md#the-rules)).
+- **AG3. Every verifier has a floor.** For each construction the reader has a minimum accepted version, a constant or a validated configuration value. Accepting below the floor is a defect. The floor only goes up; raising it is a decision-log row and a release note.
+- **AG4. Writers write the newest, readers read from the floor to the newest.** The span between the floor and the newest version a release can read is the **coexistence window**. A window has three states, recorded in the decision log: *introduced* (readers accept v2, writers still write v1), *current* (writers write v2, readers accept both) and *closed* (the floor is v2).
+- **AG5. Negotiation is never unauthenticated.** A peer's capabilities are read from a signed record (`IdentityDoc`, `DeviceList`, a KeyPackage, a community policy), from inside an already authenticated channel, or from the protocol that owns the negotiation (libsignal, SPQR). The chosen version is the highest both sides support that is not below either floor. If there is none, the operation is refused; there is no fallback to an unversioned or weaker form. libp2p's choice of the secure-channel protocol is the one unauthenticated step (it runs first, over an unauthenticated multistream-select; the muxer and stream protocols follow inside the encrypted channel); every secure channel Pigeon enables must therefore be as strong as the others, and a change that enables a weaker one says so.
+- **AG6. A format ratchet per subject.** Once a verifier has accepted a valid object of version *n* for a subject (an account, a session, a community), it refuses version *m < n* for that subject afterwards. The ratchet is stored with the subject's pinned data and cleared only by an explicit user action (re-verification, leaving the community). The first object seen for a subject is trusted at whatever version it has, bounded by the floor (a trust-on-first-use gap that is written down, not hidden).
+- **AG7. Hybrid before replacement.** A new asymmetric family enters as a hybrid: the classical and the post-quantum part must both verify (signatures) or both contribute to the key (agreement). A classical-only form is retired by a decision-log row, not by the migration of the day, and not before the post-quantum part has had an external review.
+- **AG8. Cost is budgeted before a version ships.** A new version states its size and CPU cost against the limits of this specification.
+- **AG9. Old and new are both tested.** Every version in the registry has a frozen vector, and every floor has a test that an input below it is refused (a negative control that fires). A guard (PQ-1, planned) keeps the registry of section 10.2 and the code in step, in both directions, in the pattern of ADR 0011 §2.5.
+
+**Pre-release amendment to AG2 and AG4 (a rule: no legacy; ADR 0012 §2.12).** Until the first public release no coexistence window exists and no old form is read. A changed definition is replaced in place: it gets a new string, byte value or enum member, the old form is removed from the code (no old path, no migration, no dual accept, no shim), every vector and fixture is regenerated, and only the retired string stays registered ([ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4)), so it is never reused with another meaning. The windows of section 10.3, the floors of AG3 and the state machine of AG4 apply from the first public release on.
+
+### 10.2 Registry of versioned constructions
+
+The registry is the one table of versioned constructions; it moves whole. A row of a construction that no code
+defines yet says so in its first cell (V11, V12, V14, and V7 for the part it names); V19 says so in its own text.
+
+"Window" is the coexistence window of AG4; its lengths are in section 10.3. A value owned by another section is cited there and not repeated. The strings are registered in [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4).
+
+| # | Construction and its version carrier | How a v2 is introduced | Floor, coexistence and downgrade protection | Forces a new account? |
+|---|---|---|---|---|
+| V1 | Seed derivations: HKDF `info` `pigeon.identity.v1`, `pigeon.identity-pq.v2`, `pigeon.history.v1` ([ADR 0001 section 2.4.1](0001-seed-and-identity-derivation.md#241-derivation-and-known-answers)) | A new label (`pigeon.history.v2`) from the **same seed**. For the history key: re-encrypt the objects (V13). | Local: no negotiation. Readers hold both keys until the rewrite finishes; the object header names the key version (AG1). | `pigeon.identity.v2` and any new label of the ML-DSA-87 key (`pigeon.identity-pq.v3`): **yes**, because the `AccountId` commits to both keys (section 10.4). `pigeon.history.v2`: no. |
+| V2 | `AccountId` prefix `pigeon.account-id.v2`, the key kind byte `0x87`, the `pq_key_hash` prefix `pigeon.identity-pq-key-hash.v1` and the canonical key forms ([ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)) | Not migrated in place. `pigeon.account-id.v1` stays registered for the temporary identity of device linking only ([ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)). The formula has no construction tag of its own: the prefix is the tag, and V2 is frozen from the first public release. | `AccountId` is the primary key of every record; a second form would be a second account. V2 is the first released form, so there is no floor below it and no v1 reader. | **Yes** (section 10.4). |
+| V3 | Local-protection labels `pigeon.unlock*.v1`, `pigeon.factor.*.v1`, factor kind bytes ([ADR 0002 section 2.6.1](0002-password-kdf.md#261-combining-password-and-factor-hkdf-labels), [ADR 0008 section 2.8](0008-keystore-second-factor.md#28-kinds-constructions-and-labels-one-construction-per-kind)) | New label or new kind byte, new registry row (A7). | Local. The kind and mode are in the wrap's AAD; a tier never downgrades silently (ADR 0008). | No. |
+| V4 | Wrap format: `FORMAT_VERSION` 1 and floor `MIN_FORMAT_VERSION` 1, mode, kind, flags, and the Argon2 header `alg` = 1 ([ADR 0002 section 2.3.1](0002-password-kdf.md#231-the-kdf-header-and-the-reader-window), [ADR 0002 section 2.7.1](0002-password-kdf.md#271-salt-fresh-values-password-change-the-wrap); `crates/crypto/src/local_protection/format.rs`) | A new format version, or a new `alg` id for a new KDF shape (a later `t` is a new `alg` id, [ADR 0002 section 2.3.1](0002-password-kdf.md#231-the-kdf-header-and-the-reader-window)). Re-wrap on unlock ([ADR 0002 section 2.5.1](0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)). | Local. Version, mode, kind and flags are in the AAD. The reader accepts [floor, newest]; the writer writes the newest. Restoring an older complete file is not detectable (ADR 0002 R7, accepted). | No. |
+| V5 | Identity-key signing domains `pigeon.<purpose>.vN`, kind byte ([ADR 0011 section 2.2](0011-identity-signing-domains.md#22-records-and-their-domains)), and the `format` field of `IdentityDoc`, `DeviceList` and `Profile`, which is the version of the record's domain ([ADR 0011, Fields and caps](0011-identity-signing-domains.md#fields-and-caps)); also `pigeon.linking-bundle.v1`, signed by the **temporary** identity key of a linking invitation, classical only ([ADR 0025 section 9.2](0025-device-linking-bundle.md#92-the-bundle-and-what-is-signed)) | A new domain for the new record format. The three identity records are signed under `pigeon.identity-doc.v2`, `pigeon.device-list.v2` and `pigeon.profile.v2`, format 2; the `.v1` strings stay registered as retired and are never signed or read. The next change is `.v3`, format 3. A new capability id or extension type is not a new domain (V23). | Capability: the record's `format` field is its domain version, authenticated through the domain it selects (AG1): a changed format selects another domain and fails both signatures. Floor and newest are both 2: any other format, 0 and 1 included, is refused right after decode, before any other check, and the format never makes a record accepted before both signatures verified. A peer's capabilities are read from the `capabilities` field of its verified records (AG5). Format ratchet per account (AG6): after a valid format-3 record of a kind is seen, format 2 of that kind and account is refused. The monotonic record `version` counter is separate from the format and keeps its meaning. Frozen vectors and floor tests: `crates/proto/tests/vectors/identity_records.txt` and the tests of `crates/proto/src/identity_records/` (AG9). | No. |
+| V6 | Device-auth-key domains and the domains of the two mailbox key kinds, as registered in [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) (`DEVICE_AUTH_SIGNING_DOMAINS`; [ADR 0021 section 2.9.1](0021-mailbox-write-permission.md#291-randomness-and-the-strings-of-the-registry-values-and-rules) for the mailbox keys). `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are **retired** by [ADR 0021 section 2.9.1](0021-mailbox-write-permission.md#291-randomness-and-the-strings-of-the-registry-values-and-rules): still registered, never signed again | New domains. | The node and the client both read the protocol id (V10); a node floor refuses `v1` once closed. For the two directory domains the stored floor row of a bundle (`version`) and of a prekey batch (`sequence`) keeps room for the signing-domain version, so the format ratchet of PQ-3 can refuse `v1` after a `v2` was accepted ([ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors)); the batch is also bound to one node by its peer id. | No. |
+| V7 | **Partly not built:** the handle index keys are in code (`pigeon.handle-index-key.v1` and `pigeon.handle-name-key.v1`, `crates/crypto/src/handle/index_key.rs`, [ADR 0030](0030-usernames.md)) and the swarm keys of [ADR 0014 section 2.3](0014-identity-record-transport.md#23-swarm-keys) are not; the mailbox id and the intro queue key are. Hash prefixes of index keys ([ADR 0030](0030-usernames.md) section 1), of the swarm keys of the identity records and the device bundle ([ADR 0014 section 2.3](0014-identity-record-transport.md#23-swarm-keys), [ADR 0014 section 2.12](0014-identity-record-transport.md#212-strings)) and of the mailbox id and intro queue key ([ADR 0021 section 2.1.1](0021-mailbox-write-permission.md#211-keys-and-identifiers-values-and-rules), [ADR 0021 section 2.7.1](0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules)) | A new prefix makes a **new key**: publish under both during the window, look up the new one first. | Handle entries live 90 days ([ADR 0030 section 2.2](0030-usernames.md#22-the-store)), so a window of at least one renewal cycle re-publishes every live entry. The four directory keys have no entry lifetime ([ADR 0014 section 2.10](0014-identity-record-transport.md#210-what-a-node-stores-and-for-how-long)), so that argument does not apply: the window closes only when every live record and bundle has been re-published under the new key, and the change that introduces such a prefix says how. | No. |
+| V8 | Prekey bundle wire: `WIRE_VERSION` 2 (`crates/crypto/src/bundle_wire.rs`) and the libsignal `KeyType` of the Kyber prekey, ML-KEM-1024 `0x0A` (PQ-15; the type byte of [ADR 0011, Why no domain collides](0011-identity-signing-domains.md#why-no-domain-collides-the-check-in-full) (b)) | A new `WIRE_VERSION` for a change of layout. A change of the KEM type replaces `0x0A` in place before the first public release (section 10.1, no second accepted type): the new type is registered first in [ADR 0011, The rules for later changes](0011-identity-signing-domains.md#the-rules-for-later-changes-in-full) and in `LIBSIGNAL_SIGNING_CONTEXTS`, and the canonical check changes with it. | The Kyber prekey type is inside the identity-signed prekey message (the serialized key starts with its type byte), so it cannot be swapped. The bundle parser accepts exactly one KEM type, `0x0A`, and its exact length 1 569, and refuses every other, `0x08` included. | No. |
+| V9 | libsignal session: message version 4, PQXDH, SPQR `V1` (pin: [ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads)) | Taken with a pin bump ([ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads) checklist). | libsignal's own rules plus the Pigeon session floor (section 10.5). A pin bump re-reads `min_version` and the usability flags. | No (identity key unchanged; sessions are re-established). |
+| V10 | Protobuf package and libp2p protocol id: `pigeon.mailbox.v1`, `/pigeon/mailbox/1` ([ADR 0021 section 2.12.1](0021-mailbox-write-permission.md#2121-wire-values-and-rules), `crates/proto/proto/mailbox_v1.proto`, additive messages inside it in [ADR 0025 section 9.4](0025-device-linking-bundle.md#94-the-wire-on-pigeonmailbox1) and [ADR 0021 section 2.12.1](0021-mailbox-write-permission.md#2121-wire-values-and-rules)), `pigeon.directory.v0`, `/pigeon/directory/0` ([ADR 0014 section 2.1](0014-identity-record-transport.md#21-one-new-protocol-pigeondirectory0)) | A new package version and protocol id for any change of meaning; additive fields inside a version only. Inside `/1` a message is accepted only in its one canonical encoding (it must re-encode to the received bytes, as for `/pigeon/directory/0`), so a reader refuses a field it does not know instead of skipping it: an additive field ships with a reader update. A node answers a dial to `/pigeon/mailbox/0` as an unsupported protocol ([ADR 0021 section 2.12.1](0021-mailbox-write-permission.md#2121-wire-values-and-rules)). | The choice is made inside the authenticated, encrypted connection (AG5). The client keeps a per-network `min_protocol_version` in the validated configuration (PQ-4, planned), one entry per protocol, so `/pigeon/directory/0` has its own floor next to the mailbox one ([ADR 0014 section 2.1](0014-identity-record-transport.md#21-one-new-protocol-pigeondirectory0) and its open point O2); a node that answers only the old id is refused once the floor is raised. | No. |
+| V11 | **Not built.** MLS ciphersuite of a group (RFC 9420 §8.1; the provider design is not published yet) | **A group never changes suite in place.** A new community, or ReInit (RFC 9420 §11.2): a new group with the same members, linked by a resumption PSK. | KeyPackages state their suites; `add_members` refuses a KeyPackage of another suite; the signed community policy record names the required suite and a floor; a member refuses a Welcome whose suite is below the floor (PQ-12). | No. |
+| V12 | **Not built.** MLS binding certificate: version byte, ciphersuite field (its design is not published yet) | A certificate v2 (variable length, signature-scheme id, hash of any post-quantum signature key) for suites that need it (PQ-9). | The verifier reads the version first and refuses unknown values; the certificate names its ciphersuite and the group's must equal it; the format ratchet applies per community. | No. |
+| V13 | History and account-state objects under `HistoryKey` (format version, cipher id and key version bytes at offsets 0 to 2, all in the AAD and the object-key `info`: ADR 0019) | The object header carries the key version and cipher id (AG1); a new key version is re-encrypted in the background. | Local to the account. Readers keep both keys until the rewrite is finished, then the floor rises. | No. |
+| V14 | **Not built.** Constructions with no format yet: membership certificate, join request, node-administration actions ([ADR 0011 section 2.2](0011-identity-signing-domains.md#22-records-and-their-domains)), governance operations | Follow AG1 to AG9 from their first version: a versioned domain, a floor and a signed capability. | As above. | No. |
+| V15 | First-message frame ([ADR 0011, The records in the first message](0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket)): version byte `FRAME_VERSION` = 1 at offset 0, inside the padded Signal plaintext, so the version is inside the authenticated bytes (AG1; `crates/core/src/frame.rs`) | A new version byte and, if the binding changes, a new binding domain ([ADR 0011, The rules](0011-identity-signing-domains.md#the-rules)). | Floor and newest are both 1: any other version is refused (`FrameError::UnknownVersion`). Frozen vector and floor test: `crates/core/src/frame/tests.rs` (AG9). Size budget (AG8): the frame overhead and record caps are in [ADR 0011, The records in the first message](0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket). | No. |
+| V16 | Linking invitation ([ADR 0025 section 9.3](0025-device-linking-bundle.md#93-fingerprint-invitation-code-check-code-account-number)): the code's version prefix `psw1` (in the text, outside any signature, so it only chooses the parser, AG1); the `LinkingBundle` version byte inside the bytes the domain `pigeon.linking-bundle.v1` signs; the fingerprint hash prefix `pigeon.linking-fingerprint.v1`; the provisioning payload version byte and the step-3 reply version byte, both inside the session-encrypted plaintext | A new code prefix (`psw2`) with a new bundle domain and fingerprint prefix for any change of the bundle; a new payload version byte for a change of the provisioning. | No window beyond the client update time: an invitation lives for the time of [ADR 0025 section 9.5](0025-device-linking-bundle.md#95-the-node), so no old object outlives it. Floor and newest are both 1; a code, bundle or payload of any other version is refused before a field is read; a mismatch between two devices is a refusal, never a fallback (AG5). Frozen vectors for the bundle, the fingerprint, the code and the close proof (AG9). | No. |
+| V17 | Device part of the libsignal address name: hash prefix `pigeon.device-address.v1` ([ADR 0011, The device address](0011-identity-signing-domains.md#the-device-address); [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4), A13; `crates/crypto/src/address.rs`). The name is the key under which each device stores its libsignal sessions; it is never sent and is outside the message MAC ([ADR 0011, The device address](0011-identity-signing-domains.md#the-device-address)) | A new prefix `pigeon.device-address.v2` changes every address name, so no session stored under a v1 name is found under the new one. The change that introduces it either renames the stored session keys in one local migration on each device, or lets those sessions be re-established from the peer's bundle (`SessionNotFound`, the path a reused device id already takes, [ADR 0011, The device address](0011-identity-signing-domains.md#the-device-address)). | Local to each device: no negotiation, and two devices of one account may differ, because nothing on the wire changes. During a rename the reader looks up the v2 name first and the v1 name second, the writer writes v2 only; the window closes by a floor that drops the v1 lookup. Frozen vector: `crates/crypto/src/address.rs` tests (AG9). | No (sessions are re-established at worst). |
+| V18 | Short device fingerprint: hash prefix `pigeon.device-fingerprint.v1` ([ADR 0001 section 2.10.1](0001-seed-and-identity-derivation.md#2101-short-device-fingerprint-a28); `crates/crypto/src/device_fingerprint.rs`). **Display only**: nothing stores, sends, parses or compares it; the own-device notices and the Devices rows show it (ADR 0027 §2.4) | A new prefix `pigeon.device-fingerprint.v2` ([ADR 0001 section 2.10.1](0001-seed-and-identity-derivation.md#2101-short-device-fingerprint-a28) rule 2; for example the `AccountId`-bound input that rule 3 keeps as the v2 option). | Nothing is read back, so there is no reader floor and no object to rewrite. The risk is **version skew**: the user compares the text a notice shows with the text on a device's own row, often on two devices of one account, and two devices on different versions show **different text for the same key**, a false mismatch that teaches the user to ignore mismatches. So, during the window, a v2 client either marks the version inside the text (so that texts of two versions are visibly not comparable) or shows the v1 and the v2 form side by side; the change that introduces v2 chooses and fixes its window under AG4. Frozen vectors: [ADR 0001 section 2.10.1](0001-seed-and-identity-derivation.md#2101-short-device-fingerprint-a28) vectors 1 to 3 (`crates/crypto/src/device_fingerprint/tests.rs`, AG9). | No. |
+| V19 | Rendezvous blob of a private network ([ADR 0010 section 2.3](0010-rendezvous-on-amino.md#23-private-networks-a-sealed-ipns-record-accepted-construction); designed, not yet in code; the detailed design is not published yet): the **blob version byte**, the first byte of the sealed IPNS `Value`; it is also inside the AEAD additional data and inside the signed message, so it is authenticated twice (AG1). It selects the whole format, inner envelope included. The HKDF labels `pigeon.rendezvous.*.v1` and `pigeon.random.rendezvous-nonce.v1` carry their own `.v1` ([ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) [A19], ADR 0013 row 25) | Any new, removed or re-defined envelope field, or a change of the padding or the sealing, is a new blob version byte and, for a changed key use, new labels with `.v2`; the old labels stay registered (AG2). | **Floor and newest are both 1.** A reader refuses any other first byte before any AEAD work (`EnvelopeError::UnknownFormatVersion`, step 5 of the read order of the rendezvous design, not published yet) and never guesses; there is **no negotiation** (AG5): the records come from Amino, where anyone can store a value, and only the membership `M(net)` the signer is checked against comes from the signed log ([ADR 0010 section 2.3](0010-rendezvous-on-amino.md#23-private-networks-a-sealed-ipns-record-accepted-construction)); a record of a version a node does not know is a refusal, not a fallback. Raising the floor is a decision-log row (AG3). A window, if one is ever opened, is a network-object window (section 10.3): one epoch plus 30 days. Size budget (AG8) and the frozen vector with the negative test: the rendezvous design (not published yet). The record stays classical ([ADR 0010 section 2.3](0010-rendezvous-on-amino.md#23-private-networks-a-sealed-ipns-record-accepted-construction)). | No (a name is derived from the network key and the epoch, not from an account). |
+| V20 | Stored received-grant record ([ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules); `crates/store/src/received_grants/records.rs`): format byte `GRANT_FORMAT` = 2 at offset 0 of the record named `grant.v1.<sender device address>.<network id>`; the mailbox-record format stays 1. The key is sealed under `pigeon.store.received-write-key.v1` ([ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) [A30]) | A new format byte; the record name keeps its `v1`, which names the name and not the body. | Local: no negotiation. The decoder refuses every other format byte before any AEAD (`StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)`), and the store does not overwrite or skip such a record. Frozen vector and floor test: `crates/store/src/received_grants/records.rs` and `crates/store/tests/it/received_grants/` (`storage.rs`, `tampered_records.rs`) (AG9). | No. |
+| V21 | Payload envelope ([ADR 0011, The records in the first message](0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket); `crates/proto/src/payload_envelope.rs`): the **envelope version byte** at offset 0 of the payload inside the session-authenticated plaintext (the payload of the plain ratchet layout, V22, after unpadding, or of the first-message frame, V15), then entries of a kind byte, a 4-byte BE body length and the body, kinds strictly ascending; the text body (kind `0x01`) is its own version byte `0x01` then strict UTF-8 text of 1 to 258 025 bytes. Not signed and not hashed, so the session authenticates it (AG1) | A layout 2 is a new version byte; a new text body layout is a new text version byte, not a new kind; a new kind is a new value of the kind byte that was reserved first (`RESERVED_PAYLOAD_KINDS`), never a reused one. The kind `0x0D` is assigned to the own-device grant batch (`PayloadKind::OwnGrantBatch`, [ADR 0025 section 9.11](0025-device-linking-bundle.md#911-the-grants-that-did-not-fit-the-overflow-batches)) and keeps that one meaning for good. | No negotiation: the reader accepts exactly version 1, the newest and the floor (AG3), and refuses every other byte, `0x00` included, as `PayloadEnvelopeError::UnknownVersion` before it reads a kind. Size first: more than `MAX_ENVELOPE_BYTES` (pinned to `padding::MAX_RATCHET_PAYLOAD_BYTES` by `the_payload_envelope_limit_equals_the_largest_padded_payload`, `crates/core/tests/it/payload_envelope_limit.rs`) is refused before the version is read. Text body: size, then version (`UnknownTextVersion`), then empty (`EmptyText`), then one strict UTF-8 scan (`NotUtf8`); the size is `TextTooLarge`. Floor, downgrade and frozen-vector tests: `crates/proto/src/payload_envelope/tests.rs` and `crates/proto/src/payload_envelope/text/tests.rs` (AG3, AG9). | No. |
+| V22 | Padding layout of the session plaintext ([ADR 0011, Plain ratchet padding](0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2); `crates/core/src/padding.rs`): the **padding version byte** at offset 0 of every padded Signal plaintext, then the 4-byte BE payload length. Version 1 is the session-starting layout (the first-message frame, V15; also the provisioning plaintext of [ADR 0025 section 9.7](0025-device-linking-bundle.md#97-provisioning-the-message-and-the-payload)); version 2 is the plain ratchet layout ([ADR 0011, Plain ratchet padding](0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2)). The byte is inside the authenticated bytes (AG1) | A layout v3 is a new version byte for one message kind; the writer of each kind writes the newest version of that kind. | No negotiation: each reader accepts exactly one version, the newest of its message kind (`unpad_session_start` version 1, `unpad_ratchet` version 2), and refuses every other with `PaddingError::UnknownVersion` before it reads the length; the floor is the newest per message kind. Floor, downgrade and frozen-vector tests: `crates/core/src/padding/tests.rs` (AG3, AG9). | No. |
+| V23 | Capability ids and extension types of `IdentityDoc`, `DeviceList` and `Profile` ([ADR 0011, Fields and caps](0011-identity-signing-domains.md#fields-and-caps)): closed lists of the known values in `crates/proto/src/identity_records/extensions.rs`, one list of capability ids for the three record kinds and one list of extension types per record kind, all empty today, so every id and every type is unknown | A new id or type is a new value in that list, never a reused one (AG2); its row here says which record kinds carry it and what it means. A writer emits an extension marked critical only once every reader of the window knows its type (AG4). A non-critical extension must stay correct when a device that does not know it re-signs it unchanged (the writer carry-forward of [ADR 0011, Fields and caps](0011-identity-signing-domains.md#fields-and-caps)); a value that cannot meet this rule is critical, or a new domain version (V5). | No negotiation beyond AG5: ids and types are read only from a verified record. An unknown critical extension refuses the record on every path, before any signature; an unknown non-critical extension is kept byte-exact under both signatures; an unknown capability is kept and ignored. Frozen vectors with and without capabilities and extensions (AG9): `crates/proto/tests/vectors/identity_records.txt`. | No. |
+
+### 10.3 Negotiation, window and downgrade protection by class
+
+- **Data at rest on one device (V1, V3, V4, V13, V17).** There is no negotiation: the reader accepts [floor, newest], the writer writes the newest, and a rewrite on unlock or on write moves the data. The window is closed by raising the floor in a later release. An older complete copy of a file is not detected (accepted, ADR 0002 R7). For V17 the "data" is the session store keyed by the address name; sessions not moved are re-established from bundles.
+- **Display only (V18).** Nothing is stored, sent or parsed, so there is no floor and no downgrade to defend; the only rule is that the user never compares texts of two versions as if they were one (V18, version skew).
+- **Sealed record of a private network (V19).** No negotiation (AG5): the reader accepts the blob version from its floor to the newest (both 1 today) and refuses any other first byte before any AEAD work. The version is authenticated by the AEAD and by the signature. A record names one epoch, but a coexistence window is one epoch plus 30 days. The downgrade defence is the floor (AG3); a forged old-version value needs the network key to seal and a name key to sign.
+- **Signed public records and signing domains (V5, V6, V7, V14).** The record names its format by its domain. A v3 reader verifies both v2 and v3 during the window. The capability "I can verify v3" is read from the `capabilities` field of the peer's last valid `IdentityDoc` ([ADR 0011, Fields and caps](0011-identity-signing-domains.md#fields-and-caps), AG5). The downgrade defences are the format ratchet per account (AG6) and the floor (AG3). Two attacks are named and tested: an attacker replays a record of an older format after a newer one was seen (refused by the ratchet and by the monotonic version), and an attacker strips the second signature of a hybrid record (refused because the domain requires both signatures, AG7 and section 10.6).
+- **Sessions (V8, V9).** libsignal and SPQR do the negotiation; Pigeon adds a floor (section 10.5) and, for the bundle, a canonical parser that accepts exactly one KEM type.
+- **Wire protocols (V10).** The version is a protocol id negotiated by libp2p inside the secure channel, plus a configured floor. A malicious *node* can answer "unsupported" to refuse the new version; the floor makes that a refusal and not a silent downgrade.
+- **Groups (V11, V12).** The suite is part of the group context that every member confirms (RFC 9420 §8.1); it is chosen at creation by the community policy. A change needs a new group (ReInit). The floor is part of the signed policy, so no single member can lower it.
+- **Coexistence window.** Before the first public release there is none (section 10.1, pre-release amendment). From then on, opening and closing are decision-log rows. A window is never shorter than the longest lifetime of an object of the old version (90 days for a `HandleEntry`, [ADR 0030 section 2.2](0030-usernames.md#22-the-store); at most 90 days for an MLS binding certificate, whose design is not published yet) plus the time clients need to update. The lengths: **local formats** (wrap, history) stay readable for **24 months**; **network objects** for their lifetime plus **30 days**; **protocol ids** for **180 days**. A window is not closed before every live object of the old version has had the chance to be rewritten.
+
+### 10.4 What forces a new account
+
+The seed is the only root that cannot be migrated: `AccountId` ([ADR 0001 section 2.1.1](0001-seed-and-identity-derivation.md#211-what-is-frozen-and-the-identity-the-seed-and-the-accountid); construction in [ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)) is the identifier in every record, `DeviceList`, handle suffix, safety number, pinned contact, governance list and community credential, and [ADR 0001 section 2.5.2](0001-seed-and-identity-derivation.md#252-recovery) states that rotating the identity is creating an account.
+
+**Forces a new account (a new `AccountId`):**
+1. A different identity key type, or a different derivation of it (`pigeon.identity.v2`, a new curve), and a different ML-DSA-87 key or derivation of it (`pigeon.identity-pq.v3`, another parameter set): the `AccountId` commits to the post-quantum key, so it is part of the identity.
+2. A different `AccountId` construction (prefix, hash, input encoding, key kind byte).
+3. A different seed format, because the canonical seed ([ADR 0001 section 2.1.2](0001-seed-and-identity-derivation.md#212-the-seed-canonical-form-and-typed-input); derivations in [ADR 0001 section 2.4.1](0001-seed-and-identity-derivation.md#241-derivation-and-known-answers)) feeds both the identity key and the history key.
+
+**Does not force a new account:** a wrap format, KDF parameters, a record format or signing domain (V5, V6), an index key (V7), a protobuf or protocol version (V10), a libsignal pin bump (V9), a new MLS ciphersuite (V11, a new group), a binding certificate (V12), the history key (V13: new label, same seed, re-encrypt), and a device key.
+
+**Same seed, new account.** `pigeon.identity.v2` would derive a new `IdentityKeyPair` from the same recovery seed. The user keeps the words and the recovery story; contacts, communities and the handle must be re-established. v1 has no such flow and moves no account ([ADR 0001 section 2.14](0001-seed-and-identity-derivation.md#214-decision-rows-of-the-seed-the-secrets-and-the-identity-key), row "Seed exposure: a guidance screen, not a migration"). **No successor statement in v1**: a statement in which the old identity signs "my successor is X" under its own domain would let contacts follow after reconfirming, but it adds a mechanism that [ADR 0001 section 2.5.2](0001-seed-and-identity-derivation.md#252-recovery) does not have; PQ-17 stays conditional. Its anchor is fixed now: a commitment in the `IdentityDoc` to a successor key that is not derived from the seed, ratcheted like every format of a subject (AG6). A successor verifies against the commitment the contact pinned, never against the `IdentityDoc` the successor presents. Seed-only recovery stays. A pre-rotation commitment inside the `AccountId` is not used: it would break seed-only recovery and add a second root. The `AccountId` formula has no construction tag of its own (the prefix `pigeon.account-id.v2` is the tag), and v2 is frozen from the first public release ([ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)). The wire form and values belong to PQ-17 and are not fixed here.
+
+**The `AccountId` commits to the ML-DSA-87 identity key** (ADR 0012 §2.4). The identity root is post-quantum, so the day a post-quantum authenticated session design exists no account has to move: the anchor is `AccountId` → ML-DSA-87 key → a dual-signed `IdentityDoc` that lists any later session key (AG6). Libsignal sessions, device authentication keys and the MLS community credentials stay classical (section 10.6, "Not given").
+
+### 10.5 Stages, and one-to-one chats (stage Q0)
+
+| Stage | Meaning | State |
 |---|---|---|
-| 2026-10-23 | PS-227 | ADR written; status Proposed |
-| 2026-10-23 | PS-227 (recorded edit before QA) | User decisions of 2026-10-23 in section 5 (Q1, Q3, Q5, Q6, Q7); dual signatures in v1 (2.8, 2.5, 3.4, 7 item 10); decision point D-SIG with the facts on both ML-DSA implementations; PQ-13 to M1 with PQ-13a; PQ-10b criteria (a) and (b); unused precomputed PSK deleted at merge; size check of the v1 records against the spec |
-| 2026-10-23 | PS-227 (rework, SL-R-PS227) | Track B: creation-time property, ReInit and branch Welcomes, KeyPackage-extension binding, last-resort rule, leaf PQ key and PQ-10b for rule 5, canonical encodings, sidecar matching, secret handling, tests T2/T3/T5/T8; 2.8 pinned PQ key, randomized signing, wrapper type; wording fixes; cards PQ-1, PQ-5, PQ-10, PQ-10b, PQ-13, PQ-18; section 5 statuses |
-| 2026-10-23 | PS-264 (PQ-13a, security lead) | Decision D-SIG in 2.8: RustCrypto `ml-dsa =0.1.1` (with `shake =0.1.0` for its `zeroize` feature); audit status and advisories on that day (three advisories added to the facts table); graph measured against the root lock (no duplicate, no `bans.skip`; libcrux would add six); the `cargo-deny` feature and crate bans; the proof run on NIST ACVP vectors with OpenSSL 3.6.3 and `libcrux-ml-dsa` as independent oracles; the binding conditions for PS-265; references in section 8 |
-| 2026-10-23 | PS-264 (rework, TD-R-PS264) | 2.8 D-SIG: the Track A feature conflict (`openmls_rust_crypto` 0.6.0 wants `ml-dsa` with default features; PS-267 or PS-241 relaxes the feature ban and the `clippy.toml` disallow then carries the rule) in reason (4) and conditions 1-2; `keccak` arrives with the dependency; the `ShakeReader` bound question in condition 3; a Reproduce block (vector URLs and SHA-256, OpenSSL commands, scratch manifest, `./dev` invocation; the durable reproduction is PS-265 condition 8); condition 10, what PS-265 needs |
-| 2026-10-23 | PS-264 (rework r2, TD-R-PS264) | 2.8 D-SIG condition 6: only paths that exist under the chosen features, checked with their `cfg` gates in `ml-dsa` 0.1.1, `signature` 3.0.0 and `crypto-common` 0.2.2, trait methods by the defining crate's path (`crypto_common::Generate::try_generate_from_rng`, `signature::…`), blanket-impl traits added; `generate` and `try_generate` (`getrandom` only) move to the PS-267/PS-241 change that relaxes the feature ban (conditions 1 and 2) |
-| 2026-10-23 | PS-264 (rework r3, QA) | 2.8 D-SIG "Reproduce": the publicly rerunnable steps before PS-265 (vector hashes, OpenSSL oracle, the graph and `cargo-deny` check as one `./dev` command, run again on 2026-10-23); the scratch-crate probe is kept studio-internal at `internal/spikes/PS264-mldsa-probe/` (source, case cutter, `./dev` command, cleanup; run from a clean copy); the durable public reproduction is PS-265 condition 8 |
-| 2026-10-23 | PS-265 (review SL-R-PS242) | 2.8 D-SIG conditions 1, 2 and 6 corrected: `crypto-common`'s `getrandom` is already unified on in `pigeon-crypto` through `libsignal-protocol` → `aes-gcm-siv` → `aead`, so `Generate::generate` and `try_generate` are reachable now; PS-265 lists them in `clippy.toml` with a negative control and in the source rule; the `ml-dsa` feature ban covers only `ml-dsa`'s own features, and the `clippy.toml` entries carry the rule from PS-265 on |
-| 2026-10-23 | PS-265 (security-lead decisions, SL-R-PS265) | 2.8 D-SIG: condition 8, the hedged sigGen group is verified rather than re-signed (condition 6 forbids `from_expanded`) and the signer is checked byte for byte against OpenSSL `hextest-entropy` on its real path; condition 6, the `from_seed` controls live in a feature-gated test target with no guard exemption, and `crypto_common::KeyInit::generate_key` is listed; condition 2, the stale sentence that the feature ban carries the rule until PS-267 or PS-241 is removed |
-| 2026-10-24 | PS-492 (TD-PS492) | 2.2 rows V6, V7 and V10: the strings and protocol id of ADR 0021 §2.10 and §2.12 (ADR 0001 [A21]); the two mailbox domains of the device auth key are marked retired |
-| 2026-10-24 | PS-495 (NE-PS495) | 2.2 row V10: the `/pigeon/mailbox/1` wire types exist in `pigeon_proto::mailbox_v1`; canonical-encoding rule inside a version; `/0` and `/1` coexist only during the move |
-| 2026-10-25 | PS-592 (CE-PS592) | 2.2 rows V5, V6 and V10: the two signing domains and the `/pigeon/mailbox/1` messages of ADR 0025 (device linking); new row V16 for the linking invitation's versions (the step-3 reply's version byte added after the security-lead review SL-R3). No rule of this ADR changes |
-| 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the condition "moves to Accepted only when the security lead approves card PS-227" is met by PS-227 Done. No rule of this ADR changes |
-| 2026-10-30 | PS-327 (technical-director) | 4.1 table: PQ-0 (PS-258) stays at M1 (user decision 2026-10-29); PQ-1 (PS-259) is assigned to M5, as the M1 scope review of 2026-10-24 moved it and as the cards on the board say. No rule or criterion changes |
-| 2026-10-31 | PS-811 (CE-PS811-r2; review SL-PS811) | 2.2 new row V17 for `pigeon.device-address.v1` (ADR 0011 §2.6, registered since ADR 0001 A13 but missing from this registry) and new row V18 for `pigeon.device-fingerprint.v1` (ADR 0001 §2.10, display only, version-skew rule); 2.3 class bullets name both. No rule of this ADR changes |
-| 2026-10-31 | PS-827 (ADR 0025 §2.6.8, ADR 0001 [A29]) | 2.2 row V6: the device-auth-key domain `pigeon.linking-confirm.v1`, the temporary device key's confirm of its intro queue |
-| 2026-11-01 | PS-864 (ADR 0021 §2.5, ADR 0001 [A30], user decision 2026-11-01) | 2.2 new row V20: the stored received-grant record is format 2, refused at decode before any AEAD when it is any other; pre-release, no migration |
-| 2026-11-01 | PS-480 (technical-director) | 2.2 new row V19 for the rendezvous blob version of ADR 0010 (§2.3.1, §2.3.4, §2.3.5): version byte in the AAD and the signed message, floor and newest 1, no negotiation, size budget. **O7 of ADR 0010 §2.4 confirmed by the technical director:** the values of ADR 0010 §2.3.1 (16 x 64 for `capabilities`, 8 x 128 for `client_addresses`, the ASCII alphabet, the separate field instead of a flag, no fallback to `addresses`, the blob version byte as the only version, the product shape, the refused address classes) are accepted as the security-lead decided them; checked against AG1 to AG9 and the budget (the fields of version 1 at their caps are 2 447 bytes against the 4 094-byte envelope cap, and the version byte is authenticated twice). ADR 0010 §2.3.1 and §2.4 (O7) now cite this row |
+| Q0 | Content confidentiality post-quantum for 1:1 (PQXDH + SPQR). Everything else classical. | **v1** |
+| Q1 | Content confidentiality post-quantum for communities (section 2.7; not built yet). | The communities work (milestone M6), behind a flag |
+| Q2 | Hybrid signatures, both required, on `IdentityDoc`, `DeviceList`, `Profile` and governance operations, with the ML-DSA-87 key derived from the seed and committed to by `AccountId` (section 10.6, [ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)); the MLS leaf stays Ed25519 (Track A) or XEdDSA-certified. | **v1** |
+| Q3 | An `AccountId` that commits to the post-quantum key: in v1 with Q2 (a decision; section 10.4). Still not planned: a PQ signature on the MLS leaf (suite `0x0051` class) and post-quantum authentication inside libsignal (the crypto-agility review of each gate, PQ-16, watches libsignal and OpenMLS upstream for both). Pigeon's own session binding gets a second, post-quantum signature by a per-device ML-DSA-87 key in milestone M2 (R3). | `AccountId` part **v1**; the per-device session signature milestone M2; the rest not planned |
+| Q4 | Classical-only forms retired. | Not planned; AG7, a decision-log row |
 
-## Appendix A. Probe 1: sizes and times of four OpenMLS suites
+**Stage Q0.** 1:1 chats use PQXDH with a Kyber prekey, then the Triple Ratchet with SPQR (section 2.6 fixes the prekey type and its wording; the type byte and its wire carrier are V8). Both are mandatory at the pin: no Kyber prekey, no session; SPQR `min_version` is V1. The prekey is ML-KEM-1024 of FIPS 203, key type `0x0A`, and the docs name it exactly so (2.10). A move to another KEM type is a pin bump and a change of the bundle parser (V8).
 
-```sh
-set -eu
-P=/tmp/td-ps227-probe
-rm -rf "$P"; mkdir -p "$P/src"
-cat > "$P/Cargo.toml" <<'TOML'
-[package]
-name = "td-ps227-probe"
-version = "0.0.0"
-edition = "2021"
-publish = false
+**Session floor.** Every session record Pigeon keeps or imports must have a current state established with PQXDH that carries the SPQR state: `SessionUsabilityRequirements::EstablishedWithPqxdh` and `Spqr`, judged by libsignal's `has_usable_sender_chain` (`crates/crypto/src/session/floor.rs`). A stored record below the floor is refused at import and never written. A pin bump re-reads `min_version` and the usability flags ([ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads)).
 
-[workspace]
+### 10.6 Dual signatures (stage Q2)
 
-[dependencies]
-openmls = { version = "=0.9.2", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_traits = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_rust_crypto = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_basic_credential = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+Decision (Q7): the records below carry **both** a classical (`XEdDSA`) and an ML-DSA-87 signature from v1, and verifiers **require both**. The reasons, and the rejected alternative of an optional second signature, are in ADR 0012 §2.8 and §7; the choice of parameter set (category 5) is in ADR 0012 §2.11.
 
-[profile.release]
-opt-level = 3
-TOML
-cat > "$P/src/main.rs" <<'RS'
-use openmls::prelude::tls_codec::Serialize as _;
-use openmls::prelude::*;
-use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
-use std::time::Instant;
+- **Which records.** `IdentityDoc`, `DeviceList` and `Profile`, then the governance operations (not built yet; their design is not published yet). `HandleEntry` too, entries and withdrawals (built: the record in `crates/proto/src/handle_entry.rs`, its signatures in `crates/crypto/src/identity_records/handle_entry.rs`, its store and wire path in [ADR 0030](0030-usernames.md)): it is signed under `pigeon.handle-entry.v1` by both identity keys; it carries the 2 592-byte ML-DSA-87 key inside the signed bytes and no `pq_key_hash` field, so the verifier computes `pq_key_hash` from the carried key and there is one encoding; its refusal order is the `IdentityDoc` order below, with the `AccountId` checked before any signature. The sealed rendezvous (IPNS) record stays as ADR 0010 has it. The MLS binding certificate keeps its v1 layout; its v2 (PQ-9) hashes the PQ signature key. The device authentication keys (mailbox proofs, V6) stay `XEdDSA`.
+- **Domains.** `pigeon.identity-doc.v2`, `pigeon.device-list.v2` and `pigeon.profile.v2` (in code, `crates/proto/src/identity_records.rs`; their retired `.v1` strings were dual-signed too, V5), `pigeon.handle-entry.v1` (in code, `crates/proto/src/handle_entry.rs`) and `pigeon.governance-op.v1` (registered, not yet in code, `DESIGNED_NOT_YET_IN_CODE` in `crates/proto/src/signing_domains.rs`) are dual-signed from their first version. The signed bytes are the same `domain || fields` for both signatures ([ADR 0011, Signed bytes, wire form and the receiver order](0011-identity-signing-domains.md#signed-bytes-wire-form-and-the-receiver-order)); a record carries two signature fields and a verifier accepts it only if both verify. A record with one signature, or with a malformed second one, is refused (the strip attack of section 10.3).
+- **The ML-DSA-87 key.** Derived from the seed with the label `pigeon.identity-pq.v2` (21 ASCII bytes): ξ = HKDF-SHA-256(seed, label, 32), the 32-byte seed of FIPS 204 key generation, so every device and a recovery derive the same key ([ADR 0001 section 2.4.1](0001-seed-and-identity-derivation.md#241-derivation-and-known-answers)). Its public key is **2 592 bytes** and a field of `IdentityDoc`, inside the signed bytes; a signature is **4 627 bytes**. The `AccountId` commits to it ([ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)): `pq_key_hash = SHA-256("pigeon.identity-pq-key-hash.v1" || 0x87 || public key)` over 2 623 bytes, and `AccountId = SHA-256("pigeon.account-id.v2" || identity_public_key || 0x87 || pq_key_hash)` over 86 bytes. `0x87` is the key kind byte `K_MLDSA87`. The label `pigeon.identity-pq.v1` of the retired ML-DSA-65 key is withdrawn and never derived again ([ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4)).
+- **Refusal order of an `IdentityDoc`, node and client.** The full order is "Wire form and canonical rebuild" in [ADR 0011, Signed bytes, wire form and the receiver order](0011-identity-signing-domains.md#signed-bytes-wire-form-and-the-receiver-order). The point for this section: the exact lengths of the ML-DSA-87 key (2 592 bytes) and signature (4 627 bytes), the canonical classical key, `pq_key_hash` (2 623 bytes, 42 SHA-256 blocks with padding) and the `AccountId` recomputed (86 bytes, 2 blocks) and compared with the record's `account_id` all come before the `XEdDSA` and the ML-DSA-87 verifications, so a record whose keys do not hash to its account costs no signature verification. `pq_key_hash` is computed once per verified record or contact load and cached by the caller.
+- **Signing.** `sign_randomized` with the ASCII domain as the FIPS 204 context string (at most 255 bytes). The `Signer::sign` trait method is deterministic with an empty context and is never used. The signing randomness follows ADR 0013 (section 10.7 condition 7).
+- **The pin.** A contact that saw the PQ key under a verified record pins it. **A verifier that has pinned a PQ key for an account refuses any different PQ key for that account**, with `PinnedKeyChanged` (`RecordError`), before any signature work. Under the `AccountId` commitment this is implied before the pin is read: a record with another PQ key does not hash to the pinned account and is refused at the `AccountId` step, so the pin is defence in depth, and a first sight is not open to a foreign PQ key (a record with the victim's real classical key and a PQ key of the attacker's own hashes to another account). The key is a deterministic function of the seed under `pigeon.identity-pq.v2`, so a legitimate change does not exist under that label; a different key needs a new label and is another `AccountId`, that is a new account (section 10.4), never an in-place replacement.
+- **Proof of an identity conflict**. The rules are in [ADR 0011, Which keys verify](0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule). It is the one accepted exception to "a verifier accepts a record only if both signatures verify": the ML-DSA-87 signature of the conflicting record is not checked, because its key is the one in question. The proof never accepts the record, never yields a key to verify with or to pin, and never replaces the pin. Under the `AccountId` commitment the proof is a separate, classical-only reader (it never goes through the verifier that refuses the record at the `AccountId` step) with these steps: the record's `account_id` equals the pinned `AccountId`; its identity key bytes equal the pinned classical key; its PQ key has the exact length 2 592 and differs from the pinned one; then the `XEdDSA` signature over the decoded values (the rules are in [ADR 0011, Which keys verify](0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule)). What it proves is that the pinned classical key signed a conflicting PQ key, that is, that this classical key is broken (a key leak or a quantum attacker), so every session it authenticated is suspect (ADR 0012 F5); the conversation stays blocked and nothing is re-pinned (a decision: an alert-only mode would keep open a conversation that a key known to be broken authenticates). It costs at most one `XEdDSA` check, and none when the record is refused before the signature.
+- **A signer refuses a PQ key not paired with its identity key.** The ML-DSA-87 key carries the serialized identity public key (33 bytes) that its own derivation computes from the same seed bytes; `RecordSigner::new` compares it with its identity key before the PQ public key is expanded, and `dual_sign` before the domain check, and both refuse a pair of two seeds (`UnpairedIdentityKeys`) before any signature, so no product path signs a record with a PQ key the account never had. The test-only signers of a conflicting record (`RecordSigner::conflicting_identity_doc_for_tests`, `RecordSigner::conflicting_device_list_for_tests` and the crate-private `dual_sign_unpaired`) exist only under `cfg(any(test, feature = "test-support"))`, with two locks today and a third planned: the feature comes only from dev-dependencies, so no product manifest enables it (`Rule::CryptoTestSupport`); `tools/dev/product-artifact-check.sh` scans the artifacts of the `pigeon-node` and `pigeon-cli` builds and refuses one that carries a symbol of theirs (`PAC_MARKERS`); and a closed caller list on the clippy ban list (planned, not built yet; until it lands the first two locks keep the signers out of every product build).
+- **No panic on network input.** Lengths are checked before any decode, and the verifier is fuzzed with malformed keys and signatures.
+- **Sizes against this specification.** `IdentityDoc` carries the 2 592-byte key and the 4 627-byte signature; `DeviceList`, `Profile` (on every update) and a governance operation carry one more 4 627-byte signature each. An `IdentityDoc` with an 8-byte network id is 7 374 bytes and its exact maximum at 64 network ids is 23 876 bytes, 28 247 with capabilities and extensions at their caps (bounded by `MAX_IDENTITY_DOC_ENCODED`, derived from the field limits in `crates/proto/src/identity_records/limits.rs`, so it follows the constants); a `DeviceList` of two devices is 4 816 bytes. The limit that applies is the 65 520-byte record cap of [ADR 0011, Fields and caps](0011-identity-signing-domains.md#fields-and-caps) (`MAX_RECORD_BYTES`; the largest `DeviceList` is about 51.9 KiB, so it fits); the other limits of this specification do not apply to these records (the mailbox buckets carry messages, the MLS credential cap concerns leaves). A `HandleEntry` is at most 7 646 bytes of fields, under the same record cap; a name key holds at most 32 of them, about 245 KB, read in pages of at most 8 records under the 64 KiB control-plane cap ([ADR 0030](0030-usernames.md) sections 2.2 and 2.4). On a node, handle entries together take at most a share of the node's quota (`--max-handle-share-percent` of `--max-total-bytes`, [ADR 0030 section 2.2](0030-usernames.md#22-the-store)), a value of the validated config: over it a new entry is refused and a held one is never evicted. A record that replaces the same account's record under the same key is still accepted, because it has the same name and network id and so takes no extra room; this keeps renewals and withdrawals working when the share is full. One account holds at most `max_handle_records_per_account` records in a network on a node (default 192, a value of the validated config), withdrawals included (built, [ADR 0030 section 2.2](0030-usernames.md#22-the-store)). Any record cap stays at or above these sizes.
+- **Per-leaf credentials stay small.** The MLS binding certificate v2 (PQ-9) carries only a 32-byte hash of the PQ key, never a 4 627-byte signature per leaf: a Welcome carries one certificate per existing leaf (the certificate design is not published yet). The hash gives a post-quantum root to chain to; it does not authenticate the leaf, so the certificate stays classical until PQ-16 finds a post-quantum signature suite (threat model §2.12).
+- **Not given.** Libsignal sessions still authenticate by the classical identity key, and the session binding by the classical device authentication key ([ADR 0011, The bound reply session CB1](0011-identity-signing-domains.md#the-bound-reply-session-cb1)), until the per-device ML-DSA-87 signature of R3 is built (planned for milestone M2); the dual signatures protect the records, not the sessions. The `AccountId` commitment closes the first sight of a foreign PQ key on every path anchored by an `AccountId` and puts the PQ key into the safety number ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps), "Verification"), but it does not make sessions post-quantum authenticated: an active attacker with a quantum computer still impersonates a listed device (ADR 0012 §2.6, R3; threat model §2.12). PQ-18 keeps only the part of its scope that the commitment does not cover.
 
-fn cred_and_signer(cs: Ciphersuite, p: &OpenMlsRustCrypto) -> (CredentialWithKey, SignatureKeyPair) {
-    let s = SignatureKeyPair::new(cs.signature_algorithm()).unwrap();
-    s.store(p.storage()).unwrap();
-    // 152 bytes: the size of the ADR 0006 binding certificate (content irrelevant to sizes).
-    let cwk = CredentialWithKey {
-        credential: BasicCredential::new(vec![0x42; 152]).into(),
-        signature_key: s.to_public_vec().into(),
-    };
-    (cwk, s)
-}
+### 10.7 The ML-DSA implementation: RustCrypto `ml-dsa` `=0.1.1`
 
-fn welcome_body(m: MlsMessageIn) -> Welcome {
-    match m.extract() {
-        MlsMessageBodyIn::Welcome(w) => w,
-        _ => panic!("expected a Welcome"),
-    }
-}
+Decision D-SIG: the one ML-DSA implementation is RustCrypto `ml-dsa`, pinned `=0.1.1`, with `shake` `=0.1.0` to turn on the wiping of the SHAKE state. Neither candidate has an independent audit; the reasons are in ADR 0012 §2.8. These conditions are in force; each one is enforced by the code named in it.
 
-fn run(cs: Ciphersuite, n: usize) {
-    let creator = OpenMlsRustCrypto::default();
-    let (ccred, csigner) = cred_and_signer(cs, &creator);
-    let cfg = MlsGroupCreateConfig::builder().ciphersuite(cs).use_ratchet_tree_extension(true).build();
-    let t = Instant::now();
-    let mut g = MlsGroup::new(&creator, &csigner, &cfg, ccred).unwrap();
-    let create_us = t.elapsed().as_micros();
-    let shared = OpenMlsRustCrypto::default();
-    let mut kps = Vec::with_capacity(n);
-    let mut first = None;
-    let mut kp_len = 0;
-    let mut sig_pub = 0;
-    let t = Instant::now();
-    for i in 0..n {
-        let (cwk, s) = cred_and_signer(cs, &shared);
-        if i == 0 { sig_pub = s.to_public_vec().len(); }
-        let kp = KeyPackage::builder().build(cs, &shared, &s, cwk).unwrap();
-        if i == 0 {
-            kp_len = kp.key_package().tls_serialize_detached().unwrap().len();
-            first = Some((s, kp.key_package().clone()));
-        }
-        kps.push(kp.key_package().clone());
-    }
-    let kp_us = t.elapsed().as_micros() / n as u128;
-    let t = Instant::now();
-    let (commit, welcome, _) = g.add_members(&creator, &csigner, &kps).unwrap();
-    g.merge_pending_commit(&creator).unwrap();
-    let add_ms = t.elapsed().as_millis();
-    let commit_len = commit.tls_serialize_detached().unwrap().len();
-    let welcome_len = welcome.tls_serialize_detached().unwrap().len();
-    let tree_len = g.export_ratchet_tree().tls_serialize_detached().unwrap().len();
-    // Joiner: the first member processes the Welcome (its private key material is in `shared`).
-    let t = Instant::now();
-    let w: MlsMessageIn = welcome.into();
-    let staged = StagedWelcome::new_from_welcome(&shared, cfg.join_config(), welcome_body(w), None);
-    let join_ms = match staged {
-        Ok(s) => { let _g = s.into_group(&shared); t.elapsed().as_millis() as i128 }
-        Err(e) => { eprintln!("join failed: {e:?}"); -1 }
-    };
-    let _ = first;
-    let t = Instant::now();
-    let upd = g.self_update(&creator, &csigner, LeafNodeParameters::default()).unwrap().into_commit();
-    g.merge_pending_commit(&creator).unwrap();
-    let upd_us = t.elapsed().as_micros();
-    let upd_len = upd.tls_serialize_detached().unwrap().len();
-    println!("PROBE|{cs:?}|0x{:04x}|N={n}|sigpub={sig_pub}|keypackage={kp_len}|kp_build_us={kp_us}|create_us={create_us}|add_commit={commit_len}|welcome={welcome_len}|tree={tree_len}|add_ms={add_ms}|join_ms={join_ms}|selfupdate_commit={upd_len}|selfupdate_us={upd_us}", u16::from(cs));
-}
+1. **Dependencies, in `crates/crypto` only** (workspace `Cargo.toml`): `ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }` and `shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }` (feature unification, as `hmac` is used for `hkdf`). Never the `getrandom` feature (it adds `crypto_common::Generate::generate` and `try_generate`, an OS draw through `getrandom::SysRng` outside [ADR 0013 section 3.6](0013-randomness.md#36-generator-failure-aborts-the-process-decision-d5)) and never `pkcs8`. In this graph `crypto-common`'s `getrandom` feature is already on, independently of `ml-dsa`'s features (`libsignal-protocol` → `aes-gcm-siv` → `aead` `getrandom` → `crypto-common` `getrandom`), so `generate` and `try_generate` are reachable in `pigeon-crypto`; condition 6 lists them. The lock keeps `ctutils` at 0.4.4 or above (RUSTSEC-2026-0385), `cmov` at 0.5.4 or above (GHSA-3rjw-m598-pq24) and `keccak` at 0.1.6 or above (RUSTSEC-2026-0012). **Track A conflict:** `openmls_rust_crypto` 0.6.0 depends on `ml-dsa` 0.1.0 with its default features (`alloc`, `getrandom`, `pkcs8`); when it enters the root lock, Cargo unifies the features and `pigeon-crypto`'s `ml-dsa` also gets `getrandom` and `pkcs8`.
+2. **`cargo-deny`** (`deny.toml`): no `bans.skip` and no advisory ignore are needed. `[[bans.features]] crate = "ml-dsa", deny = ["default", "getrandom", "pkcs8"]` and `[[bans.deny]] crate = "libcrux-ml-dsa"` (a change that needs libcrux revisits it; it would bring six duplicate crates). The feature ban acts on `ml-dsa`'s own features; it cannot keep `crypto-common`'s `getrandom` off. The rule "no OS draw by `ml-dsa` outside [ADR 0013 section 3.6](0013-randomness.md#36-generator-failure-aborts-the-process-decision-d5)" is therefore carried by the `clippy.toml` entries of condition 6. The ban turns `just deny` red the day `openmls_rust_crypto` enters the root lock; the change that brings it (PQ-8 if the spike puts it in the root lock, otherwise the OpenMLS provider work) relaxes the ban in the same change and keeps every entry of condition 6. The negative controls are `tools/guards/tests/deny_ml_dsa_bans.rs`.
+3. **The wrapper** `IdentityPqKey` (`crates/crypto/src/identity_pq.rs`) holds only ξ (32 bytes, derived under `pigeon.identity-pq.v2`) in a zeroizing field. It has no `Clone`, `Copy`, `Debug`, `Display`, `Serialize` or bytes getter, with one `trybuild` compile-fail test per trait and a zeroize test bound to the field's real type. Per use it builds `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)` (not `from_seed`: the randomness guard refuses that name in `pigeon-crypto` and accepts no allow comment there), signs, and drops it at the end of the call. Neither `ml_dsa::SigningKey` nor `ExpandedSigningKey` appears in a public signature (public-surface test). The `zeroize` features of `ml-dsa` and `shake` are proven on by compile-time bounds `T: ZeroizeOnDrop` for `ml_dsa::SigningKey<MlDsa87>`, `ml_dsa::ExpandedSigningKey<MlDsa87>` and `shake::Shake256` (the product parameter set, not 65): those marker impls exist only under the same `cfg(feature = "zeroize")` as the wiping `Drop` bodies, so the bound shows the feature is on, and the wiping itself rests on reading those bodies, which every bump of the pin repeats. The squeezing state (`shake::Shake256Reader`) has a wiping `Drop` under the same `cfg` but no `ZeroizeOnDrop` impl in `shake` 0.1.0, so the `Shake256` bound proves the feature for both; if a later `shake` adds the impl, the test adds `Shake256Reader` to the bounds. The expanded ML-DSA-87 signing key is larger than the ML-DSA-65 one and lives for one call; a wasm32 sign and verify test (`an_ml_dsa_87_sign_and_verify_fits_the_wasm32_stack`) proves that the stack fits.
+4. **Signing:** `key.expanded_key().sign_randomized(message, domain_ascii, &mut rng)`, where `rng` is a crate-private one-shot type implementing `ml_dsa::signature::rand_core::{TryRng, TryCryptoRng}` that holds one 32-byte block drawn through the [ADR 0013 section 3.6](0013-randomness.md#36-generator-failure-aborts-the-process-decision-d5) aborting draw path (an all-zero block is refused like `R`, [ADR 0013 section 3.7](0013-randomness.md#37-start-up-health-check-decision-d6)) and refuses any other request with an error. No direct `rand_core` 0.10 dependency is needed: the traits are re-exported. The `#[doc(hidden)]` `expanded_key()` is accepted under the `=` pin; a bump re-checks it, and the ACVP and frozen vectors catch a change of behaviour.
+5. **Verification:** exact lengths before any decode (`EncodedVerifyingKey::<MlDsa87>::try_from`, the 2 592-byte key; `Signature::<MlDsa87>::try_from`, the 4 627-byte signature, which refuses non-canonical hints and an out-of-range z; the hint is the last ω + k = 75 + 8 = 83 bytes, FIPS 204 table 2), then `verify_with_context(message, domain_ascii, &signature)`. Every 2 592-byte string decodes to exactly one key (t1 is packed 10 bits per coefficient, all values valid), so a pinned key is compared byte for byte.
+6. **Forbidden calls.** `crates/crypto/clippy.toml` disallows, each with a negative control in `examples/` and no `allow-invalid`: the `ml-dsa` inherent methods other than the allowed API (`expanded_key`, `sign_randomized`, `verify_with_context`, `encode`, `decode`); every `signature` trait method that signs or verifies with an empty context, a caller-chosen μ or a caller RNG (including the blanket and async forms); and `crypto_common::KeyExport::to_bytes` (returns the seed by copy), `Generate::{generate, try_generate, generate_from_rng, try_generate_from_rng}` and `KeyInit::generate_key`. The list is `crates/crypto/clippy.toml` and the shared ban list `tools/guards/clippy-bans.toml`; every path was checked against the pinned sources (`ml-dsa` 0.1.1, `signature` 3.0.0, `crypto-common` 0.2.2) with its `cfg` gate, and Clippy's own report of an unreachable path, which `tests/clippy_disallowed.rs` turns into a failure, is the final check of each one. The two `from_seed` controls live in a test target, `crates/crypto/tests/forbidden_ml_dsa_seed_calls.rs`, compiled out without the `lint-negative-controls` feature, because the randomness guard refuses the name `from_seed` in every non-test file of `pigeon-crypto` (example roots included) and accepts no allow comment; the guard gets no exemption. The source rule of `crates/crypto/tests/it/source_rules/generators.rs` refuses the trait name `Generate` and `try_generate` and, parsing every file with `syn` (nested modules and blocks, groups and `::` roots included), **every glob import under `ml_dsa`, `crypto_common` and `signature`** and any rename of those three crates (`use … as`, `extern crate … as`, raw identifiers).
+7. **ADR 0013 compliance:** the ML-DSA signing randomness `rnd` (32 bytes, drawn by `pigeon-crypto` through the aborting path and handed to `sign_randomized`; OS; hedged by FIPS 204 itself, ρ″ = H(K ‖ rnd ‖ μ)) has its row in [ADR 0013 section 3.3](0013-randomness.md#33-inventory-every-random-value-with-a-security-role).
+8. **Vectors and oracles** (`crates/crypto/tests/vectors/ml_dsa_87/`): every ML-DSA-87 case of the three NIST ACVP files at ACVP-Server commit `975de31eb83d87039ec88934fdc47d8c312b892d` (keyGen 25 cases, sigVer 15 of the external pure group, the hedged external pure sigGen group), committed with their source commit and SHA-256 (`cut_acvp.py`); the `pigeon.identity-pq.v2` known-answer vector; and one frozen signature per record domain checked against OpenSSL 3.5 or later (`openssl_frozen.txt`; OpenSSL 4.1.0 signatures made with a fixed `hextest-entropy`, so the signer is checked byte for byte on its real path; the same file freezes the ML-DSA-87 public key of each ADR 0001 vector seed, the input of the `AccountId` vectors of [ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)). The hedged sigGen group is checked by verifying its 15 ACVP signatures with the pinned verifier (each verifies, a changed byte does not), not by re-signing: the group gives only the expanded secret key, and building a signer from it needs `ExpandedSigningKey::from_expanded`, which condition 6 forbids in every target. `libcrux-ml-dsa` stays an oracle for one-off probes only: as a dev-dependency it would bring the six duplicates into the lock.
+9. **Residual risk, accepted (low):** the unwiped stack intermediates of `ml-dsa` 0.1.1 (ADR 0012 R8).
+10. **Pin bumps.** The checklist of [ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads) points here for `ml-dsa` and `shake`. On every bump: re-read the zeroizing `Drop` bodies and their `cfg` (condition 3), whether `ShakeReader` gained a `ZeroizeOnDrop` impl, the `#[doc(hidden)]` status of `expanded_key()` (condition 4), the names on the shared clippy ban list (condition 6; the `ml_dsa`, `signature` and `crypto_common` entries and the five `argon2` and `password_hash` method entries of [ADR 0002 section 2.4.1](0002-password-kdf.md#241-the-derivation-sequence) are marked `pinned`), and the advisories; then rerun the ACVP and OpenSSL vectors. The exact-version pin table `REVIEWED_PINS` in `tools/guards/src/lockfile/pins.rs` has a row for `ml-dsa`, `signature`, `crypto-common`, `argon2` and `password-hash` (and, ahead of their entry sets, for `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`, `web-sys` and `libsignal-protocol`): `Rule::ClippyBans` (`just guards`) fails on any other locked version, so a bump cannot land until the reader has read the new methods against the entries and changed the row. Adding `shake*`, `keccak` and `module-lattice` to the guard's crypto library patterns is planned work.
 
-fn main() {
-    let suites = [
-        Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
-        Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519,
-        Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44,
-        Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
-    ];
-    for cs in suites {
-        for n in [1usize, 100, 1000] {
-            run(cs, n);
-        }
-    }
-}
-RS
-cd "$P"
-export CARGO_TARGET_DIR=/tmp/td-ps227-target CARGO_BUILD_JOBS=2
-cargo run --release 2>&1
-```
+### 10.8 Decision rows of crypto agility
 
-## Appendix B. Probe 2: steady-state commits and primitive timings
+The rows of the decision table of the project decisions about crypto agility, the post-quantum prekey, the identity
+change of a pinned contact and the pre-release amendment, as the table states them. The rules and values they cite
+are in 10.1 to 10.7.
 
-```sh
-set -eu
-P=/tmp/td-ps227-probe2
-rm -rf "$P"; mkdir -p "$P/src"
-cat > "$P/Cargo.toml" <<'TOML'
-[package]
-name = "td-ps227-probe2"
-version = "0.0.0"
-edition = "2021"
-publish = false
-
-[workspace]
-
-[dependencies]
-openmls = { version = "=0.9.2", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_traits = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_rust_crypto = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_basic_credential = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-ml-dsa = "=0.1.1"
-slh-dsa = "=0.2.0-rc.5"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
-libcrux-ml-kem = { version = "=0.0.10", default-features = false, features = ["mlkem768", "mlkem1024"] }
-rand = "0.9"
-rand010 = { package = "rand", version = "0.10" }
-
-[profile.release]
-opt-level = 3
-TOML
-cat > "$P/src/main.rs" <<'RS'
-use openmls::prelude::tls_codec::Serialize as _;
-use openmls::prelude::*;
-use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
-use std::time::Instant;
-
-fn cwk(cs: Ciphersuite, p: &OpenMlsRustCrypto) -> (CredentialWithKey, SignatureKeyPair) {
-    let s = SignatureKeyPair::new(cs.signature_algorithm()).unwrap();
-    s.store(p.storage()).unwrap();
-    let c = CredentialWithKey {
-        credential: BasicCredential::new(vec![0x42; 152]).into(),
-        signature_key: s.to_public_vec().into(),
-    };
-    (c, s)
-}
-
-fn welcome_body(m: MlsMessageIn) -> Welcome {
-    match m.extract() {
-        MlsMessageBodyIn::Welcome(w) => w,
-        _ => panic!("expected a Welcome"),
-    }
-}
-
-fn apply(g: &mut MlsGroup, p: &OpenMlsRustCrypto, m: &MlsMessageOut) {
-    let m: MlsMessageIn = m.clone().into();
-    let pm = g.process_message(p, m.try_into_protocol_message().unwrap()).unwrap();
-    if let ProcessedMessageContent::StagedCommitMessage(sc) = pm.into_content() {
-        g.merge_staged_commit(p, *sc).unwrap();
-    }
-}
-
-/// Real members join one by one; each commits once after joining (same method as spike S4).
-fn steady(cs: Ciphersuite, n: usize) {
-    let cfg = MlsGroupCreateConfig::builder().ciphersuite(cs).use_ratchet_tree_extension(true).build();
-    let mut ms: Vec<(OpenMlsRustCrypto, SignatureKeyPair, MlsGroup)> = Vec::new();
-    for i in 0..n {
-        let p = OpenMlsRustCrypto::default();
-        let (c, s) = cwk(cs, &p);
-        if i == 0 {
-            let g = MlsGroup::new(&p, &s, &cfg, c).unwrap();
-            ms.push((p, s, g));
-            continue;
-        }
-        let kp = KeyPackage::builder().build(cs, &p, &s, c).unwrap();
-        let (commit, welcome, _) = {
-            let (p0, s0, g0) = &mut ms[0];
-            let r = g0.add_members(&*p0, &*s0, std::slice::from_ref(kp.key_package())).unwrap();
-            g0.merge_pending_commit(&*p0).unwrap();
-            r
-        };
-        for (pj, _, gj) in ms.iter_mut().skip(1) {
-            apply(gj, pj, &commit);
-        }
-        let w: MlsMessageIn = welcome.into();
-        let mut g = StagedWelcome::new_from_welcome(&p, cfg.join_config(), welcome_body(w), None).unwrap().into_group(&p).unwrap();
-        let upd = g.self_update(&p, &s, LeafNodeParameters::default()).unwrap().into_commit();
-        g.merge_pending_commit(&p).unwrap();
-        for (pj, _, gj) in ms.iter_mut() {
-            apply(gj, pj, &upd);
-        }
-        ms.push((p, s, g));
-    }
-    let (p0, s0, g0) = &mut ms[0];
-    let t = Instant::now();
-    let c0 = g0.self_update(&*p0, &*s0, LeafNodeParameters::default()).unwrap().into_commit();
-    let create_us = t.elapsed().as_micros();
-    let sz = c0.tls_serialize_detached().unwrap().len();
-    g0.merge_pending_commit(&*p0).unwrap();
-    let tree = g0.export_ratchet_tree().tls_serialize_detached().unwrap().len();
-    // Receive cost: another member processes the commit.
-    let (p1, _, g1) = &mut ms[1];
-    let t = Instant::now();
-    apply(g1, p1, &c0);
-    let recv_us = t.elapsed().as_micros();
-    println!("STEADY|{cs:?}|0x{:04x}|N={n}|self_update_commit={sz}|create_us={create_us}|process_us={recv_us}|ratchet_tree={tree}", u16::from(cs));
-}
-
-fn time<F: FnMut()>(iters: u32, mut f: F) -> u128 {
-    let t = Instant::now();
-    for _ in 0..iters { f(); }
-    t.elapsed().as_nanos() / u128::from(iters)
-}
-
-fn prim() {
-    use ml_dsa::{Signer, Verifier};
-    macro_rules! mldsa {
-        ($name:expr, $P:ty) => {{
-            let seed: ml_dsa::Seed = Default::default();
-            let k = ml_dsa::SigningKey::<$P>::from_seed(&seed);
-            let msg = [7u8; 64];
-            let sig = k.sign(&msg);
-            let vk = ml_dsa::Keypair::verifying_key(&k);
-            let pk = vk.encode();
-            let sg = sig.encode();
-            let keygen = time(50, || { let _ = ml_dsa::SigningKey::<$P>::from_seed(&seed); });
-            let sign = time(200, || { let _ = k.sign(&msg); });
-            let verify = time(200, || { assert!(vk.verify(&msg, &sig).is_ok()); });
-            println!("PRIM|{}|pk={}|sig={}|keygen_us={}|sign_us={}|verify_us={}", $name, pk.len(), sg.len(), keygen/1000, sign/1000, verify/1000);
-        }};
-    }
-    mldsa!("ML-DSA-44", ml_dsa::MlDsa44);
-    mldsa!("ML-DSA-65", ml_dsa::MlDsa65);
-    mldsa!("ML-DSA-87", ml_dsa::MlDsa87);
-
-    {
-        use ed25519_dalek::{Signer as _, Verifier as _};
-        let mut rng = rand::rng();
-        let mut sk_bytes = [0u8; 32];
-        rand::Rng::fill(&mut rng, &mut sk_bytes);
-        let sk = ed25519_dalek::SigningKey::from_bytes(&sk_bytes);
-        let vk = sk.verifying_key();
-        let msg = [7u8; 64];
-        let sig = sk.sign(&msg);
-        let sign = time(2000, || { let _ = sk.sign(&msg); });
-        let verify = time(2000, || { assert!(vk.verify(&msg, &sig).is_ok()); });
-        println!("PRIM|Ed25519|pk=32|sig=64|sign_us={}|verify_us={}", sign/1000, verify/1000);
-    }
-
-    {
-        use slh_dsa::signature::{Keypair, Signer, Verifier};
-        macro_rules! slh {
-            ($name:expr, $P:ty, $iters:expr) => {{
-                let mut rng = rand010::rng();
-                let sk = slh_dsa::SigningKey::<$P>::new(&mut rng);
-                let vk = sk.verifying_key();
-                let msg = [7u8; 64];
-                let sig = sk.try_sign(&msg).unwrap();
-                let sign = time($iters, || { let _ = sk.try_sign(&msg).unwrap(); });
-                let verify = time(50, || { assert!(vk.verify(&msg, &sig).is_ok()); });
-                println!("PRIM|{}|pk={}|sig={}|sign_us={}|verify_us={}", $name, vk.to_bytes().len(), sig.to_bytes().len(), sign/1000, verify/1000);
-            }};
-        }
-        slh!("SLH-DSA-SHA2-128s", slh_dsa::Sha2_128s, 3);
-        slh!("SLH-DSA-SHA2-128f", slh_dsa::Sha2_128f, 10);
-    }
-
-    {
-        let mut rng = rand::rng();
-        macro_rules! kem {
-            ($name:expr, $m:ident) => {{
-                let rnd: [u8; 64] = rand::Rng::random(&mut rng);
-                let kp = libcrux_ml_kem::$m::generate_key_pair(rnd);
-                let e: [u8; 32] = rand::Rng::random(&mut rng);
-                let (ct, _ss) = libcrux_ml_kem::$m::encapsulate(kp.public_key(), e);
-                let keygen = time(500, || { let _ = libcrux_ml_kem::$m::generate_key_pair(rnd); });
-                let enc = time(500, || { let _ = libcrux_ml_kem::$m::encapsulate(kp.public_key(), e); });
-                let dec = time(500, || { let _ = libcrux_ml_kem::$m::decapsulate(kp.private_key(), &ct); });
-                println!("PRIM|{}|ek={}|ct={}|keygen_us={}|encaps_us={}|decaps_us={}", $name, kp.public_key().as_slice().len(), ct.as_slice().len(), keygen/1000, enc/1000, dec/1000);
-            }};
-        }
-        kem!("ML-KEM-768 (libcrux-ml-kem 0.0.10)", mlkem768);
-        kem!("ML-KEM-1024 (libcrux-ml-kem 0.0.10)", mlkem1024);
-    }
-}
-
-fn main() {
-    prim();
-    for cs in [
-        Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
-        Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519,
-        Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
-    ] {
-        for n in [16usize, 64, 128] {
-            steady(cs, n);
-        }
-    }
-}
-RS
-cd "$P"
-export CARGO_TARGET_DIR=/tmp/td-ps227-target CARGO_BUILD_JOBS=2
-cargo run --release 2>&1
-```
+| Topic | Decision |
+|---|---|
+| Crypto for 1:1 | libsignal (`libsignal-protocol`): PQXDH with an ML-KEM-1024 prekey (FIPS 203, key type `0x0A`, libsignal cargo feature `mlkem1024`; the round-3 Kyber1024 type `0x08` is refused), Triple Ratchet (Double Ratchet plus SPQR), fingerprints. Small groups do not use it: they use MLS like communities; they are not built yet and their design is not published yet |
+| Crypto agility and post-quantum roadmap (ADR 0012; a decision: communities get a post-quantum alternative even without an official suite) | Nine rules (AG1 to AG9) for every versioned construction, with a registry of them (section 10.1, section 10.2): the version sits inside the authenticated bytes, every verifier has a floor, negotiation is never unauthenticated, a format ratchet refuses a lower version for a subject once a higher one was seen, a new asymmetric family enters as a hybrid, and every version has a frozen vector and a downgrade test. Only a change of the identity key type or derivation, of the `AccountId` construction, or of the seed format forces a new account; the identity root is post-quantum: `AccountId` commits to the ML-DSA-87 identity key (row "`AccountId` commits to the ML-DSA-87 identity key" below; [ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)), while libsignal sessions stay classical-authenticated. **1:1** is post-quantum for confidentiality at the pin: PQXDH with ML-KEM-1024 of FIPS 203 (key type `0x0A`) and the Triple Ratchet (Double Ratchet plus SPQR). **Communities are not post-quantum in v1.** Target for them: the OpenMLS hybrid suite (ML-KEM-768 + X25519) behind the cargo feature `draft-ietf-mls-pq-ciphersuites`, off by default, under six gates; fallback, specified as a custom construction flagged for security review (threat model section 3): a post-quantum PSK injected into the MLS key schedule with an ML-KEM sidecar per joiner; it is a creation-time property of the community (an existing classical community moves in only by ReInit). **Signatures (Q7): dual signatures in v1.** `IdentityDoc`, `DeviceList` and `Profile`, then governance operations, carry a classical (XEdDSA) and an ML-DSA-87 signature from v1 and verifiers require both; the ML-DSA key is derived from the seed and committed to by `AccountId`; `HandleEntry` is dual-signed too (built); the IPNS record stays classical; the choice of the ML-DSA implementation is decision D-SIG (ADR 0012 §2.8): RustCrypto `ml-dsa` pinned `=0.1.1` (unaudited, like the alternative; no open advisory), chosen over `libcrux-ml-dsa` 0.0.11 because it wipes its secret state and adds no duplicate crate; checked on NIST ACVP vectors and against OpenSSL 3.6.3. Measured costs: a hybrid KeyPackage is 6.3 times, a steady commit 13.6 times and a Welcome 5.6 times larger than ciphersuite 0x0001. The history key needs no change (256-bit symmetric). ADR 0012 is Accepted; further decisions: coexistence windows (local formats readable 24 months, network objects their lifetime plus 30 days, protocol ids 180 days); no successor statement in v1; PQ rekey on removal on by default, capped at 1 000 remaining members (above the cap the setting text says removed members are not excluded against a future quantum attacker; until tree-by-reference exists the 256 KiB Welcome limit is reached at about 126 members); also decided: provisional OpenMLS code points Pigeon-internal only (allow-list, exit by ReInit), ML-KEM-1024 through libsignal for Track B |
+| ML-KEM-1024 prekey | [ADR 0025 section 9.2](0025-device-linking-bundle.md#92-the-bundle-and-what-is-signed) and [ADR 0025 section 9.5](0025-device-linking-bundle.md#95-the-node) (linking offset 176, structure step) and [ADR 0011, Why no domain collides](0011-identity-signing-domains.md#why-no-domain-collides-the-check-in-full) (b) state it: the Kyber prekey is ML-KEM-1024 of FIPS 203, key type `0x0A`, in place of the round-3 Kyber1024 `0x08` (no second accepted type, no wire version bump). ADR 0012 §1.2 F2, §1.3, §2.6, §2.10, V8 and Q4 state `0x0A` |
+| Identity change of a pinned contact: exception to the dual-signature rule (a decision) | [ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps) ("Verification") and item 3 of the contact-display rule of the username design (not published yet) state the behaviour. The decision makes a deliberate exception to the row "Crypto agility and post-quantum roadmap" (verifiers require both signatures): the ML-DSA signature of a conflicting identity record is not checked, because its key is the one in question. Scope: marking only. The record stays refused and is never adopted, the pin never moves and is never replaced, and every other verifier path still requires both signatures (the row "Crypto agility and post-quantum roadmap" holds for every acceptance). Cost: at most one classical signature check and no ML-DSA check, after the canonical-form check and the byte compares of the record's account id and identity key with the pinned ones (no hash: under `AccountId` v2 the keys of a conflicting record do not hash to its account, [ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)). Residual: a quantum forger of `XEdDSA` can raise a false conflict, which blocks a conversation (availability) and never adopts a key (threat model §2.12, "False identity conflict"). The text claims nothing more: a device added by the holder of the seed is still not an identity change (threat model §2.6), first sight stays trust on first use, and reconfirm clears the mark without re-verifying the PQ key. Closers: `IdentityConflict::prove` (rules [ADR 0011, Which keys verify](0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule), exception section 10.6) is built, ADR 0012 §2.8 and threat model §2.12 "False identity conflict" state the residual, and `crates/sdk/src/contacts/conflict.rs` is the only code that marks and blocks |
+| Pre-release amendment to AG2, AG4, Q1 and V8: no legacy (a rule) | Until the first public release a definition is replaced in place: a changed construction gets a new label or value, the old form is removed from the code, and there is no coexistence window and no dual accept. Only the retired string stays registered, for domain separation ([ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4)). AG2, AG4, the windows of section 10.3 (Q1) and the registry row V8 apply as written from the first public release on (section 10.1) |

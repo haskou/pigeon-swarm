@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture: violates the dependency direction of spec §2.2.
+# Guard fixture: violates the dependency direction of spec §2.2 (crypto -> core, node -> sdk in dev, core -> store).
 [workspace]
 resolver = "3"
 members = [
@@ -7,4 +7,5 @@ members = [
     "crates/crypto",
     "crates/sdk",
     "crates/node",
+    "crates/store",
 ]

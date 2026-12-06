@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Guard fixture: every way to make the code that clippy reads differ from the product build through
-# the `clippy` cfg atom (PS-845). Violations are listed by file and line in tests/clippy_cfg.rs.
+# the `clippy` cfg atom. Violations are listed by file and line in tests/clippy_cfg.rs.
 [workspace]
 resolver = "3"
 members = [

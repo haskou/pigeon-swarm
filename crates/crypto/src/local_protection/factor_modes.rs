@@ -3,29 +3,15 @@
 //! section 2.9): `pigeon.unlock.v1` (password and factor, tiers T0 and T1) and
 //! `pigeon.unlock.nopw.v1` (factor only, desktop T0 with user presence).
 //!
-//! The caller passes the keystore adapter and the locator of its key
-//! ([`FactorAccess`]), never a factor or a presence claim: the kind, the
-//! presence report and the factor all come from that one object (card
-//! PS-210, security-lead PS-307). Order of every operation:
-//!
-//! 1. the adapter's kind must be the wrap's kind (ADR 0008 section 2.7 rule
-//!    4), else a temporary failure, and no other kind is tried;
-//! 2. the adapter reports presence for the key ([`FactorSource::presence`]);
-//! 3. `check_mode` decides the (mode, kind) pair with that report, this
-//!    build's platform capability and the caller's rule (section 2.9 rule 1);
-//! 4. the inputs must fit the mode (a password exactly when the mode takes
-//!    one);
-//! 5. only then is the adapter asked for its raw output and the factor made
-//!    (twice at creation, section 2.8 rule 2), before any Argon2, HKDF or
-//!    AEAD of the wrap.
-//!
-//! The engine checks the pair again before it derives, and `write` checks it
-//! once more before it seals (defence in depth).
-//!
-//! Tier T1 (`os-keychain`), whose factor input `crypto` draws itself, is set
-//! up through [`os_keychain`] (card PS-211), over the same gate: for a new
-//! root key, or as the re-wrap of the existing root key of a password-only
-//! profile, whose token `pigeon-store` writes onto T1 (card PS-973).
+//! The caller passes the adapter and the locator ([`FactorAccess`]), never a
+//! factor or a presence claim. Every operation runs in order: the adapter's
+//! kind must be the wrap's (section 2.7 rule 4, no other kind tried); presence
+//! ([`FactorSource::presence`]); `check_mode` with this build's capability and
+//! the caller's rule (section 2.9 rule 1); the inputs fit the mode; only then
+//! the raw output and the factor (twice at creation, section 2.8 rule 2),
+//! before any Argon2, HKDF or AEAD. The engine and `write` check the pair again
+//! (defence in depth). Tier T1 goes through [`os_keychain`], over the same
+//! gate. Notes: ADR 0008 section 2.10.2, `local_protection/factor_modes.rs`.
 
 pub mod os_keychain;
 #[cfg(test)]

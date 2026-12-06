@@ -77,8 +77,10 @@ fn wiped_on_drop<T: ZeroizeOnDrop>(_: &T) {}
 #[test]
 fn the_storage_of_a_line_is_wiped_when_the_line_is_dropped() {
     // Bound to the field: replacing the `Zeroizing` box with a plain one stops this compiling.
+    // The pattern names every field with no `..`, so a field added later must be classified here.
     let line = ConsoleLine::new(4);
-    wiped_on_drop(&line.units);
+    let ConsoleLine { units, length: _ } = &line;
+    wiped_on_drop(units);
 }
 
 #[test]

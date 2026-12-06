@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reader and writer of a member's `clippy.toml` (PS-748).
+//! Reader and writer of a member's `clippy.toml`.
 //!
 //! Clippy reads the nearest `clippy.toml` only, so every member has its own
 //! file. The file has one fixed shape, so a line reader is enough and
@@ -11,7 +11,7 @@
 //!
 //! disallowed-methods = [
 //!   { path = "…", reason = "…" },      # the shared entries, from the list
-//!   # ---- crate-specific entries: edit only below this line (PS-748) ----
+//!   # ---- crate-specific entries: edit only below this line ----
 //!   { path = "…", reason = "…" },      # entries of this crate alone
 //! ]
 //! disallowed-types = [ … same … ]
@@ -22,8 +22,7 @@
 use super::list::{FormatError, Lint, error, plain_string};
 
 /// The line that separates the shared entries from the crate's own.
-pub const CRATE_MARKER: &str =
-    "  # ---- crate-specific entries: edit only below this line (PS-748) ----";
+pub const CRATE_MARKER: &str = "  # ---- crate-specific entries: edit only below this line ----";
 
 const METHODS_KEY: &str = "disallowed-methods";
 const TYPES_KEY: &str = "disallowed-types";

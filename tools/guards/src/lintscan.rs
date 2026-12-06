@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finds suppressions of the `disallowed_methods` / `disallowed_types` lints
-//! in Rust source (PS-098, ADR 0002 section 5, follow-up 1).
+//! in Rust source (ADR 0002 section 5, follow-up 1).
 //!
 //! The crate-local `clippy.toml` lists forbid calls and types; one
 //! `#[allow(clippy::disallowed_types)]` in the wrong module undoes them. The
@@ -69,7 +69,7 @@ pub struct Suppression {
     /// True when the attribute is a direct argument of
     /// `cfg_attr(not(pigeon_keys_audit), ...)`: the one form the key adapter's `mod.rs` may use, so
     /// that the audit clippy pass (`--cfg pigeon_keys_audit`) sees the code without the suppression
-    /// (PS-796, [`crate::rules::AUDIT_CFG`]).
+    /// ([`crate::rules::AUDIT_CFG`]).
     pub gated: bool,
 }
 
@@ -226,7 +226,7 @@ fn classify(segments: &[&str]) -> Option<Silenced> {
     let group = if clippy_prefixed {
         is_guarded_group(last)
     } else {
-        // A bare `all` or `style` is read by rustc as `clippy::all` / `clippy::style` (SL-PS833 F1).
+        // A bare `all` or `style` is read by rustc as `clippy::all` / `clippy::style`.
         prefix.is_none() && (last == WARNINGS_GROUP || is_guarded_group(last))
     };
     group.then(|| Silenced::Group(segments.join("::")))

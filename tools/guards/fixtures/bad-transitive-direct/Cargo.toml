@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): pigeon-store has the allowed SQLCipher path and also a direct
+# Guard fixture: pigeon-store has the allowed SQLCipher path and also a direct
 # `openssl` dependency, which the exception does not cover: a direct crypto-library
 # violation and a transitive one.
 [workspace]

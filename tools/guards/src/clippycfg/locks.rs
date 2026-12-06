@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reviewed `Cargo.lock` of every tooling workspace, each pinned by the SHA-256 of its bytes.
 //!
-//! The product workspace is held by the macro-origin check of the key-type lint (every macro that
-//! expands in a member must come from a reviewed crate row, `tools/guards/keylint/expanded-macro-crates.toml`).
+//! The product workspace is held by the `[bans] allow` list of `deny.toml` (every package of the build graph
+//! is a row pinned `=x.y.z`; a macro of a package expands in a member only when its row carries `reviewed:` text) with the
+//! macro-export census (`just census`).
 //! The tooling workspaces (`tools/guards`, the keylint workspace, `tools/dev/selftest`) are compiled by
 //! the same stable clippy but are not members of that run, so their procedural macros are held here, the
 //! same way as the build scripts of [`super::scripts`]: a lock file is a closed description of the crates
@@ -12,7 +13,7 @@
 //! (`rustversion`); the run refuses those three names in any tooling lock as well, whatever the digest
 //! says, because they can spell a `cfg` predicate from pieces that no text names.
 //!
-//! The lock files are the ones the tooling walk finds ([`super::tooling`]); nothing here runs
+//! The lock files are the tracked ones under `tools/` ([`super::tooling`]); nothing here runs
 //! `cargo metadata` over a tooling workspace.
 
 use std::collections::BTreeMap;

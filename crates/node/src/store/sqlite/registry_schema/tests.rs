@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The steps from schema 0 and schema 2 to schema 3 (ADR 0021 sections 2.5 and
-//! 2.12), on real database files.
+//! The schema number: one schema, created directly in a new file, and every
+//! other database refused (ADR 0021 section 2.12), on real database files.
 
 use std::{
     io,
@@ -9,7 +9,7 @@ use std::{
 };
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::params;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -20,12 +20,12 @@ use crate::{
         tests::{Owner, open},
     },
     store::{
-        MailboxStore as _, PutOutcome, SqliteMailboxStore, StoreLimits,
+        MailboxStore as _, PutOutcome, SqliteMailboxStore,
         tests::{LIMITS, id, put},
     },
 };
 
-/// The `blobs` table as schemas 0 and 2 had it: no digest and no write proof.
+/// The `blobs` table as the older layouts had it: no digest and no write proof.
 const BLOBS_WITHOUT_PROOFS: &str = "
 CREATE TABLE blobs (
     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,31 +128,22 @@ fn tables(path: &Path) -> Vec<String> {
 }
 
 #[test]
-fn opening_a_v0_database_drops_its_registrations_and_every_blob_it_stored_without_a_proof() {
+fn a_new_database_has_schema_4_and_logs_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
-    let (first, second, unregistered) = (id(1), id(2), id(3));
-    write_v0_database(
-        &path,
-        &[first, second],
-        &[(first, 30), (first, 30), (second, 20), (unregistered, 50)],
-    );
 
-    let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+    let (_store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
 
-    assert_eq!(store.mailbox_count().unwrap(), 0);
-    assert_eq!(store.blob_count(&first).unwrap(), 0);
-    assert_eq!(store.blob_count(&second).unwrap(), 0);
-    // A blob of a mailbox nobody registered was stored without a write proof
-    // as well: it cannot be verified, so it goes too.
-    assert_eq!(store.blob_count(&unregistered).unwrap(), 0);
+    assert_eq!(text, "");
     assert_eq!(schema_number(&path), SCHEMA_VERSION);
     let names = tables(&path);
-    assert!(
-        !names.iter().any(|name| name == "mailbox_keys"),
-        "{names:?}"
-    );
-    for table in ["mailbox_registrations", "mailbox_tombstones", "blobs"] {
+    for table in [
+        "mailbox_registrations",
+        "mailbox_tombstones",
+        "blobs",
+        "mailbox_confirmed",
+        "mailbox_confirm_floors",
+    ] {
         assert!(
             names.iter().any(|name| name == table),
             "{table} in {names:?}"
@@ -161,78 +152,40 @@ fn opening_a_v0_database_drops_its_registrations_and_every_blob_it_stored_withou
 }
 
 #[test]
-fn the_quota_counts_no_blob_that_was_dropped() {
+fn an_empty_file_of_schema_0_is_a_new_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
-    write_v0_database(&path, &[id(1)], &[(id(1), 80), (id(3), 50)]);
+    // The file exists and has a schema number of 0, but holds nothing.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA user_version = 0;")
+        .unwrap();
 
-    let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+    SqliteMailboxStore::open(&path, LIMITS).unwrap();
 
-    // 100 bytes allowed and every old blob is gone: 101 do not fit, 100 do.
-    assert_eq!(put(&store, &id(4), &[0; 101]), PutOutcome::QuotaExceeded);
-    assert_eq!(put(&store, &id(4), &[0; 100]), PutOutcome::Stored);
+    assert_eq!(schema_number(&path), SCHEMA_VERSION);
 }
 
 #[test]
-fn the_drop_is_logged_once_at_warn_with_counts_and_no_mailbox_id() {
+fn registrations_and_blobs_survive_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
-    let (first, second) = (id(0xAB), id(0xCD));
-    write_v0_database(
-        &path,
-        &[first, second],
-        &[(first, 10), (second, 10), (second, 10)],
-    );
-
-    let (store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
-
-    let warnings: Vec<&str> = text.lines().filter(|line| line.contains("WARN")).collect();
-    assert_eq!(warnings.len(), 1, "{text}");
-    assert!(warnings[0].contains("registrations=2"), "{text}");
-    assert!(warnings[0].contains("blobs=3"), "{text}");
-    assert!(
-        warnings[0].contains("dropped the v0 mailbox registry"),
-        "{text}"
-    );
-    assert!(!warnings[0].contains("are kept"), "{text}");
-    assert_eq!(text.lines().count(), 1, "nothing else is logged: {text}");
-    for secret in ["abababab", "cdcdcdcd", "171, 171", "205, 205"] {
-        assert!(!text.contains(secret), "{secret} in {text}");
+    let owner = Owner::new();
+    let record = owner.record(1);
+    {
+        let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+        store.register(&record, open(10)).unwrap();
+        assert_eq!(put(&store, &owner.id(), b"kept"), PutOutcome::Stored);
     }
-    drop(store);
-
-    // The second start sees schema 3 and says nothing.
-    let (reopened, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
-    assert_eq!(text, "", "a migrated database logs nothing");
-    assert_eq!(reopened.mailbox_count().unwrap(), 0);
-}
-
-#[test]
-fn a_new_database_has_schema_3_and_logs_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mailboxes.db");
-
-    let (_store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
-
-    assert_eq!(text, "");
-    assert_eq!(schema_number(&path), SCHEMA_VERSION);
-}
-
-#[test]
-fn a_v0_database_without_registrations_still_loses_its_unproven_blobs() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mailboxes.db");
-    write_v0_database(&path, &[], &[(id(7), 12)]);
 
     let (store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
 
-    assert_eq!(store.blob_count(&id(7)).unwrap(), 0);
-    assert_eq!(schema_number(&path), SCHEMA_VERSION);
-    assert!(text.contains("registrations=0"), "{text}");
-    assert!(text.contains("blobs=1"), "{text}");
+    assert_eq!(text, "", "a start on the current schema logs nothing");
+    assert_eq!(store.registration(&owner.id()).unwrap(), Some(record));
+    assert_eq!(store.blob_count(&owner.id()).unwrap(), 1);
 }
 
-/// A schema 2 database as PS-498 and PS-527 left it: a registration, blobs
+/// A schema 2 database as an older node left it: a registration, blobs
 /// without a write proof, `user_version = 2`.
 fn write_schema_2_database(path: &Path, owner: &Owner, blobs: &[(MailboxId, usize)]) {
     {
@@ -258,60 +211,68 @@ fn write_schema_2_database(path: &Path, owner: &Owner, blobs: &[(MailboxId, usiz
 }
 
 #[test]
-fn opening_a_schema_2_database_drops_its_unproven_blobs_and_keeps_its_registrations() {
+fn a_v0_database_is_refused_and_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
-    let owner = Owner::new();
-    write_schema_2_database(
-        &path,
-        &owner,
-        &[(owner.id(), 20), (owner.id(), 20), (id(9), 5)],
-    );
+    write_v0_database(&path, &[id(1)], &[(id(1), 10)]);
 
-    let (store, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
+    let (error, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap_err());
 
-    assert_eq!(store.blob_count(&owner.id()).unwrap(), 0);
-    assert_eq!(store.blob_count(&id(9)).unwrap(), 0);
-    assert!(store.registration(&owner.id()).unwrap().is_some());
-    assert_eq!(schema_number(&path), SCHEMA_VERSION);
-    assert_eq!(
-        text.lines().filter(|line| line.contains("WARN")).count(),
-        1,
-        "{text}"
-    );
-    // The line for schema 2 says blobs were dropped and registrations kept; it
-    // never speaks of a registry or a registration count.
-    let line = text.lines().find(|line| line.contains("WARN")).unwrap();
-    // Without the log prefix, whose module path names the registry.
-    let warning = line.split_once("registry_schema: ").unwrap().1;
-    assert!(warning.contains("blobs=3"), "{text}");
     assert!(
-        warning.contains("registrations and tombstones are kept"),
-        "{text}"
+        matches!(
+            error,
+            StoreError::UnsupportedSchema {
+                found: 0,
+                supported: SCHEMA_VERSION
+            }
+        ),
+        "{error}"
     );
-    assert!(!warning.contains("registrations="), "{text}");
-    assert!(!warning.contains("registry"), "{text}");
-    // The new layout works: a proven blob is stored and survives the next start.
-    assert_eq!(put(&store, &owner.id(), b"proven"), PutOutcome::Stored);
-    drop(store);
-    let (reopened, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap());
-    assert_eq!(text, "");
-    assert_eq!(reopened.blob_count(&owner.id()).unwrap(), 1);
+    assert_eq!(text, "", "nothing is dropped, so nothing is logged");
+    // Nothing was dropped or created.
+    assert_eq!(schema_number(&path), 0);
+    assert!(tables(&path).iter().any(|name| name == "mailbox_keys"));
+    assert!(
+        !tables(&path)
+            .iter()
+            .any(|name| name == "mailbox_registrations")
+    );
+    let blobs: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM blobs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(blobs, 1);
 }
 
 #[test]
-fn registrations_made_after_the_step_survive_the_next_start() {
+fn a_schema_2_database_is_refused_and_keeps_its_registrations_and_blobs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
-    write_v0_database(&path, &[id(1)], &[]);
     let owner = Owner::new();
-    let record = owner.record(1);
-    {
-        let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-        store.register(&record, open(10)).unwrap();
+    write_schema_2_database(&path, &owner, &[(owner.id(), 20), (id(9), 5)]);
+
+    let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            StoreError::UnsupportedSchema {
+                found: 2,
+                supported: SCHEMA_VERSION
+            }
+        ),
+        "{error}"
+    );
+    assert_eq!(schema_number(&path), 2);
+    let conn = Connection::open(&path).unwrap();
+    for (table, rows) in [("mailbox_registrations", 1), ("blobs", 2)] {
+        let count: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, rows, "{table}");
     }
-    let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-    assert_eq!(store.registration(&owner.id()).unwrap(), Some(record));
 }
 
 fn journal_mode(path: &Path) -> String {
@@ -336,38 +297,8 @@ fn write_foreign_database(path: &Path, number: i64) {
 }
 
 #[test]
-fn a_database_of_a_schema_this_node_does_not_know_is_refused_and_left_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mailboxes.db");
-    write_v0_database(&path, &[id(1)], &[(id(1), 10)]);
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch("PRAGMA user_version = 4;")
-        .unwrap();
-
-    let error = SqliteMailboxStore::open(
-        &path,
-        StoreLimits {
-            max_total_bytes: 100,
-            max_blobs_per_mailbox: 3,
-        },
-    )
-    .unwrap_err();
-
-    assert!(error.to_string().contains("unsupported"), "{error}");
-    // Nothing was dropped or created.
-    assert_eq!(schema_number(&path), 4);
-    assert!(tables(&path).iter().any(|name| name == "mailbox_keys"));
-    let blobs: i64 = Connection::open(&path)
-        .unwrap()
-        .query_row("SELECT COUNT(*) FROM blobs", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(blobs, 1);
-}
-
-#[test]
 fn a_foreign_database_is_refused_without_a_single_write() {
-    for number in [1, 4, 99, -1] {
+    for number in [0, 1, 2, 3, 5, 99, -1] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailboxes.db");
         write_foreign_database(&path, number);
@@ -376,7 +307,13 @@ fn a_foreign_database_is_refused_without_a_single_write() {
 
         let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
 
-        assert!(error.to_string().contains("unsupported"), "{error}");
+        assert!(
+            matches!(
+                error,
+                StoreError::UnsupportedSchema { found, supported: SCHEMA_VERSION } if found == number
+            ),
+            "schema {number}: {error}"
+        );
         assert_eq!(tables(&path), tables_before, "schema {number}");
         assert_eq!(schema_number(&path), number);
         assert_eq!(journal_mode(&path), "delete", "schema {number}");
@@ -390,4 +327,64 @@ fn a_foreign_database_is_refused_without_a_single_write() {
         names.sort();
         assert_eq!(names, ["mailboxes.db"], "schema {number}");
     }
+}
+
+/// The early refusal comes before the storage policy: a database in WAL mode
+/// that this node refuses is not switched to the rollback journal first.
+#[test]
+fn a_foreign_database_in_wal_mode_is_refused_and_stays_in_wal_mode() {
+    for number in [0, 3, 5] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailboxes.db");
+        write_foreign_database(&path, number);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA journal_mode = WAL;")
+            .unwrap();
+        // Every fixture connection is closed: the file is checkpointed.
+        assert_eq!(journal_mode(&path), "wal");
+        let (tables_before, bytes_before) = (tables(&path), std::fs::read(&path).unwrap());
+
+        let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                StoreError::UnsupportedSchema { found, supported: SCHEMA_VERSION } if found == number
+            ),
+            "schema {number}: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            bytes_before,
+            "schema {number}"
+        );
+        assert_eq!(journal_mode(&path), "wal", "schema {number}");
+        assert_eq!(tables(&path), tables_before, "schema {number}");
+        assert_eq!(schema_number(&path), number);
+    }
+}
+
+#[test]
+fn a_file_of_schema_0_that_holds_only_a_view_is_not_a_new_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mailboxes.db");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE VIEW foreign_view AS SELECT 1 AS one;")
+        .unwrap();
+
+    let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            StoreError::UnsupportedSchema {
+                found: 0,
+                supported: SCHEMA_VERSION
+            }
+        ),
+        "{error}"
+    );
+    assert_eq!(tables(&path), Vec::<String>::new());
 }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-236): the spellings that could hide a forbidden
+# Adversarial fixture: the spellings that could hide a forbidden
 # randomness form from a lexical scan (raw identifiers, a turbofish, spaced
 # paths, a lookalike or shadowed OS generator, a macro fragment) in
 # pigeon-crypto (`rand` 0.9 as `rand09`) and in another crate (`rand`

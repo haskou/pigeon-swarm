@@ -3,6 +3,8 @@
 //! unit `custom-build:build-script-build`.
 #![allow(unused, reason = "throwaway fixture")]
 
+use randomness_versions as _;
+
 fn main() {
     let _ = argon2::ParamsBuilder::new();
 }

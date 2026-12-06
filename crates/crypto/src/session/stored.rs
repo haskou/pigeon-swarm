@@ -14,13 +14,13 @@ use libsignal_protocol::ProtocolAddress;
 
 use super::Session;
 use super::first_message::HeldSessions;
+use super::peer::SessionPeer;
 use super::record::{SessionRecordAddress, SessionRecordError, SessionRecordStore};
-use crate::address::device_address;
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
-use crate::identity_records::device_list::RemoteDevice;
+use crate::identity_records::AccountKeys;
 use crate::registration_id::RegistrationId;
 
 /// One imported row and the rest of the chain.
@@ -34,6 +34,7 @@ struct LoadedRows {
 /// message. No `Debug`, `Clone` or `Serialize`: it holds sessions.
 pub struct StoredSessions<'a> {
     own: &'a IdentityPrivateKey,
+    own_keys: &'a AccountKeys,
     own_device_id: DeviceId,
     registration_id: RegistrationId,
     store: &'a dyn SessionRecordStore,
@@ -42,10 +43,13 @@ pub struct StoredSessions<'a> {
 }
 
 impl<'a> StoredSessions<'a> {
-    /// The sessions of `store`, imported under this device's keys on first use.
+    /// The sessions of `store`, imported under this device's keys on first use
+    /// (`own_keys` are this account's keys, as `Session::import_record` takes
+    /// them).
     #[must_use]
     pub fn new(
         own: &'a IdentityPrivateKey,
+        own_keys: &'a AccountKeys,
         own_device_id: DeviceId,
         registration_id: RegistrationId,
         store: &'a dyn SessionRecordStore,
@@ -53,6 +57,7 @@ impl<'a> StoredSessions<'a> {
     ) -> Self {
         Self {
             own,
+            own_keys,
             own_device_id,
             registration_id,
             store,
@@ -61,21 +66,22 @@ impl<'a> StoredSessions<'a> {
         }
     }
 
-    /// Reads and imports the row of `device`: `Ok(None)` when no row is stored
+    /// Reads and imports the row of the device of `peer`: `Ok(None)` when no row is stored
     /// or the import refuses it, and `Err` for everything else.
-    fn load(&self, device: &RemoteDevice) -> Result<Option<Session>, CryptoError> {
+    fn load(&self, peer: &SessionPeer) -> Result<Option<Session>, CryptoError> {
         let Some(record) = self
             .store
-            .read_record(&SessionRecordAddress::of(device)?)
+            .read_record(&SessionRecordAddress::of(peer.device())?)
             .map_err(|_| CryptoError::SessionStoreFailed)?
         else {
             return Ok(None);
         };
         match Session::import_record(
             self.own,
+            self.own_keys,
             self.own_device_id,
             self.registration_id,
-            device,
+            peer,
             record,
             Arc::clone(&self.clock),
         ) {
@@ -88,15 +94,15 @@ impl<'a> StoredSessions<'a> {
 }
 
 impl HeldSessions for StoredSessions<'_> {
-    fn held_session(&self, device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
-        let address = device_address(device.account_id(), device.key(), device.device_id())?;
+    fn held_session(&self, peer: &SessionPeer) -> Result<Option<&Session>, CryptoError> {
+        let address = peer.address()?;
         let mut rows = &self.loaded;
         loop {
             match rows.row.get() {
                 Some((held, session)) if *held == address => return Ok(session.as_ref()),
                 Some(_) => rows = rows.rest.get_or_init(Box::default),
                 None => {
-                    let session = self.load(device)?;
+                    let session = self.load(peer)?;
                     let (_, session) = rows.row.get_or_init(|| (address, session));
                     return Ok(session.as_ref());
                 }

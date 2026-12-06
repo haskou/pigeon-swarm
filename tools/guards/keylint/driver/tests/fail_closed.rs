@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Fail-closed controls (SL-PS799 holder, FAIL CLOSED): each condition that would let the lint forbid
+//! Fail-closed controls: each condition that would let the lint forbid
 //! nothing makes the build fail instead. Every test starts from the clean workspace, which passes.
 
 mod common;
@@ -56,22 +56,22 @@ fn a_missing_workspace_root_variable_fails_the_build() {
 }
 
 #[test]
-fn a_missing_or_unknown_macro_origin_mode_fails_the_build() {
-    let scratch = Scratch::new("fc-macro-origin");
+fn a_missing_or_unknown_build_kind_fails_the_build() {
+    let scratch = Scratch::new("fc-build-kind");
     let missing = run_with(
         &scratch,
         &scratch.workspace("clean"),
-        vec![("KEYLINT_MACRO_ORIGIN", None)],
+        vec![("KEYLINT_BUILD", None)],
     );
-    assert_refused(&missing, "KEYLINT_MACRO_ORIGIN is not set");
+    assert_refused(&missing, "KEYLINT_BUILD is not set");
     let unknown = run_with(
         &scratch,
         &scratch.workspace("clean"),
-        vec![("KEYLINT_MACRO_ORIGIN", Some("off".to_owned()))],
+        vec![("KEYLINT_BUILD", Some("off".to_owned()))],
     );
     assert_refused(
         &unknown,
-        "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-product` or `collect`",
+        "KEYLINT_BUILD must be `workspace`, `product` or `fixture`",
     );
 }
 

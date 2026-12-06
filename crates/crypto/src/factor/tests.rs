@@ -15,6 +15,7 @@ use pigeon_platform::keystore::{
 
 use super::test_source::{Behaviour, TestSource};
 use super::*;
+use crate::test_support::assert_zeroize_on_drop;
 
 const KINDS: [(FactorKind, &str); 5] = [
     (FactorKind::MacosSe, "macos-se"),
@@ -175,8 +176,7 @@ fn same_as_tells_equal_factors_from_different_ones() {
 /// marker `impl ZeroizeOnDrop for Factor` cannot outlive the real wipe.
 #[test]
 fn a_factor_is_a_zeroizing_heap_block() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(Factor) -> Secret<[u8; FACTOR_LEN]> = |factor| factor.0;
+    const _: fn(Factor) -> Secret<[u8; FACTOR_LEN]> = |Factor(secret)| secret;
     assert_zeroize_on_drop::<Factor>();
     assert_zeroize_on_drop::<Secret<[u8; FACTOR_LEN]>>();
     assert_eq!(size_of::<Factor>(), size_of::<usize>());

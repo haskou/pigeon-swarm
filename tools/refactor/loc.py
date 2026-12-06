@@ -1,25 +1,41 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Prints the non-test lines of every Rust file and flags the files over the limit (PS-138).
+"""Prints the non-test code lines of every Rust file and warns about the files over the limit.
 
-Handbook rule: a file that passes ~400 lines of non-test code is split by responsibility. This tool
-makes that number visible before and after a refactor.
+The limit is a review prompt, never a gate: a file over ~400 lines of non-test code is checked for
+several responsibilities and is split only along a responsibility you can name. This tool makes the
+number visible; it never fails because of it.
 
-What is counted. A line counts when it is not blank and is not part of test code. Comment and doc
-lines count (documentation is mandatory, so the stricter number is the useful one). Test code is:
+What is counted. A line counts when it holds code: it is not blank, not a comment or doc line (`//`,
+`///`, `//!`, block comments, including a line that sits inside a multi-line block comment) and is not
+part of test code. A line with code and a trailing comment counts. Lines inside a multi-line string
+literal count. Test code is:
 - an item under `#[cfg(test)]` or `#[cfg(all(test, ...))]` (attribute through the closing brace or `;`),
   including `#[cfg(test)] mod name;`: the file that declaration points to (`name.rs`, `name/mod.rs`,
   and for a non-`mod.rs` file `<stem>/name.rs`) is test code in full and is not listed;
 - every file under a directory named `tests`, `benches` or `target`.
 `#[cfg(not(test))]` and any other attribute mentioning `test` is NOT test code.
 
+Why this is own tooling. The project allows own tooling only when no standard tool can do the job,
+and then it must stay minimal and be justified beside the code. The rule here is "non-test code lines",
+and a standard line counter cannot apply it: cloc has no `cfg` handling, so it cannot strip an inline
+`#[cfg(test)]` item, and no module resolution, so it cannot find the file that a `#[cfg(test)] mod
+name;` declares. Measured with cloc 1.96 on `crates` and `apps`: the version of this tool
+that counted comment lines too reported 111 569 lines and 0 files over 400; cloc counts 134 164 lines
+over the same files (the inline test code is in) and 213 270 over every file outside a `tests`
+directory (the 266 declared test files are in too); a plain cloc check at 400 flags 113 files (51
+with inline tests, 62 declared test files). Moving to cloc would change what the 400 limit means.
+The only thing this tool adds to a plain count is the `cfg(test)` scan; the code-line count itself is
+the standard one. It stays minimal: one file, standard library only, and its negative controls are in
+`tools/refactor/test_loc.py` (run by `just flows`; an over-limit file must print a warning and exit 0).
+
 Failing loudly. Unbalanced braces or an unterminated string/comment in a file, a missing root, or a
 root with no Rust file at all is an error (exit 2), never a silent zero: a scanner that counts nothing
 would pass every file.
 
-Exit codes: 0 = report printed (and, with --strict, no file over the limit), 1 = --strict and a file is
-over the limit, 2 = usage or parse error. Python 3.9+, standard library only.
-Run: `python3 -B tools/refactor/loc.py [--limit N] [--strict] [ROOT ...]` (default roots: crates apps).
+Exit codes: 0 = report printed (files over the limit are listed as WARNING lines and never change the
+exit code), 2 = usage or parse error. Python 3.9+, standard library only.
+Run: `python3 -B tools/refactor/loc.py [--limit N] [ROOT ...]` (default roots: crates apps).
 """
 
 import argparse
@@ -37,12 +53,18 @@ class ParseError(Exception):
     """The source could not be scanned reliably."""
 
 
-def _blank_non_code(src):
-    """Return `src` with comments, string and char literals replaced by spaces (newlines kept).
+def _blank_non_code(src, blank_literals=True):
+    """Return `src` with comments, and with `blank_literals` also string and char literals, replaced by
+    spaces (newlines kept).
 
-    Braces and `#[...]` in those places must not confuse the item scanner. Literal bodies become
-    spaces, but the quotes are kept so `""` stays visible; line structure is preserved.
+    Braces and `#[...]` in those places must not confuse the item scanner. Line structure is
+    preserved. Without `blank_literals` the literals stay as written (they are still skipped, so a
+    `//` inside a string is not taken for a comment): the code-line count needs the literal lines.
     """
+
+    def literal(text):
+        return re.sub(r"[^\n]", " ", text) if blank_literals else text
+
     out = []
     i, n = 0, len(src)
     while i < n:
@@ -72,7 +94,7 @@ def _blank_non_code(src):
             if end < 0:
                 raise ParseError("unterminated raw string")
             j = end + 1 + hashes
-            out.append(re.sub(r"[^\n]", " ", src[i:j]))
+            out.append(literal(src[i:j]))
             i = j
         elif c == '"':
             j = i + 1
@@ -80,12 +102,12 @@ def _blank_non_code(src):
                 j += 2 if src[j] == "\\" else 1
             if j >= n:
                 raise ParseError("unterminated string")
-            out.append(re.sub(r"[^\n]", " ", src[i:j + 1]))
+            out.append(literal(src[i:j + 1]))
             i = j + 1
         elif c == "'":
             m = re.match(r"'(?:\\.[^']*|[^\\'])'", src[i:i + 12])
             if m:
-                out.append(" " * len(m.group(0)))
+                out.append(literal(m.group(0)))
                 i += len(m.group(0))
             else:  # a lifetime such as 'a or 'static
                 out.append(c)
@@ -140,9 +162,9 @@ def _skip_attributes(code, i):
 
 
 def scan_source(src):
-    """Return (non_test_line_count, out_of_line_test_modules) for one file's text."""
+    """Return (non_test_code_line_count, out_of_line_test_modules) for one file's text."""
     code = _blank_non_code(src)
-    lines = src.split("\n")
+    lines = _blank_non_code(src, blank_literals=False).split("\n")
     test_lines = set()
     external = []
     line_starts = [0]
@@ -194,7 +216,7 @@ def _module_files(path, name):
 
 
 def count_tree(root):
-    """Return {path: non_test_lines} for every counted Rust file under `root`."""
+    """Return {path: non_test_code_lines} for every counted Rust file under `root`."""
     if not root.is_dir():
         raise ParseError(f"{root}: not a directory")
     files = _rust_files(root)
@@ -214,8 +236,7 @@ def count_tree(root):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("roots", nargs="*", help="directories to scan")
-    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="flag files with more lines (default 400)")
-    parser.add_argument("--strict", action="store_true", help="exit 1 when a file is over the limit")
+    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="warn about files with more code lines (default 400)")
     parser.add_argument("--base", default=".", help="directory the roots are relative to")
     args = parser.parse_args(argv)
     if args.limit < 1:
@@ -229,14 +250,17 @@ def main(argv=None):
     except ParseError as err:
         print(f"loc: {err}", file=sys.stderr)
         return 2
-    over = 0
-    for path, count in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0]))):
-        flag = ""
-        if count > args.limit:
-            flag, over = f"  OVER {args.limit}", over + 1
-        print(f"{count:6d}  {path.relative_to(base)}{flag}")
-    print(f"{len(counts)} files, {over} over {args.limit} non-test lines")
-    return 1 if (over and args.strict) else 0
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))
+    for path, count in ordered:
+        print(f"{count:6d}  {path.relative_to(base)}")
+    over = [(path, count) for path, count in ordered if count > args.limit]
+    for path, count in over:
+        print(
+            f"WARNING: {path.relative_to(base)} has {count} code lines (over {args.limit}): "
+            "check it for several responsibilities; split only along a responsibility you can name"
+        )
+    print(f"{len(counts)} files, {len(over)} over {args.limit} non-test code lines (warning only)")
+    return 0
 
 
 if __name__ == "__main__":

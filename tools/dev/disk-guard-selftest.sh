@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the free-disk guard (card PS-395).
+# Docker-free self-test of the free-disk guard.
 # Run: bash tools/dev/disk-guard-selftest.sh
 # The assertions run against the real guard (tools/dev/disk-guard.sh) and then
 # against a planted-bug guard that always passes; the control requires the
@@ -70,10 +70,10 @@ check_evaluator() {
   return "$failed"
 }
 
-# A text of at least 1 MiB (the pipe holds 64 KiB), so a writer that loses its reader cannot finish by luck (PS-965).
+# A text of at least 1 MiB (the pipe holds 64 KiB), so a writer that loses its reader cannot finish by luck.
 long_df_text=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "padding line of a long df text, not a df row" }')
 
-# planted_early_return_evaluate: the bug of PS-965, an evaluator that returns before it reads the pipe.
+# planted_early_return_evaluate: a past bug, an evaluator that returns before it reads the pipe.
 # shellcheck disable=SC2329 # called through check_early_return's "$fn"
 planted_early_return_evaluate() { return 0; }
 
@@ -173,6 +173,13 @@ echo "planted-bug control: the early-return assertions must catch an evaluator t
 if check_early_return planted_early_return_evaluate >/dev/null; then
   echo "FAIL control: the planted early return went unnoticed"; status=1
 else echo "  ok caught"; fi
+
+# The warm-volume rebuild script shares this guard's threshold and is tested here, because `just ci-selftest`
+# runs this file.
+echo "warm-target self-test (tools/dev/warm-target-selftest.sh)"
+if bash "$here/warm-target-selftest.sh"; then echo "  ok"; else
+  echo "FAIL: the warm-target self-test failed"; status=1
+fi
 
 if [ "$status" -eq 0 ]; then echo "disk-guard self-test: PASS"; else echo "disk-guard self-test: FAIL"; fi
 exit "$status"

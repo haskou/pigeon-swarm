@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key a publication lists, and the key it lists again (cases 47, 48, 51
-//! and 52 of the ruling on D1): only a key this run listed and kept is listed
+//! and 52): only a key this run listed and kept is listed
 //! again, and only under the id the first round gave it. Every other key the
 //! lists already hold is refused (ADR 0025 2.8.4, A9 points 1 and 2; ADR 0011
-//! section 2.6 point 4; ADR 0027 sections 2.3 and 2.4).
+//! section 2.6, merge list, point 4; ADR 0027 sections 2.3 and 2.4).
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{
@@ -11,9 +11,9 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::device_list::{DeviceSet, DeviceStatus},
 };
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
-use super::{Bench, Op, device, new_key};
+use super::{Bench, Op, device, floor::is_directory_refusal, new_key};
 use crate::{
     linking::Publish,
     own_list::{OwnListError, OwnListOutcome},
@@ -41,7 +41,12 @@ async fn a_key_offered_by_an_earlier_failed_linking_is_never_listed_again_by_a_n
     let mut bench = Bench::with_second().await;
     let offered = new_key();
     bench.node.script(&[Publish::Refuse(ErrorCode::Internal)]);
-    assert!(bench.link(offered).await.is_err(), "the node refused");
+    let refused = bench.link(offered).await;
+    assert!(
+        is_directory_refusal(&refused, ErrorCode::Internal),
+        "the node refused: {:?}",
+        refused.as_ref().err()
+    );
     let kept = bench.kept_bytes();
     let sent = bench.node.published().len();
     bench.node.script(&[]);
@@ -65,14 +70,15 @@ async fn a_key_offered_by_an_earlier_failed_linking_is_never_listed_again_by_a_n
 #[tokio::test]
 async fn a_linking_offering_a_key_only_the_held_or_kept_list_holds_signs_nothing() {
     let sibling_and_own = |bench: &Bench| [bench.second.unwrap(), bench.scene.own_key()];
+    // One bench for both keys: a refused linking signs, keeps and sends nothing.
+    let mut bench = Bench::with_second().await;
+    // The node withholds the newer list: what it serves lacks the sibling.
+    bench.node.serve(bench.first.clone());
+    let kept = bench.kept_bytes();
+    let sent = bench.node.published().len();
+    let offered_before = bench.profile().offered_keys().unwrap();
     for index in 0..2 {
-        let mut bench = Bench::with_second().await;
         let key = sibling_and_own(&bench)[index];
-        // The node withholds the newer list: what it serves lacks the sibling.
-        bench.node.serve(bench.first.clone());
-        let kept = bench.kept_bytes();
-        let sent = bench.node.published().len();
-        let offered_before = bench.profile().offered_keys().unwrap();
 
         let result = bench.link(key).await;
 

@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The lock on the records connections (PS-767): once a file is open, the
-//! connection refuses, at the time a statement is prepared, everything that
-//! would switch the delete guards off or write around them.
+//! The lock on the records connections: once a file is open, the connection refuses, when
+//! a statement is prepared, everything that would switch the delete guards off or write
+//! around them:
 //!
-//! - every schema change, `ATTACH`, `DETACH` and every `PRAGMA` that sets a value
-//!   (`recursive_triggers`, `query_only`, `writable_schema`);
+//! - every schema change, `ATTACH`, `DETACH` and every `PRAGMA` that sets a value;
 //! - every write to the flag table except the two statements of
-//!   [`super::delete_guard::with_deletes`], which open a [`FlagWriteWindow`] for
-//!   their own connection around exactly those statements: each locked
-//!   connection holds a token in a `TEMP` table (a table of that connection
-//!   alone) and its authorizer honours only a window opened with that token, so
-//!   another connection on the same thread stays refused;
-//! - every write to the quota counter except the one a count trigger issues
-//!   (the authorizer is told the innermost trigger of an access);
-//! - every write to a SQLite table (`sqlite_sequence` and the like): SQLite's own
-//!   `AUTOINCREMENT` bookkeeping is not authorized and is not affected.
+//!   [`super::delete_guard::with_deletes`], which open a [`FlagWriteWindow`]: each locked
+//!   connection holds a token in a `TEMP` table (a table of that connection alone) and its
+//!   authorizer honours only a window opened with that token, so another connection on the
+//!   same thread stays refused;
+//! - every write to the quota counter and to the byte counter of the handle records except
+//!   the ones their count triggers issue;
+//! - every write to a SQLite table (`sqlite_sequence` and the like); SQLite's own
+//!   `AUTOINCREMENT` bookkeeping does not go through the authorizer.
 //!
-//! SQLite's defensive mode is on as well. The lock is installed after the
-//! schema and the `PRAGMA`s of the open are set.
+//! SQLite's defensive mode is on too; the lock goes in after the schema and `PRAGMA`s.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -37,6 +34,18 @@ pub(super) const COUNTER_TABLE: &str = "admitted_identity_counter";
 pub(super) const COUNTER_TRIGGERS: [&str; 2] = [
     "admitted_identities_count_up",
     "admitted_identities_count_down",
+];
+
+/// The table that counts the encoded bytes of the handle records of each
+/// network. Only its count triggers may write it, or a statement could empty the
+/// share of a network.
+pub(super) const HANDLE_BYTES_TABLE: &str = "handle_network_bytes";
+
+/// The triggers that write [`HANDLE_BYTES_TABLE`] (`handle_entry::schema`).
+pub(super) const HANDLE_BYTES_TRIGGERS: [&str; 3] = [
+    "handle_records_count_bytes_up",
+    "handle_records_count_bytes_change",
+    "handle_records_count_bytes_down",
 ];
 
 /// The `TEMP` table that holds the token of the connection. A caller cannot
@@ -101,7 +110,7 @@ fn token_of(connection: &Connection) -> Result<Option<i64>, RecordStoreError> {
 ///
 /// # Errors
 /// [`RecordStoreError::Database`] when SQLite refuses a step.
-pub(super) fn lock_writer(connection: &Connection) -> Result<(), RecordStoreError> {
+pub(super) fn lock_writer(connection: &mut Connection) -> Result<(), RecordStoreError> {
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     connection.execute_batch(&format!(
         "CREATE TEMP TABLE {TOKEN_TABLE} (token INTEGER NOT NULL);
@@ -115,11 +124,11 @@ pub(super) fn lock_writer(connection: &Connection) -> Result<(), RecordStoreErro
 ///
 /// # Errors
 /// [`RecordStoreError::Database`] when SQLite refuses a step.
-pub(super) fn lock_reader(connection: &Connection) -> Result<(), RecordStoreError> {
+pub(super) fn lock_reader(connection: &mut Connection) -> Result<(), RecordStoreError> {
     install(connection, NEXT_TOKEN.fetch_add(1, Ordering::Relaxed))
 }
 
-fn install(connection: &Connection, token: i64) -> Result<(), RecordStoreError> {
+fn install(connection: &mut Connection, token: i64) -> Result<(), RecordStoreError> {
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     connection.authorizer(Some(move |context: AuthContext<'_>| {
         authorize(context, token)
@@ -151,6 +160,15 @@ fn authorize(context: AuthContext<'_>, token: i64) -> Authorization {
     }
 }
 
+/// Whether the statement comes from one of `triggers`, compared without case.
+fn written_by(accessor: Option<&str>, triggers: &[&str]) -> bool {
+    accessor.is_some_and(|trigger| {
+        triggers
+            .iter()
+            .any(|allowed| trigger.eq_ignore_ascii_case(allowed))
+    })
+}
+
 /// A write to `table`, issued by `accessor` (the innermost trigger, or `None`
 /// for a statement from the caller) on the connection with `token`. Names are
 /// compared without case: SQLite does not distinguish it.
@@ -164,11 +182,9 @@ fn authorize_write(table: &str, accessor: Option<&str>, token: i64) -> Authoriza
     } else if table.eq_ignore_ascii_case(DELETE_FLAG_TABLE) {
         OPEN_WINDOW.with(Cell::get) == Some(token)
     } else if table.eq_ignore_ascii_case(COUNTER_TABLE) {
-        accessor.is_some_and(|trigger| {
-            COUNTER_TRIGGERS
-                .iter()
-                .any(|counter_trigger| trigger.eq_ignore_ascii_case(counter_trigger))
-        })
+        written_by(accessor, &COUNTER_TRIGGERS)
+    } else if table.eq_ignore_ascii_case(HANDLE_BYTES_TABLE) {
+        written_by(accessor, &HANDLE_BYTES_TRIGGERS)
     } else {
         true
     };

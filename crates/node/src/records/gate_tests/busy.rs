@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A request whose answer needs a signature check takes one permit, and a full
 //! gate drops it: the request ends with no answer, nothing is stored, no floor
-//! moves and no signature is checked (holder cases 7 to 17). After the gate
+//! moves and no signature is checked. After the gate
 //! empties, the same request is taken, so nothing was decided on the way.
 
 use std::sync::Arc;
@@ -43,9 +43,9 @@ fn served_bundle(node: &Node) -> Vec<u8> {
 #[test]
 fn an_identity_doc_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays() {
     let node = tiny_node();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let stored = node.docs.fetch(&alice).unwrap();
-    let update = node.alice.doc(2);
+    let update = node.alice.doc(2, &[]);
     let saturated = saturate(&node);
     reset_counts();
 
@@ -65,13 +65,13 @@ fn an_identity_doc_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays
 fn a_first_identity_doc_with_a_free_place_is_dropped_by_a_full_gate_and_takes_no_place() {
     let gate = gate_of(LIMIT, QUEUE);
     let node = Directory::with_gate(open_admission(2, &[SERVED]), gate.clone());
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
     let first = node.alice.doc(1, &[SERVED]);
     let saturated = Saturated::of(
         &gate,
         LIMIT,
         QUEUE,
-        &node.alice.keys(),
+        node.alice.keys(),
         &node.alice.profile(1, "holder"),
     );
     reset_counts();
@@ -100,7 +100,7 @@ fn a_profile_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays() {
     let node = tiny_node();
     let profiles =
         SqliteProfileStore::open(&node.path, node.docs.clone(), node.gate.clone()).unwrap();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let first = node.alice.profile(1, "First");
     assert_eq!(
         profiles.publish(&first).unwrap(),
@@ -125,9 +125,9 @@ fn a_profile_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays() {
 #[test]
 fn a_device_list_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays() {
     let (node, device) = node_with_listed_device();
-    let alice = node.alice.bytes();
+    let alice = node.alice.account_id_bytes();
     let stored = node.lists.fetch(&alice).unwrap();
-    let update = node.alice.list(2, &set_of(&[&device]));
+    let update = node.alice.device_list(2, &set_of(&[&device]));
     let saturated = saturate(&node);
     reset_counts();
 
@@ -190,8 +190,8 @@ fn a_device_list_refused_as_conflict_verifies_under_a_permit_and_is_dropped_by_a
     let everyone = || set_of(&[&first, &revoked, &rival]);
     node.alice_list(1, &everyone());
     node.alice_list(4, &revoking(everyone(), &revoked));
-    let conflicting = node.alice.list(6, &revoking(everyone(), &rival));
-    let alice = node.alice.bytes();
+    let conflicting = node.alice.device_list(6, &revoking(everyone(), &rival));
+    let alice = node.alice.account_id_bytes();
     let saturated = saturate(&node);
     reset_counts();
 
@@ -221,8 +221,8 @@ fn a_stale_device_list_with_a_new_tombstone_learns_nothing_when_the_gate_is_full
     let (first, revoked) = (Device::new(1), Device::new(2));
     let everyone = || set_of(&[&first, &revoked]);
     node.alice_list(5, &everyone());
-    let stale = node.alice.list(3, &revoking(everyone(), &revoked));
-    let alice = node.alice.bytes();
+    let stale = node.alice.device_list(3, &revoking(everyone(), &revoked));
+    let alice = node.alice.account_id_bytes();
     let saturated = saturate(&node);
     reset_counts();
 
@@ -329,8 +329,8 @@ fn a_revocation_refused_at_a_full_queue_is_taken_on_retry() {
     node.alice_list(1, &set_of(&[&first, &revoked]));
     let revocation = node
         .alice
-        .list(2, &revoking(set_of(&[&first, &revoked]), &revoked));
-    let alice = node.alice.bytes();
+        .device_list(2, &revoking(set_of(&[&first, &revoked]), &revoked));
+    let alice = node.alice.account_id_bytes();
     let revoked_is_active = || {
         node.lists
             .active_device(&alice, revoked.device_id())

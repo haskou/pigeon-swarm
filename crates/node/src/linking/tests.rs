@@ -84,7 +84,7 @@ fn the_same_bytes_again_are_applied_and_keep_the_original_lifetime() {
     let clock = clock();
     let mut registry = registry();
     let original = bundle(&identity(&clock), START_MS);
-    let account = *original.account_id().as_bytes();
+    let temporary_id = *original.temporary_id().as_bytes();
     assert!(matches!(
         registry.commit(original.clone(), START_MS, PREFIX),
         Commit::Inserted
@@ -92,12 +92,12 @@ fn the_same_bytes_again_are_applied_and_keep_the_original_lifetime() {
     // 100 s later the retry changes nothing: no second entry, no new time.
     let retry_at = START_MS + 100_000;
     assert_eq!(
-        registry.duplicate(&account, original.as_bytes()),
+        registry.duplicate(&temporary_id, original.as_bytes()),
         Duplicate::SameBytes
     );
     assert_eq!(registry.commit(original, retry_at, PREFIX), Commit::Applied);
     assert_eq!(registry.live_count(), 1);
-    assert!(registry.get(&account).is_some());
+    assert!(registry.get(&temporary_id).is_some());
     // The lifetime still ends 180 s after the first publish.
     assert_eq!(
         registry.take_expired(START_MS + LIVE_LIFETIME_MS - 1),
@@ -105,7 +105,7 @@ fn the_same_bytes_again_are_applied_and_keep_the_original_lifetime() {
     );
     assert_eq!(
         registry.take_expired(START_MS + LIVE_LIFETIME_MS),
-        vec![account]
+        vec![temporary_id]
     );
 }
 
@@ -115,19 +115,19 @@ fn other_bytes_for_a_live_account_are_denied_and_the_original_stays() {
     let same_identity = identity(&clock);
     let mut registry = registry();
     let original = bundle(&same_identity, START_MS);
-    let account = *original.account_id().as_bytes();
+    let temporary_id = *original.temporary_id().as_bytes();
     assert!(matches!(
         registry.commit(original.clone(), START_MS, PREFIX),
         Commit::Inserted
     ));
     let other = bundle(&same_identity, START_MS + 1);
     assert_eq!(
-        registry.duplicate(&account, other.as_bytes()),
+        registry.duplicate(&temporary_id, other.as_bytes()),
         Duplicate::OtherBytes
     );
     assert_eq!(registry.commit(other, START_MS, PREFIX), Commit::Denied);
     let served = registry
-        .fetchable(&account, START_MS)
+        .fetchable(&temporary_id, START_MS)
         .expect("the original bundle is still served");
     assert_eq!(served.as_bytes(), original.as_bytes());
     assert_eq!(registry.prefix_live(&PREFIX), 1);
@@ -138,19 +138,19 @@ fn a_bundle_is_fetchable_until_the_invitation_window_closes() {
     let clock = clock();
     let mut registry = registry();
     let original = bundle(&identity(&clock), START_MS);
-    let account = *original.account_id().as_bytes();
+    let temporary_id = *original.temporary_id().as_bytes();
     assert!(matches!(
         registry.commit(original, START_MS, PREFIX),
         Commit::Inserted
     ));
     assert!(
         registry
-            .fetchable(&account, START_MS + INVITATION_WINDOW_MS - 1)
+            .fetchable(&temporary_id, START_MS + INVITATION_WINDOW_MS - 1)
             .is_some()
     );
     assert!(
         registry
-            .fetchable(&account, START_MS + INVITATION_WINDOW_MS)
+            .fetchable(&temporary_id, START_MS + INVITATION_WINDOW_MS)
             .is_none()
     );
     // The entry itself lives through the grace: the queue stays bound.
@@ -162,7 +162,7 @@ fn the_grace_ends_the_invitation_and_gives_the_prefix_slot_back() {
     let clock = clock();
     let mut registry = registry();
     let original = bundle(&identity(&clock), START_MS);
-    let account = *original.account_id().as_bytes();
+    let temporary_id = *original.temporary_id().as_bytes();
     assert!(matches!(
         registry.commit(original, START_MS, PREFIX),
         Commit::Inserted
@@ -175,7 +175,7 @@ fn the_grace_ends_the_invitation_and_gives_the_prefix_slot_back() {
     assert_eq!(registry.prefix_live(&PREFIX), 1);
     assert_eq!(
         registry.take_expired(START_MS + LIVE_LIFETIME_MS),
-        vec![account]
+        vec![temporary_id]
     );
     assert_eq!(registry.live_count(), 0);
     assert_eq!(registry.prefix_live(&PREFIX), 0);
@@ -193,7 +193,7 @@ fn a_private_node_serves_no_linking_request() {
     assert!(!LinkingMode::Private.serves());
 }
 
-// --- the global cap (ADR 0025 §2.6.1 step 11, §2.6.6; SL-T610 B5) ---
+// --- the global cap (ADR 0025 §2.6.1 step 11, §2.6.6) ---
 
 #[test]
 fn a_node_holds_the_global_cap_and_refuses_one_more_from_a_free_prefix() {

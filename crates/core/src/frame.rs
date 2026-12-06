@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The first-message frame: what a session-starting message carries inside its
-//! padded plaintext (ADR 0011 section 2.6, "The first-message frame"; cards
-//! PS-477, PS-488, PS-482).
+//! The first-message frame: what a session-starting message carries inside its padded plaintext
+//! (ADR 0011 section 2.6, "The first-message frame").
 //!
-//! Layout, version 1, every number big-endian:
-//!
-//! | Offset | Bytes | Field |
-//! |---|---|---|
-//! | 0 | 1 | [`FRAME_VERSION`] |
-//! | 1 | 64 | the CB1 session binding, fixed length, no length prefix |
-//! | 65 | 4 + n | the sender's `IdentityDoc`, length then wire form |
-//! | 69 + n | 4 + m | the sender's `DeviceList`, length then wire form |
-//! | 73 + n + m | rest | the message payload |
-//!
-//! There is one encoding: every field has a fixed place, the payload is
-//! whatever follows the second record, and the reader refuses an unknown
-//! version, a missing binding, an empty record and a record over
-//! [`MAX_RECORD_BYTES`] before it slices anything (ADR 0012 AG1, AG3, AG8).
-//! The frame is parsed only after libsignal authenticated and decrypted it,
-//! and it is padded like any plaintext (`padding`), never below the 16 KiB
-//! bucket.
-//!
-//! The module checks structure and size only. The records are verified by the
-//! contact rules of the SDK, and the binding by `pigeon-crypto`.
+//! Layout, version 1, big-endian: [`FRAME_VERSION`] (1 byte), the CB1 session binding (64 bytes,
+//! fixed length, no prefix), the sender's `IdentityDoc` (4-byte length, wire form), the sender's
+//! `DeviceList` (4-byte length, wire form), then the message payload up to the end. There is one
+//! encoding: every field has a fixed place, and the reader refuses an unknown version, a missing
+//! binding, an empty record and a record over [`MAX_RECORD_BYTES`] before it slices anything (ADR
+//! 0012 AG1, AG3, AG8). The frame is parsed only after libsignal authenticated and decrypted it,
+//! and it is padded like any plaintext (`padding`), never below the 16 KiB bucket. The module
+//! checks structure and size only: the records are verified by the contact rules of the SDK, the
+//! binding by `pigeon-crypto`. Rules: ADR 0011 section 2.6.5.
 
 use std::ops::Range;
 
@@ -33,7 +21,7 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 use zeroize::Zeroizing;
 
-use crate::padding::MAX_PAYLOAD_BYTES;
+use crate::padding::MAX_SESSION_START_PAYLOAD_BYTES;
 
 /// Version of the frame layout; the first byte of every frame. A reader accepts
 /// exactly this version (floor and newest are both 1, ADR 0012 AG3).
@@ -49,8 +37,9 @@ const BINDING_END: usize = 1 + SIGNATURE_LEN;
 /// binding and two length prefixes (73, the number in ADR 0011 section 2.6).
 pub const FRAME_OVERHEAD_BYTES: usize = BINDING_END + 2 * LENGTH_PREFIX_BYTES;
 
-/// The largest frame: the largest payload the padding accepts.
-pub const MAX_FRAME_BYTES: usize = MAX_PAYLOAD_BYTES;
+/// The largest frame: the largest payload the session-starting padding
+/// (padding version 1) accepts.
+pub const MAX_FRAME_BYTES: usize = MAX_SESSION_START_PAYLOAD_BYTES;
 
 /// Why a frame could not be built or read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -183,26 +172,61 @@ pub fn encode(
     device_list: &[u8],
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, FrameError> {
+    let total = frame_length(identity_doc, device_list, payload.len())?;
+    let mut frame = Zeroizing::new(Vec::with_capacity(total));
+    write_head(binding, identity_doc, device_list, &mut |bytes: &[u8]| {
+        frame.extend_from_slice(bytes);
+        Ok::<(), FrameError>(())
+    })?;
+    frame.extend_from_slice(payload);
+    Ok(frame)
+}
+
+/// The length of a frame with these records and a payload of `payload_length`
+/// bytes.
+///
+/// # Errors
+/// [`FrameError::EmptyRecord`] or [`FrameError::RecordTooLarge`] for a record
+/// the reader would refuse; [`FrameError::FrameTooLarge`] past
+/// [`MAX_FRAME_BYTES`].
+pub fn frame_length(
+    identity_doc: &[u8],
+    device_list: &[u8],
+    payload_length: usize,
+) -> Result<usize, FrameError> {
     check_record(identity_doc)?;
     check_record(device_list)?;
     let total = FRAME_OVERHEAD_BYTES
         .saturating_add(identity_doc.len())
         .saturating_add(device_list.len())
-        .saturating_add(payload.len());
+        .saturating_add(payload_length);
     if total > MAX_FRAME_BYTES {
         return Err(FrameError::FrameTooLarge);
     }
-    let mut frame = Zeroizing::new(Vec::with_capacity(total));
-    frame.push(FRAME_VERSION);
-    frame.extend_from_slice(binding.as_bytes());
+    Ok(total)
+}
+
+/// Writes the frame up to its payload, through `put`: the version, the binding
+/// and the two records with their length prefixes. The one writer of that
+/// layout: [`encode`] puts the bytes in a buffer of its own, the payload writer
+/// of `crate::payload` in a `SecretPayload`. The payload follows, written by the
+/// caller; the records were checked by [`frame_length`].
+pub(crate) fn write_head<E: From<FrameError>>(
+    binding: &SessionBinding,
+    identity_doc: &[u8],
+    device_list: &[u8],
+    put: &mut impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    put(&[FRAME_VERSION])?;
+    put(binding.as_bytes())?;
     for record in [identity_doc, device_list] {
-        // Checked above: at most `MAX_RECORD_BYTES`, so it fits four bytes.
+        // Checked by `frame_length`: at most `MAX_RECORD_BYTES`, so it fits
+        // four bytes.
         let length = u32::try_from(record.len()).map_err(|_| FrameError::RecordTooLarge)?;
-        frame.extend_from_slice(&length.to_be_bytes());
-        frame.extend_from_slice(record);
+        put(&length.to_be_bytes())?;
+        put(record)?;
     }
-    frame.extend_from_slice(payload);
-    Ok(frame)
+    Ok(())
 }
 
 /// A record the reader would accept: not empty and within the limit.

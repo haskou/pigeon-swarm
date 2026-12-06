@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-371: two first documents must not both take the last place under
+//! Two first documents must not both take the last place under
 //! `max_identities`. Each test reaches the window where both writes have found a
 //! free place (the count read before the lock) and neither has the write lock;
 //! the quota is decided again inside the write transaction.
@@ -9,8 +9,9 @@ use std::thread;
 
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
-use crate::records::fixtures::{Account, Directory, SEED_CAROL, open_admission};
+use crate::records::fixtures::{Directory, SEED_CAROL, open_admission};
 use crate::records::probe;
+use pigeon_crypto::mothers::Account;
 
 const SERVED: &str = "public";
 
@@ -22,7 +23,7 @@ fn admitted_count(node: &Directory) -> i64 {
         .unwrap()
 }
 
-/// The exact counter row that the quota is read from (PS-390), not the table.
+/// The exact counter row that the quota is read from, not the table.
 fn admitted_counter_row(node: &Directory) -> i64 {
     node.raw()
         .query_row(
@@ -61,10 +62,10 @@ fn a_place_taken_between_the_decision_and_the_lock_is_not_given_twice() {
         outcome,
         RecordPublishOutcome::Refused(AdmissionRefusal::QuotaExceeded)
     );
-    assert_eq!(node.docs.fetch(&node.bob.account_bytes()).unwrap(), None);
+    assert_eq!(node.docs.fetch(&node.bob.account_id_bytes()).unwrap(), None);
     assert!(
         node.docs
-            .fetch(&node.alice.account_bytes())
+            .fetch(&node.alice.account_id_bytes())
             .unwrap()
             .is_some()
     );
@@ -117,7 +118,7 @@ fn concurrent_first_documents_fill_exactly_max_identities() {
         assert_eq!(stored_documents(&node), 2);
         assert_eq!(admitted_count(&node), 2);
         // The quota is decided on the counter row, so it must equal the table
-        // it counts after every interleaving (PS-390 review).
+        // it counts after every interleaving.
         assert_eq!(admitted_counter_row(&node), admitted_count(&node));
     }
 }
@@ -130,7 +131,7 @@ fn an_account_removed_before_the_lock_is_admitted_again_only_under_the_policy() 
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[SERVED])).unwrap();
     let docs = node.docs.clone();
-    let alice = node.alice.account_bytes();
+    let alice = node.alice.account_id_bytes();
     let _window = probe::install_after_decision(move || {
         let _ = docs.remove_account(&alice).unwrap();
     });

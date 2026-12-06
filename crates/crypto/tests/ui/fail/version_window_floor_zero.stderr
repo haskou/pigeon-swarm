@@ -1,0 +1,11 @@
+error[E0080]: evaluation panicked: assertion failed: 1 <= FLOOR && FLOOR <= NEWEST
+ --> src/version_window.rs
+  |
+  |         const { assert!(1 <= FLOOR && FLOOR <= NEWEST) };
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `pigeon_crypto::version_window::VersionWindow::new::<0, 1>::{constant#0}` failed here
+
+note: erroneous constant encountered
+ --> src/version_window.rs
+  |
+  |         const { assert!(1 <= FLOOR && FLOOR <= NEWEST) };
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

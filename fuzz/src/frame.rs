@@ -17,6 +17,8 @@ use zbus::Message;
 use zbus::wire::Endian;
 use zbus::wire::serialized::{Context, Data};
 
+use crate::signals::read_past_signals;
+
 /// The four bytes a seed or the fuzzer puts where a reply serial goes; the fake bus replaces each with
 /// the serial of the call it answers, in the same byte order. The client numbers its calls from a
 /// counter of the whole process, so no fixed serial would ever match.
@@ -179,7 +181,7 @@ impl<Stream: Read> FrameReader<Stream> {
     fn fill_to(&mut self, length: usize) -> io::Result<bool> {
         let mut chunk = [0_u8; 4096];
         while self.pending.len() < length {
-            let read = self.stream.read(&mut chunk)?;
+            let read = read_past_signals(&mut self.stream, &mut chunk)?;
             if read == 0 {
                 return if self.pending.is_empty() {
                     Ok(false)

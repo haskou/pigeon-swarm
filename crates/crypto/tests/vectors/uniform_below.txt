@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Known answers of the bounded uniform draw (ADR 0013 section 3.3 rows 32 to 34 and 36), computed by uniform_below_oracle.py
+# (Python 3.14.10 standard library hmac and hashlib, RFC 5869 written out, 2026-11-16); inputs in that script.
+# x is the big-endian u64 of okm; result = x mod bound for an accepted try; values in decimal, bytes in hex.
+hedge-key = b1e316efcad6870c4cbb86d083160a21c7a28f697ae1d12157963235443c4fc8
+rotation-delay.bound = 169201
+rotation-delay.okm = ce870be91337a9b5
+rotation-delay.x = 14881876589346793909
+rotation-delay.result = 88287
+recheck-interval.bound = 1801
+recheck-interval.okm = de7325a7934f0a49
+recheck-interval.x = 16029196900402924105
+recheck-interval.result = 1661
+recheck-node.bound = 7
+recheck-node.okm = c37a13b0f22d5ce9
+recheck-node.x = 14085592435252878569
+recheck-node.result = 1
+outbox-retry-jitter.bound = 480001
+outbox-retry-jitter.okm = 20fee7c1278077fe
+outbox-retry-jitter.x = 2377592470075635710
+outbox-retry-jitter.result = 309110
+reject.bound = 9223372036854775809
+reject.r = 0000000000000000000000000000000000000000000000000000000000000004
+reject.try0.okm = d6d992cf9343d95b
+reject.try0.x = 15481566614289373531
+reject.try1.okm = 76d5049e0608d55d
+reject.try1.x = 8562755343267452253
+reject.result = 8562755343267452253

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Where a guarded lint may be suppressed, as the lint-suppression source scan asks it (PS-833).
+//! Where a guarded lint may be suppressed, as the lint-suppression source scan asks it.
 //!
 //! The scan ([`crate::lintscan`]) is the outer net over the text of every Rust file: a suppression of
 //! `disallowed_methods` or `disallowed_types` is accepted only in a file that has a row in

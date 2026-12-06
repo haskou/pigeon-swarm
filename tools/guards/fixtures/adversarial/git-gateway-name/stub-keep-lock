@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Marker for tests/support/stub_registry.py: keep the Cargo.lock of this fixture as written.

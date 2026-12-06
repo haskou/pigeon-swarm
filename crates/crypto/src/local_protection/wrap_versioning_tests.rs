@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-263 (ADR 0012 section 4, card PQ-5): the wrap format is versioned.
+//! The wrap format is versioned (ADR 0012 section 4).
 //!
 //! A frozen v1 wrap of each password mode (`tests/vectors/wrap_v1.txt`) still
 //! unlocks with its password and factor; a format version below the floor, or
 //! above the newest, is refused with a typed error before any key derivation.
 //! The public password-only path is also covered from outside the crate in
-//! `tests/wrap_versioning.rs`; the factor mode is crate-private until card
-//! PS-210, so its vector is checked here.
+//! `tests/it/wrap_versioning.rs`; the factor-mode vector is checked here.
 //!
 //! Real Argon2id and AES-256-GCM throughout (the frozen wraps are at the
 //! 256 MiB floor), so each unlock holds `exclusive_memory_lock`. The memory
@@ -28,7 +27,34 @@ use crate::password::Password;
 use crate::test_support::exclusive_memory_lock;
 
 const VECTORS: &str = include_str!("../../tests/vectors/wrap_v1.txt");
-const PASSWORD: &str = "pigeon frozen wrap v1";
+
+/// The password of both frozen wraps.
+pub(crate) const PASSWORD: &str = "pigeon frozen wrap v1";
+
+/// The factor bytes of the frozen password-and-factor wrap (its kind is
+/// `0x01`, macos-se).
+pub(crate) const FROZEN_FACTOR: [u8; 32] = [0x5a; 32];
+
+/// The frozen password-only wrap and the root key it seals.
+///
+/// A real Argon2id wrap at the 256 MiB floor, derived once when the vector was
+/// written. A test whose subject is not the writer opens it instead of
+/// deriving a wrap of its own: nextest runs every test in its own process, so
+/// a fixture built once per process would still derive once per test.
+pub(crate) fn frozen_password_only() -> (RootKey, WrappedRootKey) {
+    frozen("password-only", "po-root-key")
+}
+
+/// The frozen password-and-factor wrap (factor [`FROZEN_FACTOR`], kind
+/// `0x01`) and the root key it seals; see [`frozen_password_only`].
+pub(crate) fn frozen_password_and_factor() -> (RootKey, WrappedRootKey) {
+    frozen("password-and-factor", "paf-root-key")
+}
+
+fn frozen(wrap: &str, root_key: &str) -> (RootKey, WrappedRootKey) {
+    let wrapped = WrappedRootKey::from_bytes(&frozen_wrap(wrap)).expect("a frozen v1 wrap");
+    (RootKey::from_test_bytes(row(root_key)), wrapped)
+}
 
 /// No memory reading: no raise is tried, so the frozen wrap is not rewritten.
 struct NoReading;
@@ -68,6 +94,7 @@ fn with_environment<T>(run: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     run(&environment)
 }
@@ -77,13 +104,13 @@ fn with_version(mut bytes: Vec<u8>, version: u8) -> Vec<u8> {
     bytes
 }
 
-/// PQ-5 criterion 1, password and factor.
+/// The frozen v1 wrap of the password-and-factor mode unlocks.
 #[test]
 fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor() {
     let _lock = exclusive_memory_lock();
     let wrapped = WrappedRootKey::from_bytes(&frozen_wrap("password-and-factor")).expect("v1");
     let password = Password::for_unlock(PASSWORD).expect("password");
-    let factor = GatedFactor::from_test_bytes([0x5a; 32], Presence::NotEnforced);
+    let factor = GatedFactor::from_test_bytes(FROZEN_FACTOR, Presence::NotEnforced);
     let secrets = Secrets::PasswordAndFactor {
         password: &password,
         factor: &factor,
@@ -98,7 +125,7 @@ fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor()
     assert_eq!(wrapped.to_bytes(), frozen_wrap("password-and-factor"));
 }
 
-/// Control for criterion 1: the same frozen wrap does not open with a wrong
+/// Control of the test above: the same frozen wrap does not open with a wrong
 /// factor, so the success above is the vector and not an open lock.
 #[test]
 fn the_frozen_v1_password_and_factor_wrap_stays_closed_to_a_wrong_factor() {
@@ -128,7 +155,7 @@ fn the_frozen_wraps_carry_the_newest_version_the_writer_writes() {
     }
 }
 
-/// PQ-5 criterion 2: below the floor, for both password modes. The wrap is
+/// Below the floor, for both password modes. The wrap is
 /// otherwise the frozen, authentic one, so only its version stands in the way.
 #[test]
 fn a_wrap_below_the_floor_is_refused_before_any_key_derivation() {
@@ -142,7 +169,7 @@ fn a_wrap_below_the_floor_is_refused_before_any_key_derivation() {
     }
 }
 
-/// PQ-5 criterion 3: an unknown (newer) version.
+/// An unknown (newer) version is refused.
 #[test]
 fn a_wrap_with_an_unknown_version_is_refused_before_any_key_derivation() {
     for key in ["password-and-factor", "password-only"] {

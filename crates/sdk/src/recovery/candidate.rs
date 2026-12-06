@@ -3,19 +3,25 @@
 //! that the node holds it, before anything is written to disk (spec section
 //! 3.5, flow F08).
 
-use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::{account::seed_account_keys, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
-use pigeon_proto::identity_records::NetworkId;
 
-use super::{error::RecoveryError, fetch::fetch_if_held};
+use super::{
+    error::RecoveryError,
+    fetch::{fetch_if_held, fetch_list_if_held},
+};
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
-    directory::DirectoryClient, error::SdkError, peer::verify_identity_doc,
+    directory::{DirectoryClient, FetchKind},
+    error::{RecordCause, SdkError},
+    identifiers::NetworkId,
+    peer::verify_identity_doc,
     port::DirectoryConnector,
+    profile::environment::ProfileEnvironment,
 };
 
 /// An account found on a node for a typed seed, before it is activated. Holds
@@ -30,20 +36,30 @@ pub struct RecoveryCandidate {
     /// The `DeviceList` the node served and the verifier accepted, with its
     /// bytes (a resume confirms the listing on it and observes them).
     pub(super) list: VerifiedOwnList,
+    /// The environment the recovery was begun in: every profile the
+    /// activation, the resume, the finishing, the giving up and the exits of
+    /// this candidate create or open is in it, so the profile keeps its
+    /// Argon2id cost for its whole life.
+    pub(super) environment: ProfileEnvironment,
 }
 
 impl RecoveryCandidate {
     /// The account the seed derives, to show the user before the device is
     /// activated (the safety number is shown by the verification flow, F09).
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.account_id)
     }
 
     /// The networks the account's `IdentityDoc` lists.
     #[must_use]
-    pub fn networks(&self) -> &[NetworkId] {
-        self.identity_doc.network_ids()
+    pub fn networks(&self) -> Vec<NetworkId> {
+        self.identity_doc
+            .network_ids()
+            .iter()
+            .cloned()
+            .map(NetworkId::from_proto)
+            .collect()
     }
 
     /// Every device the fetched list names, revoked ones included.
@@ -83,37 +99,63 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     node_address: &str,
     typed_seed: &str,
 ) -> Result<RecoveryCandidate, RecoveryError> {
+    begin_recovery_in(
+        connector,
+        node_address,
+        typed_seed,
+        ProfileEnvironment::for_open(),
+    )
+    .await
+}
+
+/// As [`begin_recovery`], in `environment`: the candidate keeps it, and every
+/// profile its activation, resume, finishing, giving up and exits create or
+/// open is in it and keeps its Argon2id cost (as
+/// [`Profile::open_or_create_in`](crate::Profile::open_or_create_in)).
+///
+/// # Errors
+/// As [`begin_recovery`].
+pub async fn begin_recovery_in<C: DirectoryConnector>(
+    connector: &C,
+    node_address: &str,
+    typed_seed: &str,
+    environment: ProfileEnvironment,
+) -> Result<RecoveryCandidate, RecoveryError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (ADR 0001 section 2.2): the one parse of a typed recovery seed in the sdk"
+    )]
     let seed = Seed::parse_typed(typed_seed)?;
-    let identity = seed.identity().map_err(SdkError::from)?;
-    let account_id = AccountId::of(&identity.public_key().map_err(SdkError::from)?);
-    // The PQ key is pinned to the one the seed derives, so a served document
-    // can only be the account's own (ADR 0012 section 2.8).
-    let identity_pq = seed
-        .identity_pq()
-        .and_then(|key| key.public_key())
-        .map_err(SdkError::from)?;
+    // The account and the pinned PQ key are the seed pair's, so a served
+    // document can only be the account's own (ADR 0012 section 2.8).
+    let own_keys = seed_account_keys(&seed).map_err(SdkError::from)?;
+    let account_id = *own_keys.account_id();
+    let identity_pq = own_keys.identity_pq_public_key();
 
     let node = connector.connect_directory(node_address).await?;
     let mut directory = DirectoryClient::new(node);
     let account = *account_id.as_bytes();
 
-    let identity_doc_bytes = fetch_if_held(&mut directory, RecordKind::IdentityDoc, account)
+    let identity_doc_bytes = fetch_if_held(&mut directory, FetchKind::IdentityDoc, account)
         .await?
         .ok_or(RecoveryError::NoIdentity)?;
     let identity_doc =
-        verify_identity_doc(&identity_doc_bytes, &account_id, Some(&identity_pq), None)
+        verify_identity_doc(&identity_doc_bytes, &account_id, Some(identity_pq), None)
             .map_err(identity_doc_error)?;
 
     // An account with an IdentityDoc has a DeviceList (ADR 0014 section 2.4
     // writes it second). A node that holds the first and not the second is
     // behind or withholds it: starting from an empty list would pick device id
-    // 1 and list a device the real list does not know (ADR 0011 section 2.6
+    // 1 and list a device the real list does not know (ADR 0011 section 2.6, merge list,
     // point 4), so the recovery stops and the caller tries another node.
-    let served = fetch_if_held(&mut directory, RecordKind::DeviceList, account)
+    // No profile exists yet, so there is no observed set: the list leaves by
+    // the exit of a recovery, for the account the seed derives.
+    let served = fetch_list_if_held(&mut directory, account)
         .await?
-        .ok_or(RecoveryError::DeviceListMissing)?;
-    let list =
-        VerifiedOwnList::verify(served, identity_doc.keys()).map_err(RecoveryError::DeviceList)?;
+        .ok_or(RecoveryError::DeviceListMissing)?
+        .for_recovery(&seed)?;
+    let list = VerifiedOwnList::verify(served, identity_doc.keys())
+        .map_err(|error| RecoveryError::DeviceList(RecordCause(error)))?;
     Ok(RecoveryCandidate {
         seed,
         account_id,
@@ -121,13 +163,20 @@ pub async fn begin_recovery<C: DirectoryConnector>(
         identity_doc,
         identity_doc_bytes,
         list,
+        environment,
     })
 }
 
 /// A served `IdentityDoc` that fails its verifier.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`SdkError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
+)]
 fn identity_doc_error(error: SdkError) -> RecoveryError {
     match error {
-        SdkError::PeerRecord(record) => RecoveryError::IdentityDoc(record),
+        SdkError::PeerRecord(RecordCause(record)) => {
+            RecoveryError::IdentityDoc(RecordCause(record))
+        }
         other => RecoveryError::Sdk(other),
     }
 }

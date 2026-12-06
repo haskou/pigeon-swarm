@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The types an item declares, outside the adapter (SL-PS799 holder, RULE, per item): fields, aliases,
+//! The types an item declares, outside the adapter, per item: fields, aliases,
 //! constants, statics, associated types, function signatures, `impl` headers, generic defaults,
 //! where-clauses and the hidden types of `impl Trait`.
 
 use crate::finder::{Finder, Finding};
 use crate::keys::Reporter;
-use crate::scope::Scope;
+use crate::rule::Rule;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::{GenericParamDefKind, TyCtxt, TypeVisitable, TypingEnv};
 
-/// Scans every HIR owner that is not in the adapter.
-pub fn scan<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    finder: &Finder,
-    scope: &Scope,
-    reporter: &mut Reporter<'tcx>,
-) {
+/// Scans every HIR owner the rule judges.
+pub fn scan<'tcx>(tcx: TyCtxt<'tcx>, rule: &impl Rule, reporter: &mut Reporter<'tcx>) {
     for owner in tcx.hir_crate_items(()).owners() {
         let definition = owner.def_id;
-        if scope.is_inside(tcx, definition) {
+        let Some(finder) = rule.item_finder(tcx, definition) else {
             continue;
-        }
+        };
         let kind = tcx.def_kind(definition.to_def_id());
         if has_generics(kind) {
             Item {
                 tcx,
+                rule,
                 finder,
                 definition,
                 kind,
@@ -59,15 +55,16 @@ fn has_generics(kind: DefKind) -> bool {
 }
 
 /// One item being scanned.
-struct Item<'a, 'tcx> {
+struct Item<'a, 'tcx, R: Rule> {
     tcx: TyCtxt<'tcx>,
+    rule: &'a R,
     finder: &'a Finder,
     definition: LocalDefId,
     kind: DefKind,
     typing_env: TypingEnv<'tcx>,
 }
 
-impl<'tcx> Item<'_, 'tcx> {
+impl<'tcx, R: Rule> Item<'_, 'tcx, R> {
     fn scan(&self, reporter: &mut Reporter<'tcx>) {
         self.scan_declared_types(reporter);
         self.scan_bounds_and_defaults(reporter);
@@ -84,13 +81,14 @@ impl<'tcx> Item<'_, 'tcx> {
         let name = self.tcx.def_path_str(self.definition);
         match self.finder.check(self.tcx, self.typing_env, value) {
             Finding::Clean => {}
-            Finding::Key(key) => reporter.error(
+            Finding::Key(key) => {
+                reporter.error(span, self.rule.found(key, &format!("{what} of `{name}`")));
+            }
+            Finding::CannotNormalize(ty) => reporter.error(
                 span,
-                format!(
-                    "libsignal key type `{key}` outside crates/crypto/src/keys ({what} of `{name}`); hold the adapter newtype instead (PS-785, PS-796)"
-                ),
+                self.rule
+                    .cannot_normalize(ty, &format!("{what} of `{name}`")),
             ),
-            Finding::CannotNormalize(ty) => reporter.error(span, format!("keylint: cannot normalize `{ty}` ({what} of `{name}`)")),
         }
     }
 

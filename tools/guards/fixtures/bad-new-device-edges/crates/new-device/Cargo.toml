@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-new-device"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-core = { path = "../core" }
+pigeon-store = { path = "../store" }
+pigeon-platform = { path = "../platform" }
+
+# The tempting route to the clock doubles of the tests: a dev edge to platform.
+[dev-dependencies]
+pigeon-platform = { path = "../platform" }

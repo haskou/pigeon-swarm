@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4,
-//! A9; ADR 0014 sections 2.4 and 2.9; ADR 0027 section 2.3; card PS-816).
+//! The one signer of the account's own `DeviceList` (ADR 0025 section 2.8.4, A9; ADR 0014 sections
+//! 2.4 and 2.9; ADR 0027 section 2.3).
 //!
-//! Every own list this crate signs goes through [`sign_own_list`], and the set
-//! it signs over is a [`VerifiedJoin`]: a join that only [`VerifiedOwnList`]s
-//! can build. A [`VerifiedOwnList`] is made from bytes that verified under the
-//! account's keys with no held list joined in, so the set of a `DeviceSet`
-//! that someone revoked or extended by hand, the output of
-//! `VerifiedDeviceList::with_trusted_revocations` and a list learned from a
-//! `STALE` answer cannot reach the signer (they are not bytes this module
-//! verified). The join has no way to add or revoke, no `Default`, no `From` and
-//! no mutable access: the signer is the only place that applies a change, and
-//! the change is the closed [`OwnListChange`].
-//!
-//! The floor is part of the join: the highest version among its lists. No
-//! caller passes a floor, so a caller cannot sign below a list it holds.
-//!
-//! Pure construction, like [`crate::registration`]: nothing is sent and nothing
-//! is stored. The caller keeps the bytes it publishes before they leave and
-//! does not call the signer again for one version (a second signature over one
-//! version is a fork to every holder of the first, ADR 0014 section 2.9).
+//! Every own list goes through [`sign_own_list`], and the set it signs over is a [`VerifiedJoin`]
+//! that only [`VerifiedOwnList`]s can build: bytes that verified under the account's keys with no
+//! held list joined in. A hand-edited `DeviceSet`, the output of
+//! `VerifiedDeviceList::with_trusted_revocations` and a list learned from a `STALE` answer cannot
+//! reach the signer. The join has no way to add or revoke, no `Default`, no `From` and no mutable
+//! access; the change is the closed [`OwnListChange`].
+//! The floor is the highest version among the lists of the join, so no caller can sign below a list
+//! it holds, and the signer carries the unknown capabilities and extensions of the base into the
+//! new list (spec §3.10.3, writer carry-forward). Construction is pure: nothing is sent or stored.
+//! The caller keeps the bytes it publishes and signs one version once (a second signature is a
+//! fork, ADR 0014 section 2.9). Notes: ADR 0011 section 2.6.7, `own_list.rs`.
+#![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
     account::AccountId,
@@ -36,6 +30,10 @@ use pigeon_crypto::{
 };
 
 use crate::{account::Account, device_id::lowest_free_device_id, error::CoreError};
+
+pub mod adoption;
+pub mod offered;
+pub mod standing;
 
 /// A `DeviceList` of the account that verified under the account's keys with
 /// no held list joined in, with the exact bytes that verified. Public data.
@@ -97,6 +95,7 @@ pub struct VerifiedJoin {
     account_id: AccountId,
     devices: DeviceSet,
     version_floor: u64,
+    inputs: Vec<VerifiedDeviceList>,
 }
 
 impl VerifiedJoin {
@@ -123,6 +122,7 @@ impl VerifiedJoin {
             account_id: *account_id,
             devices,
             version_floor,
+            inputs: lists.iter().map(|own| own.list.clone()).collect(),
         })
     }
 
@@ -169,19 +169,44 @@ pub enum OwnListChange {
     /// (not from a list a node served). Refused unless the key is active under
     /// exactly `device_id` and no other key that is not revoked carries that
     /// id, so a sibling that took the id ends the publication instead of being
-    /// shadowed by this signature (ADR 0011 section 2.6 point 4).
+    /// shadowed by this signature (ADR 0011 section 2.6, merge list, point 4).
     ListedAgain {
         /// The key the earlier round listed.
         key: DeviceAuthPublicKey,
         /// The id the earlier round gave it.
         device_id: DeviceId,
     },
-    /// Revokes a key of another device the user chose (spec section 3.2).
+    /// Revokes a key of another device the user chose (spec section 3.2). The
+    /// revocation is the intended change of the operation: the list records
+    /// it, so the keep raises no notice for it (ADR 0027 section 2.3, row
+    /// "Revoking a device").
     RevokeChosen(DeviceAuthPublicKey),
-    /// Revokes this device's own key: the user removes this device, or a
-    /// recovery lists no more than its own revocation (ADR 0025 2.8.4 point
-    /// 2).
+    /// Revokes this device's own key because the user removes this device
+    /// (spec section 3.2; a standby device does it, spec section 3.10.4 point
+    /// 4). Recorded as the intended change as [`OwnListChange::RevokeChosen`]
+    /// is (ADR 0027 section 2.3, row "A standby device revoking its own key"),
+    /// and a change of its own so that the keep of a recovery's revocation
+    /// cannot carry it.
+    RemoveThisDevice(DeviceAuthPublicKey),
+    /// Revokes this device's own key in the rounds of a recovery that gives up
+    /// or finds the key shared: the typed seed is its proof, and the list
+    /// records no intended change (ADR 0025 2.8.4 point 2).
     RevokeOwn(DeviceAuthPublicKey),
+}
+
+impl OwnListChange {
+    /// The key whose revocation this change records as the intended change of
+    /// the operation, if it is one the user confirmed.
+    const fn intended_revocation(self) -> Option<DeviceAuthPublicKey> {
+        match self {
+            Self::RevokeChosen(key) | Self::RemoveThisDevice(key) => Some(key),
+            Self::Rejoin
+            | Self::ListLinked(_)
+            | Self::ListRecovering(_)
+            | Self::ListedAgain { .. }
+            | Self::RevokeOwn(_) => None,
+        }
+    }
 }
 
 /// An own `DeviceList` just signed: the exact bytes to keep and to publish,
@@ -223,11 +248,12 @@ impl SignedOwnList {
 
 /// Signs the own `DeviceList` one above the floor of `join`, with `offered`
 /// revoked and `change` applied, and records as the intended change of the
-/// operation the listing of the key a list change adds and the tombstones of
+/// operation the listing of the key a list change adds, the tombstones of
 /// `offered`, the keys of earlier linkings that did not settle (the failure
-/// rule of A9). A revocation the user chose is not recorded as intended: it
-/// raises its notice until the revocation flow routes it through its own
-/// witness (ADR 0027 section 2.3, card PS-025).
+/// rule of A9), and the key a revocation the user confirmed revokes
+/// ([`OwnListChange::RevokeChosen`], [`OwnListChange::RemoveThisDevice`]).
+/// Nothing else of the join is recorded: what another device changed raises
+/// its notice (ADR 0027 section 2.3).
 ///
 /// Every call signs afresh; the caller keeps the bytes before they leave and
 /// does not call this again for one version.
@@ -261,21 +287,28 @@ pub fn sign_own_list(
     for key in offered {
         devices.revoke(key)?;
     }
-    let (listed, device_id) = apply(account, &mut devices, change)?;
+    let (listed, device_id) = apply(account, &mut devices, change, join.version_floor)?;
+    let intended_revocations: Vec<DeviceAuthPublicKey> = offered
+        .iter()
+        .copied()
+        .chain(change.intended_revocation())
+        .collect();
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
+    let replaces: Vec<&VerifiedDeviceList> = join.inputs.iter().collect();
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviewed site (PS-401, PS-816): the one signer of an own DeviceList; its set is a VerifiedJoin of verified lists and its change is the closed OwnListChange, and the SDK reaches it only through publish_own_device_list"
+        reason = "reviewed site: the one signer of an own DeviceList; its set is a VerifiedJoin of verified lists and its change is the closed OwnListChange, and the SDK reaches it only through publish_own_device_list"
     )]
     let intended = signer.device_list_with_intent(
         version,
         &devices,
         &ListIntent {
             listed: listed.as_ref(),
-            revoked: offered,
+            revoked: &intended_revocations,
         },
+        &replaces,
     )?;
     Ok(SignedOwnList {
         intended,
@@ -284,29 +317,34 @@ pub fn sign_own_list(
 }
 
 /// Applies `change` to `devices`; returns the key it listed, if any, and the
-/// id the key was given.
+/// id the key was given. An addition at the cap compacts under `base_version`,
+/// the highest version of the join (spec §3.10.4 point 7.4); a revocation
+/// never compacts.
 fn apply(
     account: &Account,
     devices: &mut DeviceSet,
     change: OwnListChange,
+    base_version: u64,
 ) -> Result<(Option<DeviceAuthPublicKey>, Option<DeviceId>), CoreError> {
     match change {
         OwnListChange::Rejoin => Ok((None, None)),
         OwnListChange::ListLinked(key) => {
             let device_id = lowest_free_device_id(devices)?;
-            devices.add(device_id, key)?;
+            devices.add_compacting(device_id, key, base_version)?;
             Ok((Some(key), Some(device_id)))
         }
         OwnListChange::ListRecovering(key) => {
             let device_id = account.device_id();
-            devices.add(device_id, key)?;
+            devices.add_compacting(device_id, key, base_version)?;
             Ok((Some(key), Some(device_id)))
         }
         OwnListChange::ListedAgain { key, device_id } => {
             check_listed_again(devices, &key, device_id)?;
             Ok((Some(key), Some(device_id)))
         }
-        OwnListChange::RevokeChosen(key) | OwnListChange::RevokeOwn(key) => {
+        OwnListChange::RevokeChosen(key)
+        | OwnListChange::RemoveThisDevice(key)
+        | OwnListChange::RevokeOwn(key) => {
             devices.revoke(&key)?;
             Ok((None, None))
         }

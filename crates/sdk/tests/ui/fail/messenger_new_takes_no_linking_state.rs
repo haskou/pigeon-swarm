@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Messenger::new` takes no linking state: the profile's, or the messenger's
-//! own, is used (rule A1, card PS-730).
+//! `Messenger::new` takes no linking
+//! state: the profile's is used (rule A1).
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
 use pigeon_sdk::{
-    Account, Messenger, SharedVault,
+    Messenger, Profile,
     linking::OwnLinking,
-    port::NodeConnector,
+    port::{DirectoryConnector, NodeConnector},
 };
 
-fn probe<C: NodeConnector>(
+fn probe<C: NodeConnector + DirectoryConnector>(
     connector: C,
-    account: Account,
-    vault: SharedVault,
+    profile: &Profile,
     clock: Arc<dyn Clock>,
     linking: OwnLinking,
 ) {
-    let _ = Messenger::new(connector, account, vault, clock, linking);
+    let _ = Messenger::new(connector, profile, clock, linking);
 }
 
 fn main() {}

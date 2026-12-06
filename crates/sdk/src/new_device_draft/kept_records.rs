@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The own records a linked device keeps from its activation (spec section
+//! 3.8.10, "Success is activation"; ADR 0025 section 2.8.5): the `IdentityDoc`
+//! of the provisioning frame and the `DeviceList` that listed the device, both
+//! exactly as they were received and served.
+//!
+//! **Why.** Every send carries the sender's own signed records, and a device
+//! never signs a record again for a version somebody else signed
+//! (`profile::own_records`), so it keeps the bytes the linking verified;
+//! without them every send stops with `SdkError::OwnRecordsNotPublished`.
+//!
+//! **Verified before they are written** (ADR 0025 section 2.15): [`verify`]
+//! runs before the activation reads or writes anything, and the bytes must be
+//! the list the wait verified and the activation observes, never another list
+//! of the same version. [`store`] writes the verified versions in the staging
+//! database, with the observation of the list as its proof.
+
+use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_crypto::{
+    account::AccountId,
+    device_auth::DeviceAuthPublicKey,
+    identity_records::{
+        device_list::{VerifiedDeviceList, observation::transition::ObservedTransition},
+        identity_doc::VerifiedIdentityDoc,
+    },
+};
+use pigeon_store::{
+    contacts::SignedRecord,
+    database::Database,
+    error::{OwnDeviceError, StoreError},
+    own_records::{self, Observed, OwnRecords, malformed},
+};
+
+use super::activate::{ActivationError, LinkedFacts};
+use crate::error::{RecordCause, StoreCause};
+use crate::profile::devices::own_observation::ActivationLists;
+
+/// Verifies the records of `facts` as the own records of the account
+/// `account_id` and returns them in the form the store keeps.
+///
+/// # Errors
+///
+/// [`ActivationError::OwnRecordsInvalid`] when the `IdentityDoc` does not
+/// verify for the account or the `DeviceList` does not verify under its keys;
+/// [`ActivationError::NotListed`] when the list the bytes verify to is not
+/// `facts.activation_list` (another version or other entries) or does not list
+/// `facts.offered_key` as active at `facts.device_id`;
+/// [`ActivationError::Step`] when a record is too long for the store.
+pub(super) fn verify(
+    account_id: &AccountId,
+    facts: &LinkedFacts<'_>,
+) -> Result<OwnRecords, ActivationError> {
+    let identity_doc =
+        VerifiedIdentityDoc::verify(facts.identity_doc_bytes, account_id, None, None)
+            .map_err(|error| ActivationError::OwnRecordsInvalid(RecordCause(error)))?;
+    let device_list =
+        VerifiedOwnList::verify(facts.activation_list_bytes.to_vec(), identity_doc.keys())
+            .map_err(|error| ActivationError::OwnRecordsInvalid(RecordCause(error)))?;
+    if !is_the_listing_of(device_list.list(), facts) {
+        return Err(ActivationError::NotListed);
+    }
+    Ok(OwnRecords::new(
+        signed(identity_doc.version(), facts.identity_doc_bytes)?,
+        signed(device_list.version(), facts.activation_list_bytes)?,
+    ))
+}
+
+/// Whether `list`, verified from the bytes to keep, is the list that listed the
+/// device and that the activation observes (`facts.activation_list`, which
+/// subsumes its version), and lists the key of the draft as the active holder
+/// of the device id. Two halves, each with its own test.
+fn is_the_listing_of(list: &VerifiedDeviceList, facts: &LinkedFacts<'_>) -> bool {
+    let holder: Option<DeviceAuthPublicKey> = list
+        .active_device(facts.device_id)
+        .map(|device| *device.key());
+    list == facts.activation_list && holder == Some(facts.offered_key)
+}
+
+/// A record of the store, with the version that was verified in its bytes.
+fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, ActivationError> {
+    SignedRecord::new(version, bytes.to_vec())
+        .map_err(|_| ActivationError::Step(StoreCause(malformed())))
+}
+
+/// Stores `records` as the own records of the profile in the staging database,
+/// as the first write of them. The observation of the activation list (the
+/// baseline of ADR 0027 section 2.6, which the caller wrote first) is the proof
+/// the store asks for: the write is refused unless the observed set and the
+/// anchor in the database are the ones that `lists` give.
+///
+/// # Errors
+///
+/// [`OwnDeviceError::ObservedSetMalformed`] when `lists` make no baseline for
+/// `own_key`; the errors of `own_records::replace`.
+pub(super) fn store(
+    database: &Database,
+    records: &OwnRecords,
+    lists: ActivationLists<'_>,
+    own_key: &DeviceAuthPublicKey,
+) -> Result<(), StoreError> {
+    let observation = ObservedTransition::activation(lists.provisioning, lists.activation, own_key)
+        .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?;
+    own_records::replace(database, None, records, Observed::List(&observation))
+}

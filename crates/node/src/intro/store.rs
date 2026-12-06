@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro blobs on disk (ADR 0021 section 2.7): one `SQLite` table of
-//! ciphertext, in a database file of its own so that the intro budget and the
-//! mailbox quota never draw on each other.
+//! The intro blobs on disk (ADR 0021 section 2.7): one `SQLite` table of ciphertext,
+//! in a database file of its own so that the intro budget and the mailbox quota never
+//! draw on each other. A row holds the queue key, the slice of the budget (stranger
+//! or linking), the time the node stored the blob and the blob. **It holds no source
+//! prefix**: the link from a prefix to its blobs is kept in memory only
+//! ([`super::ledger`]).
 //!
-//! A row holds the queue key, the slice of the budget (stranger or linking),
-//! the time the node stored the blob and the blob. **It holds no source
-//! prefix**: the link from a prefix to its blobs is kept in memory only (see
-//! [`super::ledger`]).
-//!
-//! **Storage policy** (the one of `crates/store`, spec section 3.3, so a deleted
-//! or expired first message does not stay readable on the disk; SL-PS499-r2
-//! follow-up):
-//!
-//! | Pragma | Value | Why |
-//! |---|---|---|
-//! | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a blob is not left in a free page |
-//! | `journal_mode` | `DELETE` | rollback journal removed at commit; no WAL, whose old frames keep superseded pages (with the blob) until a checkpoint and whose file is not truncated |
-//! | `synchronous` | `FULL` | the journal mode above is only durable with it |
-//! | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |
-//!
-//! The policy is the one of [`crate::storage_policy`], shared with the mailbox
-//! database (PS-559). The store is one connection behind the service's lock, so
-//! the WAL gave no concurrency and only cost the guarantee. Every value, the
-//! four above, is read back on open: a policy that did not take hold fails the
-//! open. The file is not `SQLCipher`; it holds ciphertext sealed by the senders.
+//! **Storage policy**, the one of [`crate::storage_policy`] (spec section 3.3), so a
+//! deleted or expired first message does not stay readable on the disk:
+//! `secure_delete` ON (freed pages are zeroed), `journal_mode` DELETE (no WAL, whose
+//! old frames keep superseded pages), `synchronous` FULL and `temp_store` MEMORY.
+//! Every value is read back on open: a policy that did not take hold fails the open.
+//! The store is one connection behind the service's lock. The file is not
+//! `SQLCipher`; it holds ciphertext sealed by the senders.
 
 use std::{path::Path, time::Duration};
 
@@ -96,20 +85,20 @@ impl std::fmt::Debug for StoredIntroBlob {
 }
 
 /// A storage failure. Never carries blob contents.
+///
+/// Each variant names its own level; a wrapped error is its `source`, printed
+/// by `chain_text`.
 #[derive(Debug, thiserror::Error)]
-#[error("intro store failure: {0}")]
-pub struct IntroStoreError(String);
-
-impl From<StoragePolicyError> for IntroStoreError {
-    fn from(error: StoragePolicyError) -> Self {
-        Self(error.to_string())
-    }
-}
-
-impl From<rusqlite::Error> for IntroStoreError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self(error.to_string())
-    }
+pub enum IntroStoreError {
+    /// `SQLite` refused the policy pragmas or did not hold them.
+    #[error("intro store failure: the storage policy was not applied")]
+    Policy(#[from] StoragePolicyError),
+    /// `SQLite` failed.
+    #[error("intro store failure: the database failed")]
+    Database(#[from] rusqlite::Error),
+    /// A stored queue key is not 32 bytes: the database is damaged.
+    #[error("intro store failure: a stored queue key has the wrong length")]
+    QueueKeyLength,
 }
 
 /// The intro blobs. Not synchronized: the service holds it behind its lock.
@@ -171,7 +160,7 @@ impl IntroStore {
     /// how many went. The caller (`IntroService::new`) runs this before
     /// restoring the ledger: a linking row's binding to its temporary device
     /// key lives in memory only and does not survive a restart, so the row
-    /// must not either (ADR 0021 section 2.7; security-lead review, finding 1).
+    /// must not either (ADR 0021 section 2.7).
     ///
     /// # Errors
     /// [`IntroStoreError`] when the delete fails.
@@ -242,7 +231,7 @@ impl IntroStore {
     /// of another queue is left alone. One transaction: a failure part way
     /// rolls back every delete of the call, so the caller, which gives the
     /// writers' shares back only on success, never keeps counting a blob that
-    /// is gone (SL-PS827 item 4; `intro/store_tests.rs`).
+    /// is gone (`intro/store_tests.rs`).
     ///
     /// # Errors
     /// [`IntroStoreError`] when the delete fails; nothing is deleted then.
@@ -303,9 +292,7 @@ impl IntroStore {
             let (id, key, linking, size) = row?;
             let queue = <[u8; 32]>::try_from(key.as_slice())
                 .map(IntroQueueKey::new)
-                .map_err(|_| {
-                    IntroStoreError("a stored queue key has the wrong length".to_owned())
-                })?;
+                .map_err(|_| IntroStoreError::QueueKeyLength)?;
             removed.push(Removed {
                 id: IntroBlobId(id),
                 queue,
@@ -318,5 +305,32 @@ impl IntroStore {
             });
         }
         Ok(removed)
+    }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn a_stored_queue_key_of_the_wrong_length_is_a_damaged_database_without_a_cause() {
+        let store = IntroStore::open_in_memory().unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO intro_blobs (queue_key, linking, stored_at, blob) \
+                 VALUES (x'0102', 0, 1, x'00')",
+                [],
+            )
+            .unwrap();
+        let error = store.delete_older_than(i64::MAX).unwrap_err();
+        assert!(matches!(error, IntroStoreError::QueueKeyLength));
+        assert_eq!(
+            error.to_string(),
+            "intro store failure: a stored queue key has the wrong length"
+        );
+        assert!(error.source().is_none());
     }
 }

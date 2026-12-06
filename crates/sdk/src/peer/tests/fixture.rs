@@ -2,6 +2,7 @@
 //! Real accounts, device keys and signed records for the tests of `peer`, and
 //! the helpers that break one part of them. Only the transport is a double.
 
+pub(super) use crate::test_seed::device_id as device;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::{
@@ -11,7 +12,6 @@ use pigeon_core::{
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::sign_device_bundle,
     identity_pq::IdentityPqPublicKey,
@@ -20,25 +20,31 @@ use pigeon_crypto::{
     prekeys::generate_static_prekeys_with_registration_id,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
-use pigeon_proto::{
-    directory::{DeviceBundle, OneTimePrekey},
-    identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed},
-};
+use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use crate::{
-    directory::DirectoryClient,
+    directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     peer::{PeerPins, ResolvedPeer, resolve_peer},
     scripted::ScriptedNode,
 };
+pub(super) use pigeon_crypto::mothers::{
+    SignatureHalf as Part, flipped_device_list as device_list_with_broken,
+    flipped_identity_doc as identity_doc_with_broken,
+};
 
-pub(super) const ALICE_SEED: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-pub(super) const BOB_SEED: &[u8; 64] =
-    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-pub(super) const MALLORY_SEED: &[u8; 64] =
-    b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+pub(super) const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+pub(super) const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+pub(super) const MALLORY_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
+/// The seed of the account that resolves the peers of these tests. Its own
+/// list is never read as a contact's, so it is none of the accounts asked.
+const READER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_e();
+
+/// The account of the device that resolves the peers of these tests.
+pub(super) fn reader() -> OwnAccount {
+    OwnAccount::of_account(&Person::new(READER_SEED).account).unwrap()
+}
 
 pub(super) struct TestClock;
 
@@ -93,7 +99,7 @@ impl Person {
         }
     }
 
-    /// The ML-DSA-65 identity key of the account, as a contact pins it.
+    /// The ML-DSA-87 identity key of the account, as a contact pins it.
     pub(super) fn identity_pq(&self) -> IdentityPqPublicKey {
         let (identity, identity_pq) = self.private_keys();
         RecordSigner::new(&identity, &identity_pq)
@@ -132,7 +138,7 @@ impl Person {
         let (identity, identity_pq) = self.private_keys();
         RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .identity_doc(version, network_ids(&raw).unwrap())
+            .identity_doc(version, network_ids(&raw).unwrap(), None)
             .unwrap()
     }
 
@@ -146,19 +152,15 @@ impl Person {
             &TestClock,
         )
         .unwrap();
-        sign_device_bundle(key, 1, &public).unwrap()
+        sign_device_bundle(key, self.account.keys().unwrap(), 1, &public).unwrap()
     }
 
     /// The set with the first device only.
     pub(super) fn first_devices(&self) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices
-            .add(
-                self.account.device_id(),
-                self.device_key.public_key().unwrap(),
-            )
-            .unwrap();
-        devices
+        crate::test_seed::first_devices(
+            self.account.device_id(),
+            self.device_key.public_key().unwrap(),
+        )
     }
 
     /// The set with the first device and, as device 2, `second`.
@@ -175,10 +177,6 @@ impl Person {
             .unwrap();
         devices
     }
-}
-
-pub(super) fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).unwrap()
 }
 
 /// What a resolution did on the wire, with its outcome.
@@ -226,7 +224,7 @@ impl Served {
                 one_time_prekey: self.one_time_prekey,
             },
         ]));
-        let result = resolve_peer(&mut directory, asked, device(device_id), pins).await;
+        let result = resolve_peer(&mut directory, asked, device(device_id), pins, &reader()).await;
         Outcome {
             result,
             requests: directory.into_node().requests,
@@ -234,39 +232,7 @@ impl Served {
     }
 }
 
-/// Which of the two signatures of a record to break.
-#[derive(Clone, Copy)]
-pub(super) enum Part {
-    Classical,
-    PostQuantum,
-}
-
-fn broken(signature: &RecordSignature, part: Part) -> RecordSignature {
-    let mut classical = *signature.classical();
-    let mut post_quantum = Box::new(*signature.post_quantum());
-    match part {
-        Part::Classical => classical[0] ^= 1,
-        Part::PostQuantum => post_quantum[0] ^= 1,
-    }
-    RecordSignature::new(classical, post_quantum)
-}
-
-/// `record` with one bit of one signature flipped.
-pub(super) fn identity_doc_with_broken(record: &[u8], part: Part) -> Vec<u8> {
-    let mut signed = Signed::<IdentityDoc>::decode(record).unwrap();
-    signed.signature = broken(&signed.signature, part);
-    signed.encode().unwrap()
-}
-
-/// `record` with one bit of one signature flipped.
-pub(super) fn device_list_with_broken(record: &[u8], part: Part) -> Vec<u8> {
-    let mut signed = Signed::<DeviceList>::decode(record).unwrap();
-    signed.signature = broken(&signed.signature, part);
-    signed.encode().unwrap()
-}
-
 /// `bundle` signed again by `key` after a change, so only the change can fail.
-pub(super) fn re_signed(mut bundle: DeviceBundle, key: &DeviceAuthKey) -> DeviceBundle {
-    bundle.signature = *key.sign(&bundle.signed_message()).unwrap().as_bytes();
-    bundle
+pub(super) fn re_signed(bundle: DeviceBundle, key: &DeviceAuthKey) -> DeviceBundle {
+    pigeon_crypto::mothers::re_signed_device_bundle(bundle, key)
 }

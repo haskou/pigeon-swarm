@@ -14,15 +14,15 @@ pub enum ObservationError {
     /// The received list was refused: its size, encoding, a key form, its
     /// account or, when it carried evidence, a signature (ADR 0027 section
     /// 2.2 steps 1 and 3). The list teaches nothing.
-    #[error("the device list was refused: {0}")]
+    #[error("the device list was refused")]
     Record(#[from] RecordError),
     /// The observed set and the list belong to two accounts.
     #[error("the observed set belongs to another account")]
     WrongAccount,
     /// A stored observed set is not in its one canonical form (format byte,
-    /// account, count, length, key order, a key, id, state or mark that is
-    /// not valid, an own key id set out of order, or an `ObservationFull`
-    /// version for a set below the cap).
+    /// account, checkpoint, count, length, key order, a key, id, state, mark
+    /// or `added_at` that is not valid, an own key id set out of order, or an
+    /// `ObservationFull` version for a set below the cap).
     #[error("the stored observed set is not valid")]
     InvalidObservedSet,
     /// A notice kind byte that is not one of the six kinds.
@@ -32,7 +32,8 @@ pub enum ObservationError {
     #[error("unknown notice answer state")]
     UnknownAnswerState,
     /// A notice whose kind and key disagree: every kind but `ObservationFull`
-    /// names a key, and `ObservationFull` names none.
+    /// names a key, and `ObservationFull` names none; or an aggregate
+    /// `DeviceAddedAndRemoved` of no key (a count of 0).
     #[error("the notice kind and its key disagree")]
     NoticeKeyMismatch,
     /// A baseline list with no entry: there is nothing to start from.

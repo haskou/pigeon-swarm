@@ -15,31 +15,41 @@ workspace = true
 # The database key and the wrapped root key come from the crypto facade; this
 # crate never names a cryptographic library (spec section 2.2, ADR 0004).
 pigeon-crypto = { workspace = true }
-# Owner-only, atomic key files (ADR 0008 section 2.10, PS-021).
+# The verdict token of the contact trust rules, which the trust record applies
+# (ADR 0004 edge `pigeon-store` -> `pigeon-core`, ADR 0028 section 2.6).
+pigeon-core = { workspace = true }
+# Owner-only, atomic key files (ADR 0008 section 2.10).
 pigeon-platform = { workspace = true }
 # The mailbox id and the network id the mailbox records are keyed by, and the
 # decode of a stored `IdentityDoc` that lists the contacts' accounts (ADR 0004
-# edge `pigeon-store` -> `pigeon-proto`, PS-500, PS-920).
+# edge `pigeon-store` -> `pigeon-proto`).
 pigeon-proto = { workspace = true }
 # SQLCipher, built from the bundled sources with a vendored OpenSSL, so the
-# `./dev` image needs no system library (PS-021; SQLCipher 4.14.0 community,
-# measured). The workspace entry adds `bundled`; the SQLCipher feature wins in
-# `libsqlite3-sys` (ADR 0006 section 2.3), and the tests pin that with a
-# non-empty `cipher_version`.
-rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+# `./dev` image needs no system library (SQLCipher 4.20.0 community on SQLite
+# 3.54.1 from `sqlcipher-src`). The workspace entry adds `bundled`; the
+# SQLCipher feature wins in `libsqlite3-sys` (ADR 0006 section 2.3), and the
+# tests pin that with a non-empty `cipher_version`. `limits` gives
+# `Connection::set_limit`: every connection sets `SQLITE_LIMIT_ATTACHED` to 0
+# before any SQL, so no SQL text attaches or vacuums into a file (spec section
+# 3.15.7); it adds no native code.
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl", "limits"] }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-# The Argon2 group holder of `pigeon-crypto` (PS-832) exists only under its
-# `test-support` feature outside crypto's own unit tests: this entry compiles it
-# into every test build of this package, also `cargo nextest run -p pigeon-store`,
-# so a test that derives outside the nextest group `argon2-heavy` fails.
-# Never under `[dependencies]` (`tools/guards` rule `crypto-test-support`;
+# The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
+# feature outside crypto's own unit tests: this entry compiles it into every test
+# build of this package, also `cargo nextest run -p pigeon-store`, so a test that
+# derives outside the nextest group `argon2-heavy` fails. Never under
+# `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
 # The key-file mode helpers of `pigeon-platform` (`permission_bits`,
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
-# under `[dependencies]` (PS-613; `tools/guards` rule `platform-test-support`).
+# under `[dependencies]` (`tools/guards` rule `platform-test-support`).
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The property test of the codec of the rotation schedule over the rules of core.
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
+# The compile-fail probes of the verdicts the store applies (`tests/verdict_ui.rs`).
+trybuild = { workspace = true }

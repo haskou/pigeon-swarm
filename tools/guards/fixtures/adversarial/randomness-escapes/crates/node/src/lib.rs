@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-236), a crate on `rand` 0.10.
+//! Adversarial fixture: a crate on `rand` 0.10.
 
 pub fn raw_function() -> u64 {
     rand::r#random()

@@ -387,19 +387,81 @@ fn a_timestamp_below_the_confirm_floor_is_denied_unless_the_peer_has_replica_tre
     assert_eq!(node.blobs_in(&mailbox), 2);
 }
 
+/// A `Put` of a
+/// confirmed digest is answered exactly as a held blob's retry, never `DENIED`,
+/// so a relay that replays it within the window cannot learn that the reader
+/// confirmed it. Planted-bug control: the old rule (`DENIED`) fails the first
+/// two assertions.
 #[test]
-fn a_blob_in_the_confirmed_set_is_denied_with_or_without_replica_treatment() {
+fn a_put_of_a_confirmed_digest_is_answered_as_applied_and_stores_nothing_with_and_without_replica()
+{
     let node = Node::new(open(4));
     let mailbox = node.mailbox();
     let now = node.now_ms();
     node.confirms
         .confirm(&mailbox.owner.id(), 0, BlobDigest::of(BLOB));
     let put = mailbox.put_at(BLOB, now);
-    assert_eq!(node.put(&put), denied());
-    assert_eq!(node.put_from_peer(&replica(&put)), denied());
+    assert_eq!(node.put(&put), Response::Put);
+    assert_eq!(node.put_from_peer(&replica(&put)), Response::Put);
+    assert_eq!(node.blobs_in(&mailbox), 0, "a confirmed blob is not stored");
+    // The answer is the one a retry of a held blob gets.
+    let held = mailbox.put_at(b"held", now);
+    assert_eq!(node.put(&held), Response::Put);
+    assert_eq!(node.put(&held), node.put(&put));
+    assert_eq!(node.blobs_in(&mailbox), 1);
+}
+
+/// A confirmed digest is answered as applied before the floor: a node clock
+/// that steps back (or a floor that passed the blob's timestamp) must not turn
+/// a confirmed replay into `DENIED`.
+#[test]
+fn a_put_of_a_confirmed_digest_below_the_floor_is_still_answered_as_applied() {
+    let node = Node::new(open(4));
+    let mailbox = node.mailbox();
+    let now = node.now_ms();
+    node.confirms
+        .confirm(&mailbox.owner.id(), now, BlobDigest::of(BLOB));
+    assert_eq!(node.put(&mailbox.put_at(BLOB, now - 1)), Response::Put);
+    // Control: another blob below the floor is denied.
+    assert_eq!(node.put(&mailbox.put_at(b"other", now - 1)), denied());
     assert_eq!(node.blobs_in(&mailbox), 0);
-    // Control: another blob in the same mailbox is stored.
-    assert_eq!(node.put(&mailbox.put_at(b"another", now)), Response::Put);
+}
+
+/// An entry expires `max(3 W, H)` after its signed `confirm_ts`; from then on
+/// it counts as absent and the blob is stored again (ADR 0021 section 2.8,
+/// "Late replicas").
+#[test]
+fn a_put_after_the_horizon_of_a_confirmed_digest_is_stored_again() {
+    use pigeon_crypto::mailbox_confirm_proof::confirm_digest;
+    use pigeon_proto::mailbox_v1::MailboxBlobDigests;
+
+    use crate::mailbox_v1::replay::{
+        CONFIRM_REPAIR_HORIZON_MS, ConfirmState as _, VerifiedConfirm,
+    };
+
+    let node = Node::new(open(4));
+    let mailbox = node.mailbox();
+    let now = node.now_ms();
+    let digests = MailboxBlobDigests::new(vec![confirm_digest(&BlobDigest::of(BLOB))]).unwrap();
+    let id = mailbox.owner.id();
+    node.confirms
+        .apply(&VerifiedConfirm::new(
+            &id,
+            now,
+            &digests,
+            ReplayWindow::default(),
+            now,
+        ))
+        .unwrap();
+    assert_eq!(node.put(&mailbox.put_at(BLOB, now)), Response::Put);
+    assert_eq!(node.blobs_in(&mailbox), 0, "kept within the horizon");
+    node.clock
+        .advance(std::time::Duration::from_millis(CONFIRM_REPAIR_HORIZON_MS));
+    assert_eq!(
+        node.put(&mailbox.put_at(BLOB, node.now_ms())),
+        Response::Put
+    );
+    assert_eq!(node.blobs_in(&mailbox), 1, "stored again after the horizon");
 }
 
 #[test]
@@ -424,19 +486,20 @@ fn a_retry_of_a_blob_the_mailbox_holds_is_answered_as_applied_and_stores_nothing
 }
 
 #[test]
-fn a_forged_write_and_a_write_of_a_confirmed_blob_get_the_same_denied() {
-    // Specification of the answer only: a confirmed blob and a bad signature
-    // are both the one DENIED of a bad proof, so the answer does not tell a
-    // writer without the key whether the blob is confirmed. The test cannot
-    // detect a reordering of the checks (both answers are equal either way);
-    // the order itself is proved by the tests of steps 5 and 6.
+fn a_forged_write_of_a_confirmed_blob_is_denied_and_the_honest_one_answered_as_applied() {
+    // A writer without the key learns nothing about the set: its write is the
+    // one `DENIED` of a bad proof, checked before step 7.
     let node = Node::new(open(4));
     let mailbox = node.mailbox();
     node.confirms
         .confirm(&mailbox.owner.id(), 0, BlobDigest::of(BLOB));
     let forged = mailbox.put_signed_by(&new_write_key(), BLOB, node.now_ms());
-    let honest_but_confirmed = mailbox.put_at(BLOB, node.now_ms());
-    assert_eq!(node.put(&forged), node.put(&honest_but_confirmed));
+    assert_eq!(node.put(&forged), denied());
+    assert_eq!(
+        node.put(&mailbox.put_at(BLOB, node.now_ms())),
+        Response::Put
+    );
+    assert_eq!(node.blobs_in(&mailbox), 0);
 }
 
 // Step 8: the quota.

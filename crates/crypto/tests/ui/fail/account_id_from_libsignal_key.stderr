@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
  --> tests/ui/fail/account_id_from_libsignal_key.rs:8:23
   |
-8 |         AccountId::of(key)
+8 |         AccountId::of(key, pq_key_hash)
   |         ------------- ^^^ expected `&IdentityPublicKey`, found `&PublicKey`
   |         |
   |         arguments to this function are incorrect
@@ -11,5 +11,5 @@ error[E0308]: mismatched types
 note: associated function defined here
  --> src/account.rs
   |
-  |     pub fn of(identity: &IdentityPublicKey) -> Self {
+  |     pub fn of(identity: &IdentityPublicKey, pq_key_hash: &IdentityPqKeyHash) -> Self {
   |            ^^

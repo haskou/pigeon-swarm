@@ -1,53 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The runtime holder of the `argon2-heavy` nextest group (PS-832).
+//! The runtime check of the `argon2-heavy` nextest group:
+//! `kdf::derivation::argon2id` asks this module first, so a test that derives
+//! the password KDF outside its group (`.config/nextest.toml`) fails with a
+//! message that names the group. The test-cost derivation
+//! (`kdf::cost::test_cost`) does not ask.
 //!
-//! Why: the development VM has 7.5 GiB, and every Argon2id derivation of the
-//! password KDF allocates its matrix (256 MiB or more, ADR 0002 section 2.4).
-//! `.config/nextest.toml` caps the derivations that run at once by putting
-//! every test that derives into the group `argon2-heavy` (`max-threads = 2`).
-//! A source scan (`tools/dev/nextest-groups-check.py`) can only guess which
-//! tests reach the KDF; nextest itself knows the group of the running test and
-//! tells it through the environment. So the entry that builds the KDF's
-//! Argon2id (`kdf::derivation::argon2id`, behind every password derivation and
-//! the 1 MiB vectors) asks this module first, and a test that derives outside
-//! its group fails with a message that names the group.
+//! Verdict from `NEXTEST` and `NEXTEST_TEST_GROUP`: not a nextest run, or the
+//! group `argon2-heavy`, `nested-cargo` or `cli-kdf`, is allowed; any other
+//! group, or a missing variable, is refused (fails closed).
 //!
-//! The one other builder of `argon2::Argon2` in the crate is the RFC 9106
-//! vector `rfc9106_argon2id_vector_with_own_buffer` in `kdf/vectors.rs`
-//! (`Argon2::new_with_secret`, 32 KiB): it skips the hook, needs no memory
-//! bound, and is grouped anyway (`kdf::vectors`). No new builder can appear
-//! outside `kdf`: `clippy.toml` forbids the `argon2` types elsewhere and the
-//! `lint-suppression` guard forbids an `allow` of that lint.
-//!
-//! # Verdict
-//!
-//! Read from the two variables nextest sets for every test (nextest 0.9.90 or
-//! later, `NEXTEST_TEST_GROUP`; the pinned version is newer):
-//! - `NEXTEST` unset: not a nextest run (plain `cargo test`, which runs one
-//!   test binary at a time and has no groups): allowed.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` is `argon2-heavy`: allowed.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` is `nested-cargo`: allowed. A test
-//!   that both derives and starts a nested `cargo` lands in `nested-cargo`
-//!   (`max-threads = 1`), because the first matching override of
-//!   `.config/nextest.toml` wins and that override comes first on purpose: it is
-//!   the stricter group, and its memory is in the budget of that file.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` anything else (`@global` outside
-//!   every group, another group, or missing as with an older nextest):
-//!   refused, the test panics. Missing fails closed, so a runner that
-//!   stops setting the variable cannot switch the holder off.
-//!
-//! # Invariants
-//!
-//! - Compiled only under `cfg(test)` or the `test-support` feature, which a
-//!   product build never enables: `tools/dev/product-artifact-check.sh` lists
-//!   this module in `PAC_MARKERS` and fails a product build whose artifacts
-//!   carry its symbols. The hook is `#[inline(never)]` so its mangled path
-//!   (`12argon2_group`) survives in every artifact that contains it.
-//! - The refusal message holds the group names and the value of
-//!   `NEXTEST_TEST_GROUP`, nothing derived from the password, the salt or the
-//!   parameters of the derivation.
-//! - The holder never changes a result: it returns, or the test panics before
-//!   any matrix is allocated.
+//! Invariants: compiled only under `cfg(test)` or the `test-support` feature
+//! (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`,
+//! `#[inline(never)]`); the refusal message names only groups and the variable,
+//! nothing of the derivation; the check never changes a result. The reasons and
+//! each verdict: ADR 0002 section 2.12.2, `argon2_group.rs`.
 
 use std::ffi::OsStr;
 
@@ -57,6 +23,10 @@ pub(crate) const ARGON2_GROUP: &str = "argon2-heavy";
 /// The stricter nextest group a test lands in when it also starts a nested
 /// `cargo` (`.config/nextest.toml`, first matching override wins).
 pub(crate) const NESTED_CARGO_GROUP: &str = "nested-cargo";
+
+/// The group of the `pigeon-cli` `notices` tests (`.config/nextest.toml`): the
+/// tests that spawn the product binary behind the 2-slot cli KDF lock.
+pub(crate) const CLI_KDF_GROUP: &str = "cli-kdf";
 
 /// The variable nextest sets to `1` for every test it runs.
 const NEXTEST_RUNNER_VARIABLE: &str = "NEXTEST";
@@ -82,13 +52,17 @@ pub(crate) fn refusal(runner: Option<&OsStr>, group: Option<&OsStr>) -> Option<S
     runner?;
     let seen = match group {
         None => "unset".to_owned(),
-        Some(value) if value == ARGON2_GROUP || value == NESTED_CARGO_GROUP => return None,
+        Some(value)
+            if value == ARGON2_GROUP || value == NESTED_CARGO_GROUP || value == CLI_KDF_GROUP =>
+        {
+            return None;
+        }
         Some(value) => format!("`{}`", value.to_string_lossy()),
     };
     Some(format!(
         "Argon2id ran in a nextest test outside the group `{ARGON2_GROUP}` \
          ({TEST_GROUP_VARIABLE} is {seen}): add the test to the `{ARGON2_GROUP}` \
-         override of `.config/nextest.toml` (PS-832)"
+         override of `.config/nextest.toml`"
     ))
 }
 
@@ -96,8 +70,8 @@ pub(crate) fn refusal(runner: Option<&OsStr>, group: Option<&OsStr>) -> Option<S
 mod tests {
     //! The verdict over every shape of the two variables. The environment of
     //! the running test is not changed (`set_var` needs `unsafe`, which this
-    //! crate forbids); the end-to-end refusal is the planted test in
-    //! `kdf::derivation::tests`.
+    //! crate forbids); the end-to-end refusals are the planted tests in
+    //! `kdf::derivation::tests` and `local_protection::engine::test_cost_tests`.
 
     use super::*;
 
@@ -122,6 +96,11 @@ mod tests {
     }
 
     #[test]
+    fn a_nextest_test_in_the_cli_kdf_group_may_derive() {
+        assert_eq!(refusal(Some(set("1")), Some(set("cli-kdf"))), None);
+    }
+
+    #[test]
     fn a_nextest_test_outside_every_group_is_refused_naming_the_group() {
         let message = refusal(Some(set("1")), Some(set("@global"))).expect("refused");
         assert!(message.contains("`argon2-heavy`"), "{message}");
@@ -136,6 +115,9 @@ mod tests {
         let message = refusal(Some(set("1")), Some(set("argon2-heavy-extra"))).expect("refused");
         assert!(message.contains("`argon2-heavy-extra`"), "{message}");
         assert!(refusal(Some(set("1")), Some(set("Argon2-Heavy"))).is_some());
+        let message = refusal(Some(set("1")), Some(set("cli-kdf-extra"))).expect("refused");
+        assert!(message.contains("`cli-kdf-extra`"), "{message}");
+        assert!(refusal(Some(set("1")), Some(set("Cli-Kdf"))).is_some());
         assert!(refusal(Some(set("1")), Some(set(""))).is_some());
     }
 

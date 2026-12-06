@@ -1,0 +1,5 @@
+error[E0599]: no method named `identity` found for reference `&ProvisionedSeed<'_>` in the current scope
+ --> tests/ui/fail/provisioned_seed_derives_no_identity_key.rs:7:18
+  |
+7 |     let _ = seed.identity();
+  |                  ^^^^^^^^ method not found in `&ProvisionedSeed<'_>`

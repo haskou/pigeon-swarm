@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-741: an OS-only stand-in key is never a mailbox key or a write key. There
+// An OS-only stand-in key is never a mailbox key or a write key. There
 // is no `From` or `Into` from either stand-in type into `MailboxKey` or
 // `MailboxWriteKey`, and the fields are out of reach, so no path turns one
 // into the other.

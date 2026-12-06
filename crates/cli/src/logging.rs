@@ -3,9 +3,8 @@
 //!
 //! The user's `RUST_LOG` picks the levels, but libsignal's targets are capped
 //! at `warn` whatever it says: libsignal logs account id hex and prekey ids at
-//! `info` (PS-016 criterion 5). The cap is a second filter that every event
-//! must also pass, so no `RUST_LOG` value (`trace`, `libsignal=debug`) can
-//! raise it.
+//! `info`. The cap is a second filter that every event must also pass, so no
+//! `RUST_LOG` value (`trace`, `libsignal=debug`) can raise it.
 
 use tracing::Subscriber;
 use tracing_subscriber::{
@@ -14,6 +13,9 @@ use tracing_subscriber::{
     fmt::MakeWriter,
     layer::SubscriberExt as _,
 };
+
+#[cfg(test)]
+pub mod capture;
 
 /// Used when `RUST_LOG` is unset or unparsable.
 const DEFAULT_DIRECTIVES: &str = "info";
@@ -47,34 +49,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use super::*;
-
-    /// A writer that collects what is logged.
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Capture {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'w> MakeWriter<'w> for Capture {
-        type Writer = Self;
-
-        fn make_writer(&'w self) -> Self::Writer {
-            self.clone()
-        }
-    }
+    use super::{capture::Capture, *};
 
     /// Logs one event per level for `target` under `directives`; returns the output.
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "test helper: six `tracing` macro calls with constant targets, whose expansions carry the score (score 44 against the limit 25)"
+    )]
     fn logged(directives: Option<&str>, target_prefix: &str) -> String {
         let capture = Capture::default();
         tracing::subscriber::with_default(subscriber(capture.clone(), directives), || {
@@ -89,8 +70,7 @@ mod tests {
                 tracing::debug!(target: "pigeon_sdk::messenger", "pigeon-debug");
             }
         });
-        let bytes = capture.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
+        capture.text()
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The private prekey keys while they wait for `Session::accept`: one-time,
-//! signed and Kyber, each in a wiped heap block (ADR 0001 section 3 `[A15]`).
+//! The private prekey keys while they wait for the open of a first message:
+//! one-time, signed and Kyber, each in a wiped heap block (ADR 0001 section 3
+//! `[A15]`).
 //!
 //! libsignal's prekey records keep the private key in a plain `Vec<u8>`, so
 //! the records are built from these types at accept only.
@@ -12,6 +13,7 @@ use libsignal_protocol::{
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::CryptoError;
+use crate::keys::bundle::{KyberPart, SignedPart};
 use crate::keys::records::{kyber_pre_key_record, pre_key_record, signed_pre_key_record};
 use crate::keys::{
     CurvePrivateKey, CurvePublicKey, KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey,
@@ -25,8 +27,8 @@ pub(super) mod codec;
 /// libsignal's `PreKeyRecord` keeps the private key in a plain `Vec<u8>` that
 /// is not wiped on drop and is `Clone` and `Debug`, and its `KeyPair` and
 /// `PrivateKey` are `Copy`. So this crate builds the record only at the moment
-/// of [`crate::session::Session::accept`] (`to_record`); until then the
-/// secret exists only here. What libsignal holds from that point on is a
+/// a first message is opened (`Session::accept_at`, `to_record`); until then
+/// the secret exists only here. What libsignal holds from that point on is a
 /// residual risk (ADR 0001 section 3).
 pub(crate) struct OneTimePrekeySecret {
     id: PreKeyId,
@@ -58,7 +60,6 @@ impl OneTimePrekeySecret {
     }
 
     /// The public half, which is not secret.
-    #[cfg(test)]
     pub(crate) const fn public_key(&self) -> &CurvePublicKey {
         &self.public_key
     }
@@ -115,6 +116,21 @@ impl SignedPrekeySecret {
         self.id
     }
 
+    /// The creation time in milliseconds since the epoch. Public data: it is in
+    /// the sealed layout and in the libsignal record, never a key byte.
+    pub(super) const fn created_millis(&self) -> u64 {
+        self.created.epoch_millis()
+    }
+
+    /// The public half as a bundle carries it: id, public key, signature.
+    pub(crate) fn bundle_part(&self) -> SignedPart {
+        SignedPart {
+            id: u32::from(self.id),
+            key: self.public_key,
+            signature: self.signature,
+        }
+    }
+
     /// The libsignal record to hand to the session's signed prekey store.
     ///
     /// Called at accept only: the record is a plain, unwiped copy.
@@ -146,7 +162,7 @@ pub(crate) struct KyberPrekeySecret {
     private_key: KemSecretKey,
 }
 
-/// Length of a serialized Kyber1024 secret key in libsignal.
+/// Length of a serialized ML-KEM-1024 secret key in libsignal.
 const KYBER_SERIALIZED_SECRET_KEY_LEN: usize = KEM_SECRET_KEY_LEN;
 
 impl KyberPrekeySecret {
@@ -170,6 +186,15 @@ impl KyberPrekeySecret {
     /// The prekey id.
     pub(crate) const fn id(&self) -> KyberPreKeyId {
         self.id
+    }
+
+    /// The public half as a bundle carries it: id, public key, signature.
+    pub(crate) fn bundle_part(&self) -> KyberPart {
+        KyberPart {
+            id: u32::from(self.id),
+            key: self.public_key.clone(),
+            signature: self.signature,
+        }
     }
 
     /// The libsignal record to hand to the session's Kyber prekey store.
@@ -201,8 +226,7 @@ mod tests {
     };
     use crate::registration_id::RegistrationId;
     use crate::seed::Seed;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The `ZeroizeOnDrop` marker on `OneTimePrekeySecret` is hand-written, so
     /// this binds every holder of a one-time private key, from generation to
@@ -210,9 +234,23 @@ mod tests {
     /// `PreKeyRecord` (a plain `Vec<u8>`), this does not compile.
     #[test]
     fn one_time_private_keys_stay_in_wiped_blocks_until_accept() {
-        const _: fn(OneTimePrekeySecret) -> CurvePrivateKey = |secret| secret.private_key;
-        const _: fn(PrivateOneTimePrekeys) -> Vec<OneTimePrekeySecret> = |batch| batch.0;
-        const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
+        const _: fn(OneTimePrekeySecret) -> CurvePrivateKey =
+            |OneTimePrekeySecret {
+                 id: _,
+                 public_key: _,
+                 private_key,
+             }| private_key;
+        const _: fn(PrivateOneTimePrekeys) -> Vec<OneTimePrekeySecret> =
+            |PrivateOneTimePrekeys(secrets)| secrets;
+        const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> =
+            |PrivatePrekeys {
+                 registration_id: _,
+                 device_id: _,
+                 one_time,
+                 signed: _,
+                 kyber: _,
+                 retired: _,
+             }| one_time;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<OneTimePrekeySecret>();
     }
@@ -221,10 +259,31 @@ mod tests {
     /// blocks in the generated `PrivatePrekeys`, not in libsignal records.
     #[test]
     fn signed_and_kyber_private_keys_stay_in_wiped_blocks_until_accept() {
-        const _: fn(SignedPrekeySecret) -> CurvePrivateKey = |secret| secret.private_key;
-        const _: fn(KyberPrekeySecret) -> KemSecretKey = |secret| secret.private_key;
-        const _: fn(PrivatePrekeys) -> SignedPrekeySecret = |prekeys| prekeys.signed;
-        const _: fn(PrivatePrekeys) -> KyberPrekeySecret = |prekeys| prekeys.kyber;
+        const _: fn(SignedPrekeySecret) -> CurvePrivateKey =
+            |SignedPrekeySecret {
+                 id: _,
+                 created: _,
+                 public_key: _,
+                 signature: _,
+                 private_key,
+             }| private_key;
+        const _: fn(KyberPrekeySecret) -> KemSecretKey =
+            |KyberPrekeySecret {
+                 id: _,
+                 created: _,
+                 public_key: _,
+                 signature: _,
+                 private_key,
+             }| private_key;
+        const _: fn(PrivatePrekeys) -> (SignedPrekeySecret, KyberPrekeySecret) =
+            |PrivatePrekeys {
+                 registration_id: _,
+                 device_id: _,
+                 one_time: _,
+                 signed,
+                 kyber,
+                 retired: _,
+             }| (signed, kyber);
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<KemSecretKey>();
         assert_zeroize_on_drop::<SignedPrekeySecret>();

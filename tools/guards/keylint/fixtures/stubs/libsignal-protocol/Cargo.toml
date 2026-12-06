@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Stand-in for libsignal-protocol in the key-type lint fixtures (PS-796); see libsignal-core.
+# Stand-in for libsignal-protocol in the key-type lint fixtures; see libsignal-core.
 [package]
 name = "libsignal-protocol"
 version = "0.0.0"

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (CR-PS011-r3 #1): `#[path]` on `mod $name;` inside a
+# Adversarial fixture: `#[path]` on `mod $name;` inside a
 # `macro_rules!` body. The guard dropped the attribute because `$name` is
 # not an identifier; rustc reads crates/outside.rs.
 [workspace]

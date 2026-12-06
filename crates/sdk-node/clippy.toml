@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clippy configuration of `pigeon-sdk-node` (PS-748, ADR 0004 "Adding a crate").
+# Clippy configuration of `pigeon-sdk-node` (ADR 0004 "Adding a crate").
 #
 # Clippy reads the nearest `clippy.toml` only, so every member has its own file.
 # Above the crate marker in each array sit the entries of the shared ban list
@@ -8,52 +8,53 @@
 # changed or extra entry, on `allow-invalid`, on a missing root key and on a
 # missing marker. Change the list, then every file; write only entries that
 # this crate alone carries below the marker. The two root keys repeat the root
-# `clippy.toml` (PS-111): test code may unwrap and expect.
+# `clippy.toml`: test code may unwrap and expect.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
-  # ---- PS-868 file bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block) ----
-  { path = "std::fs::write", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::remove_file", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::remove_dir", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::remove_dir_all", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::rename", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::copy", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::hard_link", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::soft_link", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::create_dir", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::create_dir_all", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::set_permissions", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::File::create", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::File::create_new", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::File::set_permissions", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::OpenOptions::open", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::fs::DirBuilder::create", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::os::unix::fs::symlink", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::os::unix::fs::chown", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::os::unix::fs::lchown", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "std::os::unix::fs::fchown", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced (PS-868); go through pigeon_store or pigeon_platform::key_files" },
-  { path = "pigeon_platform::profile_lock::ProfileLock::sibling_target", reason = "mints a target at a file beside the database from a lock; only pigeon_store names the files of a profile (PS-868, SL-HOLD865 E5)" },
-  { path = "pigeon_platform::profile_lock::ProfileLock::database_target", reason = "mints a target at the database from a lock; only pigeon_store names the files of a profile (PS-868, SL-HOLD865 E5)" },
-  { path = "pigeon_platform::key_files::write_atomically", reason = "replaces a key file or a locator; only pigeon_store calls it, under the profile lock (PS-868)" },
-  { path = "pigeon_platform::key_files::create_new_atomically", reason = "creates a key file or a locator; only pigeon_store calls it, under the profile lock (PS-868)" },
-  { path = "pigeon_platform::key_files::remove", reason = "removes a key file or a locator; only pigeon_store calls it, under the profile lock (PS-868)" },
-  { path = "pigeon_platform::key_files::create_new_private", reason = "returns a writable handle at a path; only pigeon_store creates a database file (PS-868, SL-HOLD865 E6)" },
-  { path = "pigeon_platform::key_files::restrict_to_owner", reason = "changes the mode of a key file; only pigeon_store calls it, after an unlock (PS-868)" },
-  { path = "pigeon_platform::key_files::SiblingFile::suffix", reason = "renders the name of a file beside the database as text; ask pigeon_store, which names it from the canonical database (PS-868, SL-PS866 F2)" },
-  { path = "pigeon_platform::profile_lock::ProfileLock::staging_promotion", reason = "mints the promotion of the staging database onto the database path from a lock; only pigeon_store renames it, after its refusals (PS-880, SL-HOLD-PS880)" },
-  { path = "pigeon_platform::key_files::promote_staging", reason = "renames the staging database onto the database path, replacing a database on unix; only pigeon_store calls it, after refusing a database file (PS-880, SL-HOLD-PS880)" },
-  { path = "pigeon_store::database::Database::create", reason = "creates a database file at a spelled path; build the staging database with KeyFiles::create_staging_database under the profile lock (PS-868, SL-PS866 F2)" },
-  # ---- PS-868 file bans: end ----
-  # ---- PS-967 attempt bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block with the PS-868 block) ----
-  { path = "pigeon_platform::key_files::record_attempt", reason = "writes a name into the attempt list of a profile and mints the recorded attempt; only pigeon_store records an attempt, under the profile lock (PS-967, SL-HOLD-PS967 8/6)" },
-  { path = "pigeon_platform::key_files::retire_attempts", reason = "drops names from the attempt list of a profile, so a clean-up would never remove their items; only pigeon_store retires an entry (PS-967, SL-HOLD-PS967 8/6)" },
-  { path = "pigeon_platform::key_files::record_superseded_name", reason = "lists a T1 name with origin 0x02 in the attempt list of a profile, so a clean-up removes its item; only pigeon_store lists the name it read from the profile own T1 locator, under the profile lock (PS-843, SL-HOLD-PS843-r2 2/6 W2)" },
-  { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it (PS-967, SL-HOLD-PS967 7/6 item 1)" },
-  # ---- PS-967 attempt bans: end ----
+  # ---- crate-specific entries: edit only below this line ----
+  # ---- file bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block) ----
+  { path = "std::fs::write", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::remove_file", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::remove_dir", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::remove_dir_all", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::rename", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::copy", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::hard_link", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::soft_link", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::create_dir", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::create_dir_all", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::set_permissions", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::File::create", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::File::create_new", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::File::set_permissions", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::OpenOptions::open", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::fs::DirBuilder::create", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::os::unix::fs::symlink", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::os::unix::fs::chown", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::os::unix::fs::lchown", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "std::os::unix::fs::fchown", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
+  { path = "pigeon_platform::profile_lock::ProfileLock::sibling_target", reason = "mints a target at a file beside the database from a lock; only pigeon_store names the files of a profile" },
+  { path = "pigeon_platform::profile_lock::ProfileLock::database_target", reason = "mints a target at the database from a lock; only pigeon_store names the files of a profile" },
+  { path = "pigeon_platform::key_files::write_atomically", reason = "replaces a key file or a locator; only pigeon_store calls it, under the profile lock" },
+  { path = "pigeon_platform::key_files::create_new_atomically", reason = "creates a key file or a locator; only pigeon_store calls it, under the profile lock" },
+  { path = "pigeon_platform::key_files::remove", reason = "removes a key file or a locator; only pigeon_store calls it, under the profile lock" },
+  { path = "pigeon_platform::key_files::create_new_private", reason = "returns a writable handle at a path; only pigeon_store creates a database file" },
+  { path = "pigeon_platform::key_files::restrict_to_owner", reason = "changes the mode of a key file; only pigeon_store calls it, after an unlock" },
+  { path = "pigeon_platform::key_files::SiblingFile::suffix", reason = "renders the name of a file beside the database as text; ask pigeon_store, which names it from the canonical database" },
+  { path = "pigeon_platform::profile_lock::ProfileLock::staging_promotion", reason = "mints the promotion of the staging database onto the database path from a lock; only pigeon_store renames it, after its refusals" },
+  { path = "pigeon_platform::key_files::promote_staging", reason = "renames the staging database onto the database path, replacing a database on unix; only pigeon_store calls it, after refusing a database file" },
+  { path = "pigeon_store::database::Database::create", reason = "creates a database file at a spelled path; build the staging database with KeyFiles::create_staging_database under the profile lock" },
+  # ---- file bans: end ----
+  # ---- attempt bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block with the file bans block) ----
+  { path = "pigeon_platform::key_files::record_attempt", reason = "writes a name into the attempt list of a profile and mints the recorded attempt; only pigeon_store records an attempt, under the profile lock" },
+  { path = "pigeon_platform::key_files::retire_attempts", reason = "drops names from the attempt list of a profile, so a clean-up would never remove their items; only pigeon_store retires an entry" },
+  { path = "pigeon_platform::key_files::record_superseded_name", reason = "lists a T1 name with origin 0x02 in the attempt list of a profile, so a clean-up removes its item; only pigeon_store lists the name it read from the profile own T1 locator, under the profile lock" },
+  { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock" },
+  { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
+  # ---- attempt bans: end ----
 ]
 disallowed-types = [
-  # ---- crate-specific entries: edit only below this line (PS-748) ----
+  # ---- crate-specific entries: edit only below this line ----
 ]

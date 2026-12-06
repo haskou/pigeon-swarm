@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device bundle and one-time prekey store (ADR 0014 sections 2.5 to 2.7
-//! and 2.10, card PS-351): what a node keeps of the static part of each
-//! device's bundle and of its one-time prekeys, and how it hands them out.
+//! The device bundle and one-time prekey store (ADR 0014 sections 2.5 to 2.7 and 2.10): what a
+//! node keeps of the static part of each device's bundle and of its one-time prekeys, and how
+//! it hands them out.
 //!
 //! **The writer is the active holder of the device id**, from the node's join
-//! of the account (`DeviceListStore::active_device`). A join that cannot be read
-//! back ([`RecordStoreError::CorruptJoin`]) refuses every write and every fetch
-//! of the account, with that error: a writer is never authorized from state
-//! that cannot be trusted. The authorization is asked **before** the store's
-//! transaction opens, for the reason of `AccountKeyLookup` (two stores that lock
-//! each other would wait for each other), and **asked again inside the
-//! transaction** (`authority`): a revocation that commits in between, and a new
-//! holder of the id that writes after it, would otherwise let the old write
-//! replace the new holder's row or floor. The writer key stored with every row
-//! remains the last line: a fetch compares it with the active key.
+//! (`DeviceListStore::active_device`). A join that cannot be read back
+//! ([`RecordStoreError::CorruptJoin`]) refuses every write and fetch of the account. The
+//! authorization is asked **before** the store's transaction and **again inside it**
+//! (`authority`), so a revocation or a new holder of the id that commits in between cannot let
+//! the old write replace the new row or floor.
 //!
-//! The order of a bundle (section 2.5): size and structure, the account, the
-//! writer, the device key's `XEdDSA` signature and the two prekey signatures
-//! (`VerifiedDeviceBundle::verify`), then, in the transaction, the version
-//! against the floor. A prekey batch follows the order of section 2.5 "Order
-//! for a prekey batch" (PS-330): structure, account and writer, the one
-//! signature, the sequence floor and the byte-identical retry, and only then
-//! the key forms ([`prekeys::batch`](super::prekeys)).
-//!
-//! A fetch hands out the oldest one-time prekey and deletes it in the same
-//! transaction (`fetch`); the rate limits decide whether it may be handed
-//! out at all (section 2.7). The tables belong to this module and
-//! [`prekeys`](super::prekeys); revoked keys are purged by [`BundlePurge`]
-//! through the `DeviceList` write, and an account's rows are deleted by
-//! `IdentityDocStore::remove_account`, both in the transaction that removes
-//! the authority for them. [`SqliteBundleStore::custodian_key`] answers which
-//! devices this node is the intro custodian of (PS-515), from the read
-//! connections only.
+//! A fetch hands out the oldest one-time prekey and deletes it in the same transaction
+//! (`fetch`), subject to the rate limits (section 2.7). Revoked keys are purged by
+//! [`BundlePurge`] through the `DeviceList` write; [`SqliteBundleStore::custodian_key`]
+//! answers which devices this node is the intro custodian of.
 
 mod authority;
 mod custodian;
@@ -40,6 +22,8 @@ mod purge;
 mod schema;
 mod store;
 
+#[cfg(test)]
+mod compaction_floor_tests;
 #[cfg(test)]
 mod custodian_progress_tests;
 #[cfg(test)]
@@ -125,7 +109,7 @@ pub trait BundleStore: Send + Sync {
     /// authorization fails, or a stored row is corrupt. Nothing was changed.
     fn publish_bundle(&self, record: &[u8]) -> Result<BundlePublishOutcome, RecordStoreError>;
 
-    /// Applies ADR 0014 sections 2.5 (the order of PS-330), 2.6 and 2.9 to a
+    /// Applies ADR 0014 sections 2.5, 2.6 and 2.9 to a
     /// received `PublishPrekeysRequest` (`PublishPrekeys`).
     ///
     /// # Errors

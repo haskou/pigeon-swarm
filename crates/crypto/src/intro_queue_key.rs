@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The key of a device's intro queue (ADR 0021 section 2.7, card PS-555).
+//! The key of a device's intro queue (ADR 0021 section 2.7).
 //!
 //! ```text
 //! SHA-256("pigeon.intro-queue-key.v1" || account_id (32) || u8 device_id)

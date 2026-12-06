@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The scaling of an allowance by the unknown-source share (ADR 0021 section
-//! 2.7, Q11; user decision 2026-10-31, Q2 option F).
+//! 2.7, Q11;).
 
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-995, mutant m31 of PS-816): pigeon-sdk defines `lint-negative-controls` as a non-empty list, so enabling it would pull another feature along. The example requirement is the pass case; only the definition may be reported.
+# Adversarial fixture: pigeon-sdk defines `lint-negative-controls` as a non-empty list, so enabling it would pull another feature along. The example requirement is the pass case; only the definition may be reported.
 [workspace]
 resolver = "3"
 members = [

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial guard fixture (PS-376): every way to bring a procedural macro that reaches rand_core into
+# Adversarial guard fixture: every way to bring a procedural macro that reaches rand_core into
 # a member, none of which changes the lock graph the rule walks:
 # - dev-derive (dev-dependency), build-derive (build-dependency), unix-derive (target-specific),
 #   optional-derive (optional), quiet = renamed-derive (renamed in the manifest), git-derive (git source),

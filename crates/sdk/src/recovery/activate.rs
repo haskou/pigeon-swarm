@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use pigeon_core::{account::Account, device_id::lowest_free_device_id};
-use pigeon_crypto::{clock::Clock, device::DeviceId};
+use pigeon_crypto::{clock::Clock, device::DeviceId as CryptoDeviceId};
 
 use super::{
     TypedSeedProof,
@@ -18,14 +18,16 @@ use super::{
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
+    identifiers::DeviceId,
     identity::{DeviceIdentity, Published},
     port::DirectoryConnector,
-    profile::{FirstRunChoice, Profile},
+    profile::Profile,
 };
 
 /// A device that recovered its account: its identity (the account, the profile
 /// that keeps its keys), and what the node took. No `Debug`, `Clone` or
 /// `Serialize`.
+#[non_exhaustive]
 pub struct Recovered {
     /// The identity of this device, ready for `send` and `receive`.
     pub identity: DeviceIdentity,
@@ -37,11 +39,16 @@ pub struct Recovered {
 
 impl RecoveryCandidate {
     /// The device id this device takes: the lowest free id of the fetched
-    /// list (ADR 0025 A9; ADR 0011 section 2.6 points 2 and 4).
+    /// list (ADR 0025 A9; ADR 0011 section 2.6, merge list, points 2 and 4).
     ///
     /// # Errors
     /// [`RecoveryError::Sdk`] with `NoFreeDeviceId` when all 127 ids are held.
     pub fn device_id(&self) -> Result<DeviceId, RecoveryError> {
+        self.crypto_device_id().map(DeviceId::from_crypto)
+    }
+
+    /// As [`RecoveryCandidate::device_id`], as the lower crates hold the id.
+    fn crypto_device_id(&self) -> Result<CryptoDeviceId, RecoveryError> {
         lowest_free_device_id(self.listed()).map_err(|error| SdkError::from(error).into())
     }
 
@@ -55,7 +62,15 @@ impl RecoveryCandidate {
     /// [`begin_recovery`](super::begin_recovery)) and **before** the first
     /// request, because the device key and the registration id of the records
     /// are the profile's. A path that already holds a profile is refused before
-    /// anything is derived. Argon2id runs for about a second and uses 256 MiB.
+    /// anything is derived. The profile is made in the environment the
+    /// recovery was begun in ([`begin_recovery_in`](super::begin_recovery_in));
+    /// at the product cost Argon2id runs for about a second and uses 256 MiB.
+    ///
+    /// The first-run choice for the new profile is the one of that environment
+    /// (`ProfileEnvironment::with_first_run_choice`, ADR 0008 section 2.3 rule 3):
+    /// with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
+    /// OS credential store cannot serve now, and that wrote nothing but the
+    /// record of its attempt, makes a T2 profile instead.
     ///
     /// # The profile after an error
     /// One fact decides, never the error variant (ADR 0025 2.8.4, the recovery
@@ -85,7 +100,9 @@ impl RecoveryCandidate {
     /// handle, so it can never remove the profile of the winner.
     ///
     /// # Errors
-    /// [`RecoveryError::Profile`] when the profile cannot be made;
+    /// [`RecoveryError::Profile`] when the profile cannot be made (with
+    /// `FirstRunChoice::FollowSelection` also for a key store that cannot
+    /// answer now, `ProfileError::key_store_class`);
     /// [`RecoveryError::DeviceIdTaken`], [`RecoveryError::DeviceListConflict`]
     /// [`RecoveryError::VersionFloorNotReached`] and
     /// [`RecoveryError::StaleNotConfirmed`] from the publication of the list; [`RecoveryError::Sdk`] for the transport, the list that is not
@@ -98,54 +115,18 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Recovered, RecoveryError> {
-        self.activate_with_choice(
-            connector,
-            (database_path, password),
-            one_time_prekeys,
-            clock,
-            FirstRunChoice::FollowSelection,
-        )
-        .await
-    }
-
-    /// As [`RecoveryCandidate::activate`], with the caller's first-run choice
-    /// for the new profile (ADR 0008 section 2.3 rule 3, card PS-959): with
-    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
-    /// OS credential store cannot serve now, and that wrote nothing but the
-    /// record of its attempt, makes a T2 profile instead. `profile` is the
-    /// database path and the password.
-    ///
-    /// # Errors
-    /// As [`RecoveryCandidate::activate`]; with
-    /// [`FirstRunChoice::FollowSelection`], [`RecoveryError::Profile`] also
-    /// carries the temporary key-store errors of the set-up
-    /// (`ProfileError::key_store_class`).
-    pub async fn activate_with_choice<C: DirectoryConnector>(
-        self,
-        connector: &C,
-        (database_path, password): (&Path, &[u8]),
-        one_time_prekeys: usize,
-        clock: &dyn Clock,
-        choice: FirstRunChoice,
-    ) -> Result<Recovered, RecoveryError> {
-        Profile::check_new_with_choice(database_path, password, choice)?;
-        let device_id = self.device_id()?;
-        // Both forms make the profile exclusively; only the explicit choice
-        // reads the environment's first-run choice.
-        let profile = match choice {
-            FirstRunChoice::FollowSelection => {
-                Profile::create_with_seed_as_device(database_path, password, &self.seed, device_id)?
-            }
-            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => {
-                Profile::create_as_device_with_choice(
-                    database_path,
-                    password,
-                    &self.seed,
-                    device_id,
-                    choice,
-                )?
-            }
-        };
+        // The check and the creation run in the environment the recovery was
+        // begun in, with its first-run choice.
+        Profile::check_new_in(database_path, password, &self.environment)?;
+        let device_id = self.crypto_device_id()?;
+        // The profile is made exclusively.
+        let profile = Profile::create_with_seed_as_device(
+            database_path,
+            password,
+            &self.seed,
+            device_id,
+            &self.environment,
+        )?;
         match self
             .register(connector, &profile, one_time_prekeys, clock)
             .await
@@ -173,18 +154,18 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Registered, RecoveryError> {
-        profile
-            .check_room_for_publication(one_time_prekeys)
-            .map_err(SdkError::from)?;
+        // Before the node is reached: a batch that cannot be published is
+        // refused while nothing has left the device.
+        let what = to_publish(profile, one_time_prekeys)?;
         let proof = TypedSeedProof(self.account_id);
         let account = Account::for_device(
             self.seed,
-            profile.device_id(),
-            profile.device().registration_id(),
+            profile.crypto_device_id(),
+            profile.signer().registration_id(),
         );
         let node = connector.connect_directory(&self.node_address).await?;
         let mut directory = DirectoryClient::new(node);
-        let device_key = profile.device().auth_key();
+        let device_key = profile.signer().public_key().map_err(SdkError::from)?;
 
         let device_list_version = publish_listing(
             &mut directory,
@@ -207,11 +188,11 @@ impl RecoveryCandidate {
         let published = publish_device_keys(
             &mut directory,
             profile,
-            to_publish(profile)?,
+            what,
             &KeysRequest {
                 account: &account,
+                keys: self.identity_doc.keys(),
                 node_address: &self.node_address,
-                one_time_prekeys,
                 clock,
             },
         )

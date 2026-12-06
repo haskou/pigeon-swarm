@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent oracle for tests/vectors/linking_bundle_v1.txt (ADR 0025, PS-594).
+"""Independent oracle for tests/vectors/linking_bundle_v1.txt (ADR 0025).
 
 Checks the frozen bundle and close proof with no libsignal and no RustCrypto:
 SHA-256 and SHA-512 from the standard library, and RFC 8032 Ed25519
@@ -9,7 +9,7 @@ Curve25519 key (y = (u - 1) / (u + 1), the sign bit from the top bit of the
 signature). It re-derives the account id, the fingerprint, the intro queue key
 and the layout offsets, and verifies the bundle signature, the two prekey
 signatures and the close proof. It also checks the negative A4 vectors (the
-`a4_*` entries, PS-619): bundles whose bundle signature is a valid signature of
+`a4_*` entries): bundles whose bundle signature is a valid signature of
 the identity key over another account than the one the key hashes to.
 
 Usage: python3 linking_bundle_oracle.py linking_bundle_v1.txt [mirror file ...]
@@ -68,7 +68,7 @@ fp=hashlib.sha256(b"pigeon.linking-fingerprint.v1"+b).digest()
 assert fp==vec['fingerprint'], "fingerprint"
 iq=hashlib.sha256(b"pigeon.intro-queue-key.v1"+acct+bytes([1])).digest()
 assert iq==vec['intro_queue_key'], "queue key"
-assert b[0]==1 and b[75]==5 and b[176]==8
+assert b[0]==1 and b[75]==5 and b[176]==0x0A
 signed_prekey=b[75:108]; sps=b[108:172]; kyber=b[176:176+1569]; ks=b[1745:1809]; created=int.from_bytes(b[1809:1817],'big'); bs=b[1817:]
 assert int.from_bytes(b[67:71],'big') in range(1,0x3FFD)
 msg=b"pigeon.linking-bundle.v1"+acct+b[:1817]; assert len(msg)==1873
@@ -80,7 +80,7 @@ checks = {
     "close proof": xeddsa_verify(dev, close, vec["close_proof"]),
 }
 
-# Case A4 (PS-619): the bundle signature covers domain || X || bytes[0:1817]
+# Case A4: the bundle signature covers domain || X || bytes[0:1817]
 # for an account X that is not SHA-256("pigeon.account-id.v1" || identity key).
 # Each forged signature must be valid for X (it is a real signature by the
 # identity key) and invalid for the derived account the node computes.

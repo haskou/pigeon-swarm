@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `cfg_select!` arm scanning for [`crate::cfgscan`] (PS-802).
+//! `cfg_select!` arm scanning for [`crate::cfgscan`].
 //!
 //! A `cfg_select!` arm writes its predicate before `=>` instead of inside a
 //! `cfg(…)`, so a bare `unix` or `windows` arm is invisible to the

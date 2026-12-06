@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The race of the key lookup (PS-370; the PS-352 review, "Race A"). Each test makes the
+//! The race of the key lookup ("Race A"). Each test makes the
 //! window real: a collaborator that the store asks before its lock performs the
 //! other half of the race when it answers, so the store reaches its transaction
 //! with an authorization that is no longer true.
 
+use crate::records::fixtures::doc_with_pq_key_of;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,7 +15,7 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::RecordStoreError;
 use super::bundle::BundlePurge;
-use super::bundle::test_support::{Device, Node, set_of};
+use super::bundle::test_support::{Device, Node, set_of, store_doc_past_the_checks};
 use super::device_list::{
     AccountKeyLookup, DeviceListStore as _, PublishOutcome, SqliteDeviceListStore,
 };
@@ -24,7 +25,10 @@ use super::versioned::RecordPublishOutcome;
 
 /// The key lookup of a node whose account is removed and created again with
 /// another ML-DSA key right after the lookup answered with the old keys: the
-/// window between the lookup and the lock of a write.
+/// window between the lookup and the lock of a write. No publication can store
+/// another ML-DSA key under the account (`AccountId` v2 hashes both keys, spec
+/// section 3.13.7), so the new row is written past the checks: the re-check
+/// under the lock stays as defence in depth.
 struct ReplacesTheAccountAfterLookup {
     docs: Arc<SqliteIdentityDocStore>,
     replacement: Vec<u8>,
@@ -50,8 +54,7 @@ impl AccountKeyLookup for ReplacesTheAccountAfterLookup {
         let keys = self.docs.account_keys(account_id, slot)?;
         if !self.replaced.swap(true, Ordering::SeqCst) {
             let _ = self.docs.remove_account(account_id)?;
-            let outcome = self.docs.publish(&self.replacement)?;
-            assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
+            store_doc_past_the_checks(&self.docs, account_id, &self.replacement);
         }
         Ok(keys)
     }
@@ -59,7 +62,7 @@ impl AccountKeyLookup for ReplacesTheAccountAfterLookup {
 
 /// Alice's account as the race leaves it: created again with Bob's ML-DSA key.
 fn alice_recreated(node: &Node) -> (Arc<ReplacesTheAccountAfterLookup>, Vec<u8>) {
-    let replacement = node.alice.doc_with_pq_key_of(&node.bob, 1);
+    let replacement = doc_with_pq_key_of(&node.alice, &node.bob, 1);
     (
         ReplacesTheAccountAfterLookup::new(node.docs.clone(), replacement.clone()),
         replacement,
@@ -73,12 +76,15 @@ fn a_device_list_verified_under_replaced_keys_is_refused_and_not_stored() {
     let racing =
         SqliteDeviceListStore::open(&node.path, lookup, Arc::new(BundlePurge), node.gate.clone())
             .unwrap();
-    let list = node.alice.list(1, &set_of(&[&Device::new(1)]));
+    let list = node.alice.device_list(1, &set_of(&[&Device::new(1)]));
 
     let outcome = racing.publish(&list).unwrap();
 
     assert_eq!(
-        node.docs.fetch(&node.alice.bytes()).unwrap().as_deref(),
+        node.docs
+            .fetch(&node.alice.account_id_bytes())
+            .unwrap()
+            .as_deref(),
         Some(replacement.as_slice()),
         "the race happened: the account was created again"
     );
@@ -98,7 +104,10 @@ fn a_profile_verified_under_replaced_keys_is_refused_and_not_stored() {
     let outcome = racing.publish(&node.alice.profile(1, "Alice")).unwrap();
 
     assert_eq!(
-        node.docs.fetch(&node.alice.bytes()).unwrap().as_deref(),
+        node.docs
+            .fetch(&node.alice.account_id_bytes())
+            .unwrap()
+            .as_deref(),
         Some(replacement.as_slice()),
         "the race happened: the account was created again"
     );
@@ -118,7 +127,7 @@ fn a_device_list_for_an_account_removed_before_the_lock_is_unknown_account() {
             .unwrap();
 
     let outcome = racing
-        .publish(&node.alice.list(1, &set_of(&[&Device::new(1)])))
+        .publish(&node.alice.device_list(1, &set_of(&[&Device::new(1)])))
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::UnknownAccount);

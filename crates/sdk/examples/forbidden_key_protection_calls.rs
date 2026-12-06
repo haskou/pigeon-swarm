@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative control of the key-protection bans in `clippy.toml` (card PS-959,
-//! holder SL-HOLD-PS959-r3 3/8 H13, guard G1).
+//! Negative control of the key-protection bans in `clippy.toml`.
 //!
 //! Each banned function or method is reached once, through one of the ways a
 //! ban could be walked around: a `use ... as` rename, a glob import, a type
@@ -25,7 +24,7 @@ mod control {
         create_password_only_with_seed as renamed_create_with_seed, unlock_password_only,
     };
     use pigeon_platform::keystore::{FactorSource, KeyLocator};
-    use pigeon_store::key_files::KeyFiles;
+    use pigeon_store::key_files::{KeyFiles, RemoveAnywayConfirmation as Confirmation};
 
     /// A name the type of the store goes by.
     type StoreFiles<'a> = KeyFiles<'a>;
@@ -72,6 +71,15 @@ mod control {
         let _ = KeyFiles::change_kind;
         let _ = KeyFiles::change_kind_to_t1;
     }
+
+    /// The remove-anyway: the call through the type alias, its preview through
+    /// the `<T>::` form, and the mint of the confirmation through a rename of the
+    /// type.
+    pub(super) fn remove_anyway() {
+        let _ = StoreFiles::remove_anyway;
+        let _ = <KeyFiles<'_>>::remove_anyway_preview;
+        let _ = Confirmation::confirmed_by_the_user;
+    }
 }
 
 fn main() {
@@ -81,6 +89,7 @@ fn main() {
         control::factor_modes();
         control::os_keychain();
         control::key_files();
+        control::remove_anyway();
         let _ = control::store;
     }
 }

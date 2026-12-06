@@ -12,22 +12,18 @@ use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
-use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_crypto::identity_records::profile::ProfileContent;
-use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
 };
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::seed::Seed;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::identity_records::NetworkId;
 
 use super::publish_shares::{Admitted, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService, Requester};
@@ -36,14 +32,15 @@ use crate::connection_gate::SourcePrefix;
 use crate::intro::CombinedPurge;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
+use crate::records::handle_entry::{HandleStoreSetup, SqliteHandleStore};
 use crate::records::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
 use crate::records::prekeys::PrekeyLimits;
 use crate::records::profile::ProfileStore;
 
-/// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
-/// not accounts anybody uses.
-const SEED_ALICE: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const SEED_BOB: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// Two canonical test seeds (the vectors of ADR 0001 section 2.4, test accounts A
+/// and B of `pigeon_crypto::mothers`); strings, not accounts anybody uses.
+const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
+const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
 /// The network the open nodes of the tests serve.
 pub(crate) const SERVED: &str = "public";
@@ -65,10 +62,18 @@ pub(crate) fn network(name: &str) -> NetworkId {
     NetworkId::new(name.as_bytes().to_vec()).unwrap()
 }
 
-/// An account with its private keys, to sign records.
+/// A test account: the shared `mothers::Account` (it derefs to it: keys, ids, signer,
+/// `doc`) plus the record builders this module needs.
 pub(crate) struct Account {
-    identity: IdentityPrivateKey,
-    identity_pq: IdentityPqKey,
+    account: mothers::Account,
+}
+
+impl std::ops::Deref for Account {
+    type Target = mothers::Account;
+
+    fn deref(&self) -> &mothers::Account {
+        &self.account
+    }
 }
 
 impl Account {
@@ -81,38 +86,9 @@ impl Account {
     }
 
     fn of(seed: &[u8; 64]) -> Self {
-        let seed = Seed::from_provisioning(seed).unwrap();
         Self {
-            identity: seed.identity().unwrap(),
-            identity_pq: seed.identity_pq().unwrap(),
+            account: mothers::Account::of(seed),
         }
-    }
-
-    fn signer(&self) -> RecordSigner<'_> {
-        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
-    }
-
-    pub(crate) fn id(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.signer().keys().account_id().as_bytes()
-    }
-
-    /// The keys the stores verify this account's records under.
-    pub(crate) fn keys(&self) -> AccountKeys {
-        self.signer().keys().clone()
-    }
-
-    /// An `IdentityDoc` of `version` listing `networks`.
-    pub(crate) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
-        let networks = networks.iter().map(|name| network(name)).collect();
-        self.signer().identity_doc(version, networks).unwrap()
-    }
-
-    pub(crate) fn profile(&self, version: u64, name: &str) -> Vec<u8> {
-        let content = ProfileContent {
-            display_name: name.to_owned(),
-            ..ProfileContent::default()
-        };
-        self.signer().profile(version, content).unwrap()
     }
 
     pub(crate) fn list(&self, version: u64, devices: &[&Device]) -> Vec<u8> {
@@ -120,20 +96,20 @@ impl Account {
         for device in devices {
             set.add(device.device_id(), device.public).unwrap();
         }
-        self.signer().device_list(version, &set).unwrap()
+        self.device_list(version, &set)
     }
 
     /// A signed `DeviceBundle` of `device`, `version`, with fresh real prekeys.
     pub(crate) fn bundle(&self, device: &Device, version: u64) -> DeviceBundle {
         let clock = ManualClock::at_unix_secs(1_800_000_000);
         let (public, _) = generate_static_prekeys_with_registration_id(
-            &self.identity,
+            self.account.identity(),
             device.device_id(),
             RegistrationId::generate(),
             &clock,
         )
         .unwrap();
-        let bytes = sign_device_bundle(&device.key, version, &public)
+        let bytes = sign_device_bundle(&device.key, self.signer().keys(), version, &public)
             .unwrap()
             .encode()
             .unwrap();
@@ -195,7 +171,7 @@ pub(crate) fn publish(kind: RecordKind, record: Vec<u8>) -> DirectoryRequest {
 pub(crate) fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
     DirectoryRequest::FetchRecord {
         kind,
-        account_id: account.id(),
+        account_id: account.account_id_bytes(),
     }
 }
 
@@ -238,7 +214,16 @@ pub(crate) fn service_over_profiles(
             device_lists.clone(),
             &PeerId::random(),
             users_limits(),
-            gate,
+            gate.clone(),
+        )
+        .unwrap(),
+    );
+    let handles = Arc::new(
+        SqliteHandleStore::open(
+            &path,
+            IdentityAdmission::Closed,
+            HandleStoreSetup::for_tests(),
+            gate.clone(),
         )
         .unwrap(),
     );
@@ -248,6 +233,7 @@ pub(crate) fn service_over_profiles(
         device_lists,
         profiles,
         bundles,
+        handles,
         shares.clone(),
     );
     (service, shares, files)
@@ -296,6 +282,7 @@ impl Fixture {
             &peer,
             admission,
             users_limits(),
+            HandleStoreSetup::for_tests(),
             &gate,
             publishes_per_prefix,
         )

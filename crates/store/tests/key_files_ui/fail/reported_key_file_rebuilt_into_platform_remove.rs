@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a `ReportedKeyFile` shows rebuilds the
+//! path of a live key file, but no mutator takes a
+//! path: the rebuilt path does not compile here.
+use pigeon_store::key_files::KeyFiles;
+use std::path::PathBuf;
+
+fn probe(files: &KeyFiles<'_>) {
+    for (reported, _owner_only) in files.owner_only_modes(0x01) {
+        let rebuilt = PathBuf::from(reported.to_string());
+        let _ = pigeon_platform::key_files::remove(&rebuilt);
+    }
+}
+
+fn main() {}

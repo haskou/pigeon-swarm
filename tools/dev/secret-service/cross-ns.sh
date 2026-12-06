@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The T1 adapter against a bus in another pid namespace (PS-982, ruling SL-ASK-PS023 F1; ADR 0008 section 2.7).
+# The T1 adapter against a bus in another pid namespace (ADR 0008 section 2.7).
 # HOST ONLY: one container has one pid namespace, and the dev container may not make another (no
 # CAP_SYS_ADMIN), so this runs beside `just secret-service`, not inside it.
 #
@@ -16,7 +16,7 @@
 # 3. The count check of count-check.sh: exactly ss_cross_ns_expected_tests tests ran and passed.
 #
 # Every container and the volume are removed on exit. A name already taken stops the run before anything
-# starts: they carry the prefix, so only a run of the same card can hold them.
+# starts: they carry the prefix, so only a run with the same prefix can hold them.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -42,12 +42,12 @@ test_container=$prefix-ss-test
 bus_volume=$prefix-ss-bus
 for name in "$daemons" "$owner" "$test_container"; do
     if docker container inspect "$name" >/dev/null 2>&1; then
-        echo "cross-ns: the container $name exists: remove it (docker rm -f $name), then rerun" >&2
+        echo "cross-ns: the container $name exists: remove it (docker rm -f $name), then run it again" >&2
         exit 1
     fi
 done
 if docker volume inspect "$bus_volume" >/dev/null 2>&1; then
-    echo "cross-ns: the volume $bus_volume exists: remove it (docker volume rm $bus_volume), then rerun" >&2
+    echo "cross-ns: the volume $bus_volume exists: remove it (docker volume rm $bus_volume), then run it again" >&2
     exit 1
 fi
 

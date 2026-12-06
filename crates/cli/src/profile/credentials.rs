@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two commands that work on the credentials of a profile and contact no
-//! node: `unlock` (flow F04) and `change-password` (flow F05), card PS-023.
+//! node: `unlock` (flow F04) and `change-password` (flow F05).
 //!
 //! `unlock` opens the profile the way every command does (the password and,
 //! on a profile protected by the system key store, its factor, by the kind of the
@@ -17,12 +17,13 @@ use pigeon_sdk::{Profile, profile::KeyProtection};
 use zeroize::Zeroizing;
 
 use super::{
-    existing_profile_password, notice_reporter, open_with_password, prompt, read_password_file,
+    existing_profile_password, notice_reporter, open_with_password, profile_environment, prompt,
+    read_password_file,
 };
 use crate::{
     args::{ChangePasswordArgs, ProfileArgs},
     commands::CommandError,
-    input::{Input, read_password_line},
+    input::{read_password_line, read_password_only},
 };
 
 /// The line `unlock` prints on standard output for a profile protected by the
@@ -51,23 +52,55 @@ pub const fn unlocked_line(protection: KeyProtection) -> &'static str {
     }
 }
 
-/// `unlock`: opens the profile of `args` with the password (and the factor, by
-/// the kind of its key file), reports its pending own-device notices as every
-/// unlock does, and returns the line to print on standard output.
+/// `unlock`: refuses a path without a profile, then reads the password (the
+/// first line of `--password-file` or of `stdin`, and nothing more of it), opens
+/// the profile of `args` with it (and the factor, by the kind of its key file),
+/// reports its pending own-device notices as every unlock does, and returns the
+/// line to print on standard output.
+///
+/// The missing profile is refused first, before `stdin` is touched: a standard
+/// input that stays open and is never written would otherwise hold the command
+/// for as long as it stays open.
 ///
 /// # Errors
-/// As [`super::unlock_profile`]: a wrong password or factor (one error), a key
-/// store that cannot answer now or lost the key (the caller prints the retry or
-/// restore text of the error class), a path without a profile, a damaged one.
-pub fn unlock_command(args: &ProfileArgs, input: &mut Input) -> Result<&'static str, CommandError> {
-    let profile = super::unlock_profile(args, input)?;
+/// [`CommandError::NoProfile`] for a path without a profile; as
+/// [`super::unlock_profile`] otherwise: a wrong password or factor (one error),
+/// a key store that cannot answer now or lost the key (the caller prints the
+/// retry or restore text of the error class), a damaged profile.
+pub fn unlock_command(
+    args: &ProfileArgs,
+    stdin: &mut impl SecretLines,
+) -> Result<&'static str, CommandError> {
+    refuse_missing_profile(&args.profile)?;
+    let mut input = read_password_only(stdin, args.password_file.is_none())?;
+    let profile = super::unlock_profile(args, &mut input)?;
     let mut notices = notice_reporter(&profile)?;
     notices.report();
     Ok(unlocked_line(profile.key_protection()?))
 }
 
-/// `change-password`: reads the current password and the new one, opens the
-/// profile with the current one and replaces its wrap with one under the new.
+/// Refuses the profile path `path` when no profile is made there, by the key
+/// file alone: no password, no lock, nothing written. The one check of this
+/// refusal: every command that opens a profile calls it first, before it reads
+/// standard input, so a missing profile never waits on a standard input that
+/// stays open and is never written.
+///
+/// # Errors
+/// [`CommandError::NoProfile`] when there is no profile; [`CommandError::Profile`]
+/// for a path or key file the SDK cannot read.
+pub fn refuse_missing_profile(path: &Path) -> Result<(), CommandError> {
+    if Profile::exists_in(path, &profile_environment())? {
+        Ok(())
+    } else {
+        Err(CommandError::NoProfile {
+            profile: path.to_path_buf(),
+        })
+    }
+}
+
+/// `change-password`: refuses a path without a profile, then reads the current
+/// password and the new one, opens the profile with the current one and
+/// replaces its wrap with one under the new.
 ///
 /// Both secrets are read before the profile is opened, so a script feeds two
 /// lines; on a terminal they are asked without echo, the new one twice. Nothing
@@ -86,6 +119,7 @@ pub fn change_password_command(
     stdin: &mut impl SecretLines,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
+    refuse_missing_profile(&args.profile.profile)?;
     let current = existing_profile_password(&args.profile, stdin, notes)?;
     let new = new_password(args.new_password_file.as_deref(), stdin, notes)?;
     let mut profile: Profile = open_with_password(&args.profile.profile, &current)?;

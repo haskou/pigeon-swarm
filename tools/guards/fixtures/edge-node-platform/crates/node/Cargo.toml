@@ -8,6 +8,4 @@ publish = false
 
 [dependencies]
 pigeon-proto = { path = "../proto" }
-pigeon-crypto = { path = "../crypto" }
-pigeon-net = { path = "../net" }
 pigeon-platform = { path = "../platform" }

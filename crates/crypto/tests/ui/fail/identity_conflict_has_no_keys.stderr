@@ -1,0 +1,5 @@
+error[E0599]: no method named `keys` found for struct `IdentityConflict` in the current scope
+ --> tests/ui/fail/identity_conflict_has_no_keys.rs:6:19
+  |
+6 |     let _ = proof.keys();
+  |                   ^^^^ method not found in `IdentityConflict`

@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `token`
+  --> tests/key_files_ui/fail/key_files_change_kind_to_t1_attempt_used_twice.rs:10:37
+   |
+ 8 | fn probe(files: &KeyFiles<'_>, token: ExistingRootKeyT1Wrap<'_>) {
+   |                                ----- move occurs because `token` has type `ExistingRootKeyT1Wrap<'_>`, which does not implement the `Copy` trait
+ 9 |     let _ = files.change_kind_to_t1(token);
+   |                                     ----- value moved here
+10 |     let _ = files.change_kind_to_t1(token);
+   |                                     ^^^^^ value used here after move

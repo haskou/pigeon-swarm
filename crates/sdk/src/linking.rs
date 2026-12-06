@@ -1,117 +1,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Device linking, the invitation side of flow F06 (spec section 3.2 steps 1
-//! and 2; ADR 0025 sections 2.4 to 2.8.3; card PS-681).
+//! Device linking, flow F06 (spec section 3.2 steps 1 to 4; ADR 0025 sections 2.4 to 2.8, ADR 0021
+//! section 2.7 writer side). One submodule per side: `new_device_side` (the temporary identity is
+//! published before anything is shown and lives in memory only), `existing_side`
+//! ([`ExistingDevice`] behind [`OwnLinking::lock`]) and `wire` (what both share, with the check E2:
+//! a code's connection must authenticate as the peer id the code names).
 //!
-//! - [`Invitation`]: what the **new device** runs. It makes a temporary
-//!   identity, signs its bundle, publishes it at a node **before** it shows
-//!   anything (N0), reads its temporary intro queue with `ReadIntro` while the
-//!   code is on screen, and withdraws the invitation at the end (success,
-//!   cancel or expiry). Every value lives in memory only.
-//! - [`connect_to_node`]: the check E2 of the **existing device** (and of the
-//!   new device when it reconnects): the connection to the node of a code must
-//!   authenticate as the peer id the code names.
-//! - [`crate::linking_code`] holds the `psw1` text of the code, written and read
-//!   in one place.
+//! Step four (ADR 0025 section 2.8.4, rules A1 and A9): the linking handler gets every blob that
+//! names the pending temporary identity, a dropped one included, so it never reaches the normal
+//! inbox. The state is the one [`OwnLinking`] of a device ([`crate::Profile::linking`], shared by a
+//! messenger over that profile); the readers take no state argument and nothing public makes
+//! another, so a fresh state cannot be put in front of the reader.
 //!
-//! - [`ExistingDevice`]: what the **existing device** runs, reached through
-//!   [`OwnLinking::lock`] (card PS-682, ADR
-//!   0025 sections 2.7, 2.8.1, 2.8.2 and 2.8.4, ADR 0021 section 2.7 writer
-//!   side). `offer` runs E1 to E7 on the text of a code and gives a
-//!   [`LinkingOffer`] with the check code; the user's comparison (E8) gives a
-//!   [`ConfirmedOffer`]; `send` (E9) seals the provisioning, one `SecretPayload`
-//!   with the seed and every grant that fits, to the verified target and puts
-//!   it at the node of the code. It then holds the one [`PendingLinking`]
-//!   (10 minutes, memory only). The payload layout, writer and strict reader,
-//!   are in [`payload`].
-//!   `send` takes the seed from the `Account` that [`OwnDevice`] borrows
-//!   (`Account::seed`, never copied) and the grants from
-//!   `Profile::received_grants` (PS-690).
-//!
-//! - Step four on the **existing device** (card PS-697, ADR 0025 section 2.8.4,
-//!   rules A1 and A9): [`ExistingDevice::route_inbox_blob`] and
-//!   `ProfileInbox::open_or_link` and [`crate::Receiver::poll`] give the linking
-//!   handler every blob that names the pending temporary identity, a dropped
-//!   one included, so it never reaches the normal inbox ([`InboxOutcome`] says
-//!   which handler took a blob; no public path reads the own mailbox without the
-//!   linking state, PS-725). The state is [`OwnLinking`], the one
-//!   [`ExistingDevice`] of a device: a [`crate::Profile`] makes it
-//!   ([`crate::Profile::linking`]), a [`crate::Messenger`] over that profile
-//!   shares it, and a messenger over any other vault makes its own. The readers
-//!   take no state argument and nothing public makes another (PS-730), so a
-//!   fresh state with nothing pending cannot be put in front of the reader. [`ExistingDevice::apply_reply`] fetches the
-//!   `DeviceList`, checks the reply against it, signs `DeviceList` v+1 under
-//!   the lowest free device id, publishes it inside the LV10 window and only
-//!   then stores the reply's grants under the new device's sender address. The
-//!   overflow grants come back in [`LinkedDevice::take_overflow`]; their `Put`
-//!   into the new device's mailbox is not built (the message that carries them
-//!   is decided by the ADR amendment PS-708 and built by PS-709).
-//!
-//! The password gate of spec section 3.2 is the [`crate::UserAuthorization`]
-//! that `send` takes (card PS-401). What this module does not do, because
-//! another card owns it: the overflow `Put` (PS-709).
-//!
-//! Module graph: `error` and `connect` ← `publish` ← `invitation`; `payload`,
-//! `grants`, `sent_accounts` ← `provisioning`, `pending`, `offer` ←
-//! `existing`; the ports are in [`crate::port`] and the adapter in
-//! [`crate::libp2p_node`].
+//! `linking` and [`crate::profile`] are a two-way edge on purpose: the profile reads only the types
+//! and state exported here, and the glue is `profile/linking_send.rs` and
+//! `profile/linking_route.rs`. New glue goes into one of them, never into a file of `linking`.
 
-mod connect;
-mod error;
-mod existing;
-mod grants;
-mod invitation;
-mod new_device;
-mod offer;
-mod own;
-pub mod payload;
-mod pending;
-mod provisioning;
-mod publish;
-mod read_answer;
-mod receive;
-mod reply;
-mod sent_accounts;
+mod existing_side;
+mod new_device_side;
+mod wire;
 
+pub(crate) use existing_side::Deadline;
 #[cfg(test)]
-pub(crate) use existing::tests::scene::{ListNode, Publish};
-pub(crate) use pending::Deadline;
-
+pub(crate) use existing_side::{ListNode, ProfileHold, Publish, Scene};
+pub(crate) use new_device_side::answer_is_full;
 #[cfg(test)]
-mod source_tests;
-#[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) use wire::{plan_grants, test_support};
 
 use std::time::Duration;
 
-pub use connect::connect_to_node;
-pub use error::LinkingError;
-pub use existing::{
-    AcceptedReply, ExistingDevice, InboxOutcome, LinkedDevice, OfferedListing, ProvisioningReceipt,
-    ReplyEvent, StepFour, StepFourError,
+pub use existing_side::{
+    AcceptedReply, ConfirmedOffer, ExistingDevice, InboxOutcome, LinkedDevice, LinkingGuard,
+    LinkingOffer, MessageSender, OfferedListing, OwnLinking, PENDING_LINKING_TIMEOUT,
+    PendingLinking, ProvisioningReceipt, ReplyEvent, SENT_ACCOUNT_MEMORY, StepFour, StepFourError,
+    check_bundle_age,
 };
-pub use grants::{GrantError, GrantPlan, plan_grants};
-pub use invitation::{Invitation, Phase, PollOutcome};
-pub use new_device::{
-    CancelHandle, DeviceDraft, DeviceDrafter, DraftError, FreshDeviceList, LISTING_FETCH_INTERVAL,
-    Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, NotSent,
-    REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch, WipeReason,
+pub use new_device_side::{
+    AcceptedProvisioning, CancelHandle, DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes,
+    FreshDeviceList, Invitation, LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT,
+    NewDeviceLinking, NodeAddresses, NotSent, Phase, PollOutcome, PreActivationPermit,
+    ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch,
+    WipeReason, Withdrawal,
 };
-pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
-pub use own::{LinkingGuard, OwnLinking};
-pub use payload::{
-    CarriedGrant, GrantSender, PayloadError, ProvisioningPayload, ReceivedCarriedGrant,
-    parse_payload,
+pub(crate) use new_device_side::{ProvisioningRounds, RoundOutcome};
+pub(crate) use wire::{
+    CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
 };
-pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};
-pub use provisioning::OwnDevice;
-pub use receive::{
-    AcceptedProvisioning, BlobRefusal, ProvisioningRounds, RoundOutcome, SealReplyError, judge_blob,
+pub use wire::{
+    GrantError, LinkingError, OwnProfilePart, PayloadWriteError, ReplyError, SendError,
+    connect_to_node,
 };
-pub use reply::{
-    ConfirmedReply, ParsedReply, REPLY_VERSION, ReplyBody, ReplyError, parse_reply,
-    read_padded_reply, write_reply,
-};
-pub use sent_accounts::SENT_ACCOUNT_MEMORY;
 
 /// How long the code is shown and the node serves the bundle: 2 minutes (spec
 /// section 3.2 step 1; ADR 0025 section 2.6.3, "Invitation").
@@ -119,8 +56,7 @@ pub const INVITATION_LIFETIME: Duration = Duration::from_secs(120);
 
 /// The delivery grace after the invitation: 60 seconds in which a provisioning
 /// that was confirmed late can still land and be read, though the bundle is no
-/// longer served (ADR 0025 section 2.6.3, value LV1, confirmed by the user on
-/// 2026-10-25).
+/// longer served (ADR 0025 section 2.6.3, value LV1).
 pub const DELIVERY_GRACE: Duration = Duration::from_secs(60);
 
 /// The clock window `W` for the age of a bundle: it may be this far in the

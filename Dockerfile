@@ -28,16 +28,20 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7d
 
 # ---------------------------------------------------------------- builder ----
 # Same base digest as tools/dev/Dockerfile. Toolchain packages mirror that
-# file (protoc for pigeon-proto, clang/cmake/go/perl for libsignal's native
-# builds) so the node can gain those dependencies without touching this stage.
+# file, so both shipped builders have one package set: protoc for the prost
+# builds (pigeon-proto, libsignal-protocol, spqr). The C dependencies of the node
+# (aws-lc-sys, libsqlite3-sys, ring) build with the gcc of the base image through
+# the cc crate; cmake is only the fallback builder of aws-lc-sys. clang and lld
+# stay to equal tools/dev/Dockerfile (nothing selects them on linux-gnu), and perl
+# has no consumer in the node build. Nothing here is for Go or bindgen.
 FROM ${RUST_IMAGE} AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       protobuf-compiler \
-      clang libclang-dev lld cmake pkg-config \
-      golang-go perl \
+      clang lld cmake pkg-config \
+      perl \
  && rm -rf /var/lib/apt/lists/*
 
 # The Docker VM is small (~3.9 GiB): keep rustc parallelism low.
@@ -52,7 +56,10 @@ WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY apps ./apps
-# The build check of the next step (PS-614).
+# The vendored `yamux` of the `[patch.crates-io]` entry: cargo refuses the
+# manifest without it.
+COPY vendor ./vendor
+# The build check of the next step.
 COPY tools/dev/product-artifact-check.sh ./tools/dev/product-artifact-check.sh
 
 # The pinned toolchain must be the one rust-toolchain.toml asks for.
@@ -60,16 +67,18 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
  && rustc --version | grep -q "rustc ${channel} " \
  || { echo "rust-toolchain.toml channel != image toolchain: $(rustc --version)" >&2; exit 1; }
 
-# Build, then copy the binary out of the cache-mounted target dir. The build is
+# Build, then copy the binary out of the layer's own target dir. There is no
+# target cache mount on purpose: a mount with a fixed id is shared by
+# every checkout, and cargo reuses a crate when its source mtime is older than the
+# cached output, so a build of one tree could ship crates compiled from another.
+# Only the registry and git mounts stay (content-keyed downloads). The build is
 # `cargo build --locked --release -p pigeon-node` and nothing else: no `--tests`
 # or `--all-targets`, which would unify the dev-dependency `test-support`
 # features of pigeon-crypto and pigeon-platform into the binary. The checker
 # runs that build and fails the image build if any workspace crate was built
-# with `test-support` or a test-only name is in a built file (PS-614;
-# tools/dev/product-artifact-check.sh).
+# with `test-support` or a test-only name is in a built file (tools/dev/product-artifact-check.sh).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-node-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-node-git \
-    --mount=type=cache,target=/build/target,id=pigeon-node-target \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-node \
  && install -D -m 0755 target/release/pigeon-node /out/pigeon-node
 
@@ -86,7 +95,11 @@ LABEL org.opencontainers.image.title="pigeon-node" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /out/pigeon-node /usr/local/bin/pigeon-node
-COPY --from=builder --chown=65532:65532 /out/data /data
+# The third-party notices of the binary (about.toml, `just notices`): the licence texts that its MIT and
+# BSD dependencies require to travel with it. The build fails when the file is missing.
+COPY notices/pigeon-node.txt /usr/share/doc/pigeon-node/third-party-notices.txt
+# --chmod: Docker 29 BuildKit drops the builder's 0700 on a COPY --chown.
+COPY --from=builder --chown=65532:65532 --chmod=0700 /out/data /data
 
 # Unprivileged user of the distroless `nonroot` variant (uid:gid 65532:65532).
 # Numeric on purpose: orchestrators can verify "not root" without /etc/passwd.

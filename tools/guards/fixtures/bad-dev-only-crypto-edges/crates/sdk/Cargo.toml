@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-sdk"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+test-support = []
+extra = []
+
+[dev-dependencies]
+# The sdk self edge with a second feature: refused.
+pigeon-sdk = { path = ".", features = ["test-support", "extra"] }

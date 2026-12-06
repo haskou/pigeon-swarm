@@ -3,6 +3,6 @@ use pigeon_crypto::mailbox_key::MailboxPublicKey;
 
 fn main() {
     // The field is private: a value can only come from the canonical parser or
-    // from a key the crate generated (PS-785).
+    // from a key the crate generated.
     let _ = MailboxPublicKey([0_u8; 33]);
 }

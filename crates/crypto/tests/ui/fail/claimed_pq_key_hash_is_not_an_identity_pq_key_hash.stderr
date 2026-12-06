@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `IdentityPqKeyHash: From<ClaimedPqKeyHash>` is not satisfied
+  --> tests/ui/fail/claimed_pq_key_hash_is_not_an_identity_pq_key_hash.rs:12:15
+   |
+12 |         claim.into()
+   |               ^^^^ the trait `From<ClaimedPqKeyHash>` is not implemented for `IdentityPqKeyHash`
+   |
+   = note: required for `ClaimedPqKeyHash` to implement `Into<IdentityPqKeyHash>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/claimed_pq_key_hash_is_not_an_identity_pq_key_hash.rs:15:28
+   |
+15 |         AccountId::of(key, claim)
+   |         -------------      ^^^^^ expected `&IdentityPqKeyHash`, found `&ClaimedPqKeyHash`
+   |         |
+   |         arguments to this function are incorrect
+   |
+   = note: expected reference `&IdentityPqKeyHash`
+              found reference `&ClaimedPqKeyHash`
+note: associated function defined here
+  --> src/account.rs
+   |
+   |     pub fn of(identity: &IdentityPublicKey, pq_key_hash: &IdentityPqKeyHash) -> Self {
+   |            ^^

@@ -1,0 +1,13 @@
+error[E0451]: fields `node`, `bundle`, `target` and `nonce` of struct `ConfirmedOffer` are private
+  --> tests/ui/fail/confirmed_offer_made_by_hand.rs:20:9
+   |
+19 |     ConfirmedOffer {
+   |     -------------- in this type
+20 |         node,
+   |         ^^^^ private field
+21 |         bundle,
+   |         ^^^^^^ private field
+22 |         target,
+   |         ^^^^^^ private field
+23 |         nonce,
+   |         ^^^^^ private field

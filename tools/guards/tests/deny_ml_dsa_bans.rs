@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `deny.toml` holds the ML-DSA bans of ADR 0012 section 2.8, decision D-SIG
-//! condition 2 (card PS-265): `ml-dsa` without its `default`, `getrandom` and
+//! condition 2: `ml-dsa` without its `default`, `getrandom` and
 //! `pkcs8` features, and no `libcrux-ml-dsa` at all. As in
 //! `tests/deny_rng_bans.rs`, the policy is read and run: `cargo deny check
 //! bans` on scratch workspaces outside the repository whose crates are path
@@ -8,6 +8,9 @@
 //! each planted stub must fail, and a stub with only the allowed features must
 //! pass (the positive control, so a broken harness cannot report "banned" for
 //! every input).
+
+#[path = "support/policy_without_allow.rs"]
+mod policy_without_allow;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -69,14 +72,7 @@ impl Scratch {
             "{}",
             String::from_utf8_lossy(&lock.stderr)
         );
-        Command::new("cargo")
-            .args(["deny", "--manifest-path"])
-            .arg(&manifest)
-            .arg("--config")
-            .arg(root_policy())
-            .args(["check", "bans"])
-            .output()
-            .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+        policy_without_allow::check_bans(&manifest, &root_policy())
     }
 }
 

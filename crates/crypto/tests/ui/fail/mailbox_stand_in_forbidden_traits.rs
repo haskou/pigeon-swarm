@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// PS-741: the stand-in mailbox keys are secret types like `MailboxKey`: no
+// The stand-in mailbox keys are secret types like `MailboxKey`: no
 // `Debug`, `Display`, `Clone`, `PartialEq`, `Default` or `Serialize`.
 use pigeon_crypto::mailbox_stand_in::{StandInMailboxKey, StandInMailboxWriteKey};
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-crypto"
-description = "Facade over libsignal, OpenMLS and KDF/AEAD; the only crate with cryptographic dependencies."
+description = "Facade over libsignal and the primitive crates fixed by the ADRs; the only crate with cryptographic dependencies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ workspace = true
 
 [features]
 # Compiles the examples in `examples/`, the negative controls of the clippy
-# `disallowed-methods` and `disallowed-types` lists in `clippy.toml` (PS-098).
+# `disallowed-methods` and `disallowed-types` lists in `clippy.toml`.
 # They must NOT build clean, so the feature is off by default and only
 # `tests/clippy_disallowed.rs` turns it on: it runs clippy with this feature and
 # expects exactly one error per `clippy.toml` entry. It also switches on the
@@ -24,7 +24,7 @@ workspace = true
 lint-negative-controls = ["argon2/alloc", "argon2/simple"]
 
 # Exposes `TemporaryIdentity::generate_with_registration_id`, which signs a
-# linking bundle at a chosen registration id (PS-611). A product build must
+# linking bundle at a chosen registration id. A product build must
 # never compile it, so enable it from `[dev-dependencies]` or a test command
 # line only; `tools/guards` reports a product edge that enables it
 # (`crypto-test-support`).
@@ -58,18 +58,18 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_chosen_key_calls"
 required-features = ["lint-negative-controls"]
 
-# PS-868: the platform key-file minting and mutators, banned in every member.
+# The platform key-file minting and mutators, banned in every member.
 [[example]]
 name = "forbidden_key_file_calls"
 required-features = ["lint-negative-controls"]
 
-# PS-611: the test-only constructor of `TemporaryIdentity` at a chosen
+# The test-only constructor of `TemporaryIdentity` at a chosen
 # registration id; absent from a product build.
 [[test]]
 name = "temporary_identity_registration_id"
 required-features = ["test-support"]
 
-# PS-652: the exact operation counts of `work_count`, which exists only with
+# The exact operation counts of `work_count`, which exists only with
 # the feature.
 [[test]]
 name = "work_count"
@@ -77,12 +77,12 @@ required-features = ["test-support"]
 
 [dependencies]
 # Argon2id of the password KDF, `zeroize` only (ADR 0002 section 2.1); only the
-# `kdf` module may name its types (`clippy.toml`, PS-021).
+# `kdf` module may name its types (`clippy.toml`).
 argon2 = { workspace = true }
 async-trait = { workspace = true }
 # The browser has no system random source of its own: without these features the
 # three versions of `getrandom` in the wasm32 graph stop the build with a compile
-# error (ADR 0005 section 2.3, PS-068; 0.2 is reached through `argon2` and
+# error (ADR 0005 section 2.3; 0.2 is reached through `argon2` and
 # `password-hash` from `libsignal-account-keys`). Plain features, no `[target]`
 # table: the entries sit in the crate that owns the libsignal dependencies, so
 # they are in every graph that has libsignal. Native builds ignore them. After a
@@ -99,18 +99,18 @@ hmac = { workspace = true }
 # `AccountEntropyPool::generate` only, inside `Seed::generate` (ADR 0001 section 2.6).
 libsignal-account-keys = { workspace = true }
 libsignal-protocol = { workspace = true }
-# ML-DSA-65 of the hybrid identity signatures (ADR 0012 section 2.8, PS-265).
+# ML-DSA-87 of the hybrid identity signatures (ADR 0012 section 2.8).
 ml-dsa = { workspace = true }
 # P-256 RFC 9380 `hash_to_curve` of the keystore factor peer point
 # (`P256_XMD:SHA-256_SSWU_RO_`), only in the `factor` module (ADR 0008 sections
-# 2.6 and 2.8, PS-210). Exact pin; `group-digest` carries the `GroupDigest`
+# 2.6 and 2.8). Exact pin; `group-digest` carries the `GroupDigest`
 # implementation (`hash2curve` alone has no `hash_from_bytes`), and no `ecdh`
 # feature: the hardware does the ECDH.
 p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 # Wire form and canonical signed bytes of the identity records that
-# `identity_records` signs and verifies (ADR 0004 table, `crypto -> proto`; PS-020).
+# `identity_records` signs and verifies (ADR 0004 table, `crypto -> proto`).
 pigeon-proto = { workspace = true }
 rand09 = { workspace = true }
 sha2 = { workspace = true }
@@ -118,7 +118,7 @@ sha2 = { workspace = true }
 # section 2.8 condition 1); crypto never calls it directly.
 shake = { workspace = true }
 # AES-256-GCM of the root-key wrap (spec section 3.3), libsignal's own
-# implementation at the pinned commit (PS-021).
+# implementation at the pinned commit.
 signal-crypto = { workspace = true }
 # Constant-time comparison of the seed confirmation (ADR 0001 section 2.5, rule 4).
 subtle = { workspace = true }
@@ -133,14 +133,14 @@ zeroize = { workspace = true }
 # (ADR 0001 section 2.7 rule 1); `proptest` drives the one-value-one-encoding
 # property (section 2.9).
 [dev-dependencies]
-# The crate itself with `test-support` (PS-832): the integration binaries in
+# The crate itself with `test-support`: the integration binaries in
 # `tests/` link the library without `cfg(test)`, so this self dev-dependency
 # compiles the Argon2 group holder (`src/argon2_group.rs`) into them also in
 # `cargo nextest run -p pigeon-crypto` without `--features`. Cargo resolves it to
 # this package; a product build never activates dev-dependencies. A dev-only edge
 # (ADR 0004 section 9, `tools/guards` rule `direction`).
 pigeon-crypto = { path = ".", features = ["test-support"] }
-# The test opening of the sealed factor port (PS-839, ADR 0008 section 2.3 rule 5 (a)): the
+# The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)): the
 # counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
@@ -149,10 +149,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 syn = { version = "2.0.98", features = ["full", "visit"] }
 tempfile = { workspace = true }
-# Reads `Cargo.toml` and `clippy.toml` in `tests/clippy_disallowed.rs` (PS-021);
+# Reads `Cargo.toml` and `clippy.toml` in `tests/clippy_disallowed.rs`;
 # the version already in the lockfile through `trybuild`.
 toml = "1.1.8"
 trybuild = { workspace = true }
-# Runs `tests/wasm_node.rs` and `tests/wasm_browser.rs` on wasm32 (PS-068). Exact
+# Runs `tests/wasm_node.rs` and `tests/wasm_browser.rs` on wasm32. Exact
 # pin: the version that matches `wasm-bindgen` 0.2.108 in Cargo.lock.
 wasm-bindgen-test = "=0.3.58"

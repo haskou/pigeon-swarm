@@ -3,24 +3,15 @@
 //! `pigeon-crypto`, read from the compilation target and never from a caller
 //! (ADR 0008 section 2.9 rule 1, section 2.5 D3).
 //!
-//! - [`NoPasswordCapability`] says whether the no-password unlock mode exists
-//!   on this platform at all. Mobile has no no-password mode in v1 (platform
-//!   capability, as on the web); on the desktop it exists only for a key whose
-//!   adapter reports "presence enforced".
-//! - [`Presence`] is what a factor adapter reports about the key it uses: it
-//!   says "presence enforced" only when the access policy of the hardware key
-//!   (Secure Enclave access control, a Windows Hello key, a TPM policy) makes
-//!   the chip require user presence at every use, never a prompt inside the app.
-//!
-//! - [`PasswordRule`] is the `password_optional` capability of ADR 0002
-//!   section 2.6, narrowed by ADR 0008 section 2.5 D3: the password is optional
-//!   only on a desktop with hardware that enforces user presence
-//!   ([`PresenceHardware`]: macOS and Windows), never on Linux, mobile or the
-//!   web in v1 (card PS-233).
-//!
-//! The target `cfg` lives here because this crate is the only one with platform
-//! `cfg` (ADR 0004); the crypto crate reads [`NoPasswordCapability::CURRENT`]
-//! and re-exports [`PasswordRule`] as `pigeon_crypto::local_protection::PasswordRule`.
+//! [`NoPasswordCapability`]: whether the no-password mode exists here (never on
+//! mobile or the web; on the desktop only for a key whose adapter reports
+//! presence enforced). [`Presence`]: "presence enforced" only when the hardware
+//! key's access policy makes the chip require presence at every use, never an
+//! app prompt. [`PasswordRule`]: `password_optional` of ADR 0002 section 2.6,
+//! narrowed (D3) to desktops with [`PresenceHardware`] (macOS, Windows). The
+//! target `cfg` lives here, the only crate with platform `cfg` (ADR 0004);
+//! `pigeon-crypto` reads [`NoPasswordCapability::CURRENT`] and re-exports
+//! [`PasswordRule`]. Notes: ADR 0008 section 2.10.2, `capability.rs`.
 
 /// The kind of platform this build runs on, as far as key protection cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,8 +109,7 @@ impl PresenceHardware {
 
 /// Whether this platform may write or read a wrap without a password (ADR
 /// 0002 section 2.6, `password_optional`): a capability of the platform, not a
-/// user choice. Moved here from `pigeon-crypto` (card PS-233), which
-/// re-exports it as `pigeon_crypto::local_protection::PasswordRule`.
+/// user choice. `pigeon-crypto` re-exports it as `pigeon_crypto::local_protection::PasswordRule`.
 ///
 /// The writer and the reader of `pigeon-crypto` also consult
 /// [`NoPasswordCapability::CURRENT`] themselves (ADR 0008 section 2.9 rule 1):

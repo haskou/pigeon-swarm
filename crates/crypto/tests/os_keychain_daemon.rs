@@ -22,6 +22,7 @@ use pigeon_crypto::local_protection::factor_modes::os_keychain::{
     create_with_os_keychain, rewrap_onto_os_keychain,
 };
 use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
+use pigeon_crypto::local_protection::protection::{ProtectionLevel, UnlockMode};
 use pigeon_crypto::local_protection::{
     PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
     unlock_password_only,
@@ -113,7 +114,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
     let mut lock = ProfileLock::acquire(&directory.path().join("profile.db")).expect("a lock");
     let attempt = RecordedAttempt::for_tests(&mut lock, prepared.clone());
 
-    let (_root_key, wrapped, returned) = create_with_os_keychain(
+    let (_root_key, wrapped, protection, returned) = create_with_os_keychain(
         &password,
         &source,
         attempt,
@@ -122,6 +123,8 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         &environment,
     )
     .expect("the T1 set-up through the real store");
+    assert_eq!(protection.level(), ProtectionLevel::SystemLogin);
+    assert_eq!(protection.mode(), UnlockMode::Password);
     let locator: KeyLocator = returned.locator().clone();
     drop(returned);
     assert_eq!(locator.bytes(), prepared.bytes(), "the recorded name");

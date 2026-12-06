@@ -123,7 +123,9 @@ const fn kdf::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::Unlocked::kind(&self)->UnlockedKind
 const fn local_protection::UnlockedKind::id(self)->u8
+const fn local_protection::UnlockedKind::protection(self)->Protection
 const fn local_protection::UpgradeGate::new()->Self
+const fn local_protection::WrappedRootKey::claimed_protection(&self)->ClaimedProtection
 const fn local_protection::WrappedRootKey::factor_kind_id(&self)->u8
 const fn local_protection::database_key::WrappedDatabaseKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self)->[u8;Self::LEN]
@@ -136,6 +138,10 @@ const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>:
 const fn local_protection::mailbox_key_wrap::WrappedMailboxKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::to_bytes(&self)->[u8;Self::LEN]
+const fn local_protection::protection::ClaimedProtection::level(self)->ProtectionLevel
+const fn local_protection::protection::ClaimedProtection::mode(self)->UnlockMode
+const fn local_protection::protection::Protection::level(self)->ProtectionLevel
+const fn local_protection::protection::Protection::mode(self)->UnlockMode
 const fn local_protection::record_tag::RecordSetSum::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::record_tag::RecordTag::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
@@ -309,6 +315,10 @@ derive Clone for local_protection::factor_modes::FactorAccess
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Clone for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Clone for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
+derive Clone for local_protection::protection::ClaimedProtection
+derive Clone for local_protection::protection::Protection
+derive Clone for local_protection::protection::ProtectionLevel
+derive Clone for local_protection::protection::UnlockMode
 derive Clone for local_protection::seed_wrap::SealedSeed
 derive Clone for log_forms::Form
 derive Clone for log_forms::Leak
@@ -403,6 +413,10 @@ derive Copy for kdf::UnlockBudget
 derive Copy for kdf::cost::KdfCost
 derive Copy for local_protection::UnlockedKind
 derive Copy for local_protection::factor_modes::FactorAccess
+derive Copy for local_protection::protection::ClaimedProtection
+derive Copy for local_protection::protection::Protection
+derive Copy for local_protection::protection::ProtectionLevel
+derive Copy for local_protection::protection::UnlockMode
 derive Copy for log_forms::Form
 derive Copy for mailbox_confirm_proof::MailboxConfirmProof
 derive Copy for mailbox_key::MailboxPublicKey
@@ -504,6 +518,10 @@ derive Debug for kdf::KdfError
 derive Debug for kdf::RamPolicy
 derive Debug for kdf::UnlockBudget
 derive Debug for local_protection::UpgradeGate
+derive Debug for local_protection::protection::ClaimedProtection
+derive Debug for local_protection::protection::Protection
+derive Debug for local_protection::protection::ProtectionLevel
+derive Debug for local_protection::protection::UnlockMode
 derive Debug for log_forms::Form
 derive Debug for log_forms::Leak
 derive Debug for mailbox_confirm_proof::MailboxConfirmProof
@@ -616,6 +634,10 @@ derive Eq for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive Eq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive Eq for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
+derive Eq for local_protection::protection::ClaimedProtection
+derive Eq for local_protection::protection::Protection
+derive Eq for local_protection::protection::ProtectionLevel
+derive Eq for local_protection::protection::UnlockMode
 derive Eq for local_protection::seed_wrap::SealedSeed
 derive Eq for log_forms::Form
 derive Eq for log_forms::Leak
@@ -774,6 +796,10 @@ derive PartialEq for local_protection::device_key_wrap::WrappedDeviceAuthKey
 derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxKey
 derive PartialEq for local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 derive PartialEq for local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
+derive PartialEq for local_protection::protection::ClaimedProtection
+derive PartialEq for local_protection::protection::Protection
+derive PartialEq for local_protection::protection::ProtectionLevel
+derive PartialEq for local_protection::protection::UnlockMode
 derive PartialEq for local_protection::seed_wrap::SealedSeed
 derive PartialEq for log_forms::Form
 derive PartialEq for log_forms::Leak
@@ -841,6 +867,8 @@ enum identity_records::linking_bundle::error::LinkingBundleError
 enum kdf::HeaderError
 enum kdf::KdfError
 enum kdf::RamPolicy
+enum local_protection::protection::ProtectionLevel
+enum local_protection::protection::UnlockMode
 enum log_forms::Form
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
@@ -1090,7 +1118,7 @@ fn local_protection::WrappedRootKey::from_bytes_with_cost(bytes:&[u8],cost:KdfCo
 fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
 fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
-fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey,Protection),LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::record_keys(&self)->Result<RecordKeys,LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:From<LocalProtectionError>>(&self,apply:impl FnOnce(&str)->Result<(),E>)->Result<(),E>
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -1101,7 +1129,7 @@ fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u
 fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
 fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'lock>::into_attempt(self)->RecordedAttempt<'lock> in impl<'lock>
-fn local_protection::factor_modes::os_keychain::create_with_os_keychain<'lock>(password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey,RecordedAttempt<'lock>),LocalProtectionError>
+fn local_protection::factor_modes::os_keychain::create_with_os_keychain<'lock>(password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey,Protection,RecordedAttempt<'lock>),LocalProtectionError>
 fn local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain<'lock>(current:&WrappedRootKey,database_key:&WrappedDatabaseKey,password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<ExistingRootKeyT1Wrap<'lock>,LocalProtectionError>
 fn local_protection::factor_modes::unlock_with_factor(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)->Result<WrappedMailboxKey,LocalProtectionError>
@@ -1457,6 +1485,7 @@ mod local_protection::hedge_key
 mod local_protection::mailbox_key_wrap
 mod local_protection::mailbox_key_wrap::received
 mod local_protection::prekey_wrap
+mod local_protection::protection
 mod local_protection::record_tag
 mod local_protection::seed_wrap
 mod log_forms
@@ -1578,6 +1607,8 @@ struct local_protection::hedge_key::HedgeKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxWriteKey
 struct local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey
+struct local_protection::protection::ClaimedProtection
+struct local_protection::protection::Protection
 struct local_protection::record_tag::RecordKeys
 struct local_protection::record_tag::RecordSetSum
 struct local_protection::record_tag::RecordTag
@@ -1842,6 +1873,11 @@ variant kdf::KdfError::Internal
 variant kdf::KdfError::NotEnoughMemory{needed:u64,available:u64}
 variant kdf::RamPolicy::Checked
 variant kdf::RamPolicy::Proceed
+variant local_protection::protection::ProtectionLevel::Hardware
+variant local_protection::protection::ProtectionLevel::PasswordOnly
+variant local_protection::protection::ProtectionLevel::SystemLogin
+variant local_protection::protection::UnlockMode::NoPassword
+variant local_protection::protection::UnlockMode::Password
 variant log_forms::Form::DebugText
 variant log_forms::Form::DecimalList
 variant log_forms::Form::DisplayText

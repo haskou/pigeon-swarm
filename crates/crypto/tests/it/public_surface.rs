@@ -91,9 +91,12 @@ use pigeon_crypto::local_protection::hedge_key::HedgeKey;
 use pigeon_crypto::local_protection::mailbox_key_wrap::{
     WrappedMailboxKey, WrappedMailboxWriteKey, received::WrappedReceivedWriteKey,
 };
+use pigeon_crypto::local_protection::protection::{
+    ClaimedProtection, Protection, ProtectionLevel, UnlockMode,
+};
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, Unlocked, UpgradeGate,
+    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, Unlocked, UnlockedKind, UpgradeGate,
     WrappedRootKey, change_password, create_password_only, create_password_only_with_seed,
     reduce_memory_use, strengthen_now, unlock_password_only,
 };
@@ -522,6 +525,18 @@ fn every_mailbox_key_wrap_function_has_the_documented_signature() {
         WrappedReceivedWriteKey::to_bytes;
 }
 
+/// ADR 0008 sections 2.3 and 2.9: the protection of a verified wrap, and the
+/// unauthenticated claim of a stored header; neither converts into the other.
+#[test]
+fn the_protection_of_a_wrap_has_the_documented_signature() {
+    let _: fn(UnlockedKind) -> Protection = UnlockedKind::protection;
+    let _: fn(&WrappedRootKey) -> ClaimedProtection = WrappedRootKey::claimed_protection;
+    let _: fn(Protection) -> ProtectionLevel = Protection::level;
+    let _: fn(Protection) -> UnlockMode = Protection::mode;
+    let _: fn(ClaimedProtection) -> ProtectionLevel = ClaimedProtection::level;
+    let _: fn(ClaimedProtection) -> UnlockMode = ClaimedProtection::mode;
+}
+
 #[test]
 fn every_local_protection_function_has_the_documented_signature() {
     let _: fn() -> UpgradeGate = UpgradeGate::new;
@@ -566,7 +581,8 @@ fn every_local_protection_function_has_the_documented_signature() {
         &Seed,
         &dyn Clock,
         &UnlockEnvironment<'a>,
-    ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_password_only_with_seed;
+    ) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> =
+        create_password_only_with_seed;
     // ADR 0013 row 9: the hedged device key reads the process start time.
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
@@ -1317,7 +1333,7 @@ fn every_factor_function_has_the_documented_signature() {
         &dyn Clock,
         &UnlockEnvironment<'a>,
     ) -> Result<
-        (RootKey, WrappedRootKey, RecordedAttempt<'lock>),
+        (RootKey, WrappedRootKey, Protection, RecordedAttempt<'lock>),
         LocalProtectionError,
     > = create_with_os_keychain;
     // The T1 re-wrap of an existing root key takes the current T2 wrap

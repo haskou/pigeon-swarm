@@ -8,7 +8,12 @@
 
 use std::path::Path;
 
-use pigeon_crypto::{device::DeviceId, local_protection::RootKey, password::Password, seed::Seed};
+use pigeon_crypto::{
+    device::DeviceId,
+    local_protection::{RootKey, protection::Protection},
+    password::Password,
+    seed::Seed,
+};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{database::Database, error::StoreError, key_files::KeyFiles};
 
@@ -34,7 +39,8 @@ pub(in crate::profile) struct NewDevice {
 /// Creates a new profile: its staging database (which holds the device id from
 /// its first moment), then the key file beside it, then the rename that makes
 /// it the database the key file opens, at the tier of the first-run choice of
-/// `environment` (ADR 0008 section 2.3 rule 3), under the caller's `lock`. A
+/// `environment` (ADR 0008 section 2.3 rule 3), under the caller's `lock`.
+/// Returns the root key, the database and the protection of the new wrap. A
 /// failure leaves the path as found ([`write_new_key_files`]; spec 3.15.7).
 pub(super) fn create(
     files: &KeyFiles<'_>,
@@ -44,7 +50,7 @@ pub(super) fn create(
     new_device: NewDevice,
     database_path: &Path,
     environment: &Environment,
-) -> Result<(RootKey, Database), ProfileError> {
+) -> Result<(RootKey, Database, Protection), ProfileError> {
     // A database file without a key file cannot be opened by anyone: refuse
     // before anything is written, instead of stranding a new key file.
     if database_path.exists() {
@@ -70,7 +76,8 @@ pub(super) fn create(
     let NewKeys {
         root_key,
         database_key,
+        protection,
     } = write_new_key_files(files, lock, &password, seed, &records, environment)?;
     let database = Database::open(database_path, &database_key)?;
-    Ok((root_key, database))
+    Ok((root_key, database, protection))
 }

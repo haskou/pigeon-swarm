@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tier of a first run (ADR 0008 section 2.3 rule 3), and the tier a key
-//! file names (ADR 0008 section 2.3 table).
+//! The tier of a first run (ADR 0008 section 2.3 rule 3), and the protection
+//! of an open profile (ADR 0008 section 2.3 table).
 //!
 //! T0 if the hardware adapter of this target reports a key (none does until the
 //! hardware adapters are built: `hardware_availability` answers `Absent`), else T1
@@ -11,9 +11,12 @@
 
 use std::path::Path;
 
-use pigeon_crypto::{error::LocalProtectionError, factor::FactorError, password::Password};
+use pigeon_crypto::{
+    error::LocalProtectionError, factor::FactorError, local_protection::protection::Protection,
+    password::Password,
+};
 use pigeon_platform::keystore::{
-    self, FactorKind, TemporaryReason, hardware_availability, select_first_run_tier,
+    self, TemporaryReason, hardware_availability, select_first_run_tier,
 };
 use pigeon_platform::target_gate::{self, ClearedTarget, TargetRefused};
 use pigeon_store::{
@@ -46,19 +49,6 @@ pub enum FirstRunChoice {
     PasswordOnlyIfStoreCannotAnswer,
 }
 
-/// How the root key of a profile is protected, as its key file names it (ADR
-/// 0008 section 2.3 table), never as a selection would choose it now.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyProtection {
-    /// Tier T1: the password and a random value in the OS credential store.
-    /// The client shows the T1 notice at creation (section 2.3 rule 5).
-    OsKeychain,
-    /// Tier T2: the password alone, under Argon2id. The client shows the
-    /// persistent T2 banner at creation and at every open (section 2.3 rule 6).
-    PasswordOnly,
-}
-
 /// The tier a first run writes: what the selection and the choice gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FirstRunTier {
@@ -66,6 +56,21 @@ pub(crate) enum FirstRunTier {
     OsKeychain,
     /// T2, password only.
     PasswordOnly,
+}
+
+/// The selection of a first run: what the hardware answer and, when the
+/// hardware is `Absent`, one `available` question to the T1 store of
+/// `environment` give. The one product question of the selection; the first
+/// run and the capability query both read it, and both map it through
+/// [`tier_of`].
+pub(super) fn selection(environment: &Environment) -> keystore::FirstRunTier {
+    let store = environment.os_keychain();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one product question of the first-run selection to the T1 store (ADR 0008 section 2.3 rule 3)"
+    )]
+    let selected = select_first_run_tier(hardware_availability(), || store.available());
+    selected
 }
 
 /// The tier of a first run under `choice`, asking the T1 store of `environment`
@@ -77,18 +82,12 @@ pub(crate) fn first_run_tier(
     environment: &Environment,
     choice: FirstRunChoice,
 ) -> Result<FirstRunTier, ProfileError> {
-    let store = environment.os_keychain();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one product question of the first-run selection to the T1 store (ADR 0008 section 2.3 rule 3)"
-    )]
-    let selected = select_first_run_tier(hardware_availability(), || store.available());
-    tier_of(selected, choice)
+    tier_of(selection(environment), choice)
 }
 
 /// The tier `selected` gives under `choice`. The choice acts only on a store
 /// that cannot answer: never on a hardware key, never on a store that answered.
-fn tier_of(
+pub(super) fn tier_of(
     selected: keystore::FirstRunTier,
     choice: FirstRunChoice,
 ) -> Result<FirstRunTier, ProfileError> {
@@ -163,24 +162,14 @@ pub(super) const fn temporary(reason: TemporaryReason) -> ProfileError {
 }
 
 impl Profile {
-    /// How the root key of this profile is protected, read from its key file
-    /// again (never from a selection): what the client tells the user (ADR 0008
-    /// section 2.3 rules 5 and 6).
-    ///
-    /// # Errors
-    /// `Store`, `Protection` (`WrongAdapter` for a kind this build does not
-    /// write).
-    pub fn key_protection(&self) -> Result<KeyProtection, ProfileError> {
-        // At the cost the profile was opened at, like every other read of its
-        // key files.
-        let (key_file, _locator) =
-            KeyFiles::with_kdf_cost(&self.database_path, &PlatformFiles, self.kdf_cost)?
-                .read_for_unlock()?;
-        match FactorKind::from_id(key_file.factor_kind()) {
-            Some(FactorKind::OsKeychain) => Ok(KeyProtection::OsKeychain),
-            Some(FactorKind::None) => Ok(KeyProtection::PasswordOnly),
-            _ => Err(temporary(TemporaryReason::WrongAdapter)),
-        }
+    /// How the root key of this profile is protected: the level and mode of
+    /// the wrap whose tag verified when this profile was opened or created,
+    /// never a re-read of the key file nor a selection. What the client tells
+    /// the user (ADR 0008 section 2.3 rules 5 and 6); a password change keeps
+    /// the kind and the mode.
+    #[must_use]
+    pub const fn protection(&self) -> Protection {
+        self.protection
     }
 }
 

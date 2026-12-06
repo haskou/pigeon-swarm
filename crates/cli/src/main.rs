@@ -331,10 +331,7 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
         )
         .map_err(commands::CommandError::from)?;
     tracing::info!("profile created");
-    let protection = identity
-        .key_protection()
-        .map_err(commands::CommandError::from)?;
-    if let Some(note) = profile::creation_note(protection) {
+    if let Some(note) = profile::creation_note(identity.key_protection().level()) {
         writeln!(notes, "{note}").map_err(commands::CommandError::Terminal)?;
     }
     runtime()?.block_on(commands::publish_identity(args, &identity))?;

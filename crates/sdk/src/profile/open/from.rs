@@ -10,7 +10,7 @@ use std::{path::Path, sync::Mutex};
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::{
     account::AccountId,
-    local_protection::{RootKey, UnlockedKind},
+    local_protection::{RootKey, UnlockedKind, protection::Protection},
     seed::Seed,
 };
 use pigeon_store::{
@@ -40,12 +40,14 @@ use crate::profile::{
 };
 
 /// What the unlock or the creation hands to the rest of the open: the root key,
-/// the open database and the token of the unlock that opened (`None` for a
-/// profile just created, which has no stray locator to remove).
+/// the open database, the token of the unlock that opened (`None` for a
+/// profile just created, which has no stray locator to remove) and the
+/// protection of the wrap whose tag verified in this process.
 struct Unlocked {
     root_key: RootKey,
     database: Database,
     token: Option<UnlockedKind>,
+    protection: Protection,
 }
 
 impl Profile {
@@ -106,6 +108,7 @@ impl Profile {
             root_key,
             database,
             token,
+            protection,
         } = unlocked;
         // Bound before the device state is drawn, so a seed of another account
         // is refused with nothing written for it; the stored seed is opened
@@ -139,6 +142,7 @@ impl Profile {
             account_id,
             database_path: database_path.to_path_buf(),
             kdf_cost: environment.kdf_cost(),
+            protection,
             wall_clock: environment.wall_clock_handle(),
             timer: environment.timer_handle(),
             rotation_delay: Mutex::new(CoreRotationDelay::default()),
@@ -241,6 +245,7 @@ fn unlock_or_create(
                 root_key,
                 database,
                 token: Some(token),
+                protection: token.protection(),
             })
         }
         Err(StoreError::KeyFile(KeyFileError::NoProfile))
@@ -295,7 +300,7 @@ fn create_new(
         clippy::disallowed_methods,
         reason = "lifecycle set: the one call of the creation, which returns the root key (ADR 0028 section 2.5.5, holder 2)"
     )]
-    let (root_key, database) = create(
+    let (root_key, database, protection) = create(
         files,
         creation_lock,
         typed,
@@ -308,6 +313,7 @@ fn create_new(
         root_key,
         database,
         token: None,
+        protection,
     })
 }
 

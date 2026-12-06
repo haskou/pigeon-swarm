@@ -199,7 +199,7 @@ site profile::key_protection::change::rewrap_with_os_keychain let_statement 2519
 row pigeon-sdk src/profile/key_protection/clean_up.rs disallowed_methods
 site profile::key_protection::clean_up::clean_up_under_lock let_statement 2bd1f693dcbebd8c158f2aabc3bdf1d24dafe8a99fd1859aa90d68162075a340
 row pigeon-sdk src/profile/key_protection/plan.rs disallowed_methods
-site profile::key_protection::plan::first_run_tier let_statement 8ca28ceee7ba5ebb4b0d05cd6b12898b5c90934115ba8384af03a506fe7406a8
+site profile::key_protection::plan::selection let_statement 8ca28ceee7ba5ebb4b0d05cd6b12898b5c90934115ba8384af03a506fe7406a8
 row pigeon-sdk src/profile/key_protection/remove_anyway.rs disallowed_methods
 site profile::key_protection::remove_anyway::count_candidates let_statement 915dc0f036e8543eaec8e13c727ad3ba35c69425c9e184db8ff4e07b59f2a44a
 site profile::key_protection::remove_anyway::forget_confirmed let_statement 408e669b78073cc9d19189a03a2b18e46b38c414308b7ec1d5a3c8d3c8f3f1fc
@@ -238,15 +238,15 @@ row pigeon-sdk src/profile/key_unlock.rs disallowed_methods
 site profile::key_unlock::unlock let_statement 44aeadf6da5634665235be02fdf8b737e5d88f722272393a1982ce8083d87ec3
 row pigeon-sdk src/profile/open/from.rs disallowed_methods
 site profile::open::from::unlock_or_create let_statement 95095b9a81ef2bf36cdee7cb401edff2974488b6830ab67751651a478346ad3a
-site profile::open::from::create_new let_statement 1db3f71cb6bb437daff6313bb5545e546249de075969c18e887779eb6d463a14
+site profile::open::from::create_new let_statement def29af92330667e3c11bb69e77fd50ba8d8ae645414f57b4d6c672e14d0e8a0
 row pigeon-sdk src/profile/create.rs disallowed_methods
-site profile::create::create let_statement 4050a52b364847d9c88b365ec8d659c50c2ae8b862d7fe867f8ed1ab0f943d1c
+site profile::create::create let_statement f4350f0df5499c628a1391a151cf038b57ac18005c1951cb1d1e96cfe3ed6fa5
 row pigeon-sdk src/profile/held_lock.rs disallowed_methods
 site profile::held_lock::_ let_statement 831821f9555c33d056f15d5dd3aff6d5036815d1c9d42565b6170bbcfc7b42fd
 row pigeon-sdk src/profile/key_protection/staged/tests.rs disallowed_methods
 site profile::key_protection::staged::tests::run let_statement ade5e863ebf5745daaf919e7731026f7e8e80640581287eef4c503dd564db1b6
 row pigeon-sdk src/profile/tests/device_id.rs disallowed_methods
-site profile::tests::device_id::create_database_as let_statement 1cc1ec563221f7ee52508a25da1ee71d8af2c60bd960698fbe31529e06bcc174
+site profile::tests::device_id::create_database_as let_statement c91bf62eca8e46eef25313e1bc4d83f32ecda946fdfe1fd899b40f4fcba1427c
 row pigeon-sdk src/profile/test_mailboxes.rs disallowed_methods
 site profile::test_mailboxes::stored_seed let_statement e3efa3fe8c894c5505e83186b98549ca15101b64099cdd936e6495f710886f3e
 row pigeon-sdk src/recovery/candidate.rs disallowed_methods

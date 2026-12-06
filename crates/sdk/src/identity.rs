@@ -34,7 +34,7 @@ use crate::{
     error::{SdkError, StoreCause},
     port::{DirectoryConnector, DirectoryNode},
     profile::{
-        KeyProtection, Profile, ProfileError, environment::ProfileEnvironment,
+        Profile, ProfileError, Protection, environment::ProfileEnvironment,
         own_records::PublishedRecords,
     },
 };
@@ -230,14 +230,13 @@ impl DeviceIdentity {
         Ok(*self.account.account_id()?.as_bytes())
     }
 
-    /// The tier that protects the root key of this device's profile, as its key
-    /// file names it (ADR 0008 section 2.3): what a client tells the user after
-    /// the creation, the T1 notice or the T2 banner.
-    ///
-    /// # Errors
-    /// As [`Profile::key_protection`].
-    pub fn key_protection(&self) -> Result<KeyProtection, ProfileError> {
-        self.profile.key_protection()
+    /// How the root key of this device's profile is protected, from the wrap
+    /// whose tag verified when the profile was opened or created (ADR 0008
+    /// section 2.3): what a client tells the user, the T1 notice or the T2
+    /// banner. As [`Profile::protection`].
+    #[must_use]
+    pub const fn key_protection(&self) -> Protection {
+        self.profile.protection()
     }
 
     /// Where the publication of this device's keys stands: a publication in

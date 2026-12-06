@@ -50,8 +50,9 @@ pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
 pub use self::history::HistoryWriteError;
 pub use self::key_protection::{
-    FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyProtection, KeyStoreClass,
-    SetUpRefusal, forget_key_store_attempts,
+    ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
+    PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal, TierOffer,
+    UnlockHint, UnlockMode, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
@@ -96,6 +97,10 @@ pub struct Profile {
     /// The Argon2id cost of the environment this profile was opened or created in
     /// (ADR 0002 section 2.3): every later key-file read and write runs under it.
     kdf_cost: KdfCost,
+    /// How the root key is protected: from the token of the unlock that opened
+    /// the profile, or from the wrap its creation sealed and opened again;
+    /// never from a re-read of the key file (ADR 0008 section 2.3).
+    protection: Protection,
     /// The wall clock of the opening environment, which the rotation schedule
     /// reads its deadlines from (ADR 0021 section 2.6).
     wall_clock: Arc<dyn Clock>,

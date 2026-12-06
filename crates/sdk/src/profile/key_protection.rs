@@ -18,10 +18,12 @@ mod change;
 mod class;
 mod clean_up;
 mod plan;
+mod protection_offer;
 mod remove_anyway;
 mod set_up;
 mod staged;
 mod unlock;
+mod unlock_hint;
 
 #[cfg(test)]
 pub(super) use change::rewrap_root_key;
@@ -33,10 +35,16 @@ pub(crate) use clean_up::clean_up_under_lock;
 pub(crate) use clean_up::{
     Clearing, ClearingError, clear_a_leftover_key_file, clear_incomplete_creation, find_a_leftover,
 };
+pub use pigeon_crypto::local_protection::PasswordRule;
+pub use pigeon_crypto::local_protection::protection::{
+    ClaimedProtection, Protection, ProtectionLevel, UnlockMode,
+};
+pub use plan::FirstRunChoice;
 pub(super) use plan::check_first_run;
-pub use plan::{FirstRunChoice, KeyProtection};
+pub use protection_offer::{ProtectionOffer, TierOffer};
 pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
 pub(in crate::profile) use set_up::write_new_key_files;
 pub(crate) use set_up::{DraftKeys, begin_linked_t1, draft_root_key};
 pub(crate) use staged::{Failed, KeyFileTier, Left, NewKeys, StagedFailure, create_staged};
 pub(super) use unlock::unlock_root_key;
+pub use unlock_hint::UnlockHint;

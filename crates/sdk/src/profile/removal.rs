@@ -33,6 +33,7 @@ impl Profile {
             account_id: _,
             database_path,
             kdf_cost,
+            protection: _,
             wall_clock: _,
             timer: _,
             rotation_delay: _,

@@ -65,7 +65,7 @@ nix = { workspace = true }
 # seccomp filter answers `EPERM` to the core-limit calls; the one use of this crate.
 seccompiler = { workspace = true, optional = true }
 # Only for the `Serialize` bound of the one call site of `keystore::secret_service::bus`;
-# no type of this crate derives it (handbook: secret types have no `Serialize`).
+# no type of this crate derives it (secret types have no `Serialize`).
 serde = { workspace = true }
 
 # The durable rename of the staging database on Windows (ADR 0004 section 11 item 4):

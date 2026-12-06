@@ -2,7 +2,7 @@
 //! Source-level rules of ADR 0001 section 2.7 that a compiler does not enforce.
 //!
 //! The scanner is in `tests/source_scan/mod.rs`. This file runs it on the
-//! product source and, as a guard must (handbook), on permanent fixtures: a
+//! product source and, as a guard must, on permanent fixtures: a
 //! fixture under `tests/fixtures/<rule>/violations/` is a way past a rule that
 //! was found by a reviewer or by this crate and must be reported; one under
 //! `clean/` is the accepted shape and must not be. The decrypt rule and the

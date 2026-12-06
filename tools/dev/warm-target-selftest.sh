@@ -128,7 +128,7 @@ check_flows() {
     for ps in "c1|/x pigeon-target-ps1" "c1|/pigeon-ps5-clone"; do
         reset; echo "$ps" >"$work/ps"
         run_main
-        { [ "$rc" -eq 1 ] && grep -qF "studio container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
+        { [ "$rc" -eq 1 ] && grep -qF "project container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
             || fail "$ps must stop the rebuild first (rc $rc)"
     done
 
@@ -289,7 +289,7 @@ check_source_names() {
     fi
 }
 
-# check_busy_detection: what counts as a studio container.
+# check_busy_detection: what counts as a project container.
 check_busy_detection() {
     local failed=0 listed
     busy() { # <ps line> <1 when it must be listed> <what>

@@ -1132,8 +1132,8 @@ _group-body +cards:
     removes_node() { [[ $closure_failed -eq 1 || ${MUTANTS_JOBS:-1} != 1 || $node_closure == *" $1 "* ]]; } # <package>
     # The scope check: each generated scope is listed in its own mode, after the gates and
     # before the mutant decision below, so that `nextest list` reuses the build of `card-review` (about 40 s per scope) and nothing
-    # between the review and here writes /target or /w. It must list at least one test and no host-only one (the filter of G-M13-9 6d
-    # selected cross_namespace and failed its baseline after 1 h 45). A stage of the gate kind, one per generated scope, run also when
+    # between the review and here writes /target or /w. It must list at least one test and no host-only one (a filter that
+    # selected cross_namespace failed its baseline after 1 h 45). A stage of the gate kind, one per generated scope, run also when
     # no crate is selected and when a gate before it is red; a red one blocks every mutant stage through `gate_red` below, like any
     # red gate. Accepted cost: a bad filter is found after the gates, no longer before them; no mutant runs on it.
     # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
@@ -1265,7 +1265,7 @@ _group-body +cards:
         done
         run_stage mutant "mutants-$package" -- bash -c "$join_script" _ "${#modes[@]}" "/target/mut/$package/survivors.txt" "/target/mut/$package.list" "${finished[@]+"${finished[@]}"}"
         no_verdict_stop "mutants-$package" "$last_code" 1
-        # The tar of a package whose every pass finished, green or red; its `survivors.txt` is what tools/studio/quality_brake.py counts.
+        # The tar of a package whose every pass finished, green or red.
         if [[ ${#finished[@]} -eq ${#modes[@]} && ( $last_code == 0 || $last_code == 1 ) ]]; then
             run_stage mutant "tar-$package" -- tar -C /target/mut -cf "$run/$package.tar" "$package" "$package.list" "$package.diff"
             no_verdict_stop "tar-$package" "$last_code"

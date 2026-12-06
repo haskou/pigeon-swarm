@@ -52,7 +52,7 @@ check_evaluator() {
   expect_refuse "one KiB under the threshold" 10 "$(fake_df $(($(gib 10) - 1)))" "nearly full" 1
   expect_refuse "no space at all" 10 "$(fake_df 0)" "0 GiB free" 1
   expect_refuse "message names the next step" 10 "$(fake_df "$(gib 3)")" "docker volume rm" 1
-  expect_refuse "message names the Done cards" 10 "$(fake_df "$(gib 3)")" "./kw list --status done" 1
+  expect_refuse "message protects other volumes" 10 "$(fake_df "$(gib 3)")" "never someone else's" 1
   expect_refuse "message states the free figure" 10 "$(fake_df "$(gib 3)")" "3 GiB free" 1
   expect_refuse "message states the threshold" 10 "$(fake_df "$(gib 3)")" "at least 10 GiB" 1
   expect_refuse "message forbids the shared clean" 10 "$(fake_df "$(gib 3)")" "@clean --all" 1

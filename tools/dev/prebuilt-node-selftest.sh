@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of tools/dev/prebuilt-node.sh, the rule that decides whether a generated mutant scope keeps the prebuilt
-# node and that proves the kept node unchanged (`.studio/guides/guards-and-source-rules.md`: a harness check lives in
+# node and that proves the kept node unchanged (a harness check lives in
 # a sourced file with a planted-bug control).
 # Run: bash tools/dev/prebuilt-node-selftest.sh
 #

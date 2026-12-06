@@ -55,7 +55,7 @@ printf '%s\n%s\n' '     Summary [ 1.0s] 33 tests run: 33 passed' '     Summary [
 if ss_check_count "$log" 33 >/dev/null 2>"$work/err"; then fail "accepted two summaries"; fi
 if ss_check_count "$work/none" 33 >/dev/null 2>"$work/err"; then fail "accepted a missing log"; fi
 
-# The name prefix of cross-ns.sh: the studio form only.
+# The name prefix of cross-ns.sh: the project form only.
 for good in pigeon-cross-ns pigeon-cross-ns-r2; do
     ss_cross_ns_prefix_ok "$good" || fail "refused the prefix $good"
 done

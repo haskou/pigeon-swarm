@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fails when generated output (target/, node_modules/, test-results/) sits in the repository tree.
 
-The project has no VCS yet (handbook), so nothing ignores build output for us: a spike or test run that
+A spike or test run that
 writes `target/` or `node_modules/` into the tree would be linted, copied into images and reviewed as
 source. Build output belongs in named Docker volumes or in an output directory outside the repository
-(handbook, docs/dev.md).
+(docs/dev.md).
 
 Rules:
 - Any directory (or symlink) named like an entry of GENERATED_NAMES, at any depth, is a violation if it

@@ -122,7 +122,7 @@ warm_target_refuse_when_busy() {
     local busy
     busy=$(warm_target_busy_containers) || return 2
     if [ -n "$busy" ]; then
-        warm_target_say "refused before $1: a studio container is running, so the volume would be read while it is rebuilt:"
+        warm_target_say "refused before $1: a project container is running, so the volume would be read while it is rebuilt:"
         printf '%s\n' "$busy" >&2
         warm_target_say "wait for it to end (docker ps), then run this script again"
         return 1

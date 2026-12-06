@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One value, one encoding (handbook canonical-form rule; ADR 0021 §2.3: "the
+//! One value, one encoding (ADR 0021 §2.3: "the
 //! canonical protobuf re-encoding"). A message that decodes but is not the
 //! exact bytes the encoder would write is refused, so nothing hashed or signed
 //! from it can have a second form.

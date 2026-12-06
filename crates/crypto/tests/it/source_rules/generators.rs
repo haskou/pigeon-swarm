@@ -87,8 +87,7 @@ const RAND_CRATES: &[&str] = &["rand09", "rand"];
 /// parsed with `syn` and every item is visited, nested modules, functions and
 /// blocks included; use trees are resolved to full paths, so spacing, `::`
 /// roots and groups do not matter. A file that does not parse is an error,
-/// never a pass. Not seen: items produced by macros (a known escape class,
-/// follow-up per the handbook's guard rule).
+/// never a pass. Not seen: items produced by macros (a known escape class).
 fn import_violations(source: &str) -> Result<Vec<String>, syn::Error> {
     let file = syn::parse_file(source)?;
     let mut scan = ImportScan(Vec::new());

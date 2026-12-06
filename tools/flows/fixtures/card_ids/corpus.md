@@ -21,3 +21,4 @@ The project ownership moves with the key, and the user decides when to rotate it
 Pass ./kwargs to the script, and read the kwargs of the call.
 Hashes and labels such as UPS-1234, CAPS-12, maps-1234, ps12, ps-12, ps_12 and PS1 are plain words.
 The `user_decision` field and the security-leaderboard stay plain words, like the end-user decision.
+The studio-quality recording, tools/studios, tools/kanban2, .studios, MY_AGENTS.md and handbooks stay plain words.

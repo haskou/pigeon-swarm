@@ -37,26 +37,32 @@ PRIVATE_FOLDERS = ("design", "plans", "spikes", "retros", "audits", "gates", "ar
 
 # The only files the real exception list may name, each with the kinds that a mechanism there needs. An
 # entry outside this table, or with a wider set of kinds, fails `test_real_exception_list_is_closed`.
-CARD, BOARD, CARD_AND_PRIVATE = ("card",), ("board",), ("card", "private")
+CARD, BOARD, CARD_AND_PRIVATE, STUDIO = ("card",), ("board",), ("card", "private"), ("studio",)
 EXCEPTION_CANDIDATES = {
     "e2e/flows.yaml": CARD,
     "tools/dev/mutants.toml": CARD,
     "tools/dev/mutants-scope-selftest.sh": CARD,
     "tools/dev/ci-submit-selftest.sh": CARD,
-    "tools/dev/dev-worktree-selftest.sh": CARD,
+    "tools/dev/dev-worktree-selftest.sh": CARD + STUDIO,
+    "tools/dev/dev-worktree.sh": STUDIO,
+    "tools/dev/shell-pipes.sh": STUDIO,
+    "tools/dev/shell-pipes-selftest.sh": STUDIO,
+    "tools/dev/shell_pipes.py": STUDIO,
+    "tools/dev/shellcheck-selftest.sh": STUDIO,
+    "tools/guards/reuse-lint.sh": STUDIO,
+    "tools/flows/check_generated.py": STUDIO,
+    ".gitignore": STUDIO,
     "tools/dev/guards-select-selftest.sh": CARD_AND_PRIVATE,
-    "tools/flows/check_studio_paths.py": CARD,
-    "tools/flows/test_check_studio_paths.py": CARD_AND_PRIVATE,
+    "tools/flows/check_studio_paths.py": CARD + STUDIO,
+    "tools/flows/test_check_studio_paths.py": CARD_AND_PRIVATE + STUDIO,
     "tools/flows/test_check_flows.py": CARD,
     "tools/flows/test_check_card_ids.py": check_card_ids.KINDS,
     "tools/flows/fixtures/flows_base.yaml": CARD,
     "tools/flows/fixtures/root_scope/negative/card_id_guide.md": CARD,
     "tools/flows/fixtures/root_scope/negative/card_id_nested_guide.md": CARD,
     "tools/flows/fixtures/root_scope/negative/card_id_security.md": CARD,
-    "justfile": BOARD,
+    "justfile": BOARD + STUDIO,
     ".forgejo/scripts/ci-submit.sh": BOARD,
-    "tools/dev/disk-guard.sh": BOARD,
-    "tools/dev/disk-guard-selftest.sh": BOARD,
     "tools/flows/check_flows.py": BOARD,
 }
 
@@ -272,6 +278,12 @@ class PhraseCase(CardIdCase):
         self.write("tools/x/run.sh", "./kw list\nrun `./kw show`\n../../kw note it\n(./kw)\n")
         self.assert_hits("tools/x/run.sh:1: ./kw", "tools/x/run.sh:2: ./kw", "tools/x/run.sh:3: ./kw",
                          "tools/x/run.sh:4: ./kw")
+
+    def test_each_private_rule_file_and_tooling_folder_fails(self):
+        lines = ("see the Handbook, toolchain notes", "AGENTS.md says so", "read `CLAUDE.md`", "(.studio/guides/x.md)",
+                 "tools/studio/worktree.sh makes it", "the check of tools/kanban/ci.mjs", "../../.studio here")
+        self.write("crates/x/src/names.rs", "".join("// %s\n" % line for line in lines))
+        self.assert_hits(*("crates/x/src/names.rs:%d: " % number for number in range(1, len(lines) + 1)))
 
     def test_each_private_folder_path_fails(self):
         forms = ("internal/%s/x.md", "see ../internal/%s/", "./internal/%s here", "`internal/%s`", "(internal/%s)",
@@ -524,7 +536,7 @@ class ExceptionCase(CardIdCase):
 
     REGISTRY = (("docs/registry.md", ("card",), "the registry grammar names a card"),)
     OTHER_KINDS = (("phrase", "approved by the user"), ("role", "the security-lead"), ("board", "run ./kw show"),
-                   ("private", "see internal/plans/m2.md"))
+                   ("private", "see internal/plans/m2.md"), ("studio", "see AGENTS.md"))
 
     def test_excepted_exact_file_passes(self):
         self.write("docs/registry.md", "closed: PS-1\n")

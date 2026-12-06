@@ -9,10 +9,11 @@ only make sense inside the private workflow and are refused everywhere:
     `P` `S` with a hyphen or underscore and digits, or with two or more digits, and `ps` with an optional
     hyphen or underscore and three or more digits (container names, scratch paths, snake_case
     identifiers);
-  * a closed phrase list, case-insensitive and matched as whole words, in four kinds: approval or
+  * a closed phrase list, case-insensitive and matched as whole words, in five kinds: approval or
     delegation wording about the project's user and owner (`phrase`), the hyphenated names of the studio
     roles, also in the plural and inside a longer hyphenated word (`role`), the board tool's command path
-    (`board`) and the paths of the private folders under `internal/` (`private`).
+    (`board`), the paths of the private folders under `internal/` (`private`) and the names of the private
+    rule files and tooling folders (`studio`).
 
 Plain words such as "producer", "owner", "reviewer" or "internal" are ordinary code words and pass; the
 corpus in `fixtures/card_ids/corpus.md` holds the lines that must keep passing.
@@ -35,7 +36,7 @@ there too, because a link into the private tree breaks for every outside reader.
 
 Exceptions: EXCEPTIONS is a closed list of `(exact path, kinds, reason)` triples for the files where a
 mechanism needs a match (a grammar that names the card, a test that plants each pattern). `kinds` is a
-non-empty tuple of `card`, `phrase`, `role`, `board` and `private`: only those kinds pass in that file,
+non-empty tuple of `card`, `phrase`, `role`, `board`, `private` and `studio`: only those kinds pass in that file,
 and a hit of any other kind still fails. Each path must be a tracked text file, spelled exactly as git
 lists it; a duplicate, an unknown or empty kind, an empty reason or a kind with no hit left in its file
 is an error, so the list cannot go stale. The role list is closed and kept here; the pattern definitions
@@ -57,7 +58,7 @@ BINARY_PROBE_BYTES = 8192
 # Skipped only when the bytes are not UTF-8; a text file renamed to one of these is scanned.
 BINARY_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".db", ".wrap", ".zst", ".gz", ".figcraft")
 
-KINDS = ("card", "phrase", "role", "board", "private")
+KINDS = ("card", "phrase", "role", "board", "private", "studio")
 
 # Files where a mechanism needs a match: (exact tracked path, the kinds that may match there, reason).
 EXCEPTIONS = (
@@ -65,20 +66,26 @@ EXCEPTIONS = (
     ("tools/dev/mutants.toml", ("card",), "the reason grammar of a mutant exclusion ends with the card id"),
     ("tools/dev/mutants-scope-selftest.sh", ("card",), "self-test of that reason grammar"),
     ("tools/dev/ci-submit-selftest.sh", ("card",), "self-test of the card arguments of the submit script"),
-    ("tools/dev/dev-worktree-selftest.sh", ("card",), "self-test of the worktree folder and volume naming"),
+    ("tools/dev/dev-worktree-selftest.sh", ("card", "studio"), "self-test of the worktree naming and of the linked paths"),
+    ("tools/dev/dev-worktree.sh", ("studio",), "the list of untracked paths a linked worktree mounts"),
+    ("tools/dev/shell-pipes.sh", ("studio",), "also scans the scripts of an untracked folder when it is there"),
+    ("tools/dev/shell-pipes-selftest.sh", ("studio",), "self-test of that optional folder"),
+    ("tools/dev/shell_pipes.py", ("studio",), "an option names that optional folder"),
+    ("tools/dev/shellcheck-selftest.sh", ("studio",), "plants a script in each folder the lint skips"),
+    ("tools/guards/reuse-lint.sh", ("studio",), "the list of untracked paths the licence lint skips"),
+    ("tools/flows/check_generated.py", ("studio",), "the list of untracked paths the scan skips"),
+    (".gitignore", ("studio",), "ignores the untracked paths by name"),
     ("tools/dev/guards-select-selftest.sh", ("card", "private"), "self-test fixtures with card ids and private paths"),
-    ("tools/flows/check_studio_paths.py", ("card",), "its allow-list is keyed by card id"),
-    ("tools/flows/test_check_studio_paths.py", ("card", "private"), "self-test fixtures with card ids and private paths"),
+    ("tools/flows/check_studio_paths.py", ("card", "studio"), "scans the untracked rule files; its allow-list is keyed by card id"),
+    ("tools/flows/test_check_studio_paths.py", ("card", "private", "studio"), "self-test fixtures of that scan"),
     ("tools/flows/test_check_flows.py", ("card",), "self-test of the flow registry card grammar"),
     ("tools/flows/test_check_card_ids.py", KINDS, "this check's own tests: they plant every pattern"),
     ("tools/flows/fixtures/flows_base.yaml", ("card",), "flow registry fixture with card ids"),
     ("tools/flows/fixtures/root_scope/negative/card_id_guide.md", ("card",), "negative control of this check"),
     ("tools/flows/fixtures/root_scope/negative/card_id_nested_guide.md", ("card",), "negative control of this check"),
     ("tools/flows/fixtures/root_scope/negative/card_id_security.md", ("card",), "negative control of this check"),
-    ("justfile", ("board",), "a recipe runs the board tool by its path"),
+    ("justfile", ("board", "studio"), "a recipe runs the board tool; the lint recipes skip the untracked tooling folders"),
     (".forgejo/scripts/ci-submit.sh", ("board",), "reads the path record from the board tool"),
-    ("tools/dev/disk-guard.sh", ("board",), "its refusal message names the board tool command"),
-    ("tools/dev/disk-guard-selftest.sh", ("board",), "self-test of that refusal message"),
     ("tools/flows/check_flows.py", ("board",), "an option reads the output of the board tool"),
 )
 
@@ -120,8 +127,13 @@ ROLE_NAME = (r"(?<![A-Za-z0-9_])(?:" + "|".join(("-(?:" + LINE_BREAK + ")?").joi
 BOARD_TOOL = r"(?<!\w)\./k" + r"w(?![\w-])"
 # A private folder path: at the start of a path or after ./ or ../, never after a path component.
 PRIVATE_PATH = r"(?:(?<![\w./-])|(?<=\./))" + "intern" + "al/(?:" + "|".join(PRIVATE_FOLDERS) + r")(?![\w-])"
+# The private rule files and tooling folders, by name: the rule book as a word, the two rule files and
+# the three folders, each as a whole path component.
+STUDIO_NAME = (r"(?<![\w-])hand" + r"book(?![\w-])|(?<![\w-])(?:AGE" + "NTS|CLA" + r"UDE)\.md(?![\w-])"
+               + r"|(?<![\w-])(?:\.stu" + "dio|tools/stu" + "dio|tools/kan" + r"ban)(?![\w-])")
 PHRASES = re.compile("|".join("(?P<%s>%s)" % pair for pair in (
-    ("phrase", OWNER_WORDING), ("role", ROLE_NAME), ("board", BOARD_TOOL), ("private", PRIVATE_PATH))),
+    ("phrase", OWNER_WORDING), ("role", ROLE_NAME), ("board", BOARD_TOOL), ("private", PRIVATE_PATH),
+    ("studio", STUDIO_NAME))),
     re.IGNORECASE)
 # A card id, case-sensitive: no letter or digit before it (so a longer word ending in the letters does not
 # match) and no digit after it. Upper case needs a hyphen or underscore, or two digits ("PS5" is a console), lower case

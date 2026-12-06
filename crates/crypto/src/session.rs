@@ -76,7 +76,7 @@ pub const MAX_PLAINTEXT_BYTES: usize = LARGEST_MAILBOX_BLOB_BYTES - CIPHERTEXT_O
 
 /// Largest ciphertext [`Session::decrypt`] looks at, the largest mailbox blob
 /// (`MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEAD_BYTES`); larger input is refused
-/// before it is parsed (handbook: network input is size-limited first).
+/// before it is parsed (network input is size-limited first).
 pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEAD_BYTES;
 
 /// An established or pending one-to-one session with one remote device.

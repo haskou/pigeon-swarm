@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of the two vector scripts of this directory, with
-# planted-bug controls (handbook: every script check ships one):
+# planted-bug controls (every script check ships one):
 #   1. openssl_frozen.sh accepts openssl_frozen.txt and refuses a copy with one
 #      changed hex digit;
 #   2. cut_acvp.py refuses ACVP files whose SHA-256 is not the pinned one (the

@@ -94,11 +94,10 @@ dev: the Docker disk is nearly full: ${_dg_free_gib} GiB free, at least ${_dg_mi
      A build now would die half way with "No space left on device".
      Free space, then run the command again:
        1. List the target volumes:   docker volume ls -q --filter name=pigeon-target
-       2. Find which cards are Done: ./kw list --status done
-       3. Remove only the volumes of YOUR finished cards (never someone else's):
-            docker volume rm pigeon-target-<your-card>
+       2. Remove only the volumes of work you have finished (never someone else's):
+            docker volume rm pigeon-target-<name>
      This command would use the volume ${_dg_volume}; do not remove it if it is shared.
-     Never run ./dev @clean --all or docker system prune: they hit other agents.
+     Never run ./dev @clean --all or docker system prune: they hit every other build on this host.
      Threshold: DEV_MIN_FREE_GB (default ${DISK_GUARD_DEFAULT_MIN_FREE_GB}); 0 turns the check off. See docs/dev.md.
 EOF
   return 1

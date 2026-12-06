@@ -437,6 +437,10 @@ its trust state (`contact_trust`) and takes the number the user typed (`verify_c
 `reconfirm_contact`). The typed number crosses the queue in a type that prints no digit; the
 owner thread compares it with the number it computes from the keys the profile holds, a wrong
 number writes nothing, and the refusal carries no digit. None of the four asks a node.
+The paper-copy check (`check_paper_seed`) takes the seed the user typed in a type that prints
+nothing and answers only match, no match, which groups to retype, or that the text is not a
+seed; it compares the account the typed seed derives with the one of the profile and asks no
+node.
 
 Inside the same crate two types hold the keys of an open profile. `Vault` holds the root key and has one method per
 use of it (seal or open one family of records); no method returns the key. `DeviceSigner` holds

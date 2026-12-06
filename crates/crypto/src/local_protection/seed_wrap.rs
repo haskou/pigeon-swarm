@@ -200,8 +200,9 @@ fn seal_bytes(
 }
 
 /// The account id of `seed`, from the identity key and the ML-DSA-87 key the
-/// seed derives (spec section 3.13.7).
-fn account_of(seed: &Seed) -> Result<AccountId, LocalProtectionError> {
+/// seed derives (spec section 3.13.7). The one derivation of an account from a
+/// seed in this crate: the paper-copy check (`seed::paper_check`) calls it too.
+pub(crate) fn account_of(seed: &Seed) -> Result<AccountId, LocalProtectionError> {
     let identity = seed
         .identity()
         .and_then(|private| private.public_key())

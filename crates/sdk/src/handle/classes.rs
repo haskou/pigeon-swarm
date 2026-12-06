@@ -13,9 +13,11 @@ use super::{
     history::{HistoryCursor, HistoryPage},
     limits::HistoryPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
+    typed_seed::TypedSeed,
     username_status::UsernameStatus,
     wire::{wire_public, wire_secret},
 };
@@ -58,6 +60,7 @@ wire_public!(NodeRoles);
 wire_public!(OfferId);
 wire_public!(OfferStarted);
 wire_public!(OwnProfile);
+wire_public!(PaperSeedCheck);
 wire_public!(PendingRotation);
 wire_public!(ProfileEdit);
 wire_public!(ProvisioningReceipt);
@@ -76,8 +79,8 @@ wire_public!(WantedUsername);
 wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
-// message, the two secrets of the linking commands and the number a user typed. None has `Debug` or
-// `Display`, which `wire_secret!` asserts.
+// message, the two secrets of the linking commands, the number a user typed and the seed a user
+// typed. None has `Debug` or `Display`, which `wire_secret!` asserts.
 wire_secret!(GatePassword);
 wire_secret!(Handed);
 wire_secret!(HistoryPage);
@@ -86,3 +89,4 @@ wire_secret!(LinkingCodeText);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);
 wire_secret!(TypedSafetyNumber);
+wire_secret!(TypedSeed);

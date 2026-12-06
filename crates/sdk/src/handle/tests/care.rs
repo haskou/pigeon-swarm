@@ -15,7 +15,7 @@ use crate::{
     ContactCard,
     handle::{
         GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText, OutgoingText,
-        TypedSafetyNumber,
+        TypedSafetyNumber, TypedSeed,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -135,6 +135,14 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
                 reply: Reply::channel().0,
             },
             Care::Interruptible,
+        ),
+        (
+            "CheckPaperSeed",
+            Command::CheckPaperSeed {
+                typed: Slot::new(TypedSeed::new("0").unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
         ),
         (
             "ContactProfile",
@@ -257,7 +265,7 @@ fn trust_rows() -> Vec<Row> {
                 .account_id(),
         ))
     };
-    let typed = || Slot::new(TypedSafetyNumber::new("0"));
+    let typed = || Slot::new(TypedSafetyNumber::new("0").unwrap());
     vec![
         (
             "ContactTrust",
@@ -525,7 +533,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 44, "one row per command");
+    assert_eq!(table.len(), 45, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

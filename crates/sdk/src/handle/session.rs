@@ -26,6 +26,7 @@ mod history_ops;
 mod linking_ops;
 mod messenger_ops;
 mod outbox_ops;
+mod paper_check_ops;
 mod receiver_ops;
 mod trust_ops;
 mod username_ops;
@@ -138,6 +139,7 @@ where
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
             Command::ReconfirmContact { peer, typed, reply } => self.reconfirm(peer, typed, reply),
+            Command::CheckPaperSeed { typed, reply } => self.check_paper_seed(typed, reply),
             Command::Send {
                 receiver,
                 card,

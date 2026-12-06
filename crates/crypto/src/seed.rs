@@ -4,6 +4,7 @@
 mod block;
 pub(crate) mod check_letters;
 mod generation;
+pub mod paper_check;
 pub(crate) mod typed;
 
 use crate::creation::Token;

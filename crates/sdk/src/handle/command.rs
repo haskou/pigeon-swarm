@@ -15,9 +15,11 @@ use super::{
     interrupts::Care,
     limits::HistoryPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
+    typed_seed::TypedSeed,
     username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
@@ -116,6 +118,7 @@ commands! {
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
         ReconfirmContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
+        CheckPaperSeed { typed: TypedSeed } -> PaperSeedCheck,
         RunDueRotations { network: NetworkId, roles: NodeRoles } -> RotationRunReport,
         RotationStatus {} -> Vec<PendingRotation>,
         StartRecheck { networks: Vec<NetworkNodes>, settings: RecheckSettings } -> (),
@@ -184,6 +187,7 @@ impl Command {
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }
             | Self::ReconfirmContact { .. }
+            | Self::CheckPaperSeed { .. }
             | Self::RotationStatus { .. }
             | Self::StartRecheck { .. }
             | Self::StopRecheck { .. }

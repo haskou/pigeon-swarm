@@ -118,6 +118,7 @@ use pigeon_crypto::prekeys::{
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::secret_payload::SecretPayload;
+use pigeon_crypto::seed::paper_check::{PaperCheck, check_paper_seed};
 use pigeon_crypto::seed::{Seed, SeedGroups};
 use pigeon_crypto::session::binding::{BindingError, PendingBinding, SessionBinding};
 use pigeon_crypto::session::first_message::{
@@ -155,6 +156,9 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&[u8]) -> Result<Seed, SeedError> = Seed::from_provisioning;
     let _: fn(&str) -> Result<Seed, SeedError> = Seed::parse_typed;
     let _: fn(SeedGroups) -> Vec<usize> = |groups| groups.indexes().collect();
+    // seed/paper_check.rs: the typed text is taken by value, so its one copy
+    // is wiped on every answer (ADR 0001 section 2.5.2).
+    let _: fn(Zeroizing<String>, &AccountId) -> Result<PaperCheck, SeedError> = check_paper_seed;
     // creation.rs
     let _: fn(&mut PendingSeed, fn(&str) -> u8) -> Result<u8, AlreadyDisplayed> =
         PendingSeed::expose_for_display;

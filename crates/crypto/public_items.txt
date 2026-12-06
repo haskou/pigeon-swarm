@@ -334,6 +334,7 @@ derive Clone for registration_id::RegistrationId
 derive Clone for safety_number::SafetyNumber
 derive Clone for secret_payload::SecretPayloadError
 derive Clone for seed::SeedGroups
+derive Clone for seed::paper_check::PaperCheck
 derive Clone for session::binding::BindingError
 derive Clone for session::binding::SessionBinding
 derive Clone for session::first_message::ProvisionalSender
@@ -421,6 +422,7 @@ derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
 derive Copy for secret_payload::SecretPayloadError
 derive Copy for seed::SeedGroups
+derive Copy for seed::paper_check::PaperCheck
 derive Copy for session::binding::BindingError
 derive Copy for session::first_message::ProvisionalSender
 derive Copy for session::first_message::ReceiverDevice
@@ -522,6 +524,7 @@ derive Debug for registration_id::RegistrationId
 derive Debug for safety_number::SafetyNumber
 derive Debug for secret_payload::SecretPayloadError
 derive Debug for seed::SeedGroups
+derive Debug for seed::paper_check::PaperCheck
 derive Debug for session::binding::BindingError
 derive Debug for session::linking::error::ProvisioningError
 derive Debug for session::peer::SessionPeer
@@ -636,6 +639,7 @@ derive Eq for random::uniform::UniformUse
 derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
 derive Eq for seed::SeedGroups
+derive Eq for seed::paper_check::PaperCheck
 derive Eq for session::binding::BindingError
 derive Eq for session::linking::error::ProvisioningError
 derive Eq for session::peer::SessionPeer
@@ -793,6 +797,7 @@ derive PartialEq for random::uniform::UniformUse
 derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
 derive PartialEq for seed::SeedGroups
+derive PartialEq for seed::paper_check::PaperCheck
 derive PartialEq for session::binding::BindingError
 derive PartialEq for session::linking::error::ProvisioningError
 derive PartialEq for session::peer::SessionPeer
@@ -843,6 +848,7 @@ enum mailbox_registration::VersionFloor
 enum mothers::SignatureHalf
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
+enum seed::paper_check::PaperCheck
 enum session::binding::BindingError
 enum session::linking::error::ProvisioningError
 enum session::provenance::SessionProvenance
@@ -1260,6 +1266,7 @@ fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
 fn seed::SeedGroups::indexes(self)->impl Iterator<Item=usize>
+fn seed::paper_check::check_paper_seed(typed:Zeroizing<String>,account:&AccountId)->Result<PaperCheck,SeedError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>
@@ -1476,6 +1483,7 @@ mod registration_id
 mod safety_number
 mod secret_payload
 mod seed
+mod seed::paper_check
 mod session
 mod session::binding
 mod session::first_message
@@ -1863,6 +1871,8 @@ variant random::uniform::UniformUse::RotationDelay
 variant secret_payload::SecretPayloadError::CapacityTooLarge
 variant secret_payload::SecretPayloadError::Full
 variant secret_payload::SecretPayloadError::PaddingBelowLength
+variant seed::paper_check::PaperCheck::Match
+variant seed::paper_check::PaperCheck::NoMatch
 variant session::binding::BindingError::BaseKeyMismatch
 variant session::binding::BindingError::Crypto(CryptoError)
 variant session::binding::BindingError::DeviceMismatch

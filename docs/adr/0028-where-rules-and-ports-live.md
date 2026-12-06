@@ -1105,6 +1105,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `username_status` | `Profile::own_username` reduced to a `UsernameStatus` (name, state, the time from which a rename is allowed, the time from which the name is renewed, whether a signed step is still to send); it reads the store and asks no node |
 | `find_username`, `search_usernames` | `Profile::lookup_handle` and `Profile::search_handles` over the same node; reads, so they may be cut short (`Care::Interruptible`); each record is verified before it is shown, a search reads at most four pages |
 | `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit |
+| `check_paper_seed` | `check_paper_seed` of `pigeon_crypto` (ADR 0001 section 2.5.2) with the `AccountId` the profile was bound to at open; the seed of the profile is not unsealed and no node is asked. The typed seed is a `TypedSeed`, a `wire_secret` type handed by value, so its one copy is wiped on every answer; the answer `PaperSeedCheck` is a match, no match, the groups to retype (numbered from 1) or a format error, and never names a character |
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
 | `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names; the plaintext is passed as a slice, never copied |
 | `run_due_rotations` | `Messenger::run_due_rotations` with the grant queue that belongs to the thread (a `GrantQueue` is not `Send`, so it is not a parameter) |
@@ -1203,7 +1204,7 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 | Receivers per network | 1, not configurable: it is rule A1, enforced by `ReceiverExists` |
 | Live receivers per handle | at most `MAX_NETWORKS` (64, `pigeon_proto`), enforced by `ReceiverLimit` |
 | Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (258 025 bytes: the 258 032 of `MAX_RATCHET_PAYLOAD_BYTES` minus the envelope version, one entry header and the text version byte): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
-| Largest linking code or check code text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new` and `CheckCodeText::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
+| Largest linking code, check code, typed seed or typed safety number text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new`, `CheckCodeText::new`, `TypedSeed::new` and `TypedSafetyNumber::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
 | Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
 | Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
 | History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 258 025 bytes of text, about 25.8 MB (section 2.10) |
@@ -1222,10 +1223,10 @@ its future or when the handle shuts down. A rotation run that is cut resumes at 
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
 `confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `publish_own_profile`, `contact_profile`, `contact_trust`,
-`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `rotation_status`, `start_own_list_recheck`,
+`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `outbox_state` and `resend_queued`: 30, as the
+`delete_conversation`, `outbox_state` and `resend_queued`: 31, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1291,14 +1292,14 @@ cannot ride the channel without a line in `handle/classes.rs`. `wire_public!(T)`
 ambiguity trick, that `T` has neither `Debug` nor `Display`. The type's own derives decide, so a class cannot disagree with
 them, and a secret type that gains `Debug` stops compiling. `OutgoingText`, `InboxOutcome` and `HistoryPage` are secret classes:
 message plaintext, in `Zeroizing` buffers, in both directions and in the pages read back from the history; `LinkingCodeText` and `GatePassword` are two more (see
-"Linking"), and `TypedSafetyNumber`, the number a user typed, is another; `Handed` (an outcome with its ticket) and `Ticket` are secret
+"Linking"), `TypedSafetyNumber`, the number a user typed, and `TypedSeed`, the seed a user typed for the paper-copy check, are secret as well; `Handed` (an outcome with its ticket) and `Ticket` are secret
 too, so the return path holds nothing that prints. Never `Wire`: key types, `Profile`,
 `Messenger`, `Receiver`, `AcceptedReply`, `RotationGrantMessage` and every write grant, `LinkingOffer`, `ConfirmedOffer`,
 `UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`, `LinkingCode`, `PermittedSigner`,
 `DeviceSigner`, `IntroSigner` and `SendPermit`. `Password` (the crypto type) is never `Wire`; `GatePassword` is
 `wire_secret`, spent by one `link_send`. `sdk` has no `serde`
 dependency outside its tests, so `Serialize` cannot be named in product code; unit tests with the `implements!` probe
-(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `LinkingCodeText`, `GatePassword` and `TypedSafetyNumber` to none of
+(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `LinkingCodeText`, `GatePassword`, `TypedSafetyNumber` and `TypedSeed` to none of
 `Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
 holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
 public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside needs a

@@ -42,8 +42,24 @@ impl StagingPromotion<'_> {
     /// The staging path and the database path, taken as the promotion is
     /// consumed. Crate-private: no other crate turns a promotion back into
     /// paths.
-    pub(crate) fn into_paths(self) -> (PathBuf, PathBuf) {
-        (self.staging, self.database)
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::PermissionDenied`] when the profile directory is no
+    /// longer the one the lock judged, or is refused now
+    /// (`ProfileLock::verify_directory`): nothing is looked at or renamed.
+    pub(crate) fn into_paths(self) -> io::Result<(PathBuf, PathBuf)> {
+        // The field keeps its leading underscore (no other code of a promotion
+        // reads it); the pattern renames it here.
+        let Self {
+            _lock: lock,
+            staging,
+            database,
+        } = self;
+        // No staging database moves into a directory put in the place of the
+        // one the lock judged (`key_files/directory.rs`).
+        lock.verify_directory()?;
+        Ok((staging, database))
     }
 }
 
@@ -78,6 +94,8 @@ impl ProfileLock {
 ///
 /// # Errors
 ///
+/// [`io::ErrorKind::PermissionDenied`] when the profile directory is no longer
+/// the one the lock judged, before anything is looked at;
 /// [`io::ErrorKind::NotFound`] when no staging file is there and
 /// [`io::ErrorKind::InvalidInput`] when the staging name holds anything but a
 /// regular file, with nothing renamed; the error of the sync of the staging
@@ -87,7 +105,7 @@ impl ProfileLock {
 /// [`io::ErrorKind::AlreadyExists`] on Windows when a database file is there.
 /// No error names a path.
 pub fn promote_staging(promotion: StagingPromotion<'_>) -> io::Result<()> {
-    let (staging, database) = promotion.into_paths();
+    let (staging, database) = promotion.into_paths()?;
     promote(&staging, &database)
 }
 
@@ -284,7 +302,10 @@ mod tests {
     #[cfg(unix)]
     fn promote_with_spy(directory: &tempfile::TempDir, spy: &Spy) -> io::Result<()> {
         let mut lock = lock_in(directory);
-        let (staging, database) = lock.staging_promotion().into_paths();
+        let (staging, database) = lock
+            .staging_promotion()
+            .into_paths()
+            .expect("the directory the lock judged");
         promote_through(spy, &staging, &database)
     }
 
@@ -461,6 +482,52 @@ mod tests {
             .expect_err("no fsync on /proc");
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        SystemBarrier
+            .sync_directory(&directory.path().join("x"))
+            .expect("a temporary directory syncs");
+    }
+
+    /// `/dev/null` takes no full flush on macOS (`ENODEV`; the standard library
+    /// syncs with `fcntl(F_FULLFSYNC)` there): a step that drops the sync would
+    /// return `Ok` here. The code is asserted, not the kind: the standard
+    /// library of the pinned toolchain has no kind for it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_sync_reports_the_failure_of_the_system_call_on_macos() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let regular = directory.path().join("regular");
+        crate::test_files::write(&regular, b"x").expect("file");
+
+        let error = SystemBarrier
+            .sync_file(Path::new("/dev/null"))
+            .expect_err("no full flush on /dev/null");
+
+        assert_eq!(
+            error.raw_os_error(),
+            Some(rustix::io::Errno::NODEV.raw_os_error()),
+            "{error:?}"
+        );
+        SystemBarrier
+            .sync_file(&regular)
+            .expect("a regular file syncs");
+    }
+
+    /// `/dev` takes no full flush on macOS (`ENOTSUP`): the directory of
+    /// `/dev/x` is `/dev`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_directory_sync_reports_the_failure_of_the_system_call_on_macos() {
+        let directory = tempfile::tempdir().expect("tempdir");
+
+        let error = SystemBarrier
+            .sync_directory(Path::new("/dev/x"))
+            .expect_err("no full flush on /dev");
+
+        assert_eq!(
+            error.raw_os_error(),
+            Some(rustix::io::Errno::NOTSUP.raw_os_error()),
+            "{error:?}"
+        );
         SystemBarrier
             .sync_directory(&directory.path().join("x"))
             .expect("a temporary directory syncs");

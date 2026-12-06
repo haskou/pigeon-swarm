@@ -23,7 +23,11 @@ use super::superseded::SupersededName;
 /// `KeyFileTarget::role`, never by a path. The rename of the staging database
 /// takes a [`StagingPromotion`], minted from the lock the same way.
 pub trait FileSystem {
-    /// Reads a file, refusing more than `max_len` bytes.
+    /// Reads a file of the profile, refusing more than `max_len` bytes, and
+    /// refusing a link, a file that is no regular file, a volume that keeps no
+    /// owner and (macOS) an access control entry that may grant access, all
+    /// judged on the descriptor that is read
+    /// (`pigeon_platform::key_files::read_bounded`).
     ///
     /// # Errors
     ///

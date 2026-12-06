@@ -69,7 +69,7 @@ ignore = false
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# `pigeon-platform` and its leaf `pigeon-win32` come by path, unpublished, as in the product workspace.
+# `pigeon-platform` and its leaves `pigeon-win32` and `pigeon-darwin` come by path, unpublished, as in the product workspace.
 allow-wildcard-paths = true
 
 [sources]

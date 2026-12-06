@@ -272,6 +272,39 @@ fn the_linux_source_reads_clock_boottime() {
     assert_eq!(reading.wall, None, "native targets have no wall bound");
 }
 
+/// The clock id is pinned on Apple targets too: there `CLOCK_MONOTONIC` is the
+/// clock that counts the time the system is asleep, and a test run does not
+/// sleep, so only this pin catches a change to a clock that stops.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn the_apple_source_is_pinned_to_clock_monotonic() {
+    assert_eq!(
+        super::source::SUSPEND_COUNTING_CLOCK,
+        rustix::time::ClockId::Monotonic
+    );
+}
+
+/// The Apple source reads the pinned clock: its reading lies between two direct
+/// `CLOCK_MONOTONIC` reads, so a source that read another clock (the calendar,
+/// or a clock with another origin) is outside that range. The twin of
+/// `the_linux_source_reads_clock_boottime`.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn the_apple_source_reads_clock_monotonic() {
+    use rustix::time::{ClockId, clock_gettime};
+
+    let pinned = || timespec::to_duration(clock_gettime(ClockId::Monotonic));
+    let before = pinned().expect("CLOCK_MONOTONIC");
+    let reading = super::source::PlatformSource.read();
+    let after = pinned().expect("CLOCK_MONOTONIC");
+    let monotonic = reading.monotonic.expect("a native reading");
+    assert!(
+        before <= monotonic && monotonic <= after,
+        "{before:?} {monotonic:?} {after:?}"
+    );
+    assert_eq!(reading.wall, None, "native targets have no wall bound");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_kernel_timespec_converts_to_its_duration() {

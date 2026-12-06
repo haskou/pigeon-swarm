@@ -617,6 +617,7 @@ allow = [
     { name = "pigeon-client" },
     { name = "pigeon-core" },
     { name = "pigeon-crypto" },
+    { name = "pigeon-darwin" },
     { name = "pigeon-image" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Self-test of the clippy rows of `just clippy` (spec section 2.2, ADR 0004 section 8): the one reviewed
-# table of the eleven rows (`CLIPPY_ROWS`), its comparison with the justfile, the red-row and oracle-order
+# table of the twelve rows (`CLIPPY_ROWS`), its comparison with the justfile, the red-row and oracle-order
 # checks of the recipe, and the probe workspace that runs every row against code planted where only that
 # row can see it.
 #
@@ -49,6 +49,7 @@ CLIPPY_ROWS=(
     'windows|cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings'
     'macos|cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
     'win32|cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
+    'darwin|cargo clippy -p pigeon-darwin --target aarch64-apple-darwin --all-targets --locked -- -D warnings'
 )
 
 # assert_clippy_rows_listed <justfile copy>: the `clippy` recipe runs exactly the reviewed rows, each once.
@@ -227,12 +228,13 @@ clippy_recipe_shape_checks() {
 # rows_probe_write <probe workspace> <clean copy of its crates> <repository root>: members named like the
 # real ones, so that the `-p` arguments of the rows resolve unchanged. node and cli carry a dev-dependency
 # on themselves that switches `test-support` on, the way the real dev-dependencies do; platform is plain;
-# win32 is the real crate (its lints table, its `cfg(windows)` half), resolved offline from the image.
+# win32 and darwin are the real crates (their lints tables, their `cfg(windows)` and
+# `cfg(target_os = "macos")` halves), resolved offline from the image.
 rows_probe_write() {
     local probe=$1 clean=$2 root=$3 crate
     mkdir -p "$probe/crates"
     {
-        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/win32"]\n\n'
+        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/win32", "crates/darwin"]\n\n'
         awk '/^\[workspace.package\]/ { inside = 1 } inside && /^$/ { exit } inside' "$root/Cargo.toml"
         printf '\n[workspace.lints.rust]\nunsafe_code = "forbid"\n'
         printf '\n[workspace.dependencies]\n'
@@ -248,6 +250,7 @@ rows_probe_write() {
         printf '\n[dependencies]\npigeon-platform = { path = "../platform" }\n\n[features]\ntest-support = []\n\n[dev-dependencies]\npigeon-%s = { path = ".", features = ["test-support"] }\n' "$crate" >>"$probe/crates/$crate/Cargo.toml"
     done
     cp -R "$root/crates/win32" "$probe/crates/win32"
+    cp -R "$root/crates/darwin" "$probe/crates/darwin"
     (cd "$probe" && cargo generate-lockfile --offline) || return 1
     cp -R "$probe/crates" "$clean"
 }
@@ -268,6 +271,27 @@ rows_plant_win32_unsafe() {
     local sys=$rows_ws/crates/win32/src/sys
     printf '\nmod planted;\n' >>"$sys/mod.rs"
     printf '//! An unsafe block with no safety comment.\n#[allow(dead_code)]\npub(crate) fn planted(pointer: *const u8) -> u8 {\n    unsafe { *pointer }\n}\n' >"$sys/planted.rs"
+}
+
+# An `unsafe` block without a `// SAFETY:` comment in a family module of the macOS half of the real crate.
+rows_plant_darwin_unsafe() {
+    printf '\n#[allow(dead_code)]\npub(crate) fn planted(pointer: *const u8) -> u8 {\n    unsafe { *pointer }\n}\n' >>"$rows_ws/crates/darwin/src/sys/acl.rs"
+}
+
+# rows_plant_darwin_os_random <statement>: a call of an operating-system generator of `libc` in a family
+# module of the macOS half; one case per crate-specific entry of crates/darwin/clippy.toml, which refuse
+# them (ADR 0013 section 3.1 rule 4). These cases are also what holds the four entries on the Apple row:
+# the `[[unreachable]]` rows of tools/guards/clippy-bans.toml that excuse them on a Linux host are keyed
+# by member and unit, not by target.
+rows_plant_darwin_os_random() {
+    printf '\n#[allow(dead_code)]\npub(crate) fn planted(buffer: &mut [u8; 4]) {\n    // SAFETY: planted; the buffer holds four writable bytes.\n    %s\n}\n' "$1" >>"$rows_ws/crates/darwin/src/sys/ptrace.rs"
+}
+
+# A new file of the macOS half without its own reviewed `allow(unsafe_code)` line: the lint stays `deny`.
+rows_plant_darwin_unreviewed_module() {
+    local sys=$rows_ws/crates/darwin/src/sys
+    printf '\npub(crate) mod planted;\n' >>"$sys/mod.rs"
+    printf '//! A family module without its allow.\n#[allow(dead_code)]\npub(crate) fn planted(pointer: *const u8) -> u8 {\n    // SAFETY: planted.\n    unsafe { *pointer }\n}\n' >"$sys/planted.rs"
 }
 
 # A source `allow(unsafe_code)` under the inherited workspace `forbid`: only a cap can lift the
@@ -361,6 +385,22 @@ clippy_rows_probe_checks() {
         "workspace workspace-release windows macos" "E0308" rows_plant_test_error platform '#[cfg(test)]'
     rows_probe_case "win32: unsafe block without a SAFETY comment in src/sys" \
         "win32" "undocumented_unsafe_blocks" rows_plant_win32_unsafe
+    rows_probe_case "darwin: unsafe block without a SAFETY comment in src/sys" \
+        "darwin" "undocumented_unsafe_blocks" rows_plant_darwin_unsafe
+    rows_probe_case "darwin: libc::arc4random_buf in a src/sys module" \
+        "darwin" "\`libc::arc4random_buf\`" rows_plant_darwin_os_random \
+        'unsafe { libc::arc4random_buf(buffer.as_mut_ptr().cast(), 4) }'
+    rows_probe_case "darwin: libc::arc4random in a src/sys module" \
+        "darwin" "\`libc::arc4random\`" rows_plant_darwin_os_random \
+        'buffer[0] = unsafe { libc::arc4random() }.to_le_bytes()[0];'
+    rows_probe_case "darwin: libc::arc4random_uniform in a src/sys module" \
+        "darwin" "\`libc::arc4random_uniform\`" rows_plant_darwin_os_random \
+        'buffer[0] = unsafe { libc::arc4random_uniform(4) }.to_le_bytes()[0];'
+    rows_probe_case "darwin: libc::CCRandomGenerateBytes in a src/sys module" \
+        "darwin" "\`libc::CCRandomGenerateBytes\`" rows_plant_darwin_os_random \
+        'let _status: i32 = unsafe { libc::CCRandomGenerateBytes(buffer.as_mut_ptr().cast(), 4) };'
+    rows_probe_case "darwin: unsafe block in a src/sys module without its own allow line" \
+        "darwin" "usage of an \`unsafe\` block" rows_plant_darwin_unreviewed_module
     # The cap oracle of ADR 0029 row 7: the inherited forbid refuses the source
     # `allow(unsafe_code)` with E0453. A lint cap exported by the caller (at level deny in RUSTFLAGS, or an
     # `@argfile` in RUSTFLAGS that holds it) turns a row green, and rows_probe_case then fails: that is
@@ -413,7 +453,7 @@ clippy_rows_selftest_main() {
     plant_clippy_env rows-lose-the-release-flag-of-the-wasm-row assert_clippy_rows_listed "$root/justfile" 'wasm32-unknown-unknown --release --locked' 'wasm32-unknown-unknown --locked'
     plant_clippy_env rows-gain-all-targets assert_clippy_rows_listed "$root/justfile" '    cargo clippy -p pigeon-node --locked -- -D warnings' '    cargo clippy -p pigeon-node --all-targets --locked -- -D warnings'
     plant_clippy_env rows-lint-the-wrong-package assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets'
-    plant_clippy_env rows-lose-all-targets-of-the-macos-row assert_clippy_rows_listed "$root/justfile" 'aarch64-apple-darwin --all-targets --locked' 'aarch64-apple-darwin --locked'
+    plant_clippy_env rows-lose-all-targets-of-the-macos-row assert_clippy_rows_listed "$root/justfile" '-p pigeon-platform --target aarch64-apple-darwin --all-targets --locked' '-p pigeon-platform --target aarch64-apple-darwin --locked'
     plant_clippy_env rows-lose-all-targets-of-the-windows-row assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc'
     clippy_rows_probe_checks "$root"
     clippy_rows_fake_cargo

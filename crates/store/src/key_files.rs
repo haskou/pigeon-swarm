@@ -20,12 +20,13 @@ use std::path::{Path, PathBuf};
 
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::cost::KdfCost;
-use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_crypto::local_protection::database_key::{DatabaseKey, WrappedDatabaseKey};
 use pigeon_crypto::local_protection::{WrappedRootKey, factor_kind_is_none};
 use pigeon_crypto::version_window::VersionWindow;
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
 use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 
+use crate::database::Database;
 use crate::error::{KeyFileError, StoreError};
 
 mod attempts;
@@ -232,6 +233,52 @@ impl<'a> KeyFiles<'a> {
         lock.is_lock_of(&self.database)
             .then_some(())
             .ok_or(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
+    }
+
+    /// Judges the directory of this profile at the canonical path of its
+    /// database, as the profile lock and `create_new_private` judge it
+    /// (`pigeon_platform::key_files::check_profile_directory`): a volume that
+    /// keeps file owners, and a directory, and directories above it, that no
+    /// other user can change. Reads only; asked before a file of the profile is
+    /// read without the lock (a first run, the question whether a profile is
+    /// there).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] of kind `Unsupported` for a volume that keeps no
+    /// owner, `PermissionDenied` for a directory the rules refuse, or the kind
+    /// of the error of a read.
+    pub fn check_profile_directory(&self) -> Result<(), StoreError> {
+        pigeon_platform::key_files::check_profile_directory(&self.database)
+            .map_err(StoreError::from)
+    }
+
+    /// Opens the database of this profile at its canonical path, the path
+    /// `lock` was taken for and whose directory it judged, never at the
+    /// caller's spelling: `SQLite` resolves a spelling through a link again
+    /// when it opens the file, and a link another user may change would hand
+    /// it a database, and the journal beside it, in a directory nobody judged.
+    ///
+    /// The profile directory is judged again first
+    /// (`ProfileLock::verify_directory`): no database, and no journal `SQLite`
+    /// creates beside it, is opened in a directory put in the place of the one
+    /// the lock judged.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyFileError::LockOfAnotherDatabase`] before anything is opened, when
+    /// `lock` is not the lock of this database; [`StoreError::Io`] of kind
+    /// `PermissionDenied` before anything is opened, when the profile directory
+    /// is no longer the one the lock judged or is refused now; the errors of
+    /// [`Database::open`] otherwise.
+    pub fn open_database(
+        &self,
+        lock: &mut ProfileLock,
+        key: &DatabaseKey,
+    ) -> Result<Database, StoreError> {
+        self.refuse_the_lock_of_another_database(lock)?;
+        lock.verify_directory()?;
+        Database::open(&self.database, key)
     }
 
     /// Writes the key files of a new profile: the locator first (if the kind has

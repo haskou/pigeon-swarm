@@ -60,7 +60,7 @@ mod tests {
     fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source() {
         let path = PathBuf::from("/srv/pigeon");
         let directory_case = "a data directory error";
-        let table: [(String, Box<dyn Error>, &str); 6] = [
+        let table: [(String, Box<dyn Error>, &str); 7] = [
             (
                 "a failed terminal read".to_owned(),
                 Box::new(TerminalError::from(refused())),
@@ -98,10 +98,18 @@ mod tests {
             (
                 format!("{directory_case}: read"),
                 Box::new(DataDirError::Read {
-                    path,
+                    path: path.clone(),
                     source: refused(),
                 }),
                 "cannot read the data directory /srv/pigeon",
+            ),
+            (
+                format!("{directory_case}: volume"),
+                Box::new(DataDirError::Volume {
+                    path,
+                    source: refused(),
+                }),
+                "data directory /srv/pigeon: its volume is not a local file system that keeps the owner of each file (a network share, a host share of a virtual machine or of Docker Desktop, an overlay, FUSE or a type not known to the node); use a directory on a local disk (ext2/3/4, xfs, btrfs, bcachefs) or a tmpfs",
             ),
         ];
         for (case, error, display) in table {

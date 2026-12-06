@@ -2330,3 +2330,33 @@ member = "pigeon-libp2p-client"
 unit = "test:it"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+# ---- crate-specific randomness entries of pigeon-darwin on the host workspace rows ----
+# crates/darwin/clippy.toml bans the Apple generator functions below its marker. On a Linux host the
+# unit loads only the libc of std for Linux, which defines none of them; on the aarch64-apple-darwin
+# row they resolve, and tools/dev/clippy-rows-selftest.sh plants libc::arc4random_buf there and
+# requires the row to go red, so no row here hides a path that resolves nowhere.
+
+[[unreachable]]
+member = "pigeon-darwin"
+unit = "lib:pigeon_darwin"
+path = "libc::arc4random"
+reason = "an Apple function; on a Linux host the unit loads only the libc of std for Linux, which lacks it; reachable on the aarch64-apple-darwin row"
+
+[[unreachable]]
+member = "pigeon-darwin"
+unit = "lib:pigeon_darwin"
+path = "libc::arc4random_buf"
+reason = "an Apple function; on a Linux host the unit loads only the libc of std for Linux, which lacks it; reachable on the aarch64-apple-darwin row"
+
+[[unreachable]]
+member = "pigeon-darwin"
+unit = "lib:pigeon_darwin"
+path = "libc::arc4random_uniform"
+reason = "an Apple function; on a Linux host the unit loads only the libc of std for Linux, which lacks it; reachable on the aarch64-apple-darwin row"
+
+[[unreachable]]
+member = "pigeon-darwin"
+unit = "lib:pigeon_darwin"
+path = "libc::CCRandomGenerateBytes"
+reason = "an Apple function; on a Linux host the unit loads only the libc of std for Linux, which lacks it; reachable on the aarch64-apple-darwin row"

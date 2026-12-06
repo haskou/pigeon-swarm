@@ -7,17 +7,23 @@
 //! the ancestors of the resolved path (owned by root or the node's user, not
 //! group- or other-writable unless sticky; a symbolic-link parent resolved
 //! once, [`DataDir::path`]); the directory itself, opened without following a
-//! link and judged on the descriptor only (a directory of the node's user, no
-//! group or other bit); its entries, one level (owned by root or the node's
-//! user, a file has no second name). A missing directory is created `0700`,
-//! never below a missing or unsafe parent; an existing one is never changed
-//! with `chmod`. Linux only: other targets get [`DataDirError::Unsupported`].
-//! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
+//! link and judged on the descriptor only: first its volume (the two gates of
+//! `key_files::volume`: a local type that keeps the owner of each file, so no
+//! network share, host share, overlay or FUSE), then a directory of the node's
+//! user with no group or other bit; its entries, one level (on the device of
+//! the directory, so no mount point; no symbolic link; owned by root or the
+//! node's user; a file has no second name). A missing directory is created `0700`, never below a
+//! missing or unsafe parent and never on a volume the gates refuse; an existing
+//! one is never changed with `chmod`. Linux only: other targets get
+//! [`DataDirError::Unsupported`]. The threat class: ADR 0004 section 13.6,
+//! `data_dir.rs`.
 
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(test)]
+mod off_linux_tests;
 #[cfg(test)]
 mod tests;
 
@@ -109,6 +115,19 @@ pub enum DataDirError {
         /// Why the listing failed.
         source: std::io::Error,
     },
+    /// The volume of the directory (or of the parent it would be created in)
+    /// is not one that keeps the owner of each file and enforces the mode it
+    /// shows (module `key_files::volume`): on it the checks below prove nothing.
+    #[error(
+        "data directory {}: its volume is not a local file system that keeps the owner of each file (a network share, a host share of a virtual machine or of Docker Desktop, an overlay, FUSE or a type not known to the node); use a directory on a local disk (ext2/3/4, xfs, btrfs, bcachefs) or a tmpfs",
+        .path.display()
+    )]
+    Volume {
+        /// The configured path.
+        path: PathBuf,
+        /// Why the volume was refused.
+        source: std::io::Error,
+    },
     /// The final name is a symbolic link.
     #[error("data directory {} is a symbolic link; pass the directory it points to", .path.display())]
     Symlink {
@@ -167,6 +186,30 @@ pub enum DataDirError {
         /// The number of names of the file.
         links: u64,
     },
+    /// An entry of the directory is on another volume than the directory: a
+    /// mount point, whose volume nothing judged.
+    #[error(
+        "data directory {} holds {entry}, which is on another volume (a mount point): the node keeps its files only on the volume of the data directory; remove the mount",
+        .path.display()
+    )]
+    MountedEntry {
+        /// The configured path.
+        path: PathBuf,
+        /// The name of the entry.
+        entry: String,
+    },
+    /// An entry of the directory is a symbolic link: a store opened through it
+    /// would sit wherever it points, on a volume nothing judged.
+    #[error(
+        "data directory {} holds {entry}, a symbolic link: the node keeps its files only in the data directory itself; remove the link",
+        .path.display()
+    )]
+    LinkedEntry {
+        /// The configured path.
+        path: PathBuf,
+        /// The name of the entry.
+        entry: String,
+    },
     /// This target has no permission check, so the node does not start on it.
     #[error(
         "data directory {}: the permission check runs only on Linux, and the node runs only on Linux (spec section 4.1)",
@@ -184,9 +227,10 @@ pub enum DataDirError {
 /// # Errors
 ///
 /// [`DataDirError`]: the path names nothing, the parent is missing or unsafe,
-/// the directory is a link, not a directory, not the node user's, open to the
-/// group or others, or holds an entry of a foreign user or a file with a
-/// second name; on every target but Linux, [`DataDirError::Unsupported`].
+/// the volume is refused, the directory is a link, not a directory, not the
+/// node user's, open to the group or others, or holds a mount point, a
+/// symbolic link, an entry of a foreign user or a file with a second name; on
+/// every target but Linux, [`DataDirError::Unsupported`].
 pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
     #[cfg(target_os = "linux")]
     {

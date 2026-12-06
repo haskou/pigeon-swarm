@@ -1690,6 +1690,85 @@ These are the security tests of the claims. The spec places them in the end-to-e
   - *Not built.* a governance operation by a sealed administrator after the checkpoint that lists its seal; a seal used to displace or invalidate a quorum-signed spine entry; an entry that needs the sealed key and omits the seal made final after the seal reached the witnesses;
   - *Not built.* a seal notice from a revoked sealing device that does not arrive, also when the revocation exists only inside first-message records; a seal delivered only to the owner's devices that stays unpublished; a network shown frozen or delivered on the word of one gateway.
 
+### 2.16 Another local user of the same machine
+
+The profile files (the database and its journal, the staging database of a first run and its journal, the key file
+`<db>.rootkey`, the locators, the attempt list `<db>.t1-attempts` and the lock sidecar) hold ciphertext and wrapped
+keys. Another local user must not read them: a copy of the key file is an offline
+password-guessing target against a password-only profile (T2). "Owner-only" is therefore judged on the file and on
+the directories it lives in (`crates/platform/src/key_files.rs`, `key_files/directory.rs`, `key_files/acl.rs`,
+`key_files/volume.rs`; ADR 0008 section 2.10):
+
+- each key file, locator, the attempt list, the sidecar, the database, its journal and the staging database: mode
+  `0600`, on a volume that keeps file owners; on macOS no access control "allow" entry either (an inherited entry is
+  cleared at create; on the sidecar every entry is cleared at each open; an entry found later on another file refuses
+  the unlock). The unlock judges the key file, the locator of its kind, the database, a rollback journal left beside
+  it and the attempt list before the password is derived, and sets each back after it;
+- every read of a key file, a locator or the attempt list (`key_files/read.rs`) is made on a descriptor opened without
+  following a link and without blocking on a FIFO, and that descriptor is judged before a byte is read: a regular
+  file, on a volume the volume rule below admits, on macOS without an "allow" entry. A refusal fails the read, and so
+  the unlock, the first run and the question whether a profile is there. Only mode bits wider than `0600` are
+  reported, not refused: they are set back after a successful unlock, and a set-back that fails, or a mode that cannot
+  be judged, refuses the unlock;
+- the profile directory: owned by the user, no write bit for the group or others, on macOS no "allow" entry; every
+  directory above it: owned by root or the user, no group or other write bit unless sticky, on macOS no "allow"
+  entry. Judged at `ProfileLock::acquire`, at `create_new_private`, and before a first run or the question whether a
+  profile is there reads any file, on every unix target; the lock keeps the identity of the directory it judged and
+  refuses a key-file write, a write of the attempt list, the promotion of the staging database and the open of the
+  database once the path names another one. So no other user can plant a file (the journal) in the directory, give it
+  an inheritable entry, or rename it away and put another in its place while the profile is open;
+- every name of the directory a profile file takes (the database, its `-journal`, `-wal` and `-shm` files, the staging
+  database and its journal, the lock sidecar, the key file and the attempt list): when something is there, it must be
+  owned by the user and on the device of the directory, and a regular file that is opened in place (all of them but the
+  key file and the attempt list, which are replaced by a rename) must have one name only. A file planted before the
+  directory was judged, or a hard link another user made to it from outside, is refused: `chmod` on one name changes
+  no other name, and the other user would keep reading through theirs. Judged with the directory at
+  `ProfileLock::acquire` (before the sidecar is opened) and in `check_profile_directory` (`key_files/directory.rs`). A
+  link or a directory at such a name that the user owns is the user's own doing and is left to the code that opens
+  the name;
+- the lock sidecar is opened without following a link;
+- the database is opened at the canonical path the lock was taken for (`KeyFiles::open_database`), never at the
+  caller's spelling: `SQLite` resolves a link in a spelling again when it opens the file, and a link another user may
+  change would hand it a database, and the journal beside it, in a directory nobody judged;
+- the volume: on a network share (SMB, NFS) the mode bits are the client's view and the server's own rules decide who
+  else reads a file, and a user-space file system (FUSE) or a share of a virtual machine host answers through a daemon.
+  macOS refuses a volume without `MNT_LOCAL` or with `MNT_IGNORE_OWNERSHIP`, a volume whose type is not APFS or HFS
+  (an FSKit or other user-space file system can set `MNT_LOCAL`), a volume mounted by a user other than root (a disk
+  image a user attached with `-owners on` passes both flags, but its owner can read every block of it), and a volume
+  whose source is not on the whole disk of `/` (an external or attached disk). Linux, which has no such flag, asks two
+  gates that must both pass: the name gate, the type that `/proc/self/mountinfo` names for the mount of the file (found
+  by its mount id), must be on a closed list of local types whose driver keeps the owner of each file and enforces the
+  mode it shows (ext2, ext3, ext4, xfs, btrfs, bcachefs, tmpfs); the magic gate, the `f_type` of `statfs` or `fstatfs`,
+  must be the magic of that type, since a 9p share passes the host's `f_type`. Refused, fail closed: overlayfs (a layer
+  can be any of the others), ZFS (an NFSv4 access control list can grant read on a 0600 file), f2fs (its extra devices
+  are not judged), network shares (NFS, SMB, CIFS), FUSE, 9p, virtiofs, the `fakeowner` host share of Docker Desktop,
+  volumes without owners (FAT, exFAT) and every unknown type, and an idmapped mount (option `idmapped` in
+  `/proc/self/mountinfo`: the owners shown are mapped, not the owners on disk). A loop device under the volume is
+  refused whatever its backing file (proving the backing file needs an ioctl the platform crate does not make), and so
+  is a partition or a stacked device over one; a partition, a stacked device and the members of a btrfs or bcachefs
+  file system are judged device by device; an ext3/ext4 without an internal journal and an xfs with an external log or realtime device are
+  refused (`key_files/volume.rs`, `key_files/volume/linux.rs`). The judgement is made per file, on the descriptor
+  wherever one is held: every read of a key file, a locator or the attempt list judges the volume of the descriptor it
+  reads, the profile lock the directory before it creates the sidecar and the open sidecar after, `create_new_private`
+  the directory before the create, `is_owner_only` the file (on Linux by its path, on macOS on its open descriptor),
+  `file_is_owner_only` the open file, `restrict_to_owner` the file before it changes a mode, and
+  `check_profile_directory` the directory before a first run or the question whether a profile is there reads a file.
+  A refused volume, like a refused access control list, fails the open, the read or the create: never "owner-only",
+  never a pass. The boundary: raw block storage (a
+  network block device, an iSCSI or cloud disk, a disk image copied off the machine) is not judged. Whoever reads its
+  blocks is the attacker of section 2.2, a thief with the disk or a copy of it (the stolen or copied disk of section
+  2.3), against whom the key file is protected by the password key derivation, not by mode
+  bits;
+- the data directory of the node (its databases and status file, not a profile) is judged by the same volume rule on
+  its open descriptor (a loop device is refused there too), and an entry on another device (a mount point) or a symbolic link entry is refused (ADR 0004
+  section 13.6, `data_dir.rs`).
+
+Open findings (owner: the lead; each blocks the claim it names):
+
+- **macOS is not admitted.** The rules above run on macOS today only in tests; the target gate refuses macOS until the
+  open questions of the macOS client (mandatory hardened-runtime signing and the task-port route, a product artifact
+  check of `pigeon-darwin`) are closed.
+
 ## 3. Custom constructions that need external review
 
 Custom constructions, although based on standard primitives, that require external review:
@@ -1829,3 +1908,6 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-05 | [ADR 0030 §3](../adr/0030-usernames.md#3-the-client), [ADR 0019 §5](../adr/0019-encrypted-history-format.md#5-review-checklist-of-the-custom-construction), [ADR 0012 §8](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases), [ADR 0003 §3.6](../adr/0003-private-network-transport.md#36-per-network-policy-switch-and-its-default) and [ADR 0004 §13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph) | Section 2.12, "Forgery or withdrawal of handle entries": a device that keeps using a name renews its entry once the oldest held entry is 60 days old (30 to 80, ADR 0030 section 3), and a held renewal refuses an older replayed record. Section 2.12, "First sight of an account": `find_username` and `search_usernames` are marked built. Section 3: ADR 0019 is Accepted on 2026-12-05, and its link points to section 5 under its new heading. Section 2.12, "Mailbox and intro-queue proofs", "Closes it": the dual `WK` proof on every `Put` and the mailbox registration, read and confirm under the hybrid mailbox key (milestone M2.5a, ADR 0012 section 8, R17). Section 3.1, data plane: the public TCP surface is to be measured with 2 to 4 connections per peer in milestone M2.3b, and a decision row of ADR 0003 or ADR 0009 settles a miss of the 2x criterion before Gate M2 (it no longer says "closed in M2.3"). Section 2.2, "Platforms": no build for Windows or macOS opens a profile before its lift, Windows in milestone MPLAT and macOS in milestone MMAC; MMAC joins the short milestone names of the introduction. Sections 2.2 and 2.13: the root-key and database-key rotation is milestone M2.10, before Gate M2. Section 2.9, "QUIC Initial flood", "Closes it": the three conditions of ADR 0003 section 3.6 (the vendored QUIC patch, E1 on Initials, and the close of the Retry connect failures; Retry is never on while that is open, and E1 alone is not enough), and the stated-residuals lead-in names the Initial rate rule as the work of the "Retry hardening card". Section 2.9: the log hygiene link points to `docs/security/logging.md`. Section 2.10: the notice screen of the client is named by its work and milestone. Section 2.12, "First sight of an account": PQ-18 is built in milestone M1.5 (`Profile::contact_safety_number`) and stays not the closer of the first-sight gap. Section 1, "Not protected in v1": the relay hop for mailbox reads is the client work of milestone M2.8, before Gate M2. No other text changed |
 | 2026-12-05 | [Security rules of the desktop client](desktop-client.md) | Sections 2.3, 2.4 and 2.13: one paragraph or sentence each places the residuals of the desktop client, which is not built yet (secrets in clear in the client process and in the webview helper processes; rendered and typed secrets and message text in buffers that are not wiped, a residue wider than R3 of ADR 0002 and not accepted in an ADR yet; the seed in the UI layer while it is shown or typed), with a link to the page that states them. No other text changed |
 | 2026-12-06 | [ADR 0021 §2.16](../adr/0021-mailbox-write-permission.md#216-where-a-put-goes-only-a-node-the-recipient-named-decided-2026-12-06) | Section 2.1, after the card paragraph: a `Put` goes only to the first node of a card the recipient issued; a contact held with no such card is sent to through a target the sdk makes (`target_of_contact`), which names no mailbox node, and the fan-out, the rotation and the intro answer use the intro queue; the residuals (intro limits shared with the W10 answers, a card the sdk cannot vouch for, a queued `Put` copy ahead of a made target) and the closer (the mailbox node inside the sealed grant, no milestone set yet). Section 2.6: the grant-only messages of a rotation are intro writes, and the sealed sender removes the clear header of intro blobs too. Section 2.15: the attack item of a `Put` at a node no card of the contact names (a resend leaves a queued `Put` copy queued). No other text changed |
+| 2026-12-06 | [ADR 0008 §2.10](../adr/0008-keystore-second-factor.md) | Section 2.16 added: another local user of the same machine; the owner-only rules of the profile files and of the profile directory and its ancestors (closed on every unix target with tests), the database opened at the canonical path of the lock, the volume rule (macOS: `MNT_LOCAL` and owners kept; Linux: two gates, the type the mount table names on a closed list of local file system types and the `f_type` magic of that type, every other type refused, the devices under the volume judged, raw block storage left to section 2.2), also applied to the data directory of the node, and one open finding with the lead as owner (macOS not admitted); no open finding for volumes. No other text changed |
+| 2026-12-06 | [ADR 0008 §2.10](../adr/0008-keystore-second-factor.md) | Section 2.16, the per-file judgement: every read of a key file, a locator or the attempt list is judged on its descriptor (no link, a regular file, its volume, on macOS its list) and a refusal fails the unlock; only wide mode bits stay reported, and a set-back that fails refuses the unlock; the directory is judged before a first run or the question whether a profile is there reads a file; the identity check of the lock also guards the attempt list, the promotion and the open of the database. No other text changed |
+| 2026-12-06 | [ADR 0008 §2.10](../adr/0008-keystore-second-factor.md) | Section 2.16, the second fix round: the staging database and the attempt list are named profile files, and the unlock judges the attempt list and a left rollback journal with the key file; every name a profile file takes is judged with the directory (owner, device, one name for a file opened in place); the sidecar's access control entries are cleared at each open; macOS also refuses a volume that is not APFS or HFS, one mounted by a user other than root and one off the disk of `/`; Linux also refuses an idmapped mount and every loop device, whatever its backing file. |

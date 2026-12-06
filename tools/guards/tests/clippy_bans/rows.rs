@@ -156,7 +156,7 @@ struct ForeignRow {
 
 /// The rows that report such paths. The paths named here are reachable on the host
 /// workspace row, where the first test above holds their spelling.
-const FOREIGN_ROWS: [ForeignRow; 4] = [
+const FOREIGN_ROWS: [ForeignRow; 5] = [
     ForeignRow {
         package: "pigeon-platform",
         target: "wasm32-unknown-unknown",
@@ -303,6 +303,27 @@ const FOREIGN_ROWS: [ForeignRow; 4] = [
             "getrandom::SysRng",
             "`getrandom` has no `SysRng` on this target",
         )],
+    },
+    ForeignRow {
+        package: "pigeon-darwin",
+        target: "aarch64-apple-darwin",
+        unreachable: &[
+            (
+                "lib:pigeon_darwin",
+                "getrandom::SysRng",
+                "`getrandom` has no `SysRng` on this target",
+            ),
+            (
+                "lib:pigeon_darwin",
+                "libc::getrandom",
+                "`libc` has no `getrandom` on this target",
+            ),
+            (
+                "lib:pigeon_darwin",
+                "rustix::rand::getrandom",
+                "the leaf has no `rustix`; the entry stays so that no later dependency adds one unseen",
+            ),
+        ],
     },
 ];
 

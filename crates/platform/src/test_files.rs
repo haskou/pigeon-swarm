@@ -166,7 +166,8 @@ pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result
 }
 
 /// Opens `path` with `options`, as `std::fs::OpenOptions::open`. Unix only, as
-/// its one caller: the terminal tests open the far end of a pseudo-terminal.
+/// its callers: the terminal tests open the far end of a pseudo-terminal, and
+/// the lock tests open with the options of the sidecar.
 ///
 /// # Errors
 /// The error of the call.

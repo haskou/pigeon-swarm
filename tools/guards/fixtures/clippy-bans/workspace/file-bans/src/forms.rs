@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The planted uses of the sdk file bans: the 31 forms of the `file bans` block
+//! The planted uses of the sdk file bans: the 32 forms of the `file bans` block
 //! and the 5 forms of the `attempt bans` block of `crates/sdk/clippy.toml`, one
 //! function each, in the order of
 //! `file-bans-planted.txt`.
@@ -50,6 +50,7 @@ pub fn sibling_file_suffix() { let _ = SiblingFile::KeyFile.suffix(); }
 pub fn lock_staging_promotion(lock: &mut ProfileLock) { let _ = lock.staging_promotion(); }
 pub fn key_files_promote_staging(promotion: StagingPromotion<'_>) { let _ = key_files::promote_staging(promotion); }
 pub fn database_create(p: &Path, key: &DatabaseKey) { let _ = Database::create(p, key); }
+pub fn database_open(p: &Path, key: &DatabaseKey) { let _ = Database::open(p, key); }
 pub fn key_files_record_attempt(target: KeyFileTarget<'_>) { let _ = key_files::record_attempt(target, PreparedLocator); }
 pub fn key_files_retire_attempts(target: KeyFileTarget<'_>) { let _ = key_files::retire_attempts(target, &[KeyLocator]); }
 pub fn key_files_record_superseded_name(target: KeyFileTarget<'_>) { let _ = key_files::record_superseded_name(target, &KeyLocator); }

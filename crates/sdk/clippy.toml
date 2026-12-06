@@ -231,6 +231,7 @@ disallowed-methods = [
   { path = "pigeon_platform::profile_lock::ProfileLock::staging_promotion", reason = "mints the promotion of the staging database onto the database path from a lock; only pigeon_store renames it, after its refusals" },
   { path = "pigeon_platform::key_files::promote_staging", reason = "renames the staging database onto the database path, replacing a database on unix; only pigeon_store calls it, after refusing a database file" },
   { path = "pigeon_store::database::Database::create", reason = "creates a database file at a spelled path; build the staging database with KeyFiles::create_staging_database under the profile lock" },
+  { path = "pigeon_store::database::Database::open", reason = "opens a profile database at a spelled path, with no profile lock and no judged directory; open it with KeyFiles::open_database under the profile lock" },
   # ---- file bans: end ----
   # ---- attempt bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block with the file bans block) ----
   { path = "pigeon_platform::key_files::record_attempt", reason = "writes a name into the attempt list of a profile and mints the recorded attempt; only pigeon_store records an attempt, under the profile lock" },

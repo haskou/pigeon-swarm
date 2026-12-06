@@ -74,6 +74,14 @@ serde = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 pigeon-win32 = { workspace = true }
 
+# The owner-only judgement and the process hardening of macOS (ADR 0004 section 15, ADR 0008 section
+# 2.10): `pigeon_darwin::acl` reads and clears the extended access control list of an open file,
+# `pigeon_darwin::process` denies `ptrace` attaching and turns a fatal signal or a guard exception
+# into an exit with no crash report, `pigeon_darwin::signing` reads the hardened runtime and the
+# System Integrity Protection state. The macOS leaf is the other internal dependency of this crate.
+[target.'cfg(target_os = "macos")'.dependencies]
+pigeon-darwin = { workspace = true }
+
 # The browser has no system clock that `std` can read (`SystemTime::now` panics
 # on `wasm32-unknown-unknown`), so `clock::SystemClock` reads JavaScript
 # `Date.now()` there (ADR 0004 section 4).
@@ -98,6 +106,11 @@ rustix = { workspace = true, features = ["termios", "pty"] }
 # An adapter call on a task of another runtime, and the tests of `timer::TokioTimer`.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true }
+
+# The attacher and the port-guard violation of the attach and guard tests of `hardening` (the
+# feature is refused outside `[dev-dependencies]`, `Rule::DarwinTestSupport`).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+pigeon-darwin = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The unit tests of `hardening::denying` build the filter themselves (the one use of this crate;

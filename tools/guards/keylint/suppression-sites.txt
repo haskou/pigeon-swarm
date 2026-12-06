@@ -142,6 +142,8 @@ row pigeon-platform src/key_files/barrier.rs disallowed_methods
 site key_files::barrier::{impl#0}::rename let_statement 5ef394ff83a43cd8bf9eceb1ddde8b161a0e856abc52da3ac4d2063ab12857fe
 site key_files::barrier::{impl#0}::hard_link let_statement 4d9ba78f4b17461f898a82ec32dceb70081d149f326a2329de355839ed3b0dd8
 site key_files::barrier::{impl#0}::remove_file let_statement ed4117daf754cc1f07ad886d420f3ad159476fcd9a61f07144151de1a50f5d21
+row pigeon-platform src/key_files/read.rs disallowed_methods
+site key_files::read::open_to_read let_statement fe8ff84dd2e1f849aae354d7c08e055cd0d162d06f6beeabb2e10683122d54ce
 row pigeon-platform src/keystore/secret_service/bus.rs disallowed_methods
 site keystore::secret_service::bus::{impl#1}::establish let_statement 17be940aee7457f14b3feaf962ced987aee4c4afbff0e6a4b2f538f7024877cf
 site keystore::secret_service::bus::{impl#1}::call let_statement 460dfa8c891daace09712606d0f41da1dcdf3975b8dea9b33f72bf818ca2be3d
@@ -236,6 +238,7 @@ row pigeon-sdk src/profile/authorization.rs disallowed_methods
 site profile::authorization::{impl#2}::authorize let_statement 35f048252944defdcd50f5a8455e04f789b271a0569afe0e49123d02c8cff2a4
 row pigeon-sdk src/profile/key_unlock.rs disallowed_methods
 site profile::key_unlock::unlock let_statement 44aeadf6da5634665235be02fdf8b737e5d88f722272393a1982ce8083d87ec3
+site profile::key_unlock::unlock let_statement 01db9e8ad91f1166bb3de77145e4f207c16429f2650bdbe235e8cec9051e9585
 row pigeon-sdk src/profile/open/from.rs disallowed_methods
 site profile::open::from::unlock_or_create let_statement 95095b9a81ef2bf36cdee7cb401edff2974488b6830ab67751651a478346ad3a
 site profile::open::from::create_new let_statement 1db3f71cb6bb437daff6313bb5545e546249de075969c18e887779eb6d463a14

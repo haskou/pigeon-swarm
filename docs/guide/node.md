@@ -18,7 +18,8 @@ companion client is described in [the command line client](cli.md).
   at the repository root.
 - A writable data directory that only the node's user can reach: mode `0700`,
   owned by that user, in a parent directory that exists and that no other user
-  can write (see [The data directory](#the-data-directory); the `Dockerfile` image and its volumes already are). The
+  can write, on a local volume that keeps the owner of each file: a local disk
+  or a tmpfs, not a network share, a host share or an overlay (see [The data directory](#the-data-directory); the `Dockerfile` image and its volumes already are). The
   node keeps its mailbox database
   (`mailboxes.db`), the database of the identity records it serves
   (`directory.db`, protocol `/pigeon/directory/0`), the first messages of
@@ -37,19 +38,23 @@ naming the flag when a value cannot work.
 
 **The data directory is private to the node's user.** The node creates a missing data directory with mode `0700` (its parent must exist; no parent is created) and refuses to start, with a message that names the path and the fix, when another local user could reach it. The rule, checked at start and again by `pigeon-node health` (a refused directory is unhealthy even with a fresh status file, and `health` creates nothing):
 
-1. The directory itself is opened without following a link and judged on the open descriptor only: a directory, owned by the node's user (`geteuid`), with no group or other permission bit (`mode & 0o077 == 0`; the same owner-only mask as the key files). An existing directory is never changed with `chmod`; a created one is set to `0700` on the descriptor, whatever the `umask`.
+1. The directory itself is opened without following a link and judged on the open descriptor only. First its volume, by the rule of the profile files (threat model section 2.16): the file system type that `/proc/self/mountinfo` names for its mount must be ext2, ext3, ext4, xfs, btrfs, bcachefs or tmpfs, the `f_type` of `fstatfs` must be the magic of that type, and the devices under it are judged. A network share (NFS, SMB, CIFS), FUSE, virtiofs, 9p, the `fakeowner` share of a macOS host under Docker Desktop, an overlay (the root file system of a container), ZFS, f2fs, `vfat`, an idmapped mount, a volume on a loop device (an image file mounted with `mount -o loop` or `losetup`) and every unknown type are refused: there the mode bits are the client's view, and a server, a daemon or another layer decides who else reads the databases. A missing directory is not created on such a volume (its parent is judged first). Then it must be a directory, owned by the node's user (`geteuid`), with no group or other permission bit (`mode & 0o077 == 0`; the same owner-only mask as the key files). An existing directory is never changed with `chmod`; a created one is set to `0700` on the descriptor, whatever the `umask`.
 2. Every ancestor of the resolved path, from `/` to the parent, is owned by root or by the node's user, and is not writable by group or others (`mode & 0o022 == 0`) unless it has the sticky bit (`0o1000`, as `/tmp`). Every store reopens its file by path, so an ancestor that another user can write would let that user swap the directory after the check. The parent is resolved once (its links are followed) and the node uses the resolved path from then on; the directory itself must not be a symbolic link.
-3. Every entry directly in the directory (one level) is owned by root or by the node's user, so a file planted while the directory was loose, such as a write-ahead log, a hot journal or a status file, does not survive a later `chmod 700`. A file (not a directory) with more than one hard link is refused too, because another user could have linked it while the directory was loose (on a host without `fs.protected_hardlinks`) and keep reading it, or write a node-owned file through its own name.
+3. Every entry directly in the directory (one level) is on the device of the directory and is no symbolic link (a mount point inside it, such as a share mounted on `directory.db`, or a link that `SQLite` would follow into a share, would put a store on a volume nothing judged; the node creates no link), is owned by root or by the node's user, so a file planted while the directory was loose, such as a write-ahead log, a hot journal or a status file, does not survive a later `chmod 700`. A file (not a directory) with more than one hard link is refused too, because another user could have linked it while the directory was loose (on a host without `fs.protected_hardlinks`) and keep reading it, or write a node-owned file through its own name.
 
-The check compiles on Linux only: extended ACLs of macOS and BSD and the DACLs of Windows are not in `st_mode`, and the node ships as one Linux image, so every other target refuses to start instead of checking nothing. Out of scope, as in the threat model (sections 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and file systems whose mode comes from mount options (`vfat`, CIFS), which are trusted as the kernel reports them.
+In a container, keep the data directory on a named Docker volume (as the examples below and `e2e/compose.yml` do) or on a tmpfs. A named volume passes where the Docker data root lies on a listed type (ext4 in the Docker Desktop virtual machine, measured; a data root on ZFS, for example, is refused). A directory of the host mounted with `-v /host/path:/data` is refused under Docker Desktop on macOS (`fakeowner`, measured), and on a Linux host whenever the host directory is on a refused type.
+
+The check compiles on Linux only: extended ACLs of macOS and BSD and the DACLs of Windows are not in `st_mode`, and the node ships as one Linux image, so every other target refuses to start instead of checking nothing. Out of scope, as in the threat model (sections 2.2, 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and whoever reads the raw blocks of the disk (a network or cloud block device, a copy of the disk image).
 
 ## Starting it
 
 From a checkout, through `./dev` (there is no Rust on the host):
 
 ```sh
-./dev cargo run -q -p pigeon-node -- --data-dir /tmp/pigeon-data --allow-new-mailboxes --max-mailboxes 16
+./dev cargo run -q -p pigeon-node -- --data-dir /tmp-tests/pigeon-data --allow-new-mailboxes --max-mailboxes 16
 ```
+
+`/tmp-tests` is the tmpfs of `./dev`; the `/tmp` of the container is an overlay, which the data directory rule refuses.
 
 As a container (the image runs as user 65532 with a read-only root; only `/data`
 is writable, and the data directory defaults to `/data` there):

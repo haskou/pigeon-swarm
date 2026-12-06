@@ -1,5 +1,5 @@
 error[E0624]: associated function `new` is private
-  --> tests/ui/both/a_prepared_locator_has_no_public_constructor.rs:10:38
+  --> tests/ui/t1_adapter/both/a_prepared_locator_has_no_public_constructor.rs:10:38
    |
 10 |     let _prepared = PreparedLocator::new(KeyLocator::default());
    |                                      ^^^ private associated function

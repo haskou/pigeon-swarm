@@ -2976,6 +2976,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-darwin"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "pigeon-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -3029,6 +3036,7 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "nix",
+ "pigeon-darwin",
  "pigeon-win32",
  "rustix 1.1.6",
  "serde",

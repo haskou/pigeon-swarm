@@ -753,7 +753,7 @@ What these rules do not protect against:
 - **The webview content process.** The page lives in helper processes of the system webview (three on macOS,
   measured). They hold everything the window shows and every character typed into a field before it is submitted.
   `harden_process` acts on the process that calls it, never on these helpers
-  ([ADR 0001 section 2.12](../adr/0001-seed-and-identity-derivation.md#212-process-hardening-why-rlimit_core--0-is-not-enough-on-linux-272-item-4)),
+  ([ADR 0001 section 2.12](../adr/0001-seed-and-identity-derivation.md#212-process-hardening-why-rlimit_core--0-is-not-enough-on-linux-and-macos-272-item-4)),
   and the client cannot wipe their memory. On macOS it does not run at all today: it refuses the target (section 1).
   What it does there is part of the lift; the module table of `crates/platform/src/hardening.rs` names the core
   limit only, with no equivalent of the Linux `dumpable` switch. What another process of the same user can read in

@@ -53,6 +53,12 @@ pub(super) fn remove_durably(path: &Path) -> io::Result<()> {
     sync_directory(path)
 }
 
+/// The open of a file of the profile for reading (module `read`): nothing is
+/// opened, because nothing here judges the file that would be read.
+pub(super) fn open_to_read(_path: &Path) -> io::Result<File> {
+    Err(unsupported())
+}
+
 /// The removal of an unused temporary file: not done, because no temporary is
 /// ever created here ([`create_exclusive`]); a file at the name is not ours.
 pub(super) fn remove_temporary(_temporary: &Path) -> io::Result<()> {

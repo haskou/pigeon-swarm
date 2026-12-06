@@ -107,21 +107,42 @@ impl<'lock> KeyFileTarget<'lock> {
     ///
     /// [`io::ErrorKind::InvalidInput`] for the attempt list, which only its own
     /// writers change (module `attempt_list`); nothing is touched.
+    /// [`io::ErrorKind::PermissionDenied`] when the profile directory is no
+    /// longer the one the lock judged, or is refused now
+    /// (`ProfileLock::verify_directory`); nothing is touched.
     pub(crate) fn into_path(self) -> io::Result<PathBuf> {
-        if self.role == TargetRole::Sibling(SiblingFile::AttemptList) {
+        // The field keeps its leading underscore (see `into_attempt_list`); the
+        // pattern renames it here.
+        let Self {
+            _lock: lock,
+            path,
+            role,
+        } = self;
+        if role == TargetRole::Sibling(SiblingFile::AttemptList) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the attempt list has its own writers",
             ));
         }
-        Ok(self.path)
+        // The directory the path names now must be the one the lock judged
+        // (`key_files/directory.rs`): no write lands in a directory put in its
+        // place.
+        lock.verify_directory()?;
+        Ok(path)
     }
 
-    /// The held lock and the path of an attempt-list target, for the two writers
+    /// The held lock and the path of an attempt-list target, for the four writers
     /// of module `attempt_list`: the lock moves into the attempt the write mints,
     /// so the attempt holds the very lock its list was written under. `None` for
-    /// a target of any other file.
-    pub(super) fn into_attempt_list(self) -> Option<(&'lock mut ProfileLock, PathBuf)> {
+    /// a target of any other file, before anything is looked at.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::PermissionDenied`] when the profile directory is no
+    /// longer the one the lock judged, or is refused now
+    /// (`ProfileLock::verify_directory`), as for [`Self::into_path`]; nothing
+    /// is read or touched.
+    pub(super) fn into_attempt_list(self) -> io::Result<Option<(&'lock mut ProfileLock, PathBuf)>> {
         // The field keeps its leading underscore (no other code of a target
         // reads it, and the store probe `key_file_target_made_by_hand` names it);
         // the pattern renames it here.
@@ -130,7 +151,13 @@ impl<'lock> KeyFileTarget<'lock> {
             path,
             role,
         } = self;
-        (role == TargetRole::Sibling(SiblingFile::AttemptList)).then_some((lock, path))
+        if role != TargetRole::Sibling(SiblingFile::AttemptList) {
+            return Ok(None);
+        }
+        // No list is read or written in a directory put in the place of the
+        // one the lock judged (`key_files/directory.rs`).
+        lock.verify_directory()?;
+        Ok(Some((lock, path)))
     }
 
     /// The path, for the tests of this module.

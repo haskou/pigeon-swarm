@@ -238,4 +238,16 @@ mod tests {
         assert_eq!(PresenceHardware::CURRENT, PresenceHardware::Absent);
         assert_eq!(PasswordRule::CURRENT, PasswordRule::Mandatory);
     }
+
+    /// A Mac has presence hardware, so the capability of the platform is an
+    /// optional password. No presence adapter is built for macOS yet, and the
+    /// SDK does not read this constant when it opens a profile: its profile
+    /// environment passes [`PasswordRule::Mandatory`] on every target
+    /// (`pigeon-sdk`, `profile/environment.rs`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_macos_build_reports_presence_hardware_and_an_optional_password() {
+        assert_eq!(PresenceHardware::CURRENT, PresenceHardware::Available);
+        assert_eq!(PasswordRule::CURRENT, PasswordRule::Optional);
+    }
 }

@@ -62,5 +62,7 @@ crates/store/Cargo.toml
 crates/store/clippy.toml
 crates/win32/Cargo.toml
 crates/win32/clippy.toml
+crates/darwin/Cargo.toml
+crates/darwin/clippy.toml
 fuzz/Cargo.toml
 vendor/yamux/Cargo.toml

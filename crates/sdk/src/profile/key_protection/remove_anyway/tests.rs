@@ -43,6 +43,21 @@ const STALLED: Result<Removal, FactorSourceError> = Err(FactorSourceError::Tempo
     TemporaryReason::ServiceUnavailable,
 ));
 
+/// Whether a test of the boot split stops here, with a note. Only the T1
+/// adapter of Linux tells the boot of a name (the boot id of the kernel, read
+/// from `/proc`); the adapter of every other target answers
+/// [`NameBoot::Unknown`] for every name, so no name there is "of another
+/// boot" and the fixtures below cannot be made.
+fn no_boot_split_here() -> bool {
+    if std::env::consts::OS == "linux" {
+        return false;
+    }
+    eprintln!(
+        "note: only the Linux key store adapter tells the boot of a name; run this test through ./dev"
+    );
+    true
+}
+
 /// The boot tag of this boot: the 32 lowercase hex digits of the kernel boot id.
 fn this_boot_tag() -> String {
     let boot_id = fs::read_to_string(BOOT_ID_PATH).expect("a Linux kernel names its boot");
@@ -160,6 +175,9 @@ fn nothing() -> ForgetReport {
 /// keeps the two that stayed, in order, with their origins.
 #[test]
 fn a_confirmed_remove_anyway_reports_dropped_and_kept_entries() {
+    if no_boot_split_here() {
+        return;
+    }
     let path = ProfilePath::new();
     let (candidate, this_boot, superseded) =
         (of_another_boot(1), of_this_boot(2), of_another_boot(3));
@@ -205,6 +223,9 @@ fn a_confirmed_remove_anyway_reports_dropped_and_kept_entries() {
 /// leave the list byte for byte; the lock is free again after each.
 #[test]
 fn a_declined_confirmation_drops_nothing() {
+    if no_boot_split_here() {
+        return;
+    }
     let path = ProfilePath::new();
     path.plant(&[
         (ATTEMPT, &of_another_boot(1)),
@@ -235,6 +256,9 @@ fn a_declined_confirmation_drops_nothing() {
 /// preview count only reached `confirm`.
 #[test]
 fn the_real_counts_are_judged_under_the_lock_not_from_the_shown_count() {
+    if no_boot_split_here() {
+        return;
+    }
     let path = ProfilePath::new();
     let (first, second) = (of_another_boot(1), of_another_boot(2));
     path.plant(&[(ATTEMPT, &first), (ATTEMPT, &second)]);
@@ -268,6 +292,9 @@ fn the_real_counts_are_judged_under_the_lock_not_from_the_shown_count() {
 /// S4. While the question waits, another handle can take the lock of the path.
 #[test]
 fn the_lock_is_not_held_while_the_question_waits() {
+    if no_boot_split_here() {
+        return;
+    }
     let path = ProfilePath::new();
     path.plant(&[(ATTEMPT, &of_another_boot(1))]);
     let store = store_answering(&[]);
@@ -289,6 +316,9 @@ fn the_lock_is_not_held_while_the_question_waits() {
 /// stay as they were.
 #[test]
 fn nothing_to_forget_asks_nothing_and_changes_nothing() {
+    if no_boot_split_here() {
+        return;
+    }
     let asked = Cell::new(false);
     let ask = |_: usize| {
         asked.set(true);
@@ -322,6 +352,9 @@ fn nothing_to_forget_asks_nothing_and_changes_nothing() {
 /// A lock that another handle holds is a lock error, before anyone is asked.
 #[test]
 fn a_lock_held_by_another_handle_is_refused_before_the_question() {
+    if no_boot_split_here() {
+        return;
+    }
     let path = ProfilePath::new();
     path.plant(&[(ATTEMPT, &of_another_boot(1))]);
     let before = path.list_bytes();

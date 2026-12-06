@@ -474,6 +474,17 @@ fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost(
         run_as_the_child(Path::new(&database_path));
         return;
     }
+    // The raise needs the memory reading of the machine, and only the Linux
+    // probe gives one (`pigeon_platform::memory`): where the reading is
+    // unknown the product never tries a raise (ADR 0002 section 2.5), so
+    // there is no raise to prove. On Linux a missing reading still fails, in
+    // `assert_the_machine_allows_a_raise`.
+    if std::env::consts::OS != "linux" && SystemMemoryProbe.read().is_none() {
+        eprintln!(
+            "note: this target reports no memory, so no raise is ever tried here; run this test through ./dev"
+        );
+        return;
+    }
     let directory = tempfile::tempdir().unwrap();
     let database_path = directory.path().join("profile.db");
     let budget = UnlockBudget::new(UnlockBudget::MAX).unwrap();

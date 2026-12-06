@@ -35,6 +35,7 @@ use pigeon_platform::{
 mod authorization;
 mod binding_order;
 mod canonical_names;
+mod canonical_open;
 mod change_password;
 mod creation_kill;
 mod device_id;

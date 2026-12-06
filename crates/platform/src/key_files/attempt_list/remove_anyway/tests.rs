@@ -522,7 +522,9 @@ fn dropping_the_last_entries_removes_the_file_and_its_temporaries() {
 }
 
 /// Rules 3 and 6 on a failing file system: a list that cannot be read (a directory
-/// at its path) answers `Io`, never `Malformed`; a write that fails (a directory at
+/// at its path, refused by the read as no regular file, `InvalidInput`; before the
+/// read judged its descriptor the read answered `IsADirectory`) answers `Io`, never
+/// `Malformed`; a write that fails (a directory at
 /// the temporary, which no sweep and no rewrite can remove) answers `Io` for a
 /// rewrite and for the removal of the last entries, and the list stays byte for
 /// byte. `Ok` never comes before the write returned.
@@ -532,7 +534,7 @@ fn a_list_that_cannot_be_read_or_written_answers_io_and_drops_nothing() {
     crate::test_files::create_dir(&list).expect("a directory where the list would be");
     assert_eq!(
         remove_anyway(&mut lock, &[1]),
-        Err(RemoveAnywayError::Io(std::io::ErrorKind::IsADirectory))
+        Err(RemoveAnywayError::Io(std::io::ErrorKind::InvalidInput))
     );
 
     let (_directory, mut lock, list) = locked_profile();

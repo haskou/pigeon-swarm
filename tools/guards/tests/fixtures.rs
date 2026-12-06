@@ -74,16 +74,16 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 15);
+    assert_eq!(report.members.len(), 16);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
-    // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
+    // and macOS leaves' `lib.rs`, the approved draw site (crypto's `random`) and node's
     // `nonce_source`, which is no draw site any more.
     // Proto's build script is the one the generated-code rule lists.
-    assert_eq!(report.files_scanned, 22);
-    // The workspace manifest and the 15 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 23);
+    // The workspace manifest and the 16 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 16);
+    assert_eq!(report.lint_files_checked, 17);
 }
 
 #[test]
@@ -188,6 +188,29 @@ fn crypto_test_support_outside_dev_dependencies_fails() {
     }
     // The dev-dependency of pigeon-sdk enables the same feature and passes.
     assert!(!text.contains("pigeon-sdk"), "{text}");
+}
+
+#[test]
+fn darwin_test_support_outside_dev_dependencies_fails() {
+    // Negative control of the attacher of `pigeon-darwin` (`Rule::DarwinTestSupport`): a
+    // normal target-specific entry and a feature forward of pigeon-platform enable it; the
+    // target-specific dev entry of the same crate passes.
+    let report = run("bad-darwin-test-support");
+    let (pairs, text) = summary(&report);
+    assert_eq!(
+        pairs,
+        vec![(Rule::DarwinTestSupport, "pigeon-platform"); 2],
+        "{text}"
+    );
+    for needle in [
+        // Target-specific `[dependencies]` entry naming the feature.
+        "pigeon-platform: Cargo.toml: enables pigeon-darwin feature `test-support` (normal under [target.'cfg(target_os = \"macos\")'])",
+        // Feature forward of the same feature.
+        "pigeon-platform: Cargo.toml: feature `fast` forwards `pigeon-darwin/test-support`",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    assert!(!text.contains("(dev"), "the dev edge passes: {text}");
 }
 
 #[test]
@@ -449,12 +472,14 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("edge-node-platform"),
     passes("edge-core-image"),
     passes("edge-platform-win32"),
+    passes("edge-platform-darwin"),
     passes("edge-new-device"),
     passes("edge-store-core"),
     fails_with("bad-direction", "direction"),
     fails_with("bad-platform-edges", "direction"),
     fails_with("bad-image-edges", "direction"),
     fails_with("bad-win32-edges", "direction"),
+    fails_with("bad-darwin-edges", "direction"),
     fails_with("bad-new-device-edges", "direction"),
     fails_with("bad-unsafe-leaf-member-table", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-root-lowered", "unsafe-leaf"),
@@ -482,6 +507,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-platform-test-support", "platform-test-support"),
     fails_with("bad-crypto-test-support", "crypto-test-support"),
     fails_with("bad-sdk-test-support", "sdk-test-support"),
+    fails_with("bad-darwin-test-support", "darwin-test-support"),
     passes("pass-dev-only-crypto-edges"),
     fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),

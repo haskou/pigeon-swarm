@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mode of the key files and of the database, and what an unlock reports.
 
+use pigeon_store::error::StoreError;
+
 use super::*;
+use crate::error::StoreCause;
 
 /// ADR 0008 section 2.10: a wider mode found at read is not refused; it is
 /// reported once, and set back to 0600 only after a successful unlock.
@@ -90,19 +93,20 @@ fn a_new_profile_database_is_created_with_mode_0600() {
     assert_eq!(permission_bits(&database_path(&directory)).unwrap(), 0o600);
 }
 
-/// The real file system with one mode operation made to fail: the stat
-/// (`unreadable`, like a key file removed between the read and the check) or
-/// the mode change (`untightenable`, like a file whose mode cannot be set).
+/// The real file system with one mode operation made to fail: the check
+/// (`refused`, like a key file on a volume that keeps no owner, or one whose
+/// access control entry may grant access) or the mode change (`untightenable`,
+/// like a file whose mode cannot be set).
 struct ModeFaults {
-    unreadable: bool,
+    refused: bool,
     untightenable: bool,
     tighten_attempts: AtomicUsize,
 }
 
 impl ModeFaults {
-    fn with_unreadable_mode() -> Self {
+    fn with_refused_mode() -> Self {
         Self {
-            unreadable: true,
+            refused: true,
             untightenable: false,
             tighten_attempts: AtomicUsize::new(0),
         }
@@ -110,7 +114,7 @@ impl ModeFaults {
 
     fn with_untightenable_mode() -> Self {
         Self {
-            unreadable: false,
+            refused: false,
             untightenable: true,
             tighten_attempts: AtomicUsize::new(0),
         }
@@ -119,8 +123,11 @@ impl ModeFaults {
 
 impl FileOverrides for ModeFaults {
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        if self.unreadable {
-            return Err(io::Error::other("the key file is gone"));
+        if self.refused {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the volume ignores file ownership",
+            ));
         }
         PlatformFiles.is_owner_only(path)
     }
@@ -134,42 +141,49 @@ impl FileOverrides for ModeFaults {
     }
 }
 
-/// ADR 0008 section 2.10: a mode that cannot be read
-/// is reported, not refused; the unlock goes on and no secret is in the report.
+/// ADR 0008 section 2.10, flipped by the per-file judgement: only wide mode
+/// bits are reported, not refused. A key file the check refuses (here a volume
+/// that keeps no owner) fails the unlock before the password is derived:
+/// nothing is set back, no warning is logged, and the profile opens again once
+/// the file is judged as it is.
 #[test]
-fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
+fn a_key_file_the_mode_check_refuses_fails_the_unlock() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
-    let files = Forwarding(ModeFaults::with_unreadable_mode());
+    let files = Forwarding(ModeFaults::with_refused_mode());
     let capture = Capture::install();
 
     let opened = open_with(&path, &files, &quiet_environment());
 
-    let profile = opened.expect("an unreadable key file mode failed the unlock");
-    assert_eq!(
-        permission_bits(&key_file).unwrap(),
-        0o600,
-        "a mode that was never seen as wide was changed"
+    assert!(
+        matches!(
+            opened,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(
+                io::ErrorKind::Unsupported
+            ))))
+        ),
+        "{:?}",
+        opened.map(drop)
     );
-    let warnings = capture.warnings();
-    assert_eq!(warnings.len(), 1, "expected one report, got {warnings:?}");
-    assert!(warnings[0].contains("profile.db.rootkey"), "{warnings:?}");
-    assert!(warnings[0].contains("could not be read"), "{warnings:?}");
+    assert_eq!(
+        files.tighten_attempts.load(Ordering::SeqCst),
+        0,
+        "the unlock never got past the check"
+    );
+    assert_eq!(permission_bits(&key_file).unwrap(), 0o600);
+    assert!(capture.warnings().is_empty(), "{:?}", capture.warnings());
     capture.assert_prints_none_of(&profile_secrets());
-    // The same profile: the skipped check changed nothing.
-    let expected = public_key_of(&profile);
-    drop(profile);
-    let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(public_key_of(&again), expected);
+    Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
 }
 
-/// ADR 0008 section 2.10: a widened mode whose
-/// tightening fails does not fail the unlock either; it is reported once (the
-/// widened mode itself is the other, separate report) and the file stays wide
-/// for the next start.
+/// ADR 0008 section 2.10, flipped by the per-file judgement: a widened mode
+/// whose tightening fails fails the unlock (fail closed: the file stays
+/// readable by others, and nothing is opened past it). Both files were tried;
+/// the widened mode itself is the one report, the file stays wide, and the next
+/// open with a mode that can be set back opens and tightens it.
 #[test]
-fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
+fn a_mode_that_cannot_be_set_back_fails_the_unlock() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
@@ -182,29 +196,35 @@ fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
 
     let opened = open_with(&path, &files, &quiet_environment());
 
-    let profile = opened.expect("a mode that could not be set back failed the unlock");
-    assert_eq!(files.tighten_attempts.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(
+            opened,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(
+                io::ErrorKind::Other
+            ))))
+        ),
+        "{:?}",
+        opened.map(drop)
+    );
+    // Every file of the kind is tried even after the refused one: the key
+    // file, the database, its journal and the attempt list (both absent).
+    assert_eq!(
+        files.tighten_attempts.load(Ordering::SeqCst),
+        4,
+        "the key file, the database, the journal and the attempt list"
+    );
     assert_eq!(
         permission_bits(&key_file).unwrap(),
         0o644,
         "the refused mode change happened anyway"
     );
     let warnings = capture.warnings();
-    let failures = warnings
-        .iter()
-        .filter(|warning| warning.contains("could not be set back"))
-        .count();
-    assert_eq!(failures, 1, "expected one failure report, got {warnings:?}");
     assert_eq!(
         warnings.len(),
-        2,
-        "expected one report and one failure, got {warnings:?}"
+        1,
+        "expected the one report, got {warnings:?}"
     );
     capture.assert_prints_none_of(&profile_secrets());
-    // The wide file still opens: the mode is not a lock.
-    let expected = public_key_of(&profile);
-    drop(profile);
-    let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(public_key_of(&again), expected);
+    Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
     assert_eq!(permission_bits(&key_file).unwrap(), 0o600);
 }

@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `new` found for struct `PreparedLocator` in the current scope
+  --> tests/ui/no_t1_adapter/product/a_prepared_locator_has_no_public_constructor.rs:10:38
+   |
+10 |     let _prepared = PreparedLocator::new(KeyLocator::default());
+   |                                      ^^^ associated function or constant not found in `PreparedLocator`

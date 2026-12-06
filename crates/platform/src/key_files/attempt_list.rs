@@ -295,7 +295,9 @@ impl From<io::Error> for RecordAttemptError {
 ///
 /// # Errors
 ///
-/// [`RecordAttemptError::WrongTarget`] before any I/O; [`RecordAttemptError::Malformed`],
+/// [`RecordAttemptError::WrongTarget`] before any I/O; [`RecordAttemptError::Io`] of
+/// kind `PermissionDenied` before the read when the profile directory is no longer
+/// the one the lock judged; [`RecordAttemptError::Malformed`],
 /// [`RecordAttemptError::Full`] or [`RecordAttemptError::Duplicate`] with the file
 /// byte-equal; [`RecordAttemptError::Io`] when the read or the atomic write failed
 /// (the file is then unchanged). No attempt exists after any error.
@@ -304,7 +306,7 @@ pub fn record_attempt(
     prepared: PreparedLocator,
 ) -> Result<RecordedAttempt<'_>, RecordAttemptError> {
     let (lock, path) = target
-        .into_attempt_list()
+        .into_attempt_list()?
         .ok_or(RecordAttemptError::WrongTarget)?;
     let mut list = read_list(&path)?.unwrap_or_default();
     let locator = prepared.into_locator();
@@ -336,10 +338,12 @@ pub fn record_attempt(
 /// # Errors
 ///
 /// [`io::ErrorKind::InvalidInput`] before any I/O for a target of another file;
+/// [`io::ErrorKind::PermissionDenied`] before the read when the profile directory
+/// is no longer the one the lock judged;
 /// [`io::ErrorKind::InvalidData`] for a malformed file, kept byte for byte; any
 /// failure of the read, the write or the removal, with every entry kept.
 pub fn retire_attempts(target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-    let Some((_lock, path)) = target.into_attempt_list() else {
+    let Some((_lock, path)) = target.into_attempt_list()? else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the target is not the attempt list",

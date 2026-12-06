@@ -31,6 +31,22 @@ pub(crate) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
     result
 }
 
+/// Writes `contents` at `path` as [`write`], then sets the file owner-only
+/// through the store, as the platform keeps a file of a profile (the attempt
+/// list): a planted file that is wide on its own would be reported at the
+/// unlock, which is not what the test is about.
+///
+/// # Errors
+/// The error of the write or of the restriction.
+pub(crate) fn write_owner_only(
+    path: impl AsRef<Path>,
+    contents: impl AsRef<[u8]>,
+) -> io::Result<()> {
+    use pigeon_store::key_files::{FileSystem as _, PlatformFiles};
+    write(&path, contents)?;
+    PlatformFiles.restrict_to_owner(path.as_ref())
+}
+
 /// Removes the file at `path`, as `std::fs::remove_file`.
 ///
 /// # Errors

@@ -73,6 +73,7 @@ const SDK: &str = "crates/sdk/Cargo.toml";
 const FORK: &str = "\n[[package]]\nname = \"ssl-fork\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
 const CLI: &str = "crates/cli/Cargo.toml";
 const WIN32: &str = "crates/win32/Cargo.toml";
+const DARWIN: &str = "crates/darwin/Cargo.toml";
 
 fn violation_lines(text: &str) -> Vec<&str> {
     text.lines()
@@ -183,6 +184,19 @@ fn direction_edges_against_the_graph_fail() {
                 "[direction] pigeon-cli: depends on pigeon-win32 (normal)",
                 "[direction] pigeon-win32: depends on pigeon-proto (normal)",
                 "[direction] pigeon-win32: depends on pigeon-platform (dev)",
+            ],
+        ),
+        case(
+            "darwin stays a leaf and only platform names it",
+            "bad-darwin-edges",
+            &[],
+            1,
+            &[
+                "[direction] pigeon-crypto: depends on pigeon-darwin (normal)",
+                "[direction] pigeon-cli: depends on pigeon-darwin (normal)",
+                "[direction] pigeon-darwin: depends on pigeon-proto (normal)",
+                "[direction] pigeon-darwin: depends on pigeon-platform (dev)",
+                "[unsafe-leaf] pigeon-darwin: Cargo.toml: pigeon-proto: normal dependency",
             ],
         ),
         case(
@@ -360,11 +374,12 @@ wanted = f"[direction] {crate}: depends on {dependency} (normal)"
 sys.exit(0 if code == 1 and any(line.startswith(wanted) for line in m.violations) else 3)
 "#;
     // (crate, dependency, fixture): ADR 0004 section 2 decisions 2 and 3, section 7, section 12, section 14 item 2.
-    let added: [(&str, &str, &str); 6] = [
+    let added: [(&str, &str, &str); 7] = [
         ("pigeon-crypto", "pigeon-platform", "edge-crypto-platform"),
         ("pigeon-node", "pigeon-platform", "edge-node-platform"),
         ("pigeon-core", "pigeon-image", "edge-core-image"),
         ("pigeon-platform", "pigeon-win32", "edge-platform-win32"),
+        ("pigeon-platform", "pigeon-darwin", "edge-platform-darwin"),
         ("pigeon-new-device", "pigeon-core", "edge-new-device"),
         ("pigeon-store", "pigeon-core", "edge-store-core"),
     ];
@@ -410,11 +425,11 @@ fn membership_must_match_the_graph() {
             "pass",
             &[HARMLESS_CONFIG],
             0,
-            &["15 members"],
+            &["16 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the fifteen",
+            "bad-platform-cfg has four of the sixteen",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -425,7 +440,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(13),
+        .total(14),
         case(
             "a member with no row in the table",
             "pass",
@@ -599,7 +614,7 @@ fn cryptographic_libraries_outside_the_crypto_crate_fail() {
             "pass",
             &[],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
         case(
             "shake and module-lattice",
@@ -721,7 +736,7 @@ fn codec_libraries_outside_the_image_crate_fail_directly_and_below_another_crate
             "pass",
             &[],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
         case(
             "a codec two levels below a third-party crate of sdk fails",
@@ -771,7 +786,7 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "getrandom02 = { package = \"getrandom\", version = \"0.2\" }\ngetrandom03 = { package = \"getrandom\", version = \"0.3\" }\ngetrandom04 = { package = \"getrandom\", version = \"0.4\" }",
             )],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -804,7 +819,7 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             "pass",
             &[],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -838,7 +853,7 @@ fn test_harnesses_are_dev_dependencies_only() {
                 "\n[dev-dependencies]\nproptest = \"1\"\ntrybuild = \"1\"\nwasm-bindgen-test = \"0.3\"",
             )],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -954,7 +969,7 @@ fn a_gateway_is_the_registry_package_and_links_names_a_toolkit() {
                 Edit::Append(SDK, "ssl-fork = \"1\""),
             ],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -1205,6 +1220,97 @@ fn windows_sys_features_of_the_leaf_are_a_closed_list() {
             1,
             &[
                 "[unsafe-leaf] pigeon-win32: Cargo.toml: windows-sys: build dependency has features [Win32_UI_Shell]",
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn the_darwin_leaf_has_a_closed_dependency_list_and_the_leaf_lints_table() {
+    const LIBC: &str = "libc = { version = \"0.2\", default-features = false }";
+    const OWN_TABLE: &str = "[lints.rust]\nunsafe_code = \"deny\"\n\n[lints.clippy]\npedantic = { level = \"warn\", priority = -1 }\ndisallowed_methods = \"deny\"\ndisallowed_types = { level = \"deny\", priority = 1 }\nundocumented_unsafe_blocks = \"deny\"\nmultiple_unsafe_ops_per_block = \"deny\"\n";
+    const MISSING: &str = "[unsafe-leaf] pigeon-darwin: Cargo.toml: the dependency {\"name\": \"libc\", \"target\": \"cfg(target_os = \\\"macos\\\")\", \"features\": [], \"default-features\": false} of the closed list is missing";
+    run_cases(&[
+        case(
+            "the platform -> darwin edge under the macOS target has no finding",
+            "edge-platform-darwin",
+            &[],
+            0,
+            &["3 members"],
+        ),
+        case(
+            "a darwin table that differs by more than the ADR names",
+            "pass",
+            &[
+                Edit::Replace(DARWIN, "unsafe_code = \"deny\"", "unsafe_code = \"allow\""),
+                Edit::Replace(DARWIN, "multiple_unsafe_ops_per_block = \"deny\"\n", ""),
+            ],
+            1,
+            &[
+                "[unsafe-leaf] pigeon-darwin: Cargo.toml: lints table differs from the workspace one: `rust.unsafe_code` is 'allow', expected 'deny'",
+                "[unsafe-leaf] pigeon-darwin: Cargo.toml: lints table differs from the workspace one: `clippy.multiple_unsafe_ops_per_block` is None, expected 'deny'",
+            ],
+        ),
+        case(
+            "darwin inheriting the workspace table has no table of its own",
+            "pass",
+            &[Edit::Replace(DARWIN, OWN_TABLE, "[lints]\nworkspace = true\n")],
+            1,
+            &["[unsafe-leaf] pigeon-darwin: Cargo.toml: lints table differs from the workspace one: `rust.unsafe_code` is None, expected 'deny'"],
+        )
+        .total(6),
+        case(
+            "a second normal dependency of darwin",
+            "pass",
+            &[Edit::Append(DARWIN, "\n[dependencies]\nlibc = \"0.2\"\n")],
+            1,
+            &["[unsafe-leaf] pigeon-darwin: Cargo.toml: libc: normal dependency {\"name\": \"libc\", \"target\": null, \"features\": [], \"default-features\": true} is not on the closed list"],
+        ),
+        case(
+            "libc with a feature",
+            "pass",
+            &[Edit::Replace(
+                DARWIN,
+                LIBC,
+                "libc = { version = \"0.2\", default-features = false, features = [\"extra_traits\"] }",
+            )],
+            1,
+            &["\"features\": [\"extra_traits\"], \"default-features\": false} is not on the closed list", MISSING],
+        ),
+        case(
+            "libc with its default features",
+            "pass",
+            &[Edit::Replace(DARWIN, LIBC, "libc = \"0.2\"")],
+            1,
+            &["\"features\": [], \"default-features\": true} is not on the closed list", MISSING],
+        ),
+        case(
+            "libc for every target",
+            "pass",
+            &[Edit::Replace(
+                DARWIN,
+                "[target.'cfg(target_os = \"macos\")'.dependencies]\n",
+                "[dependencies]\n",
+            )],
+            1,
+            &["\"target\": null, \"features\": [], \"default-features\": false} is not on the closed list", MISSING],
+        ),
+        case("no libc at all", "pass", &[Edit::Replace(DARWIN, LIBC, "")], 1, &[MISSING]),
+        case(
+            "a renamed and optional libc forwarded by a feature",
+            "pass",
+            &[
+                Edit::Replace(
+                    DARWIN,
+                    LIBC,
+                    "c = { package = \"libc\", version = \"0.2\", default-features = false, optional = true }",
+                ),
+                Edit::Append(DARWIN, "\n[features]\nwide = [\"dep:c\"]\n"),
+            ],
+            1,
+            &[
+                "[unsafe-leaf] pigeon-darwin: Cargo.toml: libc: a normal dependency of the macOS leaf may not be renamed or optional",
+                "[unsafe-leaf] pigeon-darwin: Cargo.toml: feature `wide` turns on or forwards to a listed dependency",
             ],
         ),
     ]);

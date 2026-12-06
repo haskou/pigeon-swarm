@@ -9,7 +9,8 @@
 //! | Platform | Behaviour |
 //! |---|---|
 //! | Linux, Android | Two steps. (1) `setrlimit(RLIMIT_CORE, 0, 0)`: soft **and hard** limit zero, so the process cannot raise it again and children inherit it. (2) `prctl(PR_SET_DUMPABLE, 0)`: the kernel refuses to produce a core dump for a non-dumpable process, whatever `RLIMIT_CORE` and `core_pattern` say. Result: [`Hardening::CoreDumpsDisabled`]. |
-//! | macOS, iOS, the BSDs | `setrlimit(RLIMIT_CORE, 0, 0)` as above. There is no `prctl`; the limit is honoured because these systems write core files directly. Result: [`Hardening::CoreDumpsDisabled`]. |
+//! | macOS | Not admitted today. Six steps, through `pigeon_darwin` (module `darwin`). (1) The running binary must carry the hardened runtime without `get-task-allow` (`csops`), else [`HardenError::NotHardenedRuntime`]: only then does the kernel keep the task port of this process from a debugger of the same user. (2) System Integrity Protection must be in its full default state (`csr_get_active_config` = 0), else [`HardenError::DebuggingNotRestricted`]: with any relaxation an entitled debugger may take the task port of a hardened process too. Both are reads, so a refused build changes nothing. (3) `setrlimit(RLIMIT_CORE, 0, 0)` as on Linux (measured on macOS 27.2: soft and hard zero, a later raise is refused, a child inherits it). (4) `ptrace(PT_DENY_ATTACH)`: a `ptrace` attach kills the attacher (the work of `PR_SET_DUMPABLE=0` on Linux, for `ptrace`). (5) A handler for every signal whose default action creates a core image ends the process with `_exit(128 + signal)`: no crash report with the registers of the thread. (6) Guard exceptions go to a port of this process whose own thread ends it with `_exit(137)`: no crash report for them either. Result: [`Hardening::CoreDumpsDisabled`]. A binary run under a debugger ends at step 4 (status 45). |
+//! | iOS, the BSDs | Not admitted; the same `setrlimit` body, with the same limit of what it covers. |
 //! | Windows | **No-op**, [`Hardening::Unsupported`]. Windows has no `RLIMIT_CORE`; crash dumps come from Windows Error Reporting, controlled by machine or user registry policy (`LocalDumps`), not by the process. Closing that needs a Win32 call (`SetErrorMode`, `unsafe`) through a safe wrapper crate. |
 //! | `wasm32` (web client) | **No-op**, [`Hardening::Unsupported`]. The browser sandbox owns the address space; there is no core dump of the page's memory that the code could control. |
 //!
@@ -37,6 +38,19 @@ pub enum HardenError {
     /// was changed. Prints the one line of [`TargetRefused`] and nothing else.
     #[error(transparent)]
     TargetRefused(TargetRefused),
+    /// macOS: the running binary is not signed with the hardened runtime, or
+    /// carries `get-task-allow`, so the kernel would give its task port to a
+    /// debugger of the same user. Nothing was changed.
+    #[error(
+        "this macOS build is not signed with the hardened runtime (codesign -s - -o runtime): another process of the same user could read its memory"
+    )]
+    NotHardenedRuntime,
+    /// macOS: System Integrity Protection is not in its default state, so the
+    /// hardened runtime does not keep debuggers out. Nothing was changed.
+    #[error(
+        "System Integrity Protection is not in its default state on this Mac, so the hardened runtime does not keep debuggers out"
+    )]
+    DebuggingNotRestricted,
     /// The operating system refused one of the hardening calls.
     #[error("cannot disable core dumps: {step}")]
     SystemCall {
@@ -58,8 +72,10 @@ pub enum HardenError {
 ///
 /// [`HardenError::TargetRefused`] on a native target the rule does not admit
 /// ([`crate::target_gate`]), before any system call;
-/// [`HardenError::SystemCall`] when `setrlimit` or `prctl(PR_SET_DUMPABLE)`
-/// fails.
+/// [`HardenError::NotHardenedRuntime`] and
+/// [`HardenError::DebuggingNotRestricted`] on macOS (see the table above),
+/// before any change; [`HardenError::SystemCall`] when `setrlimit`,
+/// `prctl(PR_SET_DUMPABLE)` or one of the macOS calls fails.
 pub fn harden_process() -> Result<Hardening, HardenError> {
     harden_after(target_gate::clear_this_build())
 }
@@ -74,6 +90,9 @@ fn harden_after(clearance: Result<ClearedTarget, TargetRefused>) -> Result<Harde
 #[cfg(unix)]
 fn disable_core_dumps() -> Result<Hardening, HardenError> {
     use rustix::process::{Resource, Rlimit, setrlimit};
+
+    #[cfg(target_os = "macos")]
+    darwin::refuse_unless_debuggers_are_kept_out()?;
 
     setrlimit(
         Resource::Core,
@@ -94,8 +113,53 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
             source: errno.into(),
         })?;
 
+    #[cfg(target_os = "macos")]
+    darwin::deny_attach_and_crash_reports()?;
+
     Ok(Hardening::CoreDumpsDisabled)
 }
+
+/// Step 6 of macOS on the answer of the install: only `Ok` passes, which
+/// `pigeon_darwin` answers for a port installed by this call or by an earlier
+/// completed one (a second `harden_process`); every error, whatever its kind, is
+/// the error of its call, never a pass. Pure, so every outcome is tested on
+/// every host.
+#[cfg(any(test, target_os = "macos"))]
+fn guard_port_outcome(installed: io::Result<()>) -> Result<(), HardenError> {
+    installed.map_err(|source| HardenError::SystemCall {
+        step: "task_set_exception_ports(EXC_GUARD)",
+        source,
+    })
+}
+
+/// Steps 1 and 2 of macOS on the two readings: a reading that failed is the
+/// error of its call, a binary that is not hardened or a machine whose
+/// integrity protection is relaxed is refused. Pure, so every outcome is tested
+/// on every host.
+#[cfg(any(test, target_os = "macos"))]
+fn judge_debugger_protection(
+    hardened: io::Result<bool>,
+    restricts_debugging: io::Result<bool>,
+) -> Result<(), HardenError> {
+    let hardened = hardened.map_err(|source| HardenError::SystemCall {
+        step: "csops(CS_OPS_STATUS)",
+        source,
+    })?;
+    if !hardened {
+        return Err(HardenError::NotHardenedRuntime);
+    }
+    let restricts_debugging = restricts_debugging.map_err(|source| HardenError::SystemCall {
+        step: "csr_get_active_config",
+        source,
+    })?;
+    if !restricts_debugging {
+        return Err(HardenError::DebuggingNotRestricted);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+mod darwin;
 
 #[cfg(not(unix))]
 #[allow(
@@ -112,25 +176,42 @@ pub mod denying;
 #[cfg(test)]
 mod target_tests;
 
+#[cfg(test)]
+mod judge_tests;
+
+#[cfg(test)]
+mod macos_tests;
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[cfg(not(target_os = "macos"))]
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    #[cfg(not(target_os = "macos"))]
     use std::sync::{Mutex, PoisonError};
 
     /// The tests change process-wide state (limits, `dumpable`); `cargo test`
     /// runs them as threads of one process, so they take turns.
+    #[cfg(not(target_os = "macos"))]
     static SERIAL: Mutex<()> = Mutex::new(());
 
-    fn serial() -> std::sync::MutexGuard<'static, ()> {
+    /// The turn of one test. Every test of the `hardening` modules that calls
+    /// the real hardening takes it (`target_tests` too): a core limit set to
+    /// zero by one thread breaks the control of another.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
         SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn core_limit() -> (Option<u64>, Option<u64>) {
         let limit = getrlimit(Resource::Core);
         (limit.current, limit.maximum)
     }
 
+    /// On macOS the hardening needs a hardened binary, which a test binary is
+    /// not: the same checks run there in a signed child (`macos_tests`).
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn harden_process_sets_the_core_limit_to_zero() {
         let _turn = serial();

@@ -102,7 +102,11 @@ pub(crate) struct Profile {
 impl Profile {
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("profile.db");
+        // The canonical spelling: the store names the files of a profile after
+        // the canonical path of its database, and a double of these tests
+        // compares the path it is given with a path spelled from here (a
+        // temporary directory can be reached through a link, `/var` on macOS).
+        let database = directory.path().canonicalize().unwrap().join("profile.db");
         Self {
             _directory: directory,
             database,

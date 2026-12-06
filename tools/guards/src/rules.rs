@@ -10,23 +10,28 @@
 /// names the `rand` 0.9 series.
 pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 
-/// The only crate (with [`WIN32_CRATE`]) allowed to contain platform `cfg` in its sources and
-/// build script. Every other workspace member is scanned (spec §2.2; ADR 0004: only `platform` may hold platform `cfg`).
+/// The only crate (with the two unsafe leaves [`WIN32_CRATE`] and [`DARWIN_CRATE`]) allowed to
+/// contain platform `cfg` in its sources and build script. Every other workspace member is scanned (spec §2.2; ADR 0004: only `platform` may hold platform `cfg`).
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
 /// The one crate that holds every Win32 `unsafe` call (ADR 0004 section 11): with
 /// [`PLATFORM_CRATE`], the only one that may carry platform `cfg`.
 pub const WIN32_CRATE: &str = "pigeon-win32";
 
-/// Whether `name` may contain platform `cfg` (sources and build script): [`PLATFORM_CRATE`] and
-/// [`WIN32_CRATE`], whose Windows half only exists under `cfg(windows)`.
+/// The one crate that holds every macOS `unsafe` call (ADR 0004 section 15): with
+/// [`PLATFORM_CRATE`] and [`WIN32_CRATE`], the only one that may carry platform `cfg`.
+pub const DARWIN_CRATE: &str = "pigeon-darwin";
+
+/// Whether `name` may contain platform `cfg` (sources and build script): [`PLATFORM_CRATE`],
+/// [`WIN32_CRATE`], whose Windows half only exists under `cfg(windows)`, and [`DARWIN_CRATE`],
+/// whose macOS half only exists under `cfg(target_os = "macos")`.
 #[must_use]
 pub fn may_have_platform_cfg(name: &str) -> bool {
-    name == PLATFORM_CRATE || name == WIN32_CRATE
+    name == PLATFORM_CRATE || name == WIN32_CRATE || name == DARWIN_CRATE
 }
 
 /// The feature of each guarded crate of `testsupport` ([`PLATFORM_CRATE`],
-/// [`CRYPTO_CRATE`], [`SDK_CRATE`]) that exposes its test-only items; only
+/// [`CRYPTO_CRATE`], [`SDK_CRATE`], [`DARWIN_CRATE`]) that exposes its test-only items; only
 /// `[dev-dependencies]` may enable it (`[features]` of the crate).
 pub const TEST_SUPPORT_FEATURE: &str = "test-support";
 
@@ -237,18 +242,21 @@ pub fn is_platform_cfg_ident(ident: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        PLATFORM_CRATE, WIN32_CRATE, guarded_lint, is_guarded_group, is_platform_cfg_ident,
-        may_have_platform_cfg,
+        DARWIN_CRATE, PLATFORM_CRATE, WIN32_CRATE, guarded_lint, is_guarded_group,
+        is_platform_cfg_ident, may_have_platform_cfg,
     };
 
     #[test]
-    fn only_platform_and_win32_may_have_platform_cfg() {
+    fn only_platform_and_the_two_leaves_may_have_platform_cfg() {
         assert!(may_have_platform_cfg(PLATFORM_CRATE) && may_have_platform_cfg(WIN32_CRATE));
+        assert!(may_have_platform_cfg(DARWIN_CRATE));
         for name in ["pigeon-core", "pigeon-crypto", "pigeon-node", "pigeon-sdk"] {
             assert!(!may_have_platform_cfg(name), "{name}");
         }
         assert!(!may_have_platform_cfg("pigeon-win32-extra"));
         assert!(!may_have_platform_cfg("win32"));
+        assert!(!may_have_platform_cfg("pigeon-darwin-extra"));
+        assert!(!may_have_platform_cfg("darwin"));
     }
 
     #[test]

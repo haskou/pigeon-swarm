@@ -249,6 +249,33 @@ fn a_database_file_alone_stops_the_check_of_a_new_profile() {
     assert!(matches!(error, ProfileError::AlreadyExists));
 }
 
+/// The directory is judged before any file at the path is read: a directory
+/// others may write, holding a database file, is refused for its directory,
+/// where the check used to read the files first and answer `AlreadyExists`.
+#[test]
+fn a_directory_others_may_write_stops_the_check_before_any_file_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    test_files::write(&path, b"someone else's file").unwrap();
+    if !pigeon_platform::data_dir::set_permission_bits(directory.path(), 0o777).unwrap() {
+        return;
+    }
+
+    let checked =
+        Profile::check_new_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
+
+    pigeon_platform::data_dir::set_permission_bits(directory.path(), 0o700).unwrap();
+    assert!(
+        matches!(
+            checked,
+            Err(ProfileError::Store(crate::error::StoreCause(
+                pigeon_store::error::StoreError::Io(io::ErrorKind::PermissionDenied)
+            )))
+        ),
+        "{checked:?}"
+    );
+}
+
 #[test]
 fn a_password_that_cannot_be_set_stops_the_check_of_a_new_profile() {
     let directory = tempfile::tempdir().unwrap();

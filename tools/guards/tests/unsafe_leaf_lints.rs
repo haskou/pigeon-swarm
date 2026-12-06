@@ -13,12 +13,21 @@
 //!   release gate needs the Windows-target run of the leaf itself.
 //!
 //! It needs the Windows target of the toolchain image and fails without it.
+//!
+//! The macOS leaf `pigeon-darwin` (ADR 0004 section 15) has the same twin: its tables from
+//! `crates/darwin/Cargo.toml`, a `cfg(target_os = "macos")` module, the `aarch64-apple-darwin`
+//! target (also in the image).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
+const MACOS_TARGET: &str = "aarch64-apple-darwin";
+const WIN32_MANIFEST: &str = "crates/win32/Cargo.toml";
+const DARWIN_MANIFEST: &str = "crates/darwin/Cargo.toml";
+const WINDOWS_CFG: &str = "windows";
+const MACOS_CFG: &str = "target_os = \"macos\"";
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -46,9 +55,9 @@ fn every_cargo_command_of_the_probe_drops_the_clippy_configuration_directory() {
 
 /// The `[lints.*]` tables of the leaf manifest, verbatim: from `[lints.rust]` up to the first
 /// table that is not a lints table.
-fn leaf_lint_tables() -> String {
-    let manifest = fs::read_to_string(repository_root().join("crates/win32/Cargo.toml"))
-        .expect("leaf manifest");
+fn leaf_lint_tables(leaf_manifest: &str) -> String {
+    let manifest =
+        fs::read_to_string(repository_root().join(leaf_manifest)).expect("leaf manifest");
     let start = manifest
         .find("[lints.rust]")
         .expect("the leaf manifest has [lints.rust]");
@@ -100,14 +109,29 @@ const PLANTED: &str = r"    /// No comment on the block.
 
 /// The probe crate: a `cfg(windows)` module that opts in like the leaf's `mod sys`.
 fn probe_source(functions: &str) -> String {
+    probe_source_under(WINDOWS_CFG, functions)
+}
+
+/// The probe crate with its module under `cfg(<cfg>)`.
+fn probe_source_under(cfg: &str, functions: &str) -> String {
     format!(
-        "//! Probe.\n/// The Windows half.\n#[cfg(windows)]\n#[allow(unsafe_code, reason = \"the leaf opts in the same way\")]\npub mod sys {{\n{functions}}}\n"
+        "//! Probe.\n/// The platform half.\n#[cfg({cfg})]\n#[allow(unsafe_code, reason = \"the leaf opts in the same way\")]\npub mod sys {{\n{functions}}}\n"
     )
 }
 
 /// `cargo clippy` of a probe with `source`; `target` is passed when given. Returns
 /// (success, stderr).
 fn clippy_probe(label: &str, source: &str, target: Option<&str>) -> (bool, String) {
+    clippy_leaf_probe(WIN32_MANIFEST, label, source, target)
+}
+
+/// [`clippy_probe`] with the lints tables of the leaf at `leaf_manifest`.
+fn clippy_leaf_probe(
+    leaf_manifest: &str,
+    label: &str,
+    source: &str,
+    target: Option<&str>,
+) -> (bool, String) {
     let probe = std::env::temp_dir().join(format!(
         "pigeon-guards-leaf-lints-{}-{label}",
         std::process::id()
@@ -118,7 +142,7 @@ fn clippy_probe(label: &str, source: &str, target: Option<&str>) -> (bool, Strin
         probe.join("Cargo.toml"),
         format!(
             "[package]\nname = \"probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n{}\n[workspace]\n",
-            leaf_lint_tables()
+            leaf_lint_tables(leaf_manifest)
         ),
     )
     .expect("write manifest");
@@ -182,5 +206,55 @@ fn the_planted_probe_is_clean_for_the_host_target_so_the_windows_run_is_needed()
     assert!(
         success,
         "a host run reached the Windows half; update ADR 0004 section 11:\n{stderr}"
+    );
+}
+
+#[test]
+fn the_two_unsafe_lints_fire_once_each_on_the_macos_half_of_the_darwin_leaf() {
+    let (success, stderr) = clippy_leaf_probe(
+        DARWIN_MANIFEST,
+        "darwin-planted",
+        &probe_source_under(MACOS_CFG, &format!("{DOCUMENTED}\n{PLANTED}")),
+        Some(MACOS_TARGET),
+    );
+    assert!(!success, "the planted probe compiled clean:\n{stderr}");
+    assert_eq!(
+        stderr
+            .matches("unsafe block missing a safety comment")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr
+            .matches("unsafe operations, expected only one")
+            .count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_documented_block_with_one_operation_is_clean_on_the_macos_target() {
+    let (success, stderr) = clippy_leaf_probe(
+        DARWIN_MANIFEST,
+        "darwin-clean",
+        &probe_source_under(MACOS_CFG, DOCUMENTED),
+        Some(MACOS_TARGET),
+    );
+    assert!(success, "the documented probe was refused:\n{stderr}");
+}
+
+#[test]
+fn the_planted_macos_probe_is_clean_for_the_linux_host_so_the_macos_run_is_needed() {
+    let (success, stderr) = clippy_leaf_probe(
+        DARWIN_MANIFEST,
+        "darwin-host",
+        &probe_source_under(MACOS_CFG, &format!("{DOCUMENTED}\n{PLANTED}")),
+        None,
+    );
+    assert!(
+        success,
+        "a host run reached the macOS half; update ADR 0004 section 15:\n{stderr}"
     );
 }

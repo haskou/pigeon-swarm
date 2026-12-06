@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Every path the `file-bans` member of workspace/ plants exactly once in `src/forms.rs`
-# the 31 forms of the
-# file bans block and the 4 of the attempt bans block that tools/guards/tests/clippy_bans.rs reads
-# from the real sdk configuration file. The test compares the union of both blocks, this
+# Every path the `file-bans` member of workspace/ plants exactly once in `src/forms.rs`:
+# the 32 forms of the file bans block and the 5 of the attempt bans block that
+# tools/guards/tests/clippy_bans.rs reads from the real sdk configuration file. The test compares the union of both blocks, this
 # file and the hits in both directions. One path per line, in block order.
 std::fs::write
 std::fs::remove_file
@@ -35,6 +34,7 @@ pigeon_platform::key_files::SiblingFile::suffix
 pigeon_platform::profile_lock::ProfileLock::staging_promotion
 pigeon_platform::key_files::promote_staging
 pigeon_store::database::Database::create
+pigeon_store::database::Database::open
 pigeon_platform::key_files::record_attempt
 pigeon_platform::key_files::retire_attempts
 pigeon_platform::key_files::record_superseded_name

@@ -38,10 +38,17 @@ pub(super) fn unlock(
     key_file: &KeyFile,
     locator: Option<&Locator>,
     typed: &str,
+    #[cfg_attr(
+        not(test),
+        expect(
+            unused_variables,
+            reason = "only the test handle without a lock opens the database at the spelled path"
+        )
+    )]
     database_path: &Path,
     environment: &Environment,
 ) -> Result<OpenedKeyFile, ProfileError> {
-    report_widened_modes(files, key_file.factor_kind());
+    report_widened_modes(files, key_file.factor_kind())?;
     let password = Password::for_unlock(typed)?;
     let unlocked = unlock_root_key(
         key_file,
@@ -51,11 +58,10 @@ pub(super) fn unlock(
         environment,
     )?;
     // The password opened the key file: only now is a wider mode found at
-    // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
-    // the unlock (the file holds no secret) and is retried at the next start.
-    if let Err(error) = files.restrict_to_owner(key_file.factor_kind()) {
-        tracing::warn!(error = %chain_text(&error), "the key files could not be set back to owner-only");
-    }
+    // read set back to 0600 (ADR 0008 section 2.10). A file that cannot be set
+    // back stays readable by others, so the unlock fails (fail closed): nothing
+    // is opened past a file of the profile that may be shared.
+    files.restrict_to_owner(key_file.factor_kind())?;
     let token = unlocked.kind();
     #[expect(
         clippy::disallowed_methods,
@@ -77,7 +83,20 @@ pub(super) fn unlock(
         HeldLock::Shared {} => {}
     }
     let database_key: DatabaseKey = open_database_key(&root_key, &key_file.database_key)?;
-    let database = Database::open(database_path, &database_key)?;
+    // At the canonical path the lock judged, never at the spelling (a link in
+    // it is resolved again by `SQLite`): `KeyFiles::open_database`.
+    let database = match lock {
+        HeldLock::Held(held) => files.open_database(held, &database_key)?,
+        #[cfg(test)]
+        HeldLock::Shared {} => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the shared handle of the tests holds no profile lock of its own: the handle that holds it opened this database first"
+            )]
+            let shared = Database::open(database_path, &database_key);
+            shared?
+        }
+    };
     Ok((root_key, database, token))
 }
 
@@ -104,24 +123,26 @@ pub(super) fn remove_other_locators(
     }
 }
 
-/// Reports each key file of `kind` whose mode is wider than owner-only, once
-/// per read. The read is not refused: the file holds no secret, and the mode is
-/// set back after a successful unlock (ADR 0008 section 2.10, "reported, not
-/// refused"). A mode that cannot be read is skipped. Only the path and error
-/// are logged.
-fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
+/// Reports each key file of `kind`, and the database, whose mode bits are
+/// wider than owner-only, once per read, before the password is derived. Wide
+/// bits are not refused: the file holds no secret, and the mode is set back
+/// after a successful unlock (ADR 0008 section 2.10, "reported, not refused").
+/// Anything else is a refusal (fail closed): a volume that keeps no owner, an
+/// access control entry that may grant access (macOS), a mode that cannot be
+/// read. Only the path is logged.
+///
+/// # Errors
+///
+/// `ProfileError::Store` with the first refusal, in the order of
+/// `KeyFiles::owner_only_modes`.
+fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) -> Result<(), ProfileError> {
     for (reported, owner_only) in files.owner_only_modes(kind) {
-        match owner_only {
-            Ok(true) => {}
-            Ok(false) => tracing::warn!(
+        if !owner_only? {
+            tracing::warn!(
                 file = %reported,
-                "a key file is readable beyond its owner; it is set back to 0600 after a successful unlock"
-            ),
-            Err(error) => tracing::warn!(
-                file = %reported,
-                error = %chain_text(&error),
-                "the mode of a key file could not be read; the unlock goes on and the next start checks it again"
-            ),
+                "a key file or the database is readable beyond its owner; it is set back to owner-only after a successful unlock"
+            );
         }
     }
+    Ok(())
 }

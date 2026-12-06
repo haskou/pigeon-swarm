@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `test-support` features of `pigeon-platform`, `pigeon-crypto` and
-//! `pigeon-sdk` ([`Rule::PlatformTestSupport`], [`Rule::CryptoTestSupport`],
-//! [`Rule::SdkTestSupport`]).
+//! The `test-support` features of `pigeon-platform`, `pigeon-crypto`,
+//! `pigeon-sdk` and `pigeon-darwin` ([`Rule::PlatformTestSupport`],
+//! [`Rule::CryptoTestSupport`], [`Rule::SdkTestSupport`],
+//! [`Rule::DarwinTestSupport`]).
 //!
 //! `pigeon-platform` exposes its test doubles (`FixedClock`, `ManualClock`),
 //! `pigeon-crypto` its test-only constructors
 //! (`TemporaryIdentity::generate_with_registration_id`) and `pigeon-sdk` the
 //! device-key accessor of its integration tests (`Profile::device_key_for_test`)
+//! and `pigeon-darwin` the attacher of the attach tests (`test_support::try_attach`)
 //! behind a `test-support` feature. A product build must never compile them, so
 //! the feature may be enabled from `[dev-dependencies]` only.
 //!
@@ -47,7 +49,7 @@ pub(crate) struct Guarded {
 }
 
 /// The guarded crates: the platform test doubles, the crypto test-only
-/// constructors and the sdk device-key accessor.
+/// constructors, the sdk device-key accessor and the darwin attacher.
 const GUARDED: &[Guarded] = &[
     Guarded {
         crate_name: rules::PLATFORM_CRATE,
@@ -63,6 +65,11 @@ const GUARDED: &[Guarded] = &[
         crate_name: rules::SDK_CRATE,
         rule: Rule::SdkTestSupport,
         exposes: "the device-key accessor",
+    },
+    Guarded {
+        crate_name: rules::DARWIN_CRATE,
+        rule: Rule::DarwinTestSupport,
+        exposes: "the attacher of the attach tests",
     },
 ];
 

@@ -4,10 +4,11 @@
 //! Reads `cargo metadata --no-deps` and `Cargo.lock` for one workspace and
 //! reports the rules below. The dependency-policy rules (direction, dev-only edges, path and
 //! local packages, crypto and codec libraries, the `rand` series, renames, target-specific
-//! dependencies, the transitive toolkit walk, the manifest lints of the Win32 leaf and the cargo
+//! dependencies, the transitive toolkit walk, the manifest lints of the two unsafe leaves and the cargo
 //! configuration of the tree) are `metadata_check.py` of this crate, which the binary runs after
 //! these rules (ADR 0004 sections 3, 6, 9, 11); cargo-deny holds the rest (`deny.toml`).
-//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform` and `pigeon-win32`, a
+//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform`, `pigeon-win32` and
+//!   `pigeon-darwin`, a
 //!   platform `cfg` in its Rust sources or a build script that reads the target platform or
 //!   emits `rustc-cfg` (the target-specific dependencies of the manifest are the metadata check);
 //! - [`Rule::PlatformTestSupport`]: a `pigeon-platform` entry that enables
@@ -21,6 +22,10 @@
 //!   `test-support` feature (the device-key accessor of the integration
 //!   tests) in any kind but `[dev-dependencies]`, by the same four ways, see
 //!   [`testsupport`];
+//! - [`Rule::DarwinTestSupport`]: a `pigeon-darwin` entry that enables its
+//!   `test-support` feature (the attacher and the port-guard violation of the
+//!   attach tests) in any kind but `[dev-dependencies]`, by the same four ways,
+//!   see [`testsupport`];
 //! - [`Rule::SecurityRandom`]: in every crate, `pigeon-crypto` included,
 //!   non-test code that draws from `ThreadRng` (`rand::rng()`,
 //!   `rand::random()`, `ThreadRng`, …), or from `SmallRng`, `Xoshiro*` or a

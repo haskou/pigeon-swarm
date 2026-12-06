@@ -31,8 +31,10 @@ mod tests;
 ///
 /// # Errors
 ///
-/// [`RecordAttemptError::WrongTarget`] or [`RecordAttemptError::Malformed`] (a name
-/// of 0 or more than 4096 bytes) before any I/O; [`RecordAttemptError::Malformed`]
+/// [`RecordAttemptError::WrongTarget`] before any I/O; [`RecordAttemptError::Io`] of
+/// kind `PermissionDenied` when the profile directory is no longer the one the lock
+/// judged, and [`RecordAttemptError::Malformed`] (a name of 0 or more than 4096
+/// bytes), both before the list is read; [`RecordAttemptError::Malformed`]
 /// for a list that is not canonical or above the cap and [`RecordAttemptError::Full`]
 /// for a new name in a full list, the file byte-equal; [`RecordAttemptError::Io`]
 /// when the read or the atomic write failed, the file then unchanged. Never
@@ -42,7 +44,7 @@ pub fn record_superseded_name(
     name: &KeyLocator,
 ) -> Result<(), RecordAttemptError> {
     let (_lock, path) = target
-        .into_attempt_list()
+        .into_attempt_list()?
         .ok_or(RecordAttemptError::WrongTarget)?;
     if !is_a_valid_name_length(name.bytes().len()) {
         return Err(RecordAttemptError::Malformed);

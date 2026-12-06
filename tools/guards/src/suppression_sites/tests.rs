@@ -19,10 +19,10 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 97);
+    assert_eq!(table.rows.len(), 98);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        174
+        176
     );
     assert_eq!(table.gated.len(), 2);
 }

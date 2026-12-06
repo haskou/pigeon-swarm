@@ -1248,7 +1248,7 @@ python3 -I crates/crypto/tests/vectors/safety_number_oracle.py crates/crypto/tes
 
 `crates/crypto` tests, with real libsignal and real SHA-512 and no mocks: the vectors from both sides, any change of either classical key or of either PQ key changes the number, the 12-group form, the typed comparison with its bypass cases, that the only entry takes two `AccountKeys` (`work_count`, feature `test-support`) and the exact hashed byte count of one number.
 
-### 2.12 Process hardening: why `RLIMIT_CORE = 0` is not enough on Linux (2.7.2 item 4)
+### 2.12 Process hardening: why `RLIMIT_CORE = 0` is not enough on Linux and macOS (2.7.2 item 4)
 
 The code is `crates/platform/src/hardening.rs`. Its module doc keeps the contract (the table of what the hardening does on each admitted platform); this section holds the reasons.
 
@@ -1267,7 +1267,18 @@ Known limits, none of which `harden_process` can fix:
 - **Credential changes and setuid programs reset it.** `setuid`/`setgid` family calls and executing a set-user-ID program reset `dumpable` to the value of `/proc/sys/fs/suid_dumpable`. With `suid_dumpable = 2` ("suidsafe") the kernel then dumps the process, readable by root only, even though it was non-dumpable before; with `0` (the default) it stays off. So call `harden_process` *after* any credential change. A host with `suid_dumpable = 2` is an administrator's choice and is outside `harden_process`; the call is idempotent so it can be repeated.
 - A process killed by `SIGKILL` (for example the OOM killer) never dumps core anyway, and swap or hibernation images are not core dumps (they are covered by locked allocation, section 2.7 rule 11).
 
-The `platform` crate keeps `unsafe_code = "forbid"`: both system calls go through `rustix`, whose `setrlimit` and `prctl` wrappers are safe functions.
+**Why `RLIMIT_CORE = 0` is not enough on macOS either.** macOS keeps no `PR_SET_DUMPABLE`. A same-user process reaches the memory of another by two routes, and the core limit governs neither: `ptrace` (a debugger attach), and the task port (`task_for_pid` plus `mach_vm_read`, no `ptrace`), which a process with the debugger entitlement gets once the user has authenticated the `system.privilege.taskport` right (shared, cached for 10 hours) or turned on Developer Mode. A crash also writes a report through ReportCrash, and a guard exception is a crash of its own class. So on macOS `harden_process`, in this order (`crates/platform/src/hardening/darwin.rs`, the system calls in the unsafe leaf `pigeon-darwin`, ADR 0004 section 15):
+
+1. refuses unless the running binary is signed with the hardened runtime and without `get-task-allow` (`csops(CS_OPS_STATUS)`: `CS_RUNTIME` set, `CS_GET_TASK_ALLOW` clear), with `HardenError::NotHardenedRuntime`. The hardened runtime is what closes the task-port route to an unentitled or entitled debugger;
+2. refuses unless System Integrity Protection is in its default state (`csr_get_active_config() == 0`), with `HardenError::DebuggingNotRestricted`: with `csrutil disable` or `csrutil enable --without debug` an entitled debugger may take the task port of a hardened process too. Both refusals come first, so a refused build changes nothing and exits before it holds a secret;
+3. sets `RLIMIT_CORE` to zero, soft and hard;
+4. `ptrace(PT_DENY_ATTACH)`: an attacher gets `EBUSY` and a `SIGSEGV` (measured on macOS 27.2);
+5. a handler for every fatal signal of `sigaction(2)` (`SIGQUIT`, `SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGEMT`, `SIGFPE`, `SIGBUS`, `SIGSEGV`, `SIGSYS`) that calls `_exit(128 + signal)`, so the kernel never ends the process by the signal and ReportCrash writes no report with its registers or memory;
+6. a task exception port for `EXC_GUARD` whose listener thread calls `_exit(137)`, so a guard exception ends the process before a report is written.
+
+Every macOS binary that holds secrets must therefore be signed `codesign --force -s - -o runtime` (ad hoc, no identity, no entitlement; `docs/dev.md`, "Native macOS run"), and a Mac with customised SIP refuses to run. A process that is already traced when it calls `PT_DENY_ATTACH` exits with status 45 (`ENOTSUP`): a binary started under `lldb` ends at `harden_process`. Not core-dump class, left as is: Jetsam reports (a process list), spin and hang reports, and `EXC_RESOURCE` diagnostics (code addresses, no memory). The closure of the task-port route against an entitled debugger is refused in code by steps 1 and 2; its proof by hand (an entitled attacher refused by a hardened target) needs the user at the machine and is still open, and macOS stays outside the admitted targets until it is done (ADR 0004 section 13.5).
+
+The `platform` crate keeps `unsafe_code = "forbid"`: on Linux both system calls go through `rustix`, whose `setrlimit` and `prctl` wrappers are safe functions, and on macOS the calls without a safe wrapper go through `pigeon-darwin`.
 
 ### 2.13 Secret input and output on the terminal (2.7.2 invariants 1 and 3)
 

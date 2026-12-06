@@ -4,7 +4,8 @@
 //! of ADR 0021 section 2.14 ("Memory bound of `/pigeon/mailbox/1`"). Not run with
 //! the suite (hundreds of connections and thousands of streams): run on demand, in
 //! release, on the machine whose figures the ADR names:
-//! `./dev cargo test --release -p pigeon-node --test integration -- rss_ --ignored --nocapture`
+//! `./dev env TMPDIR=/tmp-tests cargo test --release -p pigeon-node --test integration -- rss_ --ignored --nocapture`
+//! (the data directory of the node must be on a tmpfs or a local disk, not on the overlay `/tmp`)
 //!
 //! The figure is the peak (`VmHWM`) of the node, read from `/proc/<pid>/status`; a
 //! missing line fails the test, so it never passes without a number. The tests that

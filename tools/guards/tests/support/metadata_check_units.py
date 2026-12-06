@@ -104,10 +104,11 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_fifteen_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12).
-        self.assertEqual(len(m.ALLOWED_EDGES), 15)
-        for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
+    def test_the_table_has_the_sixteen_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12),
+        # `darwin` (section 15).
+        self.assertEqual(len(m.ALLOWED_EDGES), 16)
+        for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32", "pigeon-darwin"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
     def test_the_graph_is_acyclic(self):
@@ -143,8 +144,8 @@ class Graph(unittest.TestCase):
         self.assertEqual(m.ALLOWED_EDGES["pigeon-proto"], [])
 
     def test_platform_is_a_leaf_so_crypto_to_platform_closes_no_cycle(self):
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], ["pigeon-win32"])
-        self.assertEqual(self.closure("pigeon-platform"), {"pigeon-win32"})
+        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], ["pigeon-win32", "pigeon-darwin"])
+        self.assertEqual(self.closure("pigeon-platform"), {"pigeon-win32", "pigeon-darwin"})
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):
@@ -168,6 +169,17 @@ class Graph(unittest.TestCase):
         for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
             self.assertIn("pigeon-win32", self.closure(crate), crate)
             self.assertNotIn("pigeon-win32", m.ALLOWED_EDGES[crate])
+
+
+    def test_darwin_is_a_leaf_that_only_platform_depends_on(self):
+        # ADR 0004 section 15: no edge out of `darwin`; every other crate reaches it only through `platform`.
+        self.assertEqual(m.ALLOWED_EDGES["pigeon-darwin"], [])
+        self.assertEqual(self.dependants("pigeon-darwin"), ["pigeon-platform"])
+        for crate in ("pigeon-proto", "pigeon-image", "pigeon-darwin", "pigeon-net"):
+            self.assertNotIn("pigeon-darwin", self.closure(crate), crate)
+        for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
+            self.assertIn("pigeon-darwin", self.closure(crate), crate)
+            self.assertNotIn("pigeon-darwin", m.ALLOWED_EDGES[crate])
 
     def test_new_device_names_no_store_and_no_platform_and_only_sdk_names_it(self):
         # ADR 0004 section 12: no edge to `store` or `platform`, no `store` in its closure, one edge in (from `sdk`).

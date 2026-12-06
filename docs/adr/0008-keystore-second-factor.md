@@ -871,7 +871,13 @@ here.
   the file that differs from the name. No locator for the header's kind, a mismatch, an oversized or truncated
   file or an unknown format version is key loss of ADR 0008 §2.3 rule 1 (the factor cannot be produced), and like every
   failure it deletes nothing. A wider mode found at read is not refused (the file is not secret): it is reported
-  once, and tightened back to 0600 only after a successful unlock.
+  once, and tightened back to 0600 only after a successful unlock. Only wide mode bits are reported: the reader
+  opens the file without following a link and judges the descriptor it reads (`key_files/read.rs`: a regular file,
+  a volume that keeps owners, on macOS no "allow" entry), and any refusal fails the read and the unlock; a mode
+  that cannot be judged, an "allow" entry on the database, or a set-back that fails refuses the unlock too (fail
+  closed: a copy of the key file is an offline password-guessing target, threat model section 2.16). The files
+  judged and set back this way are the key file, the locator of the kind, the database, a rollback journal left
+  beside it and the attempt list (`KeyFiles::owner_only_modes` of `pigeon-store`); an absent one is left out.
 - **Changing the kind** (an explicit re-wrap, section 2.9 rule 3), in this order: (1) create the new key and write the
   new kind's locator (atomic, durable); (2) write the new wrap whose header names the new kind (the atomic replace
   of ADR 0002 section 2.5.1, durable); (3) only then remove the old kind's locator, and the old T1 item or hardware key
@@ -1373,6 +1379,199 @@ a file of the user, is skipped and never touched), synced, renamed over the
 file, and the directory is synced. A replace whose file sync or rename fails
 removes that temporary again (the barrier does, while the name is still its
 own); nothing else beside the file is created or removed.
+
+**Module notes: `crates/platform/src/key_files/volume.rs`.**
+
+Whether the volume of a file keeps the owner of its files.
+
+The permission bits prove "owner-only" only where the volume keeps an owner.
+The Apple kernel can mount a volume with the flag `MNT_IGNORE_OWNERSHIP`
+(`noowners` in `mount(8)`): a disk image, an external drive whose owners are
+not turned on, every FAT and exFAT volume. On such a volume every local user
+is reported as the owner of every file, so mode 0600 keeps nobody out while
+the bits still read 0600. Measured on macOS 27.2 on an APFS and an exFAT disk
+image: before this module the owner-only check answered `true` there and a
+profile lock, a key file and a database file were created.
+
+On an Apple target the module reads the mount flags with `statfs` (a path) or
+`fstatfs` (an open file) through `rustix`, with no `unsafe` and no new crate,
+and answers `io::ErrorKind::Unsupported` when the flag is set: never `true`,
+never success, like `off_unix`. A flag word that cannot be read is an error
+too. Six places ask it:
+
+- `ProfileLock::acquire` asks the directory before it creates the sidecar and
+  the open sidecar after, so no profile is created or opened on such a volume
+  (every key-file mutation is bound to that lock);
+- `create_new_private` (the database file of the store) asks the directory
+  before it creates anything;
+- `is_owner_only` and `file_is_owner_only` ask only when the bits say yes, so
+  a wide file is still reported as wide. `is_owner_only` refuses a path that
+  names no regular file (a FIFO, a socket, a device) before it asks, on every
+  unix target (`InvalidInput`); `file_is_owner_only` on an open pipe (which
+  has no volume, and mode 0660 on macOS) answers `false` by its bits;
+- `restrict_to_owner` asks before it changes a mode;
+- `read_bounded` (`key_files/read.rs`), the one read of a key file, a locator
+  and the attempt list, asks the descriptor it opened (never through a link,
+  `O_NOFOLLOW`, and never blocking on a FIFO) before it reads a byte: it
+  judges, in order, a regular file, its volume and (macOS) its access control
+  list (next note), and a refusal fails the read, so the unlock, a first run
+  and `Profile::exists_in` fail with it;
+- `check_profile_directory` asks the directory of the database, with the
+  directory rule (`key_files/directory.rs`), before a first run or
+  `Profile::exists_in` reads any file (`KeyFiles::check_profile_directory`
+  of the store, called by the SDK).
+
+A file the user names (`user_file.rs`, a contact card) is no secret and is
+still written on such a volume. A volume without `MNT_LOCAL` (an SMB, AFP or
+NFS share) is refused the same way on an Apple target. The two flags are not
+enough on their own: a user-space file system (FSKit) can set `MNT_LOCAL`, and
+a disk image a user attached with `hdiutil attach -owners on` keeps owners and
+is local, while the user who attached it can read every block of its file.
+So an Apple target also refuses a volume whose type (`f_fstypename`) is not
+`apfs` or `hfs`, a volume whose `f_owner` is not root (attached by a user),
+and a volume whose source (`f_mntfromname`) is not on the whole disk of the
+volume of `/` (an external disk, a disk image, any other `/dev/diskN`). The
+judge is pure over the four fields (`refuse_apple_volume` in
+`key_files/volume.rs`) and tested on every host; a test on a macOS host attaches
+a real disk image with its owners on and expects the refusal (ignored by
+default: it runs `hdiutil`).
+
+Linux has no such flag, and a network share (NFS, SMB, CIFS), a user-space
+file system (FUSE, virtiofs) or a share of a virtual machine host (9p, the
+`fakeowner` host share of Docker Desktop) shows mode bits that a server or a
+daemon need not follow. So on Linux the same six places ask two gates, and
+both must pass, for the open file and for a path (module
+`key_files/volume/linux.rs`; a path is read `statx`, `statfs`, `statx`, and
+the two `statx` must name one file, or the answer is a refusal):
+
+1. the name gate: the mount of the file is found in `/proc/self/mountinfo` by
+   its mount id (`statx` with `STATX_MNT_ID`; on a kernel before 5.8, by the
+   device number of field 3), and the type after the ` - ` separator must be
+   one of ext2, ext3, ext4, xfs, btrfs, bcachefs and tmpfs. No entry, entries
+   that disagree (on the type, the source or whether the mount is idmapped),
+   or a table that cannot be read or parsed is a refusal, and so is an
+   idmapped mount (the option `idmapped` in field 6): its owners are mapped
+   through a user namespace, so the owner shown is not the owner on disk;
+2. the magic gate: `f_type` of `statfs` or `fstatfs` must be the magic of that
+   type (`0xEF53`, `0x58465342`, `0x9123683E`, `0xCA451A4E`, `0x01021994`),
+   compared as the unsigned bits of the word at its native width. A 9p share
+   passes the `f_type` of the host's volume (ext4 shows ext4), so the type
+   word alone is no answer.
+
+Overlayfs (a layer can be a network or virtual machine share), ZFS (an `acltype=nfsv4`
+access control list can grant read through an inherited entry on a 0600 file)
+and f2fs (its extra devices are not judged here) are refused. Then the devices that hold the bytes of the volume are
+judged: tmpfs has none; ext2/3/4 and xfs the device of field 3; btrfs every
+member of its file system (`/sys/fs/btrfs/<uuid>/devices`); bcachefs every
+member its source names. A partition is followed to its disk and a stacked
+device (device mapper, md) to each device below it (`slaves`), at most eight
+levels deep. Refused, because the bytes could sit on a device nothing shows:
+an ext3/ext4 without an internal journal (no `/proc/fs/jbd2/<device>-<inode>`)
+and an xfs with `logdev=` or `rtdev=`; every loop device (major 7, or a device
+whose sysfs entry has a `loop` directory), whatever its backing file, and a
+partition or a stacked device over one: the text of `loop/backing_file` is a
+name another process can change after it is read, and the identity of the
+backing file is proven only by the `LOOP_GET_STATUS64` ioctl, which needs
+`unsafe` the crate forbids; a device sysfs does not show. Every other type, an unknown one included,
+is `io::ErrorKind::Unsupported` (fail closed). A raw block device (a local
+disk, a network block device, an iSCSI or cloud disk) is not judged: whoever
+reads its blocks is the attacker with the disk or a copy of it (threat model
+section 2.2), against whom the password key derivation protects. Decided
+2026-12-06 by the lead (the two gates, the pairs, the loop rule and the
+raw-block boundary), closing the open finding of the threat model, section
+2.16; the refusal of f2fs, the journal and xfs device rules, the btrfs and
+bcachefs members and the walk of partitions and stacked devices came in the
+same change and wait for the lead's review. The refusal of every loop device
+(in place of the judgement of its backing file), the refusal of an idmapped
+mount and the type, owner and disk clauses of an Apple target came in the fix
+round of 2026-12-06 and wait for the lead's review too.
+The other targets ask nothing: no build for them opens a profile
+(`target_gate`). The data directory of the node asks the same gates on its
+open descriptor, and the volume of the parent before it creates the directory
+(ADR 0004 section 13.6, `data_dir.rs`).
+
+An access control list is not in the mount flags: a read right that an
+`allow` entry of a macOS ACL gives another user is judged by the module
+`key_files/acl.rs` (next note), through the unsafe leaf `pigeon-darwin`
+(ADR 0004 section 15). Before it, a 0600 file with `group:everyone inherited
+allow read` answered owner-only (measured on macOS 27.2).
+Tests: the predicate over the flag word on every host; the parser of the
+mount table (real lines: 9p, virtiofs, `fakeowner`, overlay, FUSE, tmpfs, ext4,
+btrfs on an anonymous device, optional fields, an empty source, malformed and
+duplicate entries, a table up to its 16 MiB cap and one byte over), the pairs
+of name and magic (a type off the list with the magic of ext4, a listed type
+with another magic, the type word zero-extended at its width), the key of the
+mount and the judgement of the devices (a loop device refused by major and by
+its sysfs entry, a partition and a stacked device over one, partition,
+stacked device, btrfs and bcachefs members, the ext4 journal and the xfs log
+and realtime device, the depth bound) over a table and over a sysfs and procfs
+tree the test builds, on every host; the real read of a volume that keeps its
+owners on an Apple host (and a pipe and a missing path, which have no volume,
+are errors, not passes), and on a Linux host of the temporary directory
+(passes), of `/proc` (refused, also through every caller: the two checks,
+`restrict_to_owner`, `create_new_private`, `check_profile_directory`, the
+profile lock and `read_bounded` of `/proc/self/environ`, a 0400 regular file,
+with a tmpfs file as the control) and of a real tmpfs file under a mount table
+that names another type (refused); the data directory of the node on `/proc`
+(refused at start and in `health`, and nothing created below it), on a tmpfs
+(`/dev/shm`, accepted), the parent asked only for a missing directory, a link
+entry (refused, never followed), and an entry on another device (refused, a
+pure case). No test mounts a volume, so
+the refusal on a real `noowners` volume is checked by hand (`docs/dev.md`,
+"Native macOS run"), and the node in its container was run by hand on
+2026-12-06 (a named volume and a tmpfs on `/data` accepted, a macOS host
+directory, `fakeowner`, and the overlay `/tmp` refused).
+
+**Module notes: `crates/platform/src/key_files/acl.rs`.**
+
+The extended access control list of a profile file and of its directory (macOS).
+
+On macOS the mode bits do not decide access alone: an "allow" entry of the
+extended list grants what it names whatever the bits say, and a file created
+in a directory whose list has an inheritable entry carries a copy of it from
+its first moment (measured on macOS 27.2: a 0600 file created in a directory
+with `everyone allow read,file_inherit` is readable by every user). `SQLite`
+creates its `-journal` itself and gets the same entry. So, on macOS:
+
+1. a file is owner-only only when, besides the bits and a volume that keeps
+   owners, the list of the OPEN file has no "allow" entry and no entry of an
+   unknown kind; a list that cannot be read is an error, never "owner-only".
+   `is_owner_only` opens the path once (a path that names no regular file is
+   refused before the open, so a FIFO never blocks) and judges list, bits and
+   volume on that one descriptor: an "allow" entry is a refusal
+   (`PermissionDenied`), not `false`, which names wide bits only.
+   `read_bounded` judges the list of the descriptor it reads and refuses an
+   "allow" entry the same way, so no key file, locator or attempt list is read
+   past one and the unlock fails until the entry is removed (`chmod -N`);
+   `file_is_owner_only` (the password file of the CLI) still answers `false`;
+2. the directory a profile file is created in, and every directory above it,
+   must have no such entry either (judged on an open descriptor of each
+   directory, `key_files/directory.rs`): `create_new_private`, the lock
+   sidecar, and the first run of the SDK before any seed is shown and
+   `Profile::exists_in` before it reads a file
+   (`key_files::check_profile_directory`). An entry that never arrives needs no
+   removal, and no file `SQLite` creates inherits one. A "deny" entry (a stock
+   home carries `everyone deny delete`) is accepted;
+3. every file the platform creates exclusively, and the lock sidecar, loses
+   every entry right after the open, and a list that is still there then is an
+   error (the new file is removed): defence in depth for an entry added to the
+   directory after the check (only the owner or root can) and for an inherited
+   "deny" entry that would lock the owner out. `restrict_to_owner` clears the
+   list too and judges again; a profile file that carries an "allow" entry is
+   not tightened at an unlock but refused before it (point 1).
+
+The refusal of a directory is one fixed line with no path: "the directory
+gives another user access through an access control entry (`ls -le` shows
+it, `chmod -N` removes it)". Linux and Android keep no list beside the bits
+that a 0600 file could widen (a POSIX list is masked by the group bits, which
+0600 clears): the checks answer "nothing granted" there. Every other unix
+target answers `Unsupported` (fail closed). Off unix module `off_unix` judges
+first and these checks add nothing.
+Tests: the pure refusals on every host; on a macOS host every planted entry is
+planted with `/bin/chmod +a` and proved by a control (`ls -le`) first, so a
+check that always answers "nothing" fails, and the read of a key file with an
+"allow" entry is refused after a control read; the private bodies are called
+directly, so they run with the target gate closed.
 
 **Module notes: `crates/platform/src/keystore.rs`.**
 

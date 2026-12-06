@@ -103,8 +103,10 @@ fn tier_of(
     }
 }
 
-/// The checks of [`Profile::check_new_in`]: a target the platform admits, no
-/// profile or database file at `database_path`, a password that can be set,
+/// The checks of [`Profile::check_new_in`]: a target the platform admits, a
+/// directory that can hold owner-only files (`KeyFiles::check_profile_directory`,
+/// before any file is read), no profile or database file at `database_path`,
+/// a password that can be set,
 /// then the selection (the store is asked `available` only). Takes no profile
 /// lock and removes nothing: a key file beside the staging database of its own
 /// creation is no profile here; the creation decides on its own read.
@@ -136,6 +138,11 @@ fn check_first_run_after(
     let _cleared = clearance.map_err(ProfileError::TargetRefused)?;
     let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, environment.kdf_cost())?;
+    // The directory must be able to hold owner-only files (a volume that keeps owners, a directory
+    // no other user can change and, on macOS, no access control entry that grants another user
+    // access), asked before any file of the profile is read and before anything is shown: the
+    // creation refuses such a directory too, but only after the seed was shown.
+    files.check_profile_directory()?;
     let leftover_key_file = matches!(
         files.find_incomplete_creation(),
         Ok(IncompleteCreation::KeyFileBesideItsStaging)

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-platform"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+# Forwards the attacher to every user of `fast`.
+fast = ["pigeon-darwin/test-support"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+pigeon-darwin = { path = "../darwin", features = ["test-support"] }
+
+# The dev edge of the attach tests; this entry must pass.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+pigeon-darwin = { path = "../darwin", features = ["test-support"] }

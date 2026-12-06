@@ -71,6 +71,8 @@ pub(super) fn create(
         root_key,
         database_key,
     } = write_new_key_files(files, lock, &password, seed, &records, environment)?;
-    let database = Database::open(database_path, &database_key)?;
+    // At the canonical path the lock judged, never at the spelling (a link in
+    // it is resolved again by `SQLite`).
+    let database = files.open_database(lock, &database_key)?;
     Ok((root_key, database))
 }

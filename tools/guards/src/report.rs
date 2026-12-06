@@ -9,7 +9,7 @@ use std::fmt;
 /// Which rule a violation breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// Platform `cfg` outside `pigeon-platform` and `pigeon-win32`.
+    /// Platform `cfg` outside `pigeon-platform`, `pigeon-win32` and `pigeon-darwin`.
     PlatformCfg,
     /// A reference the guard cannot place (an `include!` shape it cannot resolve, an `include*`
     /// built-in named without `!`), a target source outside the crate directory, a tracked
@@ -36,6 +36,11 @@ pub enum Rule {
     /// device signing key) is compiled through the `test-support` feature
     /// enabled outside `[dev-dependencies]`, so a product build would carry it.
     SdkTestSupport,
+    /// A `pigeon-darwin` test-only function (`test_support::try_attach`, a
+    /// `ptrace` attach, and the port-guard violation) is compiled through the
+    /// `test-support` feature enabled outside `[dev-dependencies]`, so a
+    /// product build would carry it.
+    DarwinTestSupport,
     /// The operating system's generator (`OsRng`, `SysRng`) named outside the
     /// draw sites ADR 0013 section 3.3 approves, or the `getrandom` crate
     /// named anywhere; see [`crate::drawsite`].
@@ -85,6 +90,7 @@ impl fmt::Display for Rule {
             Rule::PlatformTestSupport => "platform-test-support",
             Rule::CryptoTestSupport => "crypto-test-support",
             Rule::SdkTestSupport => "sdk-test-support",
+            Rule::DarwinTestSupport => "darwin-test-support",
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",
             Rule::MacroRng => "macro-rng",

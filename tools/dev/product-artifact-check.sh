@@ -42,7 +42,7 @@
 #           RUN is the checker `build --release -p <package>` then `&& install`,
 #           nothing else). A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/platform and crates/sdk is named in
+#           `test-support` in crates/crypto, crates/darwin, crates/platform and crates/sdk is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -159,6 +159,12 @@ PAC_MARKERS=(
     # `target_architecture` keep a symbol, so it carries `7denying` in its path; the
     # runner itself is generic and emits a symbol only in the crate that calls it.
     denying
+    # The attacher and the port-guard violation of `pigeon-darwin` (macOS only): its
+    # `test_support` functions and the `sys` bodies behind them, non-generic, so a symbol
+    # carries the name. No Linux artifact holds `pigeon-darwin`; a macOS product artifact
+    # check is a precondition of admitting macOS.
+    violate_a_port_guard
+    attach_and_detach
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -169,10 +175,15 @@ PAC_SYNC_EXCLUDED=(
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
     "set_bits:a private helper of set_permission_bits and private_tempdir, its name is too short to search without false hits"
     "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
+    "test_support:the module of pigeon-darwin, a name too generic to search; its functions are searched by violate_a_port_guard and attach_and_detach"
+    "PortOptions:a repr(C) struct of pigeon-darwin with no method, it emits no symbol"
+    "MPO_STRICT_CONTEXT_GUARD:a constant of pigeon-darwin, it emits no symbol"
+    "mach_port_construct:an extern declaration of a libSystem function, it defines no symbol and the system's own name would give false hits"
+    "mach_port_destroy:an extern declaration of a libSystem function, it defines no symbol and the system's own name would give false hits"
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/platform/src crates/sdk/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/darwin/src crates/platform/src crates/sdk/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -947,7 +958,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/platform && $crate != crates/sdk ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/darwin && $crate != crates/platform && $crate != crates/sdk ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

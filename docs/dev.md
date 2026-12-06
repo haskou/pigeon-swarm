@@ -47,8 +47,12 @@ What `./dev <cmd...>` does:
   The exit code of the command is the exit code of `./dev`.
 - Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The card-tier recipes `card-test`, `card-always-on` and `card-doc-readers` run nextest
   with `TMPDIR=/tmp-tests`, because fsync on the disk was most of the test time (730 tests: 83.6 s on disk, 22.1 s on
-  tmpfs). Mutant copies, target dirs, `just test` (the stage gate) and the `#[ignore]` measurements stay on disk.
-  An owner run can use it too: `./dev env TMPDIR=/tmp-tests cargo nextest run -p <crate>`.
+  tmpfs), and so does `just test` (the stage gate). The `/tmp` of the container is an overlay, which the volume rule of
+  the profile files and of the node data directory refuses (threat model section 2.16): a plain
+  `./dev cargo nextest run` that creates a profile or a data directory under `/tmp` fails. Run nextest as
+  `./dev env TMPDIR=/tmp-tests cargo nextest run -p <crate>`; an `#[ignore]` measurement that creates a profile or
+  starts the node (`memory_rss`, `history::unlock`) needs `TMPDIR=/tmp-tests` the same way. Mutant copies and target
+  dirs stay on disk.
 - Sets `CARGO_BUILD_JOBS=8` by default (16-thread, 32 GiB host). A session that
   runs several builds at once sets a lower value in its environment; override per
   call: `CARGO_BUILD_JOBS=2 ./dev cargo build` on a host with little memory.
@@ -275,7 +279,7 @@ stage alone while iterating:
 | --- | --- |
 | `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, which it reads as the tracked files of `git ls-files`: an untracked file is not scanned by a local `just guards`, and the gate tree is a checkout, so a file counts once it is tracked; then the file-size counter `tools/refactor/loc.py --limit 400 crates apps`, which prints a `WARNING` line for a non-test Rust file over 400 lines and never fails), `guards-keylint` (the key-type lint of `tools/guards/keylint`: a rustc driver that refuses libsignal key types outside `crates/crypto/src/keys`; it needs the derived analysis image: build it once on the host with `bash tools/guards/keylint/image.sh`, and `./dev` selects it and stops with that command when it is missing). `just ci` keeps it as its `guards` stage |
 | `./dev just guards-card` | The same families on the card tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red, and inside the keylint family its `selftest` and `audit` stages only when the changed files are their inputs ("Guard families on the card tier" below). The gate is `guards`, never this |
-| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
+| `./dev just clippy` | `-D warnings`, twelve plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`; `pigeon-darwin` on `aarch64-apple-darwin` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
 | `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
@@ -322,6 +326,7 @@ cargo llvm-cov clean --workspace || exit 1
 eval "$(cargo llvm-cov show-env --sh)"
 just node-prebuild || exit 1
 export PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+export TMPDIR=/tmp-tests
 status=0
 cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "not group(nested-cargo)" || status=$?
 cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "group(nested-cargo)" || status=$?
@@ -1225,6 +1230,145 @@ scope), so a test of a foreign target is type-checked and linted but never execu
 Another target needs a line in
 `tools/dev/Dockerfile` (a new image tag); never `rustup target add` in a run.
 
+## Native macOS run
+
+macOS is not an admitted target: a native macOS build refuses to create or open a profile
+(`target_gate`, [ADR 0004 section 13.5](adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph)).
+`./dev` is the route for every check on this page, and no CI job runs on macOS. A run by hand on
+a Mac shows only what the Linux image cannot execute: the tests of `pigeon-platform` that are
+compiled for an Apple target alone, which the `aarch64-apple-darwin` row of "Per-target checks"
+type-checks and never runs.
+
+Rules of a native run: the toolchain of `rust-toolchain.toml` through rustup, with
+`RUSTUP_AUTO_INSTALL=0`; `CARGO_TARGET_DIR` set to a directory outside the repository, so the tree
+stays without a `target` folder as it does under `./dev`; one package per run (`-p`), never
+`--workspace`.
+
+```sh
+export CARGO_TARGET_DIR="$HOME/Library/Caches/pigeon-swarm-target" RUSTUP_AUTO_INSTALL=0
+cargo clippy -p pigeon-platform -p pigeon-darwin --all-targets --locked -- -D warnings
+cargo test -p pigeon-darwin --locked --no-fail-fast
+cargo test -p pigeon-platform --locked --lib --no-fail-fast
+```
+
+What the test run shows today (2026-12-06, macOS 27.2, arm64): `pigeon-darwin` 34 tests pass;
+`pigeon-platform` 269 tests pass and 84 fail. The 84 are the tests that take the profile lock or
+write a key file through it: each gets the refusal of the gate (`TargetRefused`) where it expects
+a lock or another error, which is the gate at work on a target that is not admitted, not a fault.
+No run writes a crash report (count the files of `~/Library/Logs/DiagnosticReports` before and
+after). Among the tests that pass, these run on no other host:
+
+- `pigeon-darwin` (all of it on a Mac): the extended access control list read and cleared on real
+  files with entries planted by `/bin/chmod +a`; the signing flags of copies of the test binary
+  signed by the test itself; the debugger refusal, the fatal-signal exit and the guard-exception
+  exit, each in a child process of the test binary;
+- `key_files::acl::tests::on_macos` and `profile_lock::acl_tests`: a file, a directory and a lock
+  sidecar with planted entries (ADR 0008 section 2.10.2, `key_files/acl.rs`);
+- `hardening::macos_tests`: the hardening of ADR 0001 section 2.12 in children that run a copy of
+  the test binary that the test signs with the hardened runtime (`/usr/bin/codesign --force -s -
+  -o runtime`, ad hoc: no identity, no dialog); the test binary itself is not signed so, and is
+  refused;
+
+- `data_dir::off_linux_tests` (three tests): the node's data directory is refused off Linux and
+  nothing is created;
+- `key_files::promotion::tests::a_file_sync_reports_the_failure_of_the_system_call_on_macos` and
+  `a_directory_sync_reports_the_failure_of_the_system_call_on_macos`;
+- `key_files::volume::tests::the_volume_of_a_temporary_directory_keeps_its_owners` and
+  `a_missing_path_is_an_error_not_a_pass`;
+- `keystore::os_keychain::tests::this_macos_build_has_no_key_store_adapter_and_first_run_is_password_only`;
+- `capability::tests::this_macos_build_reports_presence_hardware_and_an_optional_password`;
+- `monotonic::tests::the_apple_source_is_pinned_to_clock_monotonic` and
+  `the_apple_source_reads_clock_monotonic`.
+
+### Signing a binary for a run (hardened runtime)
+
+Today a native macOS binary stops at the target gate (`TargetRefused`) before any of this runs.
+Once macOS is admitted (`target_gate.rs`), `harden_process` refuses a binary that is not signed
+with the hardened runtime (`pigeon-cli: this macOS build is not signed with the hardened runtime
+(codesign -s - -o runtime): another process of the same user could read its memory`), and a Mac
+with customised System Integrity Protection (ADR 0001 section 2.12). Sign every binary you run,
+after each build (cargo does not relink a newer, re-signed output, so sign again after every
+`cargo build`):
+
+```sh
+cargo build -p pigeon-cli --locked
+codesign --force -s - -o runtime "$CARGO_TARGET_DIR/debug/pigeon-cli"
+```
+
+Ad hoc (`-s -`): no signing identity, no entitlement, no Apple account. The tests of `pigeon-cli`
+that start `CARGO_BIN_EXE_pigeon-cli` need it signed the same way. A binary started under `lldb`
+(or any process that is already traced) exits with status 45 at `harden_process`: the
+`PT_DENY_ATTACH` call refuses a traced process. Debug a test with `eprintln!`, not a debugger.
+
+A profile directory must give no other user access through an access control entry, and neither
+may a key file or a password file. The platform refuses such a directory with a fixed line (`the
+directory gives another user access through an access control entry ...`), but the CLI prints
+only `cannot open the profile: file system error: PermissionDenied` today. What you do: list the
+entries with `ls -led <directory>` (and `ls -le` for the files) and remove them with `chmod -N`.
+A stock home carries `everyone deny delete`, which is accepted.
+
+### A volume without owners (by hand)
+
+macOS mounts a disk image, an external drive whose owners are not turned on and every FAT or exFAT
+volume with `noowners`: every local user is then the owner of every file, so mode 0600 keeps
+nobody out. `pigeon-platform` refuses such a volume (`key_files/volume.rs`). No test mounts a
+volume, so two tests are `#[ignore]` and run on an APFS disk image that you mount first, at the
+name `pigeon-noowners-volume` in the temporary directory of the run:
+
+```sh
+image="$TMPDIR/pigeon-noowners.dmg"; volume="$TMPDIR/pigeon-noowners-volume"
+hdiutil create -size 20m -fs APFS -volname pigeonnoowners "$image"
+mkdir "$volume" && hdiutil attach -nobrowse -mountpoint "$volume" "$image"
+mount | grep pigeon-noowners-volume          # the line must show `noowners`
+cargo test -p pigeon-platform --locked --lib -- --ignored a_real_volume_without_owners
+hdiutil detach "$volume" && rmdir "$volume" && rm "$image"
+```
+
+Both tests must pass: `key_files::volume::tests::a_real_volume_without_owners_gives_no_owner_only_answer`
+and `profile_lock::tests::a_real_volume_without_owners_gets_no_lock_sidecar`. With nothing mounted
+at that name, or with a volume there that keeps its owners, they fail; they never pass unproven.
+They are the only tests that fail when one of the callers of the volume check stops asking it
+(a mutation run on 2026-12-06: the six such mutants pass every other test of the crate).
+
+### What a native run does not prove
+
+- **No profile test.** The suites of `pigeon-store`, `pigeon-sdk` and `pigeon-cli` create and open
+  profiles, which the gate refuses on macOS. They are proven on Linux only.
+- **The task-port route of a debugger.** `harden_process` refuses a binary without the hardened
+  runtime and a Mac whose System Integrity Protection is not in its default state, which is what
+  keeps an entitled debugger from the task port of the process (ADR 0001 section 2.12). That such
+  a debugger is indeed refused is proven only by hand, with the user at the machine (the first
+  `task_for_pid` raises a password dialog): not done yet.
+- **Tests that need a Linux fact and return early.** Off Linux each prints a note on stderr and
+  returns. `cargo test` hides the output of a passing test, so they count as passed and assert
+  nothing. In `pigeon-cli` and `pigeon-node`: the tests of `process_guards.rs`,
+  `hardening_refused.rs` and `generator_check.rs` that read `/proc`, start the binary or plant a
+  generator (each checks `std::env::consts::OS` first). In `pigeon-sdk`:
+  `opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost`
+  (`tests/argon2id_raise_on_open.rs`; macOS reports no memory, so no raise is ever tried there),
+  the descriptor probe of `src/test_open_files.rs` (no descriptor table to read), and six tests of
+  `profile::key_protection::remove_anyway::tests`:
+  `a_confirmed_remove_anyway_reports_dropped_and_kept_entries`,
+  `a_declined_confirmation_drops_nothing`,
+  `the_real_counts_are_judged_under_the_lock_not_from_the_shown_count`,
+  `the_lock_is_not_held_while_the_question_waits`,
+  `nothing_to_forget_asks_nothing_and_changes_nothing` and
+  `a_lock_held_by_another_handle_is_refused_before_the_question`.
+- **Tests that need a Linux fact and fail.** The 21 tests of `key_file_remove_anyway` in
+  `pigeon-store` (`tests/it`) and two tests of `commands::forget_attempts::tests` in `pigeon-cli`
+  build a key store name "of another boot", and only the Linux adapter tells the boot of a name
+  (it reads the boot id of the kernel from `/proc`). They fail on macOS whatever the gate says.
+- **Tests that need one process each.** 26 unit tests of `pigeon-sdk` install a global log
+  subscriber (`src/profile/tests/log_capture.rs`) and need `cargo nextest`, which starts one process
+  per test. `cargo-nextest` is not assumed on a Mac: under `cargo test` they fail with `a global
+  subscriber is already set`, unless each is run alone (`-- --exact <name>`).
+- **Tests that start a node.** The `pigeon-cli` tests that need `PIGEON_NODE_BIN` (above) have no
+  node to start: `pigeon-node` runs on Linux only.
+- **File names that are not UTF-8.** APFS refuses them, so
+  `keys_digest::a_file_with_a_name_that_is_not_valid_utf_8_is_refused` and
+  `a_non_utf_8_name_in_a_nested_folder_is_refused_too` (`pigeon-crypto`, `tests/it`) fail with
+  `Illegal byte sequence` before they reach the code they test.
+
 ## Compiler cache (sccache)
 
 Every `./dev` run compiles through `sccache` 0.18.0, so a new target volume
@@ -1727,8 +1871,8 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <st
 A diff of documents and a crate runs the card tier of the crate and `ci-crate-review`, whose tests include R1 to R6 through `card_always_on`. The table
 and this text agree by review (no checker reads this page).
 
-`just deny offline` runs in every group run. When every member is selected the run adds `just clippy` (its eleven rows: the windows and
-darwin `pigeon-platform` rows (test code included) and the `pigeon-win32` row and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
+`just deny offline` runs in every group run. When every member is selected the run adds `just clippy` (its twelve rows: the windows and
+darwin `pigeon-platform` rows (test code included), the `pigeon-win32` and `pigeon-darwin` rows and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
 is not a group-run stage: the stage gate keeps it, and so does a group whose
 card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the new image on a volume created empty for that run.
 

@@ -53,8 +53,10 @@ pub enum RemoveAnywayError {
 ///
 /// # Errors
 ///
-/// [`RemoveAnywayError::WrongTarget`] or [`RemoveAnywayError::Malformed`] (names
-/// outside their bounds) before any I/O; [`RemoveAnywayError::Malformed`] for a
+/// [`RemoveAnywayError::WrongTarget`] before any I/O; [`RemoveAnywayError::Io`] of
+/// kind `PermissionDenied` when the profile directory is no longer the one the lock
+/// judged, and [`RemoveAnywayError::Malformed`] (names outside their bounds), both
+/// before the list is read; [`RemoveAnywayError::Malformed`] for a
 /// list that is not canonical or above the cap, [`RemoveAnywayError::Superseded`]
 /// and [`RemoveAnywayError::NotListed`], each with the file byte-equal;
 /// [`RemoveAnywayError::Io`] when the read or the write failed, every entry kept.
@@ -64,6 +66,7 @@ pub fn remove_attempts_anyway(
 ) -> Result<(), RemoveAnywayError> {
     let (_lock, path) = target
         .into_attempt_list()
+        .map_err(|error| RemoveAnywayError::Io(error.kind()))?
         .ok_or(RemoveAnywayError::WrongTarget)?;
     if !is_a_valid_name_set(names) {
         return Err(RemoveAnywayError::Malformed);

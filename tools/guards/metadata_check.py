@@ -24,13 +24,15 @@ def table(text):
 
 
 CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-win32", "pigeon-image"
+DARWIN_CRATE = "pigeon-darwin"
 EXCEPTIONS_PATH = "tools/guards/crypto-exceptions.txt"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 GETRANDOM_BACKEND = b"getrandom_backend"
 ALLOWED_EDGES = table("""
 pigeon-proto:
-pigeon-platform: pigeon-win32
+pigeon-platform: pigeon-win32 pigeon-darwin
 pigeon-win32:
+pigeon-darwin:
 pigeon-image:
 pigeon-crypto: pigeon-proto pigeon-platform
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core
@@ -67,6 +69,11 @@ WIN32_SYS_FEATURES = """Win32_Foundation Win32_Security Win32_Security_Authoriza
 Win32_System_Diagnostics_Debug Win32_System_ErrorReporting Win32_System_Kernel Win32_System_SystemInformation
 Win32_System_Threading""".split()
 WIN32_EXTRA_LINTS = [("clippy", "undocumented_unsafe_blocks"), ("clippy", "multiple_unsafe_ops_per_block")]
+# The macOS leaf (ADR 0004 section 15): its closed list of normal dependencies, each with its target, no feature and
+# no default feature (the access-control-list, code-signing and Mach calls are declared by hand), and the same two lints.
+DARWIN_DEPENDENCIES = [{"name": "libc", "target": "cfg(target_os = \"macos\")", "features": [], "default-features": False}]
+DARWIN_EXTRA_LINTS = [("clippy", "undocumented_unsafe_blocks"), ("clippy", "multiple_unsafe_ops_per_block")]
+UNSAFE_LEAVES = {WIN32_CRATE: WIN32_EXTRA_LINTS, DARWIN_CRATE: DARWIN_EXTRA_LINTS}
 # A reviewed copy of a registry crate kept in the repository: every file pinned (sha256sum lines).
 VENDORED_PACKAGES = [{"name": "yamux", "version": "0.14.1", "directory": "vendor/yamux", "files": """
 ebfd4e8bbb57a0418243279fd0d941b1e630c67c7dc7f11ec9ed4f7f66e89c93  .cargo_vcs_info.json
@@ -88,7 +95,7 @@ b01b0080e2e9ff68e5ca965d47a7e9ad624b8fe538d1baaa76128c9988d45dde  src/frame.rs
 2a7ea06a1e716c21c90f3220618dd9762baa6799f2cf8131ffecbf92260b7572  src/lib.rs
 d9a1a6907eecca411f91f5d29bc061aab9a68a76f8f0207051c2e53c8e275f46  src/tagged_stream.rs"""}]
 TABLES = ("ALLOWED_EDGES DEV_ONLY_EDGES TEST_HARNESS CRYPTO_PATTERNS CODEC_PATTERNS TRANSITIVE_CRYPTO_PATTERNS TOOLKIT_LINKS "
-          "CRYPTO_ALLOWED_RENAMES WIN32_SYS_FEATURES WIN32_EXTRA_LINTS").split()
+          "CRYPTO_ALLOWED_RENAMES WIN32_SYS_FEATURES WIN32_EXTRA_LINTS DARWIN_DEPENDENCIES DARWIN_EXTRA_LINTS").split()
 
 violations = []
 counts = dict.fromkeys(("members", "declared dependencies", "lock packages", "closure visits", "manifests", "config files"), 0)
@@ -212,7 +219,7 @@ def check_dependencies(members):
                 flag("crypto-rand", name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`; one `^`, `~` or `=` requirement in that series)")
             if name == CRYPTO_CRATE and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
                 flag("crypto-rename", name, f"Cargo.toml: renames {dep_name} as `{alias}` ({kind}); {CRYPTO_CRATE} may rename only {', '.join(f'`{a}` = {p}' for a, p in CRYPTO_ALLOWED_RENAMES)}: its public-inventory test finds libsignal by crate name, which an alias hides")
-            if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE):
+            if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE, DARWIN_CRATE):
                 flag("platform-cfg", name, f"Cargo.toml: target-specific dependency {dep_name} ({kind}) under [target.'{dep['target']}'] (spec 2.2: platform differences go in {PLATFORM_CRATE})")
 
 
@@ -424,32 +431,64 @@ def lints_of(manifest, where):
 
 
 def check_lints(root, members, root_manifest):
-    """ADR 0004 section 11: `unsafe_code` is forbid everywhere but the Win32 leaf; the leaf table differs by the ADR's lines only."""
-    if WIN32_CRATE not in members:
+    """ADR 0004 sections 11 and 15: `unsafe_code` is forbid everywhere but the two unsafe leaves; each leaf table differs by the ADR's lines only."""
+    if not any(leaf in members for leaf in UNSAFE_LEAVES):
         return
     workspace = lints_of(root_manifest.get("workspace", {}).get("lints", {}), "Cargo.toml [workspace.lints]")
     if workspace.get(("rust", "unsafe_code")) != "forbid":
-        flag("unsafe-leaf", "(workspace)", "Cargo.toml: `[workspace.lints.rust]` does not set `unsafe_code = \"forbid\"`; every member but the Win32 leaf inherits it (ADR 0004 section 11)")
+        flag("unsafe-leaf", "(workspace)", "Cargo.toml: `[workspace.lints.rust]` does not set `unsafe_code = \"forbid\"`; every member but the two unsafe leaves inherits it (ADR 0004 sections 11 and 15)")
     for name, package in members.items():
         manifest = read_toml(package["manifest_path"])
         counts["manifests"] += 1
-        if name != WIN32_CRATE and manifest.get("lints") != {"workspace": True}:
-            flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the Win32 leaf has a lints table of its own)")
-        if name == WIN32_CRATE:
-            expected = {**workspace, ("rust", "unsafe_code"): "deny", **{extra: "deny" for extra in WIN32_EXTRA_LINTS}}
-            own = lints_of(manifest.get("lints", {}), "pigeon-win32 [lints]") if "workspace" not in manifest.get("lints", {}) else {}
+        if name not in UNSAFE_LEAVES and manifest.get("lints") != {"workspace": True}:
+            flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 sections 11 and 15: only the two unsafe leaves have a lints table of their own)")
+        if name in UNSAFE_LEAVES:
+            expected = {**workspace, ("rust", "unsafe_code"): "deny", **{extra: "deny" for extra in UNSAFE_LEAVES[name]}}
+            own = lints_of(manifest.get("lints", {}), f"{name} [lints]") if "workspace" not in manifest.get("lints", {}) else {}
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):
-                    flag("unsafe-leaf", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 11: `unsafe_code` is `deny`, `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` are added, nothing else changes)")
-            aliases = {"windows-sys"}
-            for dep in members[name]["dependencies"]:
-                if dep["name"] == "windows-sys":
-                    aliases.add(dep.get("rename") or "windows-sys")
-                    if sorted(strings(dep["features"], "features")) != sorted(WIN32_SYS_FEATURES):
-                        flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: {kind_of(dep)} dependency has features [{', '.join(sorted(dep['features']))}], the closed list is [{', '.join(sorted(WIN32_SYS_FEATURES))}] (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
-            for feature, values in members[name]["features"].items():
-                if any(value.split("/")[0].removesuffix("?").removeprefix("dep:") in aliases for value in strings(values, f"features.{feature}")):
-                    flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: feature `{feature}` turns on or forwards to `windows-sys`; the list is closed in the dependency entry (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
+                    flag("unsafe-leaf", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 sections 11 and 15: `unsafe_code` is `deny`, `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` are added, nothing else changes)")
+        if name == WIN32_CRATE:
+            check_win32_bindings(name, members)
+        if name == DARWIN_CRATE:
+            check_darwin_dependencies(name, members)
+
+
+def check_win32_bindings(name, members):
+    """The closed feature list of `windows-sys` in the Win32 leaf (ADR 0004 section 11)."""
+    aliases = {"windows-sys"}
+    for dep in members[name]["dependencies"]:
+        if dep["name"] == "windows-sys":
+            aliases.add(dep.get("rename") or "windows-sys")
+            if sorted(strings(dep["features"], "features")) != sorted(WIN32_SYS_FEATURES):
+                flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: {kind_of(dep)} dependency has features [{', '.join(sorted(dep['features']))}], the closed list is [{', '.join(sorted(WIN32_SYS_FEATURES))}] (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
+    for feature, values in members[name]["features"].items():
+        if any(value.split("/")[0].removesuffix("?").removeprefix("dep:") in aliases for value in strings(values, f"features.{feature}")):
+            flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: feature `{feature}` turns on or forwards to `windows-sys`; the list is closed in the dependency entry (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
+
+
+def check_darwin_dependencies(name, members):
+    """The closed list of normal dependencies of the macOS leaf (ADR 0004 section 15): exactly the rows of DARWIN_DEPENDENCIES."""
+    where = "(ADR 0004 section 15, DARWIN_DEPENDENCIES of metadata_check.py)"
+    found = []
+    for dep in members[name]["dependencies"]:
+        if kind_of(dep) == "dev":
+            continue
+        row = {"name": dep["name"], "target": dep.get("target"), "features": sorted(strings(dep["features"], "features")),
+               "default-features": dep.get("uses_default_features", True)}
+        if dep.get("rename") or dep.get("optional"):
+            flag("unsafe-leaf", name, f"Cargo.toml: {dep['name']}: a {kind_of(dep)} dependency of the macOS leaf may not be renamed or optional {where}")
+        if row not in DARWIN_DEPENDENCIES:
+            flag("unsafe-leaf", name, f"Cargo.toml: {dep['name']}: {kind_of(dep)} dependency {json.dumps(row)} is not on the closed list {json.dumps(DARWIN_DEPENDENCIES)} {where}")
+        found.append(row)
+    for row in DARWIN_DEPENDENCIES:
+        if row not in found:
+            flag("unsafe-leaf", name, f"Cargo.toml: the dependency {json.dumps(row)} of the closed list is missing {where}")
+    listed = {row["name"] for row in DARWIN_DEPENDENCIES}
+    listed |= {dep["rename"] for dep in members[name]["dependencies"] if dep["name"] in listed and dep.get("rename")}
+    for feature, values in members[name]["features"].items():
+        if any(value.split("/")[0].removesuffix("?").removeprefix("dep:") in listed for value in strings(values, f"features.{feature}")):
+            flag("unsafe-leaf", name, f"Cargo.toml: feature `{feature}` turns on or forwards to a listed dependency; the list is closed in the dependency entry {where}")
 
 
 def string_values(value):

@@ -10,7 +10,10 @@ use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::Path;
 
-use super::{create_exclusive, metadata_is_owner_only, restrict, restrict_sidecar, sync_directory};
+use super::{
+    create_exclusive, metadata_is_owner_only, open_to_read, restrict, restrict_sidecar,
+    sync_directory,
+};
 use crate::key_files::create_new_private;
 
 fn is_unsupported<T>(result: &io::Result<T>) -> bool {
@@ -72,4 +75,14 @@ fn off_unix_a_lock_sidecar_restriction_is_unsupported() {
     let mut options = OpenOptions::new();
 
     assert!(is_unsupported(&restrict_sidecar(&mut options)));
+}
+
+/// The read of a real key file opens nothing off unix: no file is read that
+/// nothing judged.
+#[test]
+fn off_unix_a_file_of_the_profile_is_not_opened_for_reading() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = real_file(directory.path());
+
+    assert!(is_unsupported(&open_to_read(&path)));
 }

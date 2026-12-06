@@ -213,7 +213,7 @@ fn a_clean_up_failure_on_a_t1_profile_warns_without_the_item_name_in_any_form() 
     let store = CountingKeyStore::new(Script::present());
     drop(create_on(&store, &path).unwrap());
     let name = created_name(&store);
-    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    test_files::write_owner_only(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
     let capture = Capture::install();
 
     let opened = open_on(&store, &path);

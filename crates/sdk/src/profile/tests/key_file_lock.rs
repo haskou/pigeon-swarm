@@ -550,7 +550,7 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
         full.extend_from_slice(&[1, 0, 4]);
         full.extend_from_slice(&[byte; 4]);
     }
-    test_files::write(attempt_list_file(&path), &full).unwrap();
+    test_files::write_owner_only(attempt_list_file(&path), &full).unwrap();
     let before = stray_t1_state(&path);
     let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 

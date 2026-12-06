@@ -112,6 +112,28 @@ mod tests {
         assert_eq!(locator.bytes(), &[] as &[u8]);
     }
 
+    /// macOS has no key store adapter in this build: the source answers
+    /// absent with no argument and no call to the system, so first-run
+    /// selection gives the password-only tier, and no name can be prepared
+    /// for a store that is not there. The login keychain is never asked.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_macos_build_has_no_key_store_adapter_and_first_run_is_password_only() {
+        use crate::keystore::{FirstRunTier, hardware_availability, select_first_run_tier};
+
+        let source = os_keychain_source();
+
+        assert_eq!(source.available(), Availability::Absent);
+        assert_eq!(
+            select_first_run_tier(hardware_availability(), || source.available()),
+            FirstRunTier::PasswordOnly
+        );
+        assert_eq!(
+            source.prepare_locator().err(),
+            Some(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
+        );
+    }
+
     #[test]
     fn the_source_function_takes_no_store() {
         // Binds the shape: `const fn() -> OsKeychainSource`, no argument, no generic.

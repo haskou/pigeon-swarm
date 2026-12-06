@@ -317,7 +317,9 @@ card-doc +crates:
 
 # Test temp dirs: `./dev` mounts a tmpfs at /tmp-tests and the card-tier
 # nextest runs with TMPDIR there (fsync on the disk was most of the test time: 83.6 s -> 22.1 s for 730 tests).
-# Only these two recipes use it: mutant copies, target dirs and the milestone gate (`just test`) stay on disk.
+# The milestone gate (`just test`) runs there too: the /tmp of the container is an overlay, and the volume rule of the
+# profile files and of the node data directory refuses an overlay (threat model section 2.16), so a test that
+# creates a profile or a data directory under it fails. Mutant copies and target dirs stay on disk.
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
 # for each package plus the always-on union. `kind` is `package` (owner: the named crates only), `rdeps` (review:
 # their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
@@ -1290,7 +1292,9 @@ fmt:
 #   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
 #   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
-#   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-rows-selftest.sh` holds these rows
+#   `cfg(windows)`: its own row, all targets. The macOS half of `pigeon-darwin` is
+#   `cfg(target_os = "macos")`: its own row for `aarch64-apple-darwin`, all targets (`x86_64-apple-darwin`
+#   is not in the image and not type-checked, ADR 0004 section 15). `tools/dev/clippy-rows-selftest.sh` holds these rows
 #   (`CLIPPY_ROWS`) and runs each one against planted code (`just ci-selftest`).
 # - The dependency `lint-oracle` runs first: no row starts when it is red (below).
 clippy: lint-oracle
@@ -1305,6 +1309,7 @@ clippy: lint-oracle
     cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
+    cargo clippy -p pigeon-darwin --target aarch64-apple-darwin --all-targets --locked -- -D warnings
 
 # The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). Per (target, profile, all-targets)
 # tuple of the rows above it runs real cargo, in the environment it inherited, on small planted crates
@@ -1366,13 +1371,14 @@ test-split-check:
 # in its group; its own tests are in `ci-selftest`. The node is built first, then
 # the pass `ci` runs every test outside the `nested-cargo` group and `ui` the
 # ones inside it: together they are the whole workspace, which the split
-# check asserts.
+# check asserts. Both passes run with TMPDIR=/tmp-tests when the tmpfs of `./dev` is
+# there (the volume rule refuses the overlay /tmp of the container; see "Test temp dirs").
 test:
     python3 -I tools/dev/nextest-groups-check.py
     {{ quote(just_executable()) }} node-prebuild
     {{ quote(just_executable()) }} test-split-check
-    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ci_filter }}'
-    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ui_filter }}'
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --workspace --locked --no-tests=pass -E '{{ ci_filter }}'
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --workspace --locked --no-tests=pass -E '{{ ui_filter }}'
 
 # The product binaries (node, cli) are built the way the images build them, without
 # tests, benches or examples, so the `test-support` features of `pigeon-crypto` and

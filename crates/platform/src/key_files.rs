@@ -14,15 +14,42 @@
 //! Steps 2 to 4, the link of an exclusive create and every removal of a key file are the commits of
 //! the one barrier, module `barrier` (unix); every mutation is bound to the profile lock; off unix
 //! all of it answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
+//!
+//! "Owner-only" needs a volume that keeps an owner and enforces the mode it shows. On a volume that
+//! does not (module `volume`: on macOS a `noowners` or a non-local mount; on Linux every type that
+//! fails the two gates, the type the mount table names on a closed list of local types and the
+//! `f_type` magic of that type, such as a network or host share, FUSE, an overlay or an unknown
+//! type) the profile lock, [`create_new_private`], [`check_profile_directory`], the two owner-only
+//! checks, [`restrict_to_owner`] and every read of module `read` answer `Unsupported` as well, so
+//! no profile is created, opened or read there. A file the user names (module `user_file`) is no
+//! secret and is still written there.
+//!
+//! On macOS "owner-only" also needs an extended access control list without an "allow" entry
+//! (module `acl`): the two checks judge the list of the open file, every file created here and the
+//! lock sidecar lose any entry at once, and [`restrict_to_owner`] removes the entries too.
+//!
+//! Every read of a key file, a locator or the attempt list ([`read_bounded`], module `read`)
+//! judges the descriptor it reads: never through a link, a regular file, on a volume that keeps
+//! owners, and on macOS without an "allow" entry. A refusal fails the read, and so the unlock:
+//! only wide mode bits are reported and set back after a successful unlock.
+//!
+//! "Owner-only" lasts only while no other user can change the directory: [`create_new_private`],
+//! [`check_profile_directory`] and the profile lock refuse a profile directory that is not the
+//! user's own, that others may write, or (macOS) whose list grants access, and one below a
+//! directory another user may change (module `directory`); a key-file write, a write of the
+//! attempt list, the promotion of the staging database and the open of the database are refused
+//! once the path names another directory than the one the lock judged.
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub(crate) mod acl;
 mod attempt_list;
 #[cfg(unix)]
 mod barrier;
+pub(crate) mod directory;
 #[cfg(any(test, not(unix)))]
 pub(crate) mod off_unix;
 mod promotion;
@@ -30,6 +57,7 @@ mod read;
 mod target;
 mod temporaries;
 mod user_file;
+pub(crate) mod volume;
 
 pub use attempt_list::{
     ATTEMPT_LIST_MAX_LEN, AttemptEntry, AttemptList, AttemptOrigin, MAX_ATTEMPTS,
@@ -143,13 +171,16 @@ fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// caller can hold: `<file>.tmp-<n>` is created exclusively, and a name that
 /// exists is skipped, never removed or reused. The file is synced; one that
 /// could not be written is removed again. Also the temporary of a file the user
-/// names (module `user_file`), which no other caller may hold either.
+/// names (module `user_file`), which no other caller may hold either. The
+/// volume is not asked here (module `volume`): the lock of a key file's profile
+/// already refused a volume without owners, and a file the user names may be
+/// written on one.
 fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let base = temporary_path(path)?;
     for _ in 0..MAX_TEMPORARY_ATTEMPTS {
         let number = NEXT_TEMPORARY_NUMBER.fetch_add(1, Ordering::Relaxed);
         let temporary = temporaries::numbered_path(&base, &number.to_string());
-        match create_new_private(&temporary) {
+        match create_exclusive(&temporary) {
             Ok(file) => {
                 // The handle is closed inside `write_and_sync` before any
                 // removal, so the removal also works where an open file
@@ -183,24 +214,53 @@ fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let mut file = create_new_private(&temporary)?;
+    let mut file = create_exclusive(&temporary)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(temporary)
 }
 
 /// Creates `path` exclusively (`O_CREAT | O_EXCL`) with mode **0600** on unix
-/// and returns the open file (the caller writes and syncs it). Off unix
-/// nothing makes the file owner-only yet, so nothing is created. Used for the
-/// key files and by the store for the database file next to them.
+/// and returns the open file (the caller writes and syncs it). Off unix, and in
+/// a directory on a volume that module `volume` refuses (one that may not keep
+/// or enforce the owner of a file), nothing makes the file owner-only, so
+/// nothing is created. Used by the store for the database file next to the key
+/// files. A directory that another user
+/// could change, or above which another user could change a directory, is
+/// refused too (module `directory`; on macOS that includes an access control
+/// list that may grant access), before anything is created in it.
 ///
 /// # Errors
 ///
 /// [`io::ErrorKind::AlreadyExists`] when `path` exists,
-/// [`io::ErrorKind::Unsupported`] off unix, or any I/O failure; `path` is then
-/// absent.
+/// [`io::ErrorKind::Unsupported`] off unix and on a volume that ignores file
+/// ownership, [`io::ErrorKind::PermissionDenied`] for a directory the rules of
+/// module `directory` refuse, or any I/O failure; `path` is then absent.
 pub fn create_new_private(path: &Path) -> io::Result<File> {
+    volume::refuse_ownerless_volume_of_directory_of(path)?;
+    directory::judge_directory_of(path)?;
     create_exclusive(path)
+}
+
+/// Whether the directory of the profile whose database is `database` may hold
+/// it: a volume that keeps file ownership, and a directory that no other user
+/// can change, below directories no other user can change (module `directory`;
+/// on macOS no access control list that grants another user anything), whose
+/// profile files are the user's own regular files on that volume, those opened
+/// in place with no second name (`directory::judge_entries_of`). Reads
+/// only; the checks are those [`create_new_private`] and the profile lock make
+/// before they create a file, asked first so that a first run is refused
+/// before it shows anything.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::Unsupported`] on a volume that module `volume` refuses,
+/// [`io::ErrorKind::PermissionDenied`] for a directory the rules of module
+/// `directory` refuse, or the error of a read.
+pub fn check_profile_directory(database: &Path) -> io::Result<()> {
+    volume::refuse_ownerless_volume_of_directory_of(database)?;
+    let directory = directory::judge_directory_of(database)?;
+    directory::judge_entries_of(database, directory)
 }
 
 /// [`remove`] on a path, private like [`write_atomically_at`]: the removal
@@ -210,37 +270,91 @@ fn remove_at(path: &Path) -> io::Result<()> {
 }
 
 /// Whether only the owner may read or write `path` (mode `0o077` bits clear
-/// on unix). Off unix nothing proves it, so there is no answer.
+/// on unix): `false` names wide bits only, which a caller reports and sets
+/// back. A path that names no regular file (a FIFO, a socket, a device) is
+/// refused, whatever its bits. Off unix nothing proves it, so there is no
+/// answer; nor on a volume that module `volume` refuses, which is asked only
+/// when the bits say yes. On macOS the file is opened read-only and judged on
+/// that one descriptor: an access control list that may grant access is a
+/// refusal, not `false` (a profile file is never read or opened past one,
+/// module `read`), then [`file_is_owner_only`] judges bits and volume.
 ///
 /// # Errors
 ///
-/// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
-/// unix, never `true`.
+/// The file's metadata cannot be read; [`io::ErrorKind::InvalidInput`] for a
+/// path that names no regular file; [`io::ErrorKind::Unsupported`] off unix
+/// and on a volume that module `volume` refuses, never `true`; on macOS
+/// [`io::ErrorKind::PermissionDenied`] for a list that may grant access, and
+/// the error of the open or of the list read.
 pub fn is_owner_only(path: &Path) -> io::Result<bool> {
-    metadata_is_owner_only(&fs::metadata(path)?)
+    if let Some(file) = acl::open_to_judge(path)? {
+        if acl::grants_access(&file)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                read::GRANTING_FILE,
+            ));
+        }
+        return file_is_owner_only(&file);
+    }
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            read::NOT_A_REGULAR_FILE,
+        ));
+    }
+    if !metadata_is_owner_only(&metadata)? {
+        return Ok(false);
+    }
+    volume::refuse_ownerless_volume_at(path)?;
+    Ok(true)
 }
 
 /// Like [`is_owner_only`], for a file that is already open: the answer is
 /// about that file, not about whatever the path names a moment later (the
-/// password file of the CLI).
+/// password file of the CLI). On macOS an access control list with an "allow"
+/// entry, or an entry of an unknown kind, makes the answer `false`.
 ///
 /// # Errors
 ///
 /// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
-/// unix, never `true`.
+/// unix and on a volume that module `volume` refuses, never `true`; on macOS
+/// the list cannot be read.
 pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
-    metadata_is_owner_only(&file.metadata()?)
+    if !metadata_is_owner_only(&file.metadata()?)? {
+        return Ok(false);
+    }
+    volume::refuse_ownerless_volume_of(file)?;
+    if acl::grants_access(file)? {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// Sets `path` back to owner-only (0600 on unix). Called only after a
-/// successful unlock (ADR 0008 section 2.10).
+/// successful unlock (ADR 0008 section 2.10). On macOS every entry of its
+/// access control list is removed as well, and the file is judged again on the
+/// same descriptor.
 ///
 /// # Errors
 ///
-/// The permissions cannot be changed; [`io::ErrorKind::Unsupported`] off unix,
-/// never success.
+/// The permissions cannot be changed; [`io::ErrorKind::Unsupported`] off unix
+/// and on a volume that module `volume` refuses (the mode is then left as it
+/// is), never success; on macOS the list cannot be cleared, or
+/// [`io::ErrorKind::PermissionDenied`] when the file is still not owner-only.
 pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
-    restrict(path)
+    volume::refuse_ownerless_volume_at(path)?;
+    restrict(path)?;
+    if let Some(file) = acl::open_to_judge(path)? {
+        acl::clear_and_verify(&file)?;
+        if !file_is_owner_only(&file)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the file is still not owner-only after the restriction",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The permission bits of `path` (unix); `0o600` where the platform keeps none,
@@ -306,6 +420,9 @@ const NO_BITS: u32 = 0;
 #[cfg(all(unix, feature = "test-support"))]
 const ALL_PERMISSION_BITS: u32 = 0o777;
 
+/// Creates `path` exclusively with mode 0600, then clears its access control
+/// list (module `acl`; an entry inherited from the directory is gone before the
+/// file is written).
 #[cfg(unix)]
 fn create_exclusive(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
@@ -318,7 +435,27 @@ fn create_exclusive(path: &Path) -> io::Result<File> {
         .create_new(true)
         .mode(OWNER_ONLY_MODE)
         .open(path);
-    created
+    kept_or_removed(path, created, acl::clear_and_verify)
+}
+
+/// The file `created` once `check` passed on it; a new file that fails the
+/// check is closed and removed again before the error returns, so no file
+/// whose list could not be cleared stays behind.
+#[cfg(unix)]
+fn kept_or_removed(
+    path: &Path,
+    created: io::Result<File>,
+    check: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<File> {
+    let file = created?;
+    match check(&file) {
+        Ok(()) => Ok(file),
+        Err(error) => {
+            drop(file);
+            let _ = remove_temporary(path);
+            Err(error)
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -377,6 +514,33 @@ mod tests {
         write_atomically_at(&path, b"second").expect("replace");
         assert_eq!(read_bounded(&path, 4096).expect("read"), b"second");
         assert!(!temporary_path(&path).expect("named").exists());
+    }
+
+    /// A 0600 FIFO at the path of a profile file is no file that is owner-only:
+    /// the answer is a refusal on every unix target, never `true`, as it is on
+    /// macOS, where the path is opened to be judged.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_with_owner_only_bits_is_refused_by_path() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db");
+        let status = crate::test_files::command("mkfifo")
+            .arg("-m")
+            .arg("600")
+            .arg(&path)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo");
+        let bits = fs::symlink_metadata(&path)
+            .expect("lstat")
+            .permissions()
+            .mode();
+        assert_eq!(bits & 0o777, 0o600);
+
+        let refusal = is_owner_only(&path).expect_err("a FIFO is no regular file");
+
+        assert_eq!(refusal.kind(), io::ErrorKind::InvalidInput);
     }
 
     /// The test-support widening opens a written key file to the group and
@@ -474,6 +638,29 @@ mod tests {
                 "{mode:o}"
             );
         }
+    }
+
+    /// A new file whose access control list check fails is removed again
+    /// before the error returns; one that passes is kept (the control).
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_that_fails_its_check_is_removed() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let kept = directory.path().join("profile.db.tmp-1");
+        crate::test_files::write(&kept, b"").expect("file");
+        let file = kept_or_removed(&kept, File::open(&kept), |_| Ok(())).expect("kept");
+        drop(file);
+        assert!(kept.exists(), "control: a passing check keeps the file");
+
+        let removed = directory.path().join("profile.db.tmp-2");
+        crate::test_files::write(&removed, b"").expect("file");
+        let error = kept_or_removed(&removed, File::open(&removed), |_| {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "planted"))
+        })
+        .expect_err("refused");
+
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!removed.exists());
     }
 
     #[test]
@@ -619,5 +806,42 @@ mod tests {
             let error = write_atomically_at(path, b"x").expect_err("no file name");
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }
+    }
+
+    /// Whether `error` is the refusal of the Linux volume gate for a type not on
+    /// its list.
+    #[cfg(target_os = "linux")]
+    fn is_refused_volume(error: &io::Error) -> bool {
+        error.kind() == io::ErrorKind::Unsupported
+            && error.to_string() == volume::linux::UNKNOWN_TYPE
+    }
+
+    /// Every caller asks the Linux volume gate: `/proc/self/environ` is a
+    /// regular file of mode 0400 that the bits alone call owner-only, on procfs,
+    /// which the gate refuses; so does a file to be created in `/proc/self`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_caller_refuses_a_file_on_a_volume_the_linux_gate_refuses() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let environ = Path::new("/proc/self/environ");
+        let metadata = fs::metadata(environ).expect("metadata");
+        assert!(metadata.is_file());
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            0o400,
+            "the bits say owner-only"
+        );
+
+        let refusal = is_owner_only(environ).expect_err("by path");
+        assert!(is_refused_volume(&refusal), "{refusal}");
+        let open = File::open(environ).expect("open");
+        let refusal = file_is_owner_only(&open).expect_err("the open file");
+        assert!(is_refused_volume(&refusal), "{refusal}");
+        let refusal = restrict_to_owner(environ).expect_err("restrict");
+        assert!(is_refused_volume(&refusal), "{refusal}");
+        let refusal = create_new_private(Path::new("/proc/self/x")).expect_err("create");
+        assert!(is_refused_volume(&refusal), "{refusal}");
+        let refusal = check_profile_directory(Path::new("/proc/self/x.db")).expect_err("check");
+        assert!(is_refused_volume(&refusal), "{refusal}");
     }
 }

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Linux half of [`super`]: the walk of the ancestors, the open and the
-//! judgement of the directory, and the check of its entries. The judges are
-//! pure functions over plain values (user id, mode, type), so a test reaches
-//! each half of each rule without a second user on the machine.
+//! The Linux half of [`super`]: the walk of the ancestors, the judgement of the
+//! volume, the open and the judgement of the directory, and the check of its
+//! entries. The judges are pure functions over plain values (user id, mode,
+//! type, device), so a test reaches each half of each rule without a second
+//! user on the machine or a mount.
 
 use std::{
     fs::{self, DirBuilder},
     io,
     os::{
-        fd::OwnedFd,
+        fd::{AsFd as _, OwnedFd},
         unix::fs::{DirBuilderExt as _, MetadataExt as _},
     },
     path::{Path, PathBuf},
@@ -21,6 +22,7 @@ use rustix::{
 };
 
 use super::{DataDir, DataDirError};
+use crate::key_files::volume;
 
 /// The mode a missing data directory is created with, and set to on the open
 /// descriptor right after the create (a `umask` of `0277` would leave `0500`).
@@ -29,11 +31,6 @@ pub(super) const DATA_DIR_MODE: u32 = 0o700;
 /// directory: the same owner-only rule as the key files (`key_files`), and
 /// reading or entering it would leak the metadata of the mailboxes.
 const LEAF_FORBIDDEN_BITS: u32 = 0o077;
-/// The permission bits that let the group or others change an ancestor.
-const ANCESTOR_WRITE_BITS: u32 = 0o022;
-/// The sticky bit: in such a directory (`/tmp`) a user can only rename or
-/// remove what they own, so a data directory below it cannot be swapped.
-const STICKY_BIT: u32 = 0o1000;
 /// The bits of `st_mode` that are permission, set-id and sticky bits (not the
 /// file type): what an error message prints.
 const PERMISSION_BITS: u32 = 0o7777;
@@ -65,8 +62,15 @@ pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir
     // Everything below uses the resolved path: a link in the configured parent
     // is followed once, here.
     let resolved = parent.join(leaf_name);
+    if create {
+        refuse_volume_before_create(path, &resolved, &parent, volume::refuse_ownerless_volume_at)?;
+    }
     let created = create && create_leaf(path, &resolved)?;
     let leaf = open_leaf(path, &resolved)?;
+    // The volume first: on a share or an overlay the owner and the mode that
+    // the checks below read are no proof (threat model section 2.16).
+    volume::refuse_ownerless_volume_of_descriptor(leaf.as_fd())
+        .map_err(|source| volume_refusal(path, source))?;
     if created {
         #[expect(
             clippy::disallowed_methods,
@@ -81,6 +85,31 @@ pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir
     judge_open_leaf(path, &leaf, user)?;
     require_entries_of_trusted_owners(path, &leaf, user)?;
     Ok(DataDir { path: resolved })
+}
+
+/// Judges the volume of `parent` with `judge` when the data directory is not
+/// there, so that nothing is created on a volume the open directory would fail.
+/// A directory that is there is judged on its own descriptor only: its parent
+/// may be on another volume, as `/` (the overlay of the image) is for the
+/// `/data` volume of the container.
+pub(super) fn refuse_volume_before_create(
+    path: &Path,
+    resolved: &Path,
+    parent: &Path,
+    judge: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), DataDirError> {
+    if fs::symlink_metadata(resolved).is_ok() {
+        return Ok(());
+    }
+    judge(parent).map_err(|source| volume_refusal(path, source))
+}
+
+/// The refusal of the volume of the data directory or of its parent.
+fn volume_refusal(path: &Path, source: io::Error) -> DataDirError {
+    DataDirError::Volume {
+        path: path.to_owned(),
+        source,
+    }
 }
 
 /// The canonical form of the parent; an empty parent (`data`) is the working
@@ -122,11 +151,10 @@ fn require_safe_ancestors(path: &Path, parent: &Path, user: u32) -> Result<(), D
 }
 
 /// Whether an ancestor is safe: owned by root or `user`, and not writable by
-/// group or others unless sticky.
+/// group or others unless sticky. The one rule of the ancestors, shared with the
+/// directory of a profile (`key_files/directory.rs`).
 pub(super) fn judge_ancestor(owner: u32, mode: u32, user: u32) -> bool {
-    let trusted_owner = owner == ROOT_USER || owner == user;
-    let closed_to_writers = mode & ANCESTOR_WRITE_BITS == 0 || mode & STICKY_BIT != 0;
-    trusted_owner && closed_to_writers
+    crate::key_files::directory::ancestor_is_closed(owner, mode, user)
 }
 
 /// Creates the final directory with mode `0700`; `true` when this call created
@@ -237,9 +265,38 @@ fn judge_open_leaf(path: &Path, leaf: &OwnedFd, user: u32) -> Result<(), DataDir
     })
 }
 
+/// What `statat` (no link followed) found at an entry of the data directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryKind {
+    /// A directory.
+    Directory,
+    /// A symbolic link.
+    Link,
+    /// Anything else: a regular file, a socket, a FIFO, a device.
+    Other,
+}
+
+impl EntryKind {
+    /// The kind of the entry whose `st_mode` is `mode`.
+    fn of(mode: u32) -> Self {
+        let file_type = FileType::from_raw_mode(mode);
+        if file_type.is_dir() {
+            Self::Directory
+        } else if file_type.is_symlink() {
+            Self::Link
+        } else {
+            Self::Other
+        }
+    }
+}
+
 /// Why `judge_entry` refused.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum EntryRefusal {
+    /// The entry is on another device than the directory: a mount point.
+    OtherVolume,
+    /// The entry is a symbolic link.
+    Link,
     /// The entry belongs to `owner`, neither root nor the node's user.
     ForeignOwner { owner: u32 },
     /// A file (not a directory) has `links` names: another name for it may sit
@@ -247,22 +304,36 @@ pub(super) enum EntryRefusal {
     HardLinked { links: u64 },
 }
 
-/// Judges an entry of the data directory from what `statat` said: owned by
-/// root (the `lost+found` of a mounted file system) or by `user`, and a
-/// non-directory with exactly one name. The owner rule alone would accept a
-/// file that another user hard-linked while the directory was loose (on a host
-/// without `fs.protected_hardlinks`) and keeps reading, or a node-owned inode
-/// that the other user can write through its own name.
+/// Judges an entry of the data directory from what `statat` said: on the
+/// device of the directory (`leaf_device`), no symbolic link, owned by root
+/// (the `lost+found` of a mounted file system) or by `user`, and a
+/// non-directory with exactly one name. The volume rule judged the volume of
+/// the directory only, and every store reopens its file by path, so a mount on
+/// an entry (a share mounted on `directory.db`) or a link (`directory.db`
+/// pointing into a share, which `SQLite` follows) would put that file on a
+/// volume nothing judged; the node and `SQLite` create no link. The owner
+/// rule alone would accept a file that another user hard-linked while the
+/// directory was loose (on a host without `fs.protected_hardlinks`) and keeps
+/// reading, or a node-owned inode that the other user can write through its
+/// own name.
 pub(super) fn judge_entry(
     owner: u32,
-    is_directory: bool,
+    kind: EntryKind,
     links: u64,
+    device: u64,
+    leaf_device: u64,
     user: u32,
 ) -> Result<(), EntryRefusal> {
+    if device != leaf_device {
+        return Err(EntryRefusal::OtherVolume);
+    }
+    if kind == EntryKind::Link {
+        return Err(EntryRefusal::Link);
+    }
     if owner != ROOT_USER && owner != user {
         return Err(EntryRefusal::ForeignOwner { owner });
     }
-    if !is_directory && links > 1 {
+    if kind != EntryKind::Directory && links > 1 {
         return Err(EntryRefusal::HardLinked { links });
     }
     Ok(())
@@ -280,7 +351,8 @@ fn link_count(stat: &Stat) -> u64 {
 
 /// Reads the entries of the open directory (one level, never through a link)
 /// and refuses the first one that `judge_entry` refuses: a file planted while
-/// the directory was loose survives a later `chmod 700`.
+/// the directory was loose survives a later `chmod 700`, and a mount or a link
+/// on an entry puts it on another volume.
 pub(super) fn require_entries_of_trusted_owners(
     path: &Path,
     leaf: &OwnedFd,
@@ -290,6 +362,7 @@ pub(super) fn require_entries_of_trusted_owners(
         path: path.to_owned(),
         source: errno.into(),
     };
+    let leaf_device = fstat(leaf).map_err(read_error)?.st_dev;
     for entry in Dir::read_from(leaf).map_err(read_error)? {
         let entry = entry.map_err(read_error)?;
         let name = entry.file_name();
@@ -297,10 +370,25 @@ pub(super) fn require_entries_of_trusted_owners(
             continue;
         }
         let stat = statat(leaf, name, AtFlags::SYMLINK_NOFOLLOW).map_err(read_error)?;
-        let is_directory = FileType::from_raw_mode(stat.st_mode).is_dir();
-        judge_entry(stat.st_uid, is_directory, link_count(&stat), user).map_err(|refusal| {
+        judge_entry(
+            stat.st_uid,
+            EntryKind::of(stat.st_mode),
+            link_count(&stat),
+            stat.st_dev,
+            leaf_device,
+            user,
+        )
+        .map_err(|refusal| {
             let entry = name.to_string_lossy().into_owned();
             match refusal {
+                EntryRefusal::OtherVolume => DataDirError::MountedEntry {
+                    path: path.to_owned(),
+                    entry,
+                },
+                EntryRefusal::Link => DataDirError::LinkedEntry {
+                    path: path.to_owned(),
+                    entry,
+                },
                 EntryRefusal::ForeignOwner { owner } => DataDirError::ForeignEntry {
                     path: path.to_owned(),
                     entry,

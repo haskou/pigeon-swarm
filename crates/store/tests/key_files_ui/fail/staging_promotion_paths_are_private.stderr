@@ -6,5 +6,5 @@ error[E0624]: method `into_paths` is private
   |
  ::: $WORKSPACE/crates/platform/src/key_files/promotion.rs
   |
-  |     pub(crate) fn into_paths(self) -> (PathBuf, PathBuf) {
-  |     ---------------------------------------------------- private method defined here
+  |     pub(crate) fn into_paths(self) -> io::Result<(PathBuf, PathBuf)> {
+  |     ---------------------------------------------------------------- private method defined here

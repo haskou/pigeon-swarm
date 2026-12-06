@@ -24,6 +24,10 @@ name = "pigeon-crypto"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-darwin"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-image"
 version = "0.0.0"
 

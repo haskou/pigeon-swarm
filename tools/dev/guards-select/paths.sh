@@ -7,10 +7,10 @@
 # nothing when sourced and reads at call time what the other files of the selector define.
 
 # The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: platform and
-# proto on the Linux run target, win32 with `--target all`), the crate itself first. One list for every rule that reads "the crypto
+# proto on the Linux run target, win32 and darwin with `--target all`), the crate itself first. One list for every rule that reads "the crypto
 # crate and what it builds from": the compile-fail run of the secret types (`gs_crypto_ui_for_path`) and the audit stage of the
 # key-type lint (`gs_keylint_stages_for_path`, which compares this list with the real closure at run time, `gs_keylint_closure_check`).
-declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"
+declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/darwin"
 
 # Status 0 when a change to the path asks for the host step cross-ns.sh (the closed list below), status 1
 # otherwise. Pure: no file is read. A path of a shape the table cannot read (empty, absolute, `..`, a

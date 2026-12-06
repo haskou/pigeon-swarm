@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The data directory rules of spec section 4.1 against a real file system:
-//! every case runs on a temporary directory under `/tmp` (root, sticky, so the
-//! sticky branch of the ancestor rule is the one every test walks through), and
-//! the owner halves of the rules run as another user id through `prepare_as`
-//! (no `chown` is available to the test user). The pure judges follow at the end.
+//! every case runs on a temporary directory under `TMPDIR` (root, sticky, so
+//! the sticky branch of the ancestor rule is the one every test walks through:
+//! `/tmp-tests`, the tmpfs of `./dev` that `just test` sets; the `/tmp` of the
+//! container is an overlay, which the volume rule refuses), and the owner halves
+//! of the rules run as another user id through `prepare_as` (no `chown` is
+//! available to the test user). The volume cases use `/proc` (refused) and
+//! `/dev/shm` (a tmpfs in every container, accepted) whatever `TMPDIR` is. The
+//! pure judges follow at the end.
 
 // The check runs on Linux only (spec section 4.1); `#![cfg]` here, not on the
 // declaration, because clippy's `allow-unwrap-in-tests` knows `#[cfg(test)]` only.
@@ -20,8 +24,9 @@ use rustix::{fs::Mode, process::umask};
 use crate::test_files;
 
 use super::{
-    DataDir, DataDirError, check, linux::EntryRefusal, linux::LeafRefusal, linux::effective_user,
-    linux::judge_ancestor, linux::judge_entry, linux::judge_leaf, linux::prepare_as,
+    DataDir, DataDirError, check, linux::EntryKind, linux::EntryRefusal, linux::LeafRefusal,
+    linux::effective_user, linux::judge_ancestor, linux::judge_entry, linux::judge_leaf,
+    linux::prepare_as, linux::refuse_volume_before_create,
     linux::require_entries_of_trusted_owners, prepare, private_tempdir, set_permission_bits,
 };
 
@@ -307,8 +312,30 @@ fn entries_owned_by_the_node_user_are_accepted() {
     let tmp = private_tempdir().unwrap();
     test_files::write(tmp.path().join("mailboxes.db"), b"x").unwrap();
     test_files::create_dir(tmp.path().join("sub")).unwrap();
-    test_files::symlink("/nonexistent", tmp.path().join("dangling")).unwrap();
     prepare(tmp.path()).unwrap();
+}
+
+#[test]
+fn a_link_entry_is_refused_without_being_followed() {
+    // `SQLite` would follow `directory.db` wherever it points (a share), so a
+    // link is refused whatever its target; a dangling one shows the entry is
+    // judged with `lstat` and never followed (a followed one would be a read
+    // error, not a refusal of the link).
+    for target in ["/nonexistent", "/proc/self/environ"] {
+        let tmp = private_tempdir().unwrap();
+        test_files::symlink(target, tmp.path().join("directory.db")).unwrap();
+        let error = refusal(prepare(tmp.path()));
+        match &error {
+            DataDirError::LinkedEntry { entry, .. } => assert_eq!(entry, "directory.db"),
+            other => panic!("{target}: expected a link entry, got {other:?}"),
+        }
+        let message = error.to_string();
+        assert!(
+            message.contains("directory.db, a symbolic link"),
+            "{message}"
+        );
+        assert!(message.contains("remove the link"), "{message}");
+    }
 }
 
 /// The directory opened the way the node opens it, for the entry checks.
@@ -378,6 +405,87 @@ fn an_entry_owned_by_another_user_is_refused() {
     assert!(error.to_string().contains("directory.db-wal"));
 }
 
+// ---- the volume ----
+
+/// The text of the refusal of a type that is not on the list, which `/proc` is.
+fn assert_unknown_type(error: &DataDirError, path: &Path) {
+    match error {
+        DataDirError::Volume { source, .. } => {
+            assert_eq!(source.kind(), std::io::ErrorKind::Unsupported, "{source}");
+            assert_eq!(
+                source.to_string(),
+                crate::key_files::volume::linux::UNKNOWN_TYPE
+            );
+        }
+        other => panic!("expected a refused volume, got {other:?}"),
+    }
+    let message = error.to_string();
+    assert!(message.contains(&path.display().to_string()), "{message}");
+    assert!(message.contains("or a tmpfs"), "{message}");
+}
+
+#[test]
+fn an_existing_data_dir_on_a_volume_of_another_type_is_refused() {
+    // `/proc/self/fdinfo` passes every other rule: a directory of this user
+    // with mode 0500, below `/proc/<pid>` (this user, 0555) and `/proc` (root,
+    // 0555), whose entries are regular files of this user with one name. So
+    // only the volume rule can refuse it, at the start and in `health`.
+    let path = Path::new("/proc/self/fdinfo");
+    assert_unknown_type(&refusal(check(path)), path);
+    assert_unknown_type(&refusal(prepare(path)), path);
+}
+
+#[test]
+fn nothing_is_created_on_a_volume_of_another_type() {
+    // The parent is judged before the create: without it the create in
+    // `/proc/<pid>` is attempted and fails as a create error.
+    let path = Path::new("/proc/self/pigeon-data");
+    assert_unknown_type(&refusal(prepare(path)), path);
+    assert!(!path.exists());
+}
+
+#[test]
+fn the_volume_of_the_parent_is_asked_only_for_a_missing_data_dir() {
+    // The image keeps `/data` on its own volume below `/`, an overlay: the
+    // parent of a directory that is there is not asked, or no container would
+    // start.
+    let tmp = tempfile::tempdir().unwrap();
+    let refused = |_: &Path| -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "refused by the test",
+        ))
+    };
+    let existing = tmp.path();
+    refuse_volume_before_create(existing, existing, Path::new("/"), refused).unwrap();
+    let missing = tmp.path().join("new");
+    let error = refuse_volume_before_create(&missing, &missing, tmp.path(), refused)
+        .expect_err("the parent of a missing directory is asked");
+    assert!(
+        matches!(&error, DataDirError::Volume { path, source } if path == &missing && source.to_string() == "refused by the test"),
+        "{error:?}"
+    );
+    let mut asked = None;
+    refuse_volume_before_create(&missing, &missing, tmp.path(), |parent| {
+        asked = Some(parent.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(asked.as_deref(), Some(tmp.path()));
+}
+
+#[test]
+fn a_data_dir_on_a_tmpfs_is_accepted() {
+    // `/dev/shm` is a tmpfs of root with mode 1777 in every container, whatever
+    // `TMPDIR` names.
+    let tmp = tempfile::tempdir_in("/dev/shm").unwrap();
+    let target = tmp.path().join("new");
+    let data = prepare(&target).unwrap();
+    assert_eq!(data.path(), canonical(tmp.path()).join("new"));
+    test_files::write(target.join("mailboxes.db"), b"x").unwrap();
+    assert_eq!(check(&target).unwrap().path(), data.path());
+}
+
 // ---- check and names ----
 
 #[test]
@@ -423,41 +531,81 @@ fn a_path_without_a_final_name_is_refused() {
 
 const USER: u32 = 1000;
 const OTHER: u32 = 1234;
+/// The device of the data directory in the pure entry cases.
+const DEVICE: u64 = 0x0803;
 
 #[test]
 fn judge_entry_refuses_an_owner_that_is_neither_root_nor_the_user() {
     assert_eq!(
-        judge_entry(OTHER, false, 1, USER),
+        judge_entry(OTHER, EntryKind::Other, 1, DEVICE, DEVICE, USER),
         Err(EntryRefusal::ForeignOwner { owner: OTHER })
     );
     assert_eq!(
-        judge_entry(OTHER, true, 1, USER),
+        judge_entry(OTHER, EntryKind::Directory, 1, DEVICE, DEVICE, USER),
         Err(EntryRefusal::ForeignOwner { owner: OTHER })
     );
 }
 
 #[test]
 fn judge_entry_accepts_root_and_the_user_with_one_name() {
-    assert_eq!(judge_entry(0, false, 1, USER), Ok(()));
-    assert_eq!(judge_entry(USER, false, 1, USER), Ok(()));
+    assert_eq!(
+        judge_entry(0, EntryKind::Other, 1, DEVICE, DEVICE, USER),
+        Ok(())
+    );
+    assert_eq!(
+        judge_entry(USER, EntryKind::Other, 1, DEVICE, DEVICE, USER),
+        Ok(())
+    );
 }
 
 #[test]
 fn judge_entry_refuses_a_file_with_a_second_name_of_either_trusted_owner() {
     assert_eq!(
-        judge_entry(USER, false, 2, USER),
+        judge_entry(USER, EntryKind::Other, 2, DEVICE, DEVICE, USER),
         Err(EntryRefusal::HardLinked { links: 2 })
     );
     assert_eq!(
-        judge_entry(0, false, 3, USER),
+        judge_entry(0, EntryKind::Other, 3, DEVICE, DEVICE, USER),
         Err(EntryRefusal::HardLinked { links: 3 })
     );
 }
 
 #[test]
+fn judge_entry_refuses_an_entry_on_another_device_whatever_its_owner_and_type() {
+    // A mount point: a share mounted on `directory.db` or on a folder of the
+    // data directory. Root owns the root of most mounts, so the owner rule
+    // alone would pass it.
+    for (owner, kind) in [
+        (0, EntryKind::Directory),
+        (USER, EntryKind::Other),
+        (USER, EntryKind::Directory),
+    ] {
+        assert_eq!(
+            judge_entry(owner, kind, 1, DEVICE + 1, DEVICE, USER),
+            Err(EntryRefusal::OtherVolume),
+            "owner {owner}, {kind:?}"
+        );
+    }
+}
+
+#[test]
+fn judge_entry_refuses_a_link_of_either_trusted_owner() {
+    for owner in [0, USER] {
+        assert_eq!(
+            judge_entry(owner, EntryKind::Link, 1, DEVICE, DEVICE, USER),
+            Err(EntryRefusal::Link),
+            "owner {owner}"
+        );
+    }
+}
+
+#[test]
 fn judge_entry_accepts_a_directory_whatever_its_link_count() {
     // A directory has one name per subdirectory plus two.
-    assert_eq!(judge_entry(USER, true, 5, USER), Ok(()));
+    assert_eq!(
+        judge_entry(USER, EntryKind::Directory, 5, DEVICE, DEVICE, USER),
+        Ok(())
+    );
 }
 
 #[test]

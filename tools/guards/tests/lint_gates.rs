@@ -419,13 +419,15 @@ fn the_fixture_files_equal_the_gated_entries_of_the_live_table() {
 }
 
 #[test]
-fn every_gated_entry_is_deny_in_the_root_table_and_in_the_win32_leaf() {
+fn every_gated_entry_is_deny_in_the_root_table_and_in_both_unsafe_leaves() {
     let root = read("Cargo.toml");
-    let leaf = read("crates/win32/Cargo.toml");
+    let win32 = read("crates/win32/Cargo.toml");
+    let darwin = read("crates/darwin/Cargo.toml");
     for (lint, _) in GATED {
         for (label, text, header) in [
             ("root", &root, "[workspace.lints.clippy]"),
-            ("leaf", &leaf, "[lints.clippy]"),
+            ("win32 leaf", &win32, "[lints.clippy]"),
+            ("darwin leaf", &darwin, "[lints.clippy]"),
         ] {
             let found: Vec<_> = entries(text, header)
                 .into_iter()
@@ -434,7 +436,7 @@ fn every_gated_entry_is_deny_in_the_root_table_and_in_the_win32_leaf() {
             assert_eq!(
                 found,
                 [(lint.to_owned(), "deny".to_owned())],
-                "{label} must carry `{lint} = \"deny\"` once: the leaf does not inherit (ADR 0004 section 11)"
+                "{label} must carry `{lint} = \"deny\"` once: a leaf does not inherit (ADR 0004 sections 11 and 15)"
             );
         }
     }

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: the `test-support` feature of pigeon-darwin (the attacher and
+# the port-guard violation of the attach tests) is enabled outside
+# [dev-dependencies] by a normal target-specific dependency entry and by a
+# feature forward, both in pigeon-platform. The target-specific dev-dependency
+# entry of pigeon-platform enables it too and must not be reported.
+[workspace]
+resolver = "3"
+members = [
+    "crates/darwin",
+    "crates/platform",
+]

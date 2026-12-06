@@ -10,8 +10,9 @@
 //! replace through the one barrier: a fresh exclusive owner-only temporary
 //! `<file>.tmp-<n>` beside the file (an existing name is skipped, never
 //! touched), synced, renamed, the directory synced; a failed sync or rename
-//! removes that temporary. Nothing else is created or removed. Notes: ADR 0008
-//! section 2.10.2, `key_files/user_file.rs`.
+//! removes that temporary. Nothing else is created or removed. The file is no
+//! secret, so a volume that keeps no owner (module `volume`) is not refused
+//! here. Notes: ADR 0008 section 2.10.2, `key_files/user_file.rs`.
 
 use std::fs;
 use std::io;

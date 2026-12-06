@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: docker has no command that rebuilds a volume from a clean build of the current tree and swaps it in after a marker and room check.
 # Rebuilds the warm build volume `pigeon-target` from empty.
 #
 # Why: `pigeon-target` is cloned for every group tree (`docs/dev.md`, "Warm volume"). Cargo never

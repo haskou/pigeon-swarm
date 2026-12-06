@@ -5,7 +5,7 @@
 //! `publish-device-list`, `link-device`, `approve-link` and
 //! `forget-key-store-attempts`).
 //!
-//! The first statement of `main` is [`startup::secure_process`]: core dumps are
+//! The first statement of `main` is [`secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
 //! process, ADR 0013 section 3.7) and `SSLKEYLOGFILE` is refused before
 //! the command line is parsed, before the runtime starts and before any
@@ -25,7 +25,6 @@ mod notices;
 mod profile;
 #[cfg(test)]
 mod scripted;
-mod startup;
 #[cfg(test)]
 mod test_files;
 
@@ -35,6 +34,7 @@ use clap::Parser as _;
 use pigeon_platform::{
     Hardening,
     error_chain::chain_text,
+    secure_process,
     terminal::{SecretLines as _, UnbufferedStdin, UnbufferedStdout, hidden_input_supported},
 };
 use zeroize::Zeroizing;
@@ -64,7 +64,7 @@ fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironm
 }
 
 fn main() -> ExitCode {
-    let hardening = match startup::secure_process() {
+    let hardening = match secure_process(pigeon_sdk::check_generator) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-cli: {}", chain_text(&err));

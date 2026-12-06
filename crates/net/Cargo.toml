@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-net"
-description = "The libp2p request-response codecs of the two client-to-node protocols and the byte budget."
+description = "The libp2p request-response codecs of the two client-to-node protocols, the byte budget and the yamux stream limit of a node connection."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

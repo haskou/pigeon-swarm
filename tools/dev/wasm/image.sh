@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `docker build` is the standard builder; this only chooses the derived image and keys its tag on its content so a stale image is never used.
 # Sourced by ./dev (POSIX sh). Chooses and builds the wasm test image.
 #
 # `just ci` and `just wasm` run `cargo test --target wasm32-unknown-unknown` in

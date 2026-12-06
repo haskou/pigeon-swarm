@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the free-disk guard.
-# Run: bash tools/dev/disk-guard-selftest.sh
+# Docker-free self-test of the free-disk guard. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # The assertions run against the real guard (tools/dev/disk-guard.sh) and then
 # against a planted-bug guard that always passes; the control requires the
 # assertions to catch it. Fake `df -Pk` output stands in for the Docker VM.

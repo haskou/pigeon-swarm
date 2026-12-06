@@ -234,9 +234,9 @@ file, a password file or a lock sidecar as protected.
   `a_refused_target_takes_no_lock_and_creates_no_sidecar` and `a_refused_target_is_refused_before_the_path_is_looked_at`
   (`profile_lock/target_tests.rs`), `a_refused_target_reads_no_key_file_and_answers_the_refusal` and
   `a_refused_target_is_refused_before_the_password_is_read` (`pigeon-sdk`, `key_protection/plan/target_tests.rs`).
-  `pigeon-cli` and `pigeon-node` print the one fixed line and exit non-zero: the five variants that carry the refusal
-  (`HardenError::TargetRefused`, `LockError::TargetRefused`, `ProfileError::TargetRefused` and `StartupError::Harden`
-  of each of the two crates) are `#[error(transparent)]`, so each prints the line unchanged. The line holds no path, no
+  `pigeon-cli`, `pigeon-node` and `pigeon-client` print the one fixed line and exit non-zero: the four variants that
+  carry the refusal (`HardenError::TargetRefused`, `LockError::TargetRefused`, `ProfileError::TargetRefused` and
+  `pigeon_platform::StartupError::Harden`) are `#[error(transparent)]`, so each prints the line unchanged. The line holds no path, no
   target name and no secret (`the_refusal_prints_the_fixed_line_and_carries_nothing`).
 - *Built, off unix:* the owner-only checks, the owner-only restrictions, the lock sidecar restriction and the directory
   sync answer `io::ErrorKind::Unsupported`, never `true` or success, and an exclusive create creates nothing
@@ -754,7 +754,8 @@ Each one says what an attacker can do, the bound today, and what closes it.
   is answered `INTERNAL` before its body is read. `/pigeon/directory/0` has the same two budgets (32 MiB each,
   `--directory-read-budget-mib` and `--directory-response-budget-mib`; one source prefix holds at most an eighth of the response
   budget); a directory request that does not fit is dropped unanswered after its first byte. The transport windows are bounded
-  by the stream limit `V = 2 x` the stream cap `+ 4` (12 at the default): a connection that opens stream `V + 1` is closed,
+  by the stream limit `V = 2 x` the stream cap `+ 4` (12 at the default): stream `V + 1` is refused with a go-away (an honest peer
+  closes the connection, one that ignores the go-away keeps at most `V` streams),
   the node does not serve `ping`, and the vendored `yamux` makes a stream hold at most about three times its 256 KiB credit
   whatever the frame size (residual below). The library's `WARN` line for a stream over
   the cap is hidden by the node's log filter at any `RUST_LOG` (`CAPPED_TARGETS`, [log hygiene](logging.md));
@@ -813,10 +814,12 @@ Each one says what an attacker can do, the bound today, and what closes it.
   attacker must send per held stream (`W` = 262 144 B): a stream held `T` seconds holds `T x f` bytes per byte per second sent,
   60 x 3.06 = **about 184** for (b), about 92 for (c) at 30 s, about 31 for (a); the rate that keeps the ceiling, with 10 streams
   of (b) and 2 of (c) per connection, is 128 x (10 x `W` / 60 s + 2 x `W` / 30 s) = 7 829 367 B/s, **about 7.8 MB/s
-  (63 Mbit/s)**, so every attacker that reaches that rate holds the whole ceiling, 1.15 GiB. **The terms of ADR 0021 §2.14 sum to
-  1.63 GiB (1.69 GiB with the 64 MiB baseline of the measurement tests; 1.80 and 1.86
+  (63 Mbit/s)**, so every attacker that reaches that rate holds the whole ceiling, 1.15 GiB. Beside the windows, the vendored
+  `yamux` reads the body of one data frame per connection, up to 1 MiB, before it checks the stream window: 128 MiB at 128
+  connections, a term of its own in the sum. **The terms of ADR 0021 §2.14 sum to
+  1.76 GiB (1.82 GiB with the 64 MiB baseline of the measurement tests; 1.80 and 1.86
   GiB with a QUIC listener on), under 2 GiB:** the system, the connections in their handshake, the `--peer` connections the node dials and the node's bounded tables
-  are outside that sum (ADR 0021 §2.14), so a 2 GiB host with QUIC off leaves about 314 MiB for them (the host the defaults are sized
+  are outside that sum (ADR 0021 §2.14), so a 2 GiB host with QUIC off leaves about 186 MiB for them (the host the defaults are sized
   for, not measured) and with QUIC on about 144 MiB, too little.
   A host with less memory, or with QUIC on at 2 GiB, lowers `--max-incoming-connections` (guide, "Memory a node needs"). The memory is held beyond the
   two protocol budgets, so on such a host it is an availability effect (the node is killed for memory, or evicts its cache) and no

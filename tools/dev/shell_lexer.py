@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: shellcheck does not expose its parser; `shfmt --to-json` is the candidate replacement, not in the ./dev image.
 """A small shell lexer for the scan of broken-pipe shapes (used by shell_pipes.py).
 
 It reads a script the way the shell does: quotes, `$(...)` (also inside double quotes), backquotes, `${...}`,

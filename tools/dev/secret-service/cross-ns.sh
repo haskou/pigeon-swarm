@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: no standard tool runs a bus daemon and a client in two pid namespaces over a shared volume for the cross-namespace test.
 # The T1 adapter against a bus in another pid namespace (ADR 0008 section 2.7).
 # HOST ONLY: one container has one pid namespace, and the dev container may not make another (no
 # CAP_SYS_ADMIN), so this runs beside `just secret-service`, not inside it.

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The gate run's own names: the green line, the run directory name and the test that a run directory is evidence of a green run,
 # sourced by tools/dev/guards-select.sh.
-# Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
-# variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
-# nothing when sourced and reads at call time what the other files of the selector define.
+# Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 declare -- GS_GREEN_LINE="group-run: GREEN"
 

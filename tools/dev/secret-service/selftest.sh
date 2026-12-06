@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of the checks of `just secret-service` (case
-# the_recipe_fails_on_zero_or_fewer_tests), each with a planted bug.
+# the_recipe_fails_on_zero_or_fewer_tests), each with a planted bug. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)

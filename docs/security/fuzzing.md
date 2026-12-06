@@ -20,7 +20,7 @@ read before `SQLCipher` opens; they are described in "Decoder targets" below.
 | `pigeon-platform` | by path, no feature of its own: the product build of the adapter; `pigeon-sdk` enables `tokio-timer` on it, as in the product build |
 | Build flags | `--sanitizer none --debug-assertions` |
 | libFuzzer flags | `-timeout=30`, `-rss_limit_mb=2048`, `-max_total_time=<seconds>`, `-print_final_stats=1` |
-| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk`, `pigeon-store` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, the vendored `yamux` patch of the product. The parity check holds the whole product closure of the fuzz lock |
+| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk`, `pigeon-store` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, `yamux` `=0.14.1` as the vendored patch of the product. The parity check holds the whole product closure of the fuzz lock |
 | Length | 1 hour per target, every target ("Running") |
 
 The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the product
@@ -229,7 +229,8 @@ harness is fixed, the input is kept as a seed, and the run is repeated.
 ## Decoder targets
 
 Every function that decodes bytes from the network or from another device has a target, one per family
-(the table below), and so do the readers of the profile files that lie beside the database (family F11).
+(the table below), and so do the readers of the profile files that lie beside the database (family F11)
+and the frame decoder of the vendored `yamux` that every TCP connection runs (family F12).
 Each target calls the product's public
 decoders by path dependency, with no feature and no test-support item, so the code under test is the
 shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key),
@@ -249,6 +250,7 @@ libsignal session: no fake crypto.
 | `webp_image` | F8 | `validate_received` and `decode_rgb` of `pigeon-image` under every received-image role |
 | `session_message` | F9, libsignal messages | `UnboundProvisioning::open`: the framing of `pigeon-crypto`, then libsignal's `PreKeySignalMessage` and `SignalMessage` readers |
 | `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule, `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
+| `yamux_frames` | F12, the stream multiplexer of every TCP connection | `yamux::Connection` of the vendored `yamux` (`vendor/yamux`, rules Y-C and Y-W) with the configuration of a node connection: frame headers, data, window updates, pings, go-aways, the stream table and the windows |
 | `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts` |
 
 The `key_files` target reads real files of a profile folder on tmpfs (`/dev/shm`, the folder of
@@ -267,6 +269,24 @@ attempt-list seeds (one, two and eight short entries, one entry of the longest n
 eight entries of the longest name, and that list with one byte more) are built from the layout of the
 module documentation of `pigeon_platform::key_files`, which has no writer without an adapter: the clean-up
 oracle (C6) compares the product's own rewrite with that layout on every accepted list.
+
+The `yamux_frames` target drives one `yamux::Connection` with the configuration of a node connection:
+`harness_config` repeats the steps of `pigeon_net::transport::yamux_config`, the one builder of the node,
+and a test compares their `Debug` output for every cap 0 to 255 (`fuzz/tests/yamux_frames.rs`); the raw
+connection, not the `libp2p` muxer around it, keeps the chunks of a stream visible one by one. Byte 0 is the
+stream cap, 0 to 255, a strict superset of the validated 1 to 99, so the stream limit `V` runs from 4 to
+514 and crosses the 256 streams of the ack backlog of `yamux`; bit 0 of byte 1 picks the side (the node
+accepted the connection, or dialed one of its `--peer` nodes). The rest is segments, each a length byte
+(`L + 1` bytes when `L` is below 128, else `L - 127` times 4 KiB), a read mask and its bytes. The driver needs
+no runtime, timer or answer (a no-op waker; the pings of `yamux` stay unanswered, and its round-trip clock
+changes only the size of window updates, which rule Y-W caps): per segment it drains `poll_next_inbound`
+and gives one read of at most 4 KiB to each held stream `i` whose mask bit `i % 8` is set, so never-read and
+read streams mix. Every accepted stream is held to the end, so `yamux` drops none. After the last segment
+each held stream is drained one chunk at a time without polling the connection, then the input ends and
+the connection is drained once more. The work per input is bounded by the input (one drain per segment, one
+read per held stream per segment). The seeds hold each frame kind and each refusal (version, tag, a body past
+1 MiB or past the credit, a stream id of the wrong side, stream `V + 1`) at the caps 1, 4 and 99, on both
+sides, one in 1-byte segments, and 40 one-byte frames on a stream nobody reads (rule Y-C).
 
 The clean-up input is a mask byte, then the list: bit `i` names entry `i` for the clean-up to drop (bits
 past the count name nothing), and a name no list holds is always named too; its seeds carry the masks
@@ -289,6 +309,9 @@ product encoders; there is no binary corpus in the repository.
 | C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps, the handle record check and its decoder (the check refuses by the encoding exactly what the decoder refuses, for the same reason, and passes only the decoded entry), and the two origins of the payload reader keep the kind rule (an own device's payload is exactly one grant batch, another account's holds none). |
 | C5 | No input opens a provisioning: the temporary identity has no session with any sender, so an open would be a message nobody made. |
 | C6 | A read of the profile files writes nothing: after `read_for_unlock` the folder holds the same files with the same bytes, whether the read accepted or refused. A refused attempt list is kept byte for byte by the clean-up; a clean-up of an accepted list leaves exactly the layout of the entries it was not asked to drop, in order, or no file when none is left, and no temporary file; when it was asked to drop no listed entry, the list file is the one placed (same device and inode), not a rewrite. |
+| C7 | `yamux_frames`: the connection accepts at most `V` inbound streams; the driver holds every stream, so the count is exact. |
+| C8 | `yamux_frames`: after the last segment a held stream holds at most `W` = 262 144 unread bytes in at most `2W / C + 2` = 34 chunks (`C` = 16 KiB), the premises of the bound `H` of `vendor/yamux/PIGEON-PATCH.md`. `H` itself, in bytes, needs a counting allocator; the resident-set tests of `crates/node/tests/yamux_buffer.rs` keep it. |
+| C9 | `yamux_frames`: at most one new stream per 12-byte frame header of the input, plus one, so no input makes the connection hand out streams without end. |
 
 For the `key_files` family, C1 rebuilds the key file (version byte, wrapped root key, wrapped database key),
 the locator (version byte, kind, payload) and the attempt list (its layout, which also refuses a count
@@ -300,7 +323,8 @@ has one, and the clean-up to refuse a list exactly when the decoder does.
 Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the
 panic text names the oracle, the decoder, lengths and offsets, never input bytes. The panic class is the
 stop class of the run; the finding is then ranked by its impact: a second encoding of a value that is
-signed or hashed, a read past a cap, a budget not handed back and an open of a forged message are HIGH, a
+signed or hashed, a read past a cap, a budget not handed back, an open of a forged message, a stream past
+the limit `V`, a held stream past the premises of `H` and a stream no frame opened are HIGH, a
 second encoding of a value nothing signs or hashes is LOW. Every crash becomes a finding here, a test of
 `fuzz/tests/decoders.rs` that replays its bytes, and a task.
 
@@ -310,7 +334,11 @@ seed and refuses some input; each oracle has a control that shows a breach stops
 that shows it passes what it must, and a test checks that the families equal the decoder targets of
 `fuzz/fuzz_targets/`, of the `[[bin]]` tables of `fuzz/Cargo.toml` and of `FUZZ_TARGETS` in
 `tools/dev/fuzz/checks.sh`. The oracles of the `key_files` family have their controls and twins in
-`fuzz/tests/key_files.rs`. The long run is one hour per target ("Running").
+`fuzz/tests/key_files.rs`, those of `yamux_frames` in `fuzz/tests/yamux_frames.rs`, beside the facts of
+the vendored `yamux` that ADR 0021 section 2.14 counts: stream `V + 1` is refused with a go-away (the
+connection reads on, so a peer that ignores the go-away keeps its `V` streams), a body claim over 1 MiB ends
+the connection at its header, a first body over the credit opens no stream, and small frames on a stream
+nobody reads merge into one chunk. The long run is one hour per target ("Running").
 
 Gaps:
 
@@ -327,10 +355,14 @@ Gaps:
 - G2. The gate run selects `just fuzz-check` for `fuzz/`, `crates/platform/` and the build shapes only
   ("What the diff selects" in `docs/dev.md`), so a change in `crates/proto`, `crates/net`, `crates/core`,
   `crates/crypto`, `crates/image`, `crates/sdk` or `crates/store` alone does not run the short run of the
-  decoder targets.
+  decoder targets. The node side of the `yamux` configuration compare is also held in the crate tier:
+  a test of `pigeon-net` pins the `Debug` form of `yamux_config(12)`.
 - G3. Caps of 1 MiB or more (the response cap of `/pigeon/mailbox/1`, the original image roles of 1 and
   2 MiB) are fuzzed below their bound only (`MAX_SEED_BYTES` in `fuzz/src/decoders.rs`); the `max_len`
   column of "Results" shows it.
+- G4. `yamux_frames` drives the `yamux` connection without the `libp2p` muxer around it (whose buffer of
+  inbound streams drops streams past 256) and without QUIC: the QUIC windows rest on the derivation of ADR
+  0021 section 2.14, "QUIC bound".
 
 First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh output folder each):
 
@@ -362,7 +394,7 @@ First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh o
 
 `just fuzz-run <seconds> <target>...` runs on the host only, one container per call, its targets one after
 the other (`docs/dev.md`, "The fuzz stages"). The run of Gate M1 is one hour per target with no failure,
-every target of `FUZZ_TARGETS` but `canary` (13), in four parallel calls of three or four targets, each call one heavy slot with a container
+every target of `FUZZ_TARGETS` but `canary` (14), in five parallel calls of one to four targets, each call one heavy slot with a container
 name of its own, about four hours of wall clock:
 
 ```sh
@@ -370,6 +402,7 @@ FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_r
 FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers
 FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card
 FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files
+FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames
 ```
 
 The calls share the image, the target volume (cargo's own lock serializes their builds) and the output
@@ -408,6 +441,7 @@ own milliseconds). The cost of the create chain (R1) is the difference between t
 | `session_message` | 3601 s | 853 071 627 | 236 898/s | 1 043 / 1 887 | 1 043 / 1 887 | 491 | 0 | 262 146 | none: run passed, no artifact, no panic line (first call set) |
 | `opened_payload` | 3601 s | 3 895 594 | 1 081/s | 4 865 / 6 713 | 4 866 / 6 714 | 63 | 0 | 258 034 | none: run passed, no artifact, no panic line (rerun after H1) |
 | `key_files` | 3601 s | 42 290 575 | 11 744/s | 669 / 1 269 | 669 / 1 269 | 126 | 0 | 32 797 | none: run passed, no artifact, no panic line (rerun after H1) |
+| `yamux_frames` | 3601 s | 90 988 640 | 25 267/s | 652 / 3 370 | 652 / 3 373 | 536 | 0 | 262 178 | none: run passed, no artifact, no panic line, peak RSS 98 MB (first run 2026-12-06, 20 seeds, alone on the fifth call) |
 
 Per operation of `secret_service_reply` (from the last `pigeon-fuzz: operations` line of the run):
 
@@ -419,7 +453,7 @@ Per operation of `secret_service_reply` (from the last `pigeon-fuzz: operations`
 | `raw_output` | 1 218 759 | 116 017 | 10 505 |
 | `remove` | 983 567 | 80 770 | 12 177 |
 
-Run of Gate M1, 2026-11-22: one hour per target, all 13 targets, in four parallel calls as in "Running",
+Run of Gate M1, 2026-11-22: one hour per target, all 13 targets then, in the first four calls of "Running",
 fresh output folders. Eight targets passed in the first call set (commit base
 `4da5695c`); a host restart cut `message_layers`, `contact_card` and `opened_payload`, `key_files` had not
 started, and `secret_service_reply` stopped on harness fault H1 ("Harness faults"). Those five ran again on

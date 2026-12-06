@@ -9,8 +9,6 @@
 //! same data directory is listening and its store is writable (see
 //! `pigeon_node::health`).
 
-mod startup;
-
 use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser as _;
@@ -28,7 +26,7 @@ use pigeon_node::{
     status_publisher::StatusPublisher,
     store::SqliteMailboxStore,
 };
-use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text};
+use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text, secure_process};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -42,9 +40,9 @@ const DB_FILE: &str = "mailboxes.db";
 struct StaleStatusError(#[source] std::io::Error);
 
 /// Not `#[tokio::main]`: the process guards run before the runtime starts its
-/// worker threads (see [`startup`]).
+/// worker threads (see [`secure_process`]).
 fn main() -> ExitCode {
-    let hardening = match startup::secure_process() {
+    let hardening = match secure_process(pigeon_crypto::random::check_generator) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-node: {}", chain_text(&err));

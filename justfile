@@ -1464,8 +1464,8 @@ fuzz-check mode="full" offline="":
 
 # Fuzzes each named target for <seconds> (no default), one after the other in one container, after the
 # parity check (docs/security/fuzzing.md, "Running"). HOST ONLY: it builds and starts the derived image
-# tools/dev/fuzz/Dockerfile. Targets: FUZZ_TARGETS of tools/dev/fuzz/checks.sh (the T1 adapter's two, the
-# ten decoder targets of network input, `key_files` for the profile files, and canary, the control, which
+# tools/dev/fuzz/Dockerfile. Targets: FUZZ_TARGETS of tools/dev/fuzz/checks.sh (the T1 adapter's targets, every
+# decoder target of network input, `key_files` for the profile files, and canary, the control, which
 # must fail). Runs in parallel take one container name each, `FUZZ_RUN_NAME=<name>`. Without just: `bash
 # tools/dev/fuzz/run.sh <seconds> <target>...`.
 fuzz-run seconds +targets:

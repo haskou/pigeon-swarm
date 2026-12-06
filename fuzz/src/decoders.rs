@@ -49,6 +49,7 @@ pub mod message_layers;
 pub mod opened_payload;
 pub mod session_message;
 pub mod webp_image;
+pub mod yamux_frames;
 
 /// What one input did: the decoder byte 0 picked, and whether it accepted the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

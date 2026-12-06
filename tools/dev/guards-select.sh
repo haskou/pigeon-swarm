@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: no standard tool selects the guard families from a closed path table and refuses an untrusted changed set (CI path filters select jobs and never refuse).
 # Card-tier guard selector behind `just guards-card`. Runs each family of `just guards` only when
 # the files a card changed can turn it red.
 #
@@ -16,10 +17,7 @@
 # of its row, and a path that matches no row selects every family. A row names what a file can
 # change; it never names a shape to exclude, so a new kind of file costs time, never coverage.
 #
-# Inside the keylint family a second closed table (`gs_keylint_stages_for_path`) selects the
-# stages `selftest` and `audit` by the same changed set; every other stage of the lint runs on every
-# card. The run passes `KEYLINT_STAGES` and `KEYLINT_RESULT` to `just guards-keylint` itself and is green only
-# for the result that those two promise (`gs_run_keylint`); the gate never selects.
+# The keylint family has a second closed table, `gs_keylint_stages_for_path` (tools/dev/guards-select-keylint.sh); the gate never selects.
 #
 # Changed set (`gs_changed_paths <base>`): `git diff` against the card base plus the untracked files
 # that `.gitignore` files do not hide (`--exclude-per-directory`, not `--exclude-standard`:
@@ -35,24 +33,17 @@
 # ignored file in source. Nothing is cached between runs. No variable, argument or just variable
 # changes the selection; an argument is exit 2.
 #
-# The gate run (`just group-run`, docs/dev.md "What the diff selects") sources this file for the same
-# changed set and refuses the tree instead of widening the run (`gs_group_changed_set`): every doubt
-# about the set, a refused paths.list and a changed path outside the card paths. Its path table is
-# `gs_group_path_class` below, so the recipe and the self-test read one table.
+# The gate run (`just group-run`, docs/dev.md "What the diff selects") sources this file and refuses the tree instead of widening the
+# run (`gs_group_changed_set`, tools/dev/guards-select/group.sh); its path table is `gs_group_path_class`.
 #
 # Output: base sha, changed count, one RAN or SKIP line per family (paths only, never git
 # configuration, remote URLs or git's own messages), then the seconds per family.
 #
-# The cross-namespace reminder. The test of the Secret Service
-# adapter against a bus in another pid namespace (`tools/dev/secret-service/cross-ns.sh`, ADR 0008 section
-# 2.7) needs CAP_SYS_ADMIN and the docker socket, so it is a host step and no recipe runs it. The selector
-# is the one place of the card tier that sees the changed paths, so it prints a REMIND line (at the start,
-# and again at the end of a green run) when a changed path is on the closed list `gs_cross_ns_for_path`, or
-# when the changed set cannot be trusted. It never changes the selection, a recipe or the exit code. The
-# list over-approximates on purpose: a path match cannot see which package of the `zbus`, `rustix` or `nix`
-# closure a lock or manifest edit moved (a `zvariant` bump changes the bus without naming `zbus`), and a
-# reminder that is too wide costs one host run, one that is too narrow hides a T1 regression. The gate
-# (`just guards`, `just ci`) has no selector and prints no reminder: docs/dev.md lists the host step there.
+# The cross-namespace reminder: the test of the Secret Service adapter against a bus in another pid namespace
+# (`tools/dev/secret-service/cross-ns.sh`, ADR 0008 section 2.7) is a host step that no recipe runs. The selector prints a
+# REMIND line (at the start and at the end of a green run) when a changed path is on `gs_cross_ns_for_path`, or when the
+# changed set cannot be trusted. It never changes the selection, a recipe or the exit code. The gate has no selector and
+# prints no reminder: docs/dev.md lists the host step there.
 #
 # Use (from the repository root, through ./dev in the toolchain container): bash tools/dev/guards-select.sh
 # Exit codes: 0 every selected family passed, 1 one failed (later families do not run), 2 usage error.

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of tools/dev/mutants-scope.sh and of its wiring in the justfile: the generated mutant scope is computed from the
 # diff (every changed `.rs` file of a workspace crate, grouped by package), the exclusions are read from tools/dev/mutants.toml under a
-# closed grammar, and a missed or timed-out row is red with no way to mark it as killed by inspection (docs/dev.md, "Group-run mutants").
+# closed grammar, and a missed or timed-out row is red with no way to mark it as killed by inspection (docs/dev.md, "Group-run mutants"). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/mutants-scope-selftest.sh   (needs bash, git, python3 and grep)
 #
 # Part 1, the classes (one case each; fixtures are built here, the real files only where named):

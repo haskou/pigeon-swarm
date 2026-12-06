@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/product-artifact-check.sh.
-# Run: bash tools/dev/product-artifact-check-selftest.sh
+# Docker-free self-test of tools/dev/product-artifact-check.sh. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # Every rule of the checker is shown twice: a clean input passes, and a planted
 # bad input fails with the message of that rule (a rule that names something

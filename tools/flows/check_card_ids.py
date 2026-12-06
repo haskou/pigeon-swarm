@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: ripgrep or gitleaks match patterns, but neither reads the tracked file list with a reviewed per-path exception table that fails when it goes stale.
 """Fails when a tracked text file carries private project vocabulary.
 
 Source, documents and tooling read like ordinary software for an outside reader. Two kinds of text

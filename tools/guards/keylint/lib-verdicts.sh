@@ -19,7 +19,7 @@ declare -a KEYLINT_WASM_RECIPE_LINES=([0]="bash tools/dev/wasm/selftest[.]sh" [1
 # `;` or `&&` chain, an environment variable for cargo or a sourced file builds, while a changed byte moves the digest. A change of one of
 # the files is therefore a reviewed change of this list (`sha256sum tools/dev/wasm/wasm-test.sh tools/dev/wasm/checks.sh
 # tools/dev/wasm/image.sh`), and the build rows of product-runs.tsv that are derived from wasm-test.sh stay the rows it builds.
-declare -a KEYLINT_WASM_SCRIPT_SHA256=([0]="f4ae66738bd6f68aa8b76e8ffb78dee1b8df77b0b53b22e526a9ad82844dfd36  tools/dev/wasm/wasm-test.sh" [1]="a00343e0fa85e93faf4a846230d2a1812fa84db7d4f1b57ed32c8076f5d07ed1  tools/dev/wasm/checks.sh" [2]="bea4b5a74b90599e8cd86e0c754707ac6d1c7c3a7158bf1e9272ef559a177439  tools/dev/wasm/image.sh")
+declare -a KEYLINT_WASM_SCRIPT_SHA256=([0]="0be4a47af6ce1dc6949cf4904e16985056127c3da4266991232dd5ce4a5b6f8a  tools/dev/wasm/wasm-test.sh" [1]="5cac936ed4dc17f22db2a332e40ebef6dc221ec131caf5df69047c1fbb98957d  tools/dev/wasm/checks.sh" [2]="fd921a4e60608975ec32240e2310fa4b79f24abab5c71ca9a498ed12ed1df71a  tools/dev/wasm/image.sh")
 
 # The verdict on the verbose cargo log (`-v`) of one build run of the build stage: `keylint_build_log_verdict <label> <log> <command prefix>
 # <needle>...`. Every compile line of the log (`Running `<command> --crate-name ...`) starts with the command prefix: the wrapper

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The stages of the key-type lint on the card tier, sourced by tools/dev/guards-select.sh (split out of it by
 # the size rule of code-style.md). Never run on its own: it defines functions only and reads what the selector defines
 # (gs_path_is_unreadable, gs_is_build_shape, gs_crypto_closure_path, gs_tree_members, GS_CRYPTO_CLOSURE_DIRS, GS_MEMBER_DIRS,

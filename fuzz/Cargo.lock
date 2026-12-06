@@ -2991,6 +2991,7 @@ dependencies = [
  "pigeon-store",
  "prost",
  "rustix 1.1.6",
+ "yamux",
  "zbus",
  "zeroize",
 ]

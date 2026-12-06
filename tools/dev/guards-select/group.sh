@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The gate run of the card tier: the paths.list reader, the changed-set refusals, the path class table and the verdict,
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
-# Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
-# variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
-# nothing when sourced and reads at call time what the other files of the selector define.
+# Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # --- the gate run (docs/dev.md "Per-card input", "What the diff selects") -------------
 # `just group-run` sources this file. It refuses the tree (a red select stage that halts the run) when the changed

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: language-detection tools guess one language per text and fail on short lines and code spans; this is a word-list scan of English-only files.
 """Fails when Spanish text, or a file of unknown type, is left in README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/, internal/, e2e/flows.yaml or e2e/README.md (everything in the repository is English).
 
 The spec and the maintainer material were Spanish until they were translated; quotes of the old Spanish spec kept

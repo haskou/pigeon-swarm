@@ -290,7 +290,7 @@ fn the_dev_only_edges_of_adr_0004_section_9_hold() {
                 "[direction] pigeon-crypto: depends on pigeon-crypto (dev, features [test-support, extra]): ADR 0004 section 9",
                 "[direction] pigeon-crypto: depends on pigeon-crypto (dev, features []): ADR 0004 section 9",
                 "[direction] pigeon-sdk: depends on pigeon-sdk (dev, features [test-support, extra]): ADR 0004 section 9",
-                "[direction] pigeon-client: depends on pigeon-crypto (dev), against spec 2.2",
+                "[direction] pigeon-sdk-node: depends on pigeon-crypto (dev), against spec 2.2",
                 "[platform-cfg] pigeon-crypto: Cargo.toml: target-specific dependency pigeon-crypto (dev)",
             ],
         ),

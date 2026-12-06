@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of tools/dev/warm-target.sh docker-free but run through ./dev.
+# Self-test of tools/dev/warm-target.sh docker-free but run through ./dev. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: ./dev bash tools/dev/warm-target-selftest.sh   (also run by tools/dev/disk-guard-selftest.sh)
 # `docker` is a function that records its calls and answers from files; the long steps (the
 # build, the copy) are replaced by recorders. Each scenario asserts the refusals and the order of

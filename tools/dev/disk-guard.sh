@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
+# Why not a standard tool: no standard tool refuses a cargo or just run on the free space of the Docker VM disk before the container starts.
 # Sourced by ./dev (POSIX sh) and by tools/dev/disk-guard-selftest.sh.
 #
 # Refuses a cargo or just command when the Docker VM disk is nearly full. The

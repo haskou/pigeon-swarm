@@ -415,9 +415,9 @@ Why a poison flag and a Worker host on the web: on `wasm32-unknown-unknown`, `st
 The rules of the health check are below. What it is not: it catches a stuck or zero-filling source (the RDRAND and RDSEED cases, an unfilled buffer, a broken backend), not low entropy; no test can measure the entropy of 64 bytes. Low entropy is what the hedging of section 3.2 covers where a secret exists, and residual risk R1 where none does.
 
 - **When.** Once per process, before the first value with a security role is drawn: `pigeon-crypto` runs it on its
-  first draw (a `OnceLock`, so a library user such as an SDK bot gets it without calling anything), and the CLI
-  and the node call it explicitly at start so a failure shows before any network or storage work (the desktop
-  client, the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check alone covers the
+  first draw (a `OnceLock`, so a library user such as an SDK bot gets it without calling anything), and the CLI,
+  the node and the desktop client call it explicitly at start, through `pigeon_platform::secure_process`, so a failure
+  shows before any network or storage work (the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check alone covers the
   draws through `pigeon-crypto` (row 12) only; the libp2p draws of row 18 (node identity, Noise, QUIC, TLS) run before
   the node's first `pigeon-crypto` draw, so the node's call at start is what covers them.
 - **What.** Draw two blocks of 32 bytes from the same OS source the production path reads, but **below its gate**:
@@ -427,21 +427,23 @@ The rules of the health check are below. What it is not: it catches a stuck or z
 - **On every hedged draw** (section 3.2), an all-zero `R` is refused the same way. Nothing else is kept between
   draws (no stored previous output).
 - **Refusal** is the failure of section 3.6: poison flag and abort in `pigeon-crypto` (a trap on the web, handled by
-  the Worker host); the node reaches only this abort (it calls `pigeon_crypto::random::check_generator` at start, and its draw of row 12
-  is a `pigeon-crypto` call). The CLI
-  reaches only the
-  `pigeon-crypto` abort: it calls `pigeon_sdk::check_generator` (a re-export of `pigeon_crypto::random::check_generator`,
-  because the CLI has no dependency on `pigeon-crypto`, ADR 0004), so a refusal ends the CLI with `SIGABRT` on Unix
-  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI; the node ends the same way,
-  with no prefix of the node. There is no second, returning path:
+  the Worker host); the node reaches only this abort (it passes `pigeon_crypto::random::check_generator` to `secure_process` at start, and its draw of row 12
+  is a `pigeon-crypto` call). The CLI and the desktop client
+  reach only the
+  `pigeon-crypto` abort: they pass `pigeon_sdk::check_generator` (a re-export of `pigeon_crypto::random::check_generator`,
+  because neither has a dependency on `pigeon-crypto`, ADR 0004), so a refusal ends the CLI with `SIGABRT` on Unix
+  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI; the node and the desktop client end the same way,
+  with no prefix of the node or the client. There is no second, returning path:
   the call has no result to swallow.
-- **Who calls it at start.** CLI: as the first call of `main` after `harden_process` (which
-  draws nothing, and a refusal is an abort, so core dumps must already be off) and before the `SSLKEYLOGFILE`
-  guard, the command-line parser, the logger, the runtime and any read of standard input. The node: as
-  `startup::secure_process`, the first call of `main`, after `harden_process` and before the `SSLKEYLOGFILE` guard, the
-  command-line parser, the data directory, the store, the identity draw (row 18), the runtime and the listen.
-  `pigeon-crypto` also runs it before its own first draw.
-  Not built yet: the Node.js binding, the desktop client and the web Worker (which
+- **Who calls it at start.** The CLI, the node and the desktop client call `pigeon_platform::secure_process`
+  as the first call of `main`, and pass the check as its `fn()` argument, so `pigeon-platform` stays a leaf
+  (ADR 0004 section 2 rule 1) and the order is written once: `harden_process` (which draws nothing, and a refusal is an
+  abort, so core dumps must already be off), then the check, then the `SSLKEYLOGFILE` guard. All three call it before
+  the command-line parser, the logger, the runtime and any read of standard input; the node also before the data
+  directory, the store, the identity draw (row 18) and the listen. The desktop client prints one fixed line to
+  standard error when the platform cannot disable core dumps and continues. `pigeon-crypto` also runs the check before its
+  own first draw.
+  Not built yet: the Node.js binding and the web Worker (which
   will also carry the Worker-host trap handling of section 3.6).
 
 ### 3.8 Rules for code (summary)
@@ -1083,7 +1085,7 @@ Residual risks (G4):
   that first one, so its quality bounds the account's. Mitigated only by the OS generator's own design (3.1).
   **Bound:** a stuck, all-zero or failing source is refused before the first value is drawn and the process aborts;
   what passes the check is the OS generator's output. **Pins:** `the_health_check_refuses_zero_constant_and_failing_generators`
-  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4 (planned work, not built yet): the same health check at the start of the desktop client and the web Worker.
+  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4: the desktop client runs it at start (built); the web Worker half is planned work, not built yet.
 - **R2** (recorded 2026-10-23) Values drawn inside libsignal (row 14), OpenMLS (row 17, until the OpenMLS provider uses the crypto generator), libp2p (row 18) and `SQLCipher` (row 19)
   are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by a decision
   (F5: not in v1, revisit later); its draws still go through the aborting path of 3.6. **Pins:**

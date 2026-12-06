@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile: every stage of the gate run gets its nextest
-# test threads from the one table tools/dev/nextest-threads.conf (one default value and the daemon value), prints the value and records it.
+# test threads from the one table tools/dev/nextest-threads.conf (one default value and the daemon value), prints the value and records it. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/nextest-threads-selftest.sh   (needs bash, python3 and grep)
 #
 # Part 1, the classes (one case each; the table is the real one or a fixture):

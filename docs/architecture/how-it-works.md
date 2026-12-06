@@ -465,8 +465,8 @@ on a native target other than Linux, disables core dumps (core limit zero, and
 process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
 can reach a file.
 
-Source: `pigeon-platform` `target_gate`, `hardening`; `pigeon-cli` `startup`; `pigeon-node`
-`startup`; [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
+Source: `pigeon-platform` `target_gate`, `hardening`, `startup` (`secure_process`, called by
+`pigeon-cli`, `pigeon-node` and `pigeon-client`); [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
 
 The client and the node speak two request-response protocols over one authenticated `libp2p`
 connection:
@@ -762,7 +762,7 @@ Source: `pigeon-crypto` `prekeys`, `prekey_batch`; `pigeon-store` `prekey_ids`,
 All randomness in `pigeon-crypto` goes through one path. Each draw reads the operating system
 generator; a failure is never retried: the process writes one fixed line to standard error and
 aborts. The first draw of a process also runs a health check (two 32-byte blocks, refused when
-either is all zero or both are equal); the CLI and the node run it at start (section 1).
+either is all zero or both are equal); the CLI, the node and the desktop client run it at start (section 1).
 
 A key made while a device secret already exists is **hedged**, so it stays unpredictable if
 either the generator or the device secret is good:
@@ -1427,7 +1427,7 @@ flowchart TD
 There is no configuration file: every setting is a flag with a `PIGEON_*` variable, validated
 at start. A value that cannot work stops the node with exit code 1 and names the flag.
 
-Source: `pigeon-node` `main`, `startup`, `config`, `mailbox_v1::wiring`, `directory`,
+Source: `pigeon-node` `main`, `config`, `mailbox_v1::wiring`, `directory`,
 `status_publisher`.
 
 ### 6.3 The limits a node enforces

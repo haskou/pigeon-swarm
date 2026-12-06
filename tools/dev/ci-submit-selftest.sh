@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Self-test of .forgejo/scripts/ci-submit.sh: the paths.list step (the card's board path record is the only source of its
-# paths.list, an uncovered submit is refused before any push) and the token (40 lower-case hex digits, on no git or curl command line).
+# paths.list, an uncovered submit is refused before any push) and the token (40 lower-case hex digits, on no git or curl command line). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/ci-submit-selftest.sh      (docker-free, no board, no network: a fake `kw`, a fake `curl`
 #      and a bare repository on disk stand in for the board, Forgejo and its API)
 # Every case builds its own group worktree and runs the real script on it. The negative controls (one case each):

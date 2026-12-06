@@ -6,11 +6,12 @@
 //! 2.14). `yamux` credits [`STREAM_CREDIT_BYTES`]
 //! to every inbound stream it accepts before `libp2p` has negotiated a protocol
 //! on it, so the memory a connection can make the node hold in receive windows is
-//! its stream count times that credit. The stream count is [`transport_stream_limit`]
-//! (`V`), a function of `--max-streams-per-connection`: the node opens no request
-//! stream of its own, so `V` is what the two protocols can hold at their caps and
-//! the few streams of `identify`. A peer that opens stream `V + 1` is closed by
-//! `yamux` (the whole connection, which only an attacker causes), the library
+//! its stream count times that credit. The stream count is
+//! [`transport_stream_limit`] (`V`), a function of
+//! `--max-streams-per-connection`, and [`yamux_config`] sets it; both live in
+//! `pigeon_net::transport`. `yamux` refuses stream `V + 1` with a go-away
+//! (an honest peer closes the connection, one that ignores it keeps `V`
+//! streams), the library
 //! stops negotiating more than `V` inbound streams at once, `ping` is not
 //! served (its stream would be held open for the whole connection by a peer that
 //! withholds window), and QUIC gets the same windows.
@@ -22,12 +23,13 @@ use libp2p::{
     identity::Keypair,
     noise, quic,
     request_response::{self, ProtocolSupport},
-    tcp, yamux,
+    tcp,
 };
 use pigeon_net::{
     budget::ByteBudget,
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
     mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
+    transport::{transport_stream_limit, yamux_config},
 };
 
 use crate::{
@@ -44,35 +46,6 @@ const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";
 /// (`vendor/yamux/PIGEON-PATCH.md`, rule Y-W). QUIC gets the same figure for a
 /// stream and for each stream of its connection window.
 pub const STREAM_CREDIT_BYTES: u32 = 256 * 1024;
-
-/// Streams of one connection that are not request streams of the two protocols:
-/// the request `identify` sends the peer, the push it sends, and the same two
-/// that the peer sends to the node (the node opens no request stream, and `ping`
-/// is not served).
-const IDENTIFY_STREAMS: usize = 4;
-
-/// The most streams one connection may hold, `V`:
-/// `--max-streams-per-connection` for each of the two request-response
-/// protocols and `IDENTIFY_STREAMS`. 12 at the default of 4, 36 at 16, 202 at the
-/// largest cap of 99. `yamux` closes a connection that opens stream `V + 1`,
-/// and `V x` [`STREAM_CREDIT_BYTES`] is the most receive window a connection
-/// holds.
-#[must_use]
-pub const fn transport_stream_limit(max_streams_per_connection: usize) -> usize {
-    max_streams_per_connection
-        .saturating_mul(2)
-        .saturating_add(IDENTIFY_STREAMS)
-}
-
-/// The `yamux` configuration of the node: `stream_limit` streams, and with the
-/// vendored `yamux` a connection window of `stream_limit x` [`STREAM_CREDIT_BYTES`],
-/// which `set_max_num_streams` sets itself (the window follows the count, so no
-/// window is set here and the order of the two calls cannot panic).
-fn yamux_config(stream_limit: usize) -> yamux::Config {
-    let mut config = yamux::Config::default();
-    config.set_max_num_streams(stream_limit);
-    config
-}
 
 /// `config` with the windows of the node: `stream_limit` concurrent streams, the
 /// credit of `yamux` for each of them and for the connection `stream_limit`
@@ -345,26 +318,6 @@ mod tests {
             NodeError::StreamCap { cap: 100 }.to_string(),
             "the cap on request streams per connection must be 1 to 99, not 100"
         );
-    }
-
-    #[test]
-    fn the_stream_limit_follows_the_stream_cap() {
-        // Two protocols at the cap, and the four streams of `identify`.
-        assert_eq!(transport_stream_limit(16), 36);
-        assert_eq!(transport_stream_limit(99), 202);
-        assert_eq!(transport_stream_limit(1), 6);
-        // Saturating, never wrapping: a value no validated cap reaches.
-        assert_eq!(transport_stream_limit(usize::MAX), usize::MAX);
-    }
-
-    #[test]
-    fn the_yamux_configuration_builds_for_every_cap_in_the_order_that_cannot_panic() {
-        // `set_max_num_streams` sets the connection window with the count, so
-        // there is no second call to put in the wrong order; a panic here would be
-        // the window below the credits of the streams (`vendor/yamux`, rule Y-W).
-        for cap in 1..=99 {
-            let _ = yamux_config(transport_stream_limit(cap));
-        }
     }
 
     #[test]

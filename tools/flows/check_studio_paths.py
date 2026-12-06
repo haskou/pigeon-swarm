@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: git grep or ripgrep find the paths but keep no allow-list that fails when stale and refuse no missing or empty scope.
 """Fails when the maintainer material names a documentation folder that no longer exists.
 
 The folders docs/specs, docs/spikes, docs/retros, docs/gates and docs/superpowers moved to docs/architecture

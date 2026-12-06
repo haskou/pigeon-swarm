@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo cannot report which features a finished artifact was built with; no standard tool proves a shipped build carries no `test-support` code.
 # Proves that a product build carries no `test-support` code.
 #
 # Why: `pigeon-crypto` and `pigeon-platform` have a `test-support` feature that

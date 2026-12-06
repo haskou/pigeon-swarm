@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
+# Why not a standard tool: no standard tool maps a git worktree to the mounts and target volume of a ./dev container and refuses a current directory in another tree.
 # Sourced by ./dev (POSIX sh), by tools/dev/dev-worktree-selftest.sh and by
 # tools/studio/worktree.sh (docs/dev.md, "Card worktrees").
 #

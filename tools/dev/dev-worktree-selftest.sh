@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of the card-worktree behaviour of ./dev.
+# Self-test of the card-worktree behaviour of ./dev. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Docker-free: a stub `docker` first in PATH records its arguments, so the test
 # sees the exact `docker run` line ./dev would start and proves that no docker
 # call happens when ./dev refuses.
@@ -33,7 +33,6 @@
 #      path, so the absolute links resolve in the container;
 #   5. planted-bug controls: with a refusal or a resolution step broken, the
 #      assertions of its fixture class fail.
-# Run: bash tools/dev/dev-worktree-selftest.sh
 #      DEV_SELFTEST_SH=/bin/dash bash tools/dev/dev-worktree-selftest.sh   (./dev under dash)
 set -euo pipefail
 

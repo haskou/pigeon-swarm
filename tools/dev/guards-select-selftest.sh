@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the card-tier guard selector tools/dev/guards-select.sh (numbered cases). First step of `just guards-card`, and a step of `just ci-selftest`.
+# Docker-free self-test of the card-tier guard selector tools/dev/guards-select.sh (numbered cases). First step of `just guards-card`, and a step of `just ci-selftest`. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/guards-select-selftest.sh   (needs bash, git and just; exit 0 = every case holds)
 #
 # The selector runs against real git repositories built in a temporary folder (a copy of the selector
 # sits at tools/dev/guards-select.sh in each one, because the selector finds its root from its own
 # path) with a fake `just` that only logs the recipe it was asked to run. Case numbers are the ones
-# of the case list; case 14 was dropped, case 45 went with the card-tier script it
-# controlled, 46 lives in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. Case 55 is
-# the control of the clean-first guard recipes, moved here from the deleted card-tier self-test.
-# Cases n1 to n8 are the negative controls of the group-run selection and of the card base;
-# cases 15, 24, 30, 31 and 54 were moved off refs/heads/main onto pigeonBase there.
+# of the case list. Case 55 is the control of the clean-first guard recipes. Cases n1 to n8 are the negative controls
+# of the group-run selection and of the card base.
 # Cases k1 to k11 are the negative controls of the key-type lint stages on the card tier:
 # the fake just ends guards-keylint like the sequencer recipe and the fake cargo answers the closure check.
 # Cases p2 and p3 are the controls of the packages of the workspace stage.

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo and wasm-bindgen-test-runner run the tests; this wires them and refuses a run with fewer cases or in the wrong mode.
 # `just wasm`: runs the tests of crates/crypto on wasm32-unknown-unknown in Node
 # (22 or later) and in headless Chromium (ADR 0005 section 2.2 gate G1).
 # Run it through `./dev just wasm` (or as part of `./dev just ci`):

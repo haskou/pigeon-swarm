@@ -16,7 +16,7 @@ use pigeon_crypto::identity_records::handle_entry::{HandleEntryError, PendingHan
 use pigeon_fuzz::decoders::opened_payload::{self, pair::Origin};
 use pigeon_fuzz::decoders::{
     self, Verdict, contact_card, directory_wire, grants_and_proofs, identity_records, linking,
-    mailbox_wire, message_layers, session_message, webp_image,
+    mailbox_wire, message_layers, session_message, webp_image, yamux_frames,
 };
 use pigeon_fuzz::key_files;
 use pigeon_proto::directory::handle_limits::DEFAULT_MAX_CLOCK_SKEW_SECONDS;
@@ -35,7 +35,7 @@ struct Family {
     seeds: fn() -> Vec<Vec<u8>>,
 }
 
-const FAMILIES: [Family; 11] = [
+const FAMILIES: [Family; 12] = [
     Family {
         name: "mailbox_wire",
         decoders: &mailbox_wire::DECODERS,
@@ -101,6 +101,12 @@ const FAMILIES: [Family; 11] = [
         decoders: &key_files::DECODERS,
         run: key_files::run,
         seeds: key_files::seeds,
+    },
+    Family {
+        name: "yamux_frames",
+        decoders: &yamux_frames::DECODERS,
+        run: yamux_frames::run,
+        seeds: yamux_frames::seeds,
     },
 ];
 

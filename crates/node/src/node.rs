@@ -51,7 +51,7 @@ use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
 pub use swarm::{
     Behaviour, BehaviourEvent, NodeError, STREAM_CREDIT_BYTES, build_swarm,
-    build_swarm_with_identity, transport_stream_limit,
+    build_swarm_with_identity,
 };
 
 /// What a running node reports to its owner.

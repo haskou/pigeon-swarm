@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of the scan of the shell scripts of tools/ (tools/dev/shell-pipes.sh, shell_pipes.py, shell_lexer.py) with
 # planted-bug controls: every plant of a broken-pipe shape must be flagged, every clean shape must pass, and the reviewed pipe readers
-# keep their drain proofs. Run by the `shellcheck` recipe before the scan itself.
+# keep their drain proofs. Run by the `shellcheck` recipe before the scan itself. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)

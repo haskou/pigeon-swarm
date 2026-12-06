@@ -3084,7 +3084,9 @@ dependencies = [
 name = "pigeon-client"
 version = "0.0.0"
 dependencies = [
+ "pigeon-crypto",
  "pigeon-platform",
+ "pigeon-sdk",
 ]
 
 [[package]]

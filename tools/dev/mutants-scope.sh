@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Why this is own code: git, cargo and cargo-mutants do all the work; no standard tool maps the changed files of a diff to the
+# Why not a standard tool: git, cargo and cargo-mutants do all the work; no standard tool maps the changed files of a diff to the
 # packages that own them, joins the passes of one package, or demands a reason and a card above each cargo-mutants exclusion. These few functions only
 # join those commands, each small enough for the docker-free self-test tools/dev/mutants-scope-selftest.sh (a planted bug per rule). Sourced by the recipes
 # `mutants-scopes`, `mutants-diff`, `mutants` and `group-run` of the justfile (docs/dev.md, "Group-run mutants").

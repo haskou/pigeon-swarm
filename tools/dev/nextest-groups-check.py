@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: nextest enforces its test groups, but no standard tool finds the heavy tests that sit outside them by reading the test source.
 """Check the nextest groups and the thread cap of `.config/nextest.toml`.
 
 Why: the development VM has 7.5 GiB. Every test that runs the production

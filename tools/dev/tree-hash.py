@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `git write-tree` and `git stash` write into the host repository; the proof is that the host tree is not written.
 """The tree identity H of a group worktree (docs/dev.md, "Group-run mutants").
 
     python3 -I tree-hash.py <worktree> <snapshot file>

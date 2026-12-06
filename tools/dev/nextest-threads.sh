@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: nextest takes the number but has no table of stage values; a `[profile.*]` per stage in .config/nextest.toml is the candidate replacement.
 # The nextest test threads of a stage of the gate run, from the one table tools/dev/nextest-threads.conf. The value is a standard
 # nextest parameter (`--test-threads`, or the variable `NEXTEST_TEST_THREADS` for the nested runs of cargo-mutants); this script only
 # decides which number. It reads no environment variable: an outside value cannot reach it.

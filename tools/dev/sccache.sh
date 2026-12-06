@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
+# Why not a standard tool: sccache is the standard cache; only its wiring (environment, volume, size cap) for one ./dev run is own code.
 # Sourced by ./dev (POSIX sh) and by tools/dev/sccache-selftest.sh.
 #
 # Turns the compiler cache on for one `./dev` run. The image only carries the

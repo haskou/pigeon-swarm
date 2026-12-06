@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `.gitignore` hides generated folders but never fails when one sits in the tree; no standard tool reports that.
 """Fails when generated output (target/, node_modules/, test-results/) sits in the repository tree.
 
 A spike or test run that

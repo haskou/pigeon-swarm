@@ -395,17 +395,33 @@ fn drop_range(
     now: u64,
 ) -> Result<usize, StoreError> {
     let ending = ending_of(Trigger::Dropped(reason))?;
+    drop_range_as(
+        transaction,
+        settings,
+        range,
+        ending,
+        |name| queued_identity(name).map(|identity| (identity.id, identity.terminal_name)),
+        now,
+    )
+}
+
+/// The one range drop: lists the names of `range`, deletes the range, writes the finished
+/// record `ending` for each name that `ended_copy` reads as a canonical copy (its id and the name
+/// of its finished record), and prunes the finished records over their cap. A name that is not
+/// canonical is deleted with no record. Returns how many rows were removed.
+pub(super) fn drop_range_as(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    range: &NameRange,
+    ending: DeliveryState,
+    ended_copy: impl Fn(&str) -> Option<(MessageId, String)>,
+    now: u64,
+) -> Result<usize, StoreError> {
     let names = RawRecords::names_with_prefix(transaction, &range.first)?;
     let removed = transaction.delete_name_range(&range.first, &range.end)?;
     for name in &names {
-        if let Some(identity) = queued_identity(name) {
-            write_terminal(
-                transaction,
-                &identity.terminal_name,
-                &identity.id,
-                ending,
-                now,
-            )?;
+        if let Some((id, terminal_name)) = ended_copy(name) {
+            write_terminal(transaction, &terminal_name, &id, ending, now)?;
         }
     }
     prune_over_cap(transaction, settings, now)?;

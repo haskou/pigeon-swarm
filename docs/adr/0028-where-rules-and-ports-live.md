@@ -1119,6 +1119,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT` |
 | `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
 | `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
+| `delete_contact` | `Profile::delete_contact`: one store transaction (`pigeon_store::contact_removal::delete_contact_in`) that removes every record of the contact, ends its queued copies, deletes its history and writes its tombstone (ADR 0011 section 2.6.7), then, after the commit, forgets the lists fetched and the answers sent for the account in this open; no node, and the write grant the contact holds at a node is not touched. An account with no contact is `SdkError::UnknownContact` |
 | `outbox_state` | `Messenger::outbox_state`: the state of one queued copy of the durable outbox (ADR 0021 section 2.6.2), read from the profile with no node; the answer is an sdk-owned `DeliveryState`, public data |
 | `resend_queued` | `Messenger::resend_queued` on the receiver the id names: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
@@ -1226,7 +1227,7 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `outbox_state` and `resend_queued`: 31, as the
+`delete_conversation`, `delete_contact`, `outbox_state` and `resend_queued`: 32, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1421,7 +1422,7 @@ AMD Ryzen 7 7800X3D, 8 cores and 16 threads, 32 GB, Linux, inside the Docker ima
 There is no automatic limit on the size of a history (a silent deletion is a loss of data); the bound of the open time and the
 retention are planned for milestone M2.0a (a bound on the open-check cost and a retention rule for the 1:1 history).
 
-**Not here.** Deleting a contact (it calls `delete_conversation` in its own transaction; M2.0a), a retention cap, the history of
+**Not here.** A retention cap, the history of
 the own account, attachments, search and a second index.
 
 ## 3. Consequences

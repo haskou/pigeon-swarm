@@ -7,7 +7,8 @@
 //! acknowledgement or a grant-only answer, no message id) or a message copy (a
 //! text and its id). A node that takes a control copy ends it as `Sent`; a node
 //! that takes a message copy moves it to `AwaitingAck`, which only its
-//! end-to-end acknowledgement ends, as `Acknowledged`. No terminal state moves
+//! end-to-end acknowledgement ends, as `Acknowledged`, or the delete of its
+//! contact, as `Dropped(ContactGone)`. No terminal state moves
 //! and nothing returns to `Queued`; a terminal record leaves only by pruning,
 //! and a copy awaiting its acknowledgement is never pruned. Every other pair of
 //! state and trigger is refused. The functions that match a state or a trigger
@@ -209,13 +210,18 @@ pub fn transition(
         },
         Some(DeliveryState::AwaitingAck) => match trigger {
             Trigger::Acknowledged => Some(Some(DeliveryState::Acknowledged)),
-            Trigger::Sealed(_)
+            Trigger::Dropped(DropReason::ContactGone) => {
+                Some(Some(DeliveryState::Dropped(DropReason::ContactGone)))
+            }
+            Trigger::Dropped(
+                DropReason::Revoked | DropReason::AccountSealed | DropReason::DeviceNotActive,
+            )
+            | Trigger::Sealed(_)
             | Trigger::RetryableOutcome
             | Trigger::NodeAccepted
             | Trigger::AgeLimit
             | Trigger::CustodianRefused
             | Trigger::Superseded
-            | Trigger::Dropped(_)
             | Trigger::Pruned => None,
         },
         Some(

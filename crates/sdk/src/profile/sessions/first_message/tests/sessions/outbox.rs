@@ -28,7 +28,7 @@ use crate::{
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 /// `from` seals `plaintext` for the device of `to` and keeps the copy: the blob and the copy.
-async fn send_queued(
+pub(super) async fn send_queued(
     from: &Party,
     to: &mut Party,
     plaintext: &[u8],
@@ -80,11 +80,11 @@ async fn seal_queued_through<N: DirectoryNode>(
         .await
 }
 
-fn address_of(party: &Party) -> SessionRecordAddress {
+pub(super) fn address_of(party: &Party) -> SessionRecordAddress {
     SessionRecordAddress::of(&party.remote()).unwrap()
 }
 
-fn state_of(owner: &Party, to: &Party, id: &MessageId) -> Option<DeliveryState> {
+pub(super) fn state_of(owner: &Party, to: &Party, id: &MessageId) -> Option<DeliveryState> {
     owner.profile.queue_state(&address_of(to), id).unwrap()
 }
 

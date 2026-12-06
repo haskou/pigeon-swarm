@@ -38,6 +38,7 @@ use pigeon_crypto::{
     session::record::{SessionRecordAddress, SessionRecordKeyPrefix},
 };
 use pigeon_store::{
+    contact_removal,
     database::Transaction,
     error::{OutboxError, StoreError},
     history,
@@ -111,6 +112,17 @@ impl QueueDrop {
             settings,
             now: unix_seconds(clock).unwrap_or(0),
         }
+    }
+
+    /// Deletes the contact `account` with every record of it and writes its tombstone, in the
+    /// caller's transaction; the queued copies and the copies awaiting their acknowledgement end
+    /// as `ContactGone` at the time of this drop (ADR 0011 section 2.6.7, "The tombstone").
+    pub(in crate::profile) fn deleted_contact(
+        &self,
+        transaction: &Transaction<'_>,
+        account: &AccountId,
+    ) -> Result<(), StoreError> {
+        contact_removal::delete_contact_in(transaction, &self.settings, account, self.now)
     }
 
     /// Drops every queued copy of each of `keys` of `account`, under any

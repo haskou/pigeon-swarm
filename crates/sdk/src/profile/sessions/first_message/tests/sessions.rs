@@ -31,6 +31,8 @@ use crate::{
 use pigeon_crypto::error::DirectoryError;
 
 mod confirmation;
+mod contact_deletion;
+mod contact_readd;
 mod delivery_ack;
 mod first_send_after_open;
 mod grants;

@@ -10,9 +10,10 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     DeliveryState, InboxOutcome, MessageId, ResendReport,
+    error::SdkError,
     handle::{
-        GatePassword, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText, PaperSeedCheck,
-        TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
+        GatePassword, HandleError, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText,
+        PaperSeedCheck, TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
         typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
@@ -154,4 +155,14 @@ fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
     assert!(!implements!(MessageId: Serialize));
     assert!(implements!(ResendReport: Debug));
     assert!(!implements!(ResendReport: Serialize));
+}
+
+#[test]
+fn the_answer_of_a_contact_delete_is_public_data_with_debug_and_no_serde() {
+    // The delete answers with no value; its refusals name no account, key or row.
+    assert!(implements!(SdkError: Debug));
+    assert!(!implements!(SdkError: Serialize));
+    assert!(implements!(HandleError: Debug));
+    assert!(!implements!(HandleError: Serialize));
+    assert!(!implements!(HandleError: DeserializeOwned));
 }

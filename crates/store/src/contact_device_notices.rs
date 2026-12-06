@@ -374,6 +374,18 @@ pub fn acknowledge(
     })
 }
 
+/// Removes, inside `transaction`, the notices record of `account_id` whatever it holds: the
+/// contact is deleted, so no notice of it stays to be shown (ADR 0011 section 2.6.7, "The
+/// tombstone"). A record that is not canonical goes too: a delete repairs, it never reads.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+    transaction.delete(&record_name(&contacts::account_hex(account_id)))?;
+    Ok(())
+}
+
 /// Removes from the record `name` what `acknowledged` names.
 fn remove_from_record(
     transaction: &Transaction<'_>,

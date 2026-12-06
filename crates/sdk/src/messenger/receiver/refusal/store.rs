@@ -4,9 +4,13 @@
 //!
 //! Permanent are the refusals of the contact rules that the blob (or the
 //! contact it names) decides: a stored or offered record of that one sender
-//! that never opens, a revoked-keys list that is full, a version that is not
-//! newer, a pin that changed, a prekey id outside its range, a session record
-//! that cannot be written for this blob. Everything else is local: a database or
+//! that never opens, a stored record of that one sender that does not read
+//! back (a contact, a tombstone, or both present) and no contact for the
+//! sender, which is the state of one account that no retry repairs, a
+//! revoked-keys list that is full, a version that is not newer, a pin that
+//! changed, a prekey id outside its range, a session record that cannot be
+//! written for this blob. Kept for retry, such a blob would pin the read
+//! window for good. Everything else is local: a database or
 //! I/O fault, the protection of the file, malformed own records, a lost
 //! compare-and-swap (which the profile already turns into `Contended`), and
 //! every variant the receive path cannot reach: the chat history is written
@@ -34,7 +38,9 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             ContactError::ContactMalformed
             | ContactError::ContactRevokedKeysFull
             | ContactError::ContactNotNewer
-            | ContactError::ContactPinChanged,
+            | ContactError::ContactPinChanged
+            | ContactError::ContactTombstoneMalformed
+            | ContactError::ContactUnknown,
         )
         | StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange)
         | StoreError::Session(SessionError::SessionRecordNotWritten) => Refusal::Permanent,

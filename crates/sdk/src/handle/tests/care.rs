@@ -304,6 +304,18 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
+/// The command that deletes a contact: one store transaction, which must not stop half way.
+fn contact_rows(account: &AccountId) -> Vec<Row> {
+    vec![(
+        "DeleteContact",
+        Command::DeleteContact {
+            account: Slot::new(*account),
+            reply: Reply::channel().0,
+        },
+        Care::Whole,
+    )]
+}
+
 /// The commands of the local history: one read and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
@@ -518,6 +530,7 @@ fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard)
     rows.extend(profile_rows(card));
     rows.extend(username_rows());
     rows.extend(trust_rows());
+    rows.extend(contact_rows(&AccountId::from_crypto(account)));
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
     rows.extend(state_rows());
@@ -533,7 +546,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 45, "one row per command");
+    assert_eq!(table.len(), 46, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

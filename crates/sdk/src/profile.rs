@@ -201,6 +201,7 @@ pub(crate) mod activation_records;
 mod authorization;
 pub(crate) mod capability;
 mod claims;
+mod contact_deletion;
 mod create;
 pub(crate) mod devices;
 pub(crate) mod directory;

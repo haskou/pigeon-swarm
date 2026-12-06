@@ -203,6 +203,23 @@ pub fn delete_key_rows_in(
     transaction.delete_name_range(&first, &end)
 }
 
+/// Removes every session row of every device of `account_id` inside `transaction`, and returns
+/// how many were there: a deleted contact keeps no ratchet state (ADR 0011 section 2.6.7, "The
+/// tombstone"). A range on the primary key over `session.v1.<account>.`, which holds no row of
+/// another account.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn delete_account_rows_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<usize, StoreError> {
+    let account_part = StoredAddressKey::account_part_of(account_id);
+    let (first, end) = range_of_prefix(&format!("{NAME_PREFIX}{account_part}."));
+    transaction.delete_name_range(&first, &end)
+}
+
 /// Which accounts and which device keys hold at least one session row, read from
 /// the row names in one pass ([`held_session_keys`]). It is a view of names: no
 /// row value is read, and it names a contact's devices, so it has no `Debug`. The
@@ -259,3 +276,6 @@ impl HeldSessionKeys {
         self.keys.contains(prefix.as_str())
     }
 }
+
+#[cfg(test)]
+mod tests;

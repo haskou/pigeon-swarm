@@ -171,10 +171,15 @@ fn a_repeated_or_late_acknowledgement_of_a_finished_copy_changes_nothing() {
 }
 
 #[test]
-fn a_copy_awaiting_its_acknowledgement_moves_only_by_the_acknowledgement() {
+fn a_copy_awaiting_its_acknowledgement_moves_only_by_the_acknowledgement_or_the_delete_of_its_contact()
+ {
     let awaiting = Some(DeliveryState::AwaitingAck);
+    let moves = [
+        Trigger::Acknowledged,
+        Trigger::Dropped(DropReason::ContactGone),
+    ];
     for trigger in moving_triggers()
-        .filter(|trigger| *trigger != Trigger::Acknowledged)
+        .filter(|trigger| !moves.contains(trigger))
         .chain([Trigger::Pruned])
     {
         assert_eq!(
@@ -183,6 +188,17 @@ fn a_copy_awaiting_its_acknowledgement_moves_only_by_the_acknowledgement() {
             "{trigger:?}"
         );
     }
+}
+
+#[test]
+fn the_delete_of_its_contact_ends_a_copy_awaiting_its_acknowledgement_as_dropped() {
+    assert_eq!(
+        transition(
+            Some(DeliveryState::AwaitingAck),
+            Trigger::Dropped(DropReason::ContactGone)
+        ),
+        Ok(Some(DeliveryState::Dropped(DropReason::ContactGone)))
+    );
 }
 
 #[test]

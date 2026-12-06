@@ -16,6 +16,7 @@
 mod call;
 mod classes;
 mod command;
+mod contact_calls;
 mod delivery;
 mod error;
 mod history;

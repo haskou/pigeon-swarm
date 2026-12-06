@@ -90,6 +90,18 @@ pub fn contains(database: &Database, account_id: &AccountId) -> Result<bool, Sto
         .map(|accepted| accepted.is_some())
 }
 
+/// Removes `account_id` from the accepted correspondents, inside `transaction`: a deleted contact
+/// is no correspondent, so no device linked later is sent a grant for it. A record that is not
+/// canonical goes too.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+    transaction.delete(&record_name(account_id))?;
+    Ok(())
+}
+
 /// Writes the record `name` unless one is stored; a stored one must be the
 /// record of an accepted correspondent.
 fn add_named(writer: &impl RawRecords, name: &str) -> Result<(), StoreError> {

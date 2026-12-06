@@ -179,3 +179,46 @@ fn a_canonical_finished_name_gives_its_id_and_nothing_else_does() {
         assert!(terminal_identity(name).is_none(), "{name}");
     }
 }
+
+#[test]
+fn a_canonical_awaiting_name_gives_its_id_and_the_name_of_its_finished_record() {
+    let address = address_of(5, mothers::device_auth_public_key());
+    let awaiting = awaiting_name(&address, &id(0x5a));
+
+    assert_eq!(
+        awaiting_ending_name(&awaiting),
+        Some((id(0x5a), terminal_name(&address, &id(0x5a))))
+    );
+}
+
+#[test]
+fn an_awaiting_name_that_is_not_canonical_ends_in_no_finished_record() {
+    let address = address_of(5, mothers::device_auth_public_key());
+    let good = awaiting_name(&address, &id(0x5a));
+    let id_text = "5a".repeat(16);
+    let bad = [
+        good.replacen("outbox.s.v1.", "outbox.q.v1.", 1),
+        good.replacen("outbox.s.v1.", "outbox.t.v1.", 1),
+        good.replacen("outbox.s.v1.", "outbox.s.v2.", 1),
+        format!("{good}."),
+        format!("{good}.x"),
+        good.replacen(&id_text, &id_text.to_uppercase(), 1),
+        good.replacen(&id_text, &"5a".repeat(15), 1),
+    ];
+    for name in &bad {
+        assert!(awaiting_ending_name(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn the_awaiting_range_of_an_account_holds_the_copies_of_every_device_of_it_and_no_other() {
+    let key = mothers::device_auth_public_key();
+    let range = NameRange::awaiting_of_account(&crate::outbox::test_support::account());
+
+    for device in [1, 2, 12] {
+        let name = awaiting_name(&address_of(device, key), &id(1));
+        assert!(range.first <= name && name < range.end, "{name}");
+    }
+    let queued = queued_name(&address_of(1, key), 1, &id(1));
+    assert!(!(range.first <= queued && queued < range.end), "{queued}");
+}

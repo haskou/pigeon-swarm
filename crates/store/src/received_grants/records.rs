@@ -4,6 +4,8 @@
 //! canonical form of the write public key before anything is opened.
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::hex;
 use pigeon_crypto::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_proto::identity_records::NetworkId;
@@ -38,6 +40,15 @@ pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> S
 /// differs in some digit, sorts inside the range.
 pub(super) fn sender_range(sender: &SenderDeviceAddress) -> (String, String) {
     range_of_prefix(&sender_prefix(sender))
+}
+
+/// The names of every grant of every device of one account, in every network: from the first,
+/// `grant.v1.<account>.`, up to and without the end. The dot ends the account part.
+pub(super) fn account_range(account_id: &AccountId) -> (String, String) {
+    range_of_prefix(&format!(
+        "{GRANT_PREFIX}{}{END_OF_SENDER}",
+        hex::encode(account_id.as_bytes())
+    ))
 }
 
 /// The prefix, the address of `sender` and the dot: the part of a record name

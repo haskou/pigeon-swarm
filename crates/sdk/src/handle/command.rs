@@ -114,6 +114,7 @@ commands! {
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
+        DeleteContact { account: AccountId } -> (),
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
@@ -183,6 +184,7 @@ impl Command {
             | Self::OwnProfile { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
+            | Self::DeleteContact { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }

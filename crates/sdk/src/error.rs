@@ -321,6 +321,10 @@ pub enum SdkError {
     /// profile is checked against are the ones the contact record pins, so there are none.
     #[error("no contact is held for this account")]
     ProfileNotAContact,
+    /// A contact was to be deleted for an account the profile holds no contact of: it was never
+    /// added, or it was deleted already and only its tombstone is left. Nothing was changed.
+    #[error("the profile holds no contact for this account")]
+    UnknownContact,
 }
 
 from_lower!(SdkError {

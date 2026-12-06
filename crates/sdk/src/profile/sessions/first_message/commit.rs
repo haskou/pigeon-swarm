@@ -162,6 +162,7 @@ impl ProfileInbox<'_> {
         device_list: &[u8],
     ) -> Result<Result<AttachedAcceptance, SdkError>, Failure> {
         let held = read.map(|read| &read.contact);
+        let deleted = self.profile.deleted_contact_revocations(account_id, read)?;
         let trust = self.profile.trust_before_acceptance(account_id, held)?;
         let known = KnownTrust::of(&trust);
         let accepted = accept_from(
@@ -172,7 +173,10 @@ impl ProfileInbox<'_> {
             identity_doc,
             device_list,
         );
-        match accepted.result {
+        let decided = accepted
+            .result
+            .and_then(|acceptance| acceptance.with_deleted_revocations(&deleted));
+        match decided {
             Ok(acceptance) => Ok(Ok(AttachedAcceptance {
                 acceptance,
                 change: accepted.change,

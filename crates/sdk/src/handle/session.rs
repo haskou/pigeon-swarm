@@ -22,6 +22,7 @@ use crate::{
     profile::{Profile, username::UsernameConfig},
 };
 
+mod contact_ops;
 mod history_ops;
 mod linking_ops;
 mod messenger_ops;
@@ -215,6 +216,7 @@ where
                 size,
                 reply,
             } => self.history_page(account, cursor, size, reply),
+            Command::DeleteContact { account, reply } => self.delete_contact(account, reply),
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }

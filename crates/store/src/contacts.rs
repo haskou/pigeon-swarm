@@ -13,13 +13,16 @@
 //! count and every held key's `added_at`. [`replace`] is a compare-and-swap on `expected`
 //! ([`ContactError::ContactChanged`]) and refuses lower versions, other bytes at an equal version
 //! and a changed pin. Listing checks no signature (point 6.5). [`load`] refuses what the encoder
-//! would not write. Layout: ADR 0011 section 2.6.7, `contacts.rs`.
+//! would not write. A deleted contact is replaced by its tombstone (`tombstone`); the first write
+//! of the account again must go forward from the tombstone and removes it. Layout: ADR 0011
+//! section 2.6.7, `contacts.rs`.
 
 mod checkpoint;
 mod codec;
 mod listing;
 mod reload_pairs;
 mod revoked;
+mod tombstone;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
@@ -33,7 +36,10 @@ pub use self::listing::{held_account_of_claim, stored_account_ids};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
-use crate::database::{Database, RawRecords, Transaction};
+pub(crate) use self::tombstone::NAME_PREFIX as TOMBSTONE_PREFIX;
+pub use self::tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, delete_in, load_tombstone};
+use self::tombstone::{admit_first_write, read_tombstone, remove_tombstone};
+use crate::database::{Database, Transaction};
 use crate::error::{ContactError, StoreError};
 
 /// The prefix of a record name; the account id in hex follows.
@@ -200,8 +206,11 @@ impl ContactRecord {
         let covered = |key: &KeyBytes| self.checkpoint.covers(&newer.checkpoint, key);
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
-            && self.checkpoint.is_followed_by(&newer.checkpoint)
-            && self.revoked_keys.is_kept_by(&newer.revoked_keys, covered)
+            && self.checkpoint.is_followed_by_keeping(
+                &self.revoked_keys,
+                &newer.checkpoint,
+                &newer.revoked_keys,
+            )
             && ReloadGuard::is_followed_by(
                 self.reload_guard.as_ref(),
                 newer.reload_guard.as_ref(),
@@ -244,19 +253,38 @@ fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
 /// # Errors
 ///
 /// [`ContactError::ContactMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
+/// this module writes (nothing is rewritten over it);
+/// [`ContactError::ContactTombstoneMalformed`] for a contact held beside a tombstone, which
+/// is never served as a contact (nothing is repaired); [`StoreError::BackendFault`].
 pub fn load(
     database: &Database,
     account_id: &AccountId,
 ) -> Result<Option<ContactRecord>, StoreError> {
-    database
-        .get(&record_name(account_id))?
-        .map(|record| ContactRecord::decode(&record))
-        .transpose()
+    let Some(record) = database.get(&record_name(account_id))? else {
+        return Ok(None);
+    };
+    let contact = ContactRecord::decode(&record)?;
+    if read_tombstone(database, account_id)?.is_none() {
+        return Ok(Some(contact));
+    }
+    // Both records were read apart: a delete or a re-add of another handle may have run between
+    // the two reads, so the pair is judged on one snapshot.
+    database.transaction(|transaction| {
+        let held = transaction
+            .get(&record_name(account_id))?
+            .map(|record| ContactRecord::decode(&record))
+            .transpose()?;
+        match (held, read_tombstone(transaction, account_id)?) {
+            (Some(_), Some(_)) => Err(StoreError::Contact(ContactError::ContactTombstoneMalformed)),
+            (held, _) => Ok(held),
+        }
+    })
 }
 
 /// Writes `new` as the contact of `account_id`, if the stored contact is still
-/// `expected` (`None`: still none), in one statement.
+/// `expected` (`None`: still none), in one transaction. A first write of an
+/// account that has a tombstone must go forward from it (`Tombstone::admits`)
+/// and removes it.
 ///
 /// # Errors
 ///
@@ -267,7 +295,12 @@ pub fn load(
 /// below the one in `expected`, equal with other bytes, when its floor or count
 /// is lower, or when `new` forgets the key of a revoked entry of `expected`
 /// (whatever its `DeviceList` version) or gives up a pin of its reload guard
-/// (the rule is `ReloadGuard::is_followed_by`) that its floor does not revoke;
+/// (the rule is `ReloadGuard::is_followed_by`) that its floor does not revoke,
+/// or, with `expected` `None` and a tombstone held, when a version of `new` is
+/// below the tombstone's, its floor or count is lower, or it forgets a revoked
+/// key of the tombstone that its floor does not revoke (nothing is merged into
+/// `new`); [`ContactError::ContactTombstoneMalformed`] for a tombstone that
+/// does not read back or a contact held beside it;
 /// [`ContactError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::BackendFault`].
@@ -277,7 +310,7 @@ pub fn replace(
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
 ) -> Result<(), StoreError> {
-    replace_with(database, account_id, expected, new)
+    database.transaction(|transaction| replace_with(transaction, account_id, expected, new))
 }
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
@@ -298,7 +331,7 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RawRecords,
+    writer: &Transaction<'_>,
     account_id: &AccountId,
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
@@ -306,7 +339,16 @@ fn replace_with(
     let name = record_name(account_id);
     let encoded = new.encode()?;
     let written = match expected {
-        None => writer.put_if_absent(&name, &encoded)?,
+        None => {
+            let tombstone = admit_first_write(writer, account_id, new)?;
+            let written = writer.put_if_absent(&name, &encoded)?;
+            // The record cannot be present here (`admit_first_write` refused a contact beside a
+            // tombstone), so the removal goes with the write.
+            if tombstone {
+                remove_tombstone(writer, account_id)?;
+            }
+            written
+        }
         Some(expected) => {
             expected.is_followed_by(new)?;
             writer.replace_if(&name, &expected.encode()?, &encoded)?

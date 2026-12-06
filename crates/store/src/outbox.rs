@@ -14,13 +14,15 @@
 //! moves by the table of `pigeon_core::outbox::state`, which this module
 //! enforces; nothing writes a queued row from another one. `queue` holds the
 //! caps and the reads of the drain, `ending` the moves, the acknowledgement,
-//! the range drops of a revocation or a seal and the pruning, `by_id` the
+//! the range drops of a revocation or a seal and the pruning, `contact_gone` the
+//! end of every copy of a deleted contact, `by_id` the
 //! state of a copy read by its message id alone. The generic writers of the
 //! database refuse the prefix; only this module writes it.
 
 mod address_rows;
 mod awaiting;
 mod by_id;
+mod contact_gone;
 mod copy;
 mod ending;
 mod names;
@@ -34,6 +36,7 @@ mod tests;
 
 pub use awaiting::AwaitingRecord;
 pub use by_id::state_of_copy;
+pub use contact_gone::drop_for_deleted_contact_in;
 pub use copy::{QueuedCopy, Route};
 pub use ending::{
     acknowledge_in, awaiting_record, delivery_state, drop_address_in, drop_key_in,

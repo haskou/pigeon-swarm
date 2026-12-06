@@ -78,6 +78,28 @@ impl Profile {
         Ok(Some(ReadContact { record, contact }))
     }
 
+    /// The revoked keys of the tombstone of `account_id` when the profile holds no contact for it
+    /// (`read` is `None`); empty for a held contact and for an account never deleted. They are
+    /// applied to the contact its records make (`StoredContact::with_deleted_revocations`), and
+    /// the store checks the rest of the tombstone in the transaction that writes the contact
+    /// (ADR 0011 section 2.6.7, "The re-add of a deleted account").
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] with `ContactTombstoneMalformed` for a tombstone that does not read
+    /// back, which is never taken for none.
+    pub(in crate::profile) fn deleted_contact_revocations(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+    ) -> Result<Vec<RevokedKey>, SdkError> {
+        if read.is_some() {
+            return Ok(Vec::new());
+        }
+        Ok(contacts::load_tombstone(&self.database, account_id)?
+            .map(|tombstone| tombstone.revoked_keys().to_vec())
+            .unwrap_or_default())
+    }
+
     /// Writes `contact` over the record `read` came from (`None`: none stored)
     /// in one compare-and-swap; equal bytes are rewritten, so it still fails if
     /// another handle changed them. Errors: `ContactMalformed` (the record
@@ -275,6 +297,7 @@ impl Profile {
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
+            let deleted = self.deleted_contact_revocations(account_id, read.as_ref())?;
             let held = read.as_ref().map(|read| &read.contact);
             let trust = self.trust_before_acceptance(account_id, held)?;
             let known = KnownTrust::of(&trust);
@@ -291,7 +314,10 @@ impl Profile {
                 },
             };
             let (contact, refusal) = match folded {
-                Folded::Changed { contact, refusal } => (contact, refusal),
+                Folded::Changed { contact, refusal } => (
+                    Box::new(contact.with_deleted_revocations(&deleted)?),
+                    refusal,
+                ),
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
                     if when_accepted.is_none() && change.is_none() {

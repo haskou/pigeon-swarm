@@ -740,9 +740,11 @@ decision, not this module's.
 
 **Who writes.** Only a user action adds an account (a first message, a reply,
 an accepted request, a contact add); no receive path writes here, so a message
-that merely arrived never makes its sender a correspondent. Nothing removes an
-account: blocking is not this record (section 2.7, "A blocked contact
-gets no answer").
+that merely arrived never makes its sender a correspondent. Only the delete of a
+contact removes an account, with the rest of that contact (ADR 0011 section
+2.6.7, "The delete of a contact"), so no device linked later is sent a grant for
+it; blocking is not this record (section 2.7, "A blocked contact gets no
+answer").
 
 **Record name and layout.**
 
@@ -949,6 +951,11 @@ costs no key derivation and no seal; one at the held version costs one
 derivation of its public half and no seal; only a grant that is stored or
 replaces the held one is sealed. A peer that sends the same grant again and
 again makes this device do at most one derivation per message.
+
+**Deletes.** A grant leaves only with the key of its sender (`delete_sender_in`, the revocation of a
+device) or with the account of its sender (`delete_account_in`, a range on `grant.v1.<account id>.` over every
+device and network, in the transaction that deletes the contact; ADR 0011 section 2.6.7). Both are ranges on the
+primary key and read no value.
 
 **Module notes: `crates/crypto/src/intro_confirm_proof.rs`.**
 
@@ -1388,6 +1395,7 @@ would also serve the blocked contact and the revoked device.
 | **Blocking a contact** | **Not built yet** (no client action blocks a contact or resets a mailbox, and no code makes a new write key for a block). The rotation that a block would run is the one of the own-device revoke below. A sender that is unwanted but not blocked stays on the intro path, where the client drops what it does not want (section 2.7.1). | — |
 | **A grantee leaks the write key**, or the user asks to reset the mailbox | **Not built yet** (as blocking; closing work in section 4). As blocking (the client sees, in v1 from the clear header, writes from senders it never granted) | As blocking |
 | **One of the account's own devices is revoked** (decided on 2026-10-30) | **Always a rotation, never conditional.** Every remaining device of the account, the one that signed the `DeviceList` included, rotates the write key of each of its own mailboxes (one per network), exactly as in blocking: one registration write per mailbox and one grant-only message per device of every accepted correspondent (section 2.5.1); the account's own remaining devices get the new key as a grant over the own-device session (Q13). It does not depend on a "stolen" mark or on any reason that was given. When it runs is set below ("When the rotation runs") | From the moment a node holds version + 1 of a mailbox, a `Put` signed with the write key that the revoked device holds is `DENIED` there. The revoked device gets no new grant (grants go only to active devices of a verified `DeviceList`). Its own mailboxes stay registered and readable (below). Its intro queue is purged and its intro reads are refused from the moment the node holds a list that revokes its key (ADR 0014 section 2.6) |
+| **A contact is deleted** | The client removes the contact's records, sessions, queued copies and history and keeps a tombstone (ADR 0011 section 2.6.7); it never rotates a write key. **Residual:** the deleted contact keeps the write grant it already holds until the next rotation of the key, and the client keeps no record that says it still holds one | None. The contact can still `Put` into the mailbox, up to the per-mailbox blob and byte caps (sections 2.0 and 2.14.1); the client no longer treats the account as a contact: a message of the deleted account is handled like one of a stranger, and a re-add of the account must go forward from the tombstone (ADR 0011 section 2.6.7, "The re-add of a deleted account"). The remedy is blocking the account: its rotation (milestone M2.7) takes an account that is no contact any more, including one that holds only a tombstone, and re-grants the rest |
 | **A correspondent's device is revoked** | **No automatic rotation.** The revoked device gets no later grant (grants go only to active devices of a verified `DeviceList`), so it is excluded at the next rotation. Received grants are account-wide (section 2.5.1): until then it keeps the ones it holds | None |
 
 **A node does not refuse a revoked device's reads.** A mailbox key is random, one per device and network, and only the device that reads the mailbox holds it, so the remaining devices can neither name nor remove the revoked device's mailboxes. The read model of section 2.2.1 and section 2.4.1 has no node-side refusal of a revoked device's reads (reason: section 2.6; rejected alternatives 1, 12 and 15).
@@ -1527,11 +1535,12 @@ both as sent.
 | Queued | Dropped(Revoked) | the revocation of the key is learned, in the transaction that deletes its session rows (2.6.1; own devices in the own-list path) |
 | Queued | Dropped(DeviceNotActive) | the active holder of the device id is not this address, or the id has no holder |
 | Queued | Dropped(AccountSealed) | `drop_queued_for_account` in the seal transaction (see "What stays open", item 3) |
-| Queued | Dropped(ContactGone) | the account of a queued copy has no stored contact and is not the own account |
+| Queued | Dropped(ContactGone) | the account of a queued copy has no stored contact and is not the own account, or the contact was deleted |
+| Sent, awaiting its acknowledgement | Dropped(ContactGone) | the contact was deleted: the same transaction deletes the s record and writes the t record `0x04 0x04` |
 | terminal | deleted | retention passed, or the terminal cap reached (oldest finish time first) |
 
-Forward only: Queued moves to one terminal state, or a text copy to the awaiting state and from there to Acknowledged, once
-each; no terminal state moves on and nothing writes a q row from an s or t record. A
+Forward only: Queued moves to one terminal state, or a text copy to the awaiting state and from there to Acknowledged (or, when
+its contact is deleted, to Dropped(ContactGone)), once each; no terminal state moves on and nothing writes a q row from an s or t record. A
 crash after the node took a copy and before the Sent commit sends it once more; the receiver drops the replay
 (`DuplicatedMessage`). The delivery is at least once.
 
@@ -1556,7 +1565,9 @@ crash after the node took a copy and before the Sent commit sends it once more; 
 
 **Drops.** A revocation drops every q row of the key under every device id (a range on `outbox.q.v1.<key prefix>`), inside the
 transaction that stores the list and deletes the session rows, and in the start-up sweep there. A drop by account is
-`drop_queued_for_account(&Transaction, &AccountId)`, a range of `outbox.q.v1.<account hex>.`, which opens no transaction. Every drop
+`drop_queued_for_account(&Transaction, &AccountId)`, a range of `outbox.q.v1.<account hex>.`, which opens no transaction. The delete of a
+contact is `drop_for_deleted_contact_in(&Transaction, ...)`: that drop with `ContactGone`, and the same range logic over
+`outbox.s.v1.<account hex>.`, one t record per canonical s name. Every drop
 and every finish takes the closed reason and the injected `now`, lists the q names, deletes the range, writes one t record per
 canonical name and prunes the terminal records only above their cap; a malformed row is deleted with no t record. A drop removes the
 blob in the same transaction, so the ciphertext of a revoked device is not kept at rest. Expiry is the same range logic over the account
@@ -1610,11 +1621,12 @@ ratchet already moved, so the copy is a replay (`DuplicatedMessage`, permanent).
    `an_unconfirmed_record_whose_confirmation_fails_queues_nothing_and_stays_unconfirmed`
    (`crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox.rs`).
 3. The drop on an account seal exists as a function and a transaction test only (`cfg(test)`) until the seal path of milestone M2.9; the
-   copies to the contacts of a sealed own account stop only when that work makes the drain refuse to run. There is no contact removal
-   yet, so `Dropped(ContactGone)` fires only for a copy whose contact record is found missing at the resend.
+   copies to the contacts of a sealed own account stop only when that work makes the drain refuse to run. `Dropped(ContactGone)` fires for every queued copy
+   and every copy awaiting its acknowledgement of a contact that is deleted, in the transaction of the delete, and for a queued copy whose
+   contact record is found missing at the resend.
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/attempt.rs`, `outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
-`crates/store/src/outbox.rs` (`awaiting.rs`, `by_id.rs`, `copy.rs`, `ending.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
+`crates/store/src/outbox.rs` (`awaiting.rs`, `by_id.rs`, `contact_gone.rs`, `copy.rs`, `ending.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
 `crates/sdk/src/profile/sessions/device_send/queue.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `copies.rs`, `routes.rs`),
 `crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`awaiting.rs`, `caps.rs`, `drops.rs`, `expiry.rs`,
 `forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`

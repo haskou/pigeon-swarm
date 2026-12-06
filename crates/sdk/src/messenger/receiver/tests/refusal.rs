@@ -361,6 +361,8 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::Contact(ContactError::ContactRevokedKeysFull),
         StoreError::Contact(ContactError::ContactNotNewer),
         StoreError::Contact(ContactError::ContactPinChanged),
+        StoreError::Contact(ContactError::ContactTombstoneMalformed),
+        StoreError::Contact(ContactError::ContactUnknown),
         StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange),
         StoreError::Session(SessionError::SessionRecordNotWritten),
     ];

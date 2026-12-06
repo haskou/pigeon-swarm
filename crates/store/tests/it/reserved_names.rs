@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The generic writers and deleters of `Database` and `Transaction` refuse the
 //! namespaces that only the module of a table writes and removes: the chat
-//! history and the outbox (ADR 0028 section 2.1 rule 1 and section 2.10, ADR
-//! 0021 section 2.6.2). One table of the reserved names drives every case; a
-//! name that only looks like a namespace is written and deleted. The sessions
+//! history, the outbox and the contact tombstones (ADR 0028 section 2.1 rule 1
+//! and section 2.10, ADR 0021 section 2.6.2, ADR 0011 section 2.6.7). One table
+//! of the reserved names drives every case; a name that only looks like a
+//! namespace is written and deleted. The sessions
 //! namespace is in `transaction/sessions_table/reserved_names.rs`. Real
 //! `SQLCipher` files.
 
@@ -23,7 +24,7 @@ struct Namespace {
     neighbours: &'static [&'static str],
 }
 
-const NAMESPACES: [Namespace; 2] = [
+const NAMESPACES: [Namespace; 3] = [
     Namespace {
         label: "history",
         reserved: &[
@@ -48,6 +49,18 @@ const NAMESPACES: [Namespace; 2] = [
             "outbox.future.v9.x",
         ],
         neighbours: &["OUTBOX.q.v1.x", "outbox", "xoutbox.q.v1.x"],
+    },
+    Namespace {
+        label: "contact tombstone",
+        reserved: &[
+            "contact.tombstone.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "contact.tombstone.v1.",
+        ],
+        neighbours: &[
+            "contact.tombstone.v1",
+            "contact.v1.tombstone",
+            "Contact.tombstone.v1.x",
+        ],
     },
 ];
 

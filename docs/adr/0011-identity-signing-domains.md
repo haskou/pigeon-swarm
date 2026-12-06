@@ -1146,6 +1146,65 @@ The stored value is canonical, so one set and one record have one encoding:
 `load` refuses anything the `ContactRecord` encoder would not write, and
 the compare-and-swap compares the re-encoded `expected` with the stored bytes.
 
+**The tombstone** (`contacts/tombstone.rs`). Deleting a contact replaces its record by a
+tombstone, `contact.tombstone.v1.<account id, 64 hex digits>`, in the transaction that deletes
+the record. The name does not start with `contact.v1.`, so no listing or lookup of contacts sees it,
+and the prefix `contact.tombstone.v1.` is closed to the generic writers and deleters of
+`Database` and `Transaction`: only `contacts` writes it. An account holds the contact record or the
+tombstone, never both; a profile that holds both is damaged. Only the delete of a contact
+writes a tombstone, so no network input can create one. Big endian:
+
+```text
+format (1)                        = 0x01
+identity_doc_version (8)          the floor of the IdentityDoc
+device_list_version (8)           the floor of the DeviceList
+floor (8)                         the checkpoint floor; 0 exactly when compacted_count is 0
+compacted_count (4)
+revoked count (2)                 0..=MAX_REVOKED_KEYS
+per revoked key:                  device id (1), key (33), added_at (8), ascending by key
+```
+
+A tombstone is exactly 31 + 42 x n bytes for n revoked keys; the cap is 31 + 42 x 1024 =
+43 039 bytes and a longer value is refused before any field is read. The signed `IdentityDoc` and
+`DeviceList` bytes, the pin and the reload guard are not kept: the account id is the hash of
+the identity keys, so it pins them, the revoked keys and the floors keep every revocation, and the
+reload guard only rebuilds held bytes, which are gone. The reader is strict: length first, then the
+format byte, canonical keys, strictly ascending order and the rules of the checkpoint (no `added_at`
+of 0, a floor and a count that are both 0 or both not, no revoked key added below the floor, nothing
+after the last key), all by the one body of `HeldCheckpoint::check_held`. A value that fails is
+`ContactError::ContactTombstoneMalformed`, never read as "no tombstone" and never rewritten. An
+account with only a tombstone is no contact (`ContactError::ContactUnknown`).
+
+**The re-add of a deleted account** is the first write of `contact.v1.<account id>` while a
+tombstone is held, whatever the caller (the user adding the contact again, the served records of a
+fetch, the records a first message attaches): `contacts::replace_in` and `contacts::replace` check it
+in the transaction that writes the record, by the one function `Tombstone::admits`. The `IdentityDoc`
+and the `DeviceList` must have a version at or above the tombstone's (equal is allowed), the floor and
+the compacted count must not be lower, and every revoked key of the tombstone must be in the revoked
+set of the record unless the floor of the record revokes it (the keys of `ContactRecord::is_followed_by`
+and its one body `HeldCheckpoint::is_followed_by_keeping`, without the pin, which the account id
+gives, and without equal bytes). A record that fails is `ContactError::ContactNotNewer` and nothing
+is written. The store never merges keys into the record: the caller builds it from the tombstone's
+revoked keys (`StoredContact` applied with the revoked set of the tombstone, section 2.6 merge list
+point 5), so a revoked key is never active again, and a record that holds such a key live without
+the revocation is refused here. A successful write removes the tombstone in the same transaction;
+a contact held beside a tombstone makes `contacts::load`, the first write and `delete_in` give
+`ContactError::ContactTombstoneMalformed`, and nothing is repaired. A re-add brings back no history,
+trust, correspondent, grant or fan-out state: the delete removed them. The checks run on a stranger's
+first message as on a user add, so a deleted account costs a stranger no more than any other.
+
+**The delete of a contact** (`contact_removal.rs`, `delete_contact_in`) takes the caller's
+`Transaction`, so a failure in any step rolls back every other. The contact record is read first
+(an account that is no contact changes nothing); then, per account, it replaces the record by the
+tombstone and removes: every session row of every device address (`session.v1.<account>.`), the
+device notices (`contact.device_notices.v1.`), the cached public profile (`contact.profile.v1.`), the
+correspondent and trust records, the received write grants (`grant.v1.<account>.`), the fan-out
+record, every queued copy and every copy awaiting its acknowledgement (ended as
+`Dropped(ContactGone)`, ADR 0021 section 2.6.2) and the local chat history. Each family is removed
+by the module that owns its names, and a row of a family that is not canonical is removed too: a
+delete repairs, it does not read. What stays is replay protection that expires by itself: seen base
+keys, used prekey ids and seen message ids.
+
 **Module notes: `crates/store/src/contacts/reload_pairs.rs`.**
 
 The reload guard of a contact record: the pairs a verifier stores beside the

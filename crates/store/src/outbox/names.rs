@@ -103,6 +103,11 @@ impl NameRange {
         Self::of_prefix(&format!("{AWAITING_PREFIX}{account_part}."))
     }
 
+    /// The copies of every device of one account that await their acknowledgement.
+    pub(super) fn awaiting_of_account(account: &AccountId) -> Self {
+        Self::awaiting_account(&StoredAddressKey::account_part_of(account))
+    }
+
     /// The queued copies of exactly one device address.
     pub(super) fn queued_address(address: &SessionRecordAddress) -> Self {
         Self::of_prefix(&format!("{QUEUED_PREFIX}{}.", address.as_str()))
@@ -168,10 +173,27 @@ pub(super) fn awaiting_identity(name: &str) -> Option<MessageId> {
 /// The message id of a name `<prefix><canonical address>.<32 lower-case hex
 /// digits>`, or `None` for any other name.
 fn address_and_id(name: &str, prefix: &str) -> Option<MessageId> {
+    split_address_and_id(name, prefix).map(|(_, id, _)| id)
+}
+
+/// The finished record that ends the awaiting copy named `name`: its message id and the name of
+/// its finished record, or `None` when `name` is not exactly `outbox.s.v1.<canonical
+/// address>.<32 lower-case hex digits>`.
+pub(super) fn awaiting_ending_name(name: &str) -> Option<(MessageId, String)> {
+    let (address, id, id_hex) = split_address_and_id(name, AWAITING_PREFIX)?;
+    Some((id, format!("{TERMINAL_PREFIX}{address}.{id_hex}")))
+}
+
+/// The canonical address, the message id and the text of the id of a name
+/// `<prefix><canonical address>.<32 lower-case hex digits>`.
+fn split_address_and_id<'name>(
+    name: &'name str,
+    prefix: &str,
+) -> Option<(&'name str, MessageId, &'name str)> {
     let rest = name.strip_prefix(prefix)?;
     let (address, id_hex) = rest.rsplit_once('.')?;
     let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
-    is_canonical_address(address).then_some(id)
+    is_canonical_address(address).then_some((address, id, id_hex))
 }
 
 /// Whether `address` is a session address as `SessionRecordAddress::as_str`

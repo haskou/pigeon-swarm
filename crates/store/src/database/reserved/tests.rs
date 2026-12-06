@@ -11,6 +11,7 @@ fn every_closed_prefix_is_refused_to_a_writer() {
         "history.",
         "history.v1.a.n",
         "outbox.q.v1.x",
+        "contact.tombstone.v1.x",
     ] {
         assert_eq!(
             refuse(name, Access::Write),
@@ -21,8 +22,14 @@ fn every_closed_prefix_is_refused_to_a_writer() {
 }
 
 #[test]
-fn the_history_and_the_outbox_are_refused_to_a_deleter_and_the_sessions_are_not() {
-    for name in ["history.", "history.v1.a.n", "outbox.", "outbox.t.v1.x"] {
+fn the_history_the_outbox_and_the_tombstones_are_refused_to_a_deleter_and_the_sessions_are_not() {
+    for name in [
+        "history.",
+        "history.v1.a.n",
+        "outbox.",
+        "outbox.t.v1.x",
+        "contact.tombstone.v1.x",
+    ] {
         assert_eq!(
             refuse(name, Access::Delete),
             Err(StoreError::ReservedRecordName),
@@ -40,6 +47,9 @@ fn a_name_that_only_looks_like_a_prefix_is_not_refused() {
         "xoutbox.",
         "outbox",
         "session.v10.x",
+        "contact.tombstone.v10.x",
+        "contact.v1.x",
+        "contact.tombstone.v1",
     ] {
         assert_eq!(refuse(name, Access::Write), Ok(()), "{name}");
         assert_eq!(refuse(name, Access::Delete), Ok(()), "{name}");

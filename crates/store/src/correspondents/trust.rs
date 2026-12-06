@@ -186,6 +186,17 @@ fn apply_with(writer: &impl RawRecords, verdict: &TrustVerdict) -> Result<(), St
     }
 }
 
+/// Removes the trust record of `account_id`, inside `transaction`: a deleted contact keeps no
+/// verified bit, no changed mark and no acknowledged key. A record that is not canonical goes too.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+    transaction.delete(&record_name(account_id))?;
+    Ok(())
+}
+
 /// The name of the record of `account_id`: one name per account, the lower-case
 /// hex of exactly its 32 bytes.
 fn record_name(account_id: &AccountId) -> String {

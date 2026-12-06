@@ -19,6 +19,7 @@ mod address;
 mod loaded;
 mod records;
 
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
@@ -27,7 +28,9 @@ use pigeon_proto::identity_records::NetworkId;
 
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 pub use self::loaded::ReceivedGrant;
-use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts, sender_range};
+use self::records::{
+    GRANT_PREFIX, GrantRecord, account_range, grant_name, name_parts, sender_range,
+};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::open_error;
@@ -261,6 +264,22 @@ pub fn delete_sender_in(
     sender: &SenderDeviceAddress,
 ) -> Result<usize, StoreError> {
     let (first, end) = sender_range(sender);
+    transaction.delete_name_range(&first, &end)
+}
+
+/// Removes, inside `transaction`, every grant of every device of the account `account_id` in
+/// every network, and returns how many were there: a deleted contact keeps no write key it gave
+/// (ADR 0021 section 2.5.3). A range on the primary key over the names of the account's grants
+/// (`records::account_range`), which holds no grant of another account.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn delete_account_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<usize, StoreError> {
+    let (first, end) = account_range(account_id);
     transaction.delete_name_range(&first, &end)
 }
 

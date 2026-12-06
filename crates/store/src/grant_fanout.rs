@@ -18,7 +18,7 @@
 use std::cmp::Ordering;
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
-use pigeon_crypto::account::ACCOUNT_ID_LEN;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 use pigeon_proto::identity_records::{MAX_DEVICE_ID, MAX_NETWORKS, NetworkId};
 
@@ -312,6 +312,17 @@ pub fn finish(database: &Database, record: &FanoutRecord) -> Result<(), StoreErr
         transaction.delete(&name)?;
         Ok(())
     })
+}
+
+/// Removes the fan-out record of `account_id`, inside `transaction`: a deleted contact is sent no
+/// grant by a device that is still linking. A record that is not canonical goes too.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
+    transaction.delete(&record_name(account_id.as_bytes()))?;
+    Ok(())
 }
 
 /// The name of the record of the account whose id is `account`: one name per

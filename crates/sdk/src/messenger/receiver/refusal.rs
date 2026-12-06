@@ -121,7 +121,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::ProfileRefused(_)
         | SdkError::ProfileStale
         | SdkError::ProfileAccountUnknown
-        | SdkError::ProfileNotAContact => Refusal::Retryable,
+        | SdkError::ProfileNotAContact
+        | SdkError::UnknownContact => Refusal::Retryable,
     }
 }
 

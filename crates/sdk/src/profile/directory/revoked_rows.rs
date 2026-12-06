@@ -103,7 +103,7 @@ pub(in crate::profile) fn delete_rows(
 /// Deletes the session rows of every revoked key of every stored contact, one
 /// transaction per contact. A contact whose account holds no session row is not
 /// read ([`sessions::held_session_keys`]). A contact the store cannot read is
-/// skipped (the sweep only removes rows; its refusal comes when it is read); a
+/// skipped, a contact beside a tombstone included (the sweep only removes rows; its refusal comes when it is read); a
 /// database failure stops the open. Errors: `StoreError::BackendFault`.
 pub(in crate::profile) fn sweep(database: &Database, queue: &QueueDrop) -> Result<(), StoreError> {
     let held = sessions::held_session_keys(database)?;
@@ -114,7 +114,10 @@ pub(in crate::profile) fn sweep(database: &Database, queue: &QueueDrop) -> Resul
         }
         let record = match contacts::load(database, &account_id) {
             Ok(Some(record)) => record,
-            Ok(None) | Err(StoreError::Contact(ContactError::ContactMalformed)) => continue,
+            Ok(None)
+            | Err(StoreError::Contact(
+                ContactError::ContactMalformed | ContactError::ContactTombstoneMalformed,
+            )) => continue,
             Err(other) => return Err(other),
         };
         let with_rows: Vec<DeviceAuthPublicKey> = newly_revoked(None, &record)

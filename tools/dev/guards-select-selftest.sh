@@ -523,11 +523,11 @@ case_extra_a_file_named_with_a_leading_colon_is_a_path_not_a_record_header() {
 }
 
 case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family() {
-    # The names are the ones of ./dev (the linked studio paths), read from its helper, never retyped.
+    # The names are the ones of ./dev (the linked tooling paths), read from its helper, never retyped.
     local names name target=$work/studio-target
     names=$(sed -n 's/^DEV_TREE_LINKED_STUDIO_PATHS="\(.*\)"$/\1/p' "$root/tools/dev/dev-worktree.sh")
     if [[ -z $names ]]; then
-        fail "50: no studio path list read from tools/dev/dev-worktree.sh"
+        fail "50: no tooling path list read from tools/dev/dev-worktree.sh"
         return 0
     fi
     mkdir -p "$target"
@@ -539,8 +539,8 @@ case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family() {
         ln -s "$target" "$REPO/$name"
     done
     run_selector
-    expect_families "50 studio links beside a docs edit" "scan"
-    grep -q '^guards-card: base [0-9a-f]*, changed 1$' <<<"$OUT" || fail "50: the studio links are listed as changed paths: $OUT"
+    expect_families "50 tooling links beside a docs edit" "scan"
+    grep -q '^guards-card: base [0-9a-f]*, changed 1$' <<<"$OUT" || fail "50: the tooling links are listed as changed paths: $OUT"
     for name in $names; do
         # A tracked file at the name, and a tracked path below it: unknown paths.
         new_repo real
@@ -557,7 +557,7 @@ case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family() {
         expect_every "50 tracked path below $name"
     done
     # Look-alikes are untracked and not ignored: listed, unknown.
-    for name in .studios tools/studio2 planning2 .claude2 tools/kanban2; do
+    for name in .studio2 tools/studio2 planning2 .claude2 tools/kanban2; do
         new_repo real
         mkdir -p "$REPO/$(dirname "$name")"
         printf 'x\n' >"$REPO/$name"
@@ -1021,7 +1021,7 @@ case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe() {
 }
 
 # --- cases n1-n8: the group-run selection and the card base ----------------------
-# The group run (`just group-run`) cannot run here: it needs the container, a volume and the advisory database. Its
+# The gate run (`just group-run`) cannot run here: it needs the container, a volume and the advisory database. Its
 # selection is the functions of the selector that the recipe sources, so these cases call them, composed as the recipe
 # composes them, in planted repositories. Each case names its row of docs/dev.md "What the diff selects" or "Per-card
 # input".
@@ -1702,7 +1702,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     return 0
 }
 
-# The verdict of the group run: green only with no red stage and no pending host step; every pending
+# The verdict of the gate run: green only with no red stage and no pending host step; every pending
 # flag alone, a red stage alone, an empty or unknown flag and a wrong argument count are not green.
 case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step() {
     # shellcheck source=tools/dev/guards-select.sh
@@ -1722,7 +1722,7 @@ case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_s
     return 0
 }
 
-# --- cases ev1, ev2, gr1: the run evidence, the run name and the refusals of the group run (docs/dev.md "Group run") ---------
+# --- cases ev1, ev2, gr1: the run evidence, the run name and the refusals of the gate run (docs/dev.md "Group run") ---------
 # The recipe cannot run here (container, volume, advisory database); the names and rules of a run are pure functions of the
 # selector that the recipe sources, and the refusals before the first stage are read by calling the real recipe.
 
@@ -1776,7 +1776,7 @@ case_ev2_the_run_directory_name_is_the_cards_and_the_stamp() {
     return 0
 }
 
-# Every refusal before the first stage of the group run: the real recipe, called with one bad input at a time.
+# Every refusal before the first stage of the gate run: the real recipe, called with one bad input at a time.
 # shellcheck disable=SC2016 # the recipe text is searched for, not expanded
 case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
     local status out env_base
@@ -1938,7 +1938,7 @@ sys.exit(1 if problems else 0)
 PY
 }
 
-# The per-card lines of a group run of several cards: pure functions of the selector fed with fake ledgers, nextest logs and closures.
+# The per-card lines of a gate run of several cards: pure functions of the selector fed with fake ledgers, nextest logs and closures.
 # cv_ledger <file> <stage:code>...: a ledger of gate stages. cv_log <file> <summary failed count> <log line>...: a nextest log whose lines are
 # the ones given, with the Summary line last. cv_closures <file>: the closures of three cards (a card with no package holds `*`).
 cv_ledger() { local file=$1 row; shift; : >"$file"; for row in "$@"; do printf 'gate\t%s\t%s\t1\n' "${row%%:*}" "${row##*:}" >>"$file"; done; }
@@ -2074,7 +2074,7 @@ case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_wi
     for entry in hand.list hand-daemon.list patches/; do
         folder=$(hi_folder "$entry")
         got=$(gs_group_hand_inputs PS-1 "$folder") && status=0 || status=$?
-        [[ $status -eq 1 && $got == "PS-1/${entry%/}: hand mutant rows are not run: the group run has no hand stage"* ]] || fail "hi1: $entry is not refused with the message (status $status): $got"
+        [[ $status -eq 1 && $got == "PS-1/${entry%/}: hand mutant rows are not run: the gate run has no hand stage"* ]] || fail "hi1: $entry is not refused with the message (status $status): $got"
         [[ $got == *'mutation-controls.md)' ]] || fail "hi1: the message of $entry does not name the guide: $got"
     done
     folder=$(hi_folder hand.list hand-daemon.list patches/)
@@ -2118,7 +2118,7 @@ PY
 case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder() {
     local recipe=$work/go5.recipe
     just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "go5: cannot read the recipe"; return 0; }
-    python3 -I - "$recipe" <<'PY' || fail "go5: the lanes are not as the group run needs them"
+    python3 -I - "$recipe" <<'PY' || fail "go5: the lanes are not as the gate run needs them"
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 problems = []
@@ -3081,7 +3081,7 @@ $'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member =
 }
 planted_group_run_controls
 
-# The mutation controls of the run evidence, the run name and the refusals of the group run:
+# The mutation controls of the run evidence, the run name and the refusals of the gate run:
 # each rule is dropped or loosened in turn; its case (which runs the planted copy of the selector or of the justfile) must fail.
 # The planted texts are the sources' own text, so their `$` must not expand.
 # shellcheck disable=SC2016
@@ -3166,7 +3166,7 @@ planted_go_controls() {
     planted daemon-hand-list-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand.list patches;'
     planted patches-folder-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand.list hand-daemon.list;'
     planted dangling-link-not-refused "$hi1" $'-e $folder/$name || -L $folder/$name' $'-e $folder/$name'
-    planted hand-refusal-message-lost "$hi1" $'the group run has no hand stage, so remove' $'so remove'
+    planted hand-refusal-message-lost "$hi1" $'the gate run has no hand stage, so remove' $'so remove'
     planted_justfile hand-input-refusal-call-dropped "$hi2" $'hand_refusal=$(gs_group_hand_inputs "$card" "$run/input/$card") || bad "$hand_refusal"' $':'
     planted_justfile hand-input-refusal-not-sent-to-bad "$hi2" $'|| bad "$hand_refusal"' $'|| true'
     planted_justfile hand-input-refusal-after-the-preflight-record "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    record gate preflight 0 0\n    # Hand mutant inputs are refused, never run:'

@@ -29,7 +29,7 @@
 #        X  a tree slot in <main>-wt that cannot be classified (no .git, a .git
 #           symlink, an unreadable .git) and the -wt folder itself: refused for
 #           every other ./dev
-#   4. a card worktree mounts every linked studio path read-only at its host
+#   4. a card worktree mounts every linked tooling path read-only at its host
 #      path, so the absolute links resolve in the container;
 #   5. planted-bug controls: with a refusal or a resolution step broken, the
 #      assertions of its fixture class fail.
@@ -62,7 +62,7 @@ unset DEV_VOL_TARGET DEV_SCRATCH DEV_DOCKER_ARGS DEV_PLATFORM DEV_WASM
 # The ./dev that make_tree copies into every fixture tree (a planted-bug control swaps it).
 dev_source=$root/dev
 
-# Studio-held paths that a card worktree links to main (tools/studio/worktree.sh).
+# Maintainer-held paths that a card worktree links to main (tools/studio/worktree.sh).
 studio_files="AGENTS.md kw"
 studio_dirs=".studio planning tools/kanban tools/studio"
 
@@ -105,11 +105,11 @@ make_tree() {
   esac
 }
 
-# studio_in_main <main>: the studio-held files of a main tree.
+# studio_in_main <main>: the maintainer-held files of a main tree.
 studio_in_main() {
   local main=$1 p
   for p in $studio_dirs; do mkdir -p "$main/$p"; done
-  for p in $studio_files; do printf 'studio\n' >"$main/$p"; done
+  for p in $studio_files; do printf 'linked\n' >"$main/$p"; done
 }
 
 # link_studio <worktree> <main>: the links tools/studio/worktree.sh makes.
@@ -558,7 +558,7 @@ assert_relative_gitdir() {
 assert_unsafe_links() {
   local base=$1 tree=$1/unsafe-links/main-wt/ps-005 main=$1/unsafe-links/main
   set +e
-  expect_refused "link to /etc" "studio link" "$tree" "$tree/dev" @where
+  expect_refused "link to /etc" "tooling link" "$tree" "$tree/dev" @where
   rm "$tree/planning"
   ln -s "$main/missing-planning" "$tree/planning"
   expect_refused "dangling link" "does not exist" "$tree" "$tree/dev" @where
@@ -574,7 +574,7 @@ assert_unsafe_links() {
   set -e
 }
 
-# Mounts: every linked studio path, read-only, at its host path, before the image.
+# Mounts: every linked tooling path, read-only, at its host path, before the image.
 assert_studio_mounts() {
   local base=$1 m=$1/main w=$1/main-wt p image_line mount_line run_line worktree_env="" main_env
   set +e
@@ -632,8 +632,8 @@ assert_studio_mounts() {
     fail "worktree run under a path with a space failed"
   fi
   # @where lists the mounts, so a human can see them.
-  expect_ok "@where lists the studio mounts" "$w/ps-001" "$w/ps-001/dev" @where &&
-    expect_line "@where studio mounts" "$out" "studio_mount=$m/planning:ro"
+  expect_ok "@where lists the tooling mounts" "$w/ps-001" "$w/ps-001/dev" @where &&
+    expect_line "@where tooling mounts" "$out" "studio_mount=$m/planning:ro"
   set -e
 }
 
@@ -744,7 +744,7 @@ if ((failures > 0)); then
   echo "selftest: real ./dev FAILED ($failures)"
   exit 1
 fi
-echo "ok: mount, per-worktree volume, identity-based cross-tree refusal and studio mounts hold"
+echo "ok: mount, per-worktree volume, identity-based cross-tree refusal and tooling mounts hold"
 
 # Wiring.
 if ! grep -q 'dev-worktree.sh' "$root/dev"; then
@@ -758,7 +758,7 @@ if ! grep -qF -- '-v "$ROOT":/w' "$root/dev"; then
 fi
 echo "ok: ./dev wiring"
 
-# The linked studio paths of ./dev and of tools/studio/worktree.sh are one list.
+# The linked tooling paths of ./dev and of tools/studio/worktree.sh are one list.
 studio_list_of() { # <variable name in the given file>
   sed -n "s/^$1=\"\\(.*\\)\"\$/\\1/p" "$2" | tr ' ' '\n' | LC_ALL=C sort
 }
@@ -766,11 +766,11 @@ studio_script=$root/tools/studio/worktree.sh
 from_dev=$(studio_list_of DEV_TREE_LINKED_STUDIO_PATHS "$helper")
 from_script=$( { studio_list_of LINKED_REQUIRED "$studio_script"; studio_list_of LINKED_OPTIONAL "$studio_script"; } | LC_ALL=C sort)
 if [[ -z $from_dev || $from_dev != "$from_script" ]]; then
-  echo "FAIL the linked studio paths of dev-worktree.sh and worktree.sh differ:"
+  echo "FAIL the linked tooling paths of dev-worktree.sh and worktree.sh differ:"
   diff <(echo "$from_dev") <(echo "$from_script") || true
   exit 1
 fi
-echo "ok: the linked studio path lists agree"
+echo "ok: the linked tooling path lists agree"
 
 # --- planted-bug controls --------------------------------------------------------
 
@@ -817,7 +817,7 @@ control() {
   build_all "$cbase" "$work/mutant-$name.sh"
   for group in "$@"; do
     before=$failures
-    # The group runs in this shell: fail() raises $failures, and its FAIL lines go to the log.
+    # Each command group executes in this shell: fail() raises $failures, and its FAIL lines go to the log.
     "$group" "$cbase" >"$work/mutant-$name.log" 2>&1 || true
     if ((failures == before)); then
       echo "selftest: planted-bug control '$name' NOT rejected by $group (the assertions are vacuous)"
@@ -947,7 +947,7 @@ control relative-gitdir assert_relative_gitdir assert_relative_refusals
 mutate unknown-fails-open 'unknown) ' 'unknown) return 0 ;; XXunknown) '
 control unknown-fails-open assert_unclassifiable
 
-# 7. No studio mounts.
+# 7. No tooling mounts.
 mutate no-studio-mounts 'dev_tree_studio_link_targets() {' 'dev_tree_studio_link_targets() { return 0'
 control no-studio-mounts assert_studio_mounts
 

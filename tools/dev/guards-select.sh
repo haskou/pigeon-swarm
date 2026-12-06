@@ -35,7 +35,7 @@
 # ignored file in source. Nothing is cached between runs. No variable, argument or just variable
 # changes the selection; an argument is exit 2.
 #
-# The group run (`just group-run`, docs/dev.md "What the diff selects") sources this file for the same
+# The gate run (`just group-run`, docs/dev.md "What the diff selects") sources this file for the same
 # changed set and refuses the tree instead of widening the run (`gs_group_changed_set`): every doubt
 # about the set, a refused paths.list and a changed path outside the card paths. Its path table is
 # `gs_group_path_class` below, so the recipe and the self-test read one table.
@@ -70,7 +70,7 @@ GS_MEMBER_DIRS="crates/proto crates/crypto crates/store crates/net crates/core c
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"
 
 # The parts of the selector, one literal source line each: tools/dev/guards-select/ holds the path tables,
-# the e2e host step, the changed set, the group run and its run names; this file holds the family selection, the report, the self-check
+# the e2e host step, the changed set, the gate run and its run names; this file holds the family selection, the report, the self-check
 # of the lists and `gs_main`. A part that cannot be read refuses the whole file (`return` when the recipes and the self-test source it,
 # `exit` when it runs directly), never a selector with a function missing. Each part is in canonical form: its code lines are the bash reprint
 # of the part itself (`declare -p` of its GS_* variables, then `declare -f` of its gs_* functions), which the self-test compares, so a part runs nothing

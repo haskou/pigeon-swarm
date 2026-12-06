@@ -341,7 +341,7 @@ case_join() {
     # One pass: a kill is a caught row with a FAIL line and no TIMEOUT line; everything else is red.
     mk_pass "$j/a/default" "$killed" 'u.rs:3:3: replace h with 2=Unviable=none'
     got=$(joined "$lib" "$j/a/default"); expect_status 0 "$got" "" "ms5 join: a pass of kills and an unviable mutant" || return 1
-    # Importing the kill rule must leave no bytecode in the tree (a group run checks the hash of the tree at its end).
+    # Importing the kill rule must leave no bytecode in the tree (a gate run checks the hash of the tree at its end).
     [[ ! -e $(dirname "$lib")/__pycache__ ]] || { echo "ms5 join: the join leaves a __pycache__ beside the library"; return 1; }
     mk_pass "$j/b/default" "$killed" "$missed"
     got=$(joined "$lib" "$j/b/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a missed mutant is red" || return 1
@@ -849,7 +849,7 @@ wiring_problems() {
         [[ $(grep -cF -- "$needle" <<<"$live" || true) -eq $count ]] || echo "$count live line(s) must hold: $needle"
     done
     ! grep -nE -- "$forbidden_re" <<<"${live//iterate=(--iterate)/}" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
-    [[ $(awk '/^mutants package / { in_recipe = 1; next } in_recipe && /^[^ \t#]/ { in_recipe = 0 } !in_recipe' <<<"$live" | grep -ciE 'iterate|(^|[^A-Za-z_])incremental' || true) -eq 0 ]] || echo "a live line outside the recipe mutants names iterate or incremental: the group run never passes them"
+    [[ $(awk '/^mutants package / { in_recipe = 1; next } in_recipe && /^[^ \t#]/ { in_recipe = 0 } !in_recipe' <<<"$live" | grep -ciE 'iterate|(^|[^A-Za-z_])incremental' || true) -eq 0 ]] || echo "a live line outside the recipe mutants names iterate or incremental: the gate run never passes them"
     # The short forms (-e, -f, -F, -E, -t) are cargo-mutants flags only before the `--` of its call; after it, `-E` is the nextest filter and no scope flag.
     local call
     # shellcheck disable=SC2016 # the patterns are text of the justfile, not expanded here

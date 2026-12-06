@@ -83,7 +83,7 @@ ci-selftest:
 #   2. Tests that run ANOTHER crate's binary: pigeon-libp2p-client `node_wire` starts the real `pigeon-node` (it
 #      cannot depend on node, ADR 0004) and `f06_link_device` builds and runs the real `pigeon-cli`; pigeon-cli
 #      `notices` starts the real node. Always on, not "when the other crate is in the closure".
-#   3. Tests that read a document: the rows of `card_doc_readers` below. A docs-only group runs only those.
+#   3. Tests that read a document: the rows of `card_doc_readers` below. A change of documents alone runs only those.
 # A new test of these categories goes into this union in the same card, and a review of a change that adds a
 # test reading outside its crate checks it (ADR 0029, row 5: no completeness guard reads it). The rows
 # are one filterset each, joined by `;` (no row holds one); `_filter-rows-check` lists every row before a run and
@@ -106,7 +106,7 @@ card_always_on_rows := card_doc_readers + ";(package(pigeon-libp2p-client) & bin
 card_always_on := replace(card_always_on_rows, ";", " | ")
 
 # The compile-fail run of the secret types (spec section 3.4.3), which `ci-crate-review-crypto-ui` adds to `rdeps(<given>)`.
-# `rdeps()` selects it only for `pigeon-crypto` and the members it depends on, so the group run adds it when a path of
+# `rdeps()` selects it only for `pigeon-crypto` and the members it depends on, so the gate run adds it when a path of
 # `gs_crypto_ui_for_path` in tools/dev/guards-select.sh changed, or when everything is selected
 # (docs/dev.md "What the diff selects"). The row only adds a binary: no expression of the card tier or the gate
 # subtracts it.
@@ -136,7 +136,7 @@ ci-crate-group +packages: (_card-tier "group" packages)
 # `./dev just ci-crate-review pigeon-store pigeon-sdk`.
 ci-crate-review +packages: (_card-tier "review" packages)
 
-# The same run with the secret-type compile-fail binary (`card_crypto_ui`) added to the tests: the group run calls it when
+# The same run with the secret-type compile-fail binary (`card_crypto_ui`) added to the tests: the gate run calls it when
 # its diff selects that binary (`crypto-ui=1` on the `select` line), so a manifest of a member outside the closure of
 # `pigeon-crypto` still compiles the cases on the final group tree.
 ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
@@ -250,7 +250,7 @@ _card-tier mode packages:
         echo "ci-crate-review: given: ${given[*]}; the clean removes the build output and fingerprints of every package first, then the dependents' tests and clippy on the given crates; the result binds this tree: a source edit after this run means running it again"
         if [[ $review_tests == rdeps-crypto-ui ]]; then echo "ci-crate-review: the tests add the secret-type compile-fail binary {{ card_crypto_ui }}"; fi
     elif [[ $mode == group ]]; then
-        echo "ci-crate: group mode: the stages test, guards, reuse, flows and secret-service are stages of the same group run (the tests of the named packages and their dependents are its stage card-review)"
+        echo "ci-crate: group mode: the stages test, guards, reuse, flows and secret-service are stages of the same gate run (the tests of the named packages and their dependents are its stage card-review)"
     else
         echo "ci-crate: owner mode: the tests of the dependents are NOT run and this is not review evidence (the reviewer runs just ci-crate-review)"
     fi
@@ -330,7 +330,7 @@ card-test kind +packages: _groups-check node-prebuild (_card-test-rows kind) (_c
 # test turns the stage red; the first listing also builds every test binary of the workspace.
 _card-test-rows kind: (_filter-rows-check (card_always_on_rows + if kind == "rdeps-crypto-ui" { ";" + card_crypto_ui } else { "" }) "--workspace")
 
-# The nextest run of `card-test` alone, with none of its dependencies: the group run starts the groups check, the node build and the
+# The nextest run of `card-test` alone, with none of its dependencies: the gate run starts the groups check, the node build and the
 # listing of every row as stages of their own (docs/dev.md "Order, gates and the mutants"), and this is its test pass.
 # `--no-tests=pass` is for the `package` kind only (owner mode of `ci-crate`): a card may name a package that has no test. Every other kind
 # fails on an empty selection.
@@ -377,7 +377,7 @@ _filter-rows-check rows flags:
 _groups-check:
     python3 -I tools/dev/nextest-groups-check.py
 
-# The forced rebuild of the review mode, and the sweep of the group run (tools/dev/warm-target.sh).
+# The forced rebuild of the review mode, and the sweep of the gate run (tools/dev/warm-target.sh).
 # Why this is code and not a standard command: cargo decides that a unit is fresh from the mtime of its sources
 # against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy) leaves a
 # stale green on a reused target volume, and no standard tool forces a rebuild of the path packages only (ADR 0029, row 5). It runs `cargo clean -p` of EVERY package of the metadata whose
@@ -475,7 +475,7 @@ ci-crate-clean-only target prebuilt="":
 
 # `<package> <test package>,<test package>...` per line, sorted; nothing when no changed `.rs` file belongs to a workspace member.
 # The one test package is the package itself: a mutant is tested by the tests of the mutated package only (`mutants` below), so the second field
-# repeats the first, and the scope check and the daemon-pass choice of a group run read the same set as the pass.
+# repeats the first, and the scope check and the daemon-pass choice of a gate run read the same set as the pass.
 mutants-scopes:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -552,7 +552,7 @@ mutants-diff package:
 # stay after cargo-mutants and were not there before it are exit 28 when cargo-mutants itself returned 0 (docs/dev.md, "Group-run mutants").
 # `mode` is the pass: `default` (every non-ignored test) or `daemon`
 # (`MUTANTS_RUN_IGNORED=only` is then required and `--run-ignored only` with the daemon filter of `ms_daemon_filter` is the test set: only the
-# tests of the Secret Service stage). A group run runs both passes of a daemon card on the same diff and joins them per mutant (`ms_join`).
+# tests of the Secret Service stage). A gate run runs both passes of a daemon card on the same diff and joins them per mutant (`ms_join`).
 # Verdicts are the files of /target/mut/<package>/<mode>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt,
 # outcomes.json, log/*); the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed); 28 test files kept after a green
 # cargo-mutants, a mutant build ended by a signal (`ms_signal_deaths`), or a cgroup `oom_kill` counter (`ms_oom_kills`) that cannot be read or rose over the pass, and 1 outcomes
@@ -577,10 +577,10 @@ mutants-diff package:
 # `incremental` builds with CARGO_INCREMENTAL=1 instead of the default 0, for the owner's pre-check only: it prints and writes
 # `incremental: on (owner pre-check only, never evidence)` into the output folder (`/target/mut/<package>/<mode>/incremental`),
 # and `iterate` refuses a previous folder that holds that mark. The argument is the only switch: the environment never decides
-# (the image sets CARGO_INCREMENTAL=1 and the group run keeps it), and `group-run` never passes the argument.
+# (the image sets CARGO_INCREMENTAL=1 and the gate run keeps it), and `group-run` never passes the argument.
 # `list` as the third argument lists the mutants of the scope and stops: no baseline, no build, no
 # test-set environment (the list reads no test set, in either mode), `/target/mut/<package>.list` written, the count and its sha256 printed. A count of 0 is a plain line there (the `fast-list-<package>`
-# stage of the group run drops such a package: its diff has no mutable code); a run with 0 mutants is exit 65.
+# stage of the gate run drops such a package: its diff has no mutable code); a run with 0 mutants is exit 65.
 mutants package mode option='':
     #!/usr/bin/env bash
     set -euo pipefail
@@ -623,7 +623,7 @@ mutants package mode option='':
     # The daemon mode is the Secret Service stage's test set, one job (docs/dev.md, "Group-run mutants"); the default mode has no filter.
     extra=() filter_args=()
     if [[ $mode == daemon ]]; then
-        [[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail "the daemon mode needs MUTANTS_RUN_IGNORED=only (the daemon settings of the group run)"
+        [[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail "the daemon mode needs MUTANTS_RUN_IGNORED=only (the daemon settings of the gate run)"
         [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused in the daemon mode: daemon tests run one at a time per container"
         filter=$(ms_daemon_filter) || fail "cannot read the daemon filter"
         extra=(--run-ignored only) filter_args=(-E "$filter")
@@ -718,7 +718,7 @@ mutants package mode option='':
     exit "$mutants_status"
 
 # ---------------------------------------------------------------------------------------------
-# Group run (docs/dev.md "Group run"): the one test run of a group, as ONE recipe in place of a
+# Gate run (docs/dev.md "Group run"): the one test run of a group, as ONE recipe in place of a
 # hand-written script per run. It runs through one fixed `./dev` call (network none, wasm and key-type-lint image,
 # compiler cache off), because there is no `just` on the host. Standard tools only: the stages are the recipes above,
 # `just mutants-diff` and `just mutants`; this recipe adds the order, the gates, the
@@ -746,7 +746,7 @@ _group-accept pkgs filter mode: node-prebuild
     esac
     exec cargo nextest run --locked "${flags[@]}" -E "$filter" --no-fail-fast --no-tests=fail
 
-# One group run of PS-<number> cards, keep-going (but a red fast stage stops it: no heavy stage starts), exit non-zero on any red, skipped or pending stage. Call it only through
+# One gate run of PS-<number> cards, keep-going (but a red fast stage stops it: no heavy stage starts), exit non-zero on any red, skipped or pending stage. Call it only through
 # the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
 # the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
@@ -1447,7 +1447,7 @@ wasm:
 # real node (`os_keychain_profile_daemon`, `recover_key_store`), so the prebuilt node comes first.
 secret-service: node-prebuild secret-service-run
 
-# The stage without the node build: the group run builds the node once and runs this beside the review's test pass, which uses the same
+# The stage without the node build: the gate run builds the node once and runs this beside the review's test pass, which uses the same
 # prebuilt file (a second `node-prebuild` would delete it under the running tests).
 secret-service-run:
     bash tools/dev/secret-service/selftest.sh
@@ -1457,7 +1457,7 @@ secret-service-run:
 # features with the product (the product closure of the lock, the same features of every shared package
 # apart from the listed product-only pairs, one zbus) and the harness tests, on stable in the toolchain
 # container (tools/dev/fuzz/check.sh). `mode` is `full` (the ci stage: the tests run) or `build` (the
-# tests are compiled and linked, not run). `offline` is the group run's form: `cargo deny --offline` over the advisory
+# tests are compiled and linked, not run). `offline` is the gate run's form: `cargo deny --offline` over the advisory
 # database fetched before (docs/dev.md, "Group run"). It runs no fuzzer: that is `fuzz-run`.
 fuzz-check mode="full" offline="":
     bash tools/dev/fuzz/check.sh {{ quote(mode) }} {{ quote(offline) }}
@@ -1471,7 +1471,7 @@ fuzz-check mode="full" offline="":
 fuzz-run seconds +targets:
     bash tools/dev/fuzz/run.sh {{ quote(seconds) }} {{ targets }}
 
-# Flow registry (e2e/flows.yaml against e2e/flows/ and the flow table of e2e/README.md), no generated output in the tree, Markdown and HTML links resolve, no Spanish left in docs and design, no card ids, studio roles, approval wording or private paths in any tracked text file.
+# Flow registry (e2e/flows.yaml against e2e/flows/ and the flow table of e2e/README.md), no generated output in the tree, Markdown and HTML links resolve, no Spanish left in docs and design, no card ids, team role names, approval wording or private paths in any tracked text file.
 # Checkers' own tests first, so a broken checker cannot pass. Closed milestones
 # come from `closed:` in e2e/flows.yaml (the board is not reachable from ./dev).
 flows:
@@ -1536,7 +1536,7 @@ e2e:
 # Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
 # read-only), duplicate versions, sources. Policy: deny.toml, for the product
 # workspace, for the guard tool and for the key-type lint (each its own workspace and lockfile).
-# `deny offline` is the group run's form (`group-run` has no network, docs/dev.md "Group run"):
+# `deny offline` is the gate run's form (`group-run` has no network, docs/dev.md "Group run"):
 # the same three checks over the advisory database that the host fetched before the run.
 deny offline="":
     # Unmatched skips/git allowances are an error: stale exceptions must go.
@@ -1549,7 +1549,7 @@ deny offline="":
     # The key-type lint workspace (tools/guards/keylint, own lockfile) under the same config.
     cargo deny --manifest-path tools/guards/keylint/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
 
-# REUSE 3.3 compliance of the repository minus studio tooling and build
+# REUSE 3.3 compliance of the repository minus maintainer tooling and build
 # output, with negative controls (see tools/guards/reuse-lint.sh).
 reuse:
     bash tools/guards/reuse-lint.sh
@@ -1626,7 +1626,7 @@ _keylint-stage stage:
 # set, select every family). `guards-scan` runs on every card. The gate is `guards`, all three.
 guards-card: guards-card-selftest guards-card-families
 
-# The two halves of `guards-card` as recipes of their own: the group run runs them on separate lanes (the selector self-test reads
+# The two halves of `guards-card` as recipes of their own: the gate run runs them on separate lanes (the selector self-test reads
 # no build output), and `guards-card` runs them in this order.
 guards-card-selftest:
     bash tools/dev/guards-select-selftest.sh
@@ -1646,7 +1646,7 @@ shellcheck:
 
 # The scan of `shellcheck`: the files git lists (tracked, and untracked but not ignored, so a new script is scanned
 # before it is added; `node_modules` and `target` are ignored by git) under `dev`, `e2e` and `tools`, except the
-# fixtures that other checkers read as test data (tools/flows/fixtures, tools/guards/fixtures), the studio tooling
+# fixtures that other checkers read as test data (tools/flows/fixtures, tools/guards/fixtures), the maintainer tooling
 # that is not part of the product (tools/kanban, tools/studio, the list of tools/guards/reuse-lint.sh) and the
 # output of the e2e runs (e2e/artifacts, e2e/.cache). A shell script is a `*.sh` or `*.bash` file or a file whose
 # first line is a shell shebang. A `# shellcheck disable=` before the first command would silence the whole file:

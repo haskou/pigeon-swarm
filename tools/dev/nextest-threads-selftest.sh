@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile: every stage of the group run gets its nextest
+# Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile: every stage of the gate run gets its nextest
 # test threads from the one table tools/dev/nextest-threads.conf (one default value and the daemon value), prints the value and records it.
 # Run: bash tools/dev/nextest-threads-selftest.sh   (needs bash, python3 and grep)
 #
@@ -178,7 +178,7 @@ wiring_problems() {
     done
     # The table is the one place of a thread number.
     ! grep -nE 'NEXTEST_TEST_THREADS=[0-9]|--test-threads[ =][0-9]|threads=[0-9]' <<<"$live" || echo "a live line holds a thread number: the table tools/dev/nextest-threads.conf is the one place"
-    # No outside value: no `env -i` kept list names the variable, and there are three such lists (ci, _card-tier, group run).
+    # No outside value: no `env -i` kept list names the variable, and there are three such lists (ci, _card-tier, gate run).
     kept_lines=$(grep -E 'for name in PATH HOME ' <<<"$live" || true)
     [[ $(grep -c . <<<"$kept_lines" || true) -eq 3 ]] || echo "the justfile must hold exactly three env -i kept lists"
     ! grep -qF NEXTEST_TEST_THREADS <<<"$kept_lines" || echo "a kept list names NEXTEST_TEST_THREADS: an outside value would reach the stages"

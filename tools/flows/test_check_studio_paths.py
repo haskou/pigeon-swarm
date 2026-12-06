@@ -119,7 +119,7 @@ class StudioPathsCase(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("not found: AGENTS.md", out)
 
-    @unittest.skipUnless((check_studio_paths.ROOT / ".studio").exists(), "studio material is not in git")
+    @unittest.skipUnless((check_studio_paths.ROOT / ".studio").exists(), "the maintainer material is not in git")
     def test_every_default_scanned_entry_exists_in_the_real_studio_tree(self):
         for entry in check_studio_paths.DEFAULT_SCOPE:
             with self.subTest(entry=entry):

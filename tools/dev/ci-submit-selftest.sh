@@ -174,7 +174,7 @@ case_a_card_with_no_record_is_refused() {
     local -a records=(
         "src/a.rs|is not 'nogit:<p1>,<p2>'"
         "nogit:src/a.rs"$'\n'"src/b.rs|holds a control character"
-        "studio/TD-X|is not 'nogit:<p1>,<p2>'" "nogit:|is not 'nogit:<p1>,<p2>'"
+        "docs/TD-X|is not 'nogit:<p1>,<p2>'" "nogit:|is not 'nogit:<p1>,<p2>'"
         "nogit:src/a.rs,|has an empty entry" "nogit:,src/a.rs|has an empty entry" "nogit:src/a.rs,,src/b.rs|has an empty entry"
         "nogit:src/*.rs|is refused: a glob character"
     )

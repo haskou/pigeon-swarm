@@ -8,7 +8,7 @@
 # tree). ./dev started from inside it mounts that worktree at /w (so a source
 # path is /w/... in every tree and the sccache keys of the same source match),
 # uses a target volume of its own, refuses to run for a current directory in
-# another tree of the same repository, and mounts the linked studio paths
+# another tree of the same repository, and mounts the linked tooling paths
 # read-only at their host path so the absolute links resolve in the container.
 # The functions only read paths: they run no git command and touch no docker
 # object, so ./dev can use them before docker.
@@ -51,7 +51,7 @@
 #                                      tree of the family other than <root> (before reaching
 #                                      <root> itself), or <root> cannot be classified
 #   dev_tree_studio_link_targets <root> prints, one per line, the main-tree path behind every
-#                                      linked studio path of the card worktree <root>
+#                                      linked tooling path of the card worktree <root>
 #   dev_tree_git_mount <root>          prints the common git directory (the main tree's .git) of the card
 #                                      worktree <root>, spelled as its .git file spells it, when it is a
 #                                      plain absolute path to a directory; nothing otherwise, and nothing
@@ -63,7 +63,7 @@ DEV_TREE_MAIN_VOLUME=pigeon-target
 # Suffix of the folder that holds the card worktrees: <main>-wt (docs/dev.md, "Card worktrees").
 DEV_TREE_WORKTREES_SUFFIX=-wt
 
-# Studio-held paths a card worktree links to the main tree (tools/studio/worktree.sh keeps the
+# Maintainer-held paths a card worktree links to the main tree (tools/studio/worktree.sh keeps the
 # same list in LINKED_REQUIRED and LINKED_OPTIONAL; both selftests compare them).
 DEV_TREE_LINKED_STUDIO_PATHS="AGENTS.md CLAUDE.md .studio .claude planning kw kw.cmd studio studio.cmd tools/kanban tools/studio"
 
@@ -268,19 +268,19 @@ dev_tree_studio_link_targets() {
     _dt_target=$(readlink "$_dt_root/$_dt_path") || return 1
     case "$_dt_target" in
       /*) ;;
-      *) echo "dev: studio link $_dt_path -> $_dt_target is not a plain absolute path" >&2; return 1 ;;
+      *) echo "dev: tooling link $_dt_path -> $_dt_target is not a plain absolute path" >&2; return 1 ;;
     esac
     case "$_dt_target" in
       */./* | */../* | *//* | */. | */.. | */ | *:*)
-        echo "dev: studio link $_dt_path -> $_dt_target is not a plain absolute path" >&2
+        echo "dev: tooling link $_dt_path -> $_dt_target is not a plain absolute path" >&2
         return 1 ;;
     esac
     if [ ! -e "$_dt_target" ]; then
-      echo "dev: studio link $_dt_path -> $_dt_target does not exist, so the container could not read it" >&2
+      echo "dev: tooling link $_dt_path -> $_dt_target does not exist, so the container could not read it" >&2
       return 1
     fi
     [ "$_dt_target" -ef "$_dt_main/$_dt_path" ] || {
-      echo "dev: studio link $_dt_path -> $_dt_target is not the $_dt_path of the main tree $_dt_main; refusing to mount it" >&2
+      echo "dev: tooling link $_dt_path -> $_dt_target is not the $_dt_path of the main tree $_dt_main; refusing to mount it" >&2
       return 1
     }
     printf '%s\n' "$_dt_target"

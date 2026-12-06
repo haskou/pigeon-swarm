@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The nextest test threads of a stage of the group run, from the one table tools/dev/nextest-threads.conf. The value is a standard
+# The nextest test threads of a stage of the gate run, from the one table tools/dev/nextest-threads.conf. The value is a standard
 # nextest parameter (`--test-threads`, or the variable `NEXTEST_TEST_THREADS` for the nested runs of cargo-mutants); this script only
 # decides which number. It reads no environment variable: an outside value cannot reach it.
 # Docker-free self-test with a planted-bug control per rule: tools/dev/nextest-threads-selftest.sh.

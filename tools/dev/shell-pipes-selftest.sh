@@ -10,7 +10,7 @@ repo_root=$(cd "$here/../.." && pwd -P)
 # shellcheck source=tools/dev/shell-pipes.sh
 source "$here/shell-pipes.sh"
 # The drain proofs run the reviewed reader `keylint_config_offenders` of the keylint library, and `keylint_function_code` extracts
-# `has_path` from the studio script.
+# `has_path` from the maintainer script.
 # shellcheck source=tools/guards/keylint/lib.sh
 source "$repo_root/tools/guards/keylint/lib.sh"
 

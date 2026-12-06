@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Fails when the studio material names a documentation folder that no longer exists.
+"""Fails when the maintainer material names a documentation folder that no longer exists.
 
 The folders docs/specs, docs/spikes, docs/retros, docs/gates and docs/superpowers moved to docs/architecture
-and internal/. The studio definition (.studio/), the task backlog (planning/tasks.yaml) and the files
+and internal/. The maintainer definition (.studio/), the task backlog (planning/tasks.yaml) and the files
 exported from .studio (CLAUDE.md, AGENTS.md, .claude/agents/) kept pointing at the old paths, so their
 instructions named paths that do not exist. This check flags every occurrence of an old path in those files.
 
@@ -14,9 +14,9 @@ one file must be scanned, so a renamed folder cannot make the check vacuous.
 
 tools/studio is the app-studio kit and is not scanned.
 
-The studio material is not in git, so a clean clone has none of the default scope. When the default
+The maintainer material is not in git, so a clean clone has none of the default scope. When the default
 scope is used and NONE of its entries exists, the check prints a SKIP line and passes. When some exist, every
-entry is required as before (a half-present studio is broken, exit 2); an explicit scope is never relaxed.
+entry is required as before (a half-present set is broken, exit 2); an explicit scope is never relaxed.
 
 Python 3.9+, standard library only. Exit codes: 0 = pass, 1 = old path found, 2 = cannot run (missing or
 unreadable entry, non-UTF-8 file, nothing scanned).
@@ -125,7 +125,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     root = args.root.resolve()
     if args.scope == list(DEFAULT_SCOPE) and not any((root / entry).exists() for entry in DEFAULT_SCOPE):
-        print("studio-paths: no studio material in this tree (not in git): SKIP")
+        print("studio-paths: no maintainer material in this tree (not in git): SKIP")
         return 0
     try:
         problems, count = check(root, args.scope)

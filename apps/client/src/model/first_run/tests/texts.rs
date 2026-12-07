@@ -7,7 +7,7 @@ use super::{
 };
 use crate::model::first_run::strings::{
     self, NotBuilt, Notice, SetupStep, Tone, check, existing, finishing, names, node, protect,
-    ready, seed, step_line, tier_notice, welcome,
+    ready, seed, step_line, tier_notice, unlock, welcome,
 };
 use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
 use crate::port::doubles::group;
@@ -29,8 +29,13 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 11] = [
-    strings::UNLOCK_EXISTING,
+const NOT_BUILT: [NotBuilt; 16] = [
+    strings::unlock::TRY_ANYWAY,
+    strings::unlock::CLOSE_APP,
+    strings::unlock::WHY_NOT_OPENED,
+    strings::unlock::WHY_NOT_HANDED,
+    strings::unlock::OPEN_ON_THIS_SYSTEM,
+    strings::unlock::NO_SAVED_NODE,
     strings::LINK_DEVICE,
     strings::RESTORE_FROM_SEED,
     strings::NODE_REACH_CHECK,
@@ -44,8 +49,16 @@ const NOT_BUILT: [NotBuilt; 11] = [
 ];
 
 #[test]
-fn only_the_two_texts_of_the_asked_group_are_built_from_a_value() {
-    assert_eq!(SOURCE.matches("format!").count(), 2);
+fn only_the_texts_of_the_asked_group_and_of_the_memory_are_built_from_a_value() {
+    // Two for the group, three for the amounts of memory and their sentence.
+    assert_eq!(SOURCE.matches("format!").count(), 5);
+    assert_eq!(
+        unlock::memory_text(
+            crate::port::first_run::MemorySize::bytes(1_500_000_000),
+            crate::port::first_run::MemorySize::bytes(250_000_000)
+        ),
+        "Unlocking needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
+    );
     assert_eq!(
         check::body(group(7)),
         "Type group 7 of the seed you wrote down. The seed is not shown again."
@@ -103,7 +116,6 @@ fn the_steps_count_from_one_to_five() {
 fn every_refusal_of_the_start_has_its_notice() {
     let refusals = [
         StartRefusal::TargetRefused,
-        StartRefusal::ProfileExists,
         StartRefusal::FolderMissing,
         StartRefusal::Unclassified,
     ];

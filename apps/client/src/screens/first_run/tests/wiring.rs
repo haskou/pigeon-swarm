@@ -12,7 +12,8 @@ use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::strings;
 use crate::model::first_run::{
     CheckNotes, Finishing, MismatchStep, Names, NamesPhase, Protect, ProtectForm, ProtectNotice,
-    ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
+    ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, StartRefusal, Unlock,
+    Welcome,
 };
 use crate::port::doubles::{Call, Script, account_number, group, node_address};
 use crate::port::first_run::{
@@ -58,7 +59,6 @@ fn create_a_new_account_asks_the_backend_about_the_folder_and_goes_to_the_node()
 #[test]
 fn create_a_new_account_stays_on_the_welcome_when_the_folder_cannot_take_one() {
     for (start, refusal) in [
-        (ProfileStart::ProfileExists, StartRefusal::ProfileExists),
         (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
         (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
         (ProfileStart::Unclassified, StartRefusal::Unclassified),
@@ -77,6 +77,18 @@ fn create_a_new_account_stays_on_the_welcome_when_the_folder_cannot_take_one() {
             [Call::ProfileStart, Call::ProfileStart]
         );
     }
+}
+
+#[test]
+fn create_a_new_account_on_a_folder_that_holds_one_opens_its_unlock_gate() {
+    let mut run = Run::with(
+        Stage::Welcome(Welcome::Idle),
+        Session::new(),
+        script(|script| script.start = ProfileStart::ProfileExists { tier: None }),
+    );
+    assert!(run.press(Control::WelcomeCreate));
+    assert_eq!(run.backend.calls(), [Call::ProfileStart]);
+    assert_eq!(run.stage(), Stage::Unlock(Unlock::fresh(None)));
 }
 
 #[test]

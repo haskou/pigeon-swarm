@@ -183,7 +183,8 @@ pub(super) fn route(stage: &Stage, session: &Session, event: ProtectEvent) -> St
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 

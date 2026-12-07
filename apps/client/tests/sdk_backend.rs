@@ -456,7 +456,10 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
 
     // The folder is taken now, for this backend and for a new one.
     let later = start(dir.path());
-    assert_eq!(block_on(later.profile_start()), ProfileStart::ProfileExists);
+    assert_eq!(
+        block_on(later.profile_start()),
+        ProfileStart::ProfileExists { tier: None }
+    );
     let again = SecretText::from_field(PASSWORD.to_owned());
     assert_eq!(
         block_on(later.set_password(again, LowerTierChoice::FollowSelection)),

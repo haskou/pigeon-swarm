@@ -121,7 +121,8 @@ pub(super) fn route(stage: &Stage, session: &Session, event: FinishingEvent) -> 
         | Stage::CheckNotes(_)
         | Stage::Mismatch(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 

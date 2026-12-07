@@ -12,9 +12,11 @@
 //!   lists every variant. No text is built from the message of an error.
 //! - A text names a class of cause and an action. It holds no path, no code
 //!   and no lower error text.
-//! - Exactly two texts take a value, and both take the number of the seed
-//!   group to type back ([`check::body`], [`check::label`]). The number says
-//!   where to look and is not secret. Every other text is constant.
+//! - Exactly three texts take a value. Two take the number of the seed group
+//!   to type back ([`check::body`], [`check::label`]): the number says where
+//!   to look and is not secret. The third takes two amounts of memory the
+//!   account library counted ([`unlock::memory_text`]). Every other text is
+//!   constant.
 //! - "Nothing was changed" is written only where that is true.
 
 use crate::card::CardRef;
@@ -83,12 +85,6 @@ pub struct NotBuilt {
     /// What the part is, for the name of the marker.
     pub what: &'static str,
 }
-
-/// The unlock of an account that is already in the profile folder.
-pub const UNLOCK_EXISTING: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1818"),
-    what: "Unlocking the account that is already in this folder",
-};
 
 /// "Link with another device".
 pub const LINK_DEVICE: NotBuilt = NotBuilt {
@@ -287,10 +283,6 @@ pub mod welcome {
     pub const fn refusal(refusal: StartRefusal) -> Notice {
         match refusal {
             StartRefusal::TargetRefused => TARGET_REFUSED,
-            StartRefusal::ProfileExists => Notice::warn(
-                "This folder already has an account",
-                "Unlocking an account is not built yet.",
-            ),
             StartRefusal::FolderMissing => Notice::warn(
                 "The profile folder does not exist",
                 "Create the folder, then start Pigeon Swarm again.",
@@ -300,6 +292,139 @@ pub mod welcome {
                 "Check that you can read and write the folder, then try again.",
             ),
         }
+    }
+}
+
+/// The unlock of the account that is already in the profile folder.
+pub mod unlock {
+    use super::{NotBuilt, Notice, OPEN_ELSEWHERE};
+    use crate::port::first_run::MemorySize;
+    use crate::todo_card;
+
+    /// The title of the gate.
+    pub const TITLE: &str = "Unlock Pigeon Swarm";
+    /// The sentence under the title.
+    pub const LEAD: &str = "Type your password to open your account on this device.";
+    /// The label of the password field.
+    pub const PASSWORD_LABEL: &str = "Password";
+    /// The main button.
+    pub const UNLOCK: &str = "Unlock";
+    /// The line over "Restore from seed".
+    pub const FORGOT: &str =
+        "Forgot your password? Your recovery seed can restore your account on this device.";
+    /// The button that restores the account from its seed.
+    pub const RESTORE: &str = "Restore from seed";
+    /// The heading while the backend unlocks.
+    pub const UNLOCKING: &str = "Unlocking";
+    /// The sentence while the backend unlocks.
+    pub const UNLOCKING_BODY: &str =
+        "This takes a moment on purpose: it makes your password hard to guess.";
+    /// The help under the field after a refused password.
+    pub const WRONG_PASSWORD: &str = "Could not unlock. Check your password and try again.";
+    /// "Retry".
+    pub const RETRY: &str = "Retry";
+    /// "Try anyway".
+    pub const TRY_ANYWAY_LABEL: &str = "Try anyway";
+    /// The title of the notice of a short memory.
+    pub const MEMORY_TITLE: &str = "Not enough free memory to unlock";
+    /// The line about "Retry" on the memory screens.
+    pub const RETRY_LINE: &str =
+        "Retry asks for your password again. It is cleared as soon as you send it.";
+    /// The line about "Try anyway".
+    pub const TRY_ANYWAY_LINE: &str = "Trying anyway may slow your computer down or close other apps. Nothing is changed if it fails.";
+    /// The notice of a failed allocation.
+    pub const ALLOC_FAILED: Notice = Notice::danger(
+        "Your computer could not give Pigeon Swarm enough memory",
+        "Close some apps and try again. Nothing was changed.",
+    );
+    /// The notice of a key store that cannot answer now.
+    pub const TEMPORARY: Notice = Notice::warn(
+        "The key store is not available right now",
+        "Unlock it, then try again. Nothing was changed on this computer.",
+    );
+    /// The line under "Try again" of a key store that cannot answer now.
+    pub const TEMPORARY_SUPPORT: &str =
+        "If it never comes back, you can restore your account from your recovery seed.";
+    /// The title of the screen of a lost device key.
+    pub const LOST_TITLE: &str = "The device key is unavailable";
+    /// The notice of a lost device key. The design draws it with no title.
+    pub const LOST: Notice = Notice::danger(
+        "",
+        "This computer no longer has the key that protects your data. This can happen if the security chip was reset or your data was moved here from another computer.",
+    );
+    /// The first sentence of the body of a lost device key. The two that
+    /// follow it in the design speak of the restore, which is not built.
+    pub const LOST_BODY: &str = "Nothing was deleted.";
+    /// "Link with another device".
+    pub const LINK: &str = "Link with another device";
+    /// The notice of an unexpected answer of the key store.
+    pub const ADAPTER_FAULT: Notice = Notice::danger(
+        "The key store returned an unexpected result",
+        "Pigeon Swarm stopped before changing anything. Close the app and open it again.",
+    );
+    /// The line under the notice of an unexpected answer of the key store.
+    pub const ADAPTER_SUPPORT: &str =
+        "If it keeps happening, you can restore your account from your recovery seed.";
+    /// "Close Pigeon Swarm".
+    pub const CLOSE_APP_LABEL: &str = "Close Pigeon Swarm";
+    /// Not in the design. The notice of a profile another process has open.
+    pub const OPEN_ELSEWHERE_NOTICE: Notice = OPEN_ELSEWHERE;
+
+    /// "Try anyway": one attempt with less free memory than it asks for.
+    pub const TRY_ANYWAY: NotBuilt = NotBuilt {
+        card: todo_card!("PS-1837"),
+        what: "Trying anyway with less free memory",
+    };
+    /// "Close Pigeon Swarm" from the screen of an unexpected answer.
+    pub const CLOSE_APP: NotBuilt = NotBuilt {
+        card: todo_card!("PS-1837"),
+        what: "Closing Pigeon Swarm from this screen",
+    };
+    /// Why an account did not open, told apart.
+    pub const WHY_NOT_OPENED: NotBuilt = NotBuilt {
+        card: todo_card!("PS-1837"),
+        what: "Saying why your account did not open",
+    };
+    /// Why the open account did not reach the app, told apart.
+    pub const WHY_NOT_HANDED: NotBuilt = NotBuilt {
+        card: todo_card!("PS-1837"),
+        what: "Saying why your open account did not reach the app",
+    };
+    /// Opening an account on this operating system.
+    pub const OPEN_ON_THIS_SYSTEM: NotBuilt = NotBuilt {
+        card: todo_card!("PS-1475"),
+        what: "Opening an account on this operating system",
+    };
+    /// Opening the chats after an unlock with no saved node.
+    pub const NO_SAVED_NODE: NotBuilt = NotBuilt {
+        card: todo_card!("PS-1813"),
+        what: "Opening your chats after unlock without a saved node",
+    };
+
+    /// An amount of memory as the person reads it: whole megabytes below a
+    /// gigabyte, gigabytes with one decimal from there on. The word "about"
+    /// is in the sentence.
+    #[must_use]
+    pub fn memory_size(size: MemorySize) -> String {
+        const MEGABYTE: u64 = 1_000_000;
+        const GIGABYTE: u64 = 1_000_000_000;
+        let bytes = size.in_bytes();
+        if bytes < GIGABYTE {
+            format!("{} MB", bytes.saturating_add(MEGABYTE / 2) / MEGABYTE)
+        } else {
+            let tenths = bytes.saturating_add(GIGABYTE / 20) / (GIGABYTE / 10);
+            format!("{}.{} GB", tenths / 10, tenths % 10)
+        }
+    }
+
+    /// The sentence of the notice of a short memory.
+    #[must_use]
+    pub fn memory_text(needed: MemorySize, available: MemorySize) -> String {
+        format!(
+            "Unlocking needs about {} of free memory and about {} is free now. Close some apps and retry.",
+            memory_size(needed),
+            memory_size(available)
+        )
     }
 }
 

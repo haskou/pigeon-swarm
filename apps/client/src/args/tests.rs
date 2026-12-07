@@ -22,11 +22,45 @@ fn the_profile_folder_is_taken_as_typed() {
 }
 
 #[test]
-fn a_relative_folder_is_not_changed() {
-    let parsed = parse(list(&["--profile-dir", "profiles/alice"]));
+fn a_relative_folder_is_refused() {
+    for path in ["profiles/alice", "alice", "./alice"] {
+        assert_eq!(
+            parse(list(&["--profile-dir", path])),
+            Err(ArgsError::RelativePath),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_with_a_parent_step_is_refused() {
+    for path in ["/a/../b", "..", "/tmp/..", "a/../b", "/a/b/.."] {
+        assert_eq!(
+            parse(list(&["--profile-dir", path])),
+            Err(ArgsError::ParentStep),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn an_absolute_folder_with_dots_in_a_name_is_taken() {
+    let parsed = parse(list(&["--profile-dir", "/tmp/..profile/a.b"]));
     assert_eq!(
         parsed.map(|args| args.profile_dir),
-        Ok(PathBuf::from("profiles/alice"))
+        Ok(PathBuf::from("/tmp/..profile/a.b"))
+    );
+}
+
+#[test]
+fn the_path_rule_comes_after_the_rules_of_the_list() {
+    assert_eq!(
+        parse(list(&["--profile-dir", "a", "--profile-dir", "b"])),
+        Err(ArgsError::Repeated)
+    );
+    assert_eq!(
+        parse(list(&["--profile-dir", "../a", "extra"])),
+        Err(ArgsError::Unknown { position: 3 })
     );
 }
 
@@ -143,6 +177,8 @@ fn every_error_says_what_to_type() {
         ArgsError::MissingValue,
         ArgsError::Repeated,
         ArgsError::EmptyPath,
+        ArgsError::RelativePath,
+        ArgsError::ParentStep,
         ArgsError::Unknown { position: 2 },
     ];
     for error in errors {

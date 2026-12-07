@@ -16,8 +16,7 @@ use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, Notice, Tone};
 use crate::model::first_run::{
     CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, Protect, ProtectForm,
-    ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage,
-    StartRefusal, Welcome,
+    ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, Welcome,
 };
 use crate::port::doubles::group;
 use crate::port::first_run::{
@@ -263,27 +262,8 @@ fn welcome_says_why_the_folder_cannot_take_a_new_account() {
             "{html}"
         );
         assert!(html.contains("form=\"welcome-existing\">"), "{html}");
-        let expected = match refusal {
-            StartRefusal::ProfileExists => BTreeSet::from(["PS-1818", "PS-1838"]),
-            StartRefusal::TargetRefused
-            | StartRefusal::FolderMissing
-            | StartRefusal::Unclassified => BTreeSet::from(["PS-1838"]),
-        };
-        assert_eq!(cards(&html), expected, "{refusal:?}");
+        assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]), "{refusal:?}");
     }
-    let html = draw(
-        Stage::Welcome(Welcome::Refused(StartRefusal::ProfileExists)),
-        Session::new(),
-    );
-    assert_marker(&html, "PS-1818");
-    assert!(html.contains("<div class=\"todo-panel\""), "{html}");
-    assert!(
-        html.contains(&format!(
-            "<span class=\"todo-panel-detail\">{}</span>",
-            strings::UNLOCK_EXISTING.what
-        )),
-        "{html}"
-    );
 }
 
 // ---- I already have an account ---------------------------------------------------
@@ -1527,8 +1507,21 @@ fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
     let notice = strings::SYSTEM_LOGIN_NOTICE;
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session.clone());
-        let shown = matches!(stage, Stage::Ready(_));
-        let expected = shown && session.tier() == Some(Tier::SystemLogin);
+        let expected = match &stage {
+            Stage::Ready(_) => session.tier() == Some(Tier::SystemLogin),
+            // The gate names the level its key file names, under its title.
+            Stage::Unlock(unlock) => unlock.tier == Some(Tier::SystemLogin),
+            Stage::Welcome(_)
+            | Stage::ExistingAccount
+            | Stage::Node(_)
+            | Stage::Protect(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Names(_) => false,
+        };
         assert_eq!(html.contains(notice.title), expected, "{name}: {html}");
         if expected {
             assert_notice(&html, notice);
@@ -1541,8 +1534,23 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
     let banner = strings::PASSWORD_ONLY_BANNER;
     let mut with_banner = 0;
     for (name, stage, session) in every_state() {
+        // The unlock gate fails closed: every level but the system login,
+        // and a level that is not known yet, shows the banner.
+        let expected = match &stage {
+            Stage::Unlock(unlock) => unlock.tier != Some(Tier::SystemLogin),
+            Stage::Welcome(_)
+            | Stage::ExistingAccount
+            | Stage::Node(_)
+            | Stage::Protect(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Names(_)
+            | Stage::Ready(_) => session.tier() == Some(Tier::PasswordOnly),
+        };
         let html = draw(stage, session.clone());
-        let expected = session.tier() == Some(Tier::PasswordOnly);
         assert_eq!(
             html.contains("class=\"tier-banner\""),
             expected,
@@ -1822,9 +1830,7 @@ fn every_marker_of_a_state_names_the_card_of_its_part() {
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session);
         let mut expected: BTreeSet<&str> = match &stage {
-            Stage::Welcome(Welcome::Refused(StartRefusal::ProfileExists)) => {
-                BTreeSet::from(["PS-1818"])
-            }
+            Stage::Unlock(unlock) => super::unlock::cards_of(unlock.state),
             Stage::ExistingAccount => BTreeSet::from(["PS-053", "PS-1819"]),
             Stage::Node(_) => BTreeSet::from(["PS-1821", "PS-1813", "PS-1837"]),
             Stage::Protect(_) => BTreeSet::from(["PS-294", "PS-1820"]),
@@ -1865,7 +1871,8 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
             Stage::Finishing(Finishing::NodeFault { .. })
             | Stage::Welcome(_)
             | Stage::ExistingAccount
-            | Stage::Ready(_) => None,
+            | Stage::Ready(_)
+            | Stage::Unlock(_) => None,
             Stage::CheckNotes(_) | Stage::Mismatch(_) | Stage::Finishing(_) => Some("Step 4 of 5"),
             Stage::Names(_) => Some("Step 5 of 5"),
         };
@@ -1891,7 +1898,8 @@ fn no_screen_from_the_seed_on_has_a_way_back() {
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
             | Stage::Names(_)
-            | Stage::Ready(_) => false,
+            | Stage::Ready(_)
+            | Stage::Unlock(_) => false,
         };
         assert_eq!(back, expected, "{name}: {html}");
     }

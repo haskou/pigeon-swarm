@@ -207,8 +207,15 @@ pub enum GroupCheck {
 pub enum ProfileStart {
     /// The folder is there and holds no account.
     Fresh,
-    /// The folder holds an account already.
-    ProfileExists,
+    /// The folder holds an account already: its password is asked.
+    ProfileExists {
+        /// The protection its key file names, when the account library can
+        /// read it before the password. `None` until it can: the unlock then
+        /// warns as for a key protected by the password alone, never less.
+        // TODO(PS-1837): the protection read from the key file before the
+        // password.
+        tier: Option<Tier>,
+    },
     /// This build makes no account on this operating system.
     TargetRefused,
     /// The folder is not there.
@@ -334,6 +341,80 @@ pub enum OpenAppFault {
     Unclassified,
 }
 
+/// How an unlock treats a short memory. Set by the person for one attempt,
+/// never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnlockPolicy {
+    /// The account library checks the free memory before it derives the key.
+    Checked,
+    /// The person chose "Try anyway" for this one attempt.
+    TryAnyway,
+}
+
+/// An amount of memory in bytes, as the account library counts it. Public
+/// data: a screen shows it rounded, with the word "about".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemorySize(u64);
+
+impl MemorySize {
+    /// `bytes` bytes.
+    #[must_use]
+    pub const fn bytes(bytes: u64) -> Self {
+        Self(bytes)
+    }
+
+    /// The amount in bytes.
+    #[must_use]
+    pub const fn in_bytes(self) -> u64 {
+        self.0
+    }
+}
+
+/// The account in the folder, opened by its password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlocked {
+    /// Its account number, as the account library writes it.
+    pub account_number: AccountNumber,
+    /// The protection its key file has.
+    pub tier: Tier,
+}
+
+/// Why the account in the folder was not opened. A cause the account library
+/// does not tell apart from another is [`UnlockFault::Unclassified`], never a
+/// guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnlockFault {
+    /// The password, or the factor of the device, is not the right one.
+    WrongPasswordOrFactor,
+    /// The computer has less free memory than the key derivation needs.
+    MemoryShort {
+        /// What the derivation needs.
+        needed: MemorySize,
+        /// What is free now.
+        available: MemorySize,
+    },
+    /// The computer did not give the memory the derivation asked for.
+    AllocFailed,
+    /// The key store of the system cannot answer now.
+    KeyStoreTemporary,
+    /// The key store of the system answered with something unexpected.
+    KeyStoreAdapterFault,
+    /// The key that protects the data is no longer on this computer.
+    KeyLost,
+    /// Another process has this profile open.
+    OpenElsewhere,
+    /// This build opens no account on this operating system.
+    TargetRefused,
+    /// The account is open but no node is known to talk to.
+    NoNode,
+    /// An unlock came while an account is already held.
+    Busy,
+    /// The way asked for is not built yet.
+    NotBuilt,
+    /// Anything else, and a worker that ended.
+    Unclassified,
+}
+
 /// What the first-run flow asks of the account backend.
 ///
 /// One backend serves one flow, on the thread of the UI. A call that returns a
@@ -412,6 +493,19 @@ pub trait FirstRunBackend {
     /// Cancel setup: drops the seed, the password and an open account. It
     /// deletes no file.
     fn cancel(&self) -> PortFuture<()>;
+
+    /// Opens the account that is already in the folder under `password`. The
+    /// password is dropped when the attempt ends, whatever came of it; it is
+    /// never kept for a later step. A failed attempt changes no file.
+    fn unlock(
+        &self,
+        password: SecretText,
+        policy: UnlockPolicy,
+    ) -> PortFuture<Result<Unlocked, UnlockFault>>;
+
+    /// Hands the account that [`FirstRunBackend::unlock`] opened to the app,
+    /// with the node it was published on.
+    fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>>;
 }
 
 #[cfg(test)]

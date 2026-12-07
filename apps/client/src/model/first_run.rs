@@ -39,7 +39,7 @@ use std::mem::discriminant;
 
 use crate::card::CardRef;
 use crate::port::first_run::{
-    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, UsernameText,
+    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, UnlockPolicy, UsernameText,
 };
 
 pub mod check;
@@ -51,6 +51,7 @@ pub mod ready;
 pub mod seed;
 pub mod session;
 pub mod strings;
+pub mod unlock;
 pub mod welcome;
 
 #[cfg(test)]
@@ -64,6 +65,7 @@ pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, Rev
 pub use ready::{Ready, ReadyEvent, ReadyPhase};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
 pub use session::{FormGeneration, SeedHistory, Session};
+pub use unlock::{Problem, Unlock, UnlockEvent, UnlockState};
 pub use welcome::{ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
 
 /// The state of the first-run flow.
@@ -102,6 +104,8 @@ pub enum Stage {
     Names(Names),
     /// The account is ready.
     Ready(Ready),
+    /// The account that is already in the folder: its password.
+    Unlock(Unlock),
 }
 
 /// Something that happened: one group per stage. A stage takes only the events
@@ -130,6 +134,8 @@ pub enum Event {
     Names(NamesEvent),
     /// For [`Stage::Ready`].
     Ready(ReadyEvent),
+    /// For [`Stage::Unlock`].
+    Unlock(UnlockEvent),
 }
 
 impl Event {
@@ -139,6 +145,7 @@ impl Event {
         match self {
             Self::Protect(event) => event.submits_the_form(),
             Self::Check(event) => event.submits_the_form(),
+            Self::Unlock(event) => event.submits_the_form(),
             Self::Welcome(_)
             | Self::Existing(_)
             | Self::Node(_)
@@ -186,6 +193,11 @@ pub enum Effect {
     PublishUsername(UsernameText, Findability),
     /// Hand the open account to the app.
     OpenApp,
+    /// Hand the typed password to the backend to open the account that is
+    /// already in the folder.
+    Unlock(UnlockPolicy),
+    /// Hand the account the unlock opened to the app.
+    OpenUnlocked,
 }
 
 /// What [`FirstRun::apply`] did with an event.
@@ -282,13 +294,24 @@ impl FirstRun {
     /// Whether the first run is over: the app holds the open account.
     #[must_use]
     pub const fn is_finished(&self) -> bool {
-        matches!(
-            self.stage,
+        match &self.stage {
             Stage::Ready(Ready {
                 phase: ReadyPhase::Opened,
                 ..
-            })
-        )
+            }) => true,
+            Stage::Unlock(unlock) => unlock.is_opened(),
+            Stage::Welcome(_)
+            | Stage::ExistingAccount
+            | Stage::Node(_)
+            | Stage::Protect(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Names(_)
+            | Stage::Ready(_) => false,
+        }
     }
 
     /// What the flow keeps across its steps.
@@ -340,6 +363,7 @@ impl FirstRun {
             Event::Finishing(event) => finishing::route(stage, session, event),
             Event::Names(event) => names::route(stage, session, event),
             Event::Ready(event) => ready::route(stage, session, event),
+            Event::Unlock(event) => unlock::route(stage, session, event),
         }
     }
 }

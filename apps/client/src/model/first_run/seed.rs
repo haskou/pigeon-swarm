@@ -105,7 +105,8 @@ pub(super) fn route_gate(stage: &Stage, session: &Session, event: SeedGateEvent)
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 
@@ -188,7 +189,8 @@ pub(super) fn route_shown(stage: &Stage, session: &Session, event: SeedShownEven
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 

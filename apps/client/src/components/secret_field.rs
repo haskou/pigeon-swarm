@@ -103,6 +103,7 @@ pub fn SecretField(
                     "data-bwignore": "true",
                     "data-form-type": "other",
                     "aria-describedby": described_by,
+                    "aria-invalid": state.is_error().then_some("true"),
                     oncopy: move |event: ClipboardEvent| event.prevent_default(),
                     oncut: move |event: ClipboardEvent| event.prevent_default(),
                 }

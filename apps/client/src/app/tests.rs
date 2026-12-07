@@ -12,11 +12,12 @@ use super::{
     WINDOW_MIN_SIZE, WINDOW_SIZE, WINDOW_TITLE, config, window,
 };
 use crate::components::logo::LOGO_PATH;
+use crate::model::first_run::strings;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
-use crate::port::doubles::{Call, ScriptedBackend, account_number, node_address};
-use crate::port::first_run::{FirstRunBackend, Tier};
+use crate::port::doubles::{Call, Script, ScriptedBackend, account_number, node_address};
+use crate::port::first_run::{FirstRunBackend, ProfileStart, Tier};
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::ChatHandle;
 use crate::test_probes::{Page, classes_of, has_rule_for, render, without_comments};
@@ -375,4 +376,77 @@ fn open_pigeon_swarm_hands_the_account_over_and_the_shell_takes_the_window() {
     assert_eq!(first_run.calls(), [Call::OpenApp]);
     assert_eq!(chat.calls().first(), Some(&ChatCall::Start));
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+}
+
+/// The root over a first-run backend that answers the start check with
+/// `start`, with a chat double behind it.
+fn root_over(start: ProfileStart) -> (Page, Rc<ScriptedBackend>) {
+    let first_run = Rc::new(ScriptedBackend::new(Script {
+        start,
+        ..Script::all_good()
+    }));
+    let page = Page::open({
+        let first_run = Rc::clone(&first_run);
+        move || {
+            let backend: Rc<dyn FirstRunBackend> = first_run.clone();
+            use_context_provider(|| BackendHandle(backend));
+            let port: Rc<dyn ChatBackend> = Rc::new(ChatDouble::opened());
+            use_context_provider(|| ChatHandle(port));
+            rsx! {
+                Root {}
+            }
+        }
+    });
+    (page, first_run)
+}
+
+#[test]
+fn a_folder_that_holds_an_account_opens_on_the_unlock_gate_at_the_launch() {
+    let (mut page, backend) = root_over(ProfileStart::ProfileExists { tier: None });
+    page.redraw();
+    let html = page.html();
+    assert_eq!(backend.calls(), [Call::ProfileStart]);
+    assert!(html.contains(strings::unlock::TITLE), "{html}");
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(!html.contains(strings::welcome::TITLE), "{html}");
+    // The level is not known before the password: the banner of the
+    // password alone, never less.
+    assert!(html.contains(strings::PASSWORD_ONLY_BANNER.title), "{html}");
+}
+
+#[test]
+fn a_fresh_folder_opens_on_the_welcome_at_the_launch() {
+    let (mut page, backend) = root_over(ProfileStart::Fresh);
+    page.redraw();
+    let html = page.html();
+    assert_eq!(backend.calls(), [Call::ProfileStart]);
+    assert!(html.contains(strings::welcome::TITLE), "{html}");
+    assert!(
+        html.contains("form=\"welcome-create\">Create a new account</button>"),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"unlock-submit\""), "{html}");
+}
+
+#[test]
+fn a_good_password_on_the_gate_leads_to_the_shell() {
+    let (mut page, backend) = root_over(ProfileStart::ProfileExists { tier: None });
+    page.redraw();
+    assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("id=\"first-run\""), "{html}");
+    assert_eq!(
+        backend.calls(),
+        [
+            Call::ProfileStart,
+            Call::Unlock(
+                "planted-launch-password".to_owned(),
+                crate::port::first_run::UnlockPolicy::Checked
+            ),
+            Call::OpenUnlocked
+        ]
+    );
+    assert!(!html.contains("planted-launch-password"), "{html}");
 }

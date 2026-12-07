@@ -25,6 +25,7 @@ mod protect;
 mod routing;
 mod seed;
 mod texts;
+mod unlock;
 mod welcome;
 
 /// A node address of a test.
@@ -35,9 +36,12 @@ const OTHER_NODE: &str = "/ip4/127.0.0.1/tcp/2/p2p/other-node-of-a-test";
 const NUMBER: &str = "1111 2222 3333 4444";
 
 /// Every answer of the start check.
-const PROFILE_STARTS: [ProfileStart; 5] = [
+const PROFILE_STARTS: [ProfileStart; 6] = [
     ProfileStart::Fresh,
-    ProfileStart::ProfileExists,
+    ProfileStart::ProfileExists { tier: None },
+    ProfileStart::ProfileExists {
+        tier: Some(Tier::SystemLogin),
+    },
     ProfileStart::TargetRefused,
     ProfileStart::FolderMissing,
     ProfileStart::Unclassified,

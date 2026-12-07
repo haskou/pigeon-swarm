@@ -30,7 +30,7 @@ use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
 use crate::components::note::{Note, NoteKind};
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
-use crate::model::first_run::{Effect, Event, FirstRun, Outcome, Stage};
+use crate::model::first_run::{Effect, Event, FirstRun, Outcome, Session, Stage, WelcomeEvent};
 use crate::port::first_run::{FirstRunBackend, Tier};
 
 pub mod cancel_dialog;
@@ -47,6 +47,7 @@ pub mod ready;
 pub mod seed_gate;
 pub mod seed_shown;
 pub mod seed_slot;
+pub mod unlock;
 pub mod welcome;
 
 #[cfg(test)]
@@ -190,11 +191,52 @@ fn start(mut model: Signal<FirstRun>, backend: &Rc<dyn FirstRunBackend>, job: Jo
     ));
 }
 
+/// The launch check: the flow looks at the profile folder once, so a folder
+/// that holds an account opens on its unlock gate. Call it once, from the
+/// root of the window; the check runs as a task of the calling scope, so it
+/// writes the model after the first draw, never during one.
+pub fn launch(mut model: Signal<FirstRun>, backend: Rc<dyn FirstRunBackend>) {
+    spawn(async move {
+        let job = Job::after(model.write().apply(Event::Welcome(WelcomeEvent::Launched)));
+        start(model, &backend, job);
+    });
+}
+
 /// The banner the protection `tier` asks for at the top of the window.
 const fn banner(tier: Option<Tier>) -> Option<Notice> {
     match tier {
         Some(Tier::PasswordOnly) => Some(strings::PASSWORD_ONLY_BANNER),
         Some(Tier::SystemLogin | Tier::Unrecognised) | None => None,
+    }
+}
+
+/// The banner of the unlock gate, for the level `tier` its key file named.
+/// It fails closed: a level that is not known before the password, or one
+/// this build has no name for, gets the banner of a key protected by the
+/// password alone, never less. Only a key file that names the system login
+/// goes without it.
+const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
+    match tier {
+        Some(Tier::SystemLogin) => None,
+        Some(Tier::PasswordOnly | Tier::Unrecognised) | None => Some(strings::PASSWORD_ONLY_BANNER),
+    }
+}
+
+/// The banner of the window at `stage` with the session `session`.
+const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
+    match stage {
+        Stage::Unlock(unlock) => unlock_banner(unlock.tier),
+        Stage::Welcome(_)
+        | Stage::ExistingAccount
+        | Stage::Node(_)
+        | Stage::Protect(_)
+        | Stage::SeedGate(_)
+        | Stage::SeedShown(_)
+        | Stage::CheckNotes(_)
+        | Stage::Mismatch(_)
+        | Stage::Finishing(_)
+        | Stage::Names(_)
+        | Stage::Ready(_) => banner(session.tier()),
     }
 }
 
@@ -240,7 +282,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     rsx! {
         div { id: FLOW_ROOT, class: "flow", oncopy: guard, oncut: guard,
             div { class: "top-row",
-                if let Some(notice) = banner(session.tier()) {
+                if let Some(notice) = window_banner(&stage, &session) {
                     TierBanner { title: notice.title, text: notice.text }
                 }
                 DevBuildNotice {}
@@ -264,6 +306,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::Finishing(state) => rsx! { finishing::FinishingView { state } },
                         Stage::Names(state) => rsx! { names::NamesView { state } },
                         Stage::Ready(state) => rsx! { ready::ReadyView { state } },
+                        Stage::Unlock(unlock) => rsx! { unlock::UnlockView { unlock, generation } },
                     }
                 }
             }

@@ -12,7 +12,8 @@ use std::cell::RefCell;
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
     LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UsernameText,
+    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault,
+    UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -73,6 +74,10 @@ pub(crate) struct Script {
     pub(crate) username: Result<(), NamesFault>,
     /// The answer of `open_app`.
     pub(crate) open_app: Result<(), OpenAppFault>,
+    /// The answer of an unlock.
+    pub(crate) unlock: Result<Unlocked, UnlockFault>,
+    /// The answer of the hand-over after an unlock.
+    pub(crate) open_unlocked: Result<(), OpenAppFault>,
 }
 
 impl Script {
@@ -91,6 +96,11 @@ impl Script {
             display_name: Ok(()),
             username: Ok(()),
             open_app: Ok(()),
+            unlock: Ok(Unlocked {
+                account_number: account_number("0000 0000 0000 0000"),
+                tier: Tier::PasswordOnly,
+            }),
+            open_unlocked: Ok(()),
         }
     }
 }
@@ -127,6 +137,10 @@ pub(crate) enum Call {
     OpenApp,
     /// `cancel`.
     Cancel,
+    /// `unlock`, with the planted text of its password.
+    Unlock(String, UnlockPolicy),
+    /// `open_unlocked`.
+    OpenUnlocked,
 }
 
 /// A backend that answers from a script and records its calls.
@@ -270,6 +284,20 @@ impl FirstRunBackend for ScriptedBackend {
     fn cancel(&self) -> PortFuture<()> {
         self.record(Call::Cancel);
         self.answer(|_| ())
+    }
+
+    fn unlock(
+        &self,
+        password: SecretText,
+        policy: UnlockPolicy,
+    ) -> PortFuture<Result<Unlocked, UnlockFault>> {
+        self.record(Call::Unlock(password.planted(), policy));
+        self.answer(|script| script.unlock.clone())
+    }
+
+    fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>> {
+        self.record(Call::OpenUnlocked);
+        self.answer(|script| script.open_unlocked)
     }
 }
 

@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use crate::model::first_run::{
     CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeEvent, Outcome, ProtectEvent,
-    ReadyEvent, SeedGateEvent, WelcomeEvent,
+    ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, SeedSheet};
 use crate::secret::SecretText;
@@ -34,7 +34,8 @@ use crate::secret::SecretText;
 pub enum Carried {
     /// No secret.
     Nothing,
-    /// The password of the protect step, for [`Effect::SetPassword`].
+    /// The password of the protect step, for [`Effect::SetPassword`], or of
+    /// the unlock, for [`Effect::Unlock`].
     Password(SecretText),
     /// The typed seed group, for [`Effect::ConfirmGroup`].
     Answer(SecretText),
@@ -96,7 +97,9 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::OpenSession
         | Effect::PublishDisplayName(_)
         | Effect::PublishUsername(..)
-        | Effect::OpenApp => Rest::NotMine(effect, carried),
+        | Effect::OpenApp
+        | Effect::Unlock(_)
+        | Effect::OpenUnlocked => Rest::NotMine(effect, carried),
     }
 }
 
@@ -161,6 +164,15 @@ async fn perform(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Car
         )),
         Effect::OpenApp => Rest::Event(Event::Ready(ReadyEvent::AppOpened(
             backend.open_app().await,
+        ))),
+        Effect::Unlock(policy) => match carried.take() {
+            Carried::Password(password) => Rest::Event(Event::Unlock(UnlockEvent::Answered(
+                backend.unlock(password, policy).await,
+            ))),
+            Carried::Nothing | Carried::Answer(_) => Rest::Done,
+        },
+        Effect::OpenUnlocked => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
+            backend.open_unlocked().await,
         ))),
         // A seed is revealed only by `reveal`, from the handler that holds
         // the place its node goes to.

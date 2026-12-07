@@ -53,7 +53,8 @@ pub(super) fn route(stage: &Stage, session: &Session, event: ReadyEvent) -> Step
         | Stage::CheckNotes(_)
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
-        | Stage::Names(_) => Err(Refusal::WrongStage),
+        | Stage::Names(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 

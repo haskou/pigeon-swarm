@@ -28,7 +28,7 @@ use crate::driver::{self, Carried};
 use crate::model::first_run::{
     CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, MismatchEvent, NamesEvent,
     NodeEvent, Outcome, ProtectEvent, ReadyEvent, RevealField, SeedGateEvent, SeedShownEvent,
-    Stage, WelcomeEvent,
+    Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
@@ -111,11 +111,23 @@ pub enum Control {
     NamesDone,
     /// Account ready: "Open Pigeon Swarm".
     ReadyOpen,
+    /// Unlock: "Unlock", with the password field.
+    UnlockSubmit,
+    /// Unlock: "Retry" or "Try again".
+    UnlockRetry,
+    /// Unlock, short memory: "Try anyway".
+    UnlockTryAnyway,
+    /// Unlock: "Restore from seed".
+    UnlockRestore,
+    /// Unlock, lost device key: "Link with another device".
+    UnlockLink,
+    /// Unlock, unexpected answer of the key store: "Close Pigeon Swarm".
+    UnlockClose,
 }
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 41] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -151,6 +163,12 @@ impl Control {
         Self::FinishingRetry,
         Self::NamesDone,
         Self::ReadyOpen,
+        Self::UnlockSubmit,
+        Self::UnlockRetry,
+        Self::UnlockTryAnyway,
+        Self::UnlockRestore,
+        Self::UnlockLink,
+        Self::UnlockClose,
     ];
 
     /// The id of the form whose submit is this control.
@@ -192,6 +210,12 @@ impl Control {
             Self::FinishingRetry => "finishing-retry",
             Self::NamesDone => "names-done",
             Self::ReadyOpen => "ready-open",
+            Self::UnlockSubmit => "unlock-submit",
+            Self::UnlockRetry => "unlock-retry",
+            Self::UnlockTryAnyway => "unlock-try-anyway",
+            Self::UnlockRestore => "unlock-restore",
+            Self::UnlockLink => "unlock-link",
+            Self::UnlockClose => "unlock-close",
         }
     }
 }
@@ -205,6 +229,8 @@ pub enum Toggle {
     Repeat,
     /// The answer field of the check step.
     Answer,
+    /// The password field of the unlock.
+    Unlock,
 }
 
 /// Show or Hide of the secret field `which`: the model flips its flag. No
@@ -214,6 +240,7 @@ pub fn toggle(which: Toggle, model: &mut FirstRun) {
         Toggle::Password => Event::Protect(ProtectEvent::RevealToggled(RevealField::Password)),
         Toggle::Repeat => Event::Protect(ProtectEvent::RevealToggled(RevealField::Repeat)),
         Toggle::Answer => Event::Check(CheckEvent::RevealToggled),
+        Toggle::Unlock => Event::Unlock(UnlockEvent::RevealToggled),
     };
     // A refused toggle changes nothing, and nothing follows a taken one.
     let _ = model.apply(event);
@@ -270,6 +297,7 @@ fn dispatch(
             }),
         ),
         Control::CheckSubmit => check_submit(model, form),
+        Control::UnlockSubmit => unlock_submit(model, form),
         Control::NodeConnect => press(
             model,
             Event::Node(NodeEvent::Submitted(forms::node_entry(form))),
@@ -309,7 +337,12 @@ fn dispatch(
         | Control::FinishingLowerConfirm
         | Control::FinishingBackToStart
         | Control::FinishingRetry
-        | Control::ReadyOpen => press_of(control, model),
+        | Control::ReadyOpen
+        | Control::UnlockRetry
+        | Control::UnlockTryAnyway
+        | Control::UnlockRestore
+        | Control::UnlockLink
+        | Control::UnlockClose => press_of(control, model),
     }
 }
 
@@ -358,13 +391,23 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingBackToStart => Event::Finishing(FinishingEvent::BackToStartPressed),
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
+        Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
+        // TODO(PS-1837): one attempt with less free memory than it asks for.
+        Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),
+        // TODO(PS-1819): restore the account from its recovery seed.
+        Control::UnlockRestore => Event::Unlock(UnlockEvent::RestorePressed),
+        // TODO(PS-053): link this device with another device of the account.
+        Control::UnlockLink => Event::Unlock(UnlockEvent::LinkPressed),
+        // TODO(PS-1837): close the app from this screen.
+        Control::UnlockClose => Event::Unlock(UnlockEvent::ClosePressed),
         Control::NodeConnect
         | Control::ProtectContinue
         | Control::SeedShow
         | Control::SeedContinue
         | Control::CheckSubmit
         | Control::FinishingNodeConnect
-        | Control::NamesDone => return None,
+        | Control::NamesDone
+        | Control::UnlockSubmit => return None,
     })
 }
 
@@ -395,6 +438,21 @@ fn check_submit(model: &mut FirstRun, form: &FormData) -> Job {
         Outcome::Moved(effect @ Effect::ConfirmGroup) => Job {
             effect,
             carried: Carried::Answer(answer),
+        },
+        outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
+    }
+}
+
+/// "Unlock". The password field is read into a wiping type; the model learns
+/// only that the form was sent. The password goes on beside the effect that
+/// opens the account, and is dropped here when the model takes no attempt now
+/// (one is running, or the screen has no form).
+fn unlock_submit(model: &mut FirstRun, form: &FormData) -> Job {
+    let password = forms::take_password(form);
+    match model.apply(Event::Unlock(UnlockEvent::Submitted)) {
+        Outcome::Moved(effect @ Effect::Unlock(_)) => Job {
+            effect,
+            carried: Carried::Password(password),
         },
         outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
     }

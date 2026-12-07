@@ -38,6 +38,12 @@ impl FieldState {
     pub const fn is_disabled(self) -> bool {
         matches!(self, Self::Disabled)
     }
+
+    /// `true` when the last submit left the field refused.
+    #[must_use]
+    pub const fn is_error(self) -> bool {
+        matches!(self, Self::Error)
+    }
 }
 
 /// A text field.

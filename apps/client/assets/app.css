@@ -893,6 +893,37 @@ input {
   width: 100%;
 }
 
+/* The level of protection under the title of the unlock gate. */
+.level {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+/* The status region of the unlock gate: the words of its state, at the same
+   place in every state. It takes the focus where the state replaced the form,
+   and draws no ring of its own for that. */
+.unlock-status {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.unlock-status:focus {
+  outline: none;
+}
+
+/* The heading of a state of the unlock gate that waits for the backend. */
+.gate-heading {
+  font: var(--type-title);
+  color: var(--text-1);
+}
+
+.gate-heading.centered {
+  text-align: center;
+}
+
 .choices {
   display: flex;
   flex-direction: column;

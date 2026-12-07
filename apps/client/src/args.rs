@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The start arguments of the client: a closed list.
 //!
-//! The list has one entry, `--profile-dir <path>`, and it is required. An
+//! The list has one entry, `--profile-dir <path>`, and it is required; the
+//! path starts at the root of the file system and has no `..` part. An
 //! unknown, a repeated or a missing argument is a typed error, and `main` ends
 //! the process on it before any call of the window system. That matters on
 //! macOS: the system reads every `-Key value` pair of the command line as a
@@ -14,7 +15,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
 /// The one argument of the client: the folder that holds the profile.
 pub const PROFILE_DIR_ARGUMENT: &str = "--profile-dir";
@@ -38,6 +39,12 @@ pub enum ArgsError {
     Repeated,
     /// The path after `--profile-dir` is empty.
     EmptyPath,
+    /// The path after `--profile-dir` does not start at the root. A start
+    /// from the Finder has `/` as its working folder, so a relative path would
+    /// name a folder nobody meant.
+    RelativePath,
+    /// The path after `--profile-dir` has a `..` part.
+    ParentStep,
     /// An argument that is not in the list.
     Unknown {
         /// Its place on the command line, counted from 1 after the program name.
@@ -57,6 +64,14 @@ impl fmt::Display for ArgsError {
             Self::MissingValue => write!(f, "{PROFILE_DIR_ARGUMENT} needs a path after it"),
             Self::Repeated => write!(f, "{PROFILE_DIR_ARGUMENT} is given more than once"),
             Self::EmptyPath => write!(f, "the path after {PROFILE_DIR_ARGUMENT} is empty"),
+            Self::RelativePath => write!(
+                f,
+                "the path after {PROFILE_DIR_ARGUMENT} must start at the root of the file system"
+            ),
+            Self::ParentStep => write!(
+                f,
+                "the path after {PROFILE_DIR_ARGUMENT} must not have a \"..\" part"
+            ),
             Self::Unknown { position } => write!(
                 f,
                 "argument {position} is not known: the only argument is {PROFILE_DIR_ARGUMENT} <path>"
@@ -70,7 +85,8 @@ impl std::error::Error for ArgsError {}
 /// Reads the arguments after the program name.
 ///
 /// The first argument that breaks the list decides the error, from left to
-/// right; a list with no `--profile-dir` at all is refused last.
+/// right; a list with no `--profile-dir` at all is refused last. The path is
+/// judged after the list: it must start at the root and have no `..` part.
 ///
 /// # Errors
 /// [`ArgsError`] when the list is not exactly `--profile-dir <path>`.
@@ -97,9 +113,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<StartArgs, Args
         }
         profile_dir = Some(PathBuf::from(path));
     }
-    profile_dir
-        .map(|profile_dir| StartArgs { profile_dir })
-        .ok_or(ArgsError::MissingProfileDir)
+    let profile_dir: PathBuf = profile_dir.ok_or(ArgsError::MissingProfileDir)?;
+    if profile_dir
+        .components()
+        .any(|part| part == Component::ParentDir)
+    {
+        return Err(ArgsError::ParentStep);
+    }
+    if !profile_dir.is_absolute() {
+        return Err(ArgsError::RelativePath);
+    }
+    Ok(StartArgs { profile_dir })
 }
 
 #[cfg(test)]

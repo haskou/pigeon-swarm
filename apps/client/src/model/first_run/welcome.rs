@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The welcome, and "I already have an account".
+//!
+//! At the launch the backend looks at the profile folder once, before either
+//! button can be pressed: a folder that holds an account opens on its unlock
+//! gate, any other folder on the welcome. "Create a new account" looks again,
+//! and a folder that holds an account leads to the same gate.
 
-use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, strings};
+use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, Unlock, strings};
 use crate::port::first_run::ProfileStart;
 
 /// The welcome screen.
@@ -9,6 +14,8 @@ use crate::port::first_run::ProfileStart;
 pub enum Welcome {
     /// Both buttons wait.
     Idle,
+    /// The backend looks at the profile folder at the launch.
+    Opening,
     /// The backend looks at the profile folder.
     Starting,
     /// The profile folder cannot take a new account.
@@ -20,8 +27,6 @@ pub enum Welcome {
 pub enum StartRefusal {
     /// This build makes no account on this operating system.
     TargetRefused,
-    /// The folder holds an account already.
-    ProfileExists,
     /// The folder is not there.
     FolderMissing,
     /// The folder cannot be used; the cause is not known.
@@ -31,6 +36,8 @@ pub enum StartRefusal {
 /// What can happen on the welcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WelcomeEvent {
+    /// The window opened: the profile folder is looked at once.
+    Launched,
     /// "Create a new account".
     CreatePressed,
     /// "I already have an account".
@@ -63,12 +70,21 @@ pub(super) fn route(stage: &Stage, session: &Session, event: WelcomeEvent) -> St
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 
 fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
     match (state, event) {
+        (Welcome::Idle, WelcomeEvent::Launched) => {
+            Ok(Next::to(Stage::Welcome(Welcome::Opening), session).then(Effect::CheckStart))
+        }
+        (Welcome::Opening, WelcomeEvent::StartChecked(start)) => Ok(after_launch(start, session)),
+        (
+            Welcome::Opening,
+            WelcomeEvent::Launched | WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed,
+        ) => Err(Refusal::Busy),
         (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::CreatePressed) => {
             Ok(Next::to(Stage::Welcome(Welcome::Starting), session).then(Effect::CheckStart))
         }
@@ -81,22 +97,40 @@ fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
         (Welcome::Starting, WelcomeEvent::StartChecked(start)) => {
             Ok(Next::to(after_start(start, session), session))
         }
-        (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::StartChecked(_)) => {
+        (Welcome::Starting | Welcome::Refused(_), WelcomeEvent::Launched)
+        | (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::StartChecked(_)) => {
             Err(Refusal::Unexpected)
         }
     }
 }
 
-/// The stage after the backend looked at the profile folder.
+/// The stage after the backend looked at the profile folder for a new
+/// account: a fresh folder goes on to the node, a folder that holds an account
+/// to its unlock gate.
 fn after_start(start: ProfileStart, session: &Session) -> Stage {
+    match start {
+        ProfileStart::Fresh => Stage::Node(NodeStep::for_session(session)),
+        other @ (ProfileStart::ProfileExists { .. }
+        | ProfileStart::TargetRefused
+        | ProfileStart::FolderMissing
+        | ProfileStart::Unclassified) => after_launch(other, session).stage,
+    }
+}
+
+/// The step after the backend looked at the profile folder at the launch: a
+/// fresh folder stays on the welcome, a folder that holds an account opens on
+/// its unlock gate, any other folder is a refusal on the welcome.
+fn after_launch(start: ProfileStart, session: &Session) -> Next {
     let refusal = match start {
-        ProfileStart::Fresh => return Stage::Node(NodeStep::for_session(session)),
-        ProfileStart::ProfileExists => StartRefusal::ProfileExists,
+        ProfileStart::Fresh => return Next::to(Stage::Welcome(Welcome::Idle), session),
+        ProfileStart::ProfileExists { tier } => {
+            return Next::to(Stage::Unlock(Unlock::fresh(tier)), session);
+        }
         ProfileStart::TargetRefused => StartRefusal::TargetRefused,
         ProfileStart::FolderMissing => StartRefusal::FolderMissing,
         ProfileStart::Unclassified => StartRefusal::Unclassified,
     };
-    Stage::Welcome(Welcome::Refused(refusal))
+    Next::to(Stage::Welcome(Welcome::Refused(refusal)), session)
 }
 
 /// The events of "I already have an account", on the stage the flow is at.
@@ -112,7 +146,8 @@ pub(super) fn route_existing(stage: &Stage, session: &Session, event: ExistingEv
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
 

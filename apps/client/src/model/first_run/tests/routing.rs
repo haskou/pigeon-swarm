@@ -11,19 +11,20 @@ use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry
 use crate::model::first_run::{
     CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
     MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeEvent, NodeStep,
-    Outcome, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase,
-    Refusal, RevealField, SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage, StartRefusal,
-    Welcome, WelcomeEvent,
+    Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent,
+    ReadyPhase, Refusal, RevealField, SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage,
+    StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
 };
 use crate::port::doubles::{account_number, group, node_address};
 use crate::port::first_run::{
-    CreateFault, Findability, GroupCheck, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal,
-    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    CreateFault, Findability, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeEntry,
+    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault,
+    Tier, UnlockFault, Unlocked,
 };
 use crate::secret::{AnswerShape, PasswordVerdict};
 
 /// The number of stages, and of event groups.
-const GROUPS: usize = 11;
+const GROUPS: usize = 12;
 
 /// The place of the group of `stage`. Every stage is named: a new one does not
 /// compile until it has a place and a sample in [`stages`].
@@ -40,6 +41,7 @@ const fn group_of_stage(stage: &Stage) -> usize {
         Stage::Finishing(_) => 8,
         Stage::Names(_) => 9,
         Stage::Ready(_) => 10,
+        Stage::Unlock(_) => 11,
     }
 }
 
@@ -57,6 +59,7 @@ const fn group_of_event(event: &Event) -> usize {
         Event::Finishing(_) => 8,
         Event::Names(_) => 9,
         Event::Ready(_) => 10,
+        Event::Unlock(_) => 11,
     }
 }
 
@@ -158,11 +161,102 @@ fn ready(phase: ReadyPhase) -> Stage {
     })
 }
 
+/// The memory amounts of a test: what the derivation needs and what is free.
+const NEEDED: MemorySize = MemorySize::bytes(1_000_000_000);
+const AVAILABLE: MemorySize = MemorySize::bytes(300_000_000);
+
+/// Every state of the unlock gate.
+pub(super) fn unlock_states() -> Vec<UnlockState> {
+    vec![
+        UnlockState::Form { problem: None },
+        UnlockState::Form {
+            problem: Some(Problem::WrongPassword),
+        },
+        UnlockState::Unlocking,
+        UnlockState::Opening,
+        UnlockState::MemoryShort {
+            needed: NEEDED,
+            available: AVAILABLE,
+        },
+        UnlockState::AllocFailed,
+        UnlockState::KeyStoreTemporary,
+        UnlockState::KeyStoreAdapterFault,
+        UnlockState::KeyLost,
+        UnlockState::OpenElsewhere,
+        UnlockState::TargetRefused,
+        UnlockState::Unclassified,
+        UnlockState::NoNode,
+        UnlockState::HandOverFailed,
+        UnlockState::Opened,
+    ]
+}
+
+/// Every stage of the unlock gate.
+fn unlock_stages() -> Vec<Stage> {
+    let mut all: Vec<Stage> = unlock_states()
+        .into_iter()
+        .map(|state| {
+            Stage::Unlock(Unlock {
+                tier: None,
+                state,
+                revealed: false,
+            })
+        })
+        .collect();
+    all.push(Stage::Unlock(Unlock {
+        tier: Some(Tier::SystemLogin),
+        state: UnlockState::Form { problem: None },
+        revealed: true,
+    }));
+    all
+}
+
+/// Every event of the unlock gate.
+pub(super) fn unlock_events() -> Vec<Event> {
+    let unlocked = Unlocked {
+        account_number: account_number(NUMBER),
+        tier: Tier::PasswordOnly,
+    };
+    let faults = [
+        UnlockFault::WrongPasswordOrFactor,
+        UnlockFault::MemoryShort {
+            needed: NEEDED,
+            available: AVAILABLE,
+        },
+        UnlockFault::AllocFailed,
+        UnlockFault::KeyStoreTemporary,
+        UnlockFault::KeyStoreAdapterFault,
+        UnlockFault::KeyLost,
+        UnlockFault::OpenElsewhere,
+        UnlockFault::TargetRefused,
+        UnlockFault::NoNode,
+        UnlockFault::Busy,
+        UnlockFault::NotBuilt,
+        UnlockFault::Unclassified,
+    ];
+    let mut all = vec![
+        UnlockEvent::Submitted,
+        UnlockEvent::RevealToggled,
+        UnlockEvent::RetryPressed,
+        UnlockEvent::TryAnywayPressed,
+        UnlockEvent::RestorePressed,
+        UnlockEvent::LinkPressed,
+        UnlockEvent::ClosePressed,
+        UnlockEvent::Answered(Ok(unlocked)),
+        UnlockEvent::AppOpened(Ok(())),
+        UnlockEvent::AppOpened(Err(OpenAppFault::NotOpen)),
+        UnlockEvent::AppOpened(Err(OpenAppFault::Unclassified)),
+    ];
+    all.extend(faults.map(|fault| UnlockEvent::Answered(Err(fault))));
+    all.into_iter().map(Event::Unlock).collect()
+}
+
 /// Every stage, in every sub-state.
 fn stages() -> Vec<Stage> {
     let mut all = early_stages();
     all.extend(seed_stages());
     all.extend(late_stages());
+    all.extend(unlock_stages());
     all
 }
 
@@ -173,7 +267,10 @@ fn early_events() -> Vec<Event> {
         Event::Welcome(WelcomeEvent::CreatePressed),
         Event::Welcome(WelcomeEvent::ExistingPressed),
         Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh)),
-        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::ProfileExists)),
+        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::ProfileExists {
+            tier: None,
+        })),
+        Event::Welcome(WelcomeEvent::Launched),
         Event::Existing(ExistingEvent::BackPressed),
         Event::Existing(ExistingEvent::LinkPressed),
         Event::Existing(ExistingEvent::RestorePressed),
@@ -290,6 +387,7 @@ fn events() -> Vec<Event> {
     let mut all = early_events();
     all.extend(seed_events());
     all.extend(late_events());
+    all.extend(unlock_events());
     all
 }
 
@@ -436,6 +534,7 @@ fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Mismatch)),
         Event::Check(CheckEvent::Submitted(AnswerShape::FourCharacters)),
         Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)),
+        Event::Unlock(UnlockEvent::Submitted),
     ];
     let mut seen = 0;
     for trial in trials() {
@@ -453,7 +552,9 @@ fn a_change_of_stage_replaces_the_forms_and_nothing_else_does() {
     for trial in trials() {
         let submit = matches!(
             trial.event,
-            Event::Protect(ProtectEvent::Submitted(_)) | Event::Check(CheckEvent::Submitted(_))
+            Event::Protect(ProtectEvent::Submitted(_))
+                | Event::Check(CheckEvent::Submitted(_))
+                | Event::Unlock(UnlockEvent::Submitted)
         );
         let changed = discriminant(trial.before.stage()) != discriminant(trial.after.stage());
         let replaced = trial.after.forms() != trial.before.forms();

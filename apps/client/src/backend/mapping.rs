@@ -44,7 +44,8 @@ pub(super) const fn publication_state(findable: Findability) -> PublicationState
 pub(super) const fn profile_start(exists: &Result<bool, ProfileError>) -> ProfileStart {
     match exists {
         Ok(false) => ProfileStart::Fresh,
-        Ok(true) => ProfileStart::ProfileExists,
+        // The library reads no protection before the password yet.
+        Ok(true) => ProfileStart::ProfileExists { tier: None },
         Err(ProfileError::TargetRefused(_)) => ProfileStart::TargetRefused,
         Err(_) => ProfileStart::Unclassified,
     }

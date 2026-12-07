@@ -85,6 +85,23 @@ pub fn take_passwords(form: &FormData) -> PasswordEntry {
     )
 }
 
+/// The password field of a submit of the unlock form.
+#[must_use]
+pub fn take_password(form: &FormData) -> SecretText {
+    let mut password = None;
+    for (name, value) in form.values() {
+        let FormValue::Text(text) = value else {
+            continue;
+        };
+        // Every text of this form is wiped, also one of a field nobody named.
+        let text = SecretText::from_field(text);
+        if name == PASSWORD {
+            password = Some(text);
+        }
+    }
+    password.unwrap_or_else(no_secret)
+}
+
 /// The typed seed group of a submit of the check form.
 #[must_use]
 pub fn take_answer(form: &FormData) -> SecretText {

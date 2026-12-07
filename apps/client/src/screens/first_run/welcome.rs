@@ -4,26 +4,26 @@
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::{Act, NoticeBox, Unbuilt};
+use super::{Act, NoticeBox};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::gate::{Align, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::logo::Logo;
-use crate::components::marker::MarkerKind;
-use crate::model::first_run::strings::{self, welcome as text};
-use crate::model::first_run::{StartRefusal, Welcome};
+use crate::model::first_run::Welcome;
+use crate::model::first_run::strings::welcome as text;
 
 /// The welcome screen in the state `state`.
 ///
-/// While the backend looks at the profile folder the main button is off. When
+/// While the backend looks at the profile folder (at the launch, and after
+/// "Create a new account") the main button is off. When
 /// the folder cannot take a new account the screen says why, above the two
 /// buttons.
 #[component]
 pub fn WelcomeView(state: Welcome) -> Element {
     let (starting, refusal) = match state {
         Welcome::Idle => (false, None),
-        Welcome::Starting => (true, None),
+        Welcome::Opening | Welcome::Starting => (true, None),
         Welcome::Refused(refusal) => (false, Some(refusal)),
     };
     rsx! {
@@ -37,11 +37,6 @@ pub fn WelcomeView(state: Welcome) -> Element {
             }
             if let Some(refusal) = refusal {
                 NoticeBox { notice: text::refusal(refusal) }
-                if refusal == StartRefusal::ProfileExists {
-                    // TODO(PS-1818): unlock the account that is already in the
-                    // profile folder.
-                    Unbuilt { part: strings::UNLOCK_EXISTING, kind: MarkerKind::Panel }
-                }
             }
             div { class: "choices",
                 ActionButton {

@@ -22,7 +22,7 @@ use std::rc::Rc;
 use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
 use crate::model::first_run::FirstRun;
-use crate::screens::first_run::{BackendHandle, FirstRunFlow};
+use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::shell::{ChatHandle, ShellScreen};
 
 /// The title of the window: a constant.
@@ -116,9 +116,15 @@ pub fn StyleSheets() -> Element {
 
 /// The root of the page: the style sheets, then the app. The first-run flow
 /// needs a [`BackendHandle`] in the root context, the shell a [`ChatHandle`].
+/// At the launch the root looks at the profile folder once
+/// ([`first_run::launch`]).
 #[component]
 pub fn Root() -> Element {
     let model = use_signal(FirstRun::new);
+    let backend = use_context::<BackendHandle>().0;
+    // Once, at the launch: a folder that holds an account opens on its
+    // unlock gate, any other on the welcome.
+    use_hook(move || first_run::launch(model, backend));
     rsx! {
         StyleSheets {}
         AppBody { model }

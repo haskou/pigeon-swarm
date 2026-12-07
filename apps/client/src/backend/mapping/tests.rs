@@ -91,7 +91,10 @@ fn a_folder_without_a_profile_is_fresh() {
 
 #[test]
 fn a_folder_with_a_profile_is_taken() {
-    assert_eq!(profile_start(&Ok(true)), ProfileStart::ProfileExists);
+    assert_eq!(
+        profile_start(&Ok(true)),
+        ProfileStart::ProfileExists { tier: None }
+    );
 }
 
 #[test]

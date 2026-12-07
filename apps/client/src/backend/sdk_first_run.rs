@@ -34,7 +34,8 @@ use super::worker::{Command, Worker};
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
     LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UsernameText,
+    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault,
+    UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -320,6 +321,20 @@ impl FirstRunBackend for SdkFirstRunBackend {
     fn cancel(&self) -> PortFuture<()> {
         self.pending.borrow_mut().take();
         self.ask(Command::Cancel, ())
+    }
+
+    fn unlock(
+        &self,
+        password: SecretText,
+        _policy: UnlockPolicy,
+    ) -> PortFuture<Result<Unlocked, UnlockFault>> {
+        // TODO(PS-1818): open the account that is already in the folder.
+        drop(password);
+        Box::pin(std::future::ready(Err(UnlockFault::NotBuilt)))
+    }
+
+    fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>> {
+        Box::pin(std::future::ready(Err(OpenAppFault::NotOpen)))
     }
 }
 

@@ -30,6 +30,7 @@ mod payloads;
 mod render;
 mod secrets;
 mod seed_node;
+mod unlock;
 mod wiring;
 
 /// The node address the tests use. It names no real node.
@@ -320,6 +321,7 @@ fn every_state() -> Vec<(String, Stage, Session)> {
     ];
     states.extend(states_after_the_seed());
     states.extend(states_of_every_variant());
+    states.extend(unlock::every_unlock_state());
     states
 }
 
@@ -465,9 +467,8 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
 }
 
 /// Every reason the welcome refuses a new account.
-const START_REFUSALS: [StartRefusal; 4] = [
+const START_REFUSALS: [StartRefusal; 3] = [
     StartRefusal::TargetRefused,
-    StartRefusal::ProfileExists,
     StartRefusal::FolderMissing,
     StartRefusal::Unclassified,
 ];
@@ -548,7 +549,6 @@ fn the_lists_of_variants_hold_every_variant() {
     for refusal in START_REFUSALS {
         match refusal {
             StartRefusal::TargetRefused
-            | StartRefusal::ProfileExists
             | StartRefusal::FolderMissing
             | StartRefusal::Unclassified => {}
         }

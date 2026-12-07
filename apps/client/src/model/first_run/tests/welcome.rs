@@ -3,16 +3,15 @@
 
 use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, refused, with_node};
 use crate::model::first_run::{
-    Effect, Event, ExistingEvent, NodeStep, Refusal, Stage, StartRefusal, Welcome, WelcomeEvent,
-    strings,
+    Effect, Event, ExistingEvent, NodeStep, Refusal, Stage, StartRefusal, Unlock, Welcome,
+    WelcomeEvent, strings,
 };
-use crate::port::first_run::{NodeEntry, ProfileStart};
+use crate::port::first_run::{NodeEntry, ProfileStart, Tier};
 
 /// Every state of the welcome that offers its two buttons.
-const AT_REST: [Welcome; 5] = [
+const AT_REST: [Welcome; 4] = [
     Welcome::Idle,
     Welcome::Refused(StartRefusal::TargetRefused),
-    Welcome::Refused(StartRefusal::ProfileExists),
     Welcome::Refused(StartRefusal::FolderMissing),
     Welcome::Refused(StartRefusal::Unclassified),
 ];
@@ -89,7 +88,6 @@ fn the_node_step_starts_from_the_node_of_the_session() {
 #[test]
 fn a_folder_that_cannot_take_an_account_is_a_typed_refusal_on_the_welcome() {
     let cases = [
-        (ProfileStart::ProfileExists, StartRefusal::ProfileExists),
         (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
         (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
         (ProfileStart::Unclassified, StartRefusal::Unclassified),
@@ -112,6 +110,79 @@ fn an_answer_of_the_start_check_nobody_waits_for_is_refused() {
                 Refusal::Unexpected
             );
         }
+    }
+}
+
+#[test]
+fn the_launch_looks_at_the_folder_once_and_waits_for_the_answer() {
+    let mut flow = flow(Stage::Welcome(Welcome::Idle));
+    let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::Launched));
+    assert_eq!(effect, Effect::CheckStart);
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Opening));
+    for press in [
+        WelcomeEvent::Launched,
+        WelcomeEvent::CreatePressed,
+        WelcomeEvent::ExistingPressed,
+    ] {
+        assert_eq!(refused(&mut flow, Event::Welcome(press)), Refusal::Busy);
+    }
+}
+
+#[test]
+fn a_second_launch_is_refused_once_the_welcome_moved_on() {
+    let states = [
+        Welcome::Starting,
+        Welcome::Refused(StartRefusal::TargetRefused),
+    ];
+    for state in states {
+        let mut flow = flow(Stage::Welcome(state));
+        assert_eq!(
+            refused(&mut flow, Event::Welcome(WelcomeEvent::Launched)),
+            Refusal::Unexpected
+        );
+    }
+}
+
+#[test]
+fn at_the_launch_a_fresh_folder_stays_on_the_welcome() {
+    let mut flow = flow(Stage::Welcome(Welcome::Opening));
+    let effect = moved(
+        &mut flow,
+        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh)),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
+}
+
+#[test]
+fn a_folder_that_holds_an_account_opens_on_its_unlock_gate_at_the_launch_and_on_create() {
+    for tier in [None, Some(Tier::SystemLogin), Some(Tier::PasswordOnly)] {
+        for waiting in [Welcome::Opening, Welcome::Starting] {
+            let mut flow = flow(Stage::Welcome(waiting));
+            let effect = moved(
+                &mut flow,
+                Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::ProfileExists {
+                    tier,
+                })),
+            );
+            assert_eq!(effect, Effect::None);
+            assert_eq!(flow.stage(), &Stage::Unlock(Unlock::fresh(tier)));
+        }
+    }
+}
+
+#[test]
+fn at_the_launch_a_folder_that_cannot_be_used_is_a_typed_refusal_on_the_welcome() {
+    let cases = [
+        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
+        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
+        (ProfileStart::Unclassified, StartRefusal::Unclassified),
+    ];
+    for (start, refusal) in cases {
+        let mut flow = flow(Stage::Welcome(Welcome::Opening));
+        let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Refused(refusal)));
     }
 }
 

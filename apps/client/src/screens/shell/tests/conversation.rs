@@ -1,0 +1,1105 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A conversation in a page: what each state and gate draws, what each
+//! control does, what the composer hands the port and what it never does,
+//! and the planted payloads of every slot a conversation adds.
+
+use std::collections::BTreeSet;
+
+use super::{Run, open_with};
+use crate::app::{ASSETS, STYLESHEET_PATH};
+use crate::components::icon::IconName;
+use crate::model::shell::strings::{chat, trust};
+use crate::model::shell::time::{clock, day_line};
+use crate::model::shell::{
+    Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, RunSend,
+    SendTicket, Shell,
+};
+use crate::port::chat::{
+    ContactLine, ContactName, Delivery, Direction, HistoryFault, MAX_MESSAGE_BYTES, MessageText,
+    NotDeliveredWhy, SendFault, Trust,
+};
+use crate::port::doubles::chat::{
+    ChatCall, at, contact, held_only, key, line, me, number, send_ref, sent_at,
+};
+use crate::screens::shell::conversation::shown_of;
+use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form};
+use crate::test_probes::{
+    assert_only_user_colours, assert_slot_shows_text, assert_takes_nothing_from_outside,
+    classes_of, has_rule_for, rule_body, without_comments,
+};
+
+/// 12 November 2026, 09:05 UTC, in milliseconds.
+const NOV_12_0905: u64 = 1_794_474_300_000;
+/// The next day, 18:30 UTC.
+const NOV_13_1830: u64 = NOV_12_0905 + 86_400_000 + 9 * 3_600_000 + 25 * 60_000;
+
+/// The cards of the markers on the page.
+fn cards(html: &str) -> BTreeSet<&str> {
+    html.split("data-card=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+/// "Ada" with `trust`.
+fn ada(trust: Trust) -> ContactLine {
+    ContactLine {
+        trust,
+        ..contact(1, "Ada")
+    }
+}
+
+/// The conversation with key 1, its newest page read, holding `lines`.
+fn read(lines: Vec<crate::port::chat::Line>) -> Conversation {
+    let mut chat = Conversation::new(key(1));
+    chat.loading_newest = false;
+    for one in lines {
+        chat.lines.insert(one.at, one);
+    }
+    chat
+}
+
+/// The account of "Sam Rivera" with `row`, in the conversation `chat`.
+fn chatting(row: ContactLine, chat: Conversation) -> Shell {
+    Shell {
+        main: Main::Conversation(chat),
+        ..open_with(me("Sam Rivera", "sam"), vec![row], 0)
+    }
+}
+
+/// A conversation with "Ada" with one message of each side.
+fn talking() -> Shell {
+    chatting(
+        ada(Trust::NotVerified),
+        read(vec![
+            line(0, Direction::Received, "Hi Sam", NOV_12_0905),
+            line(1, Direction::Sent, "Hi Ada", NOV_13_1830),
+        ]),
+    )
+}
+
+/// `shell` with the send `number` of this run at `place`, now `delivery`.
+fn with_send(mut shell: Shell, number: u64, place: u64, delivery: Delivery, text: &str) -> Shell {
+    shell.sends.entry(key(1)).or_default().insert(
+        at(place),
+        RunSend {
+            send: send_ref(number),
+            delivery,
+            text: MessageText::new(text.to_owned()),
+        },
+    );
+    shell
+}
+
+/// Three own messages: one waits, one was not delivered, one was sent.
+fn three_sends() -> Shell {
+    let shell = chatting(
+        ada(Trust::NotVerified),
+        read(vec![
+            line(0, Direction::Sent, "first", NOV_12_0905),
+            line(1, Direction::Sent, "second", NOV_12_0905),
+            line(2, Direction::Sent, "third", NOV_12_0905),
+        ]),
+    );
+    let shell = with_send(shell, 1, 0, Delivery::Waiting, "first");
+    let shell = with_send(
+        shell,
+        2,
+        1,
+        Delivery::NotDelivered(NotDeliveredWhy::Revoked),
+        "second",
+    );
+    with_send(shell, 3, 2, Delivery::Sent, "third")
+}
+
+/// `shell` with the composer of Ada at `phase`.
+fn composing(mut shell: Shell, phase: ComposerPhase) -> Shell {
+    shell.composers.insert(
+        key(1),
+        Composer {
+            phase,
+            ..Composer::new()
+        },
+    );
+    shell
+}
+
+/// The phase of a send that runs.
+const SENDING: ComposerPhase = ComposerPhase::Sending(Origin::Typed, SendTicket::new(0));
+
+/// `shell` with `lines` kept as the messages of Ada this device could not
+/// store.
+fn with_local(mut shell: Shell, lines: Vec<LocalLine>) -> Shell {
+    shell.local.insert(key(1), lines);
+    shell
+}
+
+/// Sends `text` through the composer form.
+fn type_and_send(run: &mut Run, text: &str) -> bool {
+    let form = FieldForm::Message;
+    run.page.submit(form.form(), &[(form.field(), text)])
+}
+
+/// Every state of a conversation, by name.
+fn every_state() -> Vec<(String, Shell)> {
+    let mut states = vec![
+        (
+            "loading".to_owned(),
+            chatting(ada(Trust::NotVerified), Conversation::new(key(1))),
+        ),
+        (
+            "empty".to_owned(),
+            chatting(ada(Trust::NotVerified), read(Vec::new())),
+        ),
+        ("talking".to_owned(), talking()),
+        ("three sends".to_owned(), three_sends()),
+        ("sending".to_owned(), composing(three_sends(), SENDING)),
+        (
+            "paused".to_owned(),
+            chatting(ada(Trust::KeysChangedVerified), read(Vec::new())),
+        ),
+        (
+            "held only".to_owned(),
+            chatting(held_only(1, "Ada"), read(Vec::new())),
+        ),
+        (
+            "keys changed, not verified".to_owned(),
+            chatting(ada(Trust::KeysChangedNotVerified), read(Vec::new())),
+        ),
+        (
+            "verified".to_owned(),
+            chatting(ada(Trust::Verified), read(Vec::new())),
+        ),
+    ];
+    for fault in [
+        HistoryFault::Damaged,
+        HistoryFault::Store,
+        HistoryFault::Closed,
+        HistoryFault::Unclassified,
+    ] {
+        let mut chat = read(Vec::new());
+        chat.fault = Some(fault);
+        states.push((
+            format!("{fault:?}"),
+            chatting(ada(Trust::NotVerified), chat),
+        ));
+    }
+    for fault in [
+        SendFault::Unreachable,
+        SendFault::TooLong,
+        SendFault::HeldOnly,
+    ] {
+        states.push((
+            format!("refused {fault:?}"),
+            composing(talking(), ComposerPhase::Refused(fault)),
+        ));
+    }
+    let mut older = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
+    states.push((
+        "older".to_owned(),
+        chatting(ada(Trust::NotVerified), older.clone()),
+    ));
+    older.loading_older = true;
+    states.push((
+        "loading older".to_owned(),
+        chatting(ada(Trust::NotVerified), older),
+    ));
+    let local = vec![
+        LocalLine {
+            direction: Direction::Received,
+            text: MessageText::new("kept here".to_owned()),
+            delivery: None,
+        },
+        LocalLine {
+            direction: Direction::Sent,
+            text: MessageText::new("mine".to_owned()),
+            delivery: Some((send_ref(9), Delivery::Waiting)),
+        },
+    ];
+    states.push((
+        "not saved".to_owned(),
+        with_local(chatting(ada(Trust::NotVerified), read(Vec::new())), local),
+    ));
+    let mut warned = read(Vec::new());
+    warned.warned = true;
+    states.push((
+        "warned".to_owned(),
+        chatting(ada(Trust::NotVerified), warned),
+    ));
+    states
+}
+
+#[test]
+fn chat_details_opens_the_details_of_the_contact_with_no_call() {
+    let mut run = Run::at(talking());
+    assert!(run.press(ShellControl::ChatDetails));
+    assert_eq!(
+        run.model().main,
+        Main::Contact(crate::model::shell::Details::of(key(1)))
+    );
+    assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
+    assert!(
+        run.html()
+            .contains("<h2 class=\"details-name\"><bdi>Ada</bdi></h2>"),
+        "{}",
+        run.html()
+    );
+}
+
+#[test]
+fn the_head_shows_a_chip_only_for_a_verdict_the_library_stores() {
+    let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
+    assert!(!html.contains("class=\"chip"), "{html}");
+    let html = Run::at(chatting(ada(Trust::Verified), read(Vec::new()))).html();
+    assert!(
+        html.contains("<span class=\"chip ok\">Verified</span>"),
+        "{html}"
+    );
+    for keys in [Trust::KeysChangedVerified, Trust::KeysChangedNotVerified] {
+        let html = Run::at(chatting(ada(keys), read(Vec::new()))).html();
+        // A warn chip carries the alert icon of the design.
+        let alert = format!(
+            "<path d=\"{}\"></path></svg>Keys changed</span>",
+            IconName::Alert.path()
+        );
+        assert!(html.contains("<span class=\"chip warn\"><svg"), "{html}");
+        assert!(html.contains(&alert), "{html}");
+    }
+}
+
+#[test]
+fn an_empty_conversation_says_who_can_read_it() {
+    let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
+    assert!(
+        html.contains("Only you and <bdi>Ada</bdi> can read what happens here."),
+        "{html}"
+    );
+    let loading = Run::at(chatting(ada(Trust::NotVerified), Conversation::new(key(1)))).html();
+    assert!(!loading.contains("can read what happens here"), "{loading}");
+}
+
+#[test]
+fn messages_show_oldest_first_with_the_day_the_writer_and_the_clock() {
+    let html = Run::at(talking()).html();
+    let first_day = html.find(&day_line(NOV_12_0905)).expect("the first day");
+    let first = html.find("Hi Sam").expect("the first message");
+    let second_day = html.find(&day_line(NOV_13_1830)).expect("the second day");
+    let second = html.find("Hi Ada").expect("the second message");
+    assert!(
+        first_day < first && first < second_day && second_day < second,
+        "{html}"
+    );
+    assert_eq!(day_line(NOV_12_0905), "Thursday, 12 November 2026 (UTC)");
+    assert!(html.contains(&clock(NOV_12_0905)), "{html}");
+    assert!(html.contains(">09:05 UTC<"), "{html}");
+    assert!(html.contains(">18:30 UTC<"), "{html}");
+    assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+    assert!(html.contains("class=\"message own\""), "{html}");
+    assert!(html.contains("<p dir=\"auto\">Hi Sam</p>"), "{html}");
+}
+
+#[test]
+fn each_name_over_a_message_and_each_avatar_take_the_colour_of_the_account() {
+    // From usercolor.py: Ada (key 1) fills #2c5389 and is named in #b5d3fe;
+    // the own account (key 0xEE) fills #6e3d70 and is named in #edbfed.
+    let html = Run::at(talking()).html();
+    assert!(
+        html.contains(
+            "<span class=\"message-name\" style=\"color:#b5d3fe;\"><bdi>Ada</bdi></span>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<span class=\"message-name\" style=\"color:#edbfed;\"><bdi>Sam Rivera</bdi></span>"
+        ),
+        "{html}"
+    );
+    // Ada: the side row, the head and her message; the own account: the
+    // user bar and the own message.
+    assert_eq!(
+        html.matches("style=\"background-color:#2c5389;\">A</span>")
+            .count(),
+        3,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("style=\"background-color:#6e3d70;\">S</span>")
+            .count(),
+        2,
+        "{html}"
+    );
+    // The name in the head keeps the colour of the style sheet, as drawn.
+    assert!(
+        html.contains("<h2 class=\"chat-name\"><bdi>Ada</bdi></h2>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn an_own_message_before_the_own_account_is_known_keeps_the_colours_of_the_style_sheet() {
+    let html = Run::at(Shell {
+        me: None,
+        ..talking()
+    })
+    .html();
+    assert!(
+        html.contains("<span class=\"message-name\"><bdi>You</bdi></span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<span class=\"avatar avatar-40\" aria-hidden=\"true\">Y</span>"),
+        "{html}"
+    );
+    // Ada keeps her colour.
+    assert!(
+        html.contains(
+            "<span class=\"message-name\" style=\"color:#b5d3fe;\"><bdi>Ada</bdi></span>"
+        ),
+        "{html}"
+    );
+}
+
+#[test]
+fn show_older_messages_reads_the_page_before_the_oldest_message_read() {
+    let shell = chatting(
+        ada(Trust::NotVerified),
+        read(vec![line(5, Direction::Received, "late", NOV_12_0905)]),
+    );
+    let mut run = Run::at(shell);
+    assert!(run.html().contains(chat::SHOW_OLDER), "{}", run.html());
+    assert!(run.press(ShellControl::Older));
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::Page(key(1), Some(at(5)))]
+    );
+    let html = Run::at(talking()).html();
+    assert!(
+        !html.contains(chat::SHOW_OLDER),
+        "the start of the history: {html}"
+    );
+    let mut busy = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
+    busy.loading_older = true;
+    let html = Run::at(chatting(ada(Trust::NotVerified), busy)).html();
+    assert!(html.contains(chat::LOADING_OLDER), "{html}");
+    assert!(!html.contains(chat::SHOW_OLDER), "{html}");
+}
+
+#[test]
+fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
+    let run = Run::at(three_sends());
+    let html = run.html();
+    assert!(html.contains(chat::WAITING), "{html}");
+    assert!(
+        html.contains("Not delivered. <bdi>Ada</bdi> may not have it."),
+        "{html}"
+    );
+    assert!(
+        html.contains("<bdi>Ada</bdi> removed that device."),
+        "{html}"
+    );
+    assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
+    assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
+    assert!(html.contains(">Sent<"), "{html}");
+    assert!(cards(&html).contains("PS-1796"), "{html}");
+    let order = [
+        "first",
+        chat::WAITING,
+        "second",
+        "Not delivered",
+        "third",
+        ">Sent<",
+    ];
+    let places: Vec<usize> = order
+        .iter()
+        .map(|part| html.find(part).expect(part))
+        .collect();
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{html}");
+}
+
+#[test]
+fn a_message_of_an_earlier_run_shows_no_delivery_line_and_no_marker() {
+    let html = Run::at(talking()).html();
+    assert!(!html.contains(">Sent<"), "{html}");
+    assert!(!html.contains(chat::WAITING), "{html}");
+    assert!(!cards(&html).contains("PS-1796"), "{html}");
+}
+
+#[test]
+fn try_again_sends_the_text_of_that_message_again() {
+    let mut run = Run::at(three_sends());
+    run.chat
+        .rewrite(|script| script.send = Ok(sent_at(4, 3, "second")));
+    assert!(run.page.submit(&retry_form(at(1)), &[]));
+    assert_eq!(
+        run.chat.calls(),
+        [
+            ChatCall::NextEvent,
+            ChatCall::Send(key(1), MessageText::new("second".to_owned()))
+        ]
+    );
+}
+
+#[test]
+fn try_again_is_not_offered_while_a_send_runs_or_when_sending_is_shut() {
+    let run = Run::at(composing(three_sends(), SENDING));
+    assert!(!run.page.shows_id(&retry_form(at(1))), "{}", run.html());
+    let mut paused = three_sends();
+    paused.contacts.rows = vec![ada(Trust::KeysChangedVerified)];
+    let run = Run::at(paused);
+    assert!(!run.page.shows_id(&retry_form(at(1))), "{}", run.html());
+}
+
+#[test]
+fn the_composer_hands_the_typed_text_to_the_port_and_takes_the_next() {
+    let mut run = Run::at(talking());
+    let html = run.html();
+    assert!(
+        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
+        "{html}"
+    );
+    assert!(html.contains("autocomplete=\"off\""), "{html}");
+    assert!(type_and_send(&mut run, "hola"));
+    assert_eq!(
+        run.chat.calls(),
+        [
+            ChatCall::NextEvent,
+            ChatCall::Send(key(1), MessageText::new("hola".to_owned()))
+        ]
+    );
+    let composer = run.model().composer(key(1));
+    assert_eq!(composer.phase, ComposerPhase::Ready);
+    assert_eq!(composer.refill, None);
+    assert!(
+        run.html().contains("initial_value=\"\""),
+        "a new form: {}",
+        run.html()
+    );
+}
+
+#[test]
+fn a_send_that_runs_turns_the_send_button_off() {
+    let html = Run::at(composing(talking(), SENDING)).html();
+    assert!(html.contains("disabled=true"), "{html}");
+}
+
+#[test]
+fn a_refused_send_says_why_and_hands_the_typed_text_back() {
+    let mut run = Run::at(talking());
+    run.chat
+        .rewrite(|script| script.send = Err(SendFault::Unreachable));
+    assert!(type_and_send(&mut run, "hola"));
+    let html = run.html();
+    assert!(
+        html.contains("Your node cannot be reached. Try again."),
+        "{html}"
+    );
+    assert!(html.contains("initial_value=\"hola\""), "{html}");
+}
+
+#[test]
+fn an_empty_or_too_long_message_asks_the_port_for_nothing() {
+    let mut run = Run::at(talking());
+    assert!(type_and_send(&mut run, "   "));
+    assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
+    let long = "é".repeat(MAX_MESSAGE_BYTES / 2 + 1);
+    assert!(long.chars().count() < MAX_MESSAGE_BYTES);
+    assert!(type_and_send(&mut run, &long));
+    assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
+    assert!(
+        run.html().contains("This message is too long."),
+        "{}",
+        run.html()
+    );
+}
+
+#[test]
+fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
+    let mut shell = three_sends();
+    shell.contacts.rows = vec![ada(Trust::KeysChangedVerified)];
+    let mut run = Run::at(shell);
+    let html = run.html();
+    let notice = trust::keys_changed(Trust::KeysChangedVerified).expect("a notice");
+    assert!(html.contains(notice.title.before), "{html}");
+    assert!(html.contains(chat::COMPARE_NUMBER), "{html}");
+    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(!html.contains("<input"), "{html}");
+    assert!(run.press(ShellControl::Compare));
+    let Main::Contact(details) = run.model().main else {
+        panic!("the details: {:?}", run.model().main);
+    };
+    assert_eq!(details.account, key(1));
+    assert_eq!(details.check, Check::Typing);
+    assert_eq!(details.number, Number::Shown(number()));
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::SafetyNumber(key(1))]
+    );
+}
+
+#[test]
+fn a_contact_held_without_its_card_shows_why_with_its_marker_and_no_composer() {
+    let run = Run::at(chatting(held_only(1, "Ada"), read(Vec::new())));
+    let html = run.html();
+    assert!(
+        html.contains("You cannot write to <bdi>Ada</bdi> yet"),
+        "{html}"
+    );
+    assert!(cards(&html).contains("PS-1837"), "{html}");
+    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(
+        html.contains(&format!("placeholder=\"{}\"", chat::COMPOSER_OFF)),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_history_that_cannot_be_read_says_so_and_sending_is_off() {
+    let mut damaged = read(Vec::new());
+    damaged.fault = Some(HistoryFault::Damaged);
+    let run = Run::at(chatting(ada(Trust::NotVerified), damaged));
+    let html = run.html();
+    assert!(html.contains(chat::DAMAGED.title), "{html}");
+    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    let mut store = read(Vec::new());
+    store.fault = Some(HistoryFault::Store);
+    let run = Run::at(chatting(ada(Trust::NotVerified), store));
+    assert!(
+        run.html().contains("The messages could not be read"),
+        "{}",
+        run.html()
+    );
+    assert!(run.page.shows_id(FieldForm::Message.form()));
+}
+
+#[test]
+fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
+    let run = Run::at(chatting(
+        ada(Trust::KeysChangedNotVerified),
+        read(Vec::new()),
+    ));
+    let notice = trust::keys_changed(Trust::KeysChangedNotVerified).expect("a notice");
+    assert!(run.html().contains(notice.title.before), "{}", run.html());
+    assert!(run.page.shows_id(FieldForm::Message.form()));
+}
+
+#[test]
+fn a_message_this_device_could_not_store_says_so() {
+    let local = vec![LocalLine {
+        direction: Direction::Received,
+        text: MessageText::new("kept here".to_owned()),
+        delivery: None,
+    }];
+    let html = Run::at(with_local(
+        chatting(ada(Trust::NotVerified), read(Vec::new())),
+        local,
+    ))
+    .html();
+    assert!(html.contains("kept here"), "{html}");
+    assert!(html.contains(chat::NOT_SAVED), "{html}");
+}
+
+#[test]
+fn every_refusal_of_a_send_shows_its_own_words() {
+    for fault in [
+        SendFault::Paused,
+        SendFault::RecordsDidNotCheck,
+        SendFault::OwnAccount,
+        SendFault::OutboxFull,
+        SendFault::Unreachable,
+        SendFault::Refused,
+        SendFault::DeviceRemoved,
+        SendFault::NotSent,
+        SendFault::TooLong,
+        SendFault::Empty,
+        SendFault::Busy,
+        SendFault::Closed,
+        SendFault::Unclassified,
+    ] {
+        let html = Run::at(composing(talking(), ComposerPhase::Refused(fault))).html();
+        let notice = chat::send_fault(fault);
+        assert!(html.contains(notice.text.before), "{fault:?}: {html}");
+    }
+}
+
+#[test]
+fn no_state_of_a_conversation_takes_anything_from_outside_or_announces_itself() {
+    for (name, shell) in every_state() {
+        let html = Run::at(shell).html();
+        assert_takes_nothing_from_outside(&html);
+        assert_only_user_colours(&html);
+        assert!(!html.contains("href"), "{name}: {html}");
+        assert!(!html.contains("aria-live"), "{name}: {html}");
+        assert!(!html.contains("role=\"log\""), "{name}: {html}");
+        let ids: Vec<&str> = html
+            .split(" id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "{name}: {ids:?}");
+    }
+}
+
+#[test]
+fn every_class_of_a_conversation_has_a_rule_in_the_style_sheet() {
+    let sheet = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
+        .expect("the sheet is an asset");
+    let sheet = without_comments(sheet);
+    for (name, shell) in every_state() {
+        for class in classes_of(&Run::at(shell).html()) {
+            assert!(has_rule_for(&sheet, &class), "{name}: no rule for .{class}");
+        }
+    }
+}
+
+#[test]
+fn every_press_in_a_conversation_is_stopped_before_the_webview_navigates() {
+    let mut presses = 0;
+    for (name, shell) in every_state() {
+        for control in ShellControl::FIXED {
+            let Some(form) = control.form() else {
+                continue;
+            };
+            let mut run = Run::at(shell.clone());
+            if !run.page.shows_id(form) {
+                continue;
+            }
+            assert!(run.press(control), "{name}: {control:?} left the page");
+            presses += 1;
+        }
+    }
+    assert!(presses > 20, "{presses}");
+}
+
+#[test]
+fn the_composer_and_try_again_are_the_only_new_kinds_of_listener() {
+    let mut run = Run::at(three_sends());
+    assert!(run.page.submit(&retry_form(at(1)), &[]));
+    assert!(type_and_send(&mut run, "hola"));
+    assert!(run.press(ShellControl::ChatDetails));
+    run.page.redraw();
+    let kinds: Vec<&str> = run.page.listener_kinds().into_iter().collect();
+    assert_eq!(kinds, ["submit"]);
+}
+
+// ---- planted payloads ------------------------------------------------------
+
+/// The conversation with a contact named `name`, at `trust`.
+fn named(name: &str, trust: Trust, chat: Conversation) -> Shell {
+    let row = ContactLine {
+        name: ContactName::chosen(name.to_owned()),
+        trust,
+        ..contact(1, "x")
+    };
+    chatting(row, chat)
+}
+
+#[test]
+fn a_received_message_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        Run::at(chatting(
+            ada(Trust::NotVerified),
+            read(vec![line(0, Direction::Received, text, NOV_12_0905)]),
+        ))
+        .html()
+    });
+}
+
+#[test]
+fn an_own_message_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        Run::at(chatting(
+            ada(Trust::NotVerified),
+            read(vec![line(0, Direction::Sent, text, NOV_12_0905)]),
+        ))
+        .html()
+    });
+}
+
+#[test]
+fn a_message_not_saved_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let local = vec![LocalLine {
+            direction: Direction::Received,
+            text: MessageText::new(text.to_owned()),
+            delivery: None,
+        }];
+        Run::at(with_local(
+            chatting(ada(Trust::NotVerified), read(Vec::new())),
+            local,
+        ))
+        .html()
+    });
+}
+
+#[test]
+fn the_name_in_the_head_the_placeholder_and_the_empty_line_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        Run::at(named(text, Trust::NotVerified, read(Vec::new()))).html()
+    });
+}
+
+#[test]
+fn the_name_in_a_failed_delivery_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let mut shell = three_sends();
+        shell.contacts.rows = vec![ContactLine {
+            name: ContactName::chosen(text.to_owned()),
+            ..ada(Trust::NotVerified)
+        }];
+        Run::at(shell).html()
+    });
+}
+
+#[test]
+fn the_name_in_the_hold_bar_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        Run::at(named(text, Trust::KeysChangedVerified, read(Vec::new()))).html()
+    });
+}
+
+#[test]
+fn the_name_in_the_note_of_a_contact_held_without_its_card_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let row = ContactLine {
+            name: ContactName::chosen(text.to_owned()),
+            ..held_only(1, "x")
+        };
+        Run::at(chatting(row, read(Vec::new()))).html()
+    });
+}
+
+#[test]
+fn the_text_handed_back_to_the_composer_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let mut shell = chatting(ada(Trust::NotVerified), read(Vec::new()));
+        shell.composers.insert(
+            key(1),
+            Composer {
+                phase: ComposerPhase::Refused(SendFault::Unreachable),
+                form: 1,
+                refill: Some(MessageText::new(text.to_owned())),
+            },
+        );
+        Run::at(shell).html()
+    });
+}
+
+#[test]
+fn a_link_in_a_message_is_text_that_goes_nowhere() {
+    let planted = "see https://planted.example/x and <a href=\"https://planted.example\">here</a>";
+    let html = Run::at(chatting(
+        ada(Trust::NotVerified),
+        read(vec![line(0, Direction::Received, planted, NOV_12_0905)]),
+    ))
+    .html();
+    assert!(!html.contains("<a "), "{html}");
+    assert!(!html.contains("href=\""), "{html}");
+    assert!(
+        html.contains("<p dir=\"auto\">see https://planted.example/x and &#60;a"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_direction_override_in_a_message_ends_with_its_line() {
+    let html = Run::at(chatting(
+        ada(Trust::NotVerified),
+        read(vec![line(
+            0,
+            Direction::Received,
+            "a\u{202e}b\nc",
+            NOV_12_0905,
+        )]),
+    ))
+    .html();
+    assert!(
+        html.contains("<p dir=\"auto\">a\u{202e}b</p><p dir=\"auto\">c</p>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_message_as_the_view_draws_it_prints_no_text() {
+    let chat = read(vec![line(
+        0,
+        Direction::Received,
+        "planted secret",
+        NOV_12_0905,
+    )]);
+    let local = [LocalLine {
+        direction: Direction::Sent,
+        text: MessageText::new("local secret".to_owned()),
+        delivery: None,
+    }];
+    let printed = format!("{:?}", shown_of(&chat, &local, |_| None));
+    assert!(!printed.contains("secret"), "{printed}");
+}
+
+#[test]
+fn sent_shows_under_the_newest_own_message_only_also_when_it_was_not_stored() {
+    let chat = read(vec![line(0, Direction::Sent, "stored", NOV_12_0905)]);
+    let local = [
+        LocalLine {
+            direction: Direction::Sent,
+            text: MessageText::new("older".to_owned()),
+            delivery: Some((send_ref(2), Delivery::Sent)),
+        },
+        LocalLine {
+            direction: Direction::Sent,
+            text: MessageText::new("newer".to_owned()),
+            delivery: Some((send_ref(3), Delivery::Sent)),
+        },
+    ];
+    let shown = shown_of(&chat, &local, |_| Some(Delivery::Sent));
+    let lines: Vec<Option<Delivery>> = shown.iter().map(|one| one.delivery).collect();
+    assert_eq!(lines, [None, None, Some(Delivery::Sent)]);
+}
+
+// ---- the layout of the design ------------------------------------------------
+
+/// The style sheet, without its comments.
+fn sheet() -> String {
+    let css = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
+        .expect("the sheet is an asset");
+    without_comments(css)
+}
+
+/// The declarations of the rule `selector`.
+#[track_caller]
+fn rule(selector: &str) -> String {
+    rule_body(&sheet(), selector).unwrap_or_else(|| panic!("no rule {selector}"))
+}
+
+/// The opening tag of the first element with the class `class` in `html`.
+#[track_caller]
+fn tag_with_class<'a>(html: &'a str, class: &str) -> &'a str {
+    let at = html
+        .find(&format!("class=\"{class}\""))
+        .unwrap_or_else(|| panic!("no .{class}: {html}"));
+    let start = html[..at].rfind('<').unwrap_or(0);
+    let end = at + html[at..].find('>').unwrap_or(0);
+    &html[start..=end]
+}
+
+#[test]
+fn a_send_that_runs_turns_the_field_off_so_nothing_typed_is_wiped() {
+    let html = Run::at(composing(talking(), SENDING)).html();
+    assert!(
+        tag_with_class(&html, "composer-input").contains("disabled=true"),
+        "{html}"
+    );
+    assert!(
+        tag_with_class(&html, "send-button").contains("disabled=true"),
+        "{html}"
+    );
+    let ready = Run::at(talking()).html();
+    assert!(
+        !tag_with_class(&ready, "composer-input").contains("disabled"),
+        "{ready}"
+    );
+}
+
+#[test]
+fn the_hold_bar_says_the_words_of_the_design_in_one_row() {
+    let mut shell = three_sends();
+    shell.contacts.rows = vec![ada(Trust::KeysChangedVerified)];
+    let html = Run::at(shell).html();
+    assert!(
+        html.contains(&format!(
+            "<p class=\"hold-text\">{}<bdi>Ada</bdi>{}</p>",
+            trust::HOLD_BAR.text.before,
+            trust::HOLD_BAR.text.after.unwrap_or_default()
+        )),
+        "{html}"
+    );
+    assert!(!html.contains("Then compare the number again."), "{html}");
+    assert!(
+        html.contains(
+            "<p class=\"hold-title\"><bdi>Ada</bdi>’s key may have been stolen or broken</p>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("<div class=\"hold-bar\" role=\"note\"><svg class=\"icon icon-22\""),
+        "{html}"
+    );
+    assert!(html.contains("class=\"button primary small\""), "{html}");
+    let bar = rule(".hold-bar");
+    assert!(!bar.contains("column"), "{bar}");
+    for part in [
+        "padding: 14px 16px",
+        "gap: 14px",
+        "border-radius: var(--radius-md)",
+        "background: var(--danger-bg)",
+        "border: 1px solid var(--danger-edge)",
+    ] {
+        assert!(bar.contains(part), "{part}: {bar}");
+    }
+}
+
+#[test]
+fn a_conversation_runs_from_edge_to_edge_of_the_main_pane() {
+    let html = Run::at(talking()).html();
+    assert!(html.contains("<main class=\"shell-main flush\">"), "{html}");
+    let home = Run::at(open_with(
+        me("Sam Rivera", "sam"),
+        vec![ada(Trust::NotVerified)],
+        0,
+    ))
+    .html();
+    assert!(home.contains("<main class=\"shell-main\">"), "{home}");
+    let conversation = rule(".conversation");
+    assert!(!conversation.contains("720px"), "{conversation}");
+    assert!(!conversation.contains("margin"), "{conversation}");
+    assert!(rule(".shell-main.flush").contains("padding: 0"));
+    let head = rule(".chat-head");
+    assert!(head.contains("height: 60px"), "{head}");
+    assert!(head.contains("padding: 0 16px 0 20px"), "{head}");
+    assert!(rule(".message").contains("padding: 5px 20px"));
+    assert!(rule(".composer-area").contains("padding: 0 16px 16px"));
+}
+
+#[test]
+fn the_composer_is_the_box_and_the_round_send_button_of_the_design() {
+    let html = Run::at(talking()).html();
+    let send = format!(
+        "<button type=\"submit\" class=\"send-button\" aria-label=\"{}\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg></button>",
+        chat::SEND,
+        IconName::Send.path()
+    );
+    assert!(html.contains(&send), "{html}");
+    assert!(!html.contains(">Send</button>"), "{html}");
+    let composer = rule(".composer");
+    for part in [
+        "height: 52px",
+        "padding: 0 8px 0 16px",
+        "gap: 4px",
+        "border-radius: var(--radius-md)",
+        "background: var(--bg-raised)",
+    ] {
+        assert!(composer.contains(part), "{part}: {composer}");
+    }
+    assert!(!composer.contains("border:"), "{composer}");
+    let button = rule(".send-button");
+    for part in [
+        "width: 36px",
+        "height: 36px",
+        "border-radius: var(--radius-pill)",
+        "background: var(--brand)",
+        "color: var(--text-on-brand)",
+    ] {
+        assert!(button.contains(part), "{part}: {button}");
+    }
+    let off = rule(".send-button:disabled, .composer.off .send-button");
+    assert!(off.contains("background: var(--bg-field)"), "{off}");
+    assert!(off.contains("color: var(--text-3)"), "{off}");
+    // The off composer draws Send off, as a picture with no control.
+    let held = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
+    assert!(
+        held.contains("<span class=\"send-button\" aria-hidden=\"true\">"),
+        "{held}"
+    );
+}
+
+#[test]
+fn the_name_of_a_contact_in_a_message_has_the_contact_colour() {
+    assert!(rule(".message-name").contains("color: var(--text-contact)"));
+    assert!(rule(".message.own .message-name").contains("color: var(--text-brand)"));
+}
+
+#[test]
+fn the_day_line_is_a_label_between_two_dividers() {
+    let html = Run::at(talking()).html();
+    assert!(
+        html.contains(&format!(
+            "<div class=\"chat-day\"><p class=\"chat-day-label\">{}</p></div>",
+            day_line(NOV_12_0905)
+        )),
+        "{html}"
+    );
+    let day = rule(".chat-day");
+    assert!(day.contains("gap: 12px"), "{day}");
+    assert!(day.contains("padding: 10px 20px 6px"), "{day}");
+    let rules = rule(".chat-day::before, .chat-day::after");
+    assert!(rules.contains("height: 1px"), "{rules}");
+    assert!(rules.contains("background: var(--border-soft)"), "{rules}");
+}
+
+#[test]
+fn chat_details_is_the_icon_button_with_the_panel_glyph() {
+    let html = Run::at(talking()).html();
+    let at = html
+        .find(&format!("aria-label=\"{}\"", chat::CHAT_DETAILS))
+        .expect("the button");
+    let start = html[..at].rfind("<button").expect("a button");
+    let end = at + html[at..].find("</button>").expect("its end");
+    let button = &html[start..end];
+    assert!(button.contains("class=\"icon-button\""), "{button}");
+    assert!(button.contains(IconName::Panel.path()), "{button}");
+    assert!(!html.contains("button ghost"), "{html}");
+}
+
+#[test]
+fn try_again_is_a_small_neutral_button_with_the_retry_icon_beside_the_alert() {
+    let html = Run::at(three_sends()).html();
+    assert!(
+        html.contains(&format!(
+            "<button type=\"submit\" class=\"button neutral small\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>{}</button>",
+            IconName::Retry.path(),
+            chat::TRY_AGAIN
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<div class=\"delivery failed\"><svg class=\"icon icon-14\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\">",
+            IconName::Alert.path()
+        )),
+        "{html}"
+    );
+    let failed = rule(".delivery.failed");
+    assert!(!failed.contains("column"), "{failed}");
+    assert!(failed.contains("gap: 8px"), "{failed}");
+    assert!(rule(".delivery").contains("font: var(--type-label)"));
+    assert!(rule(".button.small").contains("min-height: 34px"));
+}
+
+#[test]
+fn an_empty_conversation_shows_the_intro_card() {
+    let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
+    assert!(html.contains("<div class=\"intro-card\">"), "{html}");
+    assert!(
+        html.contains("class=\"avatar avatar-84\" aria-hidden=\"true\" style=\"background-color:#2c5389;\">A</span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<h3 class=\"intro-name\"><bdi>Ada</bdi></h3>"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"intro-private\"><svg class=\"icon icon-14\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>",
+            IconName::Lock.path()
+        )),
+        "{html}"
+    );
+    let card = rule(".intro-card");
+    for part in [
+        "width: 560px",
+        "border-radius: var(--radius-lg)",
+        "background: var(--bg-panel)",
+        "border: 1px solid var(--border-soft)",
+    ] {
+        assert!(card.contains(part), "{part}: {card}");
+    }
+    let talking = Run::at(talking()).html();
+    assert!(!talking.contains("intro-card"), "{talking}");
+}

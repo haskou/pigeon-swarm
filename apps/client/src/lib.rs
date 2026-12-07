@@ -1,7 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Dioxus` UI (desktop and web from the same code).
+//! `Dioxus` UI of the desktop client.
 //!
-//! Placeholder (spec §2.1). The library holds the start-up guards so tests can
-//! reach them; the binary calls them first.
+//! The library holds everything but `main`, so tests can reach it: the
+//! start-up guards ([`startup`]), the start arguments ([`args`]), the window
+//! ([`app`]), the components ([`components`]) and the screens ([`screens`]);
+//! and, as plain Rust with no type of the UI runtime, the state of each flow
+//! ([`model`]), what a flow needs from the account backend ([`port`]), the
+//! code that carries an effect of a model to the backend ([`driver`]) and the
+//! text of a typed secret ([`secret`]). The real backend ([`backend`]) is the
+//! only module that names the account library, apart from the generator
+//! check of [`startup`].
+//! The binary calls the guards first, then reads the arguments, then starts
+//! the real backend on the profile folder, then opens the one window over it.
 
+pub mod app;
+pub mod args;
+pub mod backend;
+pub mod card;
+pub mod components;
+pub mod driver;
+pub mod model;
+pub mod port;
+pub mod screens;
+pub mod secret;
+pub mod shell_driver;
 pub mod startup;
+pub mod webview_env;
+
+#[cfg(test)]
+mod test_probes;

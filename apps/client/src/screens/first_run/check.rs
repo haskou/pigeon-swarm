@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Check your notes: one group of the seed is typed back.
+//!
+//! The answer is a secret field in a form of its own. The webview holds the
+//! submit back until the field has exactly four letters or digits, so no
+//! character crosses to the process for that check; the handler looks at the
+//! shape again. The form is replaced after every submit. The warning that a
+//! wrong group costs the seed is on screen before the answer is sent, and
+//! "Start again with a new seed" is always there. The screen has no way back.
+
+use dioxus::prelude::*;
+
+use super::handlers::{Control, Toggle};
+use super::{Act, Flow, NoticeBox, forms};
+use crate::components::action::ActionButton;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::field::FieldState;
+use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
+use crate::components::secret_field::{SecretField, SecretShape};
+use crate::model::first_run::CheckNotes;
+use crate::model::first_run::strings::{self, SetupStep, check as text};
+
+/// The fixed name of the Show or Hide control of the answer field.
+const SHOW_ANSWER: &str = "Show group";
+
+/// The screen in the state `state`. `generation` is the key of the answer
+/// form: a new value gives a new form with an empty field.
+#[component]
+pub fn CheckView(state: CheckNotes, generation: u64) -> Element {
+    let flow = use_context::<Flow>();
+    let field = if state.malformed {
+        FieldState::Error
+    } else {
+        FieldState::Ready
+    };
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            StepLine { text: strings::step_line(SetupStep::Check) }
+            GateTitle { text: text::TITLE }
+            GateText { text: text::body(state.group) }
+            // One keyed item: a new generation replaces the form, so its
+            // field comes back empty.
+            for generation in std::iter::once(generation) {
+                form {
+                    key: "{generation}",
+                    id: Control::CheckSubmit.form(),
+                    // Check is drawn off until the field holds four characters.
+                    class: "stack gated",
+                    onsubmit: move |event: FormEvent| flow.submit(Control::CheckSubmit, &event),
+                    SecretField {
+                        name: forms::GROUP_ANSWER,
+                        label: text::label(state.group),
+                        shape: SecretShape::GroupAnswer,
+                        revealed: state.reveal,
+                        reveal_name: SHOW_ANSWER,
+                        ontoggle: move |()| flow.toggle(Toggle::Answer),
+                        placeholder: text::ANSWER_PLACEHOLDER,
+                        help: text::ANSWER_HELP,
+                        state: field,
+                    }
+                    NoticeBox { notice: text::ONE_TRY }
+                    Footer {
+                        start: rsx! {
+                            ActionButton {
+                                form: Control::CheckStartAgain.form(),
+                                kind: ButtonKind::Ghost,
+                                label: text::START_AGAIN,
+                            }
+                        },
+                        end: rsx! {
+                            Button { kind: ButtonKind::Primary, label: text::CHECK }
+                        },
+                    }
+                }
+            }
+        }
+        Act { control: Control::CheckStartAgain }
+    }
+}

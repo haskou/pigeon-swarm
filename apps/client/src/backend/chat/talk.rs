@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The calls of the chat port that talk: a page of the history and a send,
+//! and the two steps of the tick that follow the sends of this run.
+//!
+//! A send goes only to a card the contact issued itself and the person
+//! pasted in this session (ruling G1): a target made of a held contact would
+//! name a node the contact did not name, so none is handed to a send or to a
+//! resend. A contact held without its own card is refused here, before any
+//! call of the library, as the shell refuses it before.
+//!
+//! This file is the only one that calls `send` and `resend_queued`, and each
+//! takes a [`ContactCard`] from the cards the contacts issued.
+//!
+//! - The history is the one source of stored text. A row sits at the place
+//!   the library gives it: the returned cursor of its page, plus its rank.
+//! - One send at a time: the row a send stored is the newest own row after
+//!   the end of the history read just before it. When a read around the
+//!   send fails, the answer says it was stored at a place it cannot say; a
+//!   failed read never makes a stored message "not sent".
+//! - "Sent" means a node took a copy. A copy no node took waits in the
+//!   outbox of the library; the tick sends it again and follows its state.
+//! - Text leaves the wiping buffer of the library as a `String` inside
+//!   [`MessageText`]; the buffer is dropped at once. Nothing is logged.
+
+use std::collections::HashMap;
+
+use pigeon_sdk::handle::{HistoryCursor, HistoryDirection, HistoryPage, HistoryPageSize};
+use pigeon_sdk::messenger::Delivery as Took;
+use pigeon_sdk::{
+    AccountId, ContactCard, Handle, HandleError, MessageId, NetworkId, OutgoingText, ReceiverId,
+};
+
+use super::super::connector;
+use super::mapping::{
+    copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault,
+};
+use super::session::{SendTrack, SharedState};
+use crate::port::chat::{
+    AccountKey, ChatEvent, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
+    MessageText, SendFault, SendOutcome, SendRef,
+};
+
+/// The rows of one page of the history: the default of the library.
+const HISTORY_PAGE_ROWS: usize = 50;
+
+/// The page size of the history, or `None` when the library refuses it.
+fn page_size() -> Option<HistoryPageSize> {
+    HistoryPageSize::new(HISTORY_PAGE_ROWS).ok()
+}
+
+/// The card a message to `key` goes to: the one the contact issued itself,
+/// or why none.
+///
+/// # Errors
+/// [`SendFault::HeldOnly`] when the runtime holds no card of the contact.
+pub(super) fn card_for_send<C>(
+    cards: &HashMap<AccountKey, C>,
+    key: AccountKey,
+) -> Result<&C, SendFault> {
+    cards.get(&key).ok_or(SendFault::HeldOnly)
+}
+
+/// The places of the `count` rows of a page whose returned cursor is
+/// `next`, oldest first: the library returns as the cursor the place of the
+/// oldest row of the page (none when it is 0).
+pub(super) fn places(next: Option<u64>, count: usize) -> Vec<u64> {
+    let first = next.unwrap_or(0);
+    (0..count)
+        .map(|rank| first + u64::try_from(rank).unwrap_or(u64::MAX))
+        .collect()
+}
+
+/// The port call `page`.
+pub(super) async fn page(
+    shared: &SharedState,
+    key: AccountKey,
+    older: Option<HistoryPosition>,
+) -> Result<HistorySlice, HistoryFault> {
+    let (handle, account) = {
+        let state = shared.borrow();
+        let session = state.session.as_ref().ok_or(HistoryFault::Unclassified)?;
+        let account = *session
+            .accounts
+            .get(&key)
+            .ok_or(HistoryFault::Unclassified)?;
+        (session.handle.clone(), account)
+    };
+    let size = page_size().ok_or(HistoryFault::Unclassified)?;
+    let cursor = older.map(|place| HistoryCursor::new(place.value()));
+    read_page(&handle, &account, cursor, size).await
+}
+
+/// The page of `account` that ends before `cursor`. A history that became
+/// shorter than the cursor is read from its newest page, marked reset.
+async fn read_page(
+    handle: &Handle,
+    account: &AccountId,
+    cursor: Option<HistoryCursor>,
+    size: HistoryPageSize,
+) -> Result<HistorySlice, HistoryFault> {
+    match handle.history_page(account, cursor, size).await {
+        Ok(page) => Ok(slice_of(page, false)),
+        Err(HandleError::HistoryCursorOutOfRange) => handle
+            .history_page(account, None, size)
+            .await
+            .map(|page| slice_of(page, true))
+            .map_err(|error| history_fault(&error)),
+        Err(error) => Err(history_fault(&error)),
+    }
+}
+
+/// The lines of `page`, oldest first, each at its place. A row whose text is
+/// not UTF-8 (the envelope rule of the library makes that impossible) keeps
+/// its place and shows nothing.
+fn slice_of(page: HistoryPage, reset: bool) -> HistorySlice {
+    let (messages, next) = page.into_parts();
+    let places = places(next.map(HistoryCursor::value), messages.len());
+    let lines = messages
+        .into_iter()
+        .rev()
+        .zip(places)
+        .filter_map(|(message, place)| {
+            let direction = match message.direction() {
+                HistoryDirection::Sent => Direction::Sent,
+                HistoryDirection::Received => Direction::Received,
+            };
+            let time_ms = message.time_ms();
+            let bytes = message.into_text();
+            let text = std::str::from_utf8(&bytes).ok()?.to_owned();
+            Some(Line {
+                at: HistoryPosition::new(place),
+                direction,
+                time_ms,
+                text: MessageText::new(text),
+            })
+        })
+        .collect();
+    HistorySlice { lines, reset }
+}
+
+/// What a send needs, copied out of the session.
+struct Talk {
+    /// The open account.
+    handle: Handle,
+    /// The inbox the send writes from.
+    rid: ReceiverId,
+    /// The account of the contact.
+    account: AccountId,
+    /// The card the contact issued.
+    card: ContactCard,
+    /// One send at a time.
+    lock: std::rc::Rc<tokio::sync::Mutex<()>>,
+}
+
+/// What a send to `key` needs, or why it cannot go.
+fn talk_of(shared: &SharedState, key: AccountKey) -> Result<Talk, SendFault> {
+    let state = shared.borrow();
+    let session = state.session.as_ref().ok_or(SendFault::Closed)?;
+    let card = card_for_send(&session.cards, key)?.clone();
+    let account = *session.accounts.get(&key).ok_or(SendFault::Unclassified)?;
+    let rid = session.rid.ok_or(SendFault::Unclassified)?;
+    Ok(Talk {
+        handle: session.handle.clone(),
+        rid,
+        account,
+        card,
+        lock: std::rc::Rc::clone(&session.send_lock),
+    })
+}
+
+/// The port call `send`.
+pub(super) async fn send(
+    shared: &SharedState,
+    key: AccountKey,
+    text: MessageText,
+) -> Result<SendOutcome, SendFault> {
+    let talk = talk_of(shared, key)?;
+    let network = connector::public_network().ok_or(SendFault::Unclassified)?;
+    let size = page_size().ok_or(SendFault::Unclassified)?;
+    let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec()).map_err(outgoing_fault)?;
+    drop(text);
+    let _one_at_a_time = talk.lock.lock().await;
+    let end = end_of(&talk.handle, &talk.account).await;
+    // The copies of earlier sends go first, as the command-line client does.
+    let _ = resend(&talk.handle, talk.rid, &talk.account, &talk.card, &network).await;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ruling G1: the one send, to the card the contact issued (card_for_send)"
+    )]
+    let report = talk
+        .handle
+        .send(talk.rid, &talk.card, &network, outgoing)
+        .await
+        .map_err(|error| send_fault(&error))?;
+    let devices: Vec<Took> = report
+        .devices()
+        .iter()
+        .map(|(_, took)| took.clone())
+        .collect();
+    let delivery = fold_report(&devices);
+    let copies: Vec<MessageId> = report.copies().iter().map(|copy| copy.id).collect();
+    let warned = report.identity_changed();
+    let saved = report.history_error().is_none();
+    let left = devices
+        .iter()
+        .any(|took| matches!(took, Took::Put | Took::Intro | Took::Queued));
+    if let Some(fault) = unsent(left, saved) {
+        return Err(fault);
+    }
+    let after = read_page(&talk.handle, &talk.account, None, size)
+        .await
+        .ok();
+    // A read that failed gives no row: the answer says the message was
+    // stored at a place it cannot say, and the shell finds the row on its
+    // next page. A read never turns a stored message into one not sent.
+    let row = stored_row(end, after.as_ref());
+    let slice = after.unwrap_or_default();
+    let send = track(shared, key, copies, delivery);
+    Ok(SendOutcome {
+        send,
+        row,
+        delivery,
+        warned,
+        saved,
+        slice,
+    })
+}
+
+/// Why a send whose copies went out when `left`, and that this device stored
+/// when `saved`, is not sent; `None` when it went out or was stored.
+pub(super) const fn unsent(left: bool, saved: bool) -> Option<SendFault> {
+    if left || saved {
+        None
+    } else {
+        Some(SendFault::NotSent)
+    }
+}
+
+/// The row a send stored: the newest own row of `after`, the newest page read
+/// after the send, from `end`, the place after the newest row read before it.
+/// `None` when either read failed or no own row shows from there.
+pub(super) fn stored_row(
+    end: Option<u64>,
+    after: Option<&HistorySlice>,
+) -> Option<HistoryPosition> {
+    let end = end?;
+    after?
+        .lines
+        .iter()
+        .rev()
+        .find(|line| line.direction == Direction::Sent && line.at.value() >= end)
+        .map(|line| line.at)
+}
+
+/// The port call `delivery`: the state the runtime holds for `send`. It asks
+/// the account library for nothing.
+pub(super) fn delivery(shared: &SharedState, send: SendRef) -> Option<Delivery> {
+    let state = shared.borrow();
+    state
+        .session
+        .as_ref()
+        .and_then(|session| session.sends.get(&send))
+        .map(|track| track.folded)
+}
+
+/// The place after the newest row of the history of `account`, or `None`
+/// when it cannot be read.
+async fn end_of(handle: &Handle, account: &AccountId) -> Option<u64> {
+    let one = HistoryPageSize::new(1).ok()?;
+    let page = handle.history_page(account, None, one).await.ok()?;
+    let count = u64::try_from(page.messages().len()).ok()?;
+    Some(page.next_cursor().map_or(0, HistoryCursor::value) + count)
+}
+
+/// Sends again the copies for `account` that no node took, to the card the
+/// contact issued.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ruling G1: the one resend, to the card the contact issued (card_for_send)"
+)]
+async fn resend(
+    handle: &Handle,
+    rid: ReceiverId,
+    account: &AccountId,
+    card: &ContactCard,
+    network: &NetworkId,
+) -> Result<(), HandleError> {
+    handle
+        .resend_queued(rid, account, card, network)
+        .await
+        .map(|_| ())
+}
+
+/// Keeps the send for the tick and gives its number.
+fn track(
+    shared: &SharedState,
+    account: AccountKey,
+    copies: Vec<MessageId>,
+    folded: Delivery,
+) -> SendRef {
+    let mut state = shared.borrow_mut();
+    let Some(session) = state.session.as_mut() else {
+        return SendRef::new(u64::MAX);
+    };
+    let send = SendRef::new(session.next_send);
+    session.next_send = session.next_send.wrapping_add(1);
+    session.sends.insert(
+        send,
+        SendTrack {
+            account,
+            copies,
+            folded,
+        },
+    );
+    send
+}
+
+/// `true` for a state that no longer changes.
+const fn is_final(state: Delivery) -> bool {
+    matches!(state, Delivery::Sent | Delivery::NotDelivered(_))
+}
+
+/// A step of the tick: the copies of every contact with a send that waits
+/// go out again, to the card the contact issued.
+pub(super) async fn resend_waiting(shared: &SharedState, handle: &Handle) {
+    let Some(network) = connector::public_network() else {
+        return;
+    };
+    let waiting: Vec<(ReceiverId, AccountId, ContactCard)> = {
+        let state = shared.borrow();
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        let Some(rid) = session.rid else {
+            return;
+        };
+        let mut keys: Vec<AccountKey> = session
+            .sends
+            .values()
+            .filter(|track| track.folded == Delivery::Waiting)
+            .map(|track| track.account)
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys.into_iter()
+            .filter_map(|key| {
+                let card = card_for_send(&session.cards, key).ok()?.clone();
+                let account = *session.accounts.get(&key)?;
+                Some((rid, account, card))
+            })
+            .collect()
+    };
+    for (rid, account, card) in waiting {
+        // A resend that fails leaves its copies for the next tick.
+        let _ = resend(handle, rid, &account, &card, &network).await;
+    }
+}
+
+/// A step of the tick: the state of every send that is not final, read from
+/// its copies; the UI hears of each change.
+pub(super) async fn follow_sends(shared: &SharedState, handle: &Handle) {
+    let open: Vec<(SendRef, Vec<MessageId>, Delivery)> = {
+        let state = shared.borrow();
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        session
+            .sends
+            .iter()
+            .filter(|(_, track)| !is_final(track.folded))
+            .map(|(send, track)| (*send, track.copies.clone(), track.folded))
+            .collect()
+    };
+    for (send, copies, last) in open {
+        let mut states = Vec::with_capacity(copies.len());
+        for id in copies {
+            let state = handle.outbox_state(id).await.ok().flatten();
+            states.push(copy_of(state));
+        }
+        let now = fold_copies(&states, last);
+        if now == last {
+            continue;
+        }
+        let mut state = shared.borrow_mut();
+        if let Some(track) = state
+            .session
+            .as_mut()
+            .and_then(|session| session.sends.get_mut(&send))
+        {
+            track.folded = now;
+        }
+        state.emit(ChatEvent::Delivery { send, state: now });
+    }
+}
+
+#[cfg(test)]
+mod tests;

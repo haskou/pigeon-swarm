@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The rules that hold at every stage, for every event.
+//!
+//! [`stages`] holds every stage in every sub-state and [`events`] every event
+//! in every variant. Each test here hands every event to every stage.
+
+use std::collections::BTreeSet;
+use std::mem::discriminant;
+
+use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry};
+use crate::model::first_run::{
+    CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
+    MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeEvent, NodeStep,
+    Outcome, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase,
+    Refusal, RevealField, SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage, StartRefusal,
+    Welcome, WelcomeEvent,
+};
+use crate::port::doubles::{account_number, group, node_address};
+use crate::port::first_run::{
+    CreateFault, Findability, GroupCheck, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+};
+use crate::secret::{AnswerShape, PasswordVerdict};
+
+/// The number of stages, and of event groups.
+const GROUPS: usize = 11;
+
+/// The place of the group of `stage`. Every stage is named: a new one does not
+/// compile until it has a place and a sample in [`stages`].
+const fn group_of_stage(stage: &Stage) -> usize {
+    match stage {
+        Stage::Welcome(_) => 0,
+        Stage::ExistingAccount => 1,
+        Stage::Node(_) => 2,
+        Stage::Protect(_) => 3,
+        Stage::SeedGate(_) => 4,
+        Stage::SeedShown(_) => 5,
+        Stage::CheckNotes(_) => 6,
+        Stage::Mismatch(_) => 7,
+        Stage::Finishing(_) => 8,
+        Stage::Names(_) => 9,
+        Stage::Ready(_) => 10,
+    }
+}
+
+/// The place of the stage that takes `event`.
+const fn group_of_event(event: &Event) -> usize {
+    match event {
+        Event::Welcome(_) => 0,
+        Event::Existing(_) => 1,
+        Event::Node(_) => 2,
+        Event::Protect(_) => 3,
+        Event::SeedGate(_) => 4,
+        Event::SeedShown(_) => 5,
+        Event::Check(_) => 6,
+        Event::Mismatch(_) => 7,
+        Event::Finishing(_) => 8,
+        Event::Names(_) => 9,
+        Event::Ready(_) => 10,
+    }
+}
+
+/// The stages before the seed.
+fn early_stages() -> Vec<Stage> {
+    let cannot_answer = Some(ProtectNotice::Refused(ProtectRefusal::KeyStoreTemporary));
+    vec![
+        Stage::Welcome(Welcome::Idle),
+        Stage::Welcome(Welcome::Starting),
+        Stage::Welcome(Welcome::Refused(StartRefusal::TargetRefused)),
+        Stage::ExistingAccount,
+        Stage::Node(NodeStep {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            problem: None,
+        }),
+        Stage::Protect(Protect::Editing(form(None))),
+        Stage::Protect(Protect::Editing(form(cannot_answer))),
+        Stage::Protect(Protect::Editing(ProtectForm {
+            dialog: true,
+            ..form(cannot_answer)
+        })),
+        Stage::Protect(Protect::Checking),
+    ]
+}
+
+/// The stages of the seed and its check.
+fn seed_stages() -> Vec<Stage> {
+    let (group, new_seed) = (group(3), false);
+    vec![
+        Stage::SeedGate(SeedGate::Idle { fault: None }),
+        Stage::SeedGate(SeedGate::CancelAsked { fault: None }),
+        Stage::SeedShown(SeedShown::Shown { group, new_seed }),
+        Stage::SeedShown(SeedShown::CancelAsked { group, new_seed }),
+        Stage::CheckNotes(CheckNotes {
+            group,
+            malformed: false,
+            reveal: false,
+        }),
+        Stage::Mismatch(MismatchStep::Shown),
+        Stage::Mismatch(MismatchStep::CancelAsked),
+    ]
+}
+
+/// The stages after a matched group.
+fn late_stages() -> Vec<Stage> {
+    let fault = CreateFault::KeyStoreTemporary;
+    let entry = || names_entry("Sam Rivera", "sam", Findability::ByName);
+    let publishing = |progress| {
+        Stage::Names(Names {
+            phase: NamesPhase::Publishing {
+                progress,
+                entry: entry(),
+            },
+            published_name: None,
+        })
+    };
+    vec![
+        Stage::Finishing(Finishing::Creating),
+        Stage::Finishing(Finishing::Publishing),
+        Stage::Finishing(Finishing::Opening),
+        Stage::Finishing(Finishing::CreateFailed {
+            fault,
+            dialog: false,
+        }),
+        Stage::Finishing(Finishing::CreateFailed {
+            fault,
+            dialog: true,
+        }),
+        Stage::Finishing(Finishing::NodeFault {
+            fault: PublishFault::Unreachable,
+            entry: NodeEntry::typed(NODE.to_owned()),
+            problem: None,
+        }),
+        Stage::Finishing(Finishing::OpenFailed(SessionFault::Unclassified)),
+        Stage::Names(Names {
+            phase: NamesPhase::Editing {
+                fault: None,
+                last: None,
+            },
+            published_name: None,
+        }),
+        publishing(NamesProgress::DisplayName),
+        publishing(NamesProgress::Username),
+        ready(ReadyPhase::Shown),
+        ready(ReadyPhase::Opening),
+        ready(ReadyPhase::Failed(OpenAppFault::NotOpen)),
+        ready(ReadyPhase::Failed(OpenAppFault::Unclassified)),
+        ready(ReadyPhase::Opened),
+    ]
+}
+
+/// The last screen of [`full_session`], at `phase`.
+fn ready(phase: ReadyPhase) -> Stage {
+    Stage::Ready(Ready {
+        node: node_address(NODE),
+        tier: Tier::PasswordOnly,
+        account_number: account_number(NUMBER),
+        phase,
+    })
+}
+
+/// Every stage, in every sub-state.
+fn stages() -> Vec<Stage> {
+    let mut all = early_stages();
+    all.extend(seed_stages());
+    all.extend(late_stages());
+    all
+}
+
+/// The events of the stages before the seed.
+fn early_events() -> Vec<Event> {
+    let typed = || NodeEntry::typed(OTHER_NODE.to_owned());
+    let mut all = vec![
+        Event::Welcome(WelcomeEvent::CreatePressed),
+        Event::Welcome(WelcomeEvent::ExistingPressed),
+        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh)),
+        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::ProfileExists)),
+        Event::Existing(ExistingEvent::BackPressed),
+        Event::Existing(ExistingEvent::LinkPressed),
+        Event::Existing(ExistingEvent::RestorePressed),
+        Event::Node(NodeEvent::BackPressed),
+        Event::Node(NodeEvent::Submitted(typed())),
+        Event::Node(NodeEvent::Checked(Ok(node_address(OTHER_NODE)))),
+        Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed))),
+    ];
+    all.extend(
+        [
+            ProtectEvent::BackPressed,
+            ProtectEvent::RevealToggled(RevealField::Password),
+            ProtectEvent::RevealToggled(RevealField::Repeat),
+            ProtectEvent::Submitted(PasswordVerdict::Ready),
+            ProtectEvent::Submitted(PasswordVerdict::EdgeSpace),
+            ProtectEvent::Submitted(PasswordVerdict::Mismatch),
+            ProtectEvent::PasswordSet(Ok(())),
+            ProtectEvent::PasswordSet(Err(ProtectRefusal::KeyStoreTemporary)),
+            ProtectEvent::LowerTierAsked,
+            ProtectEvent::LowerTierConfirmed,
+            ProtectEvent::LowerTierCancelled,
+        ]
+        .map(Event::Protect),
+    );
+    all
+}
+
+/// The events of the seed and its check.
+fn seed_events() -> Vec<Event> {
+    let mut all = vec![
+        Event::SeedGate(SeedGateEvent::ShowPressed),
+        Event::SeedGate(SeedGateEvent::Revealed(Ok(group(8)))),
+        Event::SeedGate(SeedGateEvent::Revealed(Err(SeedFault::CouldNotMake))),
+        Event::SeedGate(SeedGateEvent::CancelPressed),
+        Event::SeedGate(SeedGateEvent::KeepGoing),
+        Event::SeedGate(SeedGateEvent::StopSetup),
+        Event::SeedShown(SeedShownEvent::ContinuePressed { acknowledged: true }),
+        Event::SeedShown(SeedShownEvent::ContinuePressed {
+            acknowledged: false,
+        }),
+        Event::SeedShown(SeedShownEvent::CancelPressed),
+        Event::SeedShown(SeedShownEvent::KeepGoing),
+        Event::SeedShown(SeedShownEvent::StopSetup),
+    ];
+    all.extend(
+        [
+            CheckEvent::Submitted(AnswerShape::FourCharacters),
+            CheckEvent::Submitted(AnswerShape::Malformed),
+            CheckEvent::Checked(Ok(GroupCheck::Matched)),
+            CheckEvent::Checked(Ok(GroupCheck::Mismatch)),
+            CheckEvent::Checked(Err(SeedFault::NoSeed)),
+            CheckEvent::StartAgainPressed,
+            CheckEvent::RevealToggled,
+        ]
+        .map(Event::Check),
+    );
+    all.extend(
+        [
+            MismatchEvent::ShowNewSeedPressed,
+            MismatchEvent::CancelPressed,
+            MismatchEvent::KeepGoing,
+            MismatchEvent::StopSetup,
+        ]
+        .map(Event::Mismatch),
+    );
+    all
+}
+
+/// The events of the stages after a matched group.
+fn late_events() -> Vec<Event> {
+    let entry = || names_entry("Sam Rivera", "sam", Findability::ByName);
+    let mut all: Vec<Event> = [
+        FinishingEvent::ProfileCreated(Ok(Tier::PasswordOnly)),
+        FinishingEvent::ProfileCreated(Err(CreateFault::KeyStoreTemporary)),
+        FinishingEvent::Published(Ok(())),
+        FinishingEvent::Published(Err(PublishFault::Unreachable)),
+        FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
+        FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
+        FinishingEvent::NewSeedPressed,
+        FinishingEvent::RetryPressed,
+        FinishingEvent::LowerTierAsked,
+        FinishingEvent::LowerTierConfirmed,
+        FinishingEvent::LowerTierCancelled,
+        FinishingEvent::NodeSubmitted(NodeEntry::typed(OTHER_NODE.to_owned())),
+        FinishingEvent::NodeChecked(Ok(node_address(OTHER_NODE))),
+        FinishingEvent::NodeChecked(Err(NodeRefusal::Malformed)),
+    ]
+    .map(Event::Finishing)
+    .into();
+    all.extend(
+        [
+            NamesEvent::Submitted(entry()),
+            NamesEvent::DisplayNamePublished(Ok(())),
+            NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
+            NamesEvent::UsernamePublished(Ok(())),
+            NamesEvent::UsernamePublished(Err(NamesFault::Refused)),
+        ]
+        .map(Event::Names),
+    );
+    all.extend(
+        [
+            ReadyEvent::OpenPressed,
+            ReadyEvent::AppOpened(Ok(())),
+            ReadyEvent::AppOpened(Err(OpenAppFault::NotOpen)),
+            ReadyEvent::AppOpened(Err(OpenAppFault::Unclassified)),
+        ]
+        .map(Event::Ready),
+    );
+    all
+}
+
+/// Every event, in every variant.
+fn events() -> Vec<Event> {
+    let mut all = early_events();
+    all.extend(seed_events());
+    all.extend(late_events());
+    all
+}
+
+/// One event handed to one stage: the flow before, the flow after, the event
+/// and what the flow answered.
+struct Trial {
+    before: FirstRun,
+    after: FirstRun,
+    event: Event,
+    outcome: Outcome,
+}
+
+/// Every event handed to every stage, each on a flow of its own whose session
+/// holds everything a stage can need.
+fn trials() -> Vec<Trial> {
+    let mut all = Vec::new();
+    for stage in stages() {
+        for event in events() {
+            let before = flow_with(stage.clone(), full_session());
+            let mut after = before.clone();
+            let outcome = after.apply(event.clone());
+            all.push(Trial {
+                before,
+                after,
+                event,
+                outcome,
+            });
+        }
+    }
+    all
+}
+
+#[test]
+fn the_samples_hold_every_stage_and_every_group_of_events() {
+    let every: BTreeSet<usize> = (0..GROUPS).collect();
+    let of_stages: BTreeSet<usize> = stages().iter().map(group_of_stage).collect();
+    let of_events: BTreeSet<usize> = events().iter().map(group_of_event).collect();
+    assert_eq!(of_stages, every);
+    assert_eq!(of_events, every);
+}
+
+#[test]
+fn an_event_of_another_stage_is_refused_as_such() {
+    let mut seen = 0;
+    for trial in trials() {
+        if group_of_stage(trial.before.stage()) == group_of_event(&trial.event) {
+            assert_ne!(
+                trial.outcome,
+                Outcome::Refused(Refusal::WrongStage),
+                "{:?} takes or refuses its own {:?}",
+                trial.before.stage(),
+                trial.event
+            );
+        } else {
+            assert_eq!(trial.outcome, Outcome::Refused(Refusal::WrongStage));
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+}
+
+#[test]
+fn a_refused_event_changes_neither_the_stage_nor_the_session() {
+    let mut seen = 0;
+    for trial in trials() {
+        if matches!(trial.outcome, Outcome::Refused(_)) {
+            assert_eq!(trial.after.stage(), trial.before.stage());
+            assert_eq!(trial.after.session(), trial.before.session());
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+}
+
+#[test]
+fn only_a_matched_group_on_the_check_leads_into_the_creation() {
+    let matched = Event::Check(CheckEvent::Checked(Ok(GroupCheck::Matched)));
+    let mut seen = 0;
+    for trial in trials() {
+        let was_finishing = matches!(trial.before.stage(), Stage::Finishing(_));
+        let is_finishing = matches!(trial.after.stage(), Stage::Finishing(_));
+        if is_finishing && !was_finishing {
+            assert!(matches!(trial.before.stage(), Stage::CheckNotes(_)));
+            assert_eq!(trial.event, matched);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+}
+
+#[test]
+fn no_event_starts_the_creation_but_a_matched_group() {
+    let matched = Event::Check(CheckEvent::Checked(Ok(GroupCheck::Matched)));
+    for trial in trials() {
+        if let Outcome::Moved(crate::model::first_run::Effect::CreateProfile(_)) = trial.outcome {
+            assert_eq!(trial.event, matched);
+        }
+    }
+}
+
+#[test]
+fn a_seed_comes_on_screen_only_by_a_new_reveal() {
+    let mut seen = 0;
+    for trial in trials() {
+        let was_shown = matches!(trial.before.stage(), Stage::SeedShown(_));
+        let is_shown = matches!(trial.after.stage(), Stage::SeedShown(_));
+        if is_shown && !was_shown {
+            assert!(matches!(trial.before.stage(), Stage::SeedGate(_)));
+            assert!(matches!(
+                trial.event,
+                Event::SeedGate(SeedGateEvent::Revealed(Ok(_)))
+            ));
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+}
+
+#[test]
+fn the_lower_level_is_chosen_only_by_the_answer_to_its_question() {
+    let mut seen = 0;
+    for trial in trials() {
+        let before = trial.before.session().lower_tier();
+        let after = trial.after.session().lower_tier();
+        assert_eq!(before, LowerTierChoice::FollowSelection);
+        if after != before {
+            assert!(matches!(
+                trial.event,
+                Event::Protect(ProtectEvent::LowerTierConfirmed)
+                    | Event::Finishing(FinishingEvent::LowerTierConfirmed)
+            ));
+            seen += 1;
+        }
+    }
+    // Once on the password step and once after a failed creation.
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
+    let submits = [
+        Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Ready)),
+        Event::Protect(ProtectEvent::Submitted(PasswordVerdict::EdgeSpace)),
+        Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Mismatch)),
+        Event::Check(CheckEvent::Submitted(AnswerShape::FourCharacters)),
+        Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)),
+    ];
+    let mut seen = 0;
+    for trial in trials() {
+        if submits.contains(&trial.event) {
+            // Taken or refused, matched stage or not: the typed text is gone.
+            assert_ne!(trial.after.forms(), trial.before.forms());
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, submits.len() * stages().len());
+}
+
+#[test]
+fn a_change_of_stage_replaces_the_forms_and_nothing_else_does() {
+    for trial in trials() {
+        let submit = matches!(
+            trial.event,
+            Event::Protect(ProtectEvent::Submitted(_)) | Event::Check(CheckEvent::Submitted(_))
+        );
+        let changed = discriminant(trial.before.stage()) != discriminant(trial.after.stage());
+        let replaced = trial.after.forms() != trial.before.forms();
+        assert_eq!(
+            replaced,
+            submit || changed,
+            "{:?} with {:?}",
+            trial.before.stage(),
+            trial.event
+        );
+    }
+}
+
+#[test]
+fn the_form_generation_counts_up_by_one() {
+    let mut flow = flow_with(Stage::Welcome(Welcome::Idle), full_session());
+    assert_eq!(flow.forms().value(), 0);
+    let _ = flow.apply(Event::Welcome(WelcomeEvent::ExistingPressed));
+    assert_eq!(flow.forms().value(), 1);
+    let _ = flow.apply(Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)));
+    assert_eq!(flow.forms().value(), 2);
+}
+
+#[test]
+fn the_state_of_the_flow_can_be_printed_and_copied_so_it_can_hold_no_secret() {
+    use crate::test_probes::implements;
+    use std::fmt::Debug;
+    // A secret type is neither `Debug` nor `Clone`: a type that derives both
+    // cannot have one as a field.
+    assert!(implements!(FirstRun: Debug));
+    assert!(implements!(FirstRun: Clone));
+    assert!(implements!(Event: Debug));
+    assert!(implements!(Event: Clone));
+    assert!(!implements!(crate::secret::SecretText: Debug));
+    assert!(!implements!(crate::secret::SecretText: Clone));
+}

@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The app after the first run: the shell around every chat screen.
+//!
+//! [`Shell`] holds what the shell shows: the link to the node, the person who
+//! uses this device, the contacts of the side column, the main pane, the add
+//! flow over it, the own contact card, and the messages from senders this
+//! device cannot name yet. [`Shell::apply`] is the one way it changes. An
+//! event is a press of the person, an answer of the chat port, or an event of
+//! the chat runtime; what it asks the driver to do next is a [`ShellEffect`].
+//!
+//! A refused event changes nothing. A control the client does not build yet
+//! never reaches the model: the screen draws its marker and the control does
+//! nothing.
+//!
+//! Trust is never decided here: a contact is shown as verified only when an
+//! answer of the port says so.
+
+use std::collections::BTreeMap;
+
+use crate::port::chat::{
+    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage, Delivery,
+    FindFault, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, Me, MessageText,
+    NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef,
+    StartFault, StartReport, Trust, TypedNumber,
+};
+
+pub mod add;
+pub mod card;
+pub mod contacts;
+pub mod conversation;
+pub mod details;
+pub mod link;
+pub mod strings;
+pub mod time;
+pub mod verify;
+
+#[cfg(test)]
+mod tests;
+
+pub use add::{AddFlow, AddPhase, AddStep, Way};
+pub use card::OwnCard;
+pub use contacts::Contacts;
+pub use conversation::{
+    Composer, ComposerPhase, Conversation, Gate, LocalLine, Origin, RunSend, SendTicket, Sends,
+};
+pub use details::{Details, Number};
+pub use link::Link;
+pub use verify::Check;
+
+/// The number of messages from unnamed senders the shell keeps: the newest.
+pub const UNNAMED_KEPT: usize = 20;
+
+/// The number of messages this device could not store that the shell keeps
+/// for each contact: the newest.
+pub const LOCAL_KEPT: usize = 50;
+
+/// The state of the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shell {
+    /// The link to the node.
+    pub link: Link,
+    /// The person who uses this device, once the account opened.
+    pub me: Option<Me>,
+    /// The contacts of the side column.
+    pub contacts: Contacts,
+    /// What the main pane shows.
+    pub main: Main,
+    /// The add flow, when it is open over the main pane.
+    pub add: Option<AddFlow>,
+    /// The own contact card, once asked for.
+    pub card: OwnCard,
+    /// Messages from senders this device cannot name yet, oldest first. They
+    /// are kept for this session only, at most [`UNNAMED_KEPT`].
+    pub unnamed: Vec<MessageText>,
+    /// The sends of this run, by contact and place, kept across a switch of
+    /// the conversation.
+    pub sends: Sends,
+    /// The composer of each contact, kept across a switch of the
+    /// conversation: a send that runs keeps it busy, and the words and the
+    /// text of a send that failed wait for the person there.
+    pub composers: BTreeMap<AccountKey, Composer>,
+    /// Messages sent or received in this session that this device could not
+    /// store, by contact, oldest first, at most [`LOCAL_KEPT`] each. They are
+    /// kept whatever conversation is open.
+    pub local: BTreeMap<AccountKey, Vec<LocalLine>>,
+    /// Sends of this run that were stored at a place the answer could not
+    /// say, by contact, oldest first: the next newest page read of that
+    /// contact gives each the newest own row no send of this run holds.
+    pub unplaced: BTreeMap<AccountKey, Vec<RunSend>>,
+    /// The ticket the next send takes.
+    pub next_ticket: u64,
+}
+
+/// What the main pane shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Main {
+    /// The home: the way to add someone.
+    Home,
+    /// The details of one contact of the side column.
+    Contact(Details),
+    /// The conversation with one contact of the side column.
+    Conversation(Conversation),
+}
+
+/// One event the shell takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellEvent {
+    /// A press of the person.
+    User(UserEvent),
+    /// The answer of a port call.
+    Port(PortAnswer),
+    /// An event of the chat runtime.
+    Runtime(ChatEvent),
+}
+
+/// What the person can do in the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserEvent {
+    /// "Try again" after an open that failed.
+    RetryStartPressed,
+    /// "Home" in the left bar.
+    HomePressed,
+    /// The details of a contact.
+    ContactPressed(AccountKey),
+    /// The row of a contact in the side column: its conversation.
+    ChatPressed(AccountKey),
+    /// "Chat details" in the head of a conversation.
+    DetailsPressed,
+    /// "Send a message": the conversation with the contact just added, or
+    /// with the contact of the details.
+    SendMessagePressed,
+    /// "Show older messages".
+    OlderPressed,
+    /// The composer form, with the text as typed.
+    SendSubmitted(MessageText),
+    /// "Try again" under the own message at this place.
+    RetryPressed(HistoryPosition),
+    /// "Add a contact" or "New message": the add flow opens.
+    AddPressed,
+    /// A segment of the add flow: by username or by contact card.
+    WayPressed(Way),
+    /// The search form, with the text as typed.
+    SearchSubmitted(SearchText),
+    /// A result of the search: who is this, before anything is stored.
+    ResultPressed(AccountKey),
+    /// "Back" in the add flow.
+    BackPressed,
+    /// "Add …": the one press that stores a contact.
+    AddConfirmed,
+    /// The paste form, with the text as pasted.
+    CardSubmitted(PastedCard),
+    /// The close button or the backdrop of the add flow.
+    CloseAddPressed,
+    /// The person copied the own contact card.
+    CardCopied,
+    /// "Try again" after the own card could not be made.
+    RetryCardPressed,
+    /// "Type …’s number" or "Verify …": the comparison of the number opens.
+    ComparePressed,
+    /// The comparison form, with the number as typed.
+    NumberSubmitted(TypedNumber),
+    /// "Not now" in the comparison.
+    CompareCancelled,
+}
+
+/// The answer of a port call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortAnswer {
+    /// The answer of `start`.
+    Started(Result<StartReport, StartFault>),
+    /// The answer of `contacts`.
+    ContactsLoaded(Result<ContactPage, ListFault>),
+    /// The answer of `own_card`.
+    CardLoaded(Result<CardText, CardFault>),
+    /// The answer of `search`.
+    Searched(Result<Vec<Found>, FindFault>),
+    /// The answer of `read_card`.
+    CardRead(Result<CardFound, PasteFault>),
+    /// The answer of `add_found` or `add_card`.
+    Added(Result<Added, AddFault>),
+    /// The answer of `safety_number` for the contact `account`.
+    NumberLoaded {
+        /// The contact asked about.
+        account: AccountKey,
+        /// The number, or why not.
+        answer: Result<SafetyNumber, NumberFault>,
+    },
+    /// The answer of `verify` for the contact `account`: the trust read back.
+    Verified {
+        /// The contact asked about.
+        account: AccountKey,
+        /// The trust the account library stores now, or why not.
+        answer: Result<Trust, NumberFault>,
+    },
+    /// The answer of `page` for the contact `with`, asked with `older`.
+    PageLoaded {
+        /// The contact.
+        with: AccountKey,
+        /// The place the page was asked to end before; `None` for the newest.
+        older: Option<HistoryPosition>,
+        /// The page, or why not.
+        answer: Result<HistorySlice, HistoryFault>,
+    },
+    /// The answer of `send` of `text` to the contact `to`.
+    Sent {
+        /// The contact.
+        to: AccountKey,
+        /// The text sent.
+        text: MessageText,
+        /// What started the send.
+        origin: Origin,
+        /// The ticket of the send: only the send that runs takes its answer.
+        ticket: SendTicket,
+        /// What the send came to, or why not.
+        answer: Result<SendOutcome, SendFault>,
+    },
+    /// The answer of `delivery` for the send `send`: its state now, or
+    /// `None` when the runtime does not follow it.
+    DeliveryRead {
+        /// The send.
+        send: SendRef,
+        /// Its state now.
+        state: Option<Delivery>,
+    },
+}
+
+/// What the driver must do after an event was taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellEffect {
+    /// Nothing.
+    None,
+    /// Open the account in the chat runtime: the port call `start`.
+    Start,
+    /// Read the contacts again: the port call `contacts`.
+    LoadContacts,
+    /// Make the own contact card: the port call `own_card`.
+    LoadCard,
+    /// Search the name: the port call `search`.
+    Search(SearchText),
+    /// Read the pasted card: the port call `read_card`.
+    ReadCard(PastedCard),
+    /// Add the result: the port call `add_found`.
+    AddFound(AccountKey),
+    /// Add the account of the card read: the port call `add_card`.
+    AddCard(AccountKey),
+    /// Compute the safety number: the port call `safety_number`.
+    LoadNumber(AccountKey),
+    /// Compare the typed number: the port call `verify`.
+    Verify(AccountKey, TypedNumber),
+    /// Read a page of the history: the port call `page`.
+    LoadPage {
+        /// The contact.
+        with: AccountKey,
+        /// The place the page ends before; `None` for the newest.
+        older: Option<HistoryPosition>,
+    },
+    /// Send the text: the port call `send`.
+    Send {
+        /// The contact.
+        to: AccountKey,
+        /// The text.
+        text: MessageText,
+        /// What started the send.
+        origin: Origin,
+        /// The ticket of the send, handed back with its answer.
+        ticket: SendTicket,
+    },
+    /// Read the delivery state of a send that is not final yet: the port
+    /// call `delivery`. A delivery event of the runtime may come before the
+    /// answer of its send; this read catches what it said.
+    ReadDelivery(SendRef),
+}
+
+/// What [`Shell::apply`] did with an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The event was taken. The driver performs the effect.
+    Moved(ShellEffect),
+    /// The event was refused. Nothing changed.
+    Refused(Refusal),
+}
+
+/// Why an event was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The shell waits for the answer of the same call.
+    Busy,
+    /// The shell is in no state that takes this event: an answer nobody waits
+    /// for, or a press its screen does not offer now.
+    Unexpected,
+    /// The form was submitted with nothing in it.
+    Empty,
+    /// A verified contact whose keys changed: sending is paused, nothing is
+    /// asked of the port.
+    Paused,
+    /// The history cannot be read on this device: sending is off.
+    Off,
+    /// The contact is held with no card it issued: the account library has
+    /// no way yet to write to it.
+    HeldOnly,
+}
+
+/// The next state and the effect, or why not.
+type Step = Result<(Shell, ShellEffect), Refusal>;
+
+impl Shell {
+    /// The shell as the window first shows it: the account opens.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            link: Link::Opening,
+            me: None,
+            contacts: Contacts::empty(),
+            main: Main::Home,
+            add: None,
+            card: OwnCard::Idle,
+            unnamed: Vec::new(),
+            sends: Sends::new(),
+            composers: BTreeMap::new(),
+            local: BTreeMap::new(),
+            unplaced: BTreeMap::new(),
+            next_ticket: 0,
+        }
+    }
+
+    /// What the driver performs when the shell is first drawn.
+    #[must_use]
+    pub const fn first_effect() -> ShellEffect {
+        ShellEffect::Start
+    }
+
+    /// Takes an event. The only way the state changes. On
+    /// [`Outcome::Refused`] the state is as before.
+    pub fn apply(&mut self, event: ShellEvent) -> Outcome {
+        match self.step(event) {
+            Ok((next, effect)) => {
+                *self = next;
+                Outcome::Moved(effect)
+            }
+            Err(refusal) => Outcome::Refused(refusal),
+        }
+    }
+
+    /// The next state for `event`, or why the event is refused.
+    fn step(&self, event: ShellEvent) -> Step {
+        match event {
+            ShellEvent::User(event) => self.on_user(event),
+            ShellEvent::Port(answer) => self.on_answer(answer),
+            ShellEvent::Runtime(event) => self.on_runtime(event),
+        }
+    }
+
+    /// A press of the person.
+    fn on_user(&self, event: UserEvent) -> Step {
+        match event {
+            UserEvent::RetryStartPressed => link::retry(self),
+            UserEvent::HomePressed => Ok((
+                Self {
+                    main: Main::Home,
+                    ..self.clone()
+                },
+                ShellEffect::None,
+            )),
+            UserEvent::ContactPressed(account) => details::open(self, account),
+            UserEvent::ChatPressed(account) => conversation::open(self, account),
+            UserEvent::DetailsPressed => conversation::details(self),
+            UserEvent::SendMessagePressed => conversation::send_message(self),
+            UserEvent::OlderPressed => conversation::older(self),
+            UserEvent::SendSubmitted(text) => conversation::submit(self, &text),
+            UserEvent::RetryPressed(at) => conversation::retry(self, at),
+            UserEvent::AddPressed => add::open(self),
+            UserEvent::WayPressed(way) => add::way(self, way),
+            UserEvent::SearchSubmitted(typed) => add::search(self, &typed),
+            UserEvent::ResultPressed(account) => add::choose(self, account),
+            UserEvent::BackPressed => add::back(self),
+            UserEvent::AddConfirmed => add::confirm(self),
+            UserEvent::CardSubmitted(pasted) => add::paste(self, &pasted),
+            UserEvent::CloseAddPressed => add::close(self),
+            UserEvent::CardCopied => card::copied(self),
+            UserEvent::RetryCardPressed => card::retry(self),
+            UserEvent::ComparePressed => verify::open(self),
+            UserEvent::NumberSubmitted(typed) => verify::submit(self, &typed),
+            UserEvent::CompareCancelled => verify::cancel(self),
+        }
+    }
+
+    /// The answer of a port call.
+    fn on_answer(&self, answer: PortAnswer) -> Step {
+        match answer {
+            PortAnswer::Started(answer) => link::started(self, answer),
+            PortAnswer::ContactsLoaded(answer) => Ok(contacts::loaded(self, answer)),
+            PortAnswer::CardLoaded(answer) => card::loaded(self, answer),
+            PortAnswer::Searched(answer) => add::searched(self, answer),
+            PortAnswer::CardRead(answer) => add::card_read(self, answer),
+            PortAnswer::Added(answer) => add::added(self, answer),
+            PortAnswer::NumberLoaded { account, answer } => {
+                details::number_loaded(self, account, answer)
+            }
+            PortAnswer::Verified { account, answer } => verify::answered(self, account, answer),
+            PortAnswer::PageLoaded {
+                with,
+                older,
+                answer,
+            } => conversation::page_loaded(self, with, older, answer),
+            PortAnswer::Sent {
+                to,
+                text,
+                origin,
+                ticket,
+                answer,
+            } => conversation::sent(self, to, text, (origin, ticket), answer),
+            PortAnswer::DeliveryRead { send, state } => {
+                Ok(conversation::delivery_read(self, send, state))
+            }
+        }
+    }
+
+    /// An event of the chat runtime.
+    fn on_runtime(&self, event: ChatEvent) -> Step {
+        match event {
+            ChatEvent::Link(state) => link::changed(self, state),
+            ChatEvent::Received { from } => Ok(conversation::received(self, from)),
+            ChatEvent::ReceivedNotSaved { from, text } => {
+                Ok(conversation::received_not_saved(self, from, text))
+            }
+            ChatEvent::Delivery { send, state } => Ok(conversation::delivery(self, send, state)),
+            ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
+        }
+    }
+
+    /// This state with `text` kept as the newest unnamed message.
+    fn with_unnamed(&self, text: MessageText) -> Self {
+        let mut next = self.clone();
+        next.unnamed.push(text);
+        let extra = next.unnamed.len().saturating_sub(UNNAMED_KEPT);
+        next.unnamed.drain(..extra);
+        next
+    }
+
+    /// Whether `account` is a row of the side column.
+    #[must_use]
+    pub fn holds(&self, account: AccountKey) -> bool {
+        self.contacts.rows.iter().any(|row| row.account == account)
+    }
+
+    /// The row of the side column of `account`.
+    #[must_use]
+    pub fn row(&self, account: AccountKey) -> Option<&crate::port::chat::ContactLine> {
+        self.contacts.rows.iter().find(|row| row.account == account)
+    }
+
+    /// This state with the list read again. One read runs at a time: while
+    /// one runs, the next is queued, and the answer of the one that runs is
+    /// dropped, since it may have started before what changed the list.
+    fn reloading(mut self) -> (Self, ShellEffect) {
+        if self.contacts.loading {
+            self.contacts.again = true;
+            return (self, ShellEffect::None);
+        }
+        self.contacts.loading = true;
+        (self, ShellEffect::LoadContacts)
+    }
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self::new()
+    }
+}

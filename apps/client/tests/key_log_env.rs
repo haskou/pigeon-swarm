@@ -36,8 +36,16 @@ fn an_empty_key_log_variable_also_stops_the_process() {
 }
 
 #[test]
-fn without_the_key_log_variable_the_process_runs() {
-    // Negative control: same binary, only the variable removed.
+fn without_the_key_log_variable_the_start_goes_on_to_the_arguments() {
+    // Negative control: same binary, only the variable removed. The guard
+    // passes, and the start ends at the next check, the start arguments, which
+    // this run leaves out so that no window opens.
     let output = run(None);
-    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("SSLKEYLOGFILE"), "{stderr}");
+    assert_eq!(
+        stderr,
+        "pigeon-client: no profile folder: start with --profile-dir <path>\n"
+    );
+    assert!(!output.status.success());
 }

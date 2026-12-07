@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The gate card: the centred card every first-run screen is drawn in, with its
+//! title, body text, step line and footer.
+
+use dioxus::prelude::*;
+
+/// The drawn width of a gate card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateWidth {
+    /// 460 px: the welcome screen.
+    Narrow,
+    /// 560 px: every other screen.
+    Regular,
+    /// 600 px: the screens that show the seed.
+    Wide,
+}
+
+impl GateWidth {
+    /// The classes of the style sheet for this width.
+    #[must_use]
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::Narrow => "gate gate-460",
+            Self::Regular => "gate",
+            Self::Wide => "gate gate-600",
+        }
+    }
+}
+
+/// How a line of the card is aligned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    /// At the start of the line: every screen but the welcome.
+    #[default]
+    Start,
+    /// In the middle: the welcome screen.
+    Centre,
+}
+
+impl Align {
+    /// The class the style sheet adds for this alignment.
+    const fn class(self) -> &'static str {
+        match self {
+            Self::Start => "",
+            Self::Centre => " centered",
+        }
+    }
+}
+
+/// The card. Its children are stacked with the gap of the design.
+#[component]
+pub fn GateCard(width: GateWidth, children: Element) -> Element {
+    rsx! {
+        section { class: width.class(), {children} }
+    }
+}
+
+/// The title of a card: the one heading of the screen.
+#[component]
+pub fn GateTitle(text: String, #[props(default)] align: Align) -> Element {
+    rsx! {
+        h1 { class: "gate-title{align.class()}", "{text}" }
+    }
+}
+
+/// A sentence of body text in a card.
+#[component]
+pub fn GateText(text: String, #[props(default)] align: Align) -> Element {
+    rsx! {
+        p { class: "gate-text{align.class()}", "{text}" }
+    }
+}
+
+/// The step line of a card, for example `Step 2 of 5`: the only progress
+/// indicator of the first-run screens.
+#[component]
+pub fn StepLine(text: String) -> Element {
+    rsx! {
+        p { class: "step-line", "{text}" }
+    }
+}
+
+/// The footer of a card: one control at the start, a gap that takes the rest of
+/// the row, one control at the end. Either side may be empty.
+#[component]
+pub fn Footer(start: Option<Element>, end: Option<Element>) -> Element {
+    rsx! {
+        div { class: "actions",
+            {start}
+            span { class: "actions-spacer" }
+            {end}
+        }
+    }
+}

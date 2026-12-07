@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The shell model: one test per row of its table, one per refusal.
+
+mod add;
+mod card;
+mod composer;
+mod contacts;
+mod conversation;
+mod link;
+mod texts;
+mod time;
+mod verify;
+
+use super::{Outcome, Refusal, Shell, ShellEffect, ShellEvent};
+use crate::port::chat::{ContactPage, StartReport};
+use crate::port::doubles::chat::{contact, me};
+
+/// What the account opens with: the own person and one contact.
+fn report() -> StartReport {
+    StartReport {
+        me: me("Sam Rivera", "sam"),
+        contacts: ContactPage {
+            rows: vec![contact(1, "Ada")],
+            unreadable: 0,
+        },
+    }
+}
+
+/// Applies `event`, which must be taken, and gives its effect.
+#[track_caller]
+fn moved(shell: &mut Shell, event: ShellEvent) -> ShellEffect {
+    match shell.apply(event) {
+        Outcome::Moved(effect) => effect,
+        Outcome::Refused(refusal) => panic!("refused: {refusal:?}"),
+    }
+}
+
+/// Applies `event`, which must be refused, checks that nothing changed, and
+/// gives the refusal.
+#[track_caller]
+fn refused(shell: &mut Shell, event: ShellEvent) -> Refusal {
+    let before = shell.clone();
+    let Outcome::Refused(refusal) = shell.apply(event) else {
+        panic!("taken: {shell:?}");
+    };
+    assert_eq!(shell, &before);
+    refusal
+}

@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The inbox loop: it reads the inbox in short windows, for as long as the
+//! account is open, and turns what it reads into events for the UI.
+//!
+//! - A read holds the gate of the loop, so a step that must not be overtaken
+//!   by a read (an add and its confirm) can hold it too.
+//! - A stored message is announced by its sender only: the history is the one
+//!   place a screen reads stored text from, so each row shows once and in
+//!   order. A message that could not be stored, and one from a sender this
+//!   device cannot name, carry their text, for this session only.
+//! - The text leaves the wiping buffer of the library as a `String` inside
+//!   [`MessageText`]; the buffer is dropped at once.
+//! - The quit stops the loop by aborting its task. A read that is cut parks
+//!   its message in the library; nothing is lost.
+//! - A sender the library named joins the contacts of this session (the
+//!   own account, named for a message of a linked device, never does).
+//! - No line is logged, and no text of an error is read.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use pigeon_sdk::{Handle, InboxOutcome, NetworkId, NodeRoles, ReceiverId};
+use tokio::sync::Mutex;
+
+use super::mapping::{InboxError, inbox_error};
+use super::session::{SharedState, key_of};
+use super::timing::{BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff};
+use crate::port::chat::{ChatEvent, LinkState, MessageText};
+
+/// What the loop reads with.
+pub(super) struct Reading {
+    /// The state of the runtime.
+    pub(super) shared: SharedState,
+    /// The open account.
+    pub(super) handle: Handle,
+    /// The network of the inbox.
+    pub(super) network: NetworkId,
+    /// The node roles of the inbox.
+    pub(super) roles: NodeRoles,
+    /// The inbox.
+    pub(super) rid: ReceiverId,
+    /// The gate each read holds.
+    pub(super) gate: Rc<Mutex<()>>,
+}
+
+/// The state of the link the UI was told last. An event goes out only when
+/// it changes: an outage is announced once.
+struct Link {
+    /// The state the UI knows.
+    told: LinkState,
+}
+
+impl Link {
+    /// Tells the UI `state`, unless it knows it already.
+    fn set(&mut self, shared: &SharedState, state: LinkState) {
+        if self.told != state {
+            self.told = state;
+            shared.borrow().emit(ChatEvent::Link(state));
+        }
+    }
+}
+
+/// What the loop does after one read.
+enum After {
+    /// Read again at once.
+    Again,
+    /// Pause this long, then read again.
+    Pause(Duration),
+    /// Stop: the account cannot be read any more.
+    Stop,
+}
+
+/// Reads the inbox until the account cannot be read any more, or until the
+/// quit aborts the task.
+pub(super) async fn run(mut reading: Reading) {
+    // The answer of the open told the UI that the link is up.
+    let mut link = Link {
+        told: LinkState::Connected,
+    };
+    let mut backoff = BACKOFF_START;
+    // A new inbox is opened once between two reads that worked: a node that
+    // forgets each new one is waited for, not asked again at once.
+    let mut republished = false;
+    loop {
+        let read = {
+            let _held = reading.gate.lock().await;
+            reading
+                .handle
+                .receive(reading.rid, RECEIVE_WINDOW, RECEIVE_INTERVAL)
+                .await
+        };
+        let after = match read {
+            Ok(outcome) => {
+                backoff = BACKOFF_START;
+                republished = false;
+                link.set(&reading.shared, LinkState::Connected);
+                deliver(&reading, outcome).await;
+                After::Again
+            }
+            Err(error) => match inbox_error(&error) {
+                InboxError::UnknownReceiver if republished => {
+                    on_error(&mut reading, &mut link, &mut backoff, InboxError::Other).await
+                }
+                InboxError::UnknownReceiver => {
+                    republished = true;
+                    republish(&mut reading, &mut link).await
+                }
+                kind => {
+                    // A read that found the inbox empty found it known.
+                    if kind == InboxError::Idle {
+                        republished = false;
+                    }
+                    on_error(&mut reading, &mut link, &mut backoff, kind).await
+                }
+            },
+        };
+        match after {
+            After::Again => {}
+            After::Pause(pause) => tokio::time::sleep(pause).await,
+            After::Stop => return,
+        }
+    }
+}
+
+/// The step after a read that gave no message.
+async fn on_error(
+    reading: &mut Reading,
+    link: &mut Link,
+    backoff: &mut Duration,
+    error: InboxError,
+) -> After {
+    match error {
+        InboxError::Idle => {
+            *backoff = BACKOFF_START;
+            link.set(&reading.shared, LinkState::Connected);
+            After::Again
+        }
+        InboxError::Unreachable => {
+            link.set(&reading.shared, LinkState::Unreachable);
+            let pause = *backoff;
+            *backoff = next_backoff(pause);
+            After::Pause(pause)
+        }
+        InboxError::Other => {
+            let pause = *backoff;
+            *backoff = next_backoff(pause);
+            After::Pause(pause)
+        }
+        InboxError::Busy => After::Pause(BUSY_PAUSE),
+        InboxError::DeviceRemoved => {
+            link.set(&reading.shared, LinkState::DeviceRemoved);
+            After::Stop
+        }
+        InboxError::Closed => {
+            link.set(&reading.shared, LinkState::Closed);
+            After::Stop
+        }
+        InboxError::UnknownReceiver => republish(reading, link).await,
+    }
+}
+
+/// Opens a new inbox when the node no longer knows this one. An inbox that
+/// cannot open any more ends the loop: the account cannot be read.
+async fn republish(reading: &mut Reading, link: &mut Link) -> After {
+    let Ok(rid) = reading
+        .handle
+        .publish_inbox(&reading.network, &reading.roles)
+        .await
+    else {
+        link.set(&reading.shared, LinkState::Closed);
+        return After::Stop;
+    };
+    reading.rid = rid;
+    if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
+        session.rid = Some(rid);
+    }
+    After::Again
+}
+
+/// The text of a message as UTF-8, or `None` for bytes that are not (the
+/// envelope rule of the library makes that impossible; nothing is shown).
+fn text_of(bytes: &[u8]) -> Option<MessageText> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .map(|text| MessageText::new(text.to_owned()))
+}
+
+/// Turns one read into an event and tells the node it can let go of it.
+async fn deliver(reading: &Reading, outcome: InboxOutcome) {
+    let event = match outcome {
+        InboxOutcome::Message(text, sender) => {
+            let account = sender.account_id();
+            let from = key_of(&account);
+            // A sender the library named is a contact of this session, held
+            // before the UI hears of it, so the list it reads holds it.
+            if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
+                let own = session.own;
+                session.accounts.hear(from, account, own);
+            }
+            if sender.history_error().is_none() {
+                Some(ChatEvent::Received { from })
+            } else {
+                text_of(&text).map(|text| ChatEvent::ReceivedNotSaved { from, text })
+            }
+        }
+        InboxOutcome::UnconfirmedMessage(text) => {
+            text_of(&text).map(|text| ChatEvent::Unnamed { text })
+        }
+        // A grant-only message, or a blob of a linking: nothing to show.
+        InboxOutcome::Control | InboxOutcome::Linking(_) => return,
+    };
+    if let Some(event) = event {
+        reading.shared.borrow().emit(event);
+    }
+    // The node deletes the blob now instead of at the next read. A failure
+    // changes nothing: the next read confirms it.
+    let _ = reading.handle.confirm_delivered(reading.rid).await;
+}

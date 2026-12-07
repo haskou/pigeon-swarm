@@ -1,18 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Dioxus` UI (desktop and web from the same code).
+//! The desktop client of Pigeon Swarm.
 //!
-//! Placeholder binary (spec §2.1). The first statement of `main` is
-//! [`pigeon_client::startup::secure_process`]: core dumps off and `SSLKEYLOGFILE`
-//! refused before anything else exists.
+//! Order of `main`, and why:
+//!
+//! 1. [`pigeon_client::startup::secure_process`] is the first statement: core
+//!    dumps off and `SSLKEYLOGFILE` refused before anything else exists.
+//! 2. [`pigeon_client::startup::install_panic_hook`]: a panic of any thread
+//!    prints one fixed line from here on, with no message and no place. It
+//!    comes before any thread is started and before any secret is held.
+//! 3. On macOS the process starts itself again, same program and arguments,
+//!    with the switch that makes the system allocator wipe every freed block
+//!    ([`dioxus_desktop::scribble_freed_memory`]); [`ALLOCATOR`] wipes the Rust
+//!    blocks. Both before any window, thread of the client or secret exists.
+//! 4. The start arguments, a closed list. A wrong list ends the process before
+//!    any call of the window system, which on macOS would read `-Key value`
+//!    pairs as settings of its own.
+//! 5. The backends on the profile folder of the arguments: the real account
+//!    library on the thread of the first run, and the chat runtime on a thread
+//!    of its own, which holds no account until the first run hands it one.
+//!    Nothing in the folder is opened until the person starts a setup.
+//! 6. The one window, over those backends.
 
 use std::process::ExitCode;
 
 use pigeon_platform::error_chain::chain_text;
 
+/// Every block the process frees is zeroed first, in every crate: text nodes of a shown seed,
+/// the copies of edit batches and event bodies the UI runtime drops, and their growth copies.
+#[global_allocator]
+static ALLOCATOR: dioxus_desktop::WipeOnFree = dioxus_desktop::WipeOnFree::system();
+
+/// Prints the one error line of a refused start and gives the failure code.
+fn refuse(error: &(dyn std::error::Error + 'static)) -> ExitCode {
+    eprintln!("pigeon-client: {}", chain_text(error));
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
-    if let Err(err) = pigeon_client::startup::secure_process() {
-        eprintln!("pigeon-client: {}", chain_text(&err));
-        return ExitCode::FAILURE;
+    if let Err(error) = pigeon_client::startup::secure_process() {
+        return refuse(&error);
     }
-    ExitCode::SUCCESS
+    pigeon_client::startup::install_panic_hook();
+    if let Err(error) = dioxus_desktop::scribble_freed_memory() {
+        return refuse(&error);
+    }
+    let args = match pigeon_client::args::parse(std::env::args_os().skip(1)) {
+        Ok(args) => args,
+        Err(error) => return refuse(&error),
+    };
+    let backends = match pigeon_client::backend::start(args.profile_dir) {
+        Ok(backends) => backends,
+        Err(error) => return refuse(&error),
+    };
+    pigeon_client::app::launch(backends)
 }

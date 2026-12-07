@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The first-run port, served by the account library.
+//!
+//! [`SdkFirstRunBackend`] has two halves.
+//!
+//! The UI half is this type. It lives on the thread of the UI and holds the
+//! seed that waits for its check. The three seed calls of the library answer
+//! at once, so they run here: the seed text is shown inside the one call of
+//! the library that exposes it, on the thread that builds the screen, and
+//! never crosses a thread.
+//!
+//! The other half is the account worker, a thread of its own. Every call that
+//! reads key files, derives a key (about a second, 256 MiB) or talks to a node
+//! is a command to the worker, and its answer comes back through a one-shot
+//! channel that the UI awaits. A command is sent when its call is made, so the
+//! order of the calls is the order of the work. When this type is dropped the
+//! worker ends and drops what it holds, and the drop waits until it has.
+//!
+//! After a matched group the confirmed seed moves to the worker, which makes
+//! the profile from it. It holds no text.
+
+use std::cell::RefCell;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Sender};
+use std::thread::JoinHandle;
+
+use pigeon_sdk::{Confirmation, PendingIdentity, begin_identity, linking_code};
+use tokio::sync::oneshot;
+
+use super::chat::ChatInbox;
+use super::mapping;
+use super::worker::{Command, Worker};
+use crate::port::first_run::{
+    AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
+    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
+    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UsernameText,
+};
+use crate::secret::SecretText;
+
+/// The name of the database file inside the profile folder.
+// TODO(PS-1813): the settings of the client decide where a profile lives.
+pub const PROFILE_DATABASE_FILE: &str = "profile.db";
+
+/// The name of the account worker thread.
+const WORKER_THREAD_NAME: &str = "first-run";
+
+/// Why the backend could not start. `main` prints it and ends the process
+/// before any window.
+#[derive(Debug)]
+pub enum BackendStartError {
+    /// The runtime of the account worker could not be built.
+    Runtime(std::io::Error),
+    /// The thread of the account worker could not be started.
+    Thread(std::io::Error),
+    /// The runtime of the chat could not be built.
+    ChatRuntime(std::io::Error),
+    /// The thread of the chat runtime could not be started.
+    ChatThread(std::io::Error),
+}
+
+impl fmt::Display for BackendStartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Runtime(_) => write!(f, "cannot build the runtime of the account worker"),
+            Self::Thread(_) => write!(f, "cannot start the account worker thread"),
+            Self::ChatRuntime(_) => write!(f, "cannot build the runtime of the chat"),
+            Self::ChatThread(_) => write!(f, "cannot start the chat thread"),
+        }
+    }
+}
+
+impl std::error::Error for BackendStartError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Runtime(error)
+            | Self::Thread(error)
+            | Self::ChatRuntime(error)
+            | Self::ChatThread(error) => Some(error),
+        }
+    }
+}
+
+/// The real backend of the first-run flow.
+pub struct SdkFirstRunBackend {
+    /// The way to the account worker. Declared before `worker`: fields drop in
+    /// this order, so the worker loop ends before its handle waits for it.
+    commands: Sender<Command>,
+    /// The seed that was made and waits for its check.
+    pending: RefCell<Option<PendingIdentity>>,
+    /// The account worker thread.
+    worker: Joined,
+}
+
+/// The handle of the account worker thread. Dropping it waits until the thread
+/// has ended: the window closing and the app quitting both drop the page, the
+/// page drops the backend, and so an open account is closed and the lock of
+/// the profile is free before the process ends.
+pub(super) struct Joined(pub(super) Option<JoinHandle<()>>);
+
+impl Drop for Joined {
+    fn drop(&mut self) {
+        if let Some(thread) = self.0.take() {
+            // The join fails only when the worker panicked; it is gone either way.
+            let _ = thread.join();
+        }
+    }
+}
+
+impl SdkFirstRunBackend {
+    /// Starts the account worker for the profile in `profile_dir`, with no
+    /// app behind it: "Open Pigeon Swarm" answers that it could not hand the
+    /// account over. Nothing is read or written yet, and no folder is made.
+    ///
+    /// # Errors
+    /// [`BackendStartError`] when the runtime or the thread cannot start.
+    pub fn start(profile_dir: PathBuf) -> Result<Self, BackendStartError> {
+        Self::start_with(profile_dir, None)
+    }
+
+    /// Starts the account worker for the profile in `profile_dir`; the
+    /// account goes to the chat runtime of `chat` when the person opens the
+    /// app.
+    ///
+    /// # Errors
+    /// [`BackendStartError`] when the runtime or the thread cannot start.
+    pub(super) fn start_with(
+        profile_dir: PathBuf,
+        chat: Option<ChatInbox>,
+    ) -> Result<Self, BackendStartError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(BackendStartError::Runtime)?;
+        let database = profile_dir.join(PROFILE_DATABASE_FILE);
+        let (commands, queue) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name(WORKER_THREAD_NAME.to_owned())
+            .spawn(move || Worker::new(runtime, profile_dir, database, chat).run(&queue))
+            .map_err(BackendStartError::Thread)?;
+        Ok(Self {
+            commands,
+            pending: RefCell::new(None),
+            worker: Joined(Some(worker)),
+        })
+    }
+
+    /// Ends the backend and waits until the account worker is gone: an open
+    /// account is closed, the lock of the profile is free and every secret the
+    /// worker held is dropped. It waits for a call that still runs.
+    ///
+    /// Dropping the backend does the same, in the same order.
+    pub fn shut_down(self) {
+        let Self {
+            commands,
+            pending,
+            worker,
+        } = self;
+        drop(pending);
+        drop(commands);
+        // Waits until the worker has ended.
+        drop(worker);
+    }
+
+    /// Sends the command `build` makes around a reply channel, and gives the
+    /// future of the answer. `lost` is the answer when the worker is gone: the
+    /// generic state of the call. A command that cannot be sent is dropped
+    /// here, with any secret it holds.
+    fn ask<T: 'static>(
+        &self,
+        build: impl FnOnce(oneshot::Sender<T>) -> Command,
+        lost: T,
+    ) -> PortFuture<T> {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.commands.send(build(reply)).is_ok();
+        Box::pin(async move {
+            if !sent {
+                return lost;
+            }
+            answer.await.unwrap_or(lost)
+        })
+    }
+
+    /// Tells the worker something that has no answer. A worker that is gone
+    /// holds nothing to act on.
+    fn tell(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    /// Makes a seed, reads the group to ask back and shows the seed once.
+    fn make_and_show(
+        show: &mut dyn FnMut(SeedSheet<'_>),
+    ) -> Result<(PendingIdentity, GroupAsked), SeedFault> {
+        let mut pending = begin_identity().map_err(|error| mapping::reveal_fault(&error))?;
+        let group = GroupAsked::new(pending.confirmation_group()).ok_or(SeedFault::CouldNotMake)?;
+        let shown = pending
+            .expose_for_display(|text| {
+                SeedSheet::new(text).is_some_and(|sheet| {
+                    show(sheet);
+                    true
+                })
+            })
+            .map_err(|error| mapping::reveal_fault(&error))?;
+        if shown {
+            Ok((pending, group))
+        } else {
+            // A text this client cannot lay out is not shown in part.
+            Err(SeedFault::CouldNotMake)
+        }
+    }
+}
+
+impl FirstRunBackend for SdkFirstRunBackend {
+    fn profile_start(&self) -> PortFuture<ProfileStart> {
+        self.ask(Command::ProfileStart, ProfileStart::Unclassified)
+    }
+
+    fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal> {
+        // White space around a pasted address is not part of it.
+        let address = typed.trim();
+        // The library answers with values of the transport; the client keeps
+        // the text it checked and names none of them.
+        linking_code::check_node_address(address)
+            .map(|_transport_values| NodeAddress::checked(address.to_owned()))
+            .map_err(mapping::node_refusal)
+    }
+
+    fn set_password(
+        &self,
+        password: SecretText,
+        choice: LowerTierChoice,
+    ) -> PortFuture<Result<(), ProtectRefusal>> {
+        self.ask(
+            |reply| Command::SetPassword {
+                password,
+                choice,
+                reply,
+            },
+            Err(ProtectRefusal::Unclassified),
+        )
+    }
+
+    fn reveal_seed(&self, show: &mut dyn FnMut(SeedSheet<'_>)) -> Result<GroupAsked, SeedFault> {
+        // A new seed replaces every earlier one, shown or confirmed.
+        self.discard_seed();
+        let (pending, group) = Self::make_and_show(show)?;
+        *self.pending.borrow_mut() = Some(pending);
+        Ok(group)
+    }
+
+    fn confirm_group(&self, answer: SecretText) -> Result<GroupCheck, SeedFault> {
+        let pending = self.pending.borrow_mut().take().ok_or(SeedFault::NoSeed)?;
+        match pending.confirm(answer.as_str()) {
+            Ok(Confirmation::Confirmed(confirmed)) => {
+                self.tell(Command::Confirmed(confirmed));
+                Ok(GroupCheck::Matched)
+            }
+            Ok(Confirmation::WrongAnswer) => Ok(GroupCheck::Mismatch),
+            Err(error) => Err(mapping::confirm_fault(&error)),
+        }
+    }
+
+    fn discard_seed(&self) {
+        self.pending.borrow_mut().take();
+        self.tell(Command::DiscardConfirmed);
+    }
+
+    fn create_profile(&self, choice: LowerTierChoice) -> PortFuture<Result<Tier, CreateFault>> {
+        self.ask(
+            |reply| Command::CreateProfile { choice, reply },
+            Err(CreateFault::Unclassified),
+        )
+    }
+
+    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFault>> {
+        let node = node.text().to_owned();
+        self.ask(
+            |reply| Command::Publish { node, reply },
+            Err(PublishFault::Unclassified),
+        )
+    }
+
+    fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
+        let answer = self.ask(Command::OpenSession, Err(SessionFault::Unclassified));
+        Box::pin(async move { answer.await.map(AccountNumber::new) })
+    }
+
+    fn publish_display_name(&self, name: &DisplayName) -> PortFuture<Result<(), NamesFault>> {
+        let name = name.text().to_owned();
+        self.ask(
+            |reply| Command::PublishDisplayName { name, reply },
+            Err(NamesFault::Unclassified),
+        )
+    }
+
+    fn publish_username(
+        &self,
+        name: &UsernameText,
+        findable: Findability,
+    ) -> PortFuture<Result<(), NamesFault>> {
+        let name = name.text().to_owned();
+        self.ask(
+            |reply| Command::PublishUsername {
+                name,
+                findable,
+                reply,
+            },
+            Err(NamesFault::Unclassified),
+        )
+    }
+
+    fn close_session(&self) -> PortFuture<()> {
+        self.ask(Command::CloseSession, ())
+    }
+
+    fn open_app(&self) -> PortFuture<Result<(), OpenAppFault>> {
+        self.ask(Command::HandOver, Err(OpenAppFault::Unclassified))
+    }
+
+    fn cancel(&self) -> PortFuture<()> {
+        self.pending.borrow_mut().take();
+        self.ask(Command::Cancel, ())
+    }
+}
+
+#[cfg(test)]
+mod tests;

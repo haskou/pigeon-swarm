@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Where a secret goes. A planted password, a planted group and the planted
+//! seed of the scripted backend are followed through the page: each reaches
+//! the one call of the port that takes it, once, and is found nowhere else:
+//! not in the model, not in the markup, not in a later draw.
+
+use dioxus::html::SerializedClipboardData;
+
+use super::{Run, check, every_state, gate, protect, with_node};
+use crate::driver::Carried;
+use crate::model::first_run::{
+    CheckNotes, MismatchStep, ProtectNotice, SeedGate, SeedHistory, SeedShown, Stage,
+};
+use crate::port::doubles::{Call, Script, group};
+use crate::port::first_run::{GroupCheck, LowerTierChoice, ProtectRefusal, SeedFault};
+use crate::screens::first_run::handlers::Control;
+use crate::screens::first_run::seed_slot::SeedSlot;
+use crate::screens::first_run::{BackendHandle, FLOW_ROOT, Job};
+use crate::secret::{PasswordEntry, SecretText};
+use crate::test_probes::implements;
+
+/// A planted password. No text of the client holds these words.
+const PASSWORD: &str = "planted-kestrel-harbour-nine";
+
+/// A second planted password.
+const OTHER_PASSWORD: &str = "planted-walrus-lantern-four";
+
+/// A planted group: four letters or digits that no text of the client holds.
+const ANSWER: &str = "Zq7J";
+
+/// The two fields of the protect form, with `password` and `repeat`.
+fn fields<'a>(password: &'a str, repeat: &'a str) -> [(&'static str, &'a str); 2] {
+    [("password", password), ("password-repeat", repeat)]
+}
+
+/// A script that changes one answer of the walk in which every call succeeds.
+fn script(change: impl FnOnce(&mut Script)) -> Script {
+    let mut script = Script::all_good();
+    change(&mut script);
+    script
+}
+
+/// Checks that `secret` is in no place of the UI a person or a log could read.
+fn assert_nowhere(run: &Run, secret: &str) {
+    let html = run.html();
+    assert!(!html.contains(secret), "{secret} is in the page: {html}");
+    let model = format!("{:?}", run.model());
+    assert!(!model.contains(secret), "{secret} is in the model: {model}");
+}
+
+/// The 16 groups of the planted seed of the scripted backend.
+fn planted_groups() -> Vec<String> {
+    "abcdefghijklmnop"
+        .chars()
+        .map(|letter| letter.to_string().repeat(4))
+        .collect()
+}
+
+/// Checks that no group of the planted seed is in `text`.
+fn assert_no_seed(text: &str) {
+    for group in planted_groups() {
+        assert!(!text.contains(&group), "the group {group} is in {text}");
+    }
+}
+
+// ---- the password ------------------------------------------------------------------
+
+#[test]
+fn the_password_reaches_the_backend_once_and_is_nowhere_else() {
+    let mut run = Run::at(protect(None), with_node());
+    assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, PASSWORD)));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SetPassword(
+            PASSWORD.to_owned(),
+            LowerTierChoice::FollowSelection
+        )]
+    );
+    assert_eq!(run.stage(), gate());
+    assert_nowhere(&run, PASSWORD);
+    // A later draw brings nothing back.
+    let edits = format!("{:?}", run.page.redraw());
+    assert!(!edits.contains(PASSWORD), "{edits}");
+}
+
+#[test]
+fn two_passwords_that_differ_reach_nothing() {
+    let mut run = Run::at(protect(None), with_node());
+    assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, OTHER_PASSWORD)));
+    assert_eq!(run.backend.calls(), []);
+    assert_eq!(run.stage(), protect(Some(ProtectNotice::Mismatch)));
+    assert_nowhere(&run, PASSWORD);
+    assert_nowhere(&run, OTHER_PASSWORD);
+}
+
+#[test]
+fn a_form_without_its_fields_sends_no_password() {
+    // A submit that names no field is two empty passwords: they are equal, and
+    // the backend, which owns the rules of a password, is the one to refuse.
+    let mut run = Run::with(
+        protect(None),
+        with_node(),
+        script(|script| script.password = Err(ProtectRefusal::PasswordRefused)),
+    );
+    assert!(run.submit(Control::ProtectContinue, &[]));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SetPassword(
+            String::new(),
+            LowerTierChoice::FollowSelection
+        )]
+    );
+    assert_eq!(
+        run.stage(),
+        protect(Some(ProtectNotice::Refused(
+            ProtectRefusal::PasswordRefused
+        )))
+    );
+}
+
+#[test]
+fn a_password_with_a_space_at_an_end_is_held_back_once_and_then_sent_as_typed() {
+    let spaced = format!(" {PASSWORD} ");
+    let mut run = Run::at(protect(None), with_node());
+    assert!(run.submit(Control::ProtectContinue, &fields(&spaced, &spaced)));
+    assert_eq!(run.backend.calls(), []);
+    assert_eq!(run.stage(), protect(Some(ProtectNotice::EdgeSpace)));
+    assert_nowhere(&run, PASSWORD);
+    assert!(run.submit(Control::ProtectContinue, &fields(&spaced, &spaced)));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SetPassword(spaced, LowerTierChoice::FollowSelection)]
+    );
+}
+
+#[test]
+fn a_refused_password_is_not_kept_and_the_next_submit_sends_the_new_one() {
+    let mut run = Run::with(
+        protect(None),
+        with_node(),
+        script(|script| script.password = Err(ProtectRefusal::PasswordRefused)),
+    );
+    assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, PASSWORD)));
+    assert_eq!(
+        run.stage(),
+        protect(Some(ProtectNotice::Refused(
+            ProtectRefusal::PasswordRefused
+        )))
+    );
+    assert_nowhere(&run, PASSWORD);
+    run.backend.rewrite(|script| script.password = Ok(()));
+    assert!(run.submit(
+        Control::ProtectContinue,
+        &fields(OTHER_PASSWORD, OTHER_PASSWORD)
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::SetPassword(PASSWORD.to_owned(), LowerTierChoice::FollowSelection),
+            Call::SetPassword(OTHER_PASSWORD.to_owned(), LowerTierChoice::FollowSelection),
+        ]
+    );
+    assert_eq!(run.stage(), gate());
+    assert_nowhere(&run, OTHER_PASSWORD);
+}
+
+#[test]
+fn every_submit_of_the_password_form_replaces_the_form() {
+    // Taken or refused, a submit gives a new form with empty fields: the key
+    // of the form moves, so the page drops the old one and what it held.
+    let mut run = Run::with(
+        protect(None),
+        with_node(),
+        script(|script| script.password = Err(ProtectRefusal::Unclassified)),
+    );
+    let first = run.model().forms();
+    assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, OTHER_PASSWORD)));
+    let second = run.model().forms();
+    assert_ne!(second, first);
+    assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, PASSWORD)));
+    let third = run.model().forms();
+    assert_ne!(third, second);
+    assert_ne!(third, first);
+    // The new form is a new element: the page set its id again each time.
+    assert!(run.page.shows_id(Control::ProtectContinue.form()));
+    assert_nowhere(&run, PASSWORD);
+}
+
+#[test]
+fn show_and_hide_carry_nothing_to_the_backend() {
+    let mut run = Run::at(protect(None), with_node());
+    run.page.toggle("Show password");
+    run.page.toggle("Show repeated password");
+    run.page.toggle("Show password");
+    assert_eq!(run.backend.calls(), []);
+    let mut run = Run::at(check(), with_node());
+    run.page.toggle("Show group");
+    assert_eq!(run.backend.calls(), []);
+}
+
+// ---- the typed group ---------------------------------------------------------------
+
+#[test]
+fn the_typed_group_reaches_the_backend_once_and_is_nowhere_else() {
+    let mut run = Run::at(check(), with_node());
+    assert!(run.submit(Control::CheckSubmit, &[("group-answer", ANSWER)]));
+    assert_eq!(
+        run.backend
+            .count(|call| matches!(call, Call::ConfirmGroup(_))),
+        1
+    );
+    assert_eq!(
+        run.backend.calls()[0],
+        Call::ConfirmGroup(ANSWER.to_owned())
+    );
+    assert!(matches!(run.stage(), Stage::Names(_)), "{:?}", run.stage());
+    assert_nowhere(&run, ANSWER);
+}
+
+#[test]
+fn a_group_of_the_wrong_shape_is_not_checked_and_costs_no_seed() {
+    for typed in [
+        "",
+        "abc",
+        "abcde",
+        "ab c",
+        "ab-d",
+        " abc",
+        "abcd ",
+        "ab\u{e9}",
+        "\u{e9}\u{e9}",
+    ] {
+        let mut run = Run::at(check(), with_node());
+        let first = run.model().forms();
+        assert!(run.submit(Control::CheckSubmit, &[("group-answer", typed)]));
+        assert_eq!(run.backend.calls(), [], "{typed:?}");
+        assert_eq!(
+            run.stage(),
+            Stage::CheckNotes(CheckNotes {
+                group: group(7),
+                malformed: true,
+                reveal: false,
+            }),
+            "{typed:?}"
+        );
+        // The form is new all the same: the wrong text is not kept in a field.
+        assert_ne!(run.model().forms(), first, "{typed:?}");
+        assert_eq!(
+            run.session().seed_history(),
+            SeedHistory::First,
+            "{typed:?}"
+        );
+    }
+    // A submit that names no field is an empty answer.
+    let mut run = Run::at(check(), with_node());
+    assert!(run.submit(Control::CheckSubmit, &[]));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn a_group_that_does_not_match_discards_the_seed_and_creates_nothing() {
+    let mut run = Run::with(
+        check(),
+        with_node(),
+        script(|script| script.confirm = Ok(GroupCheck::Mismatch)),
+    );
+    assert!(run.submit(Control::CheckSubmit, &[("group-answer", ANSWER)]));
+    assert_eq!(run.backend.calls(), [Call::ConfirmGroup(ANSWER.to_owned())]);
+    assert_eq!(run.stage(), Stage::Mismatch(MismatchStep::Shown));
+    assert_eq!(run.session().seed_history(), SeedHistory::Discarded);
+    assert_nowhere(&run, ANSWER);
+}
+
+#[test]
+fn a_fault_of_the_check_leads_back_to_the_gate_and_creates_nothing() {
+    for fault in super::SEED_FAULTS {
+        let mut run = Run::with(
+            check(),
+            with_node(),
+            script(|script| script.confirm = Err(fault)),
+        );
+        assert!(run.submit(Control::CheckSubmit, &[("group-answer", ANSWER)]));
+        assert_eq!(run.backend.calls(), [Call::ConfirmGroup(ANSWER.to_owned())]);
+        assert_eq!(
+            run.stage(),
+            Stage::SeedGate(SeedGate::Idle { fault: Some(fault) })
+        );
+        assert_nowhere(&run, ANSWER);
+    }
+}
+
+#[test]
+fn nothing_but_a_matched_group_makes_the_profile() {
+    // Every control of every state but the check is pressed: none of them
+    // reaches the creation.
+    for (name, stage, session) in super::every_state() {
+        if matches!(stage, Stage::CheckNotes(_)) {
+            continue;
+        }
+        for control in Control::ALL {
+            let mut run = Run::at(stage.clone(), session.clone());
+            if !run.page.shows_id(control.form()) {
+                continue;
+            }
+            run.submit(
+                control,
+                &[
+                    ("group-answer", ANSWER),
+                    ("written-down", "yes"),
+                    ("node-address", "/typed"),
+                ],
+            );
+            assert_eq!(
+                run.backend
+                    .count(|call| matches!(call, Call::CreateProfile(_))),
+                0,
+                "{name}: {control:?}"
+            );
+        }
+    }
+}
+
+// ---- the seed ----------------------------------------------------------------------
+
+#[test]
+fn the_gate_shows_no_seed_and_asks_the_backend_for_none() {
+    let run = Run::at(gate(), with_node());
+    assert_no_seed(&run.html());
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn the_seed_is_asked_for_once_by_show_my_seed_and_never_by_a_draw() {
+    let mut run = Run::with_seed_shown(with_node());
+    let reveals = |run: &Run| run.backend.count(|call| matches!(call, Call::RevealSeed));
+    assert_eq!(reveals(&run), 1);
+    // A later draw asks for no seed and sends no seed text to the page again.
+    for _ in 0..3 {
+        let edits = format!("{:?}", run.page.redraw());
+        assert_no_seed(&edits);
+    }
+    assert_eq!(reveals(&run), 1);
+    assert!(run.html().contains(">gggg</span>"));
+    // Neither does a Continue without the tick, or the question and its "Keep going".
+    assert!(run.submit(Control::SeedContinue, &[]));
+    assert!(run.press(Control::SeedShownCancel));
+    assert!(run.press(Control::SeedShownKeepGoing));
+    assert_eq!(reveals(&run), 1);
+    assert!(run.html().contains(">gggg</span>"));
+    assert_eq!(run.backend.calls(), [Call::RevealSeed]);
+}
+
+#[test]
+fn no_character_of_the_seed_reaches_the_model() {
+    let run = Run::with_seed_shown(with_node());
+    let model = format!("{:?}", run.model());
+    assert_no_seed(&model);
+    // The model knows which group will be asked back, and that is all.
+    assert_eq!(
+        run.stage(),
+        Stage::SeedShown(SeedShown::Shown {
+            group: group(7),
+            new_seed: false,
+        })
+    );
+}
+
+#[test]
+fn the_seed_leaves_the_page_when_its_screen_is_left() {
+    // On to the check.
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.submit(Control::SeedContinue, &[("written-down", "yes")]));
+    assert_eq!(run.stage(), check());
+    assert_no_seed(&run.html());
+    for _ in 0..2 {
+        assert_no_seed(&format!("{:?}", run.page.redraw()));
+    }
+    // Out of the setup.
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.press(Control::SeedShownCancel));
+    assert!(run.press(Control::SeedShownStop));
+    assert_no_seed(&run.html());
+    // The next gate shows none either, until Show is pressed again.
+    assert!(run.press(Control::WelcomeCreate));
+    assert_no_seed(&run.html());
+}
+
+#[test]
+fn a_new_seed_is_a_new_call_and_replaces_the_one_before() {
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.submit(Control::SeedContinue, &[("written-down", "yes")]));
+    assert!(run.press(Control::CheckStartAgain));
+    assert_no_seed(&run.html());
+    // The backend hands out another text for the second seed.
+    run.backend.rewrite(|script| {
+        script.seed_text = "qqqqx".repeat(16);
+        script.reveal = Ok(group(2));
+    });
+    assert!(run.press(Control::SeedShow));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::RevealSeed, Call::DiscardSeed, Call::RevealSeed]
+    );
+    let html = run.html();
+    assert_no_seed(&html);
+    assert_eq!(html.matches(">qqqq</span>").count(), 16, "{html}");
+    assert_eq!(
+        run.stage(),
+        Stage::SeedShown(SeedShown::Shown {
+            group: group(2),
+            new_seed: true,
+        })
+    );
+}
+
+#[test]
+fn a_seed_that_could_not_be_made_shows_nothing() {
+    for fault in super::SEED_FAULTS {
+        let mut run = Run::with(
+            gate(),
+            with_node(),
+            script(|script| script.reveal = Err(fault)),
+        );
+        assert!(run.press(Control::SeedShow));
+        assert_eq!(run.backend.calls(), [Call::RevealSeed]);
+        assert_eq!(
+            run.stage(),
+            Stage::SeedGate(SeedGate::Idle { fault: Some(fault) })
+        );
+        assert_no_seed(&run.html());
+    }
+}
+
+#[test]
+fn a_seed_text_of_the_wrong_form_shows_nothing() {
+    let mut run = Run::with(
+        gate(),
+        with_node(),
+        script(|script| script.seed_text = "not a seed".to_owned()),
+    );
+    assert!(run.press(Control::SeedShow));
+    assert_eq!(
+        run.stage(),
+        Stage::SeedGate(SeedGate::Idle {
+            fault: Some(SeedFault::CouldNotMake)
+        })
+    );
+    assert!(!run.html().contains("not a seed"));
+    assert!(!run.html().contains("seed-grid"));
+}
+
+#[test]
+fn copy_and_cut_are_stopped_on_the_whole_seed_screen() {
+    // After Select All the target of a copy is where the selection starts,
+    // which is not the seed: the step line, the title, a form. The one
+    // listener sits around the whole flow, so the target does not matter.
+    for covered in [false, true] {
+        let mut run = Run::with_seed_shown(with_node());
+        if covered {
+            assert!(run.press(Control::SeedShownCancel));
+        }
+        assert_eq!(run.page.listener_count("copy"), 1);
+        assert_eq!(run.page.listener_count("cut"), 1);
+        for kind in ["copy", "cut"] {
+            // On the root of the flow itself.
+            assert!(
+                run.page
+                    .send_to(FLOW_ROOT, kind, SerializedClipboardData {})
+            );
+            // On a form that is outside the seed grid: the event goes up.
+            let outside = if covered {
+                Control::SeedShownStop
+            } else {
+                Control::SeedContinue
+            };
+            assert!(
+                run.page
+                    .send_to(outside.form(), kind, SerializedClipboardData {}),
+                "{kind} on {outside:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_seed_is_text_with_no_listener_and_no_control() {
+    let run = Run::with_seed_shown(with_node());
+    let html = run.html();
+    let grid = html
+        .split("<ol class=\"seed-grid\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</ol>").next())
+        .expect("the seed is on the page");
+    for forbidden in ["<button", "<input", "<a ", "<form", "<details"] {
+        assert!(!grid.contains(forbidden), "{forbidden} in {grid}");
+    }
+}
+
+#[test]
+fn copy_and_cut_are_left_alone_where_no_seed_is_on_screen() {
+    // The account number and the node address are public: the person may
+    // copy them. Only the seed screen stops the two commands for the page.
+    for (name, stage, session) in every_state() {
+        if matches!(stage, Stage::SeedShown(_)) {
+            continue;
+        }
+        let mut run = Run::at(stage, session);
+        for kind in ["copy", "cut"] {
+            assert!(
+                !run.page
+                    .send_to(FLOW_ROOT, kind, SerializedClipboardData {}),
+                "{kind} at {name}"
+            );
+        }
+    }
+}
+
+// ---- the types ---------------------------------------------------------------------
+
+#[test]
+fn what_holds_a_secret_cannot_be_printed_or_copied() {
+    // The control case: the probe sees an implementation that exists.
+    assert!(implements!(String: Clone));
+    assert!(implements!(String: std::fmt::Debug));
+    assert!(!implements!(SecretText: Clone));
+    assert!(!implements!(SecretText: std::fmt::Debug));
+    assert!(!implements!(SecretText: std::fmt::Display));
+    assert!(!implements!(PasswordEntry: Clone));
+    assert!(!implements!(PasswordEntry: std::fmt::Debug));
+    assert!(!implements!(Carried: Clone));
+    assert!(!implements!(Carried: std::fmt::Debug));
+    // What a handler leaves to do carries the secret to the driver.
+    assert!(!implements!(Job: Clone));
+    assert!(!implements!(Job: std::fmt::Debug));
+    // The place of the seed node.
+    assert!(!implements!(SeedSlot: Clone));
+    assert!(!implements!(SeedSlot: std::fmt::Debug));
+    // The pointer to the backend, which has custody of the seed.
+    assert!(!implements!(BackendHandle: std::fmt::Debug));
+}

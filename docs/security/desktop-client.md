@@ -24,8 +24,12 @@ its test is not met.
 **The UI runtime.** The client takes Dioxus 0.7.10 through a patched copy of `dioxus-desktop` 0.7.10, kept in
 `vendor/dioxus-desktop` with a `PIGEON-PATCH.md` that lists every changed line
 ([ADR 0004 section 6, items 5 and 6, and section 7](../adr/0004-crate-graph.md#6-cryptographic-toolkits-below-other-crates);
-decided, not built yet). This page calls it "the copy". The copy removes code, denies navigation by default and sends
-the page changes over the app's own custom protocol, so the client process opens no socket for its UI.
+decided and built; it runs on macOS only after the lift of the native target gate). This page calls it "the copy".
+The copy removes code, denies navigation by default and sends the page changes over the app's own custom protocol, so
+the client process opens no socket for its UI. Two more crates of the runtime are patched with one change each:
+`vendor/dioxus-interpreter-js` wipes the buffers of the edit channel on reset, and `vendor/muda` builds the macOS
+menu icon without a PNG encoder, so no image codec is in the closure of the client; each has its own
+`PIGEON-PATCH.md`.
 
 **What this page binds.** Sections 2 and 3 bind every later change of `apps/client` and of the copy. Section 5
 lists what the design does not protect and what is not decided. A change that needs a channel, a switch or a file
@@ -66,17 +70,26 @@ Tiers T0, T1 and T2 are the key-protection tiers of
 
    **Why:** every window is one more page with the full set of channels of rule 5.
 
-   **Held by:** a wiring test on the launch configuration (one window); a guard rule that bans `new_window` in
-   `apps/client/clippy.toml`.
+   **Held by:** a wiring test on the launch configuration (one window: `the_launch_configuration_opens_that_window`
+   in `apps/client/src/app/tests.rs`, `the_client_launches_one_window` in `apps/client/tests/source_rules.rs`); a
+   guard rule that bans `new_window` in `apps/client/clippy.toml`.
 
 2. **Local content only.** The page loads nothing from the network: no remote script, style sheet, font, image,
    frame, form target or connection, and no name is resolved for it. The only address the page asks is its own
    origin. Two mechanisms hold the rule together: the policy of rule 4, and a request filter that cancels every
    request and navigation that is not the app's own handler or `blob:`
    ([ADR 0017 section 2.6](../adr/0017-image-codec.md#26-the-webview-only-receives-png-generated-by-our-code-ic7)).
-   Not built yet: the filter (open decision 15). The policy alone does not hold the rule: a content security policy
-   has no directive for a DNS prefetch hint, and whether the system webview applies it to a preconnect hint and to
-   WebRTC was not measured.
+   The policy alone does not hold the rule. Measured on WKWebView (macOS 27.2.1, 2026-12-06) under the policy:
+   WebRTC sent STUN datagrams, `link rel=preconnect` opened a TCP connection and `link rel=dns-prefetch` (made by
+   script or rendered from `rsx!`) resolved its host. Built in the copy: an initialization script that runs first
+   (`NO_CONNECTIONS_SCRIPT` in `src/webview.rs`) deletes the WebRTC constructors and `navigator.mediaDevices` and
+   drops a `rel` that holds a resource hint in `setAttribute`, `setAttributeNS` and the `rel` property of a `link`;
+   on macOS the copy also switches WebKit's `LinkPreconnect`, link prefetch, speculation rules, `PeerConnection`,
+   media devices and beacon features off on the built webview (`src/webkit_features.rs`); the index carries
+   `X-DNS-Prefetch-Control: off`. Measured after: no datagram, no connection, no lookup by the webview, and a style
+   sheet link still applies. Not built: the request filter of ADR 0017 (open decision 15); hint markup parsed from
+   text and `relList` are not guarded (no path from the client: `dangerous_inner_html` is banned, the page runs
+   only its two constant scripts). WebKitGTK: not built or measured (the `./dev` image has no GTK).
 
    **Why:** a remote load runs or decodes bytes of an attacker and tells a server the reader's address
    ([threat model section 2.1](threat-model.md#21-network-and-node-attackers)). A name lookup alone tells a
@@ -91,14 +104,11 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    another address. The copy refuses a second load of the app's address, every `http:`, `https:` and `mailto:`
    address and every other scheme. A request for a new window is refused (`wry` opens one only when a handler allows
    it, and none is installed).
-   A download is refused. Not built yet: `wry` 0.53.5 allows every download by default. Its default
-   `download_started_handler` returns true (`WebViewAttributes::default` in `src/lib.rs`) and the file goes to the
-   download directory of the user (`src/wkwebview/download.rs`). On macOS a navigation that the webview marks as a
-   download is not given to the navigation handler, and a response the webview cannot show becomes a download
-   (`src/wkwebview/navigation.rs`). WebKitGTK registers the same default handler (`src/webkitgtk/mod.rs`). The copy
-   does not touch it. So a download would pass this rule, could load a remote address (rule 2) and would write a
-   file outside the profile (rule 25). The copy must install a download handler that returns false (open
-   decision 17).
+   A download is refused. `wry` 0.53.5 allows every download by default (its default `download_started_handler`
+   returns true and the file goes to the download directory of the user). Built in the copy: every webview starts
+   from `locked_attributes` (`src/webview.rs`), whose download handler `refuse_download` returns false for every
+   address. Measured on WKWebView: a click on an `a download` writes nothing to `~/Downloads`. WebKitGTK: not
+   measured (the `./dev` image has no GTK).
 
    **Why:** a navigation replaces the app's page with a page of someone else inside a window the user trusts, and a
    download writes bytes of someone else to the disk.
@@ -106,7 +116,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    **Held by:** a wiring test in the copy that calls the navigation closure with the app's address twice, an address
    whose host only starts like the app's, `http:`, `https:`, `mailto:`, `file:`, `about:` and `javascript:`
    addresses; a wiring test in the copy that the download handler is installed and returns false for the app's own
-   address and for a remote one; a webview run with a planted anchor that carries a `download` attribute, after
+   address and for a remote one (built: `src/webview.rs` tests); a webview run with a planted anchor that carries a `download` attribute, after
    which the download directory holds no new file; a guard rule that bans `Config::with_navigation_handler` in
    `apps/client/clippy.toml`. WKWebView: manual step.
 
@@ -126,7 +136,11 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    - Measured under that policy: the page renders and takes updates; `eval`, a function built from text, an inline
      script element, a text `style` attribute, and a `fetch` and an image of another origin are refused.
    - So a screen styles with classes and a style sheet file, or with named style properties, never with a text
-     `style` attribute.
+     `style` attribute. The only named style properties are a person's colour (PS-1810): `background-color` of an
+     avatar and `color` of the name over a message, each `#` and six hex digits worked out from the account bytes
+     (`apps/client/src/components/user_colour.rs`). Measured under the policy: they apply, and a text `style`
+     attribute in the same run is refused ([webview checks](desktop-client-webview-checks.md)). Held by
+     `assert_only_user_colours` in the render tests and `no_file_writes_a_text_style_attribute`.
 
    The reason of each directive that is not `'none'`:
 
@@ -138,8 +152,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    | `img-src 'self'` | The app's own images. `blob:` joins it only when the client shows an image it encoded itself ([ADR 0017 section 2.6](../adr/0017-image-codec.md#26-the-webview-only-receives-png-generated-by-our-code-ic7); not built yet) |
 
    The client keeps this policy or a stricter one; it never passes a wider one to the runtime. `'self'` is only as
-   narrow as the routes of the custom protocol: while the asset route serves any file (rule 6), `'self'` names every
-   file the user can read.
+   narrow as the routes of the custom protocol: the reserved routes of rule 5 and the closed list of files of rule 6.
 
    **Why:** the policy is the first line against injected markup; the renderer rules of section 2.2 are the second.
 
@@ -167,9 +180,9 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    | `GET /` | process to page | The index page | Constant text of the copy, with the policy header of rule 4. No own-page check. The client passes no custom head and no custom index |
    | `GET /__boot.js`, `GET /__eval.js` | process to page | The two scripts of the page: the interpreter with the edit transport, and the script runner | Constant text of the runtime; no data of the user. No own-page check |
    | `GET /__edits`, header `dioxus-edits-applied` | process to page | Each batch of page changes, so everything the window shows | Own-page check. Replaces the WebSocket of the crates.io release |
-   | `POST /__events`, header `dioxus-data` | page to process | Every DOM event that has a listener, with its data: the value of the field, the values of the enclosing form, the key | Own-page check |
+   | `POST /__events`, header `dioxus-event: body` | page to process | Every DOM event that has a listener, in the request body: for a form event the values of the enclosing form as hex text, for other events no `value` or `values` | Own-page check; the copy parses form events itself into wiped buffers |
    | `/<name>/...` of a registered asset handler | page to process | Whatever a component registered with `use_asset_handler` | The client registers none |
-   | Any other path | process to page | A file, read by `dioxus_asset_resolver::native::serve_asset` | Rule 6 |
+   | Any other path | process to page | A file of the closed list of `Config::with_embedded_assets`, or 404 | Rule 6 |
    | A protocol added with `Config::with_custom_protocol` or `with_asynchronous_custom_protocol` | both | Anything | The client adds none |
 
    Messages of the `wry` message channel (`window.ipc.postMessage`, a JSON object with `method` and `params`):
@@ -186,9 +199,9 @@ Tiers T0, T1 and T2 are the key-protection tiers of
 
    | Call | Direction | Rule |
    |---|---|---|
-   | `evaluate_script` (`src/query.rs` of the copy): element focus, scroll and size, `document::eval`, and the `document` head components | process to page | Constant script text only (rule 11). It builds a function from text in the page, which the policy of rule 4 forbids (open decision 2) |
-   | The `wry` webview itself, the public field `DesktopService::webview`: `evaluate_script`, `load_url`, `load_html`, `print` | process to page | The client never uses the field, and never calls `DesktopService::print` |
-   | The initialization script that switches the context menu off | process to page | Rule 7 |
+   | `evaluate_script` (`src/query.rs` of the copy): element focus, scroll and size, `document::eval`, and the `document` head components | process to page | Constant script text only (rule 11). The script is the body of a function in the evaluated text; no function is built from text in the page (`query_script`, with a unit test) |
+   | The `wry` webview itself, the field `DesktopService::webview` (`pub(crate)` in the copy): `evaluate_script`, `load_url`, `load_html`, `print` | process to page | Not reachable from the client; the client never calls `DesktopService::print` |
+   | The initialization scripts that take away connections (rule 2) and switch the context menu off | process to page | Rules 2 and 7 |
    | The navigation callback | page to process | Rule 3 |
    | The download callbacks of `wry` | page to system | Rule 3 |
    | The drag-and-drop callback, the file panel and the media-capture answer of `wry` | system to process, page to system | Rule 8 |
@@ -203,61 +216,76 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    custom event handler); a guard rule that bans, in `apps/client/clippy.toml`, `Config::with_custom_protocol`,
    `Config::with_asynchronous_custom_protocol`, `Config::with_custom_head`, `Config::with_custom_index`,
    `Config::with_custom_event_handler`, `use_asset_handler`, `register_asset_handler`, `use_wry_event_handler`,
-   `DesktopService::create_wry_event_handler` and `DesktopService::print`; a guard rule on any use of the field
-   `DesktopService::webview` in `apps/client` (a `clippy.toml` ban cannot name a field; open decision 5).
+   `DesktopService::create_wry_event_handler` and `DesktopService::print`; the field `DesktopService::webview` is
+   `pub(crate)` in the copy (a `clippy.toml` ban cannot name a field), held by
+   `the_wry_webview_is_not_reachable_from_outside_the_copy` (`src/source_rules.rs`).
 
-6. **The asset route serves only the assets shipped with the app.** Every path that is not reserved goes to
-   `dioxus_asset_resolver::native::serve_asset` (`src/protocol.rs` of the copy). The route answers only for a file
-   shipped with the app. It refuses an absolute path of the file system, a path with a `..` component, a
+6. **The asset route serves only the assets shipped with the app.** Every path that is not reserved goes to the
+   asset route (`embedded_asset` in `src/protocol.rs` of the copy). The route answers only for a file shipped with
+   the app. It refuses an absolute path of the file system, a path with a `..` component, a
    percent-encoded form of either and a link that leaves the asset directory, each with 404 and without reading a
    file. Its responses carry no `Access-Control-Allow-Origin` header.
-   Not built yet: version 0.7.10 of the resolver serves any existing absolute path as it is, joins any other path
-   to the bundle directory with no check for `..`, sends `Access-Control-Allow-Origin: *` with every asset and
-   serves a `.js` file as script (`src/native.rs`). The copy removed that header from the index page only. The
-   change of the copy is open decision 3.
+   Built in the copy: the route answers only the files of `Config::with_embedded_assets`, a closed list whose bytes
+   are part of the program (`EmbeddedAsset`), compares the path as written, takes `GET` with no query, opens no
+   file, and sends `X-Content-Type-Options: nosniff` and no `Access-Control-Allow-Origin` (`embedded_asset` in
+   `src/protocol.rs`). The resolver crate is no longer a dependency. The client lists three files (`ASSETS` in
+   `apps/client/src/app.rs`).
 
-   **Why:** until this rule is built, `'self'` in the policy of rule 4 names every file the user can read. One
-   injected `script` element that names a file at a known path would pass `script-src 'self'` and run in the page
-   that holds the channels of rule 5, and `connect-src 'self'` would let it read the profile files through the same
-   route. The policy is no second line until then.
+   **Why:** if the route served any readable file, `'self'` in the policy of rule 4 would name every file the user
+   can read. One injected `script` element that names a file at a known path would pass `script-src 'self'` and run
+   in the page that holds the channels of rule 5, and `connect-src 'self'` would let it read the profile files
+   through the same route.
 
    **Held by:** wiring tests in the copy: a request for `/etc/passwd`, for a file in a temporary directory, for a file
    of the profile directory, for `/assets/../../x`, for the same path with `%2e%2e`, and for a symlink inside the
    asset directory that points outside it each gets 404 and no file is read; a shipped asset gets 200 with no
-   `Access-Control-Allow-Origin` header. A webview run in which a planted `script` element that names a file outside
+   `Access-Control-Allow-Origin` header. Built so far: `only_a_listed_file_is_answered_and_no_path_of_the_filesystem`
+   (`src/protocol.rs`) covers an existing absolute path, `/etc/hosts`, a doubled or trailing slash, a query, another
+   case, a percent-encoded name, a path with `..` and a `POST` (each 404 with an empty body) and a listed file (200,
+   its content type, `nosniff`, no `Access-Control-Allow-Origin`), and
+   `no_file_outside_the_list_is_answered_temp_profile_dot_dot_or_symlink` covers a file in a temporary directory, a
+   file of a profile directory, a symlink to `/etc/hosts`, `../..`, `%2e%2e`, `%2E%2E`, encoded slashes and
+   `/etc/passwd`. The client test `the_page_may_load_three_files_and_no_other`.
+   A webview run in which a planted `script` element that names a file outside
    the bundle does not run. WKWebView: manual step.
 
 7. **The webview shows no context menu.** In no state: on selected message text, on a secret field before and
    after "Show", on the seed view. The copy switches the menu off with an initialization script that cancels the
    `contextmenu` event. It installs the script only when `disable_context_menu` of the configuration is true, and
-   the default is true outside debug builds (`Config::new` in `src/config.rs`; `src/webview.rs`). The client never
-   calls `Config::with_disable_context_menu`. A debug build shows the menu, so daily work does not show a
-   regression of the release build. Not measured: that a release build shows no menu, and which items the system
-   webview offers when it does.
+   the default is true in every profile (`Config::new` in `src/config.rs`; `locked_attributes` in
+   `src/webview.rs`). The client never calls `Config::with_disable_context_menu`. Not measured: a secondary click
+   on the window with real input (needs a person or a granted input tool).
 
    **Why:** the context menu of a system webview acts on selected text and on a field: it can hand the text to
    another program or to a search in the browser, and it can paste, correct and fill a field. The closed list of
    rule 5 names none of these.
 
    **Held by:** a guard rule that bans `Config::with_disable_context_menu` in `apps/client/clippy.toml`; a wiring
-   test in the copy that the release configuration installs the script; a webview run on the release build in which
+   test in the copy that the configuration installs the script (built:
+   `the_default_configuration_has_no_context_menu_and_no_drop_callback`,
+   `the_context_menu_script_is_installed_when_the_configuration_asks`); a webview run on the release build in which
    a secondary click and a control-click on selected message text, on a secret field and on the seed view show no
    menu. WKWebView: manual step.
 
 8. **The page takes no file, no dropped content and no device.** No screen of this milestone renders a file input,
-   takes a dropped file, or asks for a camera or a microphone. Three paths are open by default in the runtime. The
-   copy installs the drag-and-drop callback (`disable_file_drop_handler` is false in `Config::new`), which gives the
-   process the paths of files dragged over the window. `wry` opens its own file panel for a file input that has no
-   listener, and answers "grant" to every media-capture request of the webview
-   (`src/wkwebview/class/wry_web_view_ui_delegate.rs`). Whether the callback is switched off and whether the two
-   `wry` defaults are changed is not decided (open decision 6).
+   takes a dropped file, or asks for a camera or a microphone. Three paths are open by default in the runtime.
+   Decided and built in the copy: the drag-and-drop callback of the configuration is off (`Config::new`), the
+   client bans `Config::with_disable_drag_drop_handler`, and the callback of `locked_attributes` consumes every drop
+   (`consume_drop`), because with no callback `wry` hands the drop to WebKit, which inserts dropped text into a
+   field or loads a dropped file; every drag and drop in the page is refused by `NO_DRAG_SCRIPT` (rule 28). `wry` opens its own file panel for a file input that has
+   no listener (no screen renders one; injected markup cannot reach the page), and answers "grant" to every
+   media-capture request (`src/wkwebview/class/wry_web_view_ui_delegate.rs`): the page has no
+   `navigator.mediaDevices` (rule 2 script, and WebKit's media devices feature off on macOS; measured: absent on
+   `dioxus://`, which is a secure context).
 
    **Why:** each of the three hands the page something from outside the app (a path, a file, a device) on the word
    of a page that may hold injected content.
 
    **Held by:** a render test over every screen and state: the output holds no `input` of type `file`, no anchor with
    an `href`, no `form` with an `action`, no `contenteditable` attribute and no `video` or `audio` element; a wiring
-   test on the launch configuration for the state of the drag-and-drop callback that open decision 6 fixes; a
+   test on the launch configuration that the drag-and-drop callback is off (built:
+   `the_default_configuration_has_no_context_menu_and_no_drop_callback`) and that every webview consumes every
+   drop (built: `every_webview_starts_without_inspector_store_download_or_drop_callback`); a
    release-binary test on the packaged app: its `Info.plist` holds no usage text for the camera or the microphone
    and its signature holds no entitlement for either.
 
@@ -265,14 +293,16 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    `devtools` feature of `wry` or of `dioxus`. The client never enables the `desktop` feature of `dioxus`: it
    switches the default features of `dioxus-desktop` on. In the crates.io release `devtools` is among them; in the
    copy the default set is empty and the feature `devtools` enables nothing, so the ban guards the day the copy
-   goes away (ADR 0004 section 6, item 5). `wry` enables the inspector by default in a build with debug assertions,
-   so a debug build has one and is never distributed.
+   goes away (ADR 0004 section 6, item 5). `wry` enables the inspector by default in a build with debug assertions;
+   the copy sets `devtools = false` in every profile (`locked_attributes`), so a debug build has none either.
 
    **Why:** the inspector reads and rewrites the page, and with it every secret on screen.
 
    **Held by:** a release-binary test: the resolved feature set of the release build holds no `devtools` feature, and
    the release binary does not contain the inspector switch (`developerExtrasEnabled` on macOS, which `wry` compiles
-   only with debug assertions or the feature).
+   only with debug assertions or the feature). Built: `the_build_resolves_no_inspector_feature`
+   (`apps/client/tests/source_rules.rs`) and the wiring test of `locked_attributes`; the string check is a recorded
+   measurement of a release build (`docs/security/desktop-client-webview-checks.md`).
 
 ### 2.2 Untrusted content
 
@@ -345,12 +375,14 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     field is cleared after every submit, also a failed one, and when the screen is left
     ([ADR 0002 section 2.10, R3](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks);
     [client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims), SEC-08 and SEC-11).
-    Undo restores nothing of a cleared value (the Edit menu of rule 29 has an Undo item; what it does after the
-    client clears a field was not measured).
+    Undo restores nothing of a cleared value. Measured on WKWebView (harness of the copy, 2026-12-06): the form is a
+    new element after every submit, as in the client; Undo sent to the webview after the submit leaves the new field
+    empty (control: Undo right after typing removes the typed text, so the action reaches the page).
     Between the focus of a secret field and its submit, no request to `__events` carries a character of the field, a
     key or composed text. The submit carries the value once.
-    What the runtime does today works against this. The page script (`serialize.ts` of `dioxus-interpreter-js`)
-    sends field content with these kinds of event:
+    The page script of the runtime (`serialize.ts` of `dioxus-interpreter-js`) serializes field content with these
+    kinds of event; the copy now sends each event in the request body, removes `value` and `values` from every event
+    that is not a form event, and sends the text of a form event as hex (see rule 5 and section 5.1):
 
     - every keyboard event carries the key;
     - every event that is an `InputEvent` (`input`, and `beforeinput` when an element listens for it) and every
@@ -361,8 +393,10 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     It does so for any element as soon as one element of the page listens for that kind of event, because listeners
     of bubbling events are attached to the root (`core.ts`). One key listener anywhere on a screen with a secret
     field (a shortcut, Enter to submit, Escape to close) would send a 64-character seed as 64 requests of one key
-    each. The field component that meets this rule is not designed, and the closed list of events that a screen with
-    a secret field may send (for example the click on "Show") is part of that design (open decision 7).
+    each. The field component that meets this rule is built (`components/secret_field.rs`: no value held, no key or
+    input listener), and the whole client may listen only for submit, toggle, copy and cut
+    (`the_client_listens_only_for_submit_toggle_copy_and_cut` in `apps/client/tests/source_rules.rs`; open
+    decision 7).
 
     **Why:** every crossing leaves copies of the secret in buffers that are not wiped (section 5.1), and each piece
     can reach the request dump of rule 33.
@@ -372,12 +406,13 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     It lists every request to `__events` between focus and submit and compares the list with the closed list of open
     decision 7. No request before the submit holds a single planted character in a header or in the body, and
     exactly one request, the submit, holds the value. Then it submits and uses Undo: the field stays empty.
-    WKWebView: manual step.
+    Measured on WKWebView: one request to `__events` between focus and submit, the submit; it holds the planted
+    text only as hex in the body, no header holds it, and the handler gets the exact text; Undo as above.
 
 16. **The attributes of a secret field.** Every secret field (password, repeated password, restore seed, seed
     group answer, confirmation password) is masked by default with `type=password`, and "Show" is an explicit
     action. Before and after "Show" it carries `autocomplete` off, `autocapitalize` none, `autocorrect` off,
-    `spellcheck` false and the opt-outs of password managers
+    `spellcheck` false, `writingsuggestions` false and the opt-outs of password managers
     ([client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims), SEC-34). The field that
     takes the whole seed is one field with these attributes (SEC-51).
 
@@ -393,8 +428,9 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     [ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed)).
     "Not selectable" is behaviour of the webview: a render test sees the attribute or the class and not that Select
     All and Copy leave the seed out, so rule 28 checks it in a webview.
-    While the seed is shown, copies exist that the client cannot wipe. They are a stated residual (section 5.1), not
-    a closed risk.
+    While the seed is shown it is live in the node, in the page and in the helper processes of the webview; the
+    spelling for a screen reader is a wiping buffer of exact size (`spell_group`). Once dropped, every buffer of
+    this process that held it is zeroed (section 5.1); the page and the helpers are not (section 5.1).
 
     **Why:** the one-time display is the only exit of the seed in clear, and the text the UI renders is outside the
     control of the crypto crate.
@@ -465,9 +501,9 @@ not specified (open decision 8).
 ### 2.5 Two instances and the shared key store
 
 22. **One profile directory for each instance.** An instance works on one profile directory, named by a start
-    argument. The name of the argument and the default directory are not specified (open decision 9). The start
-    arguments are a closed list: an unknown or a repeated argument is a typed error, and the process exits before it
-    opens a window, a key store or the profile (rule 36).
+    argument, `--profile-dir <path>` (`apps/client/src/args.rs`). It has no default: a start without it is a typed
+    error. The start arguments are a closed list (that one argument): an unknown or a repeated argument is a typed
+    error, and the process exits before it opens a window, a key store or the profile (rule 36).
 
     **Why:** two accounts on one machine must not share files.
 
@@ -507,13 +543,15 @@ not specified (open decision 8).
     of `wry`, which selects `WKWebsiteDataStore::nonPersistentDataStore` on macOS). The client uses no
     `localStorage`, `sessionStorage`, IndexedDB, cookie, Cache API or service worker, and never calls
     `Config::with_data_directory`. A session changes files in the profile directory and nowhere else.
-    Not built yet: the `Config` of the runtime has no switch for it, and the copy builds the webview itself, so the
-    copy needs one more change (open decision 4).
+    Built in the copy: every webview starts from `locked_attributes` (`src/webview.rs`), which is incognito in
+    every profile. Measured on macOS with a fresh bundle id launched through LaunchServices: no folder under
+    `~/Library/WebKit`, `~/Library/Caches` or `~/Library/HTTPStorages` after the run.
 
     **Why:** a persistent store would write page data, and possibly rendered secrets, outside the encrypted profile
     ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)).
 
-    **Held by:** a wiring test that the webview is built non-persistent; a guard rule that bans
+    **Held by:** a wiring test that the webview is built non-persistent (built: the `locked_attributes` tests of
+    `src/webview.rs`); a guard rule that bans
     `Config::with_data_directory` in `apps/client/clippy.toml`; a release-binary test on the packaged app. It runs
     a session with a planted seed on screen and planted message text and ends with a real quit. It compares the
     files before and after in the user's home, in the per-user cache and temporary directories (the ones
@@ -524,12 +562,16 @@ not specified (open decision 8).
 26. **The window is not restorable and the client keeps no saved window state.** On macOS AppKit can keep
     restoration data for the windows of an app, outside the app's own files. `tao` 0.34.8 never switches restoration
     off for a window and answers yes to `applicationSupportsSecureRestorableState`
-    (`src/platform_impl/macos/app_delegate.rs`); the copy adds nothing. The client switches restoration off for its
+    (`src/platform_impl/macos/app_delegate.rs`). The client switches restoration off for its
     window, and a session leaves no saved state that holds window data.
-    Not built yet, and not measured: whether the window of the client leaves such data and where, whether the data
-    holds a picture of the window while a seed or a chat is shown, and whether window sharing type "none" (rule 36)
-    keeps a picture out. The switch needs one more change of the copy or a call through `pigeon-platform` (open
-    decision 19). SEC-35 of the
+    Built in the copy: `setRestorable: NO` on the window, beside the upstream `setCollectionBehavior`
+    (`src/webview.rs`, held by `the_macos_window_is_not_restorable`), and `ApplePersistenceIgnoreState` pinned in
+    the argument domain at start (`src/input_defaults.rs`). Measured on the bundled harness: `isRestorable` true
+    before, false after; no `Saved Application State` folder written in either run, also with
+    `NSQuitAlwaysKeepsWindows` stored as true. The pin keeps AppKit from reading or writing its persistent state of
+    the app; after a crash, launches without it stopped before the page in four runs and went through in one, and
+    launches with it went through (cause of the stop not established). Not measured: app-switcher snapshots (macOS
+    keeps none on disk as far as read). SEC-35 of the
     [client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims) asks to block
     app-switcher snapshots as well as screen capture.
 
@@ -555,8 +597,15 @@ not specified (open decision 8).
     the webview treats it as ordinary text. So for every secret field, before and after "Show", Cut and Copy (menu
     item or shortcut) and a drag of the selection put no character of the value on the pasteboard or in a drop
     target; on the seed view, Select All and Copy put no seed character on the pasteboard.
-    Not built yet: no handler of the client runs on that path today. How the field and the seed view stop these
-    commands is part of open decision 7.
+    Built: the secret field stops `copy` and `cut` (`components/secret_field.rs`), the whole flow root does while the
+    seed is shown (`screens/first_run.rs`), and the seed text is not selectable (`assets/app.css`). Measured on
+    WKWebView (harness of the copy, actions sent to the webview, with positive controls): Copy and Cut of a revealed
+    secret field put no character on the pasteboard and leave the field as it was; Select All and Copy put the page
+    text but no seed text on the pasteboard, with and without the page guard. Built: every drag is refused at its
+    start and every drop in the page is refused (`NO_DRAG_SCRIPT` in `src/webview.rs` of the copy, capture phase,
+    sends nothing to the process), and every drop on the window is consumed before WebKit sees it
+    (`consume_drop`). Not measured with real input: a drag of a selection out of the window (needs the user's grant
+    of the input tool).
     Paste into a secret field is allowed (SEC-08). What happens to the pasteboard after a seed was pasted is not
     specified (open decision 11).
 
@@ -567,7 +616,7 @@ not specified (open decision 8).
     wiring test that no handler of a secret field writes to the pasteboard; a webview run for each secret field:
     type a planted secret, "Show", Select All, then Copy, Cut and a drag of the selection out of the window, after
     which the pasteboard and the drop target hold no planted text. On the seed view: Select All and Copy, after
-    which the pasteboard holds no seed character. WKWebView: manual step.
+    which the pasteboard holds no seed character. WKWebView: run by the harness, except the drag (manual step).
 
 ### 2.8 The Edit menu on macOS
 
@@ -578,8 +627,11 @@ not specified (open decision 8).
     default menu bar of the runtime (Window and Edit; `default_menu_bar` in `src/menubar.rs` of the copy) or builds
     one with the same Edit items. Cut and Copy exist for ordinary text; on a secret field and on the seed view they
     copy nothing (rule 28), and Undo restores no cleared secret (rule 15). The menu has no icon and no item that
-    opens an inspector, another window or a file. The menu at run time holds the reviewed items and no other. Not
-    measured: whether AppKit adds items of its own to a menu named Edit.
+    opens an inspector, another window or a file. The menu at run time holds the reviewed items and no other.
+    Measured: AppKit added AutoFill, Start Dictation and Emoji & Symbols to the Edit menu; the copy pins the user
+    defaults that take them out in the argument domain at start (`src/input_defaults.rs`), and the menu at run time
+    then holds Undo, Redo, Cut, Copy, Paste and Select All only, also with a stored default that asks for
+    Dictation. Writing Tools was not in the menu on this machine before or after (pinned, not observed).
 
     **Why:** without the menu a user cannot paste a seed and would type 64 characters or give up on recovery.
 
@@ -598,7 +650,12 @@ not specified (open decision 8).
     **Why:** a profile that stays open after the user quit keeps its key in memory and its lock held.
 
     **Held by:** a wiring test that drives the quit path with a test double of the handle (no receive after quit;
-    `close` awaited).
+    `close` awaited). Built: the copy drops every page when the event loop is destroyed (`handle_loop_destroyed`,
+    held by `the_end_of_the_event_loop_drops_every_page`); dropping the page drops the backend
+    (`dropping_the_page_releases_the_backend`), which closes its command channel and then joins the worker thread
+    (`dropping_the_worker_handle_waits_until_the_thread_has_ended`,
+    `the_worker_is_joined_after_its_channel_is_closed`). Measured: a root-context value reports its drop after
+    `terminate:`.
 
 31. **Closing the window: not specified.** What closing the one window does on macOS (quit, or stay running
     with no window) is not decided (open decision 12). Until it is, the default of the runtime applies: closing the
@@ -619,7 +676,8 @@ not specified (open decision 8).
     other programs and is kept.
 
     **Held by:** a guard rule (no system-log crate in the closure of `pigeon-client`, no file writer in its log set-up);
-    a release-binary test that a session creates no log file.
+    a release-binary test that a session creates no log file. Built: `the_client_installs_no_log_sink`
+    (`apps/client/tests/source_rules.rs`: no subscriber, logger or log-file crate in the client).
 
 33. **What a log line may hold.** No password, seed, key or value derived from one, no character of a typed
     secret ([ADR 0001 section 2.7.1, rule 7](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)),
@@ -629,10 +687,16 @@ not specified (open decision 8).
     of `dioxus`, `wry` and `tao` at `warn`, and holds the libraries the client links through the SDK and the libp2p
     adapter at the levels the CLI and the node hold them (`crates/cli/src/logging.rs`,
     `crates/node/src/logging.rs`). The client installs a panic hook that prints no message
-    ([ADR 0028 section 3, item 8](../adr/0028-where-rules-and-ports-live.md#3-consequences); not built yet).
-    One line of the runtime is above the cap: when an event fails to parse, `dioxus-desktop` logs the whole request
-    at `error`, with the header that carries the event data (`try_handle_event` in `src/webview.rs`). It must go or
-    be capped (open decision 14).
+    ([ADR 0028 section 3, item 8](../adr/0028-where-rules-and-ports-live.md#3-consequences); built:
+    `startup::install_panic_hook`, held by `apps/client/tests/panic_hook.rs`).
+    The line of the runtime that logged the whole request when an event failed to parse is gone: the copy logs a
+    constant line and answers 400 (`an_unreadable_event_is_refused_with_constant_text_and_no_log_holds_the_typed_text`
+    in `src/webview.rs`). Until the subscriber is built the client installs none, so every line is dropped
+    (`the_client_installs_no_log_sink` in `apps/client/tests/source_rules.rs`). Measured on macOS: the system log of
+    the app and the WebKit helpers at debug level, during typing, submit, Undo, "Show", Copy and Cut of a planted
+    secret (each action with a passing control; the app's own lines are in the capture), held no planted
+    character, its hex or the seed text, and none of a marker the page wrote with `console.log`, `console.error`
+    and `console.warn`.
 
     **Why:** a log outlives the session and is pasted into bug reports.
 
@@ -678,8 +742,12 @@ not specified (open decision 8).
       [ADR 0008 section 2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware) and
       [section 2.9](../adr/0008-keystore-second-factor.md#29-unlock-modes-header-and-aad-no-silent-downgrade), and
       moves down only by an explicit choice of the user on screen;
-    - switches screen-capture protection off. It is on for the whole window, always (SEC-35). Not built yet: `tao`
-      has the call (`set_content_protection`, window sharing type "none" on macOS; it does nothing on Linux);
+    - switches screen-capture protection off. It is on for the whole window, always (SEC-35). Built: the client's
+      window is built with `with_content_protection(true)` (`window()` in `apps/client/src/app.rs`, held by
+      `the_window_is_kept_out_of_screen_captures_and_has_the_constant_title` and
+      `the_launch_configuration_opens_that_window`), and the client bans `Window::set_content_protection`. On macOS
+      this is window sharing type "none"; on Linux `tao` does nothing (no API keeps a window out of a capture). Not
+      measured: a capture of the window (the capture tool needs a Screen Recording grant by the user);
     - changes how the seed is shown: once, with no copy, export or second display
       ([ADR 0001 section 2.5](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes)).
 
@@ -687,12 +755,22 @@ not specified (open decision 8).
     matters on macOS: AppKit reads pairs of the form `-Key value` on the command line as user defaults that win over
     the stored ones, so an argument the client's parser lets through can change the behaviour of AppKit and of the
     webview without passing any code of the client. The refusal runs before any call of AppKit.
-    Two classes of switch do not pass the client's parser at all, and what they change was not measured (open
-    decision 20): the stored user defaults of the app, which any program of the user can write, and environment
-    variables that a library reads by itself. `wry`, `tao` and `muda` read none, and the copy reads none on macOS.
+    Two classes of switch do not pass the client's parser at all: the stored user defaults of the app, which any
+    program of the user can write (threat model section 2.3), and environment variables that a library reads by
+    itself. `wry`, `tao` and `muda` read none. The copy reads one on macOS, `MallocScribble`, and only the exact value
+    `1` lets the start go on (`scribble_freed_memory`, section 5.1); the reads of `DIOXUS_ALWAYS_ON_TOP`,
+    `DIOXUS_APP_TITLE` and `DIOXUS_SESSION_CACHE_DIR` are removed with the window-state file
+    (`no_file_reads_the_environment_but_the_listed_platform_checks` in `src/source_rules.rs`). Measured stored defaults on
+    the bundled harness: `WebKitDeveloperExtras` leaves the inspector off; `NSQuitAlwaysKeepsWindows` and the Edit
+    menu defaults are overridden by the copy's pins in the argument domain (`src/input_defaults.rs`, rules 26
+    and 29).
     On Linux the copy reads `XDG_SESSION_TYPE` and sets `WEBKIT_DISABLE_DMABUF_RENDERER` and `GDK_BACKEND` for
     WebKitGTK and GDK (`disable_dma_buf` in `src/app.rs`), so those libraries read variables of their own, and the
-    guard below sees only `apps/client`.
+    guard below sees only `apps/client`. The switches of WebKitGTK and GTK that weaken the sandbox or open an
+    inspector stop the start, on every system, as `SSLKEYLOGFILE` does: `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS`,
+    `WEBKIT_INSPECTOR_SERVER`, `WEBKIT_INSPECTOR_HTTP_SERVER`, `WEBKIT_A11Y_BUS_ADDRESS` and `GTK_DEBUG`
+    (`apps/client/src/webview_env.rs`, in `startup::secure_process`; the error names the variable, never its
+    value).
 
     **Why:** a switch that exists will be set, by a user who follows bad advice or by malware that edits a launcher.
 
@@ -714,7 +792,8 @@ not specified (open decision 8).
 
     **Held by:** a release-binary test on the packaged app: its `Info.plist` has no `CFBundleURLTypes`,
     `CFBundleDocumentTypes`, `NSServices` or `NSUserActivityTypes` key; the guard rule of rule 5 (no custom event
-    handler); a wiring test on the launch configuration that the window title is the constant.
+    handler); a wiring test on the launch configuration that the window title is the constant (built:
+    `the_launch_configuration_opens_that_window`).
 
 ## 3. Screen rules
 
@@ -758,35 +837,53 @@ What these rules do not protect against:
   What it does there is part of the lift; the module table of `crates/platform/src/hardening.rs` names the core
   limit only, with no equivalent of the Linux `dumpable` switch. What another process of the same user can read in
   the client process and in the helpers depends on the operating system and was not measured.
-- **Memory of rendered and typed secrets.** While a seed is on screen, and while a secret travels from a field to
-  the process, copies exist in plain buffers that are never wiped: the nodes of the `VirtualDom`, the edit batch
-  (kept until the page acknowledges it), the buffers of `wry`, and the header and the parsed form of an event.
-  Message text on screen is in the same buffers. They can reach swap or a hibernation image
+- **Memory of rendered and typed secrets.** The copy wipes what it holds: the event body `wry` hands over, the
+  parsed form data and each clone of it, and the edit batches are zeroizing buffers (`src/webview.rs`,
+  `src/file_upload.rs`, `src/edits.rs`), and form text crosses as hex so the parser makes no scratch copy. The
+  channel of the interpreter zeroes its whole capacity after each batch (`vendor/dioxus-interpreter-js`). Every
+  other block of this process is zeroed when it is freed: the client's global allocator `WipeOnFree` covers
+  every Rust allocation (the text nodes of the `VirtualDom`, the copy of each edit batch `wry` drops, the blocks
+  `wry` frees while it reads a body stream, growth copies), and on macOS the process starts with `MallocScribble`
+  so the system allocator overwrites the freed Foundation objects of the protocol handler (`NSURLRequest`,
+  `NSData`). Measured on macOS 27.2.1 in a probe of the two modules, with a control: freed blocks of 16 KiB and
+  more kept every planted copy with neither, none with either; the window runs under both (webview checks with
+  their controls). A heap scan of the running client was not done. What stays, and why it cannot be closed by this
+  process: buffers that are live while a seed is shown or a secret is typed (they hold what the window must
+  show or send); Foundation objects while WebKit holds them (immutable, owned by WebKit; writing through them is
+  undefined behaviour); and the memory of the webview helper processes, which this process cannot reach. The
+  Linux equivalent of `MallocScribble` is not built (no WebKitGTK build to verify it; see open decision 1).
+  Message text on screen is in the same buffers. The live ones can reach swap or a hibernation image
   ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)). This is the
   same kind of residue as risk R3 of
   [ADR 0002 section 2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), and wider: R3
   covers the typed password text only. The shown seed is the honest limit of
   [ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed);
   message text is in neither. The wider residue is not accepted in an ADR yet (open decision 18).
-- **Screenshots where capture protection is not available.** Not built anywhere yet. On Linux no mechanism exists
+- **Screenshots where capture protection is not available.** Built on macOS (rule 36); a capture of the window was
+  not measured (needs a Screen Recording grant by the user). On Linux no mechanism exists
   (SEC-35). On macOS the protection must be verified in the packaged app
   ([ADR 0020 section 4.1](../adr/0020-distribution.md#41-macos), proposed). A camera pointed at the screen is never
   stopped.
-- **Window restoration data and app-switcher snapshots on macOS.** Not measured (rule 26).
-- **The pasteboard.** A pasted seed stays where the user copied it from, in the pasteboard and in whatever keeps
-  its history. Until rule 28 is built, Copy and Cut of the Edit menu put the selected value of a revealed secret
-  field on the pasteboard.
-- **The asset route.** Until rule 6 is built, the policy does not stop an injected script that is a file on the
-  machine.
-- **Name lookups and connections outside the policy.** DNS prefetch, preconnect and WebRTC under the policy were not
-  measured, and the request filter is not built (rule 2).
-- **User defaults and environment variables read by AppKit, the system webview and WebKitGTK.** Not measured
-  (rule 36).
+- **Window restoration data and app-switcher snapshots on macOS.** Window not restorable and AppKit persistent
+  state ignored, built and measured (rule 26). App-switcher snapshots: not measured.
+- **The pasteboard.** A pasted seed stays where the user copied it from (open decision 11). A pasteboard history
+  manager is a program of the user (threat model section 2.3); a copy that Universal Clipboard already sent to
+  another device is out of this process's reach. Copy and Cut of a revealed secret field put nothing on the
+  pasteboard (rule 28, measured); a drag is refused and a drop consumed (rule 28, built), not measured with real
+  input.
+- **Name lookups and connections outside the policy.** DNS prefetch, preconnect and WebRTC were measured and are
+  closed on WKWebView by the copy (rule 2). The request filter is not built; WebKitGTK is not measured.
+- **User defaults and environment variables read by AppKit, the system webview and WebKitGTK.** Whoever writes the
+  stored defaults or a launcher's environment is a program of the user (threat model section 2.3). The defaults
+  measured on macOS are pinned or have no effect (rules 26, 29, 36). The environment switches of WebKitGTK and
+  GTK that weaken the sandbox or open an inspector stop the start (rule 36); WebKitGTK is not measured.
 - **WKWebView behaviour that no automated test covers.** Until a driver exists, the webview checks on macOS are
   manual steps.
-- **What the system webview writes to the system log by itself.** Not measured.
-- **Debug builds.** They carry the web inspector and the context menu and write a window-state file. They are never
-  distributed.
+- **What the system webview writes to the system log by itself.** Measured on macOS at debug level during typing,
+  submit, Undo, "Show", Copy and Cut of a planted secret: no line held the planted text, its hex, the seed text or
+  page console text (rule 33). What WebKit's own processes log is theirs; the measurement is the evidence.
+- **Debug builds.** The copy has no path for debug builds only: no inspector, no context menu and no window-state
+  file in any profile (`src/source_rules.rs`, `locked_attributes`).
 
 ### 5.2 Open decisions
 
@@ -794,76 +891,70 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
 
 1. **The exact content security policy.** Needs the same measurement on WebKitGTK (only WKWebView on macOS arm64
    was measured), a review of the default policy of the copy, and the point at which `blob:` joins `img-src`.
-2. **The runtime builds functions from text.** `evaluate_script` wraps each script in a function constructor
-   (`src/query.rs`), and a function built from text was refused under the policy. Needs a measurement of which calls
-   the client uses go that way (element focus, scroll and size; `document::eval`; the `document` head components)
-   and a route for them that needs no evaluation.
-3. **The asset route serves any readable file.** Needs a change of the copy that meets rule 6: how the route knows
-   the shipped assets (a closed list of names built at compile time, or a check of the resolved path against the
-   asset directory), and whether its responses also carry `X-Content-Type-Options: nosniff` (whether the system
-   webview honours that header on a custom protocol was not measured).
-4. **The non-persistent data store.** Needs a change of the copy: the webview is built there.
+2. **The runtime builds functions from text.** Decided and built: the copy makes the script the body of a function
+   in the evaluated text, and no function constructor is used (`query_script` in `src/query.rs`, with a unit test);
+   measured with `get_client_rect` under the policy.
+3. **The asset route.** Decided and built: a closed list of files compiled into the program, and every answer
+   carries `X-Content-Type-Options: nosniff` (rule 6). Whether the system webview honours that header on a custom
+   protocol was not measured; the content type of each file comes from the closed list.
+4. **The non-persistent data store.** Decided and built in the copy (rule 25).
 5. **The list of changes of the copy.** ADR 0004 section 6, item 5 names three changes (code removed, navigation
    denied by default, no socket for the edits) and the own-page check of the edit route. Every further change needs
-   its line there and in `PIGEON-PATCH.md`: the policy header and the scripts as files, the own-page check on
-   `__events` and on the message channel, the download handler of entry 17, the window restoration switch of
-   entry 19 if it goes into the copy, and the changes of entries 3 and 4. Needs a decision whether the copy also
-   removes what the client must never use, so that a guard is not the only holder: the public field
-   `DesktopService::webview`, `DesktopService::print`, `Config::with_disable_context_menu`,
-   `Config::with_custom_head`, `Config::with_custom_index` and `Config::with_data_directory`. On Linux the webview
+   its line there and in `PIGEON-PATCH.md` (each change of the copy has its line in `PIGEON-PATCH.md`). Decided:
+   the field `DesktopService::webview` is `pub(crate)` (no ban can name a field); `DesktopService::print`,
+   `Config::with_disable_context_menu`, `Config::with_custom_head`, `Config::with_custom_index` and
+   `Config::with_data_directory` stay public and are banned in `apps/client/clippy.toml`. On Linux the webview
    gives the message handler the address of the main frame, so the check on messages holds there only while the
    page has no frame of another origin; needs a decision whether that is enough.
-6. **Drag and drop, the file panel and the media-capture answer.** Needs a decision to switch the drag-and-drop
-   callback off until a screen takes a dropped file (`Config::with_disable_drag_drop_handler(true)`), with a
-   measurement of what the webview then does with a file dropped on the window, and whether the `wry` defaults for
-   the file panel and the permission answer are acceptable or must be changed.
-7. **The secret field.** Needs a design of a field whose value reaches the process once: the closed list of events
-   a screen with a secret field may listen for and send, where the "Show" control sits, and how the screen knows
-   the shape of the answer (SEC-06 enables a button on exactly four characters; SEC-11 flags a leading or trailing
-   space) without the value on every key. The same design says how a secret field stops Cut, Copy and a drag of
-   its value before and after "Show", how the seed view stays out of Select All and Copy, whether the copy drops an
-   event of a secret field that is not the submit before it parses it, and what Undo does after a clear. Needs the
-   measurements of rules 15 and 28 in both webviews.
-8. **The settings file.** Needs the location for each operating system, the file name, the format, the name of
+6. **Drag and drop, the file panel and the media-capture answer.** Decided and built (rule 8): the drag-and-drop
+   callback of the configuration is off and banned in the client, and the copy's own callback consumes every drop
+   before WebKit sees it (`consume_drop`); the page has no media devices. Not measured with real input: a file
+   dropped on the window (needs the user's grant of the input tool).
+7. **The secret field.** Designed and built (`components/secret_field.rs`, `screens/first_run/handlers.rs`,
+   `screens/first_run/forms.rs`; listener rule in `apps/client/tests/source_rules.rs`); the copy parses only form
+   events itself and strips field values from every other event (rule 5). Measured on WKWebView: rules 15 and 28,
+   except a drag of a selection. Not measured: WebKitGTK.
+8. **The settings file.** No file is read today: the client bans every read of a file (`std::fs::read`,
+   `read_to_string`, `read_dir`, `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form
+   and read bans of `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
+   Needs the location for each operating system, the file name, the format, the name of
    every key, the upper end of the re-check interval, a limit on the number of node addresses, and whether the
    client writes the file or only reads it. ADR 0002 section 2.5.1 says the unlock budget is "a value in the
    validated configuration file" and names no file, format or key; that ADR needs the amendment once these are
    decided.
-9. **The profile directory.** Needs the name of the start argument, the default directory for each operating
-   system and the closed list of every other start argument.
+9. **The profile directory.** Decided and built: the argument `--profile-dir <path>`, no default directory, and
+   no other start argument (rule 22; tests in `apps/client/src/args/tests.rs`).
 10. **T1 on macOS.** Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two
     profiles share the store.
-11. **The pasteboard after a seed paste, and the Edit menu at run time.** Needs a decision whether the client
-    clears the pasteboard, and the stated limits (synchronised pasteboards, pasteboard managers). Needs a
-    measurement of the items AppKit adds to the Edit menu, and a decision for each.
+11. **The pasteboard after a seed paste, and the Edit menu at run time.** This process can clear the general
+    pasteboard after a paste into the seed field, guarded by its change count so a later copy of the user is never
+    removed; that changes the user's clipboard, so it needs the user's decision on that trade-off only. Pasteboard
+    history managers are programs of the user (threat model section 2.3); a copy Universal Clipboard already sent
+    is out of reach. The Edit menu part is measured and built (rule 29).
 12. **Closing the last window on macOS.** Needs a product decision: quit, or stay running.
 13. **Idle auto-lock.** Needs a product decision: whether, after how long, and what happens to work in progress.
-14. **Log lines of the runtime.** Needs the removal or the cap of the request dump in `try_handle_event`, the list
-    of capped targets for the client, whether the client reads `RUST_LOG` at all, and a measurement of what the
-    system webview logs by itself.
+14. **Log lines of the runtime.** The request dump is gone and the system log was measured (rule 33). Needs the
+    list of capped targets for the client and whether the client reads `RUST_LOG` at all, with the subscriber.
 15. **The request filter of ADR 0017 section 2.6.** That section asks desktop builds for a filter that cancels
     every request that is not the app's handler or `blob:`. The copy has the navigation handler only. Needs a
-    decision how the filter is built. An amendment that the policy alone holds the rule is not an option until
-    DNS prefetch, preconnect and WebRTC are measured under the policy in WKWebView and WebKitGTK.
-16. **Webview checks on macOS.** Needs a list of the manual steps (rules 3, 4, 6, 7, 15, 28 and 29) and where their
-    results are recorded.
-17. **Downloads.** Needs a change of the copy that installs a download handler which returns false, and a
-    measurement that an anchor with a `download` attribute and a response the webview cannot show then write no
-    file and load no remote address, in WKWebView and WebKitGTK.
+    decision how the filter is built. Measured on WKWebView: the policy alone does not hold the rule (rule 2); the
+    copy closes the paths found. WebKitGTK is not measured.
+16. **Webview checks on macOS.** Decided: the list and the results are in
+    [desktop-client-webview-checks.md](desktop-client-webview-checks.md).
+17. **Downloads.** Decided and built (rule 3); measured on WKWebView. WebKitGTK is not measured.
 18. **The memory residue of the UI is not accepted in an ADR.** R3 of ADR 0002 section 2.10 covers the typed
     password text, and ADR 0001 section 2.5.1 states the limit for the shown seed. Neither covers a typed seed in
     the buffers of the UI runtime and of the webview helper processes, or message text. Needs an ADR amendment that
     states the wider residue and accepts it or asks for more.
-19. **Window restoration on macOS.** Needs a measurement of what a session of the packaged app leaves as saved
-    application state and whether it holds a picture of the window, and the place of the switch: one more change of
-    the copy, or a call through `pigeon-platform` (`apps/client` holds no `unsafe` and no platform `cfg`).
-20. **User defaults and library environment variables.** Needs a measurement of which user defaults of the app
-    change the behaviour of AppKit and of WKWebView (window restoration and the inspector first), which of them the
-    client pins at start, and which environment variables of WebKitGTK change the sandbox or the inspector in a
-    release build.
+19. **Window restoration on macOS.** Decided and built in the copy, measured on a bundled build (rule 26). The
+    packaged app repeats the check (entry 21).
+20. **User defaults and library environment variables.** macOS measured and pinned (rule 36). The WebKitGTK and
+    GTK variables that change the sandbox or the inspector stop the start (rule 36; list from the WebKitGTK
+    sources). Needs the WebKitGTK run of open decision 1 to confirm no other variable does in a release build.
 21. **The packaged app.** The release-binary tests of rules 8, 25, 26 and 37 need the packaged app: its bundle
     identifier, its `Info.plist` and its signature. ADR 0020 section 4.1 is proposed and the macOS build of this
     milestone is a local build, not a release (ADR 0004 section 13.5). Needs the place where the bundle is
     described and where these tests run.
-22. **What the app shows outside its window.** Needs a product decision on the window title and on system
-    notifications: whether the client posts any, and what text they may hold.
+22. **What the app shows outside its window.** Today the window title is a constant (held by
+    `the_launch_configuration_opens_that_window`) and the client posts no notification. Needs a product decision on
+    system notifications: whether the client posts any, and what text they may hold.

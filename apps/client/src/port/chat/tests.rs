@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The value types of the chat port: a stray `{:?}` prints no name, no
+//! message, no username and no account.
+
+use super::{
+    AccountHex, AccountKey, CardText, ContactName, Findable, GROUP_DIGITS, Me, MessageText,
+    NUMBER_GROUPS, PastedCard, SafetyNumber, SearchText, TypedNumber,
+};
+
+/// A text that must never come out of a `Debug`.
+const PLANTED: &str = "planted-secret-words";
+
+#[test]
+fn the_debug_of_a_message_prints_its_length_only() {
+    let shown = format!("{:?}", MessageText::new(PLANTED.to_owned()));
+    assert!(!shown.contains(PLANTED), "{shown}");
+    assert!(shown.contains(&PLANTED.len().to_string()), "{shown}");
+}
+
+#[test]
+fn the_debug_of_a_name_prints_its_length_only() {
+    for name in [
+        ContactName::chosen(PLANTED.to_owned()),
+        ContactName::unnamed(PLANTED.to_owned()),
+    ] {
+        let shown = format!("{name:?}");
+        assert!(!shown.contains(PLANTED), "{shown}");
+        assert!(shown.contains(&PLANTED.len().to_string()), "{shown}");
+    }
+}
+
+#[test]
+fn the_debug_of_the_own_person_prints_no_name_and_no_username() {
+    let me = Me {
+        account: AccountKey::new([0xAB; 32]),
+        name: Some(ContactName::chosen(PLANTED.to_owned())),
+        username: Some(format!("{PLANTED}-user")),
+        findable: Findable::ByName,
+    };
+    let shown = format!("{me:?}");
+    assert!(!shown.contains(PLANTED), "{shown}");
+}
+
+#[test]
+fn the_debug_of_an_account_prints_no_byte_and_no_digit() {
+    let key = AccountKey::new([0xAB; 32]);
+    let shown = format!("{key:?}");
+    assert!(!shown.contains("171"), "{shown}");
+    assert!(!shown.to_lowercase().contains("ab"), "{shown}");
+    let hex = AccountHex::new("ab".repeat(32));
+    let shown = format!("{hex:?}");
+    assert!(!shown.contains("abab"), "{shown}");
+}
+
+#[test]
+fn a_name_says_whether_the_person_chose_it() {
+    assert!(ContactName::chosen("Ana".to_owned()).is_named());
+    assert!(!ContactName::unnamed("ab".repeat(32)).is_named());
+    assert_eq!(ContactName::chosen("Ana".to_owned()).text(), "Ana");
+}
+
+#[test]
+fn a_key_gives_back_its_bytes() {
+    assert_eq!(AccountKey::new([7; 32]).bytes(), &[7; 32]);
+}
+
+#[test]
+fn the_debug_of_a_typed_or_pasted_text_prints_its_length_only() {
+    let shown = [
+        format!("{:?}", SearchText::new(PLANTED.to_owned())),
+        format!("{:?}", PastedCard::new(PLANTED.to_owned())),
+        format!("{:?}", TypedNumber::new(PLANTED.to_owned())),
+        format!("{:?}", CardText::new(PLANTED.to_owned())),
+    ];
+    for shown in shown {
+        assert!(!shown.contains(PLANTED), "{shown}");
+        assert!(shown.contains(&PLANTED.len().to_string()), "{shown}");
+    }
+}
+
+#[test]
+fn a_typed_text_gives_back_what_was_typed() {
+    assert_eq!(SearchText::new("ana".to_owned()).as_text(), "ana");
+    assert_eq!(PastedCard::new("02ab".to_owned()).as_text(), "02ab");
+}
+
+/// 60 digits, the groups `00000` to `11111` in order.
+fn sixty() -> String {
+    (0..12)
+        .map(|group| (group % 10).to_string().repeat(5))
+        .collect()
+}
+
+#[test]
+fn a_safety_number_is_twelve_groups_of_five_digits() {
+    let number = SafetyNumber::from_digits(&sixty()).expect("60 digits");
+    assert_eq!(number.groups().len(), NUMBER_GROUPS);
+    assert_eq!(number.groups()[0], "00000");
+    assert_eq!(number.groups()[11], "11111");
+    assert!(
+        number
+            .groups()
+            .iter()
+            .all(|group| group.len() == GROUP_DIGITS)
+    );
+}
+
+#[test]
+fn a_safety_number_drops_the_spaces_the_library_writes() {
+    let spaced: Vec<String> = sixty()
+        .as_bytes()
+        .chunks(5)
+        .map(|group| String::from_utf8_lossy(group).into_owned())
+        .collect();
+    assert_eq!(
+        SafetyNumber::from_digits(&spaced.join(" ")),
+        SafetyNumber::from_digits(&sixty())
+    );
+}
+
+#[test]
+fn anything_but_sixty_digits_is_no_safety_number() {
+    let digits = sixty();
+    for wrong in [
+        String::new(),
+        digits[..59].to_owned(),
+        format!("{digits}0"),
+        format!("{}a", &digits[..59]),
+        format!("{}\u{0661}", &digits[..59]),
+    ] {
+        assert_eq!(SafetyNumber::from_digits(&wrong), None, "{wrong:?}");
+    }
+}

@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The window: its constants, the closed list of files the page may load, and
+//! the root that links the two style sheets.
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+
+use super::{
+    ASSETS, AppBody, Root, STYLESHEET_PATH, StyleSheets, TOKENS_PATH, WINDOW_BACKGROUND,
+    WINDOW_MIN_SIZE, WINDOW_SIZE, WINDOW_TITLE, config, window,
+};
+use crate::components::logo::LOGO_PATH;
+use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
+use crate::port::chat::ChatBackend;
+use crate::port::doubles::chat::{ChatCall, ChatDouble};
+use crate::port::doubles::{Call, ScriptedBackend, account_number, node_address};
+use crate::port::first_run::{FirstRunBackend, Tier};
+use crate::screens::first_run::BackendHandle;
+use crate::screens::shell::ChatHandle;
+use crate::test_probes::{Page, classes_of, has_rule_for, render, without_comments};
+
+/// The root as the window draws it, over a scripted backend in the place of
+/// the account library: the root takes its backend from the context.
+fn root() -> Element {
+    use_context_provider(|| {
+        let backend: Rc<dyn FirstRunBackend> = Rc::new(ScriptedBackend::all_good());
+        BackendHandle(backend)
+    });
+    rsx! {
+        Root {}
+    }
+}
+
+fn asset(path: &str) -> &'static [u8] {
+    ASSETS
+        .iter()
+        .find(|asset| asset.path == path)
+        .map_or_else(|| panic!("{path} is not in the list"), |asset| asset.bytes)
+}
+
+fn text(path: &str) -> &'static str {
+    std::str::from_utf8(asset(path)).expect("a style sheet is UTF-8 text")
+}
+
+/// The names a style sheet defines as custom properties (`--name:`).
+fn defined_tokens(css: &str) -> BTreeSet<&str> {
+    css.lines()
+        .filter_map(|line| line.trim().strip_prefix("--"))
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The names a style sheet reads with `var(--name)`.
+fn used_tokens(css: &str) -> BTreeSet<&str> {
+    css.split("var(--")
+        .skip(1)
+        .filter_map(|rest| rest.split([')', ',']).next())
+        .collect()
+}
+
+#[test]
+fn the_window_title_is_the_constant_name_of_the_app() {
+    assert_eq!(WINDOW_TITLE, "Pigeon Swarm");
+}
+
+#[test]
+fn the_window_opens_at_the_frame_size_of_the_design() {
+    assert_eq!(WINDOW_SIZE, (1440.0, 900.0));
+}
+
+#[test]
+fn the_smallest_window_is_the_one_the_design_names() {
+    assert_eq!(WINDOW_MIN_SIZE, (960.0, 640.0));
+}
+
+#[test]
+fn the_configuration_is_built_from_the_constants() {
+    // `Config` keeps its fields to itself; that it builds is what a test can see.
+    drop(config());
+}
+
+#[test]
+fn the_window_is_kept_out_of_screen_captures_and_has_the_constant_title() {
+    let attributes = window().window;
+    assert!(attributes.content_protection, "capture protection");
+    assert_eq!(attributes.title, WINDOW_TITLE);
+    assert!(!attributes.always_on_top);
+    assert!(
+        attributes.decorations,
+        "the menu bar with the Edit menu needs decorations"
+    );
+    assert_eq!(
+        attributes.inner_size,
+        Some(dioxus_desktop::LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1).into())
+    );
+    let smallest = dioxus_desktop::WindowBuilder::new().with_min_inner_size(
+        dioxus_desktop::LogicalSize::new(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1),
+    );
+    assert_eq!(
+        attributes.inner_size_constraints,
+        smallest.window.inner_size_constraints
+    );
+}
+
+#[test]
+fn the_launch_configuration_opens_that_window() {
+    let launched = config();
+    let attributes = launched.window_attributes();
+    assert!(attributes.content_protection, "capture protection");
+    assert_eq!(attributes.title, WINDOW_TITLE);
+    assert!(!attributes.always_on_top);
+    assert_eq!(attributes.inner_size, window().window.inner_size);
+}
+
+#[test]
+fn the_page_may_load_three_files_and_no_other() {
+    let paths: Vec<_> = ASSETS.iter().map(|asset| asset.path).collect();
+    assert_eq!(paths, [TOKENS_PATH, STYLESHEET_PATH, LOGO_PATH]);
+    assert_eq!(paths, ["/tokens.css", "/app.css", "/logo.png"]);
+}
+
+#[test]
+fn each_file_is_answered_with_its_content_type() {
+    let types: Vec<_> = ASSETS.iter().map(|asset| asset.content_type).collect();
+    assert_eq!(
+        types,
+        [
+            "text/css; charset=utf-8",
+            "text/css; charset=utf-8",
+            "image/png"
+        ]
+    );
+}
+
+#[test]
+fn the_logo_is_a_png_picture() {
+    let logo = asset(LOGO_PATH);
+    assert!(logo.starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[test]
+fn the_tokens_start_with_the_licence_line_and_the_root_block() {
+    let tokens = text(TOKENS_PATH);
+    // REUSE-IgnoreStart: the expected first line, not this file's licence.
+    assert!(
+        tokens.starts_with("/* SPDX-License-Identifier: AGPL-3.0-only */\n:root {\n  --bg-rail: "),
+        "{tokens}"
+    );
+    // REUSE-IgnoreEnd
+    assert!(tokens.ends_with("  --radius-pill: 999px;\n}\n"), "{tokens}");
+}
+
+#[test]
+fn no_style_sheet_loads_anything() {
+    for path in [TOKENS_PATH, STYLESHEET_PATH] {
+        let css = without_comments(text(path));
+        for forbidden in ["url(", "@import", "@font-face", "http:", "https:", "//"] {
+            assert!(!css.contains(forbidden), "{forbidden:?} in {path}");
+        }
+    }
+}
+
+#[test]
+fn the_style_sheet_holds_no_colour_of_its_own() {
+    let css = without_comments(text(STYLESHEET_PATH));
+    for forbidden in ["#", "rgb(", "rgba(", "hsl(", "hsla("] {
+        assert!(!css.contains(forbidden), "{forbidden:?} in the style sheet");
+    }
+}
+
+#[test]
+fn every_token_the_style_sheet_reads_is_defined() {
+    let tokens = text(TOKENS_PATH);
+    let sheet = without_comments(text(STYLESHEET_PATH));
+    let mut defined = defined_tokens(tokens);
+    defined.extend(defined_tokens(&sheet));
+    let used = used_tokens(&sheet);
+    assert!(used.len() > 20, "{used:?}");
+    for token in used {
+        assert!(
+            defined.contains(token),
+            "--{token} is read and never defined"
+        );
+    }
+}
+
+#[test]
+fn the_window_background_is_the_rail_colour_of_the_tokens() {
+    let tokens = text(TOKENS_PATH);
+    let rail = tokens
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("--bg-rail: #"))
+        .and_then(|value| value.strip_suffix(';'))
+        .expect("the token --bg-rail as a six-digit colour");
+    let channel = |at: usize| u8::from_str_radix(&rail[at..at + 2], 16).expect("two hex digits");
+    assert_eq!(rail.len(), 6, "{rail}");
+    assert_eq!(WINDOW_BACKGROUND, (channel(0), channel(2), channel(4), 255));
+}
+
+#[test]
+fn the_root_links_the_tokens_and_then_the_style_sheet() {
+    let html = render(StyleSheets);
+    assert_eq!(
+        html,
+        "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/>"
+    );
+}
+
+#[test]
+fn the_root_starts_with_the_two_style_sheets() {
+    let html = render(root);
+    assert!(
+        html.starts_with(
+            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
+        ),
+        "{html}"
+    );
+}
+
+#[test]
+fn everything_the_root_asks_the_page_to_load_is_in_the_list() {
+    let html = render(root);
+    let mut asked = Vec::new();
+    for attribute in ["href=\"", "src=\""] {
+        asked.extend(
+            html.split(attribute)
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next()),
+        );
+    }
+    assert_eq!(asked, [TOKENS_PATH, STYLESHEET_PATH, LOGO_PATH]);
+}
+
+#[test]
+fn every_class_the_root_draws_has_a_rule_in_the_style_sheet() {
+    let sheet = without_comments(text(STYLESHEET_PATH));
+    let classes = classes_of(&render(root));
+    assert!(classes.len() > 10, "{classes:?}");
+    for class in classes {
+        assert!(has_rule_for(&sheet, &class), "no rule for .{class}");
+    }
+}
+
+#[test]
+fn the_root_listens_for_submit_and_for_the_two_guards_of_the_seed() {
+    // Copy and Cut carry no data; the flow stops them while a seed is shown.
+    let page = Page::open(root);
+    assert_eq!(
+        page.listener_kinds().into_iter().collect::<Vec<_>>(),
+        ["copy", "cut", "submit"]
+    );
+}
+
+#[test]
+fn dropping_the_page_releases_the_backend() {
+    // The runtime copy drops the page when the window closes and when the event loop ends (quit),
+    // and the real backend waits for its worker when it is dropped: an open account is closed.
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let watch = Rc::downgrade(&backend);
+    let handle = BackendHandle(backend);
+    let mut page = VirtualDom::new(Root).with_root_context(handle);
+    page.rebuild_in_place();
+    assert!(watch.upgrade().is_some());
+    drop(page);
+    assert!(watch.upgrade().is_none(), "the page kept the backend alive");
+}
+
+/// The body of the app over `stage`, in a page with both backends.
+fn body_at(stage: Stage, chat: Rc<ChatDouble>) -> Page {
+    Page::open(move || {
+        use_context_provider(|| {
+            let backend: Rc<dyn FirstRunBackend> = Rc::new(ScriptedBackend::all_good());
+            BackendHandle(backend)
+        });
+        let port: Rc<dyn ChatBackend> = chat.clone();
+        use_context_provider(|| ChatHandle(port));
+        let model = use_signal(|| FirstRun::at(stage.clone(), full_session()));
+        rsx! {
+            AppBody { model }
+        }
+    })
+}
+
+/// The session at the end of the first run.
+fn full_session() -> Session {
+    Session::new()
+        .node_set(node_address("/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test"))
+        .tier_set(Tier::PasswordOnly)
+        .account_number_set(account_number("3MY6 0AH1 K2P9 ZZ7Q"))
+}
+
+/// The last screen of the first run, at `phase`.
+fn ready(phase: ReadyPhase) -> Stage {
+    Stage::Ready(Ready {
+        node: node_address("/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test"),
+        tier: Tier::PasswordOnly,
+        account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
+        phase,
+    })
+}
+
+#[test]
+fn the_first_run_shows_until_the_app_holds_the_account() {
+    for phase in [ReadyPhase::Shown, ReadyPhase::Opening] {
+        let chat = Rc::new(ChatDouble::opened());
+        let mut page = body_at(ready(phase), Rc::clone(&chat));
+        page.redraw();
+        let html = page.html();
+        assert!(html.contains("id=\"first-run\""), "{html}");
+        assert!(!html.contains("id=\"shell\""), "{html}");
+        assert_eq!(
+            chat.calls(),
+            [],
+            "the shell is not drawn, so the chat port is not used"
+        );
+    }
+}
+
+#[test]
+fn once_the_app_holds_the_account_the_shell_shows_and_opens_it() {
+    let chat = Rc::new(ChatDouble::opened());
+    let mut page = body_at(ready(ReadyPhase::Opened), Rc::clone(&chat));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("id=\"first-run\""), "{html}");
+    assert_eq!(chat.calls()[0], ChatCall::Start);
+    assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+    // The banner of the protection of this device stays on the shell.
+    assert!(html.contains("No hardware or system key store"), "{html}");
+}
+
+#[test]
+fn dropping_the_page_releases_the_chat_backend_too() {
+    let chat = ChatDouble::opened();
+    let record = chat.drop_record();
+    let first_run = BackendHandle(Rc::new(ScriptedBackend::all_good()));
+    let port: Rc<dyn ChatBackend> = Rc::new(chat);
+    let mut page = VirtualDom::new(Root)
+        .with_root_context(first_run)
+        .with_root_context(ChatHandle(port));
+    page.rebuild_in_place();
+    assert!(!record.dropped.get());
+    drop(page);
+    assert!(record.dropped.get(), "the page kept the chat backend alive");
+}
+
+#[test]
+fn open_pigeon_swarm_hands_the_account_over_and_the_shell_takes_the_window() {
+    let first_run = Rc::new(ScriptedBackend::all_good());
+    let chat = Rc::new(ChatDouble::opened());
+    let mut page = Page::open({
+        let (first_run, chat) = (Rc::clone(&first_run), Rc::clone(&chat));
+        move || {
+            let backend: Rc<dyn FirstRunBackend> = first_run.clone();
+            use_context_provider(|| BackendHandle(backend));
+            let port: Rc<dyn ChatBackend> = chat.clone();
+            use_context_provider(|| ChatHandle(port));
+            let model = use_signal(|| FirstRun::at(ready(ReadyPhase::Shown), full_session()));
+            rsx! {
+                AppBody { model }
+            }
+        }
+    });
+    assert!(page.html().contains("id=\"first-run\""));
+    assert_eq!(chat.calls(), []);
+    assert!(page.submit("ready-open", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("id=\"first-run\""), "{html}");
+    assert_eq!(first_run.calls(), [Call::OpenApp]);
+    assert_eq!(chat.calls().first(), Some(&ChatCall::Start));
+    assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+}

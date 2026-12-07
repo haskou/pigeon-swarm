@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The driver of the shell: it performs an effect of the shell model with one
+//! call of the chat port, turns the answer into an event, and hands it back to
+//! the model; and it hands every event of the chat runtime to the model.
+//!
+//! The model decides and does no I/O; the port works and decides nothing; the
+//! driver is the only code between them. It is plain Rust: the window runs it
+//! as tasks of the shell root, and a test runs it on a double.
+
+use std::rc::Rc;
+
+use crate::model::shell::{Outcome, PortAnswer, ShellEffect, ShellEvent};
+use crate::port::chat::ChatBackend;
+
+/// Performs `first` and every effect that follows it, until the model has
+/// nothing more to do or refuses an answer.
+pub async fn run(
+    mut apply: impl FnMut(ShellEvent) -> Outcome,
+    backend: Rc<dyn ChatBackend>,
+    first: ShellEffect,
+) {
+    let mut effect = first;
+    loop {
+        let answer = match effect {
+            ShellEffect::None => return,
+            ShellEffect::Start => PortAnswer::Started(backend.start().await),
+            ShellEffect::LoadContacts => PortAnswer::ContactsLoaded(backend.contacts().await),
+            ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
+            ShellEffect::Search(typed) => PortAnswer::Searched(backend.search(&typed).await),
+            ShellEffect::ReadCard(pasted) => PortAnswer::CardRead(backend.read_card(&pasted).await),
+            ShellEffect::AddFound(account) => PortAnswer::Added(backend.add_found(account).await),
+            ShellEffect::AddCard(account) => PortAnswer::Added(backend.add_card(account).await),
+            ShellEffect::LoadNumber(account) => PortAnswer::NumberLoaded {
+                account,
+                answer: backend.safety_number(account).await,
+            },
+            ShellEffect::Verify(account, typed) => PortAnswer::Verified {
+                account,
+                answer: backend.verify(account, &typed).await,
+            },
+            ShellEffect::LoadPage { with, older } => PortAnswer::PageLoaded {
+                with,
+                older,
+                answer: backend.page(with, older).await,
+            },
+            ShellEffect::Send {
+                to,
+                text,
+                origin,
+                ticket,
+            } => PortAnswer::Sent {
+                to,
+                answer: backend.send(to, text.clone()).await,
+                text,
+                origin,
+                ticket,
+            },
+            ShellEffect::ReadDelivery(send) => PortAnswer::DeliveryRead {
+                send,
+                state: backend.delivery(send).await,
+            },
+        };
+        match apply(ShellEvent::Port(answer)) {
+            Outcome::Moved(next) => effect = next,
+            Outcome::Refused(_) => return,
+        }
+    }
+}
+
+/// Hands every event of the chat runtime to the model, in order, and performs
+/// what each one asks before the next is read. Ends when the runtime has
+/// ended.
+pub async fn pump(mut apply: impl FnMut(ShellEvent) -> Outcome, backend: Rc<dyn ChatBackend>) {
+    while let Some(event) = backend.next_event().await {
+        if let Outcome::Moved(effect) = apply(ShellEvent::Runtime(event)) {
+            run(&mut apply, Rc::clone(&backend), effect).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

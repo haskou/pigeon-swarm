@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The account is ready: the node, the protection of this device and the
+//! account number.
+//!
+//! The node address and the account number are shown as text. The account
+//! number is the text the backend gave; nothing here formats or shortens it.
+//! The card starts at the left edge, mark and title included, as the design
+//! draws it: only the welcome is centred.
+//!
+//! "Open Pigeon Swarm" hands the open account to the app. The button is busy
+//! while it goes over; a hand-over that failed shows its note above the facts.
+
+use dioxus::prelude::*;
+
+use super::handlers::Control;
+use super::{Act, NoticeBox};
+use crate::components::action::ActionButton;
+use crate::components::button::ButtonKind;
+use crate::components::code_box::CodeBox;
+use crate::components::facts::{Fact, Facts};
+use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
+use crate::components::icon::{Icon, IconName, IconSize};
+use crate::model::first_run::strings::{self, ready as text};
+use crate::model::first_run::{Ready, ReadyPhase};
+use crate::port::first_run::Tier;
+use crate::port::first_run::seed::spell_group;
+
+/// The account number `number` for a screen reader: every group spelled one
+/// character at a time, with a pause between groups.
+fn spoken(number: &str) -> String {
+    number
+        .split_whitespace()
+        .map(|group| spell_group(group).as_str().to_owned())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The screen in the state `state`.
+#[component]
+pub fn ReadyView(state: Ready) -> Element {
+    let system_login = match state.tier {
+        Tier::SystemLogin => Some(strings::SYSTEM_LOGIN_NOTICE),
+        Tier::PasswordOnly | Tier::Unrecognised => None,
+    };
+    let rows = vec![
+        Fact::new(text::NODE, state.node.text()),
+        Fact::new(text::PROTECTED_BY, text::tier(state.tier)),
+    ];
+    let number = state.account_number.text();
+    let (busy, fault) = match state.phase {
+        ReadyPhase::Shown => (false, None),
+        ReadyPhase::Opening | ReadyPhase::Opened => (true, None),
+        ReadyPhase::Failed(fault) => (false, Some(text::open_fault(fault))),
+    };
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            div { class: "done-mark",
+                Icon { name: IconName::Check, size: IconSize::Px28 }
+            }
+            GateTitle { text: text::TITLE }
+            GateText { text: text::BODY }
+            if let Some(notice) = fault {
+                NoticeBox { notice }
+            }
+            if let Some(notice) = system_login {
+                NoticeBox { notice }
+            }
+            Facts { rows }
+            CodeBox {
+                label: text::NUMBER_LABEL,
+                value: number,
+                spoken: spoken(number),
+                help: text::NUMBER_HELP,
+            }
+            Footer {
+                end: rsx! {
+                    ActionButton {
+                        form: Control::ReadyOpen.form(),
+                        kind: ButtonKind::Primary,
+                        label: text::OPEN,
+                        busy,
+                    }
+                },
+            }
+        }
+        Act { control: Control::ReadyOpen }
+    }
+}

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the chat runtime holds between two commands.
+//!
+//! [`Shared`] lives on the runtime thread only, behind an `Rc<RefCell<..>>`.
+//! A task borrows it for a few statements and never across an `await`: it
+//! copies out what a call needs (a clone of the handle, the receiver id) and
+//! writes back what came of it.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use pigeon_sdk::profile::username::AccountHandle;
+use pigeon_sdk::{AccountId, ContactCard, Handle, MessageId, ReceiverId};
+use tokio::sync::Mutex;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::JoinHandle;
+
+use super::calls::Confirm;
+use crate::port::chat::{AccountKey, ChatEvent, ContactName, Delivery, Route, SendRef};
+
+/// The state of the runtime, shared by its tasks on its one thread.
+pub(super) type SharedState = Rc<RefCell<Shared>>;
+
+/// The state of the runtime.
+pub(super) struct Shared {
+    /// The open account, once the first run handed it over.
+    pub(super) session: Option<ChatSession>,
+    /// Where the events for the UI go.
+    pub(super) events: UnboundedSender<ChatEvent>,
+    /// Every task the runtime started that may still run: the commands, the
+    /// inbox loop and the tick. The quit stops them all before the account is
+    /// closed.
+    pub(super) tasks: Vec<JoinHandle<()>>,
+}
+
+impl Shared {
+    /// The state of a runtime that holds no account yet.
+    pub(super) fn new(events: UnboundedSender<ChatEvent>) -> SharedState {
+        Rc::new(RefCell::new(Self {
+            session: None,
+            events,
+            tasks: Vec::new(),
+        }))
+    }
+
+    /// Keeps `task` for the quit, and forgets the tasks that ended.
+    pub(super) fn track(&mut self, task: JoinHandle<()>) {
+        self.tasks.retain(|running| !running.is_finished());
+        self.tasks.push(task);
+    }
+
+    /// Sends `event` to the UI. A UI that is gone needs no event.
+    pub(super) fn emit(&self, event: ChatEvent) {
+        let _ = self.events.send(event);
+    }
+}
+
+/// The open account and what the runtime learned about it.
+pub(super) struct ChatSession {
+    /// The open account.
+    pub(super) handle: Handle,
+    /// The node the account was published on.
+    pub(super) node: String,
+    /// The key of the own account.
+    pub(super) own: AccountKey,
+    /// The inbox, once it is open.
+    pub(super) rid: Option<ReceiverId>,
+    /// The re-check of the own device list runs.
+    pub(super) recheck_started: bool,
+    /// The inbox loop and the tick run.
+    pub(super) loop_running: bool,
+    /// The account of every contact of this session, by its key, in the order
+    /// they came: the UI hands back a key, never an account. It is the
+    /// contact list until the library reads the stored one (PS-1815).
+    pub(super) accounts: Held<AccountId>,
+    /// Held by each read of the inbox. A step that must not be overtaken by a
+    /// read (an add and the confirm that follows it) holds it too.
+    pub(super) loop_gate: Rc<Mutex<()>>,
+    /// The accounts the last search found: the UI hands back a key of one.
+    pub(super) last_search: Vec<AccountHandle>,
+    /// The card the person pasted last, read and not added yet.
+    pub(super) last_card: Option<ContactCard>,
+    /// The usernames the contacts added by name were found by, in this
+    /// session: the name their row shows until they sign one.
+    pub(super) usernames: HashMap<AccountKey, ContactName>,
+    /// The cards the contacts issued themselves, for the contacts added from
+    /// a pasted card in this session. In memory only: never stored, never
+    /// shown. A contact added by username has none.
+    pub(super) cards: HashMap<AccountKey, ContactCard>,
+    /// Held by each send: one send at a time, so the row a send stored is
+    /// the one after the newest row read before it.
+    pub(super) send_lock: Rc<Mutex<()>>,
+    /// The number of the next send.
+    pub(super) next_send: u64,
+    /// The sends of this run whose copies the tick follows.
+    pub(super) sends: HashMap<SendRef, SendTrack>,
+}
+
+/// A send of this run, followed until its state is final.
+pub(super) struct SendTrack {
+    /// The contact.
+    pub(super) account: AccountKey,
+    /// The copies no node took at once.
+    pub(super) copies: Vec<MessageId>,
+    /// The state the UI was told last.
+    pub(super) folded: Delivery,
+}
+
+impl ChatSession {
+    /// The session of the account `handle`, whose key is `own`, published on
+    /// `node`.
+    pub(super) fn new(handle: Handle, node: String, own: AccountKey) -> Self {
+        Self {
+            handle,
+            node,
+            own,
+            rid: None,
+            recheck_started: false,
+            loop_running: false,
+            accounts: Held::default(),
+            loop_gate: Rc::new(Mutex::new(())),
+            last_search: Vec::new(),
+            last_card: None,
+            usernames: HashMap::new(),
+            cards: HashMap::new(),
+            send_lock: Rc::new(Mutex::new(())),
+            next_send: 0,
+            sends: HashMap::new(),
+        }
+    }
+}
+
+/// The contacts of a session: added or heard since the account was handed
+/// over, in the order they came, each once, with the value kept for each (the
+/// account), and the ones whose senders could not be confirmed yet. In memory
+/// only: nothing of it is stored.
+pub(super) struct Held<A> {
+    /// The keys, in the order they came.
+    order: Vec<AccountKey>,
+    /// The value of each key.
+    values: HashMap<AccountKey, A>,
+    /// The keys whose confirm failed: the tick tries again.
+    unconfirmed: HashSet<AccountKey>,
+}
+
+impl<A> Default for Held<A> {
+    fn default() -> Self {
+        Self {
+            order: Vec::new(),
+            values: HashMap::new(),
+            unconfirmed: HashSet::new(),
+        }
+    }
+}
+
+impl<A: Copy> Held<A> {
+    /// Holds `value` under `key`, last in the order; `false` for a key held
+    /// already, which keeps its place and its value.
+    pub(super) fn hold(&mut self, key: AccountKey, value: A) -> bool {
+        if self.values.contains_key(&key) {
+            return false;
+        }
+        self.values.insert(key, value);
+        self.order.push(key);
+        true
+    }
+
+    /// Holds the sender `key` of a message the library named, with `value`,
+    /// last in the order; `false` for a key held already and for `own`, the
+    /// own account, which the library names for a message of a linked device.
+    pub(super) fn hear(&mut self, key: AccountKey, value: A, own: AccountKey) -> bool {
+        key != own && self.hold(key, value)
+    }
+
+    /// The value held under `key`.
+    pub(super) fn get(&self, key: &AccountKey) -> Option<&A> {
+        self.values.get(key)
+    }
+
+    /// Lets go of `key`.
+    pub(super) fn remove(&mut self, key: &AccountKey) {
+        self.unconfirmed.remove(key);
+        if self.values.remove(key).is_some() {
+            self.order.retain(|held| held != key);
+        }
+    }
+
+    /// Records what the confirm of `key` came to: a failed one waits for the
+    /// tick, a contact with no target waits for nothing, and another account
+    /// is let go of.
+    pub(super) fn record(&mut self, key: AccountKey, outcome: Confirm) {
+        match outcome {
+            Confirm::Done | Confirm::NoTarget => {
+                self.unconfirmed.remove(&key);
+            }
+            Confirm::Failed => {
+                if self.values.contains_key(&key) {
+                    self.unconfirmed.insert(key);
+                }
+            }
+            Confirm::OtherAccount => self.remove(&key),
+        }
+    }
+
+    /// Every key whose confirm failed, with its value, in the order they came.
+    pub(super) fn waiting(&self) -> Vec<(AccountKey, A)> {
+        self.listed()
+            .into_iter()
+            .filter(|(key, _)| self.unconfirmed.contains(key))
+            .collect()
+    }
+
+    /// Every key with its value, in the order they came.
+    pub(super) fn listed(&self) -> Vec<(AccountKey, A)> {
+        self.order
+            .iter()
+            .filter_map(|key| self.values.get(key).map(|value| (*key, *value)))
+            .collect()
+    }
+}
+
+/// The key of the account `account`.
+pub(super) fn key_of(account: &AccountId) -> AccountKey {
+    AccountKey::new(*account.as_bytes())
+}
+
+/// Whether a message can go to the contact `key`: only when the runtime
+/// holds the card the contact issued (ruling G1).
+pub(super) fn route_of(shared: &SharedState, key: AccountKey) -> Route {
+    let held = shared
+        .borrow()
+        .session
+        .as_ref()
+        .is_some_and(|session| session.cards.contains_key(&key));
+    if held {
+        Route::PeerCard
+    } else {
+        Route::HeldOnly
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The shell driver on a double: each effect is one port call, a chain runs to
+//! its end, and the pump hands every runtime event to the model in order.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use super::{pump, run};
+use crate::model::shell::{Outcome, PortAnswer, Refusal, ShellEffect, ShellEvent};
+use crate::port::chat::{
+    CardText, ChatBackend, ChatEvent, ContactPage, LinkState, ListFault, MessageText, PastedCard,
+    SearchText, StartFault, Trust, TypedNumber,
+};
+use crate::port::doubles::block_on;
+use crate::port::doubles::chat::{
+    ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number,
+};
+
+/// An `apply` that answers each event with the next outcome of `answers`
+/// (nothing to do once they are used up) and keeps what it saw.
+fn scripted(
+    seen: &RefCell<Vec<ShellEvent>>,
+    answers: Vec<Outcome>,
+) -> impl FnMut(ShellEvent) -> Outcome + '_ {
+    let mut answers = VecDeque::from(answers);
+    move |event| {
+        seen.borrow_mut().push(event);
+        answers
+            .pop_front()
+            .unwrap_or(Outcome::Moved(ShellEffect::None))
+    }
+}
+
+fn port(double: &Rc<ChatDouble>) -> Rc<dyn ChatBackend> {
+    Rc::clone(double) as Rc<dyn ChatBackend>
+}
+
+#[test]
+fn start_calls_the_port_once_and_hands_its_answer_to_the_model() {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::Start,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Start]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::Started(
+            ChatScript::opened().start
+        ))]
+    );
+}
+
+#[test]
+fn a_failed_start_is_handed_over_as_it_came() {
+    let double = Rc::new(ChatDouble::opened());
+    double.rewrite(|script| script.start = Err(StartFault::Unreachable));
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::Start,
+    ));
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::Started(Err(
+            StartFault::Unreachable
+        )))]
+    );
+}
+
+#[test]
+fn load_contacts_calls_the_port_once() {
+    let double = Rc::new(ChatDouble::opened());
+    let page = ContactPage {
+        rows: vec![contact(4, "Dana")],
+        unreadable: 1,
+    };
+    double.rewrite(|script| script.contacts = Ok(page.clone()));
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::LoadContacts,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Contacts]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(page)))]
+    );
+}
+
+#[test]
+fn a_chain_runs_until_the_model_has_nothing_left_to_do() {
+    let double = Rc::new(ChatDouble::opened());
+    double.rewrite(|script| script.contacts = Err(ListFault::Store));
+    let seen = RefCell::new(Vec::new());
+    let answers = vec![
+        Outcome::Moved(ShellEffect::LoadContacts),
+        Outcome::Moved(ShellEffect::None),
+    ];
+    block_on(run(
+        scripted(&seen, answers),
+        port(&double),
+        ShellEffect::Start,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Start, ChatCall::Contacts]);
+    assert_eq!(seen.borrow().len(), 2);
+}
+
+#[test]
+fn a_refused_answer_ends_the_chain() {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    let answers = vec![Outcome::Refused(Refusal::Unexpected)];
+    block_on(run(
+        scripted(&seen, answers),
+        port(&double),
+        ShellEffect::Start,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Start]);
+}
+
+#[test]
+fn nothing_to_do_calls_nothing() {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::None,
+    ));
+    assert_eq!(double.calls(), []);
+    assert_eq!(seen.into_inner(), []);
+}
+
+#[test]
+fn the_pump_hands_every_event_over_in_order_and_ends_with_the_runtime() {
+    let double = Rc::new(ChatDouble::opened());
+    let events = [
+        ChatEvent::Link(LinkState::Unreachable),
+        ChatEvent::Unnamed {
+            text: MessageText::new("hello".to_owned()),
+        },
+        ChatEvent::Link(LinkState::Connected),
+    ];
+    double.rewrite(|script| script.events = events.clone().into());
+    let seen = RefCell::new(Vec::new());
+    block_on(pump(scripted(&seen, vec![]), port(&double)));
+    assert_eq!(seen.into_inner(), events.map(ShellEvent::Runtime).to_vec());
+    // Three events, then the `None` of a runtime that ended.
+    assert_eq!(double.calls(), vec![ChatCall::NextEvent; 4]);
+}
+
+#[test]
+fn an_event_that_asks_for_an_effect_has_it_performed_before_the_next_event() {
+    let double = Rc::new(ChatDouble::opened());
+    let events = [
+        ChatEvent::Received { from: key(7) },
+        ChatEvent::Link(LinkState::Closed),
+    ];
+    double.rewrite(|script| script.events = events.into());
+    let seen = RefCell::new(Vec::new());
+    let answers = vec![Outcome::Moved(ShellEffect::LoadContacts)];
+    block_on(pump(scripted(&seen, answers), port(&double)));
+    assert_eq!(
+        double.calls(),
+        [
+            ChatCall::NextEvent,
+            ChatCall::Contacts,
+            ChatCall::NextEvent,
+            ChatCall::NextEvent
+        ]
+    );
+    assert_eq!(seen.borrow().len(), 3);
+}
+
+/// Runs `effect` alone on a fresh double and gives the calls and the events.
+fn one(effect: ShellEffect) -> (Vec<ChatCall>, Vec<ShellEvent>) {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    block_on(run(scripted(&seen, vec![]), port(&double), effect));
+    (double.calls(), seen.into_inner())
+}
+
+#[test]
+fn each_effect_of_the_add_flow_is_one_call_and_its_answer() {
+    let typed = SearchText::new("ana".to_owned());
+    let pasted = PastedCard::new("02ab".to_owned());
+    let number_typed = TypedNumber::new("1".to_owned());
+    for (effect, call, answer) in [
+        (
+            ShellEffect::LoadCard,
+            ChatCall::OwnCard,
+            PortAnswer::CardLoaded(Ok(CardText::new("02ab".to_owned()))),
+        ),
+        (
+            ShellEffect::Search(typed.clone()),
+            ChatCall::Search(typed),
+            PortAnswer::Searched(Ok(vec![found(5, "ana")])),
+        ),
+        (
+            ShellEffect::ReadCard(pasted.clone()),
+            ChatCall::ReadCard(pasted),
+            PortAnswer::CardRead(Ok(card_found(7))),
+        ),
+        (
+            ShellEffect::AddFound(key(5)),
+            ChatCall::AddFound(key(5)),
+            PortAnswer::Added(Ok(added(5, "Ana"))),
+        ),
+        (
+            ShellEffect::AddCard(key(7)),
+            ChatCall::AddCard(key(7)),
+            PortAnswer::Added(Ok(added(5, "Ana"))),
+        ),
+        (
+            ShellEffect::LoadNumber(key(5)),
+            ChatCall::SafetyNumber(key(5)),
+            PortAnswer::NumberLoaded {
+                account: key(5),
+                answer: Ok(number()),
+            },
+        ),
+        (
+            ShellEffect::Verify(key(5), number_typed.clone()),
+            ChatCall::Verify(key(5), number_typed),
+            PortAnswer::Verified {
+                account: key(5),
+                answer: Ok(Trust::Verified),
+            },
+        ),
+    ] {
+        let (calls, seen) = one(effect);
+        assert_eq!(calls, [call]);
+        assert_eq!(seen, [ShellEvent::Port(answer)]);
+    }
+}
+
+#[test]
+fn load_page_calls_the_port_once_and_names_the_page_it_asked_for() {
+    use crate::port::chat::{Direction, HistoryFault};
+    use crate::port::doubles::chat::{at, line, slice};
+    let double = Rc::new(ChatDouble::opened());
+    let page = slice(vec![line(3, Direction::Received, "hola", 5)]);
+    double.rewrite(|script| script.page = Ok(page.clone()));
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::LoadPage {
+            with: key(1),
+            older: Some(at(4)),
+        },
+    ));
+    assert_eq!(double.calls(), [ChatCall::Page(key(1), Some(at(4)))]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: Some(at(4)),
+            answer: Ok(page),
+        })]
+    );
+    // A page that was not read is handed over as it came.
+    double.rewrite(|script| script.page = Err(HistoryFault::Damaged));
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::LoadPage {
+            with: key(1),
+            older: None,
+        },
+    ));
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Err(HistoryFault::Damaged),
+        })]
+    );
+}
+
+#[test]
+fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() {
+    use crate::model::shell::{Origin, SendTicket};
+    use crate::port::chat::SendFault;
+    use crate::port::doubles::chat::sent_at;
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    let text = MessageText::new("hola".to_owned());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::Send {
+            to: key(2),
+            text: text.clone(),
+            origin: Origin::Retry,
+            ticket: SendTicket::new(4),
+        },
+    ));
+    assert_eq!(double.calls(), [ChatCall::Send(key(2), text.clone())]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::Sent {
+            to: key(2),
+            text: text.clone(),
+            origin: Origin::Retry,
+            ticket: SendTicket::new(4),
+            answer: Ok(sent_at(1, 0, "hola")),
+        })]
+    );
+    double.rewrite(|script| script.send = Err(SendFault::HeldOnly));
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::Send {
+            to: key(2),
+            text: text.clone(),
+            origin: Origin::Typed,
+            ticket: SendTicket::new(5),
+        },
+    ));
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::Sent {
+            to: key(2),
+            text,
+            origin: Origin::Typed,
+            ticket: SendTicket::new(5),
+            answer: Err(SendFault::HeldOnly),
+        })]
+    );
+}
+
+#[test]
+fn a_delivery_read_asks_the_port_once_and_hands_back_its_state() {
+    use crate::port::chat::Delivery;
+    use crate::port::doubles::chat::send_ref;
+    let double = Rc::new(ChatDouble::opened());
+    double.rewrite(|script| script.delivery = Some(Delivery::Sent));
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::ReadDelivery(send_ref(3)),
+    ));
+    assert_eq!(double.calls(), [ChatCall::Delivery(send_ref(3))]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::DeliveryRead {
+            send: send_ref(3),
+            state: Some(Delivery::Sent),
+        })]
+    );
+}
+
+#[test]
+fn a_delivery_event_reaches_the_model_through_the_pump() {
+    use crate::port::chat::Delivery;
+    use crate::port::doubles::chat::send_ref;
+    let double = Rc::new(ChatDouble::opened());
+    let event = ChatEvent::Delivery {
+        send: send_ref(3),
+        state: Delivery::Sent,
+    };
+    double.rewrite(|script| script.events.push_back(event.clone()));
+    let seen = RefCell::new(Vec::new());
+    block_on(pump(scripted(&seen, vec![]), port(&double)));
+    assert_eq!(seen.into_inner(), [ShellEvent::Runtime(event)]);
+}

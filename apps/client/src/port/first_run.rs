@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the first-run screens need from the account backend.
+//!
+//! [`FirstRunBackend`] is the port. Its value types and its typed outcomes are
+//! plain Rust of the client: no type of the account library, of the transport
+//! or of the UI runtime is named here.
+//!
+//! Two kinds of call:
+//!
+//! - the seed calls ([`FirstRunBackend::reveal_seed`],
+//!   [`FirstRunBackend::confirm_group`], [`FirstRunBackend::discard_seed`]) and
+//!   the address check answer at once, on the thread that calls them, so the
+//!   seed text never crosses a thread;
+//! - every other call may read key files, derive a key for a second or talk to
+//!   a node. It answers through a [`PortFuture`], and the backend does the work
+//!   off the thread of the UI.
+//!
+//! Every outcome is a closed enum. A cause the account library cannot tell
+//! from another is the one `Unclassified` state of its call, never a guess.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::secret::SecretText;
+
+pub mod seed;
+
+pub use seed::{SeedGroup, SeedSheet, spell_group};
+
+/// The answer of a call that takes time. It is awaited on the thread of the
+/// UI and is not `Send`.
+pub type PortFuture<T> = Pin<Box<dyn Future<Output = T>>>;
+
+/// A node address the account library accepted. Public data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeAddress(String);
+
+impl NodeAddress {
+    /// The address `text`, which a backend checked.
+    #[must_use]
+    pub(crate) const fn checked(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The address as text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A node address as the person typed it, not checked. A screen shows it back
+/// as a text node only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeEntry(String);
+
+impl NodeEntry {
+    /// What the person typed in the address field.
+    #[must_use]
+    pub const fn typed(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The typed text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&NodeAddress> for NodeEntry {
+    /// The entry that holds an accepted address again, for a field the person
+    /// comes back to.
+    fn from(address: &NodeAddress) -> Self {
+        Self(address.0.clone())
+    }
+}
+
+/// The group of the seed the person must type back: its place, from 1 to 16.
+/// It says where to look, not what is there. Only a backend makes one, from
+/// the index the account library drew; no screen and no model computes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupAsked(u8);
+
+impl GroupAsked {
+    /// The group at `index`, counted from 0 as the account library counts, or
+    /// `None` for an index that is not one of the 16 groups.
+    #[must_use]
+    pub(crate) fn new(index: usize) -> Option<Self> {
+        let number = u8::try_from(index.checked_add(1)?).ok()?;
+        (usize::from(number) <= seed::SEED_GROUPS).then_some(Self(number))
+    }
+
+    /// The place of the group, from 1 to 16, as the screen names it.
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+}
+
+/// The account number as the account library writes it: four groups of four
+/// symbols. Public data. Only a backend makes one; the client never formats an
+/// account number itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountNumber(String);
+
+impl AccountNumber {
+    /// The number `text`, as the account library gave it.
+    #[must_use]
+    pub(crate) const fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The number as text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A display name as the person typed it. Untrusted when shown: a text node
+/// only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayName(String);
+
+impl DisplayName {
+    /// What the person typed in the display name field.
+    #[must_use]
+    pub const fn typed(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The typed text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A username as the person typed it. The account library checks its form and
+/// makes it canonical. Untrusted when shown: a text node only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsernameText(String);
+
+impl UsernameText {
+    /// What the person typed in the username field.
+    #[must_use]
+    pub const fn typed(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The typed text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What happens when the key store of the system cannot answer while the
+/// profile is made. The protection never goes down on its own: the second
+/// value is set only by an explicit choice of the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LowerTierChoice {
+    /// A key store that cannot answer now is an error the person retries.
+    FollowSelection,
+    /// The person chose password-only protection for the case that the key
+    /// store cannot answer now.
+    PasswordOnlyIfStoreCannotAnswer,
+}
+
+/// How the key of this device is protected, as the profile says after it was
+/// made. Nothing is known before that.
+// TODO(PS-294): the hardware level, and a level that is known before the
+// profile exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// The password and a value in the key store of the system login.
+    SystemLogin,
+    /// The password alone.
+    PasswordOnly,
+    /// A level this build of the client has no name for.
+    Unrecognised,
+}
+
+/// Who can find the person by username in the public network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Findability {
+    /// No username is published.
+    NotPublished,
+    /// Only somebody who has the full username.
+    FullUsernameOnly,
+    /// Anybody who searches for the name.
+    ByName,
+}
+
+/// What the check of the typed group said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupCheck {
+    /// The group is the one that was asked: the seed is confirmed.
+    Matched,
+    /// The group is another one. That seed is gone.
+    Mismatch,
+}
+
+/// What the profile folder holds when the flow starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileStart {
+    /// The folder is there and holds no account.
+    Fresh,
+    /// The folder holds an account already.
+    ProfileExists,
+    /// This build makes no account on this operating system.
+    TargetRefused,
+    /// The folder is not there.
+    FolderMissing,
+    /// The folder cannot be read, or the worker of the backend ended.
+    Unclassified,
+}
+
+/// Why a typed node address was refused. The account library gives one refusal
+/// and does not say which rule failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeRefusal {
+    /// The text is not a node address.
+    Malformed,
+}
+
+/// Why a password was not taken for a new profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtectRefusal {
+    /// The folder holds an account already.
+    ProfileExists,
+    /// Another process has this profile open.
+    ProfileOpenElsewhere,
+    /// This build makes no account on this operating system.
+    TargetRefused,
+    /// The key store of the system cannot answer now.
+    KeyStoreTemporary,
+    /// The key store of the system lost what it held.
+    KeyStoreLost,
+    /// The password breaks a rule of the account library (empty, too long, a
+    /// character that is not assigned); the library does not say which.
+    PasswordRefused,
+    /// Anything else, and a worker that ended.
+    Unclassified,
+}
+
+/// Why no seed can be shown or checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeedFault {
+    /// The account library could not make a seed, or made one this client
+    /// cannot lay out.
+    CouldNotMake,
+    /// The seed was shown before. A seed is shown once.
+    AlreadyShown,
+    /// The check came before the seed was shown.
+    NotShown,
+    /// No seed waits for a check.
+    NoSeed,
+}
+
+/// Why the profile was not made. The confirmed seed is used up by the attempt,
+/// whatever the outcome: a new attempt needs a new seed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateFault {
+    /// No confirmed seed was handed over: the seed step was not passed.
+    NotConfirmed,
+    /// The folder holds an account already.
+    ProfileExists,
+    /// Another process has this profile open.
+    ProfileOpenElsewhere,
+    /// This build makes no account on this operating system.
+    TargetRefused,
+    /// An earlier creation in this folder stopped half way.
+    IncompleteCreation,
+    /// The key store of the system cannot answer now.
+    KeyStoreTemporary,
+    /// The key store of the system lost what it held.
+    KeyStoreLost,
+    /// Anything else (not enough memory is in here: the account library does
+    /// not tell it apart), and a worker that ended.
+    Unclassified,
+}
+
+/// Why the account was not published on the node. The profile exists on this
+/// device by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishFault {
+    /// The transport refused the address before it dialled.
+    AddressRefused,
+    /// The node did not answer: no connection, a failed request, a timeout.
+    Unreachable,
+    /// The node answered and refused, or did not serve the records back. It
+    /// gives no reason.
+    Refused,
+    /// Anything else, and a worker that ended.
+    Unclassified,
+}
+
+/// Why the account was not opened after it was published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionFault {
+    /// The key store of the system cannot answer now.
+    KeyStoreTemporary,
+    /// Anything else, an account whose number cannot be read, and a worker
+    /// that ended.
+    Unclassified,
+}
+
+/// Why the display name or the username was not published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamesFault {
+    /// The account library refused the display name; it does not say why.
+    DisplayNameRefused,
+    /// The username breaks a rule of its form; the client cannot name which.
+    UsernameFormat,
+    /// The username was not published: the name is reserved, a rename came too
+    /// soon, the node did not take it, or the request did not complete.
+    UsernameNotPublished,
+    /// The node did not answer.
+    Unreachable,
+    /// The node answered and refused.
+    Refused,
+    /// Anything else, and a worker that ended.
+    Unclassified,
+}
+
+/// Why the open account could not be handed to the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenAppFault {
+    /// No account is open: the names step did not leave one.
+    NotOpen,
+    /// Anything else, and a worker or a chat runtime that ended.
+    Unclassified,
+}
+
+/// What the first-run flow asks of the account backend.
+///
+/// One backend serves one flow, on the thread of the UI. A call that returns a
+/// [`PortFuture`] has started its work when it returns: the order of the calls
+/// is the order of the work.
+pub trait FirstRunBackend {
+    /// What the profile folder holds.
+    fn profile_start(&self) -> PortFuture<ProfileStart>;
+
+    /// Checks a typed node address. A parse: no node is contacted.
+    ///
+    /// # Errors
+    /// [`NodeRefusal`] for a text that is not a node address.
+    fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal>;
+
+    /// Checks that a profile can be made under `password`, before any seed is
+    /// shown. On `Ok` the backend keeps the password, in a type that wipes it,
+    /// until the account is open or the setup is cancelled. On `Err` the
+    /// password is dropped.
+    fn set_password(
+        &self,
+        password: SecretText,
+        choice: LowerTierChoice,
+    ) -> PortFuture<Result<(), ProtectRefusal>>;
+
+    /// Makes a new seed and shows it once: `show` is called one time with the
+    /// sheet, before this returns. Any earlier seed of this backend is dropped
+    /// first, also a confirmed one. The answer is the group to ask back.
+    ///
+    /// # Errors
+    /// [`SeedFault`]; `show` was not called.
+    fn reveal_seed(&self, show: &mut dyn FnMut(SeedSheet<'_>)) -> Result<GroupAsked, SeedFault>;
+
+    /// Checks the typed group against the seed that was shown. A match hands
+    /// the confirmed seed to the creation; a mismatch drops the seed. Either
+    /// way no seed waits afterwards.
+    ///
+    /// # Errors
+    /// [`SeedFault`] when no shown seed waits for the check.
+    fn confirm_group(&self, answer: SecretText) -> Result<GroupCheck, SeedFault>;
+
+    /// Drops the seed, shown or confirmed.
+    fn discard_seed(&self);
+
+    /// Makes the profile from the confirmed seed and the kept password. The
+    /// confirmed seed is used up, also when this fails. Answers with the
+    /// protection the new profile has.
+    fn create_profile(&self, choice: LowerTierChoice) -> PortFuture<Result<Tier, CreateFault>>;
+
+    /// Publishes the account on `node`. It can be called again after a fault
+    /// while the program runs.
+    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFault>>;
+
+    /// Opens the account for the calls of the last step and answers with its
+    /// account number. The kept password is dropped when this succeeds.
+    fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>>;
+
+    /// Publishes the display name.
+    fn publish_display_name(&self, name: &DisplayName) -> PortFuture<Result<(), NamesFault>>;
+
+    /// Makes the public network hold the username in the chosen state.
+    fn publish_username(
+        &self,
+        name: &UsernameText,
+        findable: Findability,
+    ) -> PortFuture<Result<(), NamesFault>>;
+
+    /// Closes the account that [`FirstRunBackend::open_session`] opened.
+    fn close_session(&self) -> PortFuture<()>;
+
+    /// Hands the account that [`FirstRunBackend::open_session`] opened to the
+    /// app, with the node it was published on. Afterwards the backend of the
+    /// first run holds no account.
+    fn open_app(&self) -> PortFuture<Result<(), OpenAppFault>>;
+
+    /// Cancel setup: drops the seed, the password and an open account. It
+    /// deletes no file.
+    fn cancel(&self) -> PortFuture<()>;
+}
+
+#[cfg(test)]
+mod tests;

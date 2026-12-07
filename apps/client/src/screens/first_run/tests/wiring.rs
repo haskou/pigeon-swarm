@@ -1,0 +1,833 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Wiring tests of the first-run flow: one per control, and one per Show or
+//! Hide control. A test presses the control by a real `submit` of its form, as
+//! the window does, and reads what the model and the backend saw. Every press
+//! is stopped before the webview navigates.
+
+use super::{
+    CREATE_FAULTS, NODE, NUMBER, Run, check, create_failed, created, entry, gate, names,
+    node_fault, node_step, opened, protect, protect_without_key_store, ready, ready_at, with_node,
+};
+use crate::model::first_run::finishing::can_start_again;
+use crate::model::first_run::strings;
+use crate::model::first_run::{
+    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, Protect, ProtectForm, ProtectNotice,
+    ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
+};
+use crate::port::doubles::{Call, Script, account_number, group, node_address};
+use crate::port::first_run::{
+    CreateFault, DisplayName, Findability, LowerTierChoice, NamesFault, NodeRefusal, OpenAppFault,
+    ProfileStart, ProtectRefusal, PublishFault, SessionFault, Tier,
+};
+use crate::screens::first_run::handlers::Control;
+
+/// The account number the scripted backend answers with.
+const SCRIPTED_NUMBER: &str = "0000 0000 0000 0000";
+
+/// A second node address, typed after a failed publication.
+const OTHER_NODE: &str = "/dns4/other.test/tcp/4001/p2p/12D3KooWOtherNode";
+
+/// A script that changes one answer of the walk in which every call succeeds.
+fn script(change: impl FnOnce(&mut Script)) -> Script {
+    let mut script = Script::all_good();
+    change(&mut script);
+    script
+}
+
+/// Checks that a press of `control` changes nothing: the page, the model and
+/// the calls of the backend are as before.
+fn assert_does_nothing(run: &mut Run, control: Control) {
+    let (html, model, calls) = (run.html(), run.model(), run.backend.calls());
+    assert!(run.press(control), "the submit must not leave the page");
+    assert_eq!(run.html(), html);
+    assert_eq!(run.model().stage(), model.stage());
+    assert_eq!(run.model().session(), model.session());
+    assert_eq!(run.backend.calls(), calls);
+}
+
+// ---- welcome and "I already have an account" ---------------------------------------
+
+#[test]
+fn create_a_new_account_asks_the_backend_about_the_folder_and_goes_to_the_node() {
+    let mut run = Run::new();
+    assert!(run.press(Control::WelcomeCreate));
+    assert_eq!(run.backend.calls(), [Call::ProfileStart]);
+    assert_eq!(run.stage(), node_step("", None));
+}
+
+#[test]
+fn create_a_new_account_stays_on_the_welcome_when_the_folder_cannot_take_one() {
+    for (start, refusal) in [
+        (ProfileStart::ProfileExists, StartRefusal::ProfileExists),
+        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
+        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
+        (ProfileStart::Unclassified, StartRefusal::Unclassified),
+    ] {
+        let mut run = Run::with(
+            Stage::Welcome(Welcome::Idle),
+            Session::new(),
+            script(|script| script.start = start),
+        );
+        assert!(run.press(Control::WelcomeCreate));
+        assert_eq!(run.stage(), Stage::Welcome(Welcome::Refused(refusal)));
+        // The button can be pressed again, and asks again.
+        assert!(run.press(Control::WelcomeCreate));
+        assert_eq!(
+            run.backend.calls(),
+            [Call::ProfileStart, Call::ProfileStart]
+        );
+    }
+}
+
+#[test]
+fn i_already_have_an_account_goes_to_the_two_ways_without_the_backend() {
+    let mut run = Run::new();
+    assert!(run.press(Control::WelcomeExisting));
+    assert_eq!(run.stage(), Stage::ExistingAccount);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn back_on_the_two_ways_goes_to_the_welcome() {
+    let mut run = Run::at(Stage::ExistingAccount, Session::new());
+    assert!(run.press(Control::ExistingBack));
+    assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn link_with_another_device_does_nothing() {
+    let mut run = Run::at(Stage::ExistingAccount, Session::new());
+    assert_does_nothing(&mut run, Control::ExistingLink);
+}
+
+#[test]
+fn restore_with_your_recovery_seed_does_nothing() {
+    let mut run = Run::at(Stage::ExistingAccount, Session::new());
+    assert_does_nothing(&mut run, Control::ExistingRestore);
+}
+
+// ---- choose a node ---------------------------------------------------------------
+
+#[test]
+fn back_on_the_node_step_goes_to_the_welcome() {
+    let mut run = Run::at(node_step("", None), Session::new());
+    assert!(run.press(Control::NodeBack));
+    assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn connect_checks_the_typed_address_and_goes_to_the_password() {
+    let mut run = Run::at(node_step("", None), Session::new());
+    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::CheckNodeAddress(NODE.to_owned())]
+    );
+    assert_eq!(run.stage(), protect(None));
+    assert_eq!(run.session(), with_node());
+}
+
+#[test]
+fn connect_keeps_a_refused_address_in_the_field_and_contacts_nothing() {
+    let mut run = Run::with(
+        node_step("", None),
+        Session::new(),
+        script(|script| script.node = Some(NodeRefusal::Malformed)),
+    );
+    assert!(run.submit(Control::NodeConnect, &[("node-address", "not an address")]));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::CheckNodeAddress("not an address".to_owned())]
+    );
+    assert_eq!(
+        run.stage(),
+        node_step("not an address", Some(NodeRefusal::Malformed))
+    );
+    assert_eq!(run.session(), Session::new());
+}
+
+// ---- protect this device ---------------------------------------------------------
+
+#[test]
+fn back_on_the_protect_step_goes_to_the_node_with_its_address() {
+    let mut run = Run::at(protect(None), with_node());
+    assert!(run.press(Control::ProtectBack));
+    assert_eq!(run.stage(), node_step(NODE, None));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn continue_sends_the_password_to_the_backend_and_goes_to_the_gate() {
+    let mut run = Run::at(protect(None), with_node());
+    assert!(run.submit(
+        Control::ProtectContinue,
+        &[
+            ("password", "long enough words"),
+            ("password-repeat", "long enough words")
+        ]
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SetPassword(
+            "long enough words".to_owned(),
+            LowerTierChoice::FollowSelection
+        )]
+    );
+    assert_eq!(run.stage(), gate());
+}
+
+#[test]
+fn continue_comes_back_with_the_refusal_of_the_backend() {
+    let mut run = Run::with(
+        protect(None),
+        with_node(),
+        script(|script| script.password = Err(ProtectRefusal::KeyStoreTemporary)),
+    );
+    assert!(run.submit(
+        Control::ProtectContinue,
+        &[
+            ("password", "long enough words"),
+            ("password-repeat", "long enough words")
+        ]
+    ));
+    assert_eq!(run.stage(), protect_without_key_store(false));
+    // The level did not go down on its own.
+    assert_eq!(run.session().lower_tier(), LowerTierChoice::FollowSelection);
+}
+
+#[test]
+fn use_password_only_instead_opens_the_question_and_only_while_it_is_offered() {
+    let mut run = Run::at(protect_without_key_store(false), with_node());
+    assert!(run.press(Control::ProtectLowerAsk));
+    assert_eq!(run.stage(), protect_without_key_store(true));
+    assert_eq!(run.session().lower_tier(), LowerTierChoice::FollowSelection);
+    assert_eq!(run.backend.calls(), []);
+    // The form of the control is on the screen also when the button is not.
+    let mut run = Run::at(protect(None), with_node());
+    assert_does_nothing(&mut run, Control::ProtectLowerAsk);
+}
+
+#[test]
+fn cancel_of_the_question_keeps_the_protection() {
+    let mut run = Run::at(protect_without_key_store(true), with_node());
+    assert!(run.press(Control::ProtectLowerCancel));
+    assert_eq!(run.stage(), protect_without_key_store(false));
+    assert_eq!(run.session().lower_tier(), LowerTierChoice::FollowSelection);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn use_password_only_is_the_one_control_that_lowers_the_protection() {
+    let mut run = Run::with(
+        protect_without_key_store(true),
+        with_node(),
+        script(|script| script.password = Err(ProtectRefusal::KeyStoreTemporary)),
+    );
+    assert!(run.press(Control::ProtectLowerConfirm));
+    assert_eq!(run.stage(), protect_without_key_store(false));
+    assert_eq!(
+        run.session().lower_tier(),
+        LowerTierChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+    assert_eq!(run.backend.calls(), []);
+    // The choice travels with the next password, and with nothing before it.
+    run.backend.rewrite(|script| script.password = Ok(()));
+    assert!(run.submit(
+        Control::ProtectContinue,
+        &[
+            ("password", "long enough words"),
+            ("password-repeat", "long enough words")
+        ]
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SetPassword(
+            "long enough words".to_owned(),
+            LowerTierChoice::PasswordOnlyIfStoreCannotAnswer
+        )]
+    );
+}
+
+#[test]
+fn show_of_the_password_field_flips_its_flag_and_nothing_else() {
+    let mut run = Run::at(protect(None), with_node());
+    let generation = run.model().forms();
+    run.page.toggle("Show password");
+    assert_eq!(
+        run.stage(),
+        Stage::Protect(Protect::Editing(ProtectForm {
+            notice: None,
+            reveal: Reveal {
+                password: true,
+                repeat: false,
+            },
+            dialog: false,
+        }))
+    );
+    // Show does not replace the form: what was typed stays in its field.
+    assert_eq!(run.model().forms(), generation);
+    assert_eq!(run.backend.calls(), []);
+    run.page.toggle("Show password");
+    assert_eq!(run.stage(), protect(None));
+}
+
+#[test]
+fn show_of_the_repeat_field_flips_its_flag_and_nothing_else() {
+    let mut run = Run::at(protect(None), with_node());
+    let generation = run.model().forms();
+    run.page.toggle("Show repeated password");
+    assert_eq!(
+        run.stage(),
+        Stage::Protect(Protect::Editing(ProtectForm {
+            notice: None,
+            reveal: Reveal {
+                password: false,
+                repeat: true,
+            },
+            dialog: false,
+        }))
+    );
+    assert_eq!(run.model().forms(), generation);
+    assert_eq!(run.backend.calls(), []);
+    run.page.toggle("Show repeated password");
+    assert_eq!(run.stage(), protect(None));
+}
+
+// ---- the recovery seed -----------------------------------------------------------
+
+#[test]
+fn show_my_seed_asks_the_backend_for_one_seed_and_shows_it() {
+    let mut run = Run::at(gate(), with_node());
+    assert!(run.press(Control::SeedShow));
+    assert_eq!(run.backend.calls(), [Call::RevealSeed]);
+    assert_eq!(
+        run.stage(),
+        Stage::SeedShown(SeedShown::Shown {
+            group: group(7),
+            new_seed: false,
+        })
+    );
+    assert!(run.html().contains(">gggg</span>"));
+}
+
+#[test]
+fn cancel_setup_on_the_gate_opens_the_question() {
+    let mut run = Run::at(gate(), with_node());
+    assert!(run.press(Control::SeedGateCancel));
+    assert_eq!(
+        run.stage(),
+        Stage::SeedGate(SeedGate::CancelAsked { fault: None })
+    );
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn keep_going_on_the_gate_closes_the_question() {
+    let mut run = Run::at(
+        Stage::SeedGate(SeedGate::CancelAsked { fault: None }),
+        with_node(),
+    );
+    assert!(run.press(Control::SeedGateKeepGoing));
+    assert_eq!(run.stage(), gate());
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn stop_setup_on_the_gate_cancels_in_the_backend_and_goes_to_the_welcome() {
+    let mut run = Run::at(
+        Stage::SeedGate(SeedGate::CancelAsked { fault: None }),
+        with_node().lower_tier_set(LowerTierChoice::PasswordOnlyIfStoreCannotAnswer),
+    );
+    assert!(run.press(Control::SeedGateStop));
+    assert_eq!(run.backend.calls(), [Call::Cancel]);
+    assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
+    // The node stays; the choice that belonged to the password does not.
+    assert_eq!(run.session(), with_node());
+}
+
+#[test]
+fn continue_under_the_seed_needs_the_tick_and_then_asks_for_a_group() {
+    let mut run = Run::with_seed_shown(with_node());
+    // Without the tick the seed stays where it is.
+    assert!(run.submit(Control::SeedContinue, &[]));
+    assert!(matches!(
+        run.stage(),
+        Stage::SeedShown(SeedShown::Shown { .. })
+    ));
+    assert!(run.html().contains(">gggg</span>"));
+    assert!(run.submit(Control::SeedContinue, &[("written-down", "yes")]));
+    assert_eq!(run.stage(), check());
+    assert_eq!(run.backend.calls(), [Call::RevealSeed]);
+}
+
+#[test]
+fn cancel_setup_under_the_seed_opens_the_question() {
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.press(Control::SeedShownCancel));
+    assert_eq!(
+        run.stage(),
+        Stage::SeedShown(SeedShown::CancelAsked {
+            group: group(7),
+            new_seed: false,
+        })
+    );
+    assert_eq!(run.backend.calls(), [Call::RevealSeed]);
+}
+
+#[test]
+fn keep_going_over_the_seed_shows_the_same_seed_again() {
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.press(Control::SeedShownCancel));
+    assert!(run.press(Control::SeedShownKeepGoing));
+    assert_eq!(
+        run.stage(),
+        Stage::SeedShown(SeedShown::Shown {
+            group: group(7),
+            new_seed: false,
+        })
+    );
+    assert!(run.html().contains(">gggg</span>"));
+    assert!(!run.html().contains("covered"));
+    // It is the seed that was shown: the backend made no second one.
+    assert_eq!(run.backend.calls(), [Call::RevealSeed]);
+}
+
+#[test]
+fn stop_setup_over_the_seed_cancels_in_the_backend_and_takes_the_seed_away() {
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.press(Control::SeedShownCancel));
+    assert!(run.press(Control::SeedShownStop));
+    assert_eq!(run.backend.calls(), [Call::RevealSeed, Call::Cancel]);
+    assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
+    assert_eq!(
+        run.session(),
+        with_node().seed_history_set(SeedHistory::Interrupted)
+    );
+    assert!(!run.html().contains("gggg"));
+}
+
+// ---- check your notes ------------------------------------------------------------
+
+#[test]
+fn check_sends_the_group_and_a_match_runs_to_the_names_step() {
+    let mut run = Run::at(check(), with_node());
+    assert!(run.submit(Control::CheckSubmit, &[("group-answer", "gggg")]));
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::ConfirmGroup("gggg".to_owned()),
+            Call::CreateProfile(LowerTierChoice::FollowSelection),
+            Call::Publish(NODE.to_owned()),
+            Call::OpenSession,
+        ]
+    );
+    assert_eq!(run.stage(), names(None, None));
+    assert_eq!(
+        run.session(),
+        created(Tier::PasswordOnly).account_number_set(account_number(SCRIPTED_NUMBER))
+    );
+}
+
+#[test]
+fn show_of_the_answer_field_flips_its_flag_and_nothing_else() {
+    let mut run = Run::at(check(), with_node());
+    let generation = run.model().forms();
+    run.page.toggle("Show group");
+    assert_eq!(
+        run.stage(),
+        Stage::CheckNotes(CheckNotes {
+            group: group(7),
+            malformed: false,
+            reveal: true,
+        })
+    );
+    assert_eq!(run.model().forms(), generation);
+    assert_eq!(run.backend.calls(), []);
+    run.page.toggle("Show group");
+    assert_eq!(run.stage(), check());
+}
+
+#[test]
+fn start_again_with_a_new_seed_drops_the_seed_and_goes_to_the_gate() {
+    let mut run = Run::at(check(), with_node());
+    assert!(run.press(Control::CheckStartAgain));
+    assert_eq!(run.backend.calls(), [Call::DiscardSeed]);
+    assert_eq!(run.stage(), gate());
+    assert_eq!(
+        run.session(),
+        with_node().seed_history_set(SeedHistory::Discarded)
+    );
+}
+
+#[test]
+fn show_a_new_seed_after_a_mismatch_goes_to_the_gate() {
+    let discarded = with_node().seed_history_set(SeedHistory::Discarded);
+    let mut run = Run::at(Stage::Mismatch(MismatchStep::Shown), discarded.clone());
+    assert!(run.press(Control::MismatchNewSeed));
+    assert_eq!(run.stage(), gate());
+    assert_eq!(run.session(), discarded);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn cancel_setup_after_a_mismatch_opens_the_question() {
+    let mut run = Run::at(Stage::Mismatch(MismatchStep::Shown), with_node());
+    assert!(run.press(Control::MismatchCancel));
+    assert_eq!(run.stage(), Stage::Mismatch(MismatchStep::CancelAsked));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn keep_going_after_a_mismatch_closes_the_question() {
+    let mut run = Run::at(Stage::Mismatch(MismatchStep::CancelAsked), with_node());
+    assert!(run.press(Control::MismatchKeepGoing));
+    assert_eq!(run.stage(), Stage::Mismatch(MismatchStep::Shown));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn stop_setup_after_a_mismatch_cancels_in_the_backend_and_goes_to_the_welcome() {
+    let mut run = Run::at(Stage::Mismatch(MismatchStep::CancelAsked), with_node());
+    assert!(run.press(Control::MismatchStop));
+    assert_eq!(run.backend.calls(), [Call::Cancel]);
+    assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
+    assert_eq!(
+        run.session(),
+        with_node().seed_history_set(SeedHistory::Interrupted)
+    );
+}
+
+// ---- finishing -------------------------------------------------------------------
+
+#[test]
+fn show_a_new_seed_after_a_failed_creation_drops_the_seed_and_goes_to_the_gate() {
+    let mut run = Run::at(create_failed(CreateFault::Unclassified, false), with_node());
+    assert!(run.press(Control::FinishingNewSeed));
+    assert_eq!(run.backend.calls(), [Call::DiscardSeed]);
+    assert_eq!(run.stage(), gate());
+    assert_eq!(
+        run.session(),
+        with_node().seed_history_set(SeedHistory::Discarded)
+    );
+}
+
+#[test]
+fn back_to_the_start_after_a_creation_that_ended_the_setup_goes_to_the_welcome() {
+    for fault in CREATE_FAULTS {
+        if can_start_again(fault) {
+            continue;
+        }
+        let mut run = Run::at(create_failed(fault, false), with_node());
+        assert!(run.press(Control::FinishingBackToStart), "{fault:?}");
+        assert_eq!(run.backend.calls(), [Call::Cancel], "{fault:?}");
+        assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle), "{fault:?}");
+        assert_eq!(
+            run.session(),
+            with_node().seed_history_set(SeedHistory::Discarded),
+            "{fault:?}"
+        );
+    }
+}
+
+#[test]
+fn back_to_the_start_is_not_on_the_page_while_a_new_seed_can_help() {
+    for fault in CREATE_FAULTS {
+        if !can_start_again(fault) {
+            continue;
+        }
+        let run = Run::at(create_failed(fault, false), with_node());
+        assert!(
+            !run.page.shows_id(Control::FinishingBackToStart.form()),
+            "{fault:?}"
+        );
+        assert!(
+            run.page.shows_id(Control::FinishingNewSeed.form()),
+            "{fault:?}"
+        );
+    }
+}
+
+#[test]
+fn use_password_only_instead_after_a_failed_creation_opens_the_question() {
+    let mut run = Run::at(
+        create_failed(CreateFault::KeyStoreTemporary, false),
+        with_node(),
+    );
+    assert!(run.press(Control::FinishingLowerAsk));
+    assert_eq!(
+        run.stage(),
+        create_failed(CreateFault::KeyStoreTemporary, true)
+    );
+    assert_eq!(run.session().lower_tier(), LowerTierChoice::FollowSelection);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn cancel_of_the_question_after_a_failed_creation_keeps_the_protection() {
+    let mut run = Run::at(
+        create_failed(CreateFault::KeyStoreTemporary, true),
+        with_node(),
+    );
+    assert!(run.press(Control::FinishingLowerCancel));
+    assert_eq!(
+        run.stage(),
+        create_failed(CreateFault::KeyStoreTemporary, false)
+    );
+    assert_eq!(run.session().lower_tier(), LowerTierChoice::FollowSelection);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn use_password_only_after_a_failed_creation_lowers_the_protection_of_the_next_try() {
+    let mut run = Run::at(
+        create_failed(CreateFault::KeyStoreTemporary, true),
+        with_node(),
+    );
+    assert!(run.press(Control::FinishingLowerConfirm));
+    assert_eq!(
+        run.stage(),
+        create_failed(CreateFault::KeyStoreTemporary, false)
+    );
+    assert_eq!(
+        run.session().lower_tier(),
+        LowerTierChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+    // Nothing is created by the answer: the seed of the failed try is used up.
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn connect_after_a_failed_publication_publishes_on_the_new_node() {
+    let mut run = Run::at(
+        node_fault(PublishFault::Unreachable, NODE, None),
+        created(Tier::SystemLogin),
+    );
+    assert!(run.submit(
+        Control::FinishingNodeConnect,
+        &[("node-address", OTHER_NODE)]
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::CheckNodeAddress(OTHER_NODE.to_owned()),
+            Call::Publish(OTHER_NODE.to_owned()),
+            Call::OpenSession,
+        ]
+    );
+    assert_eq!(run.stage(), names(None, None));
+    assert_eq!(run.session().node(), Some(&node_address(OTHER_NODE)));
+}
+
+#[test]
+fn connect_after_a_failed_publication_keeps_a_refused_address_in_the_field() {
+    let mut run = Run::with(
+        node_fault(PublishFault::Unreachable, NODE, None),
+        created(Tier::SystemLogin),
+        script(|script| script.node = Some(NodeRefusal::Malformed)),
+    );
+    assert!(run.submit(
+        Control::FinishingNodeConnect,
+        &[("node-address", "typed again")]
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::CheckNodeAddress("typed again".to_owned())]
+    );
+    assert_eq!(
+        run.stage(),
+        node_fault(
+            PublishFault::Unreachable,
+            "typed again",
+            Some(NodeRefusal::Malformed)
+        )
+    );
+    assert_eq!(run.session().node(), Some(&node_address(NODE)));
+}
+
+#[test]
+fn try_again_after_a_failed_open_opens_the_account() {
+    let mut run = Run::at(
+        Stage::Finishing(Finishing::OpenFailed(SessionFault::KeyStoreTemporary)),
+        created(Tier::SystemLogin),
+    );
+    assert!(run.press(Control::FinishingRetry));
+    assert_eq!(run.backend.calls(), [Call::OpenSession]);
+    assert_eq!(run.stage(), names(None, None));
+    assert_eq!(
+        run.session(),
+        created(Tier::SystemLogin).account_number_set(account_number(SCRIPTED_NUMBER))
+    );
+}
+
+// ---- how people see you, and the last screen ---------------------------------------
+
+#[test]
+fn done_publishes_the_two_names_and_goes_to_the_last_screen_with_the_account_open() {
+    let mut run = Run::at(names(None, None), opened(Tier::PasswordOnly));
+    assert!(run.submit(
+        Control::NamesDone,
+        &[
+            ("display-name", "Ada Lovelace"),
+            ("username", "ada.l"),
+            ("findable", "by-name"),
+        ]
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::PublishDisplayName("Ada Lovelace".to_owned()),
+            Call::PublishUsername("ada.l".to_owned(), Findability::ByName),
+        ]
+    );
+    assert_eq!(run.stage(), ready(Tier::PasswordOnly));
+    assert!(run.html().contains(NUMBER));
+}
+
+#[test]
+fn done_sends_the_choice_of_the_form_and_publishes_nothing_it_does_not_name() {
+    for (value, findable) in [
+        ("not-published", Findability::NotPublished),
+        ("full-username", Findability::FullUsernameOnly),
+        ("by-name", Findability::ByName),
+        // A value outside the list, and no value at all, publish nothing.
+        ("everyone", Findability::NotPublished),
+        ("", Findability::NotPublished),
+    ] {
+        let mut run = Run::at(names(None, None), opened(Tier::PasswordOnly));
+        assert!(run.submit(
+            Control::NamesDone,
+            &[
+                ("display-name", "Ada"),
+                ("username", "ada"),
+                ("findable", value)
+            ]
+        ));
+        assert_eq!(
+            run.backend.calls()[1],
+            Call::PublishUsername("ada".to_owned(), findable),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn done_comes_back_to_the_form_with_the_fault_and_what_was_typed() {
+    let mut run = Run::with(
+        names(None, None),
+        opened(Tier::PasswordOnly),
+        script(|script| script.username = Err(NamesFault::UsernameNotPublished)),
+    );
+    assert!(run.submit(
+        Control::NamesDone,
+        &[
+            ("display-name", "Ada"),
+            ("username", "ada"),
+            ("findable", "full-username"),
+        ]
+    ));
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::PublishDisplayName("Ada".to_owned()),
+            Call::PublishUsername("ada".to_owned(), Findability::FullUsernameOnly),
+        ]
+    );
+    assert_eq!(
+        run.stage(),
+        Stage::Names(Names {
+            phase: NamesPhase::Editing {
+                fault: Some(NamesFault::UsernameNotPublished),
+                last: Some(entry("Ada", "ada", Findability::FullUsernameOnly)),
+            },
+            published_name: Some(DisplayName::typed("Ada".to_owned())),
+        })
+    );
+    // The display name is on the node already: a second submit does not send it again.
+    run.backend.rewrite(|script| script.username = Ok(()));
+    assert!(run.submit(
+        Control::NamesDone,
+        &[
+            ("display-name", "Ada"),
+            ("username", "ada2"),
+            ("findable", "by-name")
+        ]
+    ));
+    assert_eq!(
+        run.backend
+            .count(|call| matches!(call, Call::PublishDisplayName(_))),
+        1
+    );
+    assert_eq!(run.stage(), ready(Tier::PasswordOnly));
+}
+
+#[test]
+fn open_pigeon_swarm_hands_the_account_to_the_app_and_finishes_the_first_run() {
+    let mut run = Run::at(ready(Tier::SystemLogin), opened(Tier::SystemLogin));
+    assert!(run.press(Control::ReadyOpen));
+    assert_eq!(run.backend.calls(), [Call::OpenApp]);
+    assert_eq!(run.stage(), ready_at(Tier::SystemLogin, ReadyPhase::Opened));
+    assert!(run.model().is_finished());
+}
+
+#[test]
+fn open_pigeon_swarm_that_failed_shows_why_and_a_second_press_tries_again() {
+    let mut run = Run::at(ready(Tier::SystemLogin), opened(Tier::SystemLogin));
+    run.backend
+        .rewrite(|script| script.open_app = Err(OpenAppFault::NotOpen));
+    assert!(run.press(Control::ReadyOpen));
+    assert_eq!(
+        run.stage(),
+        ready_at(Tier::SystemLogin, ReadyPhase::Failed(OpenAppFault::NotOpen))
+    );
+    assert!(!run.model().is_finished());
+    assert!(
+        run.html()
+            .contains(strings::ready::open_fault(OpenAppFault::NotOpen).title)
+    );
+    run.backend.rewrite(|script| script.open_app = Ok(()));
+    assert!(run.press(Control::ReadyOpen));
+    assert_eq!(run.backend.calls(), [Call::OpenApp, Call::OpenApp]);
+    assert!(run.model().is_finished());
+}
+
+#[test]
+fn open_pigeon_swarm_while_the_account_goes_over_does_nothing() {
+    let mut run = Run::at(
+        ready_at(Tier::SystemLogin, ReadyPhase::Opening),
+        opened(Tier::SystemLogin),
+    );
+    assert_does_nothing(&mut run, Control::ReadyOpen);
+}
+
+// ---- every control, in every state -------------------------------------------------
+
+#[test]
+fn every_press_in_every_state_is_stopped_before_the_webview_navigates() {
+    let mut presses = 0;
+    for (name, stage, session) in super::every_state() {
+        for control in Control::ALL {
+            let mut run = Run::at(stage.clone(), session.clone());
+            if !run.page.shows_id(control.form()) {
+                continue;
+            }
+            assert!(run.press(control), "{name}: {control:?} left the page");
+            presses += 1;
+        }
+    }
+    assert!(presses > 100, "{presses}");
+}
+
+#[test]
+fn a_notice_of_the_protect_step_goes_away_with_the_next_submit() {
+    let mut run = Run::at(protect(Some(ProtectNotice::Mismatch)), with_node());
+    assert!(run.submit(
+        Control::ProtectContinue,
+        &[
+            ("password", "long enough words"),
+            ("password-repeat", "long enough words")
+        ]
+    ));
+    assert_eq!(run.stage(), gate());
+}

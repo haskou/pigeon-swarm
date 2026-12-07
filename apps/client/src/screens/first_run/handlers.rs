@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The handlers of the first-run controls.
+//!
+//! [`Control`] is the closed list of the controls of the flow. Each one is a
+//! submit button of a form, and the id of that form is [`Control::form`]. The
+//! page hands the submit of a form to [`handle`] with its control; a wiring
+//! test calls the same function. Show and Hide of a secret field are not
+//! submits: they end in [`toggle`].
+//!
+//! A handler reads the form once, hands the model one event and answers with
+//! the [`Job`] that is left for the driver. The handler of "Show my seed" is
+//! the one that calls the backend itself, because the seed node must be built
+//! inside that call.
+//!
+//! A secret passes through here in a wiping type: from the read of the form to
+//! the job, and nowhere else. When the model does not ask for it, it is
+//! dropped here.
+//!
+//! The node of the seed is dropped here too, in one place: [`handle`] ends
+//! every control with the rule that the node lives only while the seed is on
+//! screen.
+
+use dioxus::prelude::FormData;
+
+use super::seed_slot::{SeedSlot, seed_grid};
+use super::{Job, forms};
+use crate::driver::{self, Carried};
+use crate::model::first_run::{
+    CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, MismatchEvent, NamesEvent,
+    NodeEvent, Outcome, ProtectEvent, ReadyEvent, RevealField, SeedGateEvent, SeedShownEvent,
+    Stage, WelcomeEvent,
+};
+use crate::port::first_run::FirstRunBackend;
+use crate::secret;
+
+/// A control of the first-run flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// Welcome: "Create a new account".
+    WelcomeCreate,
+    /// Welcome: "I already have an account".
+    WelcomeExisting,
+    /// I already have an account: "Back".
+    ExistingBack,
+    /// I already have an account: "Link with another device".
+    ExistingLink,
+    /// I already have an account: "Restore with your recovery seed".
+    ExistingRestore,
+    /// Choose a node: "Back".
+    NodeBack,
+    /// Choose a node: "Connect", with the address field.
+    NodeConnect,
+    /// Protect this device: "Back".
+    ProtectBack,
+    /// Protect this device: "Continue", with the two password fields.
+    ProtectContinue,
+    /// Protect this device: "Use password only instead".
+    ProtectLowerAsk,
+    /// Protect this device, the question: "Cancel", the close button, the
+    /// backdrop.
+    ProtectLowerCancel,
+    /// Protect this device, the question: "Use password only".
+    ProtectLowerConfirm,
+    /// Recovery seed, before: "Show my seed".
+    SeedShow,
+    /// Recovery seed, before: "Cancel setup".
+    SeedGateCancel,
+    /// Recovery seed, before, the question: "Keep going", the close button,
+    /// the backdrop.
+    SeedGateKeepGoing,
+    /// Recovery seed, before, the question: "Stop setup".
+    SeedGateStop,
+    /// Recovery seed, shown: "Continue", with the tick.
+    SeedContinue,
+    /// Recovery seed, shown: "Cancel setup".
+    SeedShownCancel,
+    /// Recovery seed, shown, the question: "Keep going", the close button,
+    /// the backdrop.
+    SeedShownKeepGoing,
+    /// Recovery seed, shown, the question: "Stop setup".
+    SeedShownStop,
+    /// Check your notes: "Check", with the answer field.
+    CheckSubmit,
+    /// Check your notes: "Start again with a new seed".
+    CheckStartAgain,
+    /// Group did not match: "Show a new seed".
+    MismatchNewSeed,
+    /// Group did not match: "Cancel setup".
+    MismatchCancel,
+    /// Group did not match, the question: "Keep going", the close button, the
+    /// backdrop.
+    MismatchKeepGoing,
+    /// Group did not match, the question: "Stop setup".
+    MismatchStop,
+    /// Creation failed: "Show a new seed".
+    FinishingNewSeed,
+    /// Creation failed: "Use password only instead".
+    FinishingLowerAsk,
+    /// Creation failed, the question: "Cancel", the close button, the
+    /// backdrop.
+    FinishingLowerCancel,
+    /// Creation failed, the question: "Use password only".
+    FinishingLowerConfirm,
+    /// Creation failed with no way on for a new seed: "Back to the start".
+    FinishingBackToStart,
+    /// Publication failed: "Connect", with the address field.
+    FinishingNodeConnect,
+    /// Open failed: "Try again".
+    FinishingRetry,
+    /// How people see you: "Done", with the names form.
+    NamesDone,
+    /// Account ready: "Open Pigeon Swarm".
+    ReadyOpen,
+}
+
+impl Control {
+    /// Every control, for a test that walks them.
+    pub const ALL: [Self; 35] = [
+        Self::WelcomeCreate,
+        Self::WelcomeExisting,
+        Self::ExistingBack,
+        Self::ExistingLink,
+        Self::ExistingRestore,
+        Self::NodeBack,
+        Self::NodeConnect,
+        Self::ProtectBack,
+        Self::ProtectContinue,
+        Self::ProtectLowerAsk,
+        Self::ProtectLowerCancel,
+        Self::ProtectLowerConfirm,
+        Self::SeedShow,
+        Self::SeedGateCancel,
+        Self::SeedGateKeepGoing,
+        Self::SeedGateStop,
+        Self::SeedContinue,
+        Self::SeedShownCancel,
+        Self::SeedShownKeepGoing,
+        Self::SeedShownStop,
+        Self::CheckSubmit,
+        Self::CheckStartAgain,
+        Self::MismatchNewSeed,
+        Self::MismatchCancel,
+        Self::MismatchKeepGoing,
+        Self::MismatchStop,
+        Self::FinishingNewSeed,
+        Self::FinishingLowerAsk,
+        Self::FinishingLowerCancel,
+        Self::FinishingLowerConfirm,
+        Self::FinishingBackToStart,
+        Self::FinishingNodeConnect,
+        Self::FinishingRetry,
+        Self::NamesDone,
+        Self::ReadyOpen,
+    ];
+
+    /// The id of the form whose submit is this control.
+    #[must_use]
+    pub const fn form(self) -> &'static str {
+        match self {
+            Self::WelcomeCreate => "welcome-create",
+            Self::WelcomeExisting => "welcome-existing",
+            Self::ExistingBack => "existing-back",
+            Self::ExistingLink => "existing-link",
+            Self::ExistingRestore => "existing-restore",
+            Self::NodeBack => "node-back",
+            Self::NodeConnect => "node-connect",
+            Self::ProtectBack => "protect-back",
+            Self::ProtectContinue => "protect-continue",
+            Self::ProtectLowerAsk => "protect-lower-ask",
+            Self::ProtectLowerCancel => "protect-lower-cancel",
+            Self::ProtectLowerConfirm => "protect-lower-confirm",
+            Self::SeedShow => "seed-show",
+            Self::SeedGateCancel => "seed-gate-cancel",
+            Self::SeedGateKeepGoing => "seed-gate-keep-going",
+            Self::SeedGateStop => "seed-gate-stop",
+            Self::SeedContinue => "seed-continue",
+            Self::SeedShownCancel => "seed-shown-cancel",
+            Self::SeedShownKeepGoing => "seed-shown-keep-going",
+            Self::SeedShownStop => "seed-shown-stop",
+            Self::CheckSubmit => "check-submit",
+            Self::CheckStartAgain => "check-start-again",
+            Self::MismatchNewSeed => "mismatch-new-seed",
+            Self::MismatchCancel => "mismatch-cancel",
+            Self::MismatchKeepGoing => "mismatch-keep-going",
+            Self::MismatchStop => "mismatch-stop",
+            Self::FinishingNewSeed => "finishing-new-seed",
+            Self::FinishingLowerAsk => "finishing-lower-ask",
+            Self::FinishingLowerCancel => "finishing-lower-cancel",
+            Self::FinishingLowerConfirm => "finishing-lower-confirm",
+            Self::FinishingBackToStart => "finishing-back-to-start",
+            Self::FinishingNodeConnect => "finishing-node-connect",
+            Self::FinishingRetry => "finishing-retry",
+            Self::NamesDone => "names-done",
+            Self::ReadyOpen => "ready-open",
+        }
+    }
+}
+
+/// A Show or Hide control of a secret field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toggle {
+    /// The password field of the protect step.
+    Password,
+    /// The repeat field of the protect step.
+    Repeat,
+    /// The answer field of the check step.
+    Answer,
+}
+
+/// Show or Hide of the secret field `which`: the model flips its flag. No
+/// character of the field comes here.
+pub fn toggle(which: Toggle, model: &mut FirstRun) {
+    let event = match which {
+        Toggle::Password => Event::Protect(ProtectEvent::RevealToggled(RevealField::Password)),
+        Toggle::Repeat => Event::Protect(ProtectEvent::RevealToggled(RevealField::Repeat)),
+        Toggle::Answer => Event::Check(CheckEvent::RevealToggled),
+    };
+    // A refused toggle changes nothing, and nothing follows a taken one.
+    let _ = model.apply(event);
+}
+
+/// `true` while the flow is on the screen that shows the seed, with or without
+/// the question over it. Two things hang on it: the node of the seed is kept
+/// only then, and the root of the flow stops Copy and Cut for the whole page
+/// then, whatever element the command starts from.
+#[must_use]
+pub const fn seed_on_screen(model: &FirstRun) -> bool {
+    matches!(model.stage(), Stage::SeedShown(_))
+}
+
+/// The submit of the form of `control`.
+///
+/// `form` is the data of that submit: the fields of the form, or nothing for
+/// a control that takes none. `backend` and `slot` are used by "Show my seed".
+///
+/// Whatever the control, the node of the seed does not outlive the seed
+/// screen: when the flow is not on that screen after the control, the node is
+/// dropped. This is the one place that drops it. While the screen stays (a
+/// Continue without the tick, the question and its "Keep going", a control the
+/// model refuses) the node stays, so the person can go on writing.
+pub fn handle(
+    control: Control,
+    model: &mut FirstRun,
+    form: &FormData,
+    backend: &dyn FirstRunBackend,
+    slot: &SeedSlot,
+) -> Job {
+    let job = dispatch(control, model, form, backend, slot);
+    if !seed_on_screen(model) {
+        slot.clear();
+    }
+    job
+}
+
+/// Hands the model the event of `control` and gives what is left to do.
+fn dispatch(
+    control: Control,
+    model: &mut FirstRun,
+    form: &FormData,
+    backend: &dyn FirstRunBackend,
+    slot: &SeedSlot,
+) -> Job {
+    match control {
+        Control::ProtectContinue => protect_continue(model, form),
+        Control::SeedShow => seed_show(model, backend, slot),
+        Control::SeedContinue => press(
+            model,
+            Event::SeedShown(SeedShownEvent::ContinuePressed {
+                acknowledged: forms::written_down(form),
+            }),
+        ),
+        Control::CheckSubmit => check_submit(model, form),
+        Control::NodeConnect => press(
+            model,
+            Event::Node(NodeEvent::Submitted(forms::node_entry(form))),
+        ),
+        Control::FinishingNodeConnect => press(
+            model,
+            Event::Finishing(FinishingEvent::NodeSubmitted(forms::node_entry(form))),
+        ),
+        Control::NamesDone => press(
+            model,
+            Event::Names(NamesEvent::Submitted(forms::names_entry(form))),
+        ),
+        Control::WelcomeCreate
+        | Control::WelcomeExisting
+        | Control::ExistingBack
+        | Control::ExistingLink
+        | Control::ExistingRestore
+        | Control::NodeBack
+        | Control::ProtectBack
+        | Control::ProtectLowerAsk
+        | Control::ProtectLowerCancel
+        | Control::ProtectLowerConfirm
+        | Control::SeedGateCancel
+        | Control::SeedGateKeepGoing
+        | Control::SeedGateStop
+        | Control::SeedShownCancel
+        | Control::SeedShownKeepGoing
+        | Control::SeedShownStop
+        | Control::CheckStartAgain
+        | Control::MismatchNewSeed
+        | Control::MismatchCancel
+        | Control::MismatchKeepGoing
+        | Control::MismatchStop
+        | Control::FinishingNewSeed
+        | Control::FinishingLowerAsk
+        | Control::FinishingLowerCancel
+        | Control::FinishingLowerConfirm
+        | Control::FinishingBackToStart
+        | Control::FinishingRetry
+        | Control::ReadyOpen => press_of(control, model),
+    }
+}
+
+/// The press of a control that takes no field.
+fn press_of(control: Control, model: &mut FirstRun) -> Job {
+    pressed(control).map_or_else(Job::nothing, |event| press(model, event))
+}
+
+/// Hands the model one event that carries no secret.
+fn press(model: &mut FirstRun, event: Event) -> Job {
+    Job::after(model.apply(event))
+}
+
+/// The event of a control whose handler is one press. A control whose form has
+/// fields has no such event, and neither has "Show my seed": their handlers
+/// read the form or call the backend.
+const fn pressed(control: Control) -> Option<Event> {
+    Some(match control {
+        Control::WelcomeCreate => Event::Welcome(WelcomeEvent::CreatePressed),
+        Control::WelcomeExisting => Event::Welcome(WelcomeEvent::ExistingPressed),
+        Control::ExistingBack => Event::Existing(ExistingEvent::BackPressed),
+        // TODO(PS-053): link this device with another device of the account.
+        Control::ExistingLink => Event::Existing(ExistingEvent::LinkPressed),
+        // TODO(PS-1819): restore the account from its recovery seed.
+        Control::ExistingRestore => Event::Existing(ExistingEvent::RestorePressed),
+        Control::NodeBack => Event::Node(NodeEvent::BackPressed),
+        Control::ProtectBack => Event::Protect(ProtectEvent::BackPressed),
+        Control::ProtectLowerAsk => Event::Protect(ProtectEvent::LowerTierAsked),
+        Control::ProtectLowerCancel => Event::Protect(ProtectEvent::LowerTierCancelled),
+        Control::ProtectLowerConfirm => Event::Protect(ProtectEvent::LowerTierConfirmed),
+        Control::SeedGateCancel => Event::SeedGate(SeedGateEvent::CancelPressed),
+        Control::SeedGateKeepGoing => Event::SeedGate(SeedGateEvent::KeepGoing),
+        Control::SeedGateStop => Event::SeedGate(SeedGateEvent::StopSetup),
+        Control::SeedShownCancel => Event::SeedShown(SeedShownEvent::CancelPressed),
+        Control::SeedShownKeepGoing => Event::SeedShown(SeedShownEvent::KeepGoing),
+        Control::SeedShownStop => Event::SeedShown(SeedShownEvent::StopSetup),
+        Control::CheckStartAgain => Event::Check(CheckEvent::StartAgainPressed),
+        Control::MismatchNewSeed => Event::Mismatch(MismatchEvent::ShowNewSeedPressed),
+        Control::MismatchCancel => Event::Mismatch(MismatchEvent::CancelPressed),
+        Control::MismatchKeepGoing => Event::Mismatch(MismatchEvent::KeepGoing),
+        Control::MismatchStop => Event::Mismatch(MismatchEvent::StopSetup),
+        Control::FinishingNewSeed => Event::Finishing(FinishingEvent::NewSeedPressed),
+        Control::FinishingLowerAsk => Event::Finishing(FinishingEvent::LowerTierAsked),
+        Control::FinishingLowerCancel => Event::Finishing(FinishingEvent::LowerTierCancelled),
+        Control::FinishingLowerConfirm => Event::Finishing(FinishingEvent::LowerTierConfirmed),
+        Control::FinishingBackToStart => Event::Finishing(FinishingEvent::BackToStartPressed),
+        Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
+        Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
+        Control::NodeConnect
+        | Control::ProtectContinue
+        | Control::SeedShow
+        | Control::SeedContinue
+        | Control::CheckSubmit
+        | Control::FinishingNodeConnect
+        | Control::NamesDone => return None,
+    })
+}
+
+/// "Continue" of the protect step. The two fields are read into wiping types
+/// and judged; the model learns the verdict only. The password goes on beside
+/// the effect that sends it to the backend, and is dropped here when the model
+/// asks for no such effect. The repeated copy is dropped here in every case.
+fn protect_continue(model: &mut FirstRun, form: &FormData) -> Job {
+    let entry = forms::take_passwords(form);
+    let verdict = secret::judge(&entry);
+    match model.apply(Event::Protect(ProtectEvent::Submitted(verdict))) {
+        Outcome::Moved(effect @ Effect::SetPassword(_)) => Job {
+            effect,
+            carried: Carried::Password(secret::accept(entry)),
+        },
+        outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
+    }
+}
+
+/// "Check" of the check step. The typed group is read into a wiping type; the
+/// model learns its shape only. A group of the right shape goes on beside the
+/// effect that checks it; any other is dropped here and nothing is checked, so
+/// a slip of the finger does not cost the seed.
+fn check_submit(model: &mut FirstRun, form: &FormData) -> Job {
+    let answer = forms::take_answer(form);
+    let shape = secret::answer_shape(&answer);
+    match model.apply(Event::Check(CheckEvent::Submitted(shape))) {
+        Outcome::Moved(effect @ Effect::ConfirmGroup) => Job {
+            effect,
+            carried: Carried::Answer(answer),
+        },
+        outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
+    }
+}
+
+/// "Show my seed". The model is asked first; only its answer makes the
+/// backend build a seed. The backend shows the seed once, inside its call, and
+/// the node built there goes into `slot`. The model learns which group will be
+/// asked back, and nothing of the seed. A seed the model does not put on
+/// screen is dropped by [`handle`], as every node is that has no seed screen.
+fn seed_show(model: &mut FirstRun, backend: &dyn FirstRunBackend, slot: &SeedSlot) -> Job {
+    match model.apply(Event::SeedGate(SeedGateEvent::ShowPressed)) {
+        Outcome::Moved(Effect::RevealSeed) => {}
+        outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => return Job::after(outcome),
+    }
+    let revealed = driver::reveal(backend, &mut |sheet| slot.hold(seed_grid(&sheet)));
+    Job::after(model.apply(revealed))
+}

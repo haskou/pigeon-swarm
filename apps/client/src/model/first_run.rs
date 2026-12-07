@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! First run: the state machine of the flow that creates an account.
+//!
+//! [`FirstRun`] is the whole state. It changes in one place,
+//! [`FirstRun::apply`], which takes an [`Event`] and answers with an
+//! [`Outcome`]: the flow moved, and here is the [`Effect`] the driver must
+//! perform, or the event was refused and nothing changed. `apply` is
+//! deterministic and does no I/O.
+//!
+//! Two kinds of event exist. A person event (`...Pressed`, `Submitted`) comes
+//! from a control. An outcome event comes from the driver, with the typed
+//! answer of the backend to an effect.
+//!
+//! Rules of this module tree:
+//!
+//! - No wildcard arm. `apply` matches the group of the event; the stage file
+//!   of the group lists every other stage by name and every event of its own.
+//!   A new stage or event does not compile until every site names it.
+//! - No back event exists for the seed gate, the shown seed, the check, the
+//!   mismatch, the finishing and the names: a way back to a seed cannot be
+//!   written.
+//! - The only way into [`Stage::Finishing`] is the answer "the group matched"
+//!   on the check stage.
+//! - No type here can hold a secret (see the parent module).
+//!
+//! What this model does not hold: on the four states whose effect answers at
+//! once (the node step, the seed gate, the check and the address after a
+//! failed publication) an answer is taken without a record that it was asked
+//! for. The driver performs such an effect and hands back its answer inside
+//! the handler of the press ([`crate::driver::run_sync`]), so no other event
+//! comes between the two. That no account is made without a seed the person
+//! confirmed is held by the backend, not here: its creation answers
+//! [`CreateFault::NotConfirmed`](crate::port::first_run::CreateFault) when no
+//! confirmed seed waits (`tests/sdk_backend.rs`,
+//! `no_account_is_made_without_a_matched_group`). The states that wait for an
+//! answer that takes time refuse every other answer.
+
+use std::mem::discriminant;
+
+use crate::card::CardRef;
+use crate::port::first_run::{
+    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, UsernameText,
+};
+
+pub mod check;
+pub mod finishing;
+pub mod names;
+pub mod node;
+pub mod protect;
+pub mod ready;
+pub mod seed;
+pub mod session;
+pub mod strings;
+pub mod welcome;
+
+#[cfg(test)]
+mod tests;
+
+pub use check::{CheckEvent, CheckNotes, MismatchEvent, MismatchStep};
+pub use finishing::{Finishing, FinishingEvent};
+pub use names::{Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress};
+pub use node::{NodeEvent, NodeStep};
+pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
+pub use ready::{Ready, ReadyEvent, ReadyPhase};
+pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
+pub use session::{FormGeneration, SeedHistory, Session};
+pub use welcome::{ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
+
+/// The state of the first-run flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstRun {
+    /// Where the flow stands.
+    stage: Stage,
+    /// What the flow keeps across its steps.
+    session: Session,
+    /// The generation of the forms.
+    forms: FormGeneration,
+}
+
+/// Where the flow stands. Each stage is one screen, with its sub-states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stage {
+    /// The welcome.
+    Welcome(Welcome),
+    /// "I already have an account": two ways that are not built yet.
+    ExistingAccount,
+    /// Choose a node.
+    Node(NodeStep),
+    /// Protect this device: the password.
+    Protect(Protect),
+    /// The recovery seed, before it is shown.
+    SeedGate(SeedGate),
+    /// The recovery seed, shown.
+    SeedShown(SeedShown),
+    /// Check your notes: one group typed back.
+    CheckNotes(CheckNotes),
+    /// The group did not match.
+    Mismatch(MismatchStep),
+    /// The account is being made, published and opened.
+    Finishing(Finishing),
+    /// How people see you: display name and username.
+    Names(Names),
+    /// The account is ready.
+    Ready(Ready),
+}
+
+/// Something that happened: one group per stage. A stage takes only the events
+/// of its own group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// For [`Stage::Welcome`].
+    Welcome(WelcomeEvent),
+    /// For [`Stage::ExistingAccount`].
+    Existing(ExistingEvent),
+    /// For [`Stage::Node`].
+    Node(NodeEvent),
+    /// For [`Stage::Protect`].
+    Protect(ProtectEvent),
+    /// For [`Stage::SeedGate`].
+    SeedGate(SeedGateEvent),
+    /// For [`Stage::SeedShown`].
+    SeedShown(SeedShownEvent),
+    /// For [`Stage::CheckNotes`].
+    Check(CheckEvent),
+    /// For [`Stage::Mismatch`].
+    Mismatch(MismatchEvent),
+    /// For [`Stage::Finishing`].
+    Finishing(FinishingEvent),
+    /// For [`Stage::Names`].
+    Names(NamesEvent),
+    /// For [`Stage::Ready`].
+    Ready(ReadyEvent),
+}
+
+impl Event {
+    /// `true` for the submit of a form that has a secret field. The fields of
+    /// such a form are replaced after every submit, whatever came of it.
+    const fn submits_a_secret_form(&self) -> bool {
+        match self {
+            Self::Protect(event) => event.submits_the_form(),
+            Self::Check(event) => event.submits_the_form(),
+            Self::Welcome(_)
+            | Self::Existing(_)
+            | Self::Node(_)
+            | Self::SeedGate(_)
+            | Self::SeedShown(_)
+            | Self::Mismatch(_)
+            | Self::Finishing(_)
+            | Self::Names(_)
+            | Self::Ready(_) => false,
+        }
+    }
+}
+
+/// What the driver must do after an event was taken. An effect carries no
+/// secret: a password or a typed group travels beside it, in the driver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Nothing.
+    None,
+    /// Ask what the profile folder holds.
+    CheckStart,
+    /// Check the address typed on the node step.
+    CheckNode(NodeEntry),
+    /// Check the address typed after the publication failed.
+    CheckNodeAgain(NodeEntry),
+    /// Hand the typed password to the backend for the check of a new profile.
+    SetPassword(LowerTierChoice),
+    /// Make a new seed and show it once.
+    RevealSeed,
+    /// Hand the typed group to the backend for the check.
+    ConfirmGroup,
+    /// Drop the seed.
+    DiscardSeed,
+    /// Cancel setup: drop the seed, the password and an open account.
+    CancelSetup,
+    /// Make the profile.
+    CreateProfile(LowerTierChoice),
+    /// Publish the account on the node.
+    Publish(NodeAddress),
+    /// Open the account for the last step.
+    OpenSession,
+    /// Publish the display name.
+    PublishDisplayName(DisplayName),
+    /// Publish the username in the chosen state.
+    PublishUsername(UsernameText, Findability),
+    /// Hand the open account to the app.
+    OpenApp,
+}
+
+/// What [`FirstRun::apply`] did with an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The event was taken. The driver performs the effect.
+    Moved(Effect),
+    /// The event was refused. The stage and the session did not change.
+    Refused(Refusal),
+}
+
+/// Why an event was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The event belongs to another stage.
+    WrongStage,
+    /// The stage waits for the backend: a second press does nothing.
+    Busy,
+    /// The stage is in no state that takes this event: an answer nobody
+    /// waits for, or an action its screen does not offer now.
+    Unexpected,
+    /// Continue without the tick that says the seed is written down.
+    NotAcknowledged,
+    /// The control is not built yet. The card that builds it is named.
+    NotBuilt(CardRef),
+}
+
+/// The next state of the flow and the effect to perform.
+#[derive(Debug)]
+struct Next {
+    /// The stage after the event.
+    stage: Stage,
+    /// The session after the event.
+    session: Session,
+    /// What the driver must do.
+    effect: Effect,
+}
+
+impl Next {
+    /// To `stage`, with the session as it is and nothing to do.
+    fn to(stage: Stage, session: &Session) -> Self {
+        Self {
+            stage,
+            session: session.clone(),
+            effect: Effect::None,
+        }
+    }
+
+    /// This step with the session `session`.
+    fn keeping(mut self, session: Session) -> Self {
+        self.session = session;
+        self
+    }
+
+    /// This step with the effect `effect`.
+    fn then(mut self, effect: Effect) -> Self {
+        self.effect = effect;
+        self
+    }
+}
+
+/// What a stage answers to an event: the next state, or why not.
+type Step = Result<Next, Refusal>;
+
+impl FirstRun {
+    /// The flow at its start: the welcome.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            stage: Stage::Welcome(Welcome::Idle),
+            session: Session::new(),
+            forms: FormGeneration::first(),
+        }
+    }
+
+    /// The flow at any state, for a test that draws that state or starts from
+    /// it.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn at(stage: Stage, session: Session) -> Self {
+        Self {
+            stage,
+            session,
+            forms: FormGeneration::first(),
+        }
+    }
+
+    /// Where the flow stands.
+    #[must_use]
+    pub const fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    /// Whether the first run is over: the app holds the open account.
+    #[must_use]
+    pub const fn is_finished(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Ready(Ready {
+                phase: ReadyPhase::Opened,
+                ..
+            })
+        )
+    }
+
+    /// What the flow keeps across its steps.
+    #[must_use]
+    pub const fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// The generation of the forms: the key of a form with a secret field.
+    #[must_use]
+    pub const fn forms(&self) -> FormGeneration {
+        self.forms
+    }
+
+    /// Takes an event. The only way the state changes.
+    ///
+    /// On [`Outcome::Refused`] the stage and the session are as before. The
+    /// generation of the forms moves on every submit of a form with a secret
+    /// field, also a refused one, and on every change of stage.
+    pub fn apply(&mut self, event: Event) -> Outcome {
+        let replaces_the_form = event.submits_a_secret_form();
+        let (outcome, stage_changed) = match self.step(event) {
+            Ok(next) => {
+                let changed = discriminant(&next.stage) != discriminant(&self.stage);
+                self.stage = next.stage;
+                self.session = next.session;
+                (Outcome::Moved(next.effect), changed)
+            }
+            Err(refusal) => (Outcome::Refused(refusal), false),
+        };
+        if replaces_the_form || stage_changed {
+            self.forms = self.forms.next();
+        }
+        outcome
+    }
+
+    /// The next state for `event`, or why the event is refused.
+    fn step(&self, event: Event) -> Step {
+        let (stage, session) = (&self.stage, &self.session);
+        match event {
+            Event::Welcome(event) => welcome::route(stage, session, event),
+            Event::Existing(event) => welcome::route_existing(stage, session, event),
+            Event::Node(event) => node::route(stage, session, event),
+            Event::Protect(event) => protect::route(stage, session, event),
+            Event::SeedGate(event) => seed::route_gate(stage, session, event),
+            Event::SeedShown(event) => seed::route_shown(stage, session, event),
+            Event::Check(event) => check::route(stage, session, event),
+            Event::Mismatch(event) => check::route_mismatch(stage, session, event),
+            Event::Finishing(event) => finishing::route(stage, session, event),
+            Event::Names(event) => names::route(stage, session, event),
+            Event::Ready(event) => ready::route(stage, session, event),
+        }
+    }
+}
+
+impl Default for FirstRun {
+    fn default() -> Self {
+        Self::new()
+    }
+}

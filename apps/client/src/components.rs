@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The components of the client, drawn from the Nest design.
+//!
+//! Rules every component here meets:
+//!
+//! - It only draws. Text and state arrive as props; a component names no model,
+//!   port or backend type.
+//! - Text is a text node, which the renderer escapes. No component sets markup
+//!   from a prop.
+//! - Its look is a class of `assets/app.css`. No component writes a text style
+//!   attribute: the content security policy of the page refuses one. The one
+//!   exception to the classes is a person's colour ([`user_colour`]), set as a
+//!   named style property, which the page script sets through the style
+//!   object and the policy allows.
+//! - The page listens for four kinds of event only: `submit`, `toggle`, `copy`
+//!   and `cut`. The page script sends the values of a form with every `click`,
+//!   `input`, `change` and key event once any element listens for that kind, so
+//!   an action is a form with a submit button ([`action`]), and a control with
+//!   two states is a `details` element ([`secret_field`]).
+
+pub mod action;
+pub mod avatar;
+pub mod banner;
+pub mod bullets;
+pub mod button;
+pub mod chat_row;
+pub mod checkbox;
+pub mod chip;
+pub mod code_box;
+pub mod dialog;
+pub mod facts;
+pub mod field;
+pub mod gate;
+pub mod icon;
+pub mod logo;
+pub mod marker;
+pub mod note;
+pub mod radio;
+pub mod rail;
+pub mod secret_field;
+pub mod untrusted;
+pub mod user_bar;
+pub mod user_colour;
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The fields of the first-run forms, and the one read of a submitted form.
+//!
+//! Every function here reads the values of the event once. That read gives a
+//! copy of every value: the event of the UI runtime keeps its own. The copy of
+//! a secret field goes, with no further copy, into a type that wipes it; every
+//! other text of a form with a secret field goes the same way and is dropped
+//! at once. The copies inside the event are the UI runtime copy's own: its
+//! form data wipes its value, its keys and its texts when it is dropped, each
+//! clone a listener gets included. Not wiped: the text in the page and in the
+//! helper processes of the webview, which this process cannot reach. A form
+//! without a secret field gives plain text.
+//!
+//! A field that is missing from a submit reads as an empty text. The checks
+//! that follow then refuse it as they refuse an empty field.
+
+use dioxus::prelude::{FormData, FormValue};
+
+use crate::components::checkbox::TICKED;
+use crate::model::first_run::NamesEntry;
+use crate::port::first_run::{DisplayName, Findability, NodeEntry, UsernameText};
+use crate::secret::{PasswordEntry, SecretText};
+
+/// The name of the node address field.
+pub const NODE_ADDRESS: &str = "node-address";
+/// The name of the password field.
+pub const PASSWORD: &str = "password";
+/// The name of the field that takes the password again.
+pub const PASSWORD_REPEAT: &str = "password-repeat";
+/// The name of the tick "I have written down all 16 groups".
+pub const WRITTEN_DOWN: &str = "written-down";
+/// The name of the field that takes the seed group back.
+pub const GROUP_ANSWER: &str = "group-answer";
+/// The name of the display name field.
+pub const DISPLAY_NAME: &str = "display-name";
+/// The name of the username field.
+pub const USERNAME: &str = "username";
+/// The name of the choice of who can find the person.
+pub const FINDABLE: &str = "findable";
+
+/// The value a submit carries for the choice `findable`.
+#[must_use]
+pub const fn findable_value(findable: Findability) -> &'static str {
+    match findable {
+        Findability::NotPublished => "not-published",
+        Findability::FullUsernameOnly => "full-username",
+        Findability::ByName => "by-name",
+    }
+}
+
+/// The choice a submit carried. Nothing is published unless a submit names
+/// one of the two choices that publish.
+fn findable_of(value: &str) -> Findability {
+    [Findability::FullUsernameOnly, Findability::ByName]
+        .into_iter()
+        .find(|findable| findable_value(*findable) == value)
+        .unwrap_or(Findability::NotPublished)
+}
+
+/// An empty secret, for a field that is missing from a submit.
+fn no_secret() -> SecretText {
+    SecretText::from_field(String::new())
+}
+
+/// The two password fields of a submit of the protect form.
+#[must_use]
+pub fn take_passwords(form: &FormData) -> PasswordEntry {
+    let mut password = None;
+    let mut repeat = None;
+    for (name, value) in form.values() {
+        let FormValue::Text(text) = value else {
+            continue;
+        };
+        // Every text of this form is wiped, also one of a field nobody named.
+        let text = SecretText::from_field(text);
+        if name == PASSWORD {
+            password = Some(text);
+        } else if name == PASSWORD_REPEAT {
+            repeat = Some(text);
+        }
+    }
+    PasswordEntry::new(
+        password.unwrap_or_else(no_secret),
+        repeat.unwrap_or_else(no_secret),
+    )
+}
+
+/// The typed seed group of a submit of the check form.
+#[must_use]
+pub fn take_answer(form: &FormData) -> SecretText {
+    let mut answer = None;
+    for (name, value) in form.values() {
+        let FormValue::Text(text) = value else {
+            continue;
+        };
+        let text = SecretText::from_field(text);
+        if name == GROUP_ANSWER {
+            answer = Some(text);
+        }
+    }
+    answer.unwrap_or_else(no_secret)
+}
+
+/// The texts of a form that has no secret field, by field name.
+struct Texts(Vec<(String, String)>);
+
+impl Texts {
+    /// Reads the values of `form` once.
+    fn of(form: &FormData) -> Self {
+        let texts = form
+            .values()
+            .into_iter()
+            .filter_map(|(name, value)| match value {
+                FormValue::Text(text) => Some((name, text)),
+                FormValue::File(_) => None,
+            })
+            .collect();
+        Self(texts)
+    }
+
+    /// Takes the text of the field `name` out, or an empty text.
+    fn take(&mut self, name: &str) -> String {
+        self.0
+            .iter()
+            .position(|(field, _)| field == name)
+            .map_or_else(String::new, |at| self.0.swap_remove(at).1)
+    }
+}
+
+/// The node address of a submit of an address form, as typed.
+#[must_use]
+pub fn node_entry(form: &FormData) -> NodeEntry {
+    NodeEntry::typed(Texts::of(form).take(NODE_ADDRESS))
+}
+
+/// `true` when the submit carries the tick "I have written down all 16
+/// groups".
+#[must_use]
+pub fn written_down(form: &FormData) -> bool {
+    Texts::of(form).take(WRITTEN_DOWN) == TICKED
+}
+
+/// What the person typed and chose on the names form.
+#[must_use]
+pub fn names_entry(form: &FormData) -> NamesEntry {
+    let mut texts = Texts::of(form);
+    NamesEntry {
+        display_name: DisplayName::typed(texts.take(DISPLAY_NAME)),
+        username: UsernameText::typed(texts.take(USERNAME)),
+        findable: findable_of(&texts.take(FINDABLE)),
+    }
+}

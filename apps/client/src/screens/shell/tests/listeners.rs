@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The kinds of event the shell listens for, over a walk through every
+//! control and every runtime event.
+
+use std::collections::VecDeque;
+
+use super::{Run, unpublished};
+use crate::model::shell::Shell;
+use crate::port::chat::{ChatEvent, LinkState, MessageText, StartFault};
+use crate::port::doubles::chat::{ChatScript, contact};
+use crate::port::first_run::Tier;
+use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form, row_form};
+
+/// The kinds the client may hear at all.
+const ALLOWED: [&str; 4] = ["copy", "cut", "submit", "toggle"];
+
+#[test]
+fn the_walk_through_the_shell_listens_for_submit_and_the_copy_of_the_card_only() {
+    let script = ChatScript {
+        start: Err(StartFault::Unreachable),
+        events: VecDeque::from([
+            ChatEvent::Unnamed {
+                text: MessageText::new("hello".to_owned()),
+            },
+            ChatEvent::Link(LinkState::Unreachable),
+        ]),
+        hold: true,
+        ..ChatScript::opened()
+    };
+    let mut run = Run::with(Shell::new(), script, Some(Tier::PasswordOnly));
+    run.chat.rewrite(|script| {
+        script.start = Ok(super::report(unpublished(), vec![contact(1, "Ada")]));
+    });
+    assert!(run.press(ShellControl::RetryStart));
+    for control in ShellControl::FIXED {
+        if run.page.shows_id(control.form().unwrap_or_default()) {
+            assert!(run.press(control), "{control:?}");
+        }
+    }
+    assert!(run.page.submit(&row_form(0), &[]));
+    let message = FieldForm::Message;
+    assert!(
+        run.page
+            .submit(message.form(), &[(message.field(), "hola")])
+    );
+    assert!(run.press(ShellControl::ChatDetails));
+    // The add flow, both ways, to the card of a contact just added.
+    assert!(run.press(ShellControl::NewMessage));
+    let search = FieldForm::Search;
+    assert!(run.page.submit(search.form(), &[(search.field(), "ana")]));
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(run.press(ShellControl::AddConfirm));
+    assert!(run.press(ShellControl::Compare));
+    let number = FieldForm::Number;
+    assert!(run.page.submit(number.form(), &[(number.field(), "1")]));
+    assert!(run.press(ShellControl::Back));
+    assert!(run.press(ShellControl::NewMessage));
+    assert!(run.press(ShellControl::WayCard));
+    let paste = FieldForm::Paste;
+    assert!(run.page.submit(paste.form(), &[(paste.field(), "02ab")]));
+    assert!(run.press(ShellControl::AddConfirm));
+    run.page.redraw();
+    let kinds: Vec<&str> = run.page.listener_kinds().into_iter().collect();
+    assert!(kinds.iter().all(|kind| ALLOWED.contains(kind)), "{kinds:?}");
+    assert_eq!(kinds, ["copy", "submit"]);
+}

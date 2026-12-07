@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Test doubles of the first-run port. They exist in test builds only: no
+//! window and no product code runs on one.
+//!
+//! [`ScriptedBackend`] answers every call from a [`Script`] the test wrote and
+//! keeps the list of the calls it saw, with the text of a planted secret, so a
+//! test can prove where a secret went. The seed text it hands out is made by
+//! the test, from no key.
+
+use std::cell::RefCell;
+
+use crate::port::first_run::{
+    AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
+    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
+    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UsernameText,
+};
+use crate::secret::SecretText;
+
+pub(crate) mod chat;
+
+/// The group asked back at place `number`, from 1 to 16.
+pub(crate) fn group(number: u8) -> GroupAsked {
+    GroupAsked::new(usize::from(number) - 1).expect("a test names a group from 1 to 16")
+}
+
+/// The account number `text`, as a backend would give it.
+pub(crate) fn account_number(text: &str) -> AccountNumber {
+    AccountNumber::new(text.to_owned())
+}
+
+/// The accepted node address `text`.
+pub(crate) fn node_address(text: &str) -> NodeAddress {
+    NodeAddress::checked(text.to_owned())
+}
+
+/// A text with the form of a seed display, made for tests and derived from no
+/// key: group `n` is the `n`-th letter of the alphabet four times, then the
+/// check letter `x`.
+pub(crate) fn planted_seed_text() -> String {
+    let mut text = String::new();
+    for letter in "abcdefghijklmnop".chars() {
+        text.extend([letter; 4]);
+        text.push('x');
+    }
+    text
+}
+
+/// What a [`ScriptedBackend`] answers. A test changes the fields it cares
+/// about; the rest is the walk in which every call succeeds.
+#[derive(Debug, Clone)]
+pub(crate) struct Script {
+    /// The answer of `profile_start`.
+    pub(crate) start: ProfileStart,
+    /// The refusal of `check_node_address`, or `None` to accept the text.
+    pub(crate) node: Option<NodeRefusal>,
+    /// The answer of `set_password`.
+    pub(crate) password: Result<(), ProtectRefusal>,
+    /// The answer of `reveal_seed`: the group asked back, or a fault.
+    pub(crate) reveal: Result<GroupAsked, SeedFault>,
+    /// The seed text `reveal_seed` shows.
+    pub(crate) seed_text: String,
+    /// The answer of `confirm_group`.
+    pub(crate) confirm: Result<GroupCheck, SeedFault>,
+    /// The answer of `create_profile`.
+    pub(crate) create: Result<Tier, CreateFault>,
+    /// The answer of `publish`.
+    pub(crate) publish: Result<(), PublishFault>,
+    /// The answer of `open_session`.
+    pub(crate) open: Result<AccountNumber, SessionFault>,
+    /// The answer of `publish_display_name`.
+    pub(crate) display_name: Result<(), NamesFault>,
+    /// The answer of `publish_username`.
+    pub(crate) username: Result<(), NamesFault>,
+    /// The answer of `open_app`.
+    pub(crate) open_app: Result<(), OpenAppFault>,
+}
+
+impl Script {
+    /// The script in which every call succeeds.
+    pub(crate) fn all_good() -> Self {
+        Self {
+            start: ProfileStart::Fresh,
+            node: None,
+            password: Ok(()),
+            reveal: Ok(group(7)),
+            seed_text: planted_seed_text(),
+            confirm: Ok(GroupCheck::Matched),
+            create: Ok(Tier::PasswordOnly),
+            publish: Ok(()),
+            open: Ok(account_number("0000 0000 0000 0000")),
+            display_name: Ok(()),
+            username: Ok(()),
+            open_app: Ok(()),
+        }
+    }
+}
+
+/// One call a [`ScriptedBackend`] saw, with its arguments. A secret argument
+/// is kept as text: the double is how a test finds a planted secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Call {
+    /// `profile_start`.
+    ProfileStart,
+    /// `check_node_address` with the typed text.
+    CheckNodeAddress(String),
+    /// `set_password` with the password and the choice.
+    SetPassword(String, LowerTierChoice),
+    /// `reveal_seed`.
+    RevealSeed,
+    /// `confirm_group` with the typed group.
+    ConfirmGroup(String),
+    /// `discard_seed`.
+    DiscardSeed,
+    /// `create_profile` with the choice.
+    CreateProfile(LowerTierChoice),
+    /// `publish` with the node address.
+    Publish(String),
+    /// `open_session`.
+    OpenSession,
+    /// `publish_display_name` with the name.
+    PublishDisplayName(String),
+    /// `publish_username` with the name and the choice.
+    PublishUsername(String, Findability),
+    /// `close_session`.
+    CloseSession,
+    /// `open_app`.
+    OpenApp,
+    /// `cancel`.
+    Cancel,
+}
+
+/// A backend that answers from a script and records its calls.
+pub(crate) struct ScriptedBackend {
+    /// What it answers.
+    script: RefCell<Script>,
+    /// What it saw, in order.
+    calls: RefCell<Vec<Call>>,
+}
+
+/// The same double, under the name a test uses when it reads the calls.
+pub(crate) type RecordingBackend = ScriptedBackend;
+
+impl ScriptedBackend {
+    /// A backend that answers from `script`.
+    pub(crate) fn new(script: Script) -> Self {
+        Self {
+            script: RefCell::new(script),
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// A backend for which every call succeeds.
+    pub(crate) fn all_good() -> Self {
+        Self::new(Script::all_good())
+    }
+
+    /// Changes the script, for a walk whose later calls answer differently.
+    pub(crate) fn rewrite(&self, change: impl FnOnce(&mut Script)) {
+        change(&mut self.script.borrow_mut());
+    }
+
+    /// The calls seen so far, in order.
+    pub(crate) fn calls(&self) -> Vec<Call> {
+        self.calls.borrow().clone()
+    }
+
+    /// How many of the calls seen so far satisfy `wanted`.
+    pub(crate) fn count(&self, wanted: impl Fn(&Call) -> bool) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|call| wanted(call))
+            .count()
+    }
+
+    fn record(&self, call: Call) {
+        self.calls.borrow_mut().push(call);
+    }
+
+    /// The answer `pick` reads from the script, as a future that is ready.
+    fn answer<T: 'static>(&self, pick: impl FnOnce(&Script) -> T) -> PortFuture<T> {
+        let value = pick(&self.script.borrow());
+        Box::pin(std::future::ready(value))
+    }
+}
+
+impl FirstRunBackend for ScriptedBackend {
+    fn profile_start(&self) -> PortFuture<ProfileStart> {
+        self.record(Call::ProfileStart);
+        self.answer(|script| script.start)
+    }
+
+    fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal> {
+        self.record(Call::CheckNodeAddress(typed.to_owned()));
+        match self.script.borrow().node {
+            Some(refusal) => Err(refusal),
+            None => Ok(node_address(typed)),
+        }
+    }
+
+    fn set_password(
+        &self,
+        password: SecretText,
+        choice: LowerTierChoice,
+    ) -> PortFuture<Result<(), ProtectRefusal>> {
+        self.record(Call::SetPassword(password.planted(), choice));
+        self.answer(|script| script.password)
+    }
+
+    fn reveal_seed(&self, show: &mut dyn FnMut(SeedSheet<'_>)) -> Result<GroupAsked, SeedFault> {
+        self.record(Call::RevealSeed);
+        let (answer, text) = {
+            let script = self.script.borrow();
+            (script.reveal, script.seed_text.clone())
+        };
+        let group = answer?;
+        let sheet = SeedSheet::new(&text).ok_or(SeedFault::CouldNotMake)?;
+        show(sheet);
+        Ok(group)
+    }
+
+    fn confirm_group(&self, answer: SecretText) -> Result<GroupCheck, SeedFault> {
+        self.record(Call::ConfirmGroup(answer.planted()));
+        self.script.borrow().confirm
+    }
+
+    fn discard_seed(&self) {
+        self.record(Call::DiscardSeed);
+    }
+
+    fn create_profile(&self, choice: LowerTierChoice) -> PortFuture<Result<Tier, CreateFault>> {
+        self.record(Call::CreateProfile(choice));
+        self.answer(|script| script.create)
+    }
+
+    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFault>> {
+        self.record(Call::Publish(node.text().to_owned()));
+        self.answer(|script| script.publish)
+    }
+
+    fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
+        self.record(Call::OpenSession);
+        self.answer(|script| script.open.clone())
+    }
+
+    fn publish_display_name(&self, name: &DisplayName) -> PortFuture<Result<(), NamesFault>> {
+        self.record(Call::PublishDisplayName(name.text().to_owned()));
+        self.answer(|script| script.display_name)
+    }
+
+    fn publish_username(
+        &self,
+        name: &UsernameText,
+        findable: Findability,
+    ) -> PortFuture<Result<(), NamesFault>> {
+        self.record(Call::PublishUsername(name.text().to_owned(), findable));
+        self.answer(|script| script.username)
+    }
+
+    fn close_session(&self) -> PortFuture<()> {
+        self.record(Call::CloseSession);
+        self.answer(|_| ())
+    }
+
+    fn open_app(&self) -> PortFuture<Result<(), OpenAppFault>> {
+        self.record(Call::OpenApp);
+        self.answer(|script| script.open_app)
+    }
+
+    fn cancel(&self) -> PortFuture<()> {
+        self.record(Call::Cancel);
+        self.answer(|_| ())
+    }
+}
+
+/// Runs `future` to its end on this thread. The futures of a double are ready
+/// at once; one of the real backend wakes this thread when its worker answers.
+pub(crate) fn block_on<T>(future: impl Future<Output = T>) -> T {
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+    use std::thread::Thread;
+
+    /// Wakes the thread that waits for the future.
+    struct Unpark(Thread);
+
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::park();
+    }
+}
+
+#[test]
+fn a_group_asked_is_the_index_of_the_library_plus_one() {
+    assert_eq!(GroupAsked::new(0).map(GroupAsked::number), Some(1));
+    assert_eq!(GroupAsked::new(6).map(GroupAsked::number), Some(7));
+    assert_eq!(GroupAsked::new(15).map(GroupAsked::number), Some(16));
+}
+
+#[test]
+fn an_index_outside_the_sixteen_groups_is_no_group() {
+    assert_eq!(GroupAsked::new(16), None);
+    assert_eq!(GroupAsked::new(255), None);
+    assert_eq!(GroupAsked::new(usize::MAX), None);
+}
+
+#[test]
+fn the_double_records_its_calls_in_order_with_the_planted_secret() {
+    let backend = ScriptedBackend::all_good();
+    let password = SecretText::from_field("planted-password".to_owned());
+    assert_eq!(
+        block_on(backend.set_password(password, LowerTierChoice::FollowSelection)),
+        Ok(())
+    );
+    block_on(backend.cancel());
+    assert_eq!(
+        backend.calls(),
+        [
+            Call::SetPassword(
+                "planted-password".to_owned(),
+                LowerTierChoice::FollowSelection
+            ),
+            Call::Cancel,
+        ]
+    );
+}
+
+#[test]
+fn the_double_shows_the_seed_text_of_its_script_once_per_reveal() {
+    let backend = ScriptedBackend::all_good();
+    let mut shown = Vec::new();
+    let asked = backend.reveal_seed(&mut |sheet| {
+        shown.push(
+            sheet
+                .groups()
+                .map(|group| group.data.to_owned())
+                .collect::<Vec<_>>(),
+        );
+    });
+    assert_eq!(asked, Ok(group(7)));
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].len(), 16);
+    assert_eq!(shown[0][6], "gggg");
+}
+
+#[test]
+fn the_double_shows_nothing_when_its_script_has_a_fault() {
+    let backend = ScriptedBackend::all_good();
+    backend.rewrite(|script| script.reveal = Err(SeedFault::CouldNotMake));
+    let mut calls = 0;
+    let asked = backend.reveal_seed(&mut |_| calls += 1);
+    assert_eq!(asked, Err(SeedFault::CouldNotMake));
+    assert_eq!(calls, 0);
+}

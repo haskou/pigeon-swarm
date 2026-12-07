@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The chat port, served by the account library.
+//!
+//! [`SdkChatBackend`] has two halves. The UI half is this type: it sends each
+//! call as a [`ChatCommand`] to the runtime thread and hands back a future of
+//! the answer, and it reads the events of the runtime. The other half is the
+//! runtime thread (`thread`): a `current_thread` runtime of its own, which
+//! holds the open account once the first run handed it over ([`ChatInbox`]).
+//!
+//! The account never crosses the port: the first-run worker moves it to the
+//! runtime thread, and the UI sees only client types.
+//!
+//! Dropping the backend is the quit: it tells the runtime to stop, and waits
+//! until the thread has stopped its tasks, stopped the re-check and closed the
+//! account. The window drops the page, and with it this backend, when it
+//! closes.
+
+mod adding;
+mod calls;
+mod card_text;
+mod inbox;
+mod mapping;
+mod open;
+mod session;
+mod talk;
+mod thread;
+mod tick;
+mod timing;
+mod trust;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use pigeon_sdk::Handle;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
+
+use super::sdk_first_run::{BackendStartError, Joined};
+use crate::port::chat::{
+    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend, ChatEvent,
+    ContactPage, Delivery, FindFault, Found, HistoryFault, HistoryPosition, HistorySlice,
+    ListFault, MessageText, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber,
+    SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
+};
+use thread::ChatCommand;
+
+/// The name of the chat runtime thread.
+const THREAD_NAME: &str = "pigeon-chat";
+
+/// The way from the first-run worker to the chat runtime: the one door
+/// through which the open account goes over.
+pub struct ChatInbox(UnboundedSender<ChatCommand>);
+
+impl ChatInbox {
+    /// Hands `handle`, the account open on `node` whose key is `own`, to the
+    /// runtime. The answer arrives once the runtime holds it, or gives the
+    /// handle back.
+    ///
+    /// # Errors
+    /// The handle, when the runtime is gone.
+    pub(super) fn adopt(
+        &self,
+        handle: Handle,
+        node: String,
+        own: AccountKey,
+    ) -> Result<oneshot::Receiver<Result<(), Handle>>, Option<Handle>> {
+        let (done, answer) = oneshot::channel();
+        self.0
+            .send(ChatCommand::Adopt {
+                handle,
+                node,
+                own,
+                done,
+            })
+            .map(|()| answer)
+            .map_err(|mpsc::error::SendError(command)| command.into_handle())
+    }
+}
+
+/// The real backend of the chat port.
+pub struct SdkChatBackend {
+    /// The way to the runtime.
+    commands: UnboundedSender<ChatCommand>,
+    /// The events of the runtime. One caller reads them; the borrow lasts one
+    /// poll.
+    events: Rc<RefCell<UnboundedReceiver<ChatEvent>>>,
+    /// Sends the quit when it drops. Declared before `thread`: fields drop in
+    /// this order, so the runtime is told to stop before its thread is joined.
+    quit: QuitOnDrop,
+    /// The runtime thread. Dropping it waits until the thread has ended.
+    thread: Joined,
+}
+
+/// Tells the runtime to stop when it drops. The first-run worker holds a
+/// sender too, so a closed channel alone would not stop the runtime.
+struct QuitOnDrop(UnboundedSender<ChatCommand>);
+
+impl Drop for QuitOnDrop {
+    fn drop(&mut self) {
+        // A runtime that is gone has nothing to stop.
+        let _ = self.0.send(ChatCommand::Quit);
+    }
+}
+
+/// Starts the runtime thread. It holds no account until the first run hands
+/// one over through the [`ChatInbox`].
+///
+/// # Errors
+/// [`BackendStartError`] when the runtime or the thread cannot start.
+pub(super) fn start() -> Result<(SdkChatBackend, ChatInbox), BackendStartError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(BackendStartError::ChatRuntime)?;
+    let (commands, queue) = mpsc::unbounded_channel();
+    let (events_out, events_in) = mpsc::unbounded_channel();
+    let thread = std::thread::Builder::new()
+        .name(THREAD_NAME.to_owned())
+        .spawn(move || thread::run(&runtime, queue, events_out))
+        .map_err(BackendStartError::ChatThread)?;
+    let backend = SdkChatBackend {
+        commands: commands.clone(),
+        events: Rc::new(RefCell::new(events_in)),
+        quit: QuitOnDrop(commands.clone()),
+        thread: Joined(Some(thread)),
+    };
+    Ok((backend, ChatInbox(commands)))
+}
+
+impl SdkChatBackend {
+    /// Ends the runtime and waits until its thread is gone: every task is
+    /// stopped and an account it holds is closed, so the lock of the profile
+    /// is free. Dropping the backend does the same, in the same order.
+    pub fn shut_down(self) {
+        let Self {
+            commands,
+            events,
+            quit,
+            thread,
+        } = self;
+        drop(commands);
+        drop(events);
+        drop(quit);
+        // Waits until the thread has ended.
+        drop(thread);
+    }
+
+    /// Sends the command `build` makes around a reply channel and gives the
+    /// future of the answer; `lost` when the runtime is gone.
+    fn ask<T: 'static>(
+        &self,
+        build: impl FnOnce(oneshot::Sender<T>) -> ChatCommand,
+        lost: T,
+    ) -> PortFuture<T> {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.commands.send(build(reply)).is_ok();
+        Box::pin(async move {
+            if !sent {
+                return lost;
+            }
+            answer.await.unwrap_or(lost)
+        })
+    }
+}
+
+impl ChatBackend for SdkChatBackend {
+    fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {
+        self.ask(ChatCommand::Start, Err(StartFault::Closed))
+    }
+
+    fn next_event(&self) -> PortFuture<Option<ChatEvent>> {
+        let events = Rc::clone(&self.events);
+        Box::pin(std::future::poll_fn(move |context| {
+            events.borrow_mut().poll_recv(context)
+        }))
+    }
+
+    fn contacts(&self) -> PortFuture<Result<ContactPage, ListFault>> {
+        self.ask(ChatCommand::Contacts, Err(ListFault::Closed))
+    }
+
+    fn own_card(&self) -> PortFuture<Result<CardText, CardFault>> {
+        self.ask(ChatCommand::OwnCard, Err(CardFault::Closed))
+    }
+
+    fn search(&self, typed: &SearchText) -> PortFuture<Result<Vec<Found>, FindFault>> {
+        let typed = typed.clone();
+        self.ask(
+            |reply| ChatCommand::Search(typed, reply),
+            Err(FindFault::Closed),
+        )
+    }
+
+    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
+        self.ask(
+            |reply| ChatCommand::AddFound(account, reply),
+            Err(AddFault::Closed),
+        )
+    }
+
+    fn read_card(&self, pasted: &PastedCard) -> PortFuture<Result<CardFound, PasteFault>> {
+        let pasted = pasted.clone();
+        self.ask(
+            |reply| ChatCommand::ReadCard(pasted, reply),
+            Err(PasteFault::Closed),
+        )
+    }
+
+    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
+        self.ask(
+            |reply| ChatCommand::AddCard(account, reply),
+            Err(AddFault::Closed),
+        )
+    }
+
+    fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>> {
+        self.ask(
+            |reply| ChatCommand::SafetyNumber(account, reply),
+            Err(NumberFault::Closed),
+        )
+    }
+
+    fn verify(
+        &self,
+        account: AccountKey,
+        typed: &TypedNumber,
+    ) -> PortFuture<Result<Trust, NumberFault>> {
+        let typed = typed.clone();
+        self.ask(
+            |reply| ChatCommand::Verify(account, typed, reply),
+            Err(NumberFault::Closed),
+        )
+    }
+
+    fn page(
+        &self,
+        account: AccountKey,
+        older: Option<HistoryPosition>,
+    ) -> PortFuture<Result<HistorySlice, HistoryFault>> {
+        self.ask(
+            |reply| ChatCommand::Page(account, older, reply),
+            Err(HistoryFault::Closed),
+        )
+    }
+
+    fn send(
+        &self,
+        account: AccountKey,
+        text: MessageText,
+    ) -> PortFuture<Result<SendOutcome, SendFault>> {
+        self.ask(
+            |reply| ChatCommand::Send(account, text, reply),
+            Err(SendFault::Closed),
+        )
+    }
+
+    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
+        self.ask(|reply| ChatCommand::Delivery(send, reply), None)
+    }
+}
+
+#[cfg(test)]
+mod tests;

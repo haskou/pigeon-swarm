@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Planted payloads in every text slot of the shell: each comes out as text,
+//! isolated.
+
+use super::{Run, open, open_with};
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Details, Main, Number, Way};
+use crate::port::chat::{
+    ContactLine, ContactName, Found, MessageText, NumberFault, SearchText, Trust,
+};
+use crate::port::doubles::chat::{added, contact, found, key, me, number};
+use crate::test_probes::assert_slot_shows_text;
+
+#[test]
+fn the_own_name_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| Run::at(open_with(me(text, "sam"), Vec::new(), 0)).html());
+}
+
+#[test]
+fn the_own_username_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let mut who = me("x", text);
+        who.name = None;
+        Run::at(open_with(who, Vec::new(), 0)).html()
+    });
+}
+
+#[test]
+fn the_name_of_a_chat_row_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let row = ContactLine {
+            name: ContactName::chosen(text.to_owned()),
+            ..contact(1, "x")
+        };
+        Run::at(open_with(me("Sam", "sam"), vec![row], 0)).html()
+    });
+}
+
+#[test]
+fn an_unnamed_message_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let mut shell = open();
+        shell.unnamed = vec![MessageText::new(text.to_owned())];
+        Run::at(shell).html()
+    });
+}
+
+#[test]
+fn every_name_sits_in_an_isolate() {
+    let html = Run::at(open_with(me("Sam", "sam"), vec![contact(1, "Ada")], 0)).html();
+    assert!(html.contains("<bdi>Sam</bdi>"), "{html}");
+    assert!(html.contains("<bdi>Ada</bdi>"), "{html}");
+}
+
+/// The open shell with the add flow at `phase`.
+fn in_flow(phase: AddPhase) -> crate::model::shell::Shell {
+    crate::model::shell::Shell {
+        add: Some(AddFlow {
+            way: Way::Username,
+            phase,
+        }),
+        ..open()
+    }
+}
+
+/// A result named `name`.
+fn named(name: &str) -> Found {
+    Found {
+        username: ContactName::chosen(name.to_owned()),
+        ..found(5, "x")
+    }
+}
+
+#[test]
+fn the_name_searched_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let phase = AddPhase::Results {
+            typed: SearchText::new(text.to_owned()),
+            found: vec![found(5, "ana")],
+        };
+        Run::at(in_flow(phase)).html()
+    });
+}
+
+#[test]
+fn the_username_of_a_result_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let phase = AddPhase::Results {
+            typed: SearchText::new("ana".to_owned()),
+            found: vec![named(text)],
+        };
+        Run::at(in_flow(phase)).html()
+    });
+}
+
+#[test]
+fn the_username_of_a_chosen_result_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| {
+        let phase = AddPhase::Chosen {
+            typed: SearchText::new("ana".to_owned()),
+            found: vec![named(text)],
+            chosen: named(text),
+            step: AddStep::Preview,
+        };
+        Run::at(in_flow(phase)).html()
+    });
+}
+
+#[test]
+fn the_name_of_a_contact_just_added_shows_a_payload_as_text() {
+    for check in [
+        Check::Idle,
+        Check::Typing,
+        Check::Done,
+        Check::Refused(NumberFault::Mismatch),
+    ] {
+        assert_slot_shows_text(|text| {
+            let mut just = added(5, "x");
+            just.contact.name = ContactName::chosen(text.to_owned());
+            just.contact.trust = Trust::Verified;
+            just.username = Some(ContactName::chosen(text.to_owned()));
+            Run::at(in_flow(AddPhase::Added { added: just, check })).html()
+        });
+    }
+}
+
+#[test]
+fn the_name_in_the_details_shows_a_payload_as_text() {
+    for (trust, check) in [
+        (Trust::NotVerified, Check::Idle),
+        (Trust::KeysChangedVerified, Check::Idle),
+        (Trust::Verified, Check::Done),
+        (Trust::NotVerified, Check::Refused(NumberFault::Mismatch)),
+    ] {
+        assert_slot_shows_text(|text| {
+            let row = ContactLine {
+                name: ContactName::chosen(text.to_owned()),
+                trust,
+                ..contact(1, "x")
+            };
+            let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
+            shell.main = Main::Contact(Details {
+                account: key(1),
+                number: Number::Shown(number()),
+                check,
+            });
+            Run::at(shell).html()
+        });
+    }
+}

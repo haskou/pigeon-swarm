@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! First run: the screens that create an account.
+//!
+//! The flow is one component in one page, with no route and no history entry,
+//! so nothing leaves it silently. [`FirstRunFlow`] is its root: it owns the
+//! model, the place of the seed node and the two callbacks every control ends
+//! in. A step view only draws the state it is handed. Its controls say which
+//! [`Control`] was used and hand over the event of their form; the handler,
+//! the driver task that follows it and the seed node all live in the root, so
+//! none of them goes away when a step view does.
+//!
+//! The seed node is held by the root alone, in a value of its own scope: it
+//! is no context value and no prop, so no component of the page can ask for
+//! it. The root draws the seed screen itself, as a plain function that is
+//! handed the node for that one draw.
+//!
+//! The page listens for `submit`, `toggle`, `copy` and `cut`, and for nothing
+//! else: with any other listener the page script would send what is typed in a
+//! password field before its form is submitted. `copy` and `cut` carry no
+//! data. The root hears both on every screen and stops them while a seed is
+//! on screen.
+
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+
+use crate::components::action::ActionForm;
+use crate::components::banner::TierBanner;
+use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
+use crate::components::note::{Note, NoteKind};
+use crate::driver::{self, Carried};
+use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
+use crate::model::first_run::{Effect, Event, FirstRun, Outcome, Stage};
+use crate::port::first_run::{FirstRunBackend, Tier};
+
+pub mod cancel_dialog;
+pub mod check;
+pub mod existing;
+pub mod finishing;
+pub mod forms;
+pub mod handlers;
+pub mod mismatch;
+pub mod names;
+pub mod node;
+pub mod protect;
+pub mod ready;
+pub mod seed_gate;
+pub mod seed_shown;
+pub mod seed_slot;
+pub mod welcome;
+
+#[cfg(test)]
+mod tests;
+
+use handlers::{Control, Toggle};
+use seed_slot::SeedSlot;
+
+/// The account backend, as the value of the root context.
+///
+/// It is a pointer to the one backend of the process, which has custody of the
+/// seed that waits for its check. It is never copied by value and cannot be
+/// printed.
+#[derive(Clone)]
+pub struct BackendHandle(pub Rc<dyn FirstRunBackend>);
+
+/// What a handler leaves to do: an effect of the model and the secret that
+/// travels with it. It cannot be printed or copied.
+pub struct Job {
+    /// What the driver must perform.
+    pub effect: Effect,
+    /// The secret the effect needs, if any.
+    pub carried: Carried,
+}
+
+impl Job {
+    /// Nothing to do.
+    #[must_use]
+    pub const fn nothing() -> Self {
+        Self::of(Effect::None)
+    }
+
+    /// The effect `effect`, with no secret.
+    #[must_use]
+    pub const fn of(effect: Effect) -> Self {
+        Self {
+            effect,
+            carried: Carried::Nothing,
+        }
+    }
+
+    /// What follows an event that carried no secret: the effect of the model,
+    /// or nothing when the model refused the event.
+    #[must_use]
+    pub fn after(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::Moved(effect) => Self::of(effect),
+            Outcome::Refused(_) => Self::nothing(),
+        }
+    }
+}
+
+/// The id of the root element of the flow.
+pub const FLOW_ROOT: &str = "first-run";
+
+/// The way from a control to the root of the flow. A step view gets it from
+/// the context; it holds two callbacks and no state.
+#[derive(Clone, Copy)]
+pub(crate) struct Flow {
+    /// A control was used: which one, and the data of its form.
+    submit: Callback<(Control, Rc<FormData>)>,
+    /// Show or Hide of a secret field was pressed.
+    toggle: Callback<Toggle>,
+}
+
+impl Flow {
+    /// The submit of the form of `control`. The page never navigates.
+    pub(crate) fn submit(self, control: Control, event: &FormEvent) {
+        event.prevent_default();
+        self.submit.call((control, event.data()));
+    }
+
+    /// Show or Hide of the secret field `which`. The event carries no data.
+    pub(crate) fn toggle(self, which: Toggle) {
+        self.toggle.call(which);
+    }
+}
+
+/// The empty form of a control that takes no field. Its button sits anywhere
+/// on the screen and names this form, so pressing it sends no field value.
+#[component]
+pub(crate) fn Act(control: Control) -> Element {
+    let flow = use_context::<Flow>();
+    rsx! {
+        ActionForm { id: control.form(), onsubmit: move |event: FormEvent| flow.submit(control, &event) }
+    }
+}
+
+/// A notice of the flow, drawn as its box.
+#[component]
+pub(crate) fn NoticeBox(notice: Notice) -> Element {
+    let kind = match notice.tone {
+        Tone::Info => NoteKind::Info,
+        Tone::Warn => NoteKind::Warn,
+        Tone::Danger => NoteKind::Danger,
+    };
+    rsx! {
+        Note { kind, title: notice.title, text: notice.text }
+    }
+}
+
+/// The marker of a part that is not built yet.
+#[component]
+pub(crate) fn Unbuilt(
+    part: NotBuilt,
+    #[props(default)] kind: MarkerKind,
+    #[props(default)] anchor: Option<&'static str>,
+) -> Element {
+    rsx! {
+        TodoMarker { card: part.card, what: part.what, kind, anchor }
+    }
+}
+
+/// The first-run flow from its start, as the window shows it.
+#[component]
+pub fn FirstRunScreen() -> Element {
+    let model = use_signal(FirstRun::new);
+    rsx! {
+        FirstRunFlow { model }
+    }
+}
+
+/// Starts what a handler left to do. What answers at once is done before this
+/// returns, so a typed group is checked inside the handler of its form. The
+/// rest runs as a task of the scope that calls this: the root of the flow.
+fn start(mut model: Signal<FirstRun>, backend: &Rc<dyn FirstRunBackend>, job: Job) {
+    let (effect, carried) = driver::run_sync(
+        &mut |event: Event| model.write().apply(event),
+        backend.as_ref(),
+        job.effect,
+        job.carried,
+    );
+    if effect == Effect::None {
+        return;
+    }
+    spawn(driver::run(
+        move |event: Event| model.write().apply(event),
+        Rc::clone(backend),
+        effect,
+        carried,
+    ));
+}
+
+/// The banner the protection `tier` asks for at the top of the window.
+const fn banner(tier: Option<Tier>) -> Option<Notice> {
+    match tier {
+        Some(Tier::PasswordOnly) => Some(strings::PASSWORD_ONLY_BANNER),
+        Some(Tier::SystemLogin | Tier::Unrecognised) | None => None,
+    }
+}
+
+/// The root of the first-run flow over the model `model`: one column that
+/// fills the window. At the top a row of its own: the banner of a device that
+/// is protected by its password alone (when there is one) and the development
+/// notice. Under it the stage: the screen of the current stage, which scrolls
+/// when it is taller than the room it has. A dialog covers the stage only.
+/// Nothing lies over anything.
+#[component]
+pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
+    let mut model = model;
+    let backend = use_context::<BackendHandle>().0;
+    // The place of the seed node. No signal, so writing it marks nothing
+    // dirty; and no context value, so only this scope reaches it.
+    let slot = use_hook(|| Rc::new(SeedSlot::empty()));
+    let submit = use_callback({
+        let (backend, slot) = (Rc::clone(&backend), Rc::clone(&slot));
+        move |(control, form): (Control, Rc<FormData>)| {
+            let job = handlers::handle(control, &mut model.write(), &form, backend.as_ref(), &slot);
+            start(model, &backend, job);
+        }
+    });
+    let toggle = use_callback(move |which: Toggle| handlers::toggle(which, &mut model.write()));
+    let flow = Flow { submit, toggle };
+    use_context_provider(|| flow);
+
+    let (stage, session, generation) = {
+        let state = model.read();
+        (
+            state.stage().clone(),
+            state.session().clone(),
+            state.forms().value(),
+        )
+    };
+    // Copy and Cut of the whole page, while a seed is on screen. The event
+    // comes up to this element from wherever the command started.
+    let guard = move |event: ClipboardEvent| {
+        if handlers::seed_on_screen(&model.peek()) {
+            event.prevent_default();
+        }
+    };
+    rsx! {
+        div { id: FLOW_ROOT, class: "flow", oncopy: guard, oncut: guard,
+            div { class: "top-row",
+                if let Some(notice) = banner(session.tier()) {
+                    TierBanner { title: notice.title, text: notice.text }
+                }
+                DevBuildNotice {}
+            }
+            // The dialogs of the step views are placed in the stage, the
+            // nearest positioned box: the window has no position of its own.
+            div { class: "stage",
+                main { class: "window",
+                    match stage {
+                        Stage::Welcome(state) => rsx! { welcome::WelcomeView { state } },
+                        Stage::ExistingAccount => rsx! { existing::ExistingView {} },
+                        Stage::Node(state) => rsx! { node::NodeView { state } },
+                        Stage::Protect(state) => rsx! { protect::ProtectView { state, generation } },
+                        Stage::SeedGate(state) => rsx! {
+                            seed_gate::SeedGateView { state, history: session.seed_history() }
+                        },
+                        // No component: the node is no prop and no context value.
+                        Stage::SeedShown(state) => seed_shown::seed_shown_view(state, flow, slot.node()),
+                        Stage::CheckNotes(state) => rsx! { check::CheckView { state, generation } },
+                        Stage::Mismatch(state) => rsx! { mismatch::MismatchView { state } },
+                        Stage::Finishing(state) => rsx! { finishing::FinishingView { state } },
+                        Stage::Names(state) => rsx! { names::NamesView { state } },
+                        Stage::Ready(state) => rsx! { ready::ReadyView { state } },
+                    }
+                }
+            }
+        }
+    }
+}

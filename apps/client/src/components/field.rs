@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The text field for text that is no secret: a label, the input, a help line.
+//!
+//! The states "empty", "filled" and "focus" of the design are states of the
+//! webview (placeholder shown, text typed, focus) and are drawn by the style
+//! sheet. The error and the disabled state arrive as [`FieldState`].
+//!
+//! A password, a seed group or any other secret never goes through this
+//! component: it has its own, [`SecretField`](super::secret_field::SecretField).
+
+use dioxus::prelude::*;
+
+/// The state of a field that the screen decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldState {
+    /// The field takes text.
+    #[default]
+    Ready,
+    /// The last submit refused the text: a danger edge, and the help line says why.
+    Error,
+    /// The field takes no text while the stage is at work.
+    Disabled,
+}
+
+impl FieldState {
+    /// The classes of the field for this state.
+    #[must_use]
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::Ready => "field",
+            Self::Error => "field error",
+            Self::Disabled => "field disabled",
+        }
+    }
+
+    /// `true` when the input takes no text.
+    #[must_use]
+    pub const fn is_disabled(self) -> bool {
+        matches!(self, Self::Disabled)
+    }
+}
+
+/// A text field.
+///
+/// - `name`: the name of the value in the submit of the form; also the base of
+///   the ids that tie the label and the help line to the input.
+/// - `value`: text the field starts with (what the user typed before a refused
+///   submit). It is set as the default value of the input, never as markup.
+/// - `required`: the webview holds the submit back while the field is empty.
+#[component]
+pub fn Field(
+    name: &'static str,
+    label: String,
+    #[props(default)] placeholder: Option<&'static str>,
+    #[props(default)] help: Option<String>,
+    #[props(default)] value: Option<String>,
+    #[props(default)] state: FieldState,
+    #[props(default)] required: bool,
+) -> Element {
+    let help_id = format!("help-{name}");
+    let described_by = help.as_ref().map(|_| help_id.clone());
+    rsx! {
+        div { class: state.class(),
+            label { class: "field-label", r#for: "field-{name}", "{label}" }
+            div { class: "field-box",
+                input {
+                    id: "field-{name}",
+                    class: "field-input",
+                    r#type: "text",
+                    name,
+                    placeholder,
+                    initial_value: value,
+                    required,
+                    disabled: state.is_disabled(),
+                    "aria-describedby": described_by,
+                }
+            }
+            if let Some(help) = help {
+                p { class: "field-help", id: "{help_id}", "{help}" }
+            }
+        }
+    }
+}

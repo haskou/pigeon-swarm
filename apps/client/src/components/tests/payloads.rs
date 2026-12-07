@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Planted payloads in every text slot of every component: each one comes out
+//! as text. A slot is a prop that takes text which is not a constant of the
+//! program at every call site.
+
+use dioxus::prelude::*;
+
+use crate::components::action::ActionButton;
+use crate::components::banner::TierBanner;
+use crate::components::bullets::Bullets;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::chat_row::ChatRow;
+use crate::components::checkbox::Checkbox;
+use crate::components::chip::{Chip, ChipKind};
+use crate::components::code_box::CodeBox;
+use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::facts::{Fact, Facts};
+use crate::components::field::Field;
+use crate::components::gate::{GateText, GateTitle, StepLine};
+use crate::components::marker::{MarkerKind, TodoMarker};
+use crate::components::note::{Note, NoteKind};
+use crate::components::radio::RadioCard;
+use crate::components::secret_field::{SecretField, SecretShape};
+use crate::components::untrusted::{MessageBody, Untrusted};
+use crate::components::user_bar::{LinkTone, UserBar};
+use crate::test_probes::{assert_slot_shows_text, render};
+use crate::todo_card;
+
+/// Draws with an owned copy of the planted text, as a prop takes it.
+fn slot(draw: impl Fn(String) -> Element + Clone + 'static) {
+    assert_slot_shows_text(move |text| {
+        let text = text.to_owned();
+        let draw = draw.clone();
+        render(move || draw(text.clone()))
+    });
+}
+
+#[test]
+fn the_title_of_a_card_shows_a_payload_as_text() {
+    slot(|text| rsx! { GateTitle { text } });
+}
+
+#[test]
+fn the_text_of_a_card_shows_a_payload_as_text() {
+    slot(|text| rsx! { GateText { text } });
+}
+
+#[test]
+fn the_step_line_shows_a_payload_as_text() {
+    slot(|text| rsx! { StepLine { text } });
+}
+
+#[test]
+fn the_label_of_a_button_shows_a_payload_as_text() {
+    slot(|label| rsx! { Button { kind: ButtonKind::Primary, label } });
+}
+
+#[test]
+fn the_label_of_an_action_button_shows_a_payload_as_text() {
+    slot(|label| rsx! { ActionButton { form: "back", kind: ButtonKind::Ghost, label } });
+}
+
+#[test]
+fn the_label_of_a_field_shows_a_payload_as_text() {
+    slot(|label| rsx! { Field { name: "node", label } });
+}
+
+#[test]
+fn the_help_of_a_field_shows_a_payload_as_text() {
+    slot(|help| rsx! { Field { name: "node", label: "Node address", help } });
+}
+
+#[test]
+fn the_starting_text_of_a_field_stays_inside_its_attribute() {
+    slot(|value| rsx! { Field { name: "node", label: "Node address", value } });
+}
+
+#[test]
+fn the_label_of_a_secret_field_shows_a_payload_as_text() {
+    slot(|label| {
+        rsx! {
+            SecretField {
+                name: "password",
+                label,
+                shape: SecretShape::Password,
+                revealed: false,
+                reveal_name: "Show password",
+                ontoggle: |()| {},
+            }
+        }
+    });
+}
+
+#[test]
+fn the_help_of_a_secret_field_shows_a_payload_as_text() {
+    slot(|help| {
+        rsx! {
+            SecretField {
+                name: "password",
+                label: "Password",
+                shape: SecretShape::Password,
+                revealed: true,
+                reveal_name: "Show password",
+                ontoggle: |()| {},
+                help,
+            }
+        }
+    });
+}
+
+#[test]
+fn the_title_of_a_notice_shows_a_payload_as_text() {
+    slot(|title| rsx! { Note { kind: NoteKind::Danger, title, text: "Text" } });
+}
+
+#[test]
+fn the_text_of_a_notice_shows_a_payload_as_text() {
+    slot(|text| rsx! { Note { kind: NoteKind::Info, title: "Title", text } });
+}
+
+#[test]
+fn the_label_of_a_chip_shows_a_payload_as_text() {
+    slot(|label| rsx! { Chip { kind: ChipKind::Line, label } });
+}
+
+#[test]
+fn the_title_of_a_radio_card_shows_a_payload_as_text() {
+    slot(|title| rsx! { RadioCard { name: "find", value: "one", title, text: "Text" } });
+}
+
+#[test]
+fn the_text_of_a_radio_card_shows_a_payload_as_text() {
+    slot(|text| rsx! { RadioCard { name: "find", value: "one", title: "Title", text } });
+}
+
+#[test]
+fn the_label_of_a_checkbox_shows_a_payload_as_text() {
+    slot(|label| rsx! { Checkbox { name: "tick", label } });
+}
+
+#[test]
+fn the_title_of_a_dialog_shows_a_payload_as_text() {
+    slot(|title| {
+        rsx! {
+            Dialog {
+                title,
+                backdrop: Backdrop::Opaque,
+                dismiss: "stay",
+                actions: rsx! { "actions" },
+                p { "body" }
+            }
+        }
+    });
+}
+
+#[test]
+fn the_body_of_a_dialog_shows_a_payload_as_text() {
+    slot(|text| {
+        rsx! {
+            Dialog {
+                title: "Title",
+                backdrop: Backdrop::SeeThrough,
+                dismiss: "stay",
+                actions: rsx! { "actions" },
+                p { "{text}" }
+            }
+        }
+    });
+}
+
+#[test]
+fn the_name_of_a_fact_shows_a_payload_as_text() {
+    slot(|key| rsx! { Facts { rows: vec![Fact::new(key, "value")] } });
+}
+
+#[test]
+fn the_value_of_a_fact_shows_a_payload_as_text() {
+    slot(|value| rsx! { Facts { rows: vec![Fact::new("Node", value)] } });
+}
+
+#[test]
+fn the_label_of_a_code_box_shows_a_payload_as_text() {
+    slot(|label| rsx! { CodeBox { label, value: "AB12", spoken: "A, B, one, two", help: "Help" } });
+}
+
+#[test]
+fn the_code_of_a_code_box_shows_a_payload_as_text() {
+    slot(|value| rsx! { CodeBox { label: "Code", value, spoken: "A, B", help: "Help" } });
+}
+
+#[test]
+fn the_spoken_form_of_a_code_box_stays_inside_its_attribute() {
+    slot(|spoken| rsx! { CodeBox { label: "Code", value: "AB12", spoken, help: "Help" } });
+}
+
+#[test]
+fn the_help_of_a_code_box_shows_a_payload_as_text() {
+    slot(|help| rsx! { CodeBox { label: "Code", value: "AB12", spoken: "A, B", help } });
+}
+
+#[test]
+fn an_item_of_a_bullet_list_shows_a_payload_as_text() {
+    slot(|item| rsx! { Bullets { items: vec![item] } });
+}
+
+#[test]
+fn the_title_of_the_banner_shows_a_payload_as_text() {
+    slot(|title| rsx! { TierBanner { title, text: "Text" } });
+}
+
+#[test]
+fn the_text_of_the_banner_shows_a_payload_as_text() {
+    slot(|text| rsx! { TierBanner { title: "Title", text } });
+}
+
+#[test]
+fn the_part_named_by_an_inline_marker_stays_inside_its_attributes() {
+    slot(|what| rsx! { TodoMarker { card: todo_card!("PS-051"), what } });
+}
+
+#[test]
+fn the_part_named_by_a_panel_marker_shows_a_payload_as_text() {
+    slot(|what| rsx! { TodoMarker { card: todo_card!("PS-051"), what, kind: MarkerKind::Panel } });
+}
+
+#[test]
+fn an_untrusted_name_shows_a_payload_as_text() {
+    slot(|text| rsx! { Untrusted { text } });
+}
+
+#[test]
+fn a_message_shows_a_payload_as_text() {
+    slot(|text| rsx! { MessageBody { text } });
+}
+
+#[test]
+fn the_name_of_a_chat_row_shows_a_payload_as_text() {
+    slot(|name| rsx! { ChatRow { form: "chat-row-0", name, open: false, onsubmit: |()| {} } });
+}
+
+#[test]
+fn the_own_name_of_the_user_bar_shows_a_payload_as_text() {
+    slot(|name| {
+        rsx! {
+            UserBar {
+                name,
+                status: "Connected",
+                tone: LinkTone::Up,
+                settings_form: "settings",
+                settings_label: "User settings",
+                settings_marker: "settings-marker",
+            }
+        }
+    });
+}

@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The add flow: find someone by username, or read the contact card they
+//! sent, see who it is, and only then add.
+//!
+//! Nothing is stored before "Add": a search and a pasted card are read, and
+//! choosing a result or reading a card shows who it is. "Add" is the one
+//! press that stores a contact; its answer brings the safety number, which
+//! the same card shows next ("Who is this, with the number").
+
+use super::verify::Check;
+use super::{OwnCard, Refusal, Shell, ShellEffect, Step};
+use crate::port::chat::{
+    AccountKey, AddFault, Added, CardFound, FindFault, Found, PasteFault, PastedCard, SearchText,
+};
+
+/// The way the add flow takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// By username: a search by name.
+    Username,
+    /// By the contact card the other person sent.
+    Card,
+}
+
+/// The add flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddFlow {
+    /// The segment that is on.
+    pub way: Way,
+    /// Where the flow is.
+    pub phase: AddPhase,
+}
+
+/// Where the add flow is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddPhase {
+    /// The empty form.
+    Idle,
+    /// The search runs.
+    Searching(SearchText),
+    /// The accounts the search found, never one preselected.
+    Results {
+        /// The name searched.
+        typed: SearchText,
+        /// The accounts.
+        found: Vec<Found>,
+    },
+    /// Nobody published the name.
+    NotFound(SearchText),
+    /// The search was refused.
+    FindRefused {
+        /// The name searched.
+        typed: SearchText,
+        /// Why.
+        fault: FindFault,
+    },
+    /// A result was chosen: who is this. Nothing is stored before "Add".
+    Chosen {
+        /// The name searched.
+        typed: SearchText,
+        /// The accounts of the search, for "Back".
+        found: Vec<Found>,
+        /// The account chosen.
+        chosen: Found,
+        /// Where the add of it is.
+        step: AddStep,
+    },
+    /// The pasted card is read.
+    Reading,
+    /// The pasted text was not read as a card.
+    PasteRefused(PasteFault),
+    /// The card was read: who it is for. Nothing is stored before "Add".
+    CardRead {
+        /// The account the card names.
+        card: CardFound,
+        /// Where the add of it is.
+        step: AddStep,
+    },
+    /// The contact was added: who is this, with the number.
+    Added {
+        /// The contact, its number, and the trust the account library stores.
+        added: Added,
+        /// The comparison of the number.
+        check: Check,
+    },
+}
+
+/// Where the add of a chosen account is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddStep {
+    /// Shown, not added.
+    Preview,
+    /// The add runs.
+    Adding,
+    /// The add was refused; "Add" can be pressed again.
+    Refused(AddFault),
+}
+
+impl AddPhase {
+    /// `true` while a call of the flow runs.
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        match self {
+            Self::Searching(_)
+            | Self::Reading
+            | Self::Chosen {
+                step: AddStep::Adding,
+                ..
+            }
+            | Self::CardRead {
+                step: AddStep::Adding,
+                ..
+            }
+            | Self::Added {
+                check: Check::Checking,
+                ..
+            } => true,
+            Self::Idle
+            | Self::Results { .. }
+            | Self::NotFound(_)
+            | Self::FindRefused { .. }
+            | Self::Chosen { .. }
+            | Self::PasteRefused(_)
+            | Self::CardRead { .. }
+            | Self::Added { .. } => false,
+        }
+    }
+}
+
+/// The text of a form without the spaces around it, or `None` when nothing
+/// is left.
+fn trimmed(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// This shell with the flow `flow`.
+fn with_flow(shell: &Shell, flow: AddFlow) -> Shell {
+    Shell {
+        add: Some(flow),
+        ..shell.clone()
+    }
+}
+
+/// The flow that is open, or why the event is refused.
+fn open_flow(shell: &Shell) -> Result<&AddFlow, Refusal> {
+    shell.add.as_ref().ok_or(Refusal::Unexpected)
+}
+
+/// "Add a contact" or "New message". The own card is made at the same time,
+/// for the column that shares it, unless it is made or being made already.
+pub(super) fn open(shell: &Shell) -> Step {
+    if shell.add.is_some() {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = with_flow(
+        shell,
+        AddFlow {
+            way: Way::Username,
+            phase: AddPhase::Idle,
+        },
+    );
+    let effect = match shell.card {
+        OwnCard::Idle | OwnCard::Failed(_) => {
+            next.card = OwnCard::Loading;
+            ShellEffect::LoadCard
+        }
+        OwnCard::Loading | OwnCard::Shown { .. } => ShellEffect::None,
+    };
+    Ok((next, effect))
+}
+
+/// A segment: the other way, from an empty form.
+pub(super) fn way(shell: &Shell, way: Way) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase.is_busy() {
+        return Err(Refusal::Busy);
+    }
+    if matches!(flow.phase, AddPhase::Added { .. }) {
+        return Err(Refusal::Unexpected);
+    }
+    let next = with_flow(
+        shell,
+        AddFlow {
+            way,
+            phase: AddPhase::Idle,
+        },
+    );
+    Ok((next, ShellEffect::None))
+}
+
+/// The search form.
+pub(super) fn search(shell: &Shell, typed: &SearchText) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase.is_busy() {
+        return Err(Refusal::Busy);
+    }
+    let shows_form = matches!(
+        flow.phase,
+        AddPhase::Idle
+            | AddPhase::Results { .. }
+            | AddPhase::NotFound(_)
+            | AddPhase::FindRefused { .. }
+    );
+    if flow.way != Way::Username || !shows_form {
+        return Err(Refusal::Unexpected);
+    }
+    let typed = SearchText::new(trimmed(typed.as_text()).ok_or(Refusal::Empty)?);
+    let next = with_flow(
+        shell,
+        AddFlow {
+            way: Way::Username,
+            phase: AddPhase::Searching(typed.clone()),
+        },
+    );
+    Ok((next, ShellEffect::Search(typed)))
+}
+
+/// The answer of `search`.
+pub(super) fn searched(shell: &Shell, answer: Result<Vec<Found>, FindFault>) -> Step {
+    let flow = open_flow(shell)?;
+    let AddPhase::Searching(typed) = &flow.phase else {
+        return Err(Refusal::Unexpected);
+    };
+    let typed = typed.clone();
+    let phase = match answer {
+        Ok(found) if found.is_empty() => AddPhase::NotFound(typed),
+        Ok(found) => AddPhase::Results { typed, found },
+        Err(fault) => AddPhase::FindRefused { typed, fault },
+    };
+    Ok((
+        with_flow(
+            shell,
+            AddFlow {
+                phase,
+                ..flow.clone()
+            },
+        ),
+        ShellEffect::None,
+    ))
+}
+
+/// A result: who is this, with nothing stored.
+pub(super) fn choose(shell: &Shell, account: AccountKey) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase.is_busy() {
+        return Err(Refusal::Busy);
+    }
+    let AddPhase::Results { typed, found } = &flow.phase else {
+        return Err(Refusal::Unexpected);
+    };
+    let chosen = found
+        .iter()
+        .find(|entry| entry.account == account)
+        .cloned()
+        .ok_or(Refusal::Unexpected)?;
+    let phase = AddPhase::Chosen {
+        typed: typed.clone(),
+        found: found.clone(),
+        chosen,
+        step: AddStep::Preview,
+    };
+    Ok((
+        with_flow(
+            shell,
+            AddFlow {
+                phase,
+                ..flow.clone()
+            },
+        ),
+        ShellEffect::None,
+    ))
+}
+
+/// "Back": from who is this to the results, from a card to the empty form,
+/// and from the added contact out of the flow (the contact stays added).
+pub(super) fn back(shell: &Shell) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase.is_busy() {
+        return Err(Refusal::Busy);
+    }
+    let phase = match &flow.phase {
+        AddPhase::Chosen { typed, found, .. } => AddPhase::Results {
+            typed: typed.clone(),
+            found: found.clone(),
+        },
+        AddPhase::CardRead { .. } => AddPhase::Idle,
+        AddPhase::Added { .. } => {
+            return Ok((
+                Shell {
+                    add: None,
+                    ..shell.clone()
+                },
+                ShellEffect::None,
+            ));
+        }
+        AddPhase::Idle
+        | AddPhase::Searching(_)
+        | AddPhase::Results { .. }
+        | AddPhase::NotFound(_)
+        | AddPhase::FindRefused { .. }
+        | AddPhase::Reading
+        | AddPhase::PasteRefused(_) => return Err(Refusal::Unexpected),
+    };
+    Ok((
+        with_flow(
+            shell,
+            AddFlow {
+                phase,
+                ..flow.clone()
+            },
+        ),
+        ShellEffect::None,
+    ))
+}
+
+/// "Add …": the one press that stores the contact.
+pub(super) fn confirm(shell: &Shell) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase.is_busy() {
+        return Err(Refusal::Busy);
+    }
+    let (phase, effect) = match &flow.phase {
+        AddPhase::Chosen {
+            typed,
+            found,
+            chosen,
+            step: AddStep::Preview | AddStep::Refused(_),
+        } => (
+            AddPhase::Chosen {
+                typed: typed.clone(),
+                found: found.clone(),
+                chosen: chosen.clone(),
+                step: AddStep::Adding,
+            },
+            ShellEffect::AddFound(chosen.account),
+        ),
+        AddPhase::CardRead {
+            card,
+            step: AddStep::Preview | AddStep::Refused(_),
+        } => (
+            AddPhase::CardRead {
+                card: card.clone(),
+                step: AddStep::Adding,
+            },
+            ShellEffect::AddCard(card.account),
+        ),
+        AddPhase::Idle
+        | AddPhase::Searching(_)
+        | AddPhase::Results { .. }
+        | AddPhase::NotFound(_)
+        | AddPhase::FindRefused { .. }
+        | AddPhase::Chosen { .. }
+        | AddPhase::Reading
+        | AddPhase::PasteRefused(_)
+        | AddPhase::CardRead { .. }
+        | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
+    };
+    Ok((
+        with_flow(
+            shell,
+            AddFlow {
+                phase,
+                ..flow.clone()
+            },
+        ),
+        effect,
+    ))
+}
+
+/// The paste form.
+pub(super) fn paste(shell: &Shell, pasted: &PastedCard) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase.is_busy() {
+        return Err(Refusal::Busy);
+    }
+    let shows_form = matches!(
+        flow.phase,
+        AddPhase::Idle
+            | AddPhase::PasteRefused(_)
+            | AddPhase::CardRead {
+                step: AddStep::Preview | AddStep::Refused(_),
+                ..
+            }
+    );
+    if flow.way != Way::Card || !shows_form {
+        return Err(Refusal::Unexpected);
+    }
+    let pasted = PastedCard::new(trimmed(pasted.as_text()).ok_or(Refusal::Empty)?);
+    let next = with_flow(
+        shell,
+        AddFlow {
+            way: Way::Card,
+            phase: AddPhase::Reading,
+        },
+    );
+    Ok((next, ShellEffect::ReadCard(pasted)))
+}
+
+/// The answer of `read_card`.
+pub(super) fn card_read(shell: &Shell, answer: Result<CardFound, PasteFault>) -> Step {
+    let flow = open_flow(shell)?;
+    if flow.phase != AddPhase::Reading {
+        return Err(Refusal::Unexpected);
+    }
+    let phase = match answer {
+        Ok(card) => AddPhase::CardRead {
+            card,
+            step: AddStep::Preview,
+        },
+        Err(fault) => AddPhase::PasteRefused(fault),
+    };
+    Ok((
+        with_flow(
+            shell,
+            AddFlow {
+                phase,
+                ..flow.clone()
+            },
+        ),
+        ShellEffect::None,
+    ))
+}
+
+/// The answer of `add_found` or `add_card`. An add the flow no longer waits
+/// for (it was closed) still landed: the list is read again.
+pub(super) fn added(shell: &Shell, answer: Result<Added, AddFault>) -> Step {
+    let waiting = shell.add.as_ref().filter(|flow| {
+        matches!(
+            flow.phase,
+            AddPhase::Chosen {
+                step: AddStep::Adding,
+                ..
+            } | AddPhase::CardRead {
+                step: AddStep::Adding,
+                ..
+            }
+        )
+    });
+    let Some(flow) = waiting else {
+        return match answer {
+            Ok(_) if !shell.contacts.loading => Ok(shell.clone().reloading()),
+            Ok(_) => Ok((shell.clone(), ShellEffect::None)),
+            Err(_) => Err(Refusal::Unexpected),
+        };
+    };
+    match answer {
+        Ok(added) => {
+            let next = with_flow(
+                shell,
+                AddFlow {
+                    phase: AddPhase::Added {
+                        added,
+                        check: Check::Idle,
+                    },
+                    ..flow.clone()
+                },
+            );
+            Ok(next.reloading())
+        }
+        Err(fault) => {
+            let phase = match &flow.phase {
+                AddPhase::Chosen {
+                    typed,
+                    found,
+                    chosen,
+                    ..
+                } => AddPhase::Chosen {
+                    typed: typed.clone(),
+                    found: found.clone(),
+                    chosen: chosen.clone(),
+                    step: AddStep::Refused(fault),
+                },
+                AddPhase::CardRead { card, .. } => AddPhase::CardRead {
+                    card: card.clone(),
+                    step: AddStep::Refused(fault),
+                },
+                AddPhase::Idle
+                | AddPhase::Searching(_)
+                | AddPhase::Results { .. }
+                | AddPhase::NotFound(_)
+                | AddPhase::FindRefused { .. }
+                | AddPhase::Reading
+                | AddPhase::PasteRefused(_)
+                | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
+            };
+            Ok((
+                with_flow(
+                    shell,
+                    AddFlow {
+                        phase,
+                        ..flow.clone()
+                    },
+                ),
+                ShellEffect::None,
+            ))
+        }
+    }
+}
+
+/// The close button or the backdrop. A call that runs still ends; its
+/// answer finds no flow.
+pub(super) fn close(shell: &Shell) -> Step {
+    open_flow(shell)?;
+    Ok((
+        Shell {
+            add: None,
+            ..shell.clone()
+        },
+        ShellEffect::None,
+    ))
+}

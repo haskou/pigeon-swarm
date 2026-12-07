@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The add flow in a page: each way to its end through real submits, what
+//! each state draws, every refusal with its own words, and the own card.
+
+use std::collections::BTreeSet;
+
+use dioxus::html::SerializedClipboardData;
+
+use super::{Run, open, open_with_two};
+use crate::app::{ASSETS, STYLESHEET_PATH};
+use crate::components::icon::IconName;
+use crate::model::shell::strings::add as text;
+use crate::model::shell::strings::trust;
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Shell, Way};
+use crate::port::chat::{
+    AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText, Trust,
+    TypedNumber,
+};
+use crate::port::doubles::chat::{ChatCall, ChatScript, added, card_found, found, key, number};
+use crate::port::first_run::Tier;
+use crate::screens::shell::card_column::CARD_TEXT;
+use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
+use crate::test_probes::{
+    assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
+    without_comments,
+};
+
+/// A warn chip with the alert icon of the design and `label`.
+fn warn_chip(label: &str) -> String {
+    format!(
+        "<span class=\"chip warn\"><svg class=\"icon icon-13\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>{label}</span>",
+        IconName::Alert.path()
+    )
+}
+
+/// The cards of the markers on the page.
+fn cards(html: &str) -> BTreeSet<&str> {
+    html.split("data-card=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+/// The open shell with the add flow at `phase` on `way`, and the card shown.
+fn flow(way: Way, phase: AddPhase) -> Shell {
+    Shell {
+        add: Some(AddFlow { way, phase }),
+        card: OwnCard::Shown {
+            text: CardText::new("02ab".to_owned()),
+            copied: false,
+        },
+        ..open()
+    }
+}
+
+fn typed(text: &str) -> SearchText {
+    SearchText::new(text.to_owned())
+}
+
+/// Submits the field form `form` with `text`.
+fn send(run: &mut Run, form: FieldForm, text: &str) -> bool {
+    run.page.submit(form.form(), &[(form.field(), text)])
+}
+
+/// The shell over the double, with the add flow open.
+fn opened_flow() -> Run {
+    let mut run = Run::with(open(), super::held(), Some(Tier::SystemLogin));
+    assert!(run.press(ShellControl::AddContact));
+    run
+}
+
+#[test]
+fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
+    let run = opened_flow();
+    let html = run.html();
+    assert!(html.contains("role=\"dialog\""), "{html}");
+    assert!(html.contains(text::TITLE), "{html}");
+    assert!(html.contains("<form id=\"shell-search\""), "{html}");
+    assert!(
+        html.contains("aria-pressed=\"true\">Username</button>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<div id=\"shell-card-text\" class=\"card-text\" tabindex=\"0\" aria-label=\"Your contact card\">02ab</div>"),
+        "{html}"
+    );
+    assert!(html.contains(text::COPY_HINT), "{html}");
+    for card in ["PS-1791", "PS-1823", "PS-1839"] {
+        assert!(cards(&html).contains(card), "{card}: {html}");
+    }
+}
+
+#[test]
+fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
+    let mut run = opened_flow();
+    assert!(send(&mut run, FieldForm::Search, "  ana "));
+    assert_eq!(
+        run.chat.calls(),
+        [
+            ChatCall::NextEvent,
+            ChatCall::OwnCard,
+            ChatCall::Search(typed("ana"))
+        ]
+    );
+    let html = run.html();
+    assert!(
+        html.contains(
+            "<p class=\"add-count\">1 person named “<bdi>ana</bdi>” in the Public network."
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("<span class=\"found-name\"><bdi>ana</bdi></span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&text::fingerprint(&"05".repeat(32))),
+        "{html}"
+    );
+    assert!(html.contains(text::NOT_UNIQUE_TITLE), "{html}");
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert_eq!(run.chat.calls().len(), 3, "choosing stores nothing");
+    let html = run.html();
+    assert!(
+        html.contains("<h3 class=\"who-name\"><bdi>ana</bdi></h3>"),
+        "{html}"
+    );
+    assert!(html.contains(">Add \u{2068}ana\u{2069}</button>"), "{html}");
+    assert!(run.press(ShellControl::AddConfirm));
+    let calls = run.chat.calls();
+    assert_eq!(calls[3], ChatCall::AddFound(key(5)));
+    assert_eq!(calls[4], ChatCall::Contacts);
+    let html = run.html();
+    assert!(
+        html.contains("Your safety number with <bdi>Ana</bdi>"),
+        "{html}"
+    );
+    for group in number().groups() {
+        assert!(
+            html.contains(&format!("<span class=\"safety-group\">{group}</span>")),
+            "{html}"
+        );
+    }
+    assert!(html.contains(&warn_chip("Not verified")), "{html}");
+    assert!(
+        html.contains(">Type \u{2068}Ana\u{2069}’s number</button>"),
+        "{html}"
+    );
+    assert!(!cards(&html).contains("PS-1792"), "{html}");
+    assert!(
+        run.page
+            .shows_id(ShellControl::SendMessage.form().unwrap_or_default()),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
+    let mut run = opened_flow();
+    run.chat.rewrite(|script| script.add = Ok(added(7, "Cy")));
+    assert!(run.press(ShellControl::WayCard));
+    assert!(
+        run.html().contains("<form id=\"shell-paste\""),
+        "{}",
+        run.html()
+    );
+    assert!(send(&mut run, FieldForm::Paste, "02ab\n"));
+    assert_eq!(
+        run.chat.calls().last(),
+        Some(&ChatCall::ReadCard(PastedCard::new("02ab".to_owned())))
+    );
+    let html = run.html();
+    assert!(html.contains(text::CARD_FOR), "{html}");
+    assert!(
+        html.contains(&text::fingerprint(&"07".repeat(32))),
+        "{html}"
+    );
+    assert!(html.contains(">Add this contact</button>"), "{html}");
+    let before = run.chat.calls().len();
+    assert!(run.press(ShellControl::AddConfirm));
+    assert_eq!(run.chat.calls()[before], ChatCall::AddCard(key(7)));
+    assert!(
+        run.html()
+            .contains("<h3 class=\"who-name\"><bdi>Cy</bdi></h3>")
+    );
+}
+
+#[test]
+fn back_and_close_leave_without_a_call() {
+    let mut run = opened_flow();
+    assert!(send(&mut run, FieldForm::Search, "ana"));
+    assert!(run.page.submit(&found_form(0), &[]));
+    let calls = run.chat.calls();
+    assert!(run.press(ShellControl::Back));
+    assert!(run.html().contains("class=\"found-row\""), "{}", run.html());
+    assert!(run.press(ShellControl::CloseAdd));
+    assert_eq!(run.model().add, None);
+    assert!(!run.html().contains("role=\"dialog\""));
+    assert_eq!(run.chat.calls(), calls);
+}
+
+#[test]
+fn every_refused_search_has_its_own_words() {
+    for fault in [
+        FindFault::Format,
+        FindFault::FullHandle,
+        FindFault::NotComplete,
+        FindFault::Unreachable,
+        FindFault::Refused,
+        FindFault::Closed,
+        FindFault::Unclassified,
+    ] {
+        let phase = AddPhase::FindRefused {
+            typed: typed("ana"),
+            fault,
+        };
+        let html = Run::at(flow(Way::Username, phase)).html();
+        match text::find_fault(fault) {
+            text::FindPlaced::Help(help) => {
+                assert!(html.contains(help), "{fault:?}: {html}");
+                assert!(html.contains("class=\"field error\""), "{fault:?}");
+            }
+            text::FindPlaced::Note(notice) => {
+                assert!(html.contains(notice.title), "{fault:?}: {html}");
+                assert!(html.contains(notice.text), "{fault:?}: {html}");
+            }
+        }
+    }
+    let html = Run::at(flow(Way::Username, AddPhase::NotFound(typed("zed")))).html();
+    assert!(html.contains(text::NOT_FOUND), "{html}");
+}
+
+#[test]
+fn every_refused_card_has_its_own_words() {
+    for fault in [
+        PasteFault::NotACard,
+        PasteFault::TooLarge,
+        PasteFault::Truncated,
+        PasteFault::UnknownVersion,
+        PasteFault::InvalidCount,
+        PasteFault::Unusable,
+        PasteFault::TrailingBytes,
+        PasteFault::Closed,
+    ] {
+        let html = Run::at(flow(Way::Card, AddPhase::PasteRefused(fault))).html();
+        let notice = text::paste_fault(fault);
+        assert!(html.contains(notice.title), "{fault:?}: {html}");
+        assert!(
+            html.contains(&crate::test_probes::escaped(notice.text)),
+            "{fault:?}: {html}"
+        );
+        assert!(html.contains(text::PASTE_WHOLE), "{fault:?}");
+    }
+}
+
+#[test]
+fn every_refused_add_has_its_own_words_and_add_stays_offered() {
+    for fault in [
+        AddFault::RecordsDidNotCheck,
+        AddFault::OwnAccount,
+        AddFault::Gone,
+        AddFault::Unreachable,
+        AddFault::Refused,
+        AddFault::DeviceRemoved,
+        AddFault::Store,
+        AddFault::Closed,
+        AddFault::Unclassified,
+    ] {
+        let phase = AddPhase::CardRead {
+            card: card_found(7),
+            step: AddStep::Refused(fault),
+        };
+        let html = Run::at(flow(Way::Card, phase)).html();
+        let notice = text::add_fault(fault);
+        assert!(
+            html.contains(&crate::test_probes::escaped(notice.title)),
+            "{fault:?}: {html}"
+        );
+        assert!(html.contains(">Add this contact</button>"), "{fault:?}");
+    }
+}
+
+#[test]
+fn a_running_call_shows_busy_buttons() {
+    let html = Run::at(flow(Way::Username, AddPhase::Searching(typed("ana")))).html();
+    assert!(html.contains("disabled=true>Searching…</button>"), "{html}");
+    let phase = AddPhase::Chosen {
+        typed: typed("ana"),
+        found: vec![found(5, "ana")],
+        chosen: found(5, "ana"),
+        step: AddStep::Adding,
+    };
+    let html = Run::at(flow(Way::Username, phase)).html();
+    assert!(
+        html.contains("disabled=true>Add \u{2068}ana\u{2069}</button>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_copy_of_the_card_says_copied_and_is_never_stopped() {
+    let mut run = opened_flow();
+    let stopped = run
+        .page
+        .send_to(CARD_TEXT, "copy", SerializedClipboardData {});
+    assert!(!stopped, "the copy is the webview's");
+    assert!(run.html().contains(text::COPIED), "{}", run.html());
+}
+
+#[test]
+fn a_card_that_could_not_be_made_says_why_and_try_again_makes_it() {
+    let script = ChatScript {
+        card: Err(CardFault::Unreachable),
+        ..super::held()
+    };
+    let mut run = Run::with(open(), script, Some(Tier::SystemLogin));
+    assert!(run.press(ShellControl::AddContact));
+    let html = run.html();
+    assert!(
+        html.contains(text::card_fault(CardFault::Unreachable).title),
+        "{html}"
+    );
+    assert!(!html.contains(CARD_TEXT), "{html}");
+    run.chat
+        .rewrite(|script| script.card = Ok(CardText::new("02cd".to_owned())));
+    assert!(run.press(ShellControl::RetryCard));
+    assert!(run.html().contains(">02cd</div>"), "{}", run.html());
+}
+
+#[test]
+fn the_number_typed_on_the_added_card_is_compared_by_the_library() {
+    let mut run = opened_flow();
+    assert!(send(&mut run, FieldForm::Search, "ana"));
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(run.press(ShellControl::AddConfirm));
+    assert!(run.press(ShellControl::Compare));
+    let html = run.html();
+    assert!(
+        html.contains("Check that this is really <bdi>Ana</bdi>"),
+        "{html}"
+    );
+    assert!(send(&mut run, FieldForm::Number, " 00000 11111 "));
+    assert!(run.chat.calls().contains(&ChatCall::Verify(
+        key(5),
+        TypedNumber::new("00000 11111".to_owned())
+    )));
+    let html = run.html();
+    assert!(
+        html.contains("<span class=\"chip ok\">Verified</span>"),
+        "{html}"
+    );
+    assert!(html.contains("You verified <bdi>Ana</bdi>."), "{html}");
+}
+
+#[test]
+fn a_comparison_the_library_did_not_record_shows_no_verified() {
+    let mut run = opened_flow();
+    run.chat
+        .rewrite(|script| script.verify = Ok(Trust::NotVerified));
+    assert!(send(&mut run, FieldForm::Search, "ana"));
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(run.press(ShellControl::AddConfirm));
+    assert!(run.press(ShellControl::Compare));
+    assert!(send(&mut run, FieldForm::Number, "00000"));
+    let html = run.html();
+    assert!(!html.contains(">Verified<"), "{html}");
+    assert!(!html.contains("You verified"), "{html}");
+    assert!(html.contains(&warn_chip("Not verified")), "{html}");
+}
+
+#[test]
+fn a_number_that_does_not_match_says_so_with_the_name_isolated() {
+    let phase = AddPhase::Added {
+        added: added(5, "Ana"),
+        check: Check::Refused(crate::port::chat::NumberFault::Mismatch),
+    };
+    let html = Run::at(flow(Way::Username, phase)).html();
+    assert!(
+        html.contains("That is not the number for you and <bdi>Ana</bdi>."),
+        "{html}"
+    );
+    assert!(html.contains("class=\"field error\""), "{html}");
+    assert!(html.contains(trust::NUMBER_HELP), "{html}");
+}
+
+#[test]
+fn every_account_the_flow_shows_has_the_colour_of_that_account() {
+    // From usercolor.py: key 5 fills #0c7d87, key 6 #6f6508, key 7 #7d3851.
+    let results = AddPhase::Results {
+        typed: typed("ana"),
+        found: vec![found(5, "ana"), found(6, "ana")],
+    };
+    let html = Run::at(flow(Way::Username, results)).html();
+    for fill in ["#0c7d87", "#6f6508"] {
+        assert!(
+            html.contains(&format!(
+                "<button type=\"submit\" class=\"found-row\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:{fill};\">A</span>"
+            )),
+            "{fill}: {html}"
+        );
+    }
+    let chosen = AddPhase::Chosen {
+        typed: typed("ana"),
+        found: vec![found(5, "ana")],
+        chosen: found(5, "ana"),
+        step: AddStep::Preview,
+    };
+    let html = Run::at(flow(Way::Username, chosen)).html();
+    assert!(
+        html.contains("<div class=\"who-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#0c7d87;\">A</span>"),
+        "{html}"
+    );
+    // A card names an account and no name: its colour, under `#`.
+    let card = AddPhase::CardRead {
+        card: card_found(7),
+        step: AddStep::Preview,
+    };
+    let html = Run::at(flow(Way::Card, card)).html();
+    assert!(
+        html.contains("<div class=\"who-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#7d3851;\">#</span>"),
+        "{html}"
+    );
+    let done = AddPhase::Added {
+        added: added(5, "Ana"),
+        check: Check::Idle,
+    };
+    let html = Run::at(flow(Way::Username, done)).html();
+    assert!(
+        html.contains("<div class=\"who-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#0c7d87;\">A</span>"),
+        "{html}"
+    );
+}
+
+/// Every state of the add flow, for the checks of the whole page.
+fn every_flow_state() -> Vec<Shell> {
+    let results = AddPhase::Results {
+        typed: typed("ana"),
+        found: vec![found(5, "ana"), found(6, "ana")],
+    };
+    let mut states = vec![
+        flow(Way::Username, AddPhase::Idle),
+        flow(Way::Username, results),
+        flow(Way::Username, AddPhase::NotFound(typed("x"))),
+        flow(Way::Card, AddPhase::Idle),
+        flow(Way::Card, AddPhase::PasteRefused(PasteFault::Unusable)),
+        flow(
+            Way::Card,
+            AddPhase::CardRead {
+                card: card_found(7),
+                step: AddStep::Preview,
+            },
+        ),
+    ];
+    for check in [
+        Check::Idle,
+        Check::Typing,
+        Check::Checking,
+        Check::Done,
+        Check::Refused(crate::port::chat::NumberFault::Retry),
+    ] {
+        states.push(flow(
+            Way::Username,
+            AddPhase::Added {
+                added: added(5, "Ana"),
+                check,
+            },
+        ));
+    }
+    let mut loading = flow(Way::Username, AddPhase::Idle);
+    loading.card = OwnCard::Failed(CardFault::Refused);
+    states.push(loading);
+    let mut over_details = open_with_two();
+    over_details.add = Some(AddFlow {
+        way: Way::Username,
+        phase: AddPhase::Idle,
+    });
+    over_details.main =
+        crate::model::shell::Main::Contact(crate::model::shell::Details::of(key(1)));
+    states.push(over_details);
+    states
+}
+
+#[test]
+fn no_state_of_the_flow_takes_anything_from_outside_or_repeats_an_id() {
+    for shell in every_flow_state() {
+        let html = Run::at(shell).html();
+        assert_takes_nothing_from_outside(&html);
+        assert_only_user_colours(&html);
+        assert!(!html.contains("href"), "{html}");
+        let ids: Vec<&str> = html
+            .split(" id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "{ids:?}");
+    }
+}
+
+#[test]
+fn every_class_of_the_flow_has_a_rule_in_the_style_sheet() {
+    let sheet = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
+        .expect("the sheet is an asset");
+    let sheet = without_comments(sheet);
+    for shell in every_flow_state() {
+        for class in classes_of(&Run::at(shell).html()) {
+            assert!(has_rule_for(&sheet, &class), "no rule for .{class}");
+        }
+    }
+}
+
+#[test]
+fn the_page_never_holds_a_whole_account_id() {
+    for shell in every_flow_state() {
+        let html = Run::at(shell).html();
+        for byte in [5_u8, 6, 7] {
+            let hex = format!("{byte:02x}").repeat(32);
+            assert!(!html.contains(&hex), "{html}");
+        }
+        assert!(!html.contains("data-account"), "{html}");
+    }
+}
+
+#[test]
+fn the_note_that_names_are_not_unique_is_a_warning_with_the_alert() {
+    let mut run = opened_flow();
+    assert!(send(&mut run, FieldForm::Search, "ana"));
+    let html = run.html();
+    let note = format!(
+        "<div class=\"note warn\" role=\"note\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg><div class=\"note-words\"><p class=\"note-title\">{}</p>",
+        IconName::Alert.path(),
+        text::NOT_UNIQUE_TITLE
+    );
+    assert!(html.contains(&note), "{html}");
+    assert!(!html.contains("note info"), "{html}");
+}
+
+#[test]
+fn every_warn_chip_of_the_add_flow_carries_the_alert_icon() {
+    let mut run = opened_flow();
+    assert!(send(&mut run, FieldForm::Search, "ana"));
+    // The result row.
+    assert!(
+        run.html().contains(&warn_chip(text::NOT_VERIFIED)),
+        "{}",
+        run.html()
+    );
+    // Who is this, before anything is stored.
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(
+        run.html().contains(&warn_chip(text::NOT_VERIFIED)),
+        "{}",
+        run.html()
+    );
+    // The card way's preview.
+    let html = Run::at(flow(
+        Way::Card,
+        AddPhase::CardRead {
+            card: card_found(7),
+            step: AddStep::Preview,
+        },
+    ))
+    .html();
+    assert!(html.contains(&warn_chip(text::NOT_VERIFIED)), "{html}");
+}
+
+#[test]
+fn a_refused_card_says_why_under_the_field_and_how_to_paste_under_it() {
+    for fault in [
+        PasteFault::NotACard,
+        PasteFault::TooLarge,
+        PasteFault::Truncated,
+        PasteFault::UnknownVersion,
+        PasteFault::InvalidCount,
+        PasteFault::Unusable,
+        PasteFault::TrailingBytes,
+        PasteFault::Closed,
+    ] {
+        let html = Run::at(flow(Way::Card, AddPhase::PasteRefused(fault))).html();
+        let notice = text::paste_fault(fault);
+        let help = format!(
+            "<p class=\"field-help\" id=\"help-{}\">{} {}</p>",
+            FieldForm::Paste.field(),
+            notice.title,
+            crate::test_probes::escaped(notice.text)
+        );
+        assert!(html.contains(&help), "{fault:?}: {html}");
+        let support = format!("<p class=\"add-support\">{}</p>", text::PASTE_WHOLE);
+        assert!(html.contains(&support), "{fault:?}: {html}");
+        assert!(
+            html.find(&help) < html.find(&support),
+            "{fault:?}: the support line comes under the field: {html}"
+        );
+        // The refusal is said once, in the help of the field.
+        assert_eq!(html.matches(notice.title).count(), 1, "{fault:?}: {html}");
+    }
+}
+
+#[test]
+fn scan_a_code_is_the_small_button_of_the_design() {
+    let run = opened_flow();
+    let html = run.html();
+    let at = html
+        .find(&format!(">{}</button>", text::SCAN))
+        .expect("the button");
+    let start = html[..at].rfind("<button").expect("its tag");
+    assert!(
+        html[start..at].contains("class=\"button neutral small\""),
+        "{html}"
+    );
+}

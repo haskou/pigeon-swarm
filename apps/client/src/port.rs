@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The ports of the client: what a flow needs from the account backend, said
+//! in types of the client.
+//!
+//! A port names no type of the account library, of the transport or of the UI
+//! runtime. The screens and the models see only the port, so a test puts a
+//! double behind it and the real backend can change without a change of a
+//! screen.
+
+pub mod chat;
+pub mod first_run;
+
+#[cfg(test)]
+pub(crate) mod doubles;

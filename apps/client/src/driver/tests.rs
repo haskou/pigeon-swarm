@@ -1,0 +1,660 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The driver on a double: each effect is one call of the port, a chain runs
+//! to its end, and a secret reaches the port once or not at all.
+
+use std::cell::RefCell;
+use std::fmt::{Debug, Display};
+use std::rc::Rc;
+
+use super::{Carried, reveal, run, run_sync};
+use crate::model::first_run::{
+    CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeEvent, Outcome,
+    ProtectEvent, ReadyEvent, Refusal, SeedGateEvent, SeedShownEvent, Stage, WelcomeEvent,
+};
+use crate::port::doubles::{
+    Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
+};
+use crate::port::first_run::{
+    CreateFault, DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeEntry,
+    NodeRefusal, OpenAppFault, PublishFault, SeedFault, Tier, UsernameText,
+};
+use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
+use crate::test_probes::implements;
+
+const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test";
+
+fn secret(text: &str) -> SecretText {
+    SecretText::from_field(text.to_owned())
+}
+
+/// An `apply` that takes every event, answers with nothing to do, and keeps
+/// what it saw.
+fn collect(seen: &RefCell<Vec<Event>>) -> impl FnMut(Event) -> Outcome + '_ {
+    |event| {
+        seen.borrow_mut().push(event);
+        Outcome::Moved(Effect::None)
+    }
+}
+
+/// Runs one effect on `backend` and gives the events the model was handed.
+fn events_of(backend: &Rc<ScriptedBackend>, effect: Effect, carried: Carried) -> Vec<Event> {
+    let seen = RefCell::new(Vec::new());
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    block_on(run(collect(&seen), port, effect, carried));
+    seen.into_inner()
+}
+
+#[test]
+fn the_probe_sees_a_trait_that_is_implemented() {
+    assert!(implements!(Effect: Debug));
+    assert!(implements!(Effect: Clone));
+    assert!(implements!(String: Display));
+}
+
+#[test]
+fn what_carries_a_secret_cannot_be_printed_or_copied() {
+    assert!(!implements!(Carried: Debug));
+    assert!(!implements!(Carried: Display));
+    assert!(!implements!(Carried: Clone));
+}
+
+#[test]
+fn check_start_asks_what_the_folder_holds() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::CheckStart, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::ProfileStart]);
+    assert_eq!(
+        events,
+        [Event::Welcome(WelcomeEvent::StartChecked(
+            crate::port::first_run::ProfileStart::Fresh
+        ))]
+    );
+}
+
+#[test]
+fn check_node_hands_the_typed_text_to_the_port_and_the_answer_to_the_node_step() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let entry = NodeEntry::typed(NODE.to_owned());
+    let events = events_of(&backend, Effect::CheckNode(entry), Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::CheckNodeAddress(NODE.to_owned())]);
+    assert_eq!(
+        events,
+        [Event::Node(NodeEvent::Checked(Ok(node_address(NODE))))]
+    );
+}
+
+#[test]
+fn a_refused_address_reaches_the_node_step_as_its_refusal() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    backend.rewrite(|script| script.node = Some(NodeRefusal::Malformed));
+    let entry = NodeEntry::typed("not an address".to_owned());
+    let events = events_of(&backend, Effect::CheckNode(entry), Carried::Nothing);
+    assert_eq!(
+        events,
+        [Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed)))]
+    );
+}
+
+#[test]
+fn check_node_again_hands_the_answer_to_the_finishing_stage() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let entry = NodeEntry::typed(NODE.to_owned());
+    let events = events_of(&backend, Effect::CheckNodeAgain(entry), Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::CheckNodeAddress(NODE.to_owned())]);
+    assert_eq!(
+        events,
+        [Event::Finishing(FinishingEvent::NodeChecked(Ok(
+            node_address(NODE)
+        )))]
+    );
+}
+
+#[test]
+fn set_password_moves_the_carried_password_into_the_port_once() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(
+        &backend,
+        Effect::SetPassword(LowerTierChoice::PasswordOnlyIfStoreCannotAnswer),
+        Carried::Password(secret("planted-password")),
+    );
+    assert_eq!(
+        backend.calls(),
+        [Call::SetPassword(
+            "planted-password".to_owned(),
+            LowerTierChoice::PasswordOnlyIfStoreCannotAnswer
+        )]
+    );
+    assert_eq!(events, [Event::Protect(ProtectEvent::PasswordSet(Ok(())))]);
+}
+
+#[test]
+fn set_password_without_a_password_calls_nothing() {
+    for carried in [Carried::Nothing, Carried::Answer(secret("abcd"))] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        let events = events_of(
+            &backend,
+            Effect::SetPassword(LowerTierChoice::FollowSelection),
+            carried,
+        );
+        assert_eq!(backend.calls(), []);
+        assert_eq!(events, []);
+    }
+}
+
+#[test]
+fn confirm_group_moves_the_carried_answer_into_the_port_once() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(
+        &backend,
+        Effect::ConfirmGroup,
+        Carried::Answer(secret("zq9x")),
+    );
+    assert_eq!(backend.calls(), [Call::ConfirmGroup("zq9x".to_owned())]);
+    assert_eq!(
+        events,
+        [Event::Check(CheckEvent::Checked(Ok(GroupCheck::Matched)))]
+    );
+}
+
+#[test]
+fn confirm_group_without_an_answer_calls_nothing() {
+    for carried in [Carried::Nothing, Carried::Password(secret("a password"))] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        let events = events_of(&backend, Effect::ConfirmGroup, carried);
+        assert_eq!(backend.calls(), []);
+        assert_eq!(events, []);
+    }
+}
+
+#[test]
+fn discard_seed_tells_the_port_and_has_no_event() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::DiscardSeed, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::DiscardSeed]);
+    assert_eq!(events, []);
+}
+
+#[test]
+fn cancel_setup_tells_the_port_and_has_no_event() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::CancelSetup, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::Cancel]);
+    assert_eq!(events, []);
+}
+
+#[test]
+fn create_profile_asks_the_port_with_the_choice() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(
+        &backend,
+        Effect::CreateProfile(LowerTierChoice::FollowSelection),
+        Carried::Nothing,
+    );
+    assert_eq!(
+        backend.calls(),
+        [Call::CreateProfile(LowerTierChoice::FollowSelection)]
+    );
+    assert_eq!(
+        events,
+        [Event::Finishing(FinishingEvent::ProfileCreated(Ok(
+            Tier::PasswordOnly
+        )))]
+    );
+}
+
+#[test]
+fn publish_asks_the_port_with_the_node() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    backend.rewrite(|script| script.publish = Err(PublishFault::Unreachable));
+    let events = events_of(
+        &backend,
+        Effect::Publish(node_address(NODE)),
+        Carried::Nothing,
+    );
+    assert_eq!(backend.calls(), [Call::Publish(NODE.to_owned())]);
+    assert_eq!(
+        events,
+        [Event::Finishing(FinishingEvent::Published(Err(
+            PublishFault::Unreachable
+        )))]
+    );
+}
+
+#[test]
+fn open_session_gives_the_account_number_of_the_port() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::OpenSession, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::OpenSession]);
+    assert_eq!(
+        events,
+        [Event::Finishing(FinishingEvent::SessionOpened(Ok(
+            account_number("0000 0000 0000 0000")
+        )))]
+    );
+}
+
+#[test]
+fn the_display_name_goes_to_the_port_as_typed() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let name = DisplayName::typed("Sam Rivera".to_owned());
+    let events = events_of(&backend, Effect::PublishDisplayName(name), Carried::Nothing);
+    assert_eq!(
+        backend.calls(),
+        [Call::PublishDisplayName("Sam Rivera".to_owned())]
+    );
+    assert_eq!(
+        events,
+        [Event::Names(NamesEvent::DisplayNamePublished(Ok(())))]
+    );
+}
+
+#[test]
+fn the_username_goes_to_the_port_with_the_choice() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let name = UsernameText::typed("sam".to_owned());
+    let events = events_of(
+        &backend,
+        Effect::PublishUsername(name, Findability::FullUsernameOnly),
+        Carried::Nothing,
+    );
+    assert_eq!(
+        backend.calls(),
+        [Call::PublishUsername(
+            "sam".to_owned(),
+            Findability::FullUsernameOnly
+        )]
+    );
+    assert_eq!(
+        events,
+        [Event::Names(NamesEvent::UsernamePublished(Ok(())))]
+    );
+}
+
+#[test]
+fn open_app_hands_the_account_over_and_tells_the_model() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::OpenApp, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::OpenApp]);
+    assert_eq!(events, [Event::Ready(ReadyEvent::AppOpened(Ok(())))]);
+}
+
+#[test]
+fn an_open_app_that_failed_tells_the_model_why() {
+    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            open_app: Err(fault),
+            ..Script::all_good()
+        }));
+        let events = events_of(&backend, Effect::OpenApp, Carried::Nothing);
+        assert_eq!(backend.calls(), [Call::OpenApp]);
+        assert_eq!(events, [Event::Ready(ReadyEvent::AppOpened(Err(fault)))]);
+    }
+}
+
+#[test]
+fn nothing_to_do_calls_nothing() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::None, Carried::Nothing);
+    assert_eq!(backend.calls(), []);
+    assert_eq!(events, []);
+}
+
+#[test]
+fn a_seed_is_not_revealed_by_the_running_driver() {
+    // Only `reveal` shows a seed: it is called by the handler that holds the
+    // place the seed goes to.
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::RevealSeed, Carried::Nothing);
+    assert_eq!(backend.calls(), []);
+    assert_eq!(events, []);
+    let mut apply = |_event: Event| Outcome::Moved(Effect::None);
+    let (effect, _carried) = run_sync(
+        &mut apply,
+        backend.as_ref(),
+        Effect::RevealSeed,
+        Carried::Nothing,
+    );
+    assert_eq!(effect, Effect::RevealSeed);
+    assert_eq!(backend.calls(), []);
+}
+
+#[test]
+fn reveal_calls_the_port_once_and_gives_the_group_it_answered() {
+    let backend = RecordingBackend::all_good();
+    let mut shown = 0;
+    let event = reveal(&backend, &mut |_sheet| shown += 1);
+    assert_eq!(shown, 1);
+    assert_eq!(backend.calls(), [Call::RevealSeed]);
+    assert_eq!(
+        event,
+        Event::SeedGate(SeedGateEvent::Revealed(Ok(group(7))))
+    );
+}
+
+#[test]
+fn reveal_gives_the_fault_of_the_port_and_shows_nothing() {
+    let backend = RecordingBackend::all_good();
+    backend.rewrite(|script| script.reveal = Err(SeedFault::CouldNotMake));
+    let mut shown = 0;
+    let event = reveal(&backend, &mut |_sheet| shown += 1);
+    assert_eq!(shown, 0);
+    assert_eq!(
+        event,
+        Event::SeedGate(SeedGateEvent::Revealed(Err(SeedFault::CouldNotMake)))
+    );
+}
+
+#[test]
+fn run_sync_hands_back_the_first_effect_that_takes_time_with_its_secret() {
+    let backend = RecordingBackend::all_good();
+    let mut apply = |_event: Event| Outcome::Moved(Effect::None);
+    let (effect, carried) = run_sync(
+        &mut apply,
+        &backend,
+        Effect::SetPassword(LowerTierChoice::FollowSelection),
+        Carried::Password(secret("planted-password")),
+    );
+    assert_eq!(
+        effect,
+        Effect::SetPassword(LowerTierChoice::FollowSelection)
+    );
+    assert!(matches!(carried, Carried::Password(_)));
+    assert_eq!(backend.calls(), []);
+}
+
+#[test]
+fn run_sync_goes_on_to_the_effect_the_model_answers_with() {
+    let backend = RecordingBackend::all_good();
+    let mut apply = |event: Event| match event {
+        Event::Check(CheckEvent::Checked(Ok(GroupCheck::Matched))) => {
+            Outcome::Moved(Effect::CreateProfile(LowerTierChoice::FollowSelection))
+        }
+        _ => Outcome::Refused(Refusal::Unexpected),
+    };
+    let (effect, carried) = run_sync(
+        &mut apply,
+        &backend,
+        Effect::ConfirmGroup,
+        Carried::Answer(secret("zq9x")),
+    );
+    assert_eq!(
+        effect,
+        Effect::CreateProfile(LowerTierChoice::FollowSelection)
+    );
+    assert!(matches!(carried, Carried::Nothing));
+    assert_eq!(
+        backend.count(|call| matches!(call, Call::ConfirmGroup(_))),
+        1
+    );
+}
+
+#[test]
+fn a_refused_event_ends_the_chain() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let refuse = |_event: Event| Outcome::Refused(Refusal::WrongStage);
+    block_on(run(
+        refuse,
+        port,
+        Effect::CreateProfile(LowerTierChoice::FollowSelection),
+        Carried::Nothing,
+    ));
+    assert_eq!(
+        backend.calls(),
+        [Call::CreateProfile(LowerTierChoice::FollowSelection)]
+    );
+}
+
+/// The model at the check of the notes, after a walk through the real
+/// transitions with a backend for which every call succeeds.
+fn model_at_the_check(backend: &Rc<ScriptedBackend>) -> Rc<RefCell<FirstRun>> {
+    let model = Rc::new(RefCell::new(FirstRun::new()));
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let press = |event: Event, carried: Carried| {
+        let outcome = model.borrow_mut().apply(event);
+        let Outcome::Moved(effect) = outcome else {
+            panic!("the walk was refused: {outcome:?}");
+        };
+        let apply = |event: Event| model.borrow_mut().apply(event);
+        block_on(run(apply, port.clone(), effect, carried));
+    };
+    press(
+        Event::Welcome(WelcomeEvent::CreatePressed),
+        Carried::Nothing,
+    );
+    press(
+        Event::Node(NodeEvent::Submitted(NodeEntry::typed(NODE.to_owned()))),
+        Carried::Nothing,
+    );
+    press(
+        Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Ready)),
+        Carried::Password(secret("planted-password")),
+    );
+    let outcome = model
+        .borrow_mut()
+        .apply(Event::SeedGate(SeedGateEvent::ShowPressed));
+    assert_eq!(outcome, Outcome::Moved(Effect::RevealSeed));
+    let revealed = reveal(backend.as_ref(), &mut |_sheet| {});
+    assert_eq!(
+        model.borrow_mut().apply(revealed),
+        Outcome::Moved(Effect::None)
+    );
+    press(
+        Event::SeedShown(SeedShownEvent::ContinuePressed { acknowledged: true }),
+        Carried::Nothing,
+    );
+    assert!(matches!(model.borrow().stage(), Stage::CheckNotes(_)));
+    model
+}
+
+#[test]
+fn a_matched_group_runs_the_whole_chain_to_the_names_in_one_call() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let model = model_at_the_check(&backend);
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let outcome = model.borrow_mut().apply(Event::Check(CheckEvent::Submitted(
+        AnswerShape::FourCharacters,
+    )));
+    assert_eq!(outcome, Outcome::Moved(Effect::ConfirmGroup));
+    let apply = |event: Event| model.borrow_mut().apply(event);
+    block_on(run(
+        apply,
+        port,
+        Effect::ConfirmGroup,
+        Carried::Answer(secret("gggg")),
+    ));
+    assert!(matches!(model.borrow().stage(), Stage::Names(_)));
+    assert_eq!(
+        backend.calls(),
+        [
+            Call::ProfileStart,
+            Call::CheckNodeAddress(NODE.to_owned()),
+            Call::SetPassword(
+                "planted-password".to_owned(),
+                LowerTierChoice::FollowSelection
+            ),
+            Call::RevealSeed,
+            Call::ConfirmGroup("gggg".to_owned()),
+            Call::CreateProfile(LowerTierChoice::FollowSelection),
+            Call::Publish(NODE.to_owned()),
+            Call::OpenSession,
+        ]
+    );
+}
+
+#[test]
+fn a_creation_that_ends_the_setup_makes_the_backend_drop_the_password_at_once() {
+    // The folder, the build or the key store has to change: the password the
+    // backend kept can never be used again, so it goes with the fault and
+    // not with the end of the program.
+    for fault in [
+        CreateFault::ProfileExists,
+        CreateFault::TargetRefused,
+        CreateFault::IncompleteCreation,
+        CreateFault::KeyStoreLost,
+    ] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        let model = model_at_the_check(&backend);
+        backend.rewrite(|script| script.create = Err(fault));
+        let port: Rc<dyn FirstRunBackend> = backend.clone();
+        let apply = |event: Event| model.borrow_mut().apply(event);
+        block_on(run(
+            apply,
+            port,
+            Effect::ConfirmGroup,
+            Carried::Answer(secret("gggg")),
+        ));
+        assert_eq!(
+            model.borrow().stage(),
+            &Stage::Finishing(Finishing::CreateFailed {
+                fault,
+                dialog: false
+            })
+        );
+        assert_eq!(backend.count(|call| *call == Call::Cancel), 1, "{fault:?}");
+        assert_eq!(
+            backend.calls().last(),
+            Some(&Call::Cancel),
+            "the cancel follows the failed creation"
+        );
+    }
+}
+
+#[test]
+fn a_creation_that_a_new_seed_can_follow_keeps_the_password() {
+    for fault in [
+        CreateFault::NotConfirmed,
+        CreateFault::ProfileOpenElsewhere,
+        CreateFault::KeyStoreTemporary,
+        CreateFault::Unclassified,
+    ] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        let model = model_at_the_check(&backend);
+        backend.rewrite(|script| script.create = Err(fault));
+        let port: Rc<dyn FirstRunBackend> = backend.clone();
+        let apply = |event: Event| model.borrow_mut().apply(event);
+        block_on(run(
+            apply,
+            port,
+            Effect::ConfirmGroup,
+            Carried::Answer(secret("gggg")),
+        ));
+        assert_eq!(backend.count(|call| *call == Call::Cancel), 0, "{fault:?}");
+    }
+}
+
+#[test]
+fn a_group_that_does_not_match_never_reaches_the_creation() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let model = model_at_the_check(&backend);
+    backend.rewrite(|script| script.confirm = Ok(GroupCheck::Mismatch));
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let outcome = model.borrow_mut().apply(Event::Check(CheckEvent::Submitted(
+        AnswerShape::FourCharacters,
+    )));
+    assert_eq!(outcome, Outcome::Moved(Effect::ConfirmGroup));
+    let apply = |event: Event| model.borrow_mut().apply(event);
+    block_on(run(
+        apply,
+        port,
+        Effect::ConfirmGroup,
+        Carried::Answer(secret("zzzz")),
+    ));
+    assert!(matches!(model.borrow().stage(), Stage::Mismatch(_)));
+    assert_eq!(
+        backend.count(|call| matches!(call, Call::CreateProfile(_))),
+        0
+    );
+}
+
+#[test]
+fn after_a_mismatch_the_next_seed_is_a_new_reveal_call() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let model = model_at_the_check(&backend);
+    backend.rewrite(|script| script.confirm = Ok(GroupCheck::Mismatch));
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let apply = |event: Event| model.borrow_mut().apply(event);
+    block_on(run(
+        apply,
+        port,
+        Effect::ConfirmGroup,
+        Carried::Answer(secret("zzzz")),
+    ));
+    let to_the_gate = model.borrow_mut().apply(Event::Mismatch(
+        crate::model::first_run::MismatchEvent::ShowNewSeedPressed,
+    ));
+    assert_eq!(to_the_gate, Outcome::Moved(Effect::None));
+    let show = model
+        .borrow_mut()
+        .apply(Event::SeedGate(SeedGateEvent::ShowPressed));
+    assert_eq!(show, Outcome::Moved(Effect::RevealSeed));
+    let _event = reveal(backend.as_ref(), &mut |_sheet| {});
+    assert_eq!(backend.count(|call| *call == Call::RevealSeed), 2);
+}
+
+#[test]
+fn after_start_again_the_seed_is_dropped_and_the_next_one_is_a_new_reveal_call() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let model = model_at_the_check(&backend);
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let outcome = model
+        .borrow_mut()
+        .apply(Event::Check(CheckEvent::StartAgainPressed));
+    assert_eq!(outcome, Outcome::Moved(Effect::DiscardSeed));
+    let apply = |event: Event| model.borrow_mut().apply(event);
+    block_on(run(apply, port, Effect::DiscardSeed, Carried::Nothing));
+    assert!(matches!(model.borrow().stage(), Stage::SeedGate(_)));
+    assert_eq!(backend.count(|call| *call == Call::DiscardSeed), 1);
+    let show = model
+        .borrow_mut()
+        .apply(Event::SeedGate(SeedGateEvent::ShowPressed));
+    assert_eq!(show, Outcome::Moved(Effect::RevealSeed));
+    let _event = reveal(backend.as_ref(), &mut |_sheet| {});
+    assert_eq!(backend.count(|call| *call == Call::RevealSeed), 2);
+}
+
+#[test]
+fn the_model_shows_the_group_the_port_answered_and_computes_none() {
+    for asked in [1, 7, 16] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        backend.rewrite(|script| script.reveal = Ok(group(asked)));
+        let model = model_at_the_check(&backend);
+        let Stage::CheckNotes(check) = model.borrow().stage().clone() else {
+            panic!("the walk ends at the check");
+        };
+        assert_eq!(check.group, group(asked));
+    }
+}
+
+#[test]
+fn the_state_of_the_flow_never_holds_what_was_typed_or_shown_as_a_secret() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let model = model_at_the_check(&backend);
+    let port: Rc<dyn FirstRunBackend> = backend.clone();
+    let apply = |event: Event| model.borrow_mut().apply(event);
+    block_on(run(
+        apply,
+        port,
+        Effect::ConfirmGroup,
+        Carried::Answer(secret("zq9x")),
+    ));
+    assert!(matches!(model.borrow().stage(), Stage::Names(_)));
+    // The password and the typed group reached the backend ...
+    assert_eq!(
+        backend.count(
+            |call| matches!(call, Call::SetPassword(password, _) if password == "planted-password")
+        ),
+        1
+    );
+    assert_eq!(
+        backend.count(|call| *call == Call::ConfirmGroup("zq9x".to_owned())),
+        1
+    );
+    // ... and nothing the flow can print holds them, or a group of the seed.
+    let printed = format!("{:?}", model.borrow());
+    assert!(!printed.contains("planted-password"), "{printed}");
+    assert!(!printed.contains("zq9x"), "{printed}");
+    for shown in ["aaaa", "gggg", "pppp"] {
+        assert!(!printed.contains(shown), "{printed}");
+    }
+}

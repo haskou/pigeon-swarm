@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One conversation in the main pane ("Chat / conversation, text only",
+//! "Chat / keys changed"): the head, the messages oldest first with a line
+//! over the first message of each day, the delivery line of the own messages
+//! of this run, and the composer.
+//!
+//! - A message is text the client did not write: drawn by
+//!   [`MessageBody`], one isolated paragraph per line, and a link in it is
+//!   text that goes nowhere.
+//! - A name goes into a sentence only through [`FramedLine`], isolated; into
+//!   the placeholder of the composer only through [`attr_text`].
+//! - The composer form is drawn anew only when the model bumps its
+//!   generation, so a message that arrives never wipes half-typed text; while
+//!   a send runs its field is off, so the text a refused send hands back wipes
+//!   nothing typed meanwhile.
+//! - Nothing here announces itself: the page has no live region.
+//! - Each avatar is filled with the colour of its account, and the name over
+//!   a message is written in the lighter shade of the colour of who wrote it,
+//!   the own account included (PS-1810). Decoration only: the name and the
+//!   safety number say who it is.
+
+use dioxus::prelude::*;
+
+use super::handlers::{FieldForm, ShellControl, retry_form};
+use super::parts::{FramedLine, NamedNote, TrustChip};
+use super::{Desk, Fixed};
+use crate::components::avatar::{Avatar, AvatarSize, initial_of};
+use crate::components::button::{Button, ButtonKind};
+use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::untrusted::{MessageBody, Untrusted, attr_text};
+use crate::components::user_colour::UserColour;
+use crate::model::shell::strings::chat::{
+    CHAT_DETAILS, COMPARE_NUMBER, COMPOSER_OFF, DELIVERED, HELD_ONLY, HELD_ONLY_NOTE,
+    LOADING_OLDER, NOT_DELIVERED, NOT_SAVED, PLACEHOLDER, PRIVATE, SEND, SENT, SHOW_OLDER,
+    TRY_AGAIN, WAITING, history_fault, not_delivered_why, send_fault,
+};
+use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
+use crate::model::shell::time::{clock, day_line, day_number};
+use crate::model::shell::{Composer, ComposerPhase, Conversation, Gate, LocalLine};
+use crate::port::chat::{ContactLine, Delivery, Direction, HistoryPosition, MessageText, Trust};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+
+/// One message as the view draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// Its place in the history; `None` for a message this device could not
+    /// store.
+    pub at: Option<HistoryPosition>,
+    /// Who wrote it.
+    pub direction: Direction,
+    /// When it was stored; `None` for a message this device could not store.
+    pub time_ms: Option<u64>,
+    /// It is the first stored message of its day: the day line goes over it.
+    pub first_of_day: bool,
+    /// The text. `Debug` prints its length only.
+    pub text: MessageText,
+    /// The delivery line under it, for an own message of this run: under
+    /// the newest own message only when it is "Sent".
+    pub delivery: Option<Delivery>,
+}
+
+/// The conversation `chat` with the contact `row`. `me` is the own name and
+/// `own` the own colour, once the own account is known; `shown` are its
+/// messages, oldest first, each with its delivery line; `composer` is the
+/// composer the shell keeps for the contact.
+#[component]
+pub fn ConversationView(
+    chat: Conversation,
+    row: ContactLine,
+    me: String,
+    #[props(default)] own: Option<UserColour>,
+    shown: Vec<Shown>,
+    composer: Composer,
+) -> Element {
+    let name = row.name.text().to_owned();
+    let colour = UserColour::of(row.account.bytes());
+    let gate = chat.gate(&row);
+    let sending = composer.is_sending();
+    let retry = gate == Gate::Open && !sending;
+    let chip = matches!(
+        row.trust,
+        Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
+    );
+    let empty = shown.is_empty() && !chat.loading_newest && chat.fault.is_none();
+    let older = chat.older();
+    rsx! {
+        section { class: "conversation",
+            header { class: "chat-head",
+                Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
+                h2 { class: "chat-name",
+                    Untrusted { text: name.clone() }
+                }
+                if chip {
+                    TrustChip { trust: row.trust }
+                }
+                button {
+                    r#type: "submit",
+                    class: "icon-button",
+                    form: ShellControl::ChatDetails.form(),
+                    "aria-label": CHAT_DETAILS,
+                    Icon { name: IconName::Panel, size: IconSize::Px24 }
+                }
+                Fixed { control: ShellControl::ChatDetails }
+            }
+            div { class: "chat-stream",
+                if chat.loading_older {
+                    p { class: "chat-older", "{LOADING_OLDER}" }
+                } else if older.is_some() {
+                    div { class: "chat-older",
+                        Button {
+                            kind: ButtonKind::Link,
+                            label: SHOW_OLDER,
+                            form: ShellControl::Older.form(),
+                        }
+                        Fixed { control: ShellControl::Older }
+                    }
+                }
+                if let Some(fault) = chat.fault {
+                    NoticeBox { notice: history_fault(fault) }
+                }
+                if empty {
+                    IntroCard { name: name.clone(), colour }
+                }
+                for (place, one) in shown.into_iter().enumerate() {
+                    Message {
+                        key: "{place}",
+                        day: one.time_ms.filter(|_| one.first_of_day).map(day_line),
+                        writer: if one.direction == Direction::Sent { me.clone() } else { name.clone() },
+                        colour: if one.direction == Direction::Sent { own } else { Some(colour) },
+                        name: name.clone(),
+                        one,
+                        retry,
+                    }
+                }
+            }
+            ComposerArea { chat, composer, row, gate, name }
+        }
+    }
+}
+
+/// The card over an empty conversation: who it is with, and who can read it.
+#[component]
+fn IntroCard(name: String, colour: UserColour) -> Element {
+    rsx! {
+        div { class: "chat-start",
+            div { class: "intro-card",
+                div { class: "intro-top",
+                    Avatar { initial: initial_of(&name), size: AvatarSize::Px84, colour }
+                }
+                div { class: "intro-words",
+                    h3 { class: "intro-name",
+                        Untrusted { text: name.clone() }
+                    }
+                    p { class: "intro-private",
+                        Icon { name: IconName::Lock, size: IconSize::Px14 }
+                        span {
+                            FramedLine { framed: PRIVATE, name }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The messages of `chat` as the view draws them: the history oldest first,
+/// then `local`, the messages of the contact this session could not store.
+/// `delivery` is the delivery line of the own message at a place.
+pub fn shown_of(
+    chat: &Conversation,
+    local: &[LocalLine],
+    delivery: impl Fn(HistoryPosition) -> Option<Delivery>,
+) -> Vec<Shown> {
+    let mut previous_day = None;
+    let mut shown: Vec<Shown> = chat
+        .lines
+        .values()
+        .map(|line| {
+            let day = day_number(line.time_ms);
+            let first_of_day = previous_day != Some(day);
+            previous_day = Some(day);
+            Shown {
+                at: Some(line.at),
+                direction: line.direction,
+                time_ms: Some(line.time_ms),
+                first_of_day,
+                text: line.text.clone(),
+                delivery: match line.direction {
+                    Direction::Sent => delivery(line.at),
+                    Direction::Received => None,
+                },
+            }
+        })
+        .collect();
+    shown.extend(local.iter().map(|local| Shown {
+        at: None,
+        direction: local.direction,
+        time_ms: None,
+        first_of_day: false,
+        text: local.text.clone(),
+        delivery: local.delivery.map(|(_, state)| state),
+    }));
+    // "Sent" stays under the newest own message only, as for the stored ones.
+    let newest_own = shown
+        .iter()
+        .rposition(|one| one.direction == Direction::Sent);
+    for (place, one) in shown.iter_mut().enumerate() {
+        if one.delivery == Some(Delivery::Sent) && Some(place) != newest_own {
+            one.delivery = None;
+        }
+    }
+    shown
+}
+
+/// One message, written by `writer` whose colour is `colour`.
+#[component]
+fn Message(
+    one: Shown,
+    day: Option<String>,
+    writer: String,
+    colour: Option<UserColour>,
+    name: String,
+    retry: bool,
+) -> Element {
+    let own = one.direction == Direction::Sent;
+    let class = if own { "message own" } else { "message" };
+    let retry_at = one.at.filter(|_| retry);
+    rsx! {
+        if let Some(day) = day {
+            div { class: "chat-day",
+                p { class: "chat-day-label", "{day}" }
+            }
+        }
+        article { class,
+            Avatar { initial: initial_of(&writer), size: AvatarSize::Px40, colour }
+            div { class: "message-main",
+                p { class: "message-head",
+                    WriterName { writer, colour }
+                    if let Some(time_ms) = one.time_ms {
+                        span { class: "message-time", "{clock(time_ms)}" }
+                    }
+                }
+                MessageBody { text: one.text.as_text().to_owned() }
+                if one.at.is_none() {
+                    p { class: "message-note", "{NOT_SAVED}" }
+                }
+                if let Some(delivery) = one.delivery {
+                    DeliveryLine { delivery, name, retry: retry_at }
+                }
+            }
+        }
+    }
+}
+
+/// The name over a message: in the lighter shade of `colour`, a named style
+/// property, else in the colour of the style sheet.
+#[component]
+fn WriterName(writer: String, colour: Option<UserColour>) -> Element {
+    match colour {
+        Some(colour) => rsx! {
+            span { class: "message-name", color: colour.name().css(),
+                Untrusted { text: writer }
+            }
+        },
+        None => rsx! {
+            span { class: "message-name",
+                Untrusted { text: writer }
+            }
+        },
+    }
+}
+
+/// The delivery line under an own message. `retry` is the place of the
+/// message when "Try again" may send it again.
+#[component]
+fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>) -> Element {
+    let desk = use_context::<Desk>();
+    match delivery {
+        Delivery::Waiting => rsx! {
+            p { class: "delivery",
+                Icon { name: IconName::Clock, size: IconSize::Px13 }
+                "{WAITING}"
+            }
+        },
+        Delivery::Sent => rsx! {
+            p { class: "delivery",
+                Icon { name: IconName::Check, size: IconSize::Px13 }
+                "{SENT}"
+                // TODO(PS-1796): "Delivered", a receipt from the contact.
+                Unbuilt { part: DELIVERED }
+            }
+        },
+        Delivery::NotDelivered(why) => rsx! {
+            div { class: "delivery failed",
+                Icon { name: IconName::Alert, size: IconSize::Px14 }
+                div { class: "delivery-words",
+                    p { class: "delivery-line",
+                        FramedLine { framed: NOT_DELIVERED, name: name.clone() }
+                    }
+                    if let Some(framed) = not_delivered_why(why) {
+                        p { class: "delivery-why",
+                            FramedLine { framed, name }
+                        }
+                    }
+                }
+                if let Some(at) = retry {
+                    form {
+                        id: retry_form(at),
+                        class: "action-form",
+                        onsubmit: move |event: FormEvent| {
+                            event.prevent_default();
+                            desk.press(ShellControl::Retry(at));
+                        },
+                        Button {
+                            kind: ButtonKind::Neutral,
+                            label: TRY_AGAIN,
+                            small: true,
+                            icon: IconName::Retry,
+                        }
+                    }
+                }
+            }
+        },
+    }
+}
+
+/// The part under the messages: the composer, or why there is none.
+#[component]
+fn ComposerArea(
+    chat: Conversation,
+    composer: Composer,
+    row: ContactLine,
+    gate: Gate,
+    name: String,
+) -> Element {
+    match gate {
+        Gate::Paused => rsx! {
+            div { class: "composer-area",
+                div { class: "hold-bar", role: "note",
+                    Icon { name: IconName::Alert, size: IconSize::Px22 }
+                    div { class: "hold-words",
+                        p { class: "hold-title",
+                            FramedLine { framed: HOLD_BAR.title, name: name.clone() }
+                        }
+                        p { class: "hold-text",
+                            FramedLine { framed: HOLD_BAR.text, name }
+                        }
+                    }
+                    Button {
+                        kind: ButtonKind::Primary,
+                        label: COMPARE_NUMBER,
+                        form: ShellControl::Compare.form(),
+                        small: true,
+                    }
+                }
+                Fixed { control: ShellControl::Compare }
+            }
+        },
+        Gate::Off => rsx! {
+            div { class: "composer-area",
+                ComposerOff {}
+            }
+        },
+        Gate::HeldOnly => rsx! {
+            div { class: "composer-area",
+                NamedNote { notice: HELD_ONLY_NOTE, name }
+                // TODO(PS-1837): the messaging target of a held contact.
+                Unbuilt { part: HELD_ONLY }
+                ComposerOff {}
+            }
+        },
+        Gate::Open => rsx! {
+            div { class: "composer-area",
+                if row.trust == Trust::KeysChangedNotVerified || chat.warned {
+                    if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
+                        NamedNote { notice, name: name.clone() }
+                    }
+                }
+                if let ComposerPhase::Refused(fault) = composer.phase {
+                    NamedNote { notice: send_fault(fault), name: name.clone() }
+                }
+                ComposerForm { composer, name }
+            }
+        },
+    }
+}
+
+/// A composer that takes nothing: no form, no listener, and the Send mark
+/// drawn off, as a picture with no control in it.
+#[component]
+fn ComposerOff() -> Element {
+    rsx! {
+        div { class: "composer off",
+            input {
+                class: "composer-input",
+                r#type: "text",
+                disabled: true,
+                placeholder: COMPOSER_OFF,
+                "aria-label": COMPOSER_OFF,
+            }
+            span { class: "send-button", "aria-hidden": "true",
+                Icon { name: IconName::Send, size: IconSize::Px17 }
+            }
+        }
+    }
+}
+
+/// The composer: one text field and Send, a round button with the send
+/// icon. The form is keyed on its generation, so a new one replaces it only
+/// when the model says so. While a send runs the field and Send are off.
+#[component]
+fn ComposerForm(composer: Composer, name: String) -> Element {
+    let desk = use_context::<Desk>();
+    let busy = composer.is_sending();
+    let refill = composer
+        .refill
+        .as_ref()
+        .map(|text| text.as_text().to_owned())
+        .unwrap_or_default();
+    let placeholder = format!(
+        "{}{}{}",
+        PLACEHOLDER.before,
+        attr_text(&name),
+        PLACEHOLDER.after.unwrap_or_default()
+    );
+    let form = FieldForm::Message;
+    rsx! {
+        for generation in std::iter::once(composer.form) {
+            form {
+                key: "{generation}",
+                id: form.form(),
+                class: "composer",
+                onsubmit: move |event: FormEvent| desk.submit(form, &event),
+                input {
+                    class: "composer-input",
+                    r#type: "text",
+                    name: form.field(),
+                    placeholder: placeholder.clone(),
+                    "aria-label": placeholder.clone(),
+                    initial_value: refill.clone(),
+                    autocomplete: "off",
+                    required: true,
+                    disabled: busy,
+                }
+                button {
+                    r#type: "submit",
+                    class: "send-button",
+                    "aria-label": SEND,
+                    disabled: busy,
+                    Icon { name: IconName::Send, size: IconSize::Px17 }
+                }
+            }
+        }
+    }
+}

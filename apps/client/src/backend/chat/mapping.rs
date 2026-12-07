@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! From a value of the account library to a typed state of the chat port. One
+//! function per call.
+//!
+//! As in the mapping of the first run: the error types of the library are
+//! open (`non_exhaustive`), so each function ends in one wildcard arm that
+//! gives the one generic state of its call; a state is picked by variant only,
+//! and no text of an error is read.
+
+use pigeon_sdk::handle::{OutgoingTextError, PublicationState};
+use pigeon_sdk::messenger::Delivery as Took;
+use pigeon_sdk::profile::username::UsernameError;
+use pigeon_sdk::{
+    ContactTrust, DeliveryState, DroppedReason, FailedReason, HandleError,
+    error::{SdkError, TransportError, TrustError},
+};
+
+use super::super::mapping::{Reach, reach};
+use crate::port::chat::{
+    AddFault, CardFault, Delivery, FindFault, Findable, HistoryFault, ListFault, NotDeliveredWhy,
+    NumberFault, SendFault, StartFault, Trust,
+};
+
+/// Why the inbox did not open.
+pub(super) const fn start_fault(error: &HandleError) -> StartFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => StartFault::Closed,
+        HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
+            Reach::Unreachable => StartFault::Unreachable,
+            Reach::Refused => StartFault::Refused,
+            Reach::AddressRefused => StartFault::Unclassified,
+        },
+        HandleError::Sdk(SdkError::RegistrationRefused) => StartFault::Refused,
+        HandleError::Sdk(SdkError::OwnDeviceRemoved) => StartFault::DeviceRemoved,
+        _ => StartFault::Unclassified,
+    }
+}
+
+/// Why the contacts were not read.
+pub(super) const fn list_fault(error: &HandleError) -> ListFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => ListFault::Closed,
+        HandleError::Sdk(SdkError::Store(_)) => ListFault::Store,
+        _ => ListFault::Unclassified,
+    }
+}
+
+/// The trust of a listed contact: the one the library read, or for a contact
+/// whose trust could not be read, changed keys counted as verified, so sending
+/// to it stays paused: the safe side.
+pub(super) const fn trust(read: Option<ContactTrust>) -> Trust {
+    match read {
+        Some(read) => trust_read(read),
+        None => Trust::KeysChangedVerified,
+    }
+}
+
+/// The trust the account library read for a contact: verified, changed, both
+/// or neither.
+pub(super) const fn trust_read(read: ContactTrust) -> Trust {
+    match (read.verified(), read.changed()) {
+        (true, false) => Trust::Verified,
+        (false, false) => Trust::NotVerified,
+        (true, true) => Trust::KeysChangedVerified,
+        (false, true) => Trust::KeysChangedNotVerified,
+    }
+}
+
+/// Why the own contact card was not made.
+pub(super) const fn card_fault(error: &HandleError) -> CardFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => CardFault::Closed,
+        HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
+            Reach::Unreachable => CardFault::Unreachable,
+            Reach::Refused => CardFault::Refused,
+            Reach::AddressRefused => CardFault::Unclassified,
+        },
+        HandleError::Sdk(SdkError::IntroNodeLacksKeys) => CardFault::Refused,
+        _ => CardFault::Unclassified,
+    }
+}
+
+/// Why a search by name gave no list.
+pub(super) const fn find_fault(error: &HandleError) -> FindFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => FindFault::Closed,
+        HandleError::UsernameName(_) => FindFault::Format,
+        HandleError::Busy => FindFault::NotComplete,
+        HandleError::Username(UsernameError::Transport(transport))
+        | HandleError::Sdk(SdkError::Transport(transport)) => find_reach(transport),
+        _ => FindFault::Unclassified,
+    }
+}
+
+/// A search whose request to the node failed.
+const fn find_reach(transport: &TransportError) -> FindFault {
+    match reach(transport) {
+        Reach::Unreachable => FindFault::Unreachable,
+        Reach::Refused => FindFault::Refused,
+        Reach::AddressRefused => FindFault::Unclassified,
+    }
+}
+
+/// Why a contact was not added.
+pub(super) const fn add_fault(error: &HandleError) -> AddFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => AddFault::Closed,
+        HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
+            Reach::Unreachable => AddFault::Unreachable,
+            Reach::Refused => AddFault::Refused,
+            Reach::AddressRefused => AddFault::Unclassified,
+        },
+        HandleError::Sdk(
+            SdkError::PeerRecord(_)
+            | SdkError::PeerEquivocation { .. }
+            | SdkError::IntroNodeLacksKeys,
+        ) => AddFault::RecordsDidNotCheck,
+        HandleError::Sdk(SdkError::OwnListAsContactList) => AddFault::OwnAccount,
+        HandleError::Sdk(SdkError::OwnDeviceRemoved) => AddFault::DeviceRemoved,
+        HandleError::Sdk(SdkError::Store(_)) => AddFault::Store,
+        _ => AddFault::Unclassified,
+    }
+}
+
+/// Why a safety number was not computed or not compared.
+pub(super) const fn number_fault(error: &HandleError) -> NumberFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => NumberFault::Closed,
+        HandleError::Trust(TrustError::NumberMismatch) => NumberFault::Mismatch,
+        HandleError::Trust(TrustError::NotAContact) => NumberFault::NotAContact,
+        HandleError::Trust(TrustError::Retry) => NumberFault::Retry,
+        HandleError::Trust(TrustError::NotChanged) => NumberFault::NotChanged,
+        _ => NumberFault::Unclassified,
+    }
+}
+
+/// Who can find the person, from the state of the own username.
+pub(super) const fn findable(state: Option<PublicationState>) -> Findable {
+    match state {
+        Some(PublicationState::FullHandleOnly) => Findable::FullUsernameOnly,
+        Some(PublicationState::FindableByName) => Findable::ByName,
+        Some(PublicationState::NotPublished) | None => Findable::NotPublished,
+    }
+}
+
+/// What the inbox loop does after a read that gave no message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InboxError {
+    /// Nothing came in the window: the link is fine.
+    Idle,
+    /// The node did not answer: pause, then read again.
+    Unreachable,
+    /// The account removed this device: stop.
+    DeviceRemoved,
+    /// The queue of the owner thread is full: a short pause.
+    Busy,
+    /// The library does not know the receiver: open the inbox once more.
+    UnknownReceiver,
+    /// The account is closed: stop.
+    Closed,
+    /// Anything else: pause, then read again.
+    Other,
+}
+
+/// The step of the loop for an error of a read of the inbox.
+pub(super) const fn inbox_error(error: &HandleError) -> InboxError {
+    match error {
+        HandleError::Sdk(SdkError::NothingReceived) => InboxError::Idle,
+        HandleError::Sdk(SdkError::Transport(_)) => InboxError::Unreachable,
+        HandleError::Sdk(SdkError::OwnDeviceRemoved) => InboxError::DeviceRemoved,
+        HandleError::Busy => InboxError::Busy,
+        HandleError::UnknownReceiver => InboxError::UnknownReceiver,
+        HandleError::Closed | HandleError::ActorPanicked => InboxError::Closed,
+        _ => InboxError::Other,
+    }
+}
+
+/// The fault of a send that the library refused. Nothing went out.
+pub(super) const fn send_fault(error: &HandleError) -> SendFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => SendFault::Closed,
+        HandleError::Busy => SendFault::Busy,
+        HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
+            Reach::Unreachable => SendFault::Unreachable,
+            Reach::Refused => SendFault::Refused,
+            Reach::AddressRefused => SendFault::Unclassified,
+        },
+        HandleError::Sdk(SdkError::RegistrationRefused) => SendFault::Refused,
+        HandleError::Sdk(SdkError::OwnDeviceRemoved) => SendFault::DeviceRemoved,
+        HandleError::Sdk(SdkError::VerifiedIdentityChanged) => SendFault::Paused,
+        HandleError::Sdk(
+            SdkError::PeerRecord(_)
+            | SdkError::PeerEquivocation { .. }
+            | SdkError::PeerBundle(_)
+            | SdkError::IntroNodeLacksKeys,
+        ) => SendFault::RecordsDidNotCheck,
+        HandleError::Sdk(SdkError::OwnListAsContactList) => SendFault::OwnAccount,
+        HandleError::Sdk(SdkError::OutboxFull(_)) => SendFault::OutboxFull,
+        _ => SendFault::Unclassified,
+    }
+}
+
+/// The fault of a text the library refused before a send. A text of the
+/// client is a `String`, so it is always UTF-8.
+pub(super) const fn outgoing_fault(error: OutgoingTextError) -> SendFault {
+    match error {
+        OutgoingTextError::TooLong => SendFault::TooLong,
+        OutgoingTextError::Empty => SendFault::Empty,
+        _ => SendFault::Unclassified,
+    }
+}
+
+/// The fault of a page of the history. A cursor out of range is read again
+/// by the call itself.
+pub(super) const fn history_fault(error: &HandleError) -> HistoryFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => HistoryFault::Closed,
+        HandleError::HistoryDamaged => HistoryFault::Damaged,
+        HandleError::Sdk(SdkError::Store(_)) => HistoryFault::Store,
+        _ => HistoryFault::Unclassified,
+    }
+}
+
+/// The state of a send from what each device of the contact got: sent when
+/// a node took a copy for any device, waiting when a copy is queued, else
+/// not delivered.
+pub(super) fn fold_report(devices: &[Took]) -> Delivery {
+    if devices
+        .iter()
+        .any(|took| matches!(took, Took::Put | Took::Intro))
+    {
+        Delivery::Sent
+    } else if devices.iter().any(|took| matches!(took, Took::Queued)) {
+        Delivery::Waiting
+    } else {
+        Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
+    }
+}
+
+/// What one queued copy says about its send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Copy {
+    /// The copy is in this state.
+    Is(Delivery),
+    /// The next route of the same send replaced it.
+    Superseded,
+    /// No record of it: it was pruned.
+    Unknown,
+}
+
+/// What the state of one copy says.
+pub(super) const fn copy_of(state: Option<DeliveryState>) -> Copy {
+    let why = match state {
+        None => return Copy::Unknown,
+        Some(DeliveryState::Sent) => return Copy::Is(Delivery::Sent),
+        Some(DeliveryState::Queued) => return Copy::Is(Delivery::Waiting),
+        Some(DeliveryState::Failed(FailedReason::Superseded)) => return Copy::Superseded,
+        Some(DeliveryState::Failed(FailedReason::Expired)) => NotDeliveredWhy::Expired,
+        Some(DeliveryState::Failed(FailedReason::Unreachable)) => NotDeliveredWhy::Unreachable,
+        Some(DeliveryState::Dropped(DroppedReason::Revoked)) => NotDeliveredWhy::Revoked,
+        Some(DeliveryState::Dropped(DroppedReason::AccountSealed)) => {
+            NotDeliveredWhy::AccountSealed
+        }
+        Some(DeliveryState::Dropped(DroppedReason::DeviceNotActive)) => {
+            NotDeliveredWhy::DeviceNotActive
+        }
+        Some(DeliveryState::Dropped(DroppedReason::ContactGone)) => NotDeliveredWhy::ContactGone,
+    };
+    Copy::Is(Delivery::NotDelivered(why))
+}
+
+/// The state of a send from its copies: sent when any copy went out,
+/// waiting when any is queued, else the first reason it will not go out. A
+/// copy the next route replaced counts only when it is the only one left;
+/// copies with no record keep `last`, the state shown last.
+pub(super) fn fold_copies(copies: &[Copy], last: Delivery) -> Delivery {
+    let known: Vec<Delivery> = copies
+        .iter()
+        .filter_map(|copy| match copy {
+            Copy::Is(state) => Some(*state),
+            Copy::Superseded | Copy::Unknown => None,
+        })
+        .collect();
+    if known.contains(&Delivery::Sent) {
+        return Delivery::Sent;
+    }
+    if known.contains(&Delivery::Waiting) {
+        return Delivery::Waiting;
+    }
+    if let Some(first) = known.first() {
+        return *first;
+    }
+    if copies.contains(&Copy::Superseded) {
+        return Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests;

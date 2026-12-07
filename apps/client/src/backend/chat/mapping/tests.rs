@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The chat mapping, one test per row, built from values a client can make.
+//! A store failure and a verified contact trust cannot be built outside the
+//! library: those rows are proven by the generic arm and the safe default.
+
+use std::io;
+
+use pigeon_sdk::handle::PublicationState;
+use pigeon_sdk::profile::username::UsernameError;
+use pigeon_sdk::{
+    ContactTrust, HandleError,
+    error::{SdkError, TransportError, TrustError},
+};
+
+use super::{
+    InboxError, add_fault, card_fault, find_fault, findable, inbox_error, list_fault, number_fault,
+    start_fault, trust, trust_read,
+};
+use crate::port::chat::{
+    AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, StartFault, Trust,
+};
+
+fn cause() -> io::Error {
+    io::Error::other("made by a test")
+}
+
+fn transport(error: TransportError) -> HandleError {
+    HandleError::Sdk(SdkError::Transport(error))
+}
+
+#[test]
+fn a_closed_or_broken_account_is_closed_for_every_call() {
+    for error in [HandleError::Closed, HandleError::ActorPanicked] {
+        assert_eq!(start_fault(&error), StartFault::Closed);
+        assert_eq!(list_fault(&error), ListFault::Closed);
+        assert_eq!(inbox_error(&error), InboxError::Closed);
+    }
+}
+
+#[test]
+fn a_node_that_does_not_answer_the_open_is_unreachable() {
+    for error in [
+        TransportError::build(cause()),
+        TransportError::connect(cause()),
+        TransportError::request(cause()),
+        TransportError::TimedOut,
+    ] {
+        assert_eq!(start_fault(&transport(error)), StartFault::Unreachable);
+    }
+}
+
+#[test]
+fn a_node_that_refuses_the_open_is_refused() {
+    for error in [
+        TransportError::UnexpectedResponse,
+        TransportError::TimestampRefused { node_time_ms: 0 },
+    ] {
+        assert_eq!(start_fault(&transport(error)), StartFault::Refused);
+    }
+    assert_eq!(
+        start_fault(&HandleError::Sdk(SdkError::RegistrationRefused)),
+        StartFault::Refused
+    );
+}
+
+#[test]
+fn an_address_refused_before_a_dial_is_no_guess() {
+    assert_eq!(
+        start_fault(&transport(TransportError::InvalidAddress)),
+        StartFault::Unclassified
+    );
+}
+
+#[test]
+fn a_removed_device_says_so() {
+    let error = HandleError::Sdk(SdkError::OwnDeviceRemoved);
+    assert_eq!(start_fault(&error), StartFault::DeviceRemoved);
+    assert_eq!(inbox_error(&error), InboxError::DeviceRemoved);
+}
+
+#[test]
+fn anything_else_is_the_generic_state_of_its_call() {
+    for error in [HandleError::Busy, HandleError::ReceiverLimit] {
+        assert_eq!(start_fault(&error), StartFault::Unclassified);
+        assert_eq!(list_fault(&error), ListFault::Unclassified);
+    }
+    assert_eq!(inbox_error(&HandleError::ReceiverLimit), InboxError::Other);
+}
+
+#[test]
+fn an_empty_window_is_idle_and_a_silent_node_is_unreachable() {
+    assert_eq!(
+        inbox_error(&HandleError::Sdk(SdkError::NothingReceived)),
+        InboxError::Idle
+    );
+    assert_eq!(
+        inbox_error(&transport(TransportError::TimedOut)),
+        InboxError::Unreachable
+    );
+    assert_eq!(
+        inbox_error(&transport(TransportError::UnexpectedResponse)),
+        InboxError::Unreachable
+    );
+}
+
+#[test]
+fn a_full_queue_and_an_unknown_receiver_have_their_own_step() {
+    assert_eq!(inbox_error(&HandleError::Busy), InboxError::Busy);
+    assert_eq!(
+        inbox_error(&HandleError::UnknownReceiver),
+        InboxError::UnknownReceiver
+    );
+}
+
+#[test]
+fn a_listed_contact_takes_the_trust_the_library_read() {
+    // The list holds no row state of the library any more (PS-1815): the trust
+    // of a row is the read alone.
+    assert_eq!(trust(Some(ContactTrust::default())), Trust::NotVerified);
+    assert_eq!(
+        trust(Some(ContactTrust::default())),
+        trust_read(ContactTrust::default())
+    );
+}
+
+#[test]
+fn changed_keys_whose_trust_cannot_be_read_pause_sending() {
+    assert_eq!(trust(None), Trust::KeysChangedVerified);
+}
+
+#[test]
+fn each_publication_state_is_one_findability() {
+    assert_eq!(findable(None), Findable::NotPublished);
+    assert_eq!(
+        findable(Some(PublicationState::NotPublished)),
+        Findable::NotPublished
+    );
+    assert_eq!(
+        findable(Some(PublicationState::FullHandleOnly)),
+        Findable::FullUsernameOnly
+    );
+    assert_eq!(
+        findable(Some(PublicationState::FindableByName)),
+        Findable::ByName
+    );
+}
+
+fn unreachable_errors() -> [TransportError; 4] {
+    [
+        TransportError::build(cause()),
+        TransportError::connect(cause()),
+        TransportError::request(cause()),
+        TransportError::TimedOut,
+    ]
+}
+
+#[test]
+fn a_closed_account_is_closed_for_the_calls_of_the_add_flow() {
+    for error in [HandleError::Closed, HandleError::ActorPanicked] {
+        assert_eq!(card_fault(&error), CardFault::Closed);
+        assert_eq!(find_fault(&error), FindFault::Closed);
+        assert_eq!(add_fault(&error), AddFault::Closed);
+        assert_eq!(number_fault(&error), NumberFault::Closed);
+    }
+}
+
+#[test]
+fn a_node_that_does_not_answer_is_unreachable_for_card_search_and_add() {
+    for error in unreachable_errors() {
+        assert_eq!(card_fault(&transport(error)), CardFault::Unreachable);
+    }
+    for error in unreachable_errors() {
+        assert_eq!(find_fault(&transport(error)), FindFault::Unreachable);
+    }
+    for error in unreachable_errors() {
+        let error = HandleError::Username(UsernameError::Transport(error));
+        assert_eq!(find_fault(&error), FindFault::Unreachable);
+    }
+    for error in unreachable_errors() {
+        assert_eq!(add_fault(&transport(error)), AddFault::Unreachable);
+    }
+}
+
+#[test]
+fn a_node_that_refuses_is_refused_for_card_search_and_add() {
+    let refused = || TransportError::UnexpectedResponse;
+    assert_eq!(card_fault(&transport(refused())), CardFault::Refused);
+    assert_eq!(
+        card_fault(&HandleError::Sdk(SdkError::IntroNodeLacksKeys)),
+        CardFault::Refused
+    );
+    assert_eq!(find_fault(&transport(refused())), FindFault::Refused);
+    let error = HandleError::Username(UsernameError::Transport(refused()));
+    assert_eq!(find_fault(&error), FindFault::Refused);
+    assert_eq!(add_fault(&transport(refused())), AddFault::Refused);
+}
+
+#[test]
+fn an_address_refused_before_any_dial_is_unclassified() {
+    let error = || transport(TransportError::InvalidAddress);
+    assert_eq!(card_fault(&error()), CardFault::Unclassified);
+    assert_eq!(find_fault(&error()), FindFault::Unclassified);
+    assert_eq!(add_fault(&error()), AddFault::Unclassified);
+}
+
+#[test]
+fn a_full_queue_leaves_the_search_unfinished() {
+    assert_eq!(find_fault(&HandleError::Busy), FindFault::NotComplete);
+}
+
+#[test]
+fn records_that_do_not_check_the_own_account_and_a_removed_device_have_their_add_fault() {
+    let rows = [
+        (SdkError::IntroNodeLacksKeys, AddFault::RecordsDidNotCheck),
+        (SdkError::OwnListAsContactList, AddFault::OwnAccount),
+        (SdkError::OwnDeviceRemoved, AddFault::DeviceRemoved),
+        (SdkError::NoNodeAddress, AddFault::Unclassified),
+    ];
+    for (error, fault) in rows {
+        assert_eq!(add_fault(&HandleError::Sdk(error)), fault);
+    }
+}
+
+#[test]
+fn every_refused_comparison_has_its_number_fault() {
+    let rows = [
+        (TrustError::NumberMismatch, NumberFault::Mismatch),
+        (TrustError::NotAContact, NumberFault::NotAContact),
+        (TrustError::Retry, NumberFault::Retry),
+        (TrustError::NotChanged, NumberFault::NotChanged),
+        (TrustError::ReconfirmRequired, NumberFault::Unclassified),
+    ];
+    for (error, fault) in rows {
+        assert_eq!(number_fault(&HandleError::Trust(error)), fault);
+    }
+    assert_eq!(number_fault(&HandleError::Busy), NumberFault::Unclassified);
+}
+
+#[test]
+fn a_trust_with_no_record_reads_as_not_verified() {
+    assert_eq!(trust_read(ContactTrust::default()), Trust::NotVerified);
+}
+
+mod talk {
+    //! The rows of the send, the page of the history, and the delivery fold.
+
+    use pigeon_sdk::error::{SdkError, TransportError};
+    use pigeon_sdk::handle::OutgoingTextError;
+    use pigeon_sdk::messenger::Delivery as Took;
+    use pigeon_sdk::{DeliveryState, DroppedReason, FailedReason, HandleError, OutboxCap};
+
+    use super::super::{
+        Copy, copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault,
+    };
+    use super::{cause, transport};
+    use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, SendFault};
+
+    #[test]
+    fn every_refusal_of_a_send_has_its_fault() {
+        for (error, fault) in [
+            (HandleError::Closed, SendFault::Closed),
+            (HandleError::ActorPanicked, SendFault::Closed),
+            (HandleError::Busy, SendFault::Busy),
+            (transport(TransportError::TimedOut), SendFault::Unreachable),
+            (
+                transport(TransportError::connect(cause())),
+                SendFault::Unreachable,
+            ),
+            (
+                transport(TransportError::UnexpectedResponse),
+                SendFault::Refused,
+            ),
+            (
+                transport(TransportError::InvalidAddress),
+                SendFault::Unclassified,
+            ),
+            (
+                HandleError::Sdk(SdkError::OwnDeviceRemoved),
+                SendFault::DeviceRemoved,
+            ),
+            (
+                HandleError::Sdk(SdkError::VerifiedIdentityChanged),
+                SendFault::Paused,
+            ),
+            (
+                HandleError::Sdk(SdkError::OwnListAsContactList),
+                SendFault::OwnAccount,
+            ),
+            (
+                HandleError::Sdk(SdkError::OutboxFull(OutboxCap::Account)),
+                SendFault::OutboxFull,
+            ),
+            (
+                HandleError::Sdk(SdkError::IntroNodeLacksKeys),
+                SendFault::RecordsDidNotCheck,
+            ),
+            (
+                HandleError::Sdk(SdkError::NothingReceived),
+                SendFault::Unclassified,
+            ),
+        ] {
+            assert_eq!(send_fault(&error), fault, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_the_library_refuses_is_too_long_or_empty() {
+        assert_eq!(
+            outgoing_fault(OutgoingTextError::TooLong),
+            SendFault::TooLong
+        );
+        assert_eq!(outgoing_fault(OutgoingTextError::Empty), SendFault::Empty);
+    }
+
+    #[test]
+    fn the_largest_message_of_the_port_is_the_largest_the_library_sends() {
+        use crate::port::chat::MAX_MESSAGE_BYTES;
+        use pigeon_sdk::OutgoingText;
+        assert!(OutgoingText::new(vec![b'a'; MAX_MESSAGE_BYTES]).is_ok());
+        assert!(matches!(
+            OutgoingText::new(vec![b'a'; MAX_MESSAGE_BYTES + 1]),
+            Err(OutgoingTextError::TooLong)
+        ));
+    }
+
+    #[test]
+    fn a_page_of_the_history_has_its_fault() {
+        assert_eq!(history_fault(&HandleError::Closed), HistoryFault::Closed);
+        assert_eq!(
+            history_fault(&HandleError::HistoryDamaged),
+            HistoryFault::Damaged
+        );
+        assert_eq!(
+            history_fault(&HandleError::Sdk(SdkError::NothingReceived)),
+            HistoryFault::Unclassified
+        );
+    }
+
+    #[test]
+    fn a_send_is_sent_when_any_device_took_it() {
+        let failed = || Took::Failed(SdkError::NothingReceived);
+        assert_eq!(fold_report(&[failed(), Took::Put]), Delivery::Sent);
+        assert_eq!(fold_report(&[Took::Queued, Took::Intro]), Delivery::Sent);
+        assert_eq!(fold_report(&[failed(), Took::Queued]), Delivery::Waiting);
+        assert_eq!(
+            fold_report(&[failed()]),
+            Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
+        );
+        assert_eq!(
+            fold_report(&[]),
+            Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
+        );
+    }
+
+    #[test]
+    fn every_state_of_a_copy_has_its_delivery() {
+        assert_eq!(copy_of(Some(DeliveryState::Sent)), Copy::Is(Delivery::Sent));
+        assert_eq!(
+            copy_of(Some(DeliveryState::Queued)),
+            Copy::Is(Delivery::Waiting)
+        );
+        assert_eq!(
+            copy_of(Some(DeliveryState::Failed(FailedReason::Expired))),
+            Copy::Is(Delivery::NotDelivered(NotDeliveredWhy::Expired))
+        );
+        assert_eq!(
+            copy_of(Some(DeliveryState::Failed(FailedReason::Unreachable))),
+            Copy::Is(Delivery::NotDelivered(NotDeliveredWhy::Unreachable))
+        );
+        assert_eq!(
+            copy_of(Some(DeliveryState::Failed(FailedReason::Superseded))),
+            Copy::Superseded
+        );
+        for (reason, why) in [
+            (DroppedReason::Revoked, NotDeliveredWhy::Revoked),
+            (DroppedReason::AccountSealed, NotDeliveredWhy::AccountSealed),
+            (
+                DroppedReason::DeviceNotActive,
+                NotDeliveredWhy::DeviceNotActive,
+            ),
+            (DroppedReason::ContactGone, NotDeliveredWhy::ContactGone),
+        ] {
+            assert_eq!(
+                copy_of(Some(DeliveryState::Dropped(reason))),
+                Copy::Is(Delivery::NotDelivered(why))
+            );
+        }
+        assert_eq!(copy_of(None), Copy::Unknown);
+    }
+
+    #[test]
+    fn the_copies_of_a_send_fold_to_one_state() {
+        let failed = Copy::Is(Delivery::NotDelivered(NotDeliveredWhy::Expired));
+        let last = Delivery::Waiting;
+        assert_eq!(
+            fold_copies(&[failed, Copy::Is(Delivery::Sent)], last),
+            Delivery::Sent
+        );
+        assert_eq!(
+            fold_copies(&[failed, Copy::Is(Delivery::Waiting)], last),
+            Delivery::Waiting
+        );
+        assert_eq!(
+            fold_copies(&[failed], last),
+            Delivery::NotDelivered(NotDeliveredWhy::Expired)
+        );
+        // A copy replaced by the next route counts for nothing while another
+        // copy of the send exists, and as unreachable when it is alone.
+        assert_eq!(
+            fold_copies(&[Copy::Superseded, Copy::Is(Delivery::Waiting)], last),
+            Delivery::Waiting
+        );
+        assert_eq!(
+            fold_copies(&[Copy::Superseded], last),
+            Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
+        );
+        // A copy whose record was pruned keeps the state shown last.
+        assert_eq!(
+            fold_copies(&[Copy::Unknown], Delivery::Sent),
+            Delivery::Sent
+        );
+        assert_eq!(fold_copies(&[], last), last);
+    }
+}

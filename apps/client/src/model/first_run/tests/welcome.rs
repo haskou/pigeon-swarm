@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The welcome, and "I already have an account".
+
+use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, refused, with_node};
+use crate::model::first_run::{
+    Effect, Event, ExistingEvent, NodeStep, Refusal, Stage, StartRefusal, Welcome, WelcomeEvent,
+    strings,
+};
+use crate::port::first_run::{NodeEntry, ProfileStart};
+
+/// Every state of the welcome that offers its two buttons.
+const AT_REST: [Welcome; 5] = [
+    Welcome::Idle,
+    Welcome::Refused(StartRefusal::TargetRefused),
+    Welcome::Refused(StartRefusal::ProfileExists),
+    Welcome::Refused(StartRefusal::FolderMissing),
+    Welcome::Refused(StartRefusal::Unclassified),
+];
+
+#[test]
+fn the_flow_starts_at_the_welcome_with_an_empty_session() {
+    let flow = crate::model::first_run::FirstRun::new();
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
+    assert_eq!(flow.session(), &crate::model::first_run::Session::new());
+    assert_eq!(flow, crate::model::first_run::FirstRun::default());
+}
+
+#[test]
+fn create_asks_what_the_folder_holds() {
+    for state in AT_REST {
+        let mut flow = flow(Stage::Welcome(state));
+        let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::CreatePressed));
+        assert_eq!(effect, Effect::CheckStart);
+        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Starting));
+    }
+}
+
+#[test]
+fn existing_opens_the_two_ways_for_an_account_that_exists() {
+    for state in AT_REST {
+        let mut flow = flow(Stage::Welcome(state));
+        let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::ExistingPressed));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(flow.stage(), &Stage::ExistingAccount);
+    }
+}
+
+#[test]
+fn a_second_press_waits_while_the_folder_is_checked() {
+    for press in [WelcomeEvent::CreatePressed, WelcomeEvent::ExistingPressed] {
+        let mut flow = flow(Stage::Welcome(Welcome::Starting));
+        assert_eq!(refused(&mut flow, Event::Welcome(press)), Refusal::Busy);
+    }
+}
+
+#[test]
+fn a_fresh_folder_leads_to_the_node_step_with_an_empty_field() {
+    let mut flow = flow(Stage::Welcome(Welcome::Starting));
+    let effect = moved(
+        &mut flow,
+        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh)),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(
+        flow.stage(),
+        &Stage::Node(NodeStep {
+            entry: NodeEntry::typed(String::new()),
+            problem: None,
+        })
+    );
+}
+
+#[test]
+fn the_node_step_starts_from_the_node_of_the_session() {
+    let mut flow = flow_with(Stage::Welcome(Welcome::Starting), with_node());
+    moved(
+        &mut flow,
+        Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh)),
+    );
+    assert_eq!(
+        flow.stage(),
+        &Stage::Node(NodeStep {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            problem: None,
+        })
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_take_an_account_is_a_typed_refusal_on_the_welcome() {
+    let cases = [
+        (ProfileStart::ProfileExists, StartRefusal::ProfileExists),
+        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
+        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
+        (ProfileStart::Unclassified, StartRefusal::Unclassified),
+    ];
+    for (start, refusal) in cases {
+        let mut flow = flow(Stage::Welcome(Welcome::Starting));
+        let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Refused(refusal)));
+    }
+}
+
+#[test]
+fn an_answer_of_the_start_check_nobody_waits_for_is_refused() {
+    for state in AT_REST {
+        for start in PROFILE_STARTS {
+            let mut flow = flow(Stage::Welcome(state));
+            assert_eq!(
+                refused(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start))),
+                Refusal::Unexpected
+            );
+        }
+    }
+}
+
+#[test]
+fn back_from_the_existing_account_is_the_welcome() {
+    let mut flow = flow(Stage::ExistingAccount);
+    let effect = moved(&mut flow, Event::Existing(ExistingEvent::BackPressed));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
+}
+
+#[test]
+fn linking_a_device_is_not_built_and_names_its_card() {
+    let mut flow = flow(Stage::ExistingAccount);
+    let refusal = refused(&mut flow, Event::Existing(ExistingEvent::LinkPressed));
+    assert_eq!(refusal, Refusal::NotBuilt(strings::LINK_DEVICE.card));
+    assert_eq!(strings::LINK_DEVICE.card.id(), "PS-053");
+}
+
+#[test]
+fn restoring_from_a_seed_is_not_built_and_names_its_card() {
+    let mut flow = flow(Stage::ExistingAccount);
+    let refusal = refused(&mut flow, Event::Existing(ExistingEvent::RestorePressed));
+    assert_eq!(refusal, Refusal::NotBuilt(strings::RESTORE_FROM_SEED.card));
+    assert_eq!(strings::RESTORE_FROM_SEED.card.id(), "PS-1819");
+}

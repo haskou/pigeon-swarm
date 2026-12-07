@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Tests of the first-run screens: one render test per state, one wiring test
+//! per control, where a secret goes, the kinds of event the flow listens for,
+//! and the planted payloads of every slot that shows untrusted text.
+//!
+//! Every test runs the real root of the flow over the scripted double of the
+//! port, and presses a control by a real `submit` of its form.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+
+use super::handlers::Control;
+use super::{BackendHandle, FirstRunFlow};
+use crate::model::first_run::{
+    CheckNotes, Finishing, FirstRun, MismatchStep, Names, NamesEntry, NamesPhase, NamesProgress,
+    NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase, Reveal, SeedGate,
+    SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
+};
+use crate::port::doubles::{Script, ScriptedBackend, account_number, group, node_address};
+use crate::port::first_run::{
+    CreateFault, DisplayName, Findability, FirstRunBackend, NamesFault, NodeEntry, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
+};
+use crate::test_probes::Page;
+
+mod listeners;
+mod payloads;
+mod render;
+mod secrets;
+mod seed_node;
+mod wiring;
+
+/// The node address the tests use. It names no real node.
+const NODE: &str = "/dns4/node.test/tcp/4001/p2p/12D3KooWTestNode";
+
+/// The account number the tests use, in the form the account library writes
+/// one: four groups of four symbols of its alphabet, upper case, one space
+/// between two groups. `tests/sdk_backend.rs` holds the real number to the
+/// same form.
+const NUMBER: &str = "3MY6 0AH1 K2P9 ZZ7Q";
+
+/// The alphabet of an account number: digits and upper-case letters without
+/// `I`, `L`, `O` and `U`.
+const NUMBER_ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+#[test]
+fn the_account_number_of_the_tests_has_the_form_of_a_real_one() {
+    let groups: Vec<&str> = NUMBER.split(' ').collect();
+    assert_eq!(NUMBER.len(), 19);
+    assert_eq!(groups.len(), 4);
+    for group in groups {
+        assert_eq!(group.len(), 4, "{group}");
+        assert!(
+            group.chars().all(|symbol| NUMBER_ALPHABET.contains(symbol)),
+            "{group}"
+        );
+    }
+}
+
+/// The flow in a page, over a scripted backend.
+struct Run {
+    /// The page.
+    page: Page,
+    /// The backend of the page: what it answers and what it saw.
+    backend: Rc<ScriptedBackend>,
+    /// The model as the page last drew it.
+    seen: Rc<RefCell<FirstRun>>,
+}
+
+impl Run {
+    /// The flow at `stage` with `session`, over a backend for which every call
+    /// succeeds.
+    fn at(stage: Stage, session: Session) -> Self {
+        Self::with(stage, session, Script::all_good())
+    }
+
+    /// The flow at `stage` with `session`, over a backend that answers from
+    /// `script`.
+    fn with(stage: Stage, session: Session, script: Script) -> Self {
+        let start = FirstRun::at(stage, session);
+        let backend = Rc::new(ScriptedBackend::new(script));
+        let seen = Rc::new(RefCell::new(start.clone()));
+        let page = Page::open({
+            let (backend, seen) = (Rc::clone(&backend), Rc::clone(&seen));
+            move || {
+                let handle: Rc<dyn FirstRunBackend> = backend.clone();
+                use_context_provider(|| BackendHandle(handle));
+                let model = use_signal(|| start.clone());
+                seen.replace(model.read().clone());
+                rsx! {
+                    FirstRunFlow { model }
+                }
+            }
+        });
+        Self {
+            page,
+            backend,
+            seen,
+        }
+    }
+
+    /// The flow at its start.
+    fn new() -> Self {
+        Self::at(Stage::Welcome(Welcome::Idle), Session::new())
+    }
+
+    /// The flow with a seed on screen: the gate of `session`, and then a real
+    /// press of "Show my seed".
+    fn with_seed_shown(session: Session) -> Self {
+        let mut run = Self::at(gate(), session);
+        assert!(run.press(Control::SeedShow));
+        assert!(
+            matches!(run.stage(), Stage::SeedShown(_)),
+            "{:?}",
+            run.stage()
+        );
+        run
+    }
+
+    /// Presses `control`: a real submit of its form, with no field. Returns
+    /// `true` when the page stopped the navigation.
+    fn press(&mut self, control: Control) -> bool {
+        self.page.submit(control.form(), &[])
+    }
+
+    /// Submits the form of `control` with `fields`.
+    fn submit(&mut self, control: Control, fields: &[(&str, &str)]) -> bool {
+        self.page.submit(control.form(), fields)
+    }
+
+    /// The model as the page last drew it.
+    fn model(&self) -> FirstRun {
+        self.seen.borrow().clone()
+    }
+
+    /// The stage of the model.
+    fn stage(&self) -> Stage {
+        self.model().stage().clone()
+    }
+
+    /// The session of the model.
+    fn session(&self) -> Session {
+        self.model().session().clone()
+    }
+
+    /// The page as markup.
+    fn html(&self) -> String {
+        self.page.html()
+    }
+}
+
+/// A session after the node step.
+fn with_node() -> Session {
+    Session::new().node_set(node_address(NODE))
+}
+
+/// A session after the profile was made at `tier`.
+fn created(tier: Tier) -> Session {
+    with_node().tier_set(tier)
+}
+
+/// A session after the account was opened at `tier`.
+fn opened(tier: Tier) -> Session {
+    created(tier).account_number_set(account_number(NUMBER))
+}
+
+/// The node step with `text` in its field.
+fn node_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
+    Stage::Node(NodeStep {
+        entry: NodeEntry::typed(text.to_owned()),
+        problem,
+    })
+}
+
+/// The protect step with `notice`, no field shown and no question.
+fn protect(notice: Option<ProtectNotice>) -> Stage {
+    Stage::Protect(Protect::Editing(ProtectForm {
+        notice,
+        reveal: Reveal {
+            password: false,
+            repeat: false,
+        },
+        dialog: false,
+    }))
+}
+
+/// The protect step while the key store cannot answer, with or without the
+/// question "Use password only?".
+fn protect_without_key_store(dialog: bool) -> Stage {
+    Stage::Protect(Protect::Editing(ProtectForm {
+        notice: Some(ProtectNotice::Refused(ProtectRefusal::KeyStoreTemporary)),
+        reveal: Reveal {
+            password: false,
+            repeat: false,
+        },
+        dialog,
+    }))
+}
+
+/// The gate with no fault.
+const fn gate() -> Stage {
+    Stage::SeedGate(SeedGate::Idle { fault: None })
+}
+
+/// The check step that asks for group 7.
+fn check() -> Stage {
+    Stage::CheckNotes(CheckNotes {
+        group: group(7),
+        malformed: false,
+        reveal: false,
+    })
+}
+
+/// The creation that failed with `fault`.
+const fn create_failed(fault: CreateFault, dialog: bool) -> Stage {
+    Stage::Finishing(Finishing::CreateFailed { fault, dialog })
+}
+
+/// The publication that failed with `fault`, with `text` in the address field.
+fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> Stage {
+    Stage::Finishing(Finishing::NodeFault {
+        fault,
+        entry: NodeEntry::typed(text.to_owned()),
+        problem,
+    })
+}
+
+/// What a person typed on the names form.
+fn entry(display_name: &str, username: &str, findable: Findability) -> NamesEntry {
+    NamesEntry {
+        display_name: DisplayName::typed(display_name.to_owned()),
+        username: UsernameText::typed(username.to_owned()),
+        findable,
+    }
+}
+
+/// The names step: the form, with what the last submit left.
+fn names(fault: Option<NamesFault>, last: Option<NamesEntry>) -> Stage {
+    Stage::Names(Names {
+        phase: NamesPhase::Editing { fault, last },
+        published_name: None,
+    })
+}
+
+/// The last screen at `tier`, as it first shows.
+fn ready(tier: Tier) -> Stage {
+    ready_at(tier, ReadyPhase::Shown)
+}
+
+/// The last screen at `tier`, with the hand-over at `phase`.
+fn ready_at(tier: Tier, phase: ReadyPhase) -> Stage {
+    Stage::Ready(Ready {
+        node: node_address(NODE),
+        tier,
+        account_number: account_number(NUMBER),
+        phase,
+    })
+}
+
+/// Every state the flow can draw, with a name for a failed assertion. The
+/// seed screens are in the list without a seed: a seed is on screen only after
+/// a press of "Show my seed", which the tests of the seed do.
+fn every_state() -> Vec<(String, Stage, Session)> {
+    let mut states = vec![
+        (
+            "welcome".to_owned(),
+            Stage::Welcome(Welcome::Idle),
+            Session::new(),
+        ),
+        (
+            "welcome starting".to_owned(),
+            Stage::Welcome(Welcome::Starting),
+            Session::new(),
+        ),
+        (
+            "existing".to_owned(),
+            Stage::ExistingAccount,
+            Session::new(),
+        ),
+        ("node".to_owned(), node_step("", None), Session::new()),
+        (
+            "node refused".to_owned(),
+            node_step("not an address", Some(NodeRefusal::Malformed)),
+            Session::new(),
+        ),
+        ("protect".to_owned(), protect(None), with_node()),
+        (
+            "protect question".to_owned(),
+            protect_without_key_store(true),
+            with_node(),
+        ),
+        (
+            "protect checking".to_owned(),
+            Stage::Protect(Protect::Checking),
+            with_node(),
+        ),
+        (
+            "gate question".to_owned(),
+            Stage::SeedGate(SeedGate::CancelAsked { fault: None }),
+            with_node(),
+        ),
+        (
+            "seed".to_owned(),
+            Stage::SeedShown(SeedShown::Shown {
+                group: group(7),
+                new_seed: false,
+            }),
+            with_node(),
+        ),
+        (
+            "seed question".to_owned(),
+            Stage::SeedShown(SeedShown::CancelAsked {
+                group: group(7),
+                new_seed: true,
+            }),
+            with_node(),
+        ),
+    ];
+    states.extend(states_after_the_seed());
+    states.extend(states_of_every_variant());
+    states
+}
+
+/// The states from the check of the notes on, one of each kind.
+fn states_after_the_seed() -> Vec<(String, Stage, Session)> {
+    vec![
+        ("check".to_owned(), check(), with_node()),
+        (
+            "check malformed".to_owned(),
+            Stage::CheckNotes(CheckNotes {
+                group: group(16),
+                malformed: true,
+                reveal: true,
+            }),
+            with_node(),
+        ),
+        (
+            "mismatch".to_owned(),
+            Stage::Mismatch(MismatchStep::Shown),
+            with_node(),
+        ),
+        (
+            "mismatch question".to_owned(),
+            Stage::Mismatch(MismatchStep::CancelAsked),
+            with_node(),
+        ),
+        (
+            "creating".to_owned(),
+            Stage::Finishing(Finishing::Creating),
+            with_node(),
+        ),
+        (
+            "publishing".to_owned(),
+            Stage::Finishing(Finishing::Publishing),
+            created(Tier::PasswordOnly),
+        ),
+        (
+            "opening".to_owned(),
+            Stage::Finishing(Finishing::Opening),
+            created(Tier::SystemLogin),
+        ),
+        (
+            "create question".to_owned(),
+            create_failed(CreateFault::KeyStoreTemporary, true),
+            with_node(),
+        ),
+        (
+            "names publishing".to_owned(),
+            Stage::Names(Names {
+                phase: NamesPhase::Publishing {
+                    progress: NamesProgress::Username,
+                    entry: entry("Ada", "ada", Findability::ByName),
+                },
+                published_name: None,
+            }),
+            opened(Tier::SystemLogin),
+        ),
+    ]
+}
+
+/// The states that differ by one variant of a refusal, a fault, a history or
+/// a level of protection.
+fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
+    let mut states = Vec::new();
+    for refusal in START_REFUSALS {
+        states.push((
+            format!("welcome {refusal:?}"),
+            Stage::Welcome(Welcome::Refused(refusal)),
+            Session::new(),
+        ));
+    }
+    for notice in protect_notices() {
+        states.push((
+            format!("protect {notice:?}"),
+            protect(Some(notice)),
+            with_node(),
+        ));
+    }
+    for history in SEED_HISTORIES {
+        states.push((
+            format!("gate {history:?}"),
+            gate(),
+            with_node().seed_history_set(history),
+        ));
+    }
+    for fault in SEED_FAULTS {
+        states.push((
+            format!("gate {fault:?}"),
+            Stage::SeedGate(SeedGate::Idle { fault: Some(fault) }),
+            with_node(),
+        ));
+    }
+    for fault in CREATE_FAULTS {
+        states.push((
+            format!("create {fault:?}"),
+            create_failed(fault, false),
+            with_node(),
+        ));
+    }
+    for fault in PUBLISH_FAULTS {
+        states.push((
+            format!("publish {fault:?}"),
+            node_fault(fault, NODE, None),
+            created(Tier::PasswordOnly),
+        ));
+    }
+    for fault in SESSION_FAULTS {
+        states.push((
+            format!("open {fault:?}"),
+            Stage::Finishing(Finishing::OpenFailed(fault)),
+            created(Tier::SystemLogin),
+        ));
+    }
+    for fault in NAMES_FAULTS {
+        states.push((
+            format!("names {fault:?}"),
+            names(
+                Some(fault),
+                Some(entry("Ada", "ada", Findability::FullUsernameOnly)),
+            ),
+            opened(Tier::PasswordOnly),
+        ));
+    }
+    for tier in TIERS {
+        states.push((
+            format!("names at {tier:?}"),
+            names(None, None),
+            opened(tier),
+        ));
+        states.push((format!("ready at {tier:?}"), ready(tier), opened(tier)));
+        states.push((
+            format!("ready, opening, at {tier:?}"),
+            ready_at(tier, ReadyPhase::Opening),
+            opened(tier),
+        ));
+        states.push((
+            format!("ready, open failed, at {tier:?}"),
+            ready_at(tier, ReadyPhase::Failed(OpenAppFault::Unclassified)),
+            opened(tier),
+        ));
+    }
+    states
+}
+
+/// Every reason the welcome refuses a new account.
+const START_REFUSALS: [StartRefusal; 4] = [
+    StartRefusal::TargetRefused,
+    StartRefusal::ProfileExists,
+    StartRefusal::FolderMissing,
+    StartRefusal::Unclassified,
+];
+
+/// Every refusal of a password by the backend.
+const PROTECT_REFUSALS: [ProtectRefusal; 7] = [
+    ProtectRefusal::ProfileExists,
+    ProtectRefusal::ProfileOpenElsewhere,
+    ProtectRefusal::TargetRefused,
+    ProtectRefusal::KeyStoreTemporary,
+    ProtectRefusal::KeyStoreLost,
+    ProtectRefusal::PasswordRefused,
+    ProtectRefusal::Unclassified,
+];
+
+/// Every notice of the protect step.
+fn protect_notices() -> Vec<ProtectNotice> {
+    let mut notices = vec![ProtectNotice::Mismatch, ProtectNotice::EdgeSpace];
+    notices.extend(PROTECT_REFUSALS.map(ProtectNotice::Refused));
+    notices
+}
+
+/// Every history of a seed.
+const SEED_HISTORIES: [SeedHistory; 3] = [
+    SeedHistory::First,
+    SeedHistory::Discarded,
+    SeedHistory::Interrupted,
+];
+
+/// Every fault of the seed calls.
+const SEED_FAULTS: [SeedFault; 4] = [
+    SeedFault::CouldNotMake,
+    SeedFault::AlreadyShown,
+    SeedFault::NotShown,
+    SeedFault::NoSeed,
+];
+
+/// Every fault of the creation.
+const CREATE_FAULTS: [CreateFault; 8] = [
+    CreateFault::NotConfirmed,
+    CreateFault::ProfileExists,
+    CreateFault::ProfileOpenElsewhere,
+    CreateFault::TargetRefused,
+    CreateFault::IncompleteCreation,
+    CreateFault::KeyStoreTemporary,
+    CreateFault::KeyStoreLost,
+    CreateFault::Unclassified,
+];
+
+/// Every fault of the publication.
+const PUBLISH_FAULTS: [PublishFault; 4] = [
+    PublishFault::Unreachable,
+    PublishFault::Refused,
+    PublishFault::AddressRefused,
+    PublishFault::Unclassified,
+];
+
+/// Every fault of the open.
+const SESSION_FAULTS: [SessionFault; 2] =
+    [SessionFault::KeyStoreTemporary, SessionFault::Unclassified];
+
+/// Every fault of the names step.
+const NAMES_FAULTS: [NamesFault; 6] = [
+    NamesFault::DisplayNameRefused,
+    NamesFault::UsernameFormat,
+    NamesFault::UsernameNotPublished,
+    NamesFault::Unreachable,
+    NamesFault::Refused,
+    NamesFault::Unclassified,
+];
+
+/// Every level of protection.
+const TIERS: [Tier; 3] = [Tier::SystemLogin, Tier::PasswordOnly, Tier::Unrecognised];
+
+#[test]
+fn the_lists_of_variants_hold_every_variant() {
+    // A new variant fails to compile here until it is in its list above.
+    for refusal in START_REFUSALS {
+        match refusal {
+            StartRefusal::TargetRefused
+            | StartRefusal::ProfileExists
+            | StartRefusal::FolderMissing
+            | StartRefusal::Unclassified => {}
+        }
+    }
+    for refusal in PROTECT_REFUSALS {
+        match refusal {
+            ProtectRefusal::ProfileExists
+            | ProtectRefusal::ProfileOpenElsewhere
+            | ProtectRefusal::TargetRefused
+            | ProtectRefusal::KeyStoreTemporary
+            | ProtectRefusal::KeyStoreLost
+            | ProtectRefusal::PasswordRefused
+            | ProtectRefusal::Unclassified => {}
+        }
+    }
+    for fault in SEED_FAULTS {
+        match fault {
+            SeedFault::CouldNotMake
+            | SeedFault::AlreadyShown
+            | SeedFault::NotShown
+            | SeedFault::NoSeed => {}
+        }
+    }
+    for fault in CREATE_FAULTS {
+        match fault {
+            CreateFault::NotConfirmed
+            | CreateFault::ProfileExists
+            | CreateFault::ProfileOpenElsewhere
+            | CreateFault::TargetRefused
+            | CreateFault::IncompleteCreation
+            | CreateFault::KeyStoreTemporary
+            | CreateFault::KeyStoreLost
+            | CreateFault::Unclassified => {}
+        }
+    }
+    for fault in PUBLISH_FAULTS {
+        match fault {
+            PublishFault::Unreachable
+            | PublishFault::Refused
+            | PublishFault::AddressRefused
+            | PublishFault::Unclassified => {}
+        }
+    }
+    for fault in SESSION_FAULTS {
+        match fault {
+            SessionFault::KeyStoreTemporary | SessionFault::Unclassified => {}
+        }
+    }
+    for fault in NAMES_FAULTS {
+        match fault {
+            NamesFault::DisplayNameRefused
+            | NamesFault::UsernameFormat
+            | NamesFault::UsernameNotPublished
+            | NamesFault::Unreachable
+            | NamesFault::Refused
+            | NamesFault::Unclassified => {}
+        }
+    }
+    for tier in TIERS {
+        match tier {
+            Tier::SystemLogin | Tier::PasswordOnly | Tier::Unrecognised => {}
+        }
+    }
+    for history in SEED_HISTORIES {
+        match history {
+            SeedHistory::First | SeedHistory::Discarded | SeedHistory::Interrupted => {}
+        }
+    }
+    assert!(every_state().len() > 50);
+}

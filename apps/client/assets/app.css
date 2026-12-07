@@ -1,0 +1,1945 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * Style sheet of the desktop client: type, layout, components, screens.
+ *
+ * Rules of this file (tests/source_rules.rs reads it):
+ * - every colour is a token of tokens.css; this file holds no colour literal;
+ * - no remote or file load: no url(), no @import, no @font-face;
+ * - sizes are the drawn values of the Nest design (components page, First run).
+ *
+ * TODO(PS-1809): bundle Inter and Liberation Mono; until then the two font
+ * tokens below name faces of the system.
+ */
+
+/* ---- type tokens -------------------------------------------------------- */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", sans-serif;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --type-title: 700 26px/32px var(--font-ui);
+  --type-heading: 700 19px/25px var(--font-ui);
+  --type-name: 700 16px/22px var(--font-ui);
+  --type-body: 400 15px/22px var(--font-ui);
+  --type-body-strong: 600 15px/22px var(--font-ui);
+  --type-support: 400 13.5px/19px var(--font-ui);
+  --type-support-strong: 600 13.5px/19px var(--font-ui);
+  --type-label: 600 12.5px/17px var(--font-ui);
+  --type-time: 400 12px/16px var(--font-ui);
+  --type-code: 400 18px/26px var(--font-code);
+  --type-code-small: 400 12.5px/17px var(--font-code);
+
+  /* Keyboard focus: a 2 px ring with no gap, as the components draw it. */
+  --focus-ring: 2px solid var(--border-focus);
+  /* The shadow under a dialog: the scrim colour at half strength. */
+  --shadow-dialog: 0 18px 44px color-mix(in srgb, var(--bg-scrim) 70%, transparent);
+}
+
+/* ---- base --------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+  margin: 0;
+  background: var(--bg-rail);
+  color: var(--text-1);
+  font: var(--type-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* Text for assistive technology only. */
+.for-assistive {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- text styles that several parts share ---------------------------------- */
+
+/* Body text in the second colour. */
+.gate-text,
+.bullet-text {
+  font: var(--type-body);
+  color: var(--text-2);
+}
+
+/* Support text in the second colour: the sentence under a title. */
+.note-text,
+.fact-key,
+.todo-panel-detail,
+.choice-text,
+.look-alikes {
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+/* Support text in the third colour: a step line, a help line, the sentence of a choice. */
+.step-line,
+.field-help,
+.radio-text,
+.code-help,
+.find-text {
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+/* The label over a field, a code or a group of choices. */
+.field-label,
+.code-label,
+.find-title {
+  font: var(--type-support-strong);
+  color: var(--text-2);
+}
+
+/* The title of a row: a choice, a way in, a panel. */
+.radio-title,
+.todo-panel-label,
+.choice-title {
+  font: var(--type-body-strong);
+  color: var(--text-1);
+}
+
+/* ---- layout: the flow, the window and the gate card ----------------------- */
+
+/* One column that fills the window: the top row (the protection banner when
+   there is one, and the development notice), then the stage. Only the window
+   in the stage scrolls, so nothing ever lies over the screen. */
+.flow {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-rail);
+}
+
+/* The room under the top row. A dialog layer is placed in it, so a dialog
+   covers this room only: never the top row, and the top row never covers it. */
+.stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.window {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+  overflow-y: auto;
+  /* A control that takes the focus while partly hidden is scrolled fully into
+     view, with the room of the padding around it. */
+  scroll-padding-block: 24px;
+}
+
+/* In the middle while there is room; from the top, and reachable by scrolling,
+   when the card is taller than the window. */
+.window > .gate,
+.window > .seed-stage {
+  margin: auto;
+}
+
+.gate {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 560px;
+  max-width: 100%;
+  padding: 36px 40px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-panel);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+}
+
+.gate-460 {
+  width: 460px;
+}
+
+.gate-600 {
+  width: 600px;
+}
+
+.gate-title {
+  font: var(--type-title);
+  color: var(--text-1);
+}
+
+.gate-title.centered,
+.gate-text.centered {
+  text-align: center;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.actions-spacer {
+  flex: 1;
+}
+
+/* ---- icon ---------------------------------------------------------------- */
+
+.icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-13 {
+  width: 13px;
+  height: 13px;
+}
+
+.icon-14 {
+  width: 14px;
+  height: 14px;
+}
+
+.icon-16 {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-17 {
+  width: 17px;
+  height: 17px;
+}
+
+.icon-20 {
+  width: 20px;
+  height: 20px;
+}
+
+.icon-22 {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-28 {
+  width: 28px;
+  height: 28px;
+}
+
+/* ---- button and action form ---------------------------------------------- */
+
+/* The form of an action has no box: its button sits in the layout of the parent. */
+.action-form {
+  display: contents;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  font: var(--type-body-strong);
+  text-align: center;
+  cursor: pointer;
+}
+
+.button.primary {
+  background: var(--brand);
+  color: var(--text-on-brand);
+}
+
+.button.neutral {
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+
+.button.ghost {
+  color: var(--text-brand);
+}
+
+.button.danger {
+  color: var(--danger);
+}
+
+.button.link {
+  color: var(--text-brand);
+  text-decoration: underline;
+}
+
+.button.wide {
+  display: flex;
+  width: 100%;
+}
+
+/* The small button of the design: h 34, label support/strong, icon 17. */
+.button.small {
+  min-height: 34px;
+  padding: 0 14px;
+  font: var(--type-support-strong);
+}
+
+/* Off: a busy stage, or a gated form the webview holds back until its field is
+   valid (the tick under the seed, the four characters of the group). The other
+   forms keep their button on while they are empty, as the design draws them. */
+.button:disabled,
+.gated:invalid .button.primary:not([form]) {
+  color: var(--text-3);
+  opacity: 0.7;
+  cursor: default;
+}
+
+.button.primary:disabled,
+.button.neutral:disabled,
+.gated:invalid .button.primary:not([form]) {
+  background: var(--bg-raised);
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.icon-button:focus-visible {
+  color: var(--text-1);
+}
+
+/* ---- text field and secret field ----------------------------------------- */
+
+.field,
+.code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.field-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
+  box-shadow: inset 0 0 0 1px var(--border-field);
+}
+
+.field.error .field-box {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
+/* A field with focus and an error shows the white focus edge. */
+.field-box:has(.field-input:focus),
+.field.error .field-box:has(.field-input:focus) {
+  box-shadow: inset 0 0 0 2px var(--border-focus);
+}
+
+.field.disabled .field-box {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.field-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: var(--type-body);
+  color: var(--text-1);
+}
+
+.field-input:focus-visible {
+  outline: none;
+}
+
+.field-input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* A secret field: its text cannot be dragged out of the window. */
+.field-input.secret {
+  -webkit-user-drag: none;
+}
+
+.field.error .field-help {
+  color: var(--danger);
+}
+
+.reveal {
+  flex: none;
+}
+
+.reveal-control {
+  display: block;
+  border-radius: 4px;
+  font: var(--type-support-strong);
+  color: var(--text-brand);
+  text-decoration: underline;
+  list-style: none;
+  cursor: pointer;
+}
+
+.reveal-control::-webkit-details-marker {
+  display: none;
+}
+
+/* ---- notice ---------------------------------------------------------------- */
+
+.note {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+}
+
+.note .icon {
+  margin-top: 1px;
+}
+
+.note.info {
+  background: var(--bg-hover);
+}
+
+.note.info .icon {
+  color: var(--text-brand);
+}
+
+.note.warn {
+  background: var(--orange-bg);
+}
+
+.note.warn .icon {
+  color: var(--orange);
+}
+
+.note.danger {
+  background: var(--danger-bg);
+}
+
+.note.danger .icon {
+  color: var(--danger);
+}
+
+.note-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.note-title {
+  font: var(--type-support-strong);
+  color: var(--text-1);
+}
+
+/* ---- chip ------------------------------------------------------------------ */
+
+/* As wide as its words, also as a direct child of a card that stretches its rows. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font: var(--type-label);
+}
+
+.chip.ok {
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+
+.chip.warn {
+  background: var(--orange-bg);
+  color: var(--orange);
+}
+
+.chip.info {
+  background: var(--bg-active);
+  color: var(--text-brand);
+}
+
+.chip.line {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2);
+}
+
+/* ---- radio card ------------------------------------------------------------ */
+
+.radio-card {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+  cursor: pointer;
+}
+
+/* The native control keeps the state and the keyboard; the dot beside it draws the look.
+   It covers its card, so focus brings the whole card into view; the label takes
+   the pointer. */
+.radio-input,
+.checkbox-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.radio-card:has(.radio-input:checked) {
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+
+.radio-card:has(.radio-input:focus-visible) {
+  outline: var(--focus-ring);
+}
+
+.radio-dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 2px var(--text-3);
+}
+
+.radio-input:checked + .radio-dot {
+  box-shadow: inset 0 0 0 2px var(--text-brand);
+}
+
+.radio-input:checked + .radio-dot::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--text-brand);
+}
+
+.radio-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---- checkbox -------------------------------------------------------------- */
+
+.checkbox {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* The whole row takes the ring, 4 px away, as the component draws it. */
+.checkbox:has(.checkbox-input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.checkbox-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--text-3);
+  color: var(--text-on-brand);
+}
+
+.checkbox-box .icon {
+  display: none;
+}
+
+.checkbox-input:checked + .checkbox-box {
+  background: var(--brand);
+  box-shadow: none;
+}
+
+.checkbox-input:checked + .checkbox-box .icon {
+  display: block;
+}
+
+.checkbox-label {
+  font: var(--type-body);
+  color: var(--text-1);
+}
+
+/* ---- dialog ---------------------------------------------------------------- */
+
+/* The layer covers the stage, never the top row. It scrolls when the dialog is
+   taller than the stage, and it carries the scrim, so the stage stays dim at
+   any scroll position. */
+.dialog-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  padding: 24px;
+  overflow-y: auto;
+  background: var(--bg-scrim);
+}
+
+/* The backdrop is the submit button of the safe action: a click outside cancels. */
+.dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+
+/* Over a seed the layer lets nothing through. */
+.dialog-layer.opaque {
+  background: var(--bg-rail);
+}
+
+/* Auto margins centre the dialog while there is room, and start a taller one
+   at the top, so the layer scrolls to its footer. */
+.dialog {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 560px;
+  max-width: 100%;
+  margin: auto;
+  border-radius: 22px;
+  background: var(--bg-panel);
+  box-shadow: inset 0 0 0 1px var(--border-soft), var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 16px 6px 24px;
+}
+
+.dialog-title {
+  flex: 1;
+  font: var(--type-heading);
+  color: var(--text-1);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 24px 24px;
+  font: var(--type-body);
+  color: var(--text-2);
+}
+
+.dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px;
+  background: var(--bg-field);
+}
+
+/* ---- facts, code box, bullets ---------------------------------------------- */
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  overflow: hidden;
+}
+
+.fact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+}
+
+.fact + .fact {
+  border-top: 1px solid var(--border-soft);
+}
+
+.fact-value {
+  min-width: 0;
+  font: var(--type-support-strong);
+  color: var(--text-1);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.code-value {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+  font: var(--type-code);
+  font-variant-numeric: slashed-zero;
+  color: var(--text-1);
+}
+
+.bullets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+}
+
+.bullet {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 2px;
+}
+
+.bullet-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--text-brand);
+}
+
+/* ---- the top row, the not-built marker, the development notice -------------- */
+
+/* The top row of the window: the protection banner (while the device has no
+   key store; no close control) and the development notice at its end. A row
+   of its own, 12 px from the edges; when the window is narrow or the text
+   large, the notice wraps under the banner. It lies over nothing. */
+.top-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  padding: 12px 12px 0;
+}
+
+.tier-banner {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.todo-marker,
+.dev-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  font: var(--type-label);
+  color: var(--text-1);
+}
+
+.todo-card {
+  color: var(--text-2);
+}
+
+.todo-panel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.todo-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-field);
+  color: var(--text-1);
+}
+
+.todo-panel-words,
+.choice-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.todo-panel .todo-card {
+  font: var(--type-label);
+}
+
+/* The development notice takes no click. */
+.dev-notice {
+  flex: none;
+  margin: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---- screens ---------------------------------------------------------------- */
+
+/* A row that keeps its one child in the middle: the logo of the welcome (CA-01)
+   and the card of the seed (CA-08). */
+.hero,
+.seed-stage {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.logo {
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+}
+
+.fact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+/* A control that is not built and its marker: two siblings, the marker under the control. */
+.unbuilt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+/* A form of a step: its fields and its footer, in the rhythm of the card. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+}
+
+/* Inline markers side by side under the part they stand for. */
+.markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* A title and its sentence with no gap between them (CA-14). */
+.head {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A way in on "I already have an account" (CA-02): one row that is a button. */
+.choice-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-brand);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The chevron at the end of the row; the glyph at its start keeps the brand colour. */
+.choice-row .icon-16 {
+  color: var(--text-3);
+}
+
+.choice-row[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* The question that stops the setup covers the seed: the seed is not drawn. */
+.seed-stage.covered {
+  display: none;
+}
+
+/* The seed (CA-08): 16 groups, four in a row. It cannot be selected or dragged. */
+.seed {
+  width: 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.seed-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The number over its group, as the component draws it. */
+.seed-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+}
+
+.seed-number {
+  font: var(--type-time);
+  color: var(--text-3);
+}
+
+.seed-chars {
+  font: var(--type-code);
+  font-variant-numeric: slashed-zero;
+  color: var(--text-1);
+}
+
+/* How people see you (CA-14): the choice of who can find the person. */
+.find {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* A choice with no sentence shows its title alone. */
+.radio-text:empty {
+  display: none;
+}
+
+/* Account ready (CA-15): the mark over the title, at the left edge of the card. */
+.done-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-pill);
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+
+/* ---- shell ----------------------------------------------------------------- */
+
+/* The app after the first run (PS-051): the left bar, the side column and the
+   main pane, under the top row of the banner and the development notice. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-rail);
+}
+
+/* Positioned, so the dialog of the add flow covers the body and never the
+   top row. */
+.shell-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The left bar: the Home button only. */
+.rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 72px;
+  padding: 12px 0;
+  background: var(--bg-rail);
+}
+
+.rail-home {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-slot);
+  background: none;
+  cursor: pointer;
+}
+
+.rail-home .logo {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-slot);
+}
+
+/* The bar at the left edge beside the selected button. */
+.rail-home.selected::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: -12px;
+  width: 4px;
+  height: 32px;
+  border-radius: 2px;
+  background: var(--text-1);
+}
+
+/* The side column. */
+.side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 304px;
+  background: var(--bg-panel);
+}
+
+.side-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px 0 18px;
+}
+
+.side-title {
+  flex: 1;
+  margin: 0;
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+.side-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 0 8px;
+  overflow-y: auto;
+}
+
+.side-empty,
+.side-unreadable,
+.side-fault {
+  margin: 0;
+  padding: 6px 10px;
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.chat-row:hover {
+  background: var(--bg-hover);
+}
+
+.chat-row.open {
+  background: var(--bg-active);
+}
+
+.chat-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The initial of a name on a flat fill: no picture is ever drawn. */
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--avatar-4);
+  color: var(--text-on-brand);
+}
+
+.avatar-32 {
+  width: 32px;
+  height: 32px;
+  font: var(--type-label);
+}
+
+.avatar-40 {
+  width: 40px;
+  height: 40px;
+  font: var(--type-body-strong);
+}
+
+.avatar-84 {
+  width: 84px;
+  height: 84px;
+  font: var(--type-title);
+}
+
+.side-me {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.user-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+}
+
+.user-bar-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.user-bar-name {
+  margin: 0;
+  overflow: hidden;
+  font: var(--type-support-strong);
+  color: var(--text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-bar-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font: var(--type-label);
+}
+
+.user-bar-status.up {
+  color: var(--teal);
+}
+
+.user-bar-status.waiting {
+  color: var(--text-3);
+}
+
+.user-bar-status.down {
+  color: var(--orange);
+}
+
+/* The colour of the dot follows the words beside it, which carry the state. */
+.status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  background: currentColor;
+}
+
+/* The main pane. */
+.shell-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 24px;
+  overflow-y: auto;
+  background: var(--bg-chat);
+}
+
+/* A conversation runs from edge to edge: the pane has no padding of its own. */
+.shell-main.flush {
+  gap: 0;
+  padding: 0;
+}
+
+.shell-main.flush > .shell-notice {
+  padding: 16px 20px 0;
+}
+
+.shell-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 560px;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.message-body p {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The home: centred while there is room. */
+.home {
+  display: flex;
+  flex: 1;
+}
+
+.home-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 440px;
+  max-width: 100%;
+  margin: auto;
+  text-align: center;
+}
+
+.home-box .logo {
+  width: 132px;
+  height: 132px;
+}
+
+.home-title {
+  margin: 0;
+  font: var(--type-title);
+  color: var(--text-1);
+}
+
+.home-body {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--text-2);
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.home-publish {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: start;
+}
+
+/* ---- contacts: the add flow, the own card, the details --------------------- */
+
+/* The add flow is wider than a question: the way to find someone and the own
+   card side by side, the card under it when the window is narrow. */
+.dialog:has(.add-columns) {
+  width: 880px;
+}
+
+.add-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.add-main {
+  display: flex;
+  flex: 1 1 380px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.add-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.add-form .field {
+  width: 100%;
+}
+
+.add-count,
+.add-card-for,
+.add-support {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+/* The two ways, as a segmented control of two submit buttons. */
+.segments {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-field);
+}
+
+.segment {
+  flex: 1;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  font: var(--type-support-strong);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.segment.on {
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+
+.found-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.found-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  color: var(--text-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.found-row:hover {
+  background: var(--bg-hover);
+}
+
+.found-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.found-name {
+  overflow: hidden;
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.found-fingerprint,
+.fingerprint-digits {
+  font: var(--type-code-small);
+  font-variant-numeric: slashed-zero;
+  color: var(--text-3);
+}
+
+/* The own card: text to select and copy with the keys of the system. */
+.card-column {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-field);
+}
+
+.card-title {
+  margin: 0;
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+.card-loading,
+.card-hint {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.card-text {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+  font: var(--type-code-small);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+  cursor: text;
+}
+
+.card-text:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+/* Who is this: before the add, and with the number after it. */
+.who {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.who-head,
+.details-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.who-name,
+.details-name {
+  margin: 0;
+  min-width: 0;
+  font: var(--type-heading);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.who-username {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+.who-number-title,
+.who-note,
+.who-done,
+.details-loading,
+.details-done {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.fingerprint {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.fingerprint-label {
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+/* The safety number: 12 groups of 5 digits on a grid of 4 columns. */
+.safety-number {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 6px 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+}
+
+.safety-group {
+  font: var(--type-code);
+  font-variant-numeric: slashed-zero tabular-nums;
+  color: var(--text-1);
+}
+
+/* The comparison of the number. */
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compare-title {
+  margin: 0;
+  font: var(--type-body-strong);
+  color: var(--text-1);
+}
+
+.compare-intro,
+.compare-label {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.compare-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compare-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* The details of a contact in the main pane. */
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 560px;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.details-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  overflow: hidden;
+}
+
+.details-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.details-row:hover {
+  background: var(--bg-hover);
+}
+
+.details-row[aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.details-row-title {
+  font: var(--type-body-strong);
+}
+
+.details-row-line {
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+/* ---- conversation: the head, the messages, the delivery line, the composer */
+
+/* One conversation fills the main pane from edge to edge: the head, the
+   messages, the composer (mac_chat_frames). */
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.chat-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 60px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.chat-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: var(--type-name);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.chat-stream {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 0 8px;
+  overflow-y: auto;
+}
+
+.chat-older {
+  align-self: center;
+  margin: 0;
+  padding: 14px 0 4px;
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+/* The card over an empty conversation. */
+.chat-start {
+  margin-top: auto;
+  padding: 0 20px 14px;
+}
+
+.intro-card {
+  display: flex;
+  flex-direction: column;
+  width: 560px;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+}
+
+.intro-top {
+  display: flex;
+  align-items: flex-end;
+  height: 120px;
+  padding: 0 20px;
+  background: var(--bg-raised);
+}
+
+.intro-top .avatar {
+  margin-bottom: -28px;
+  box-shadow: 0 0 0 4px var(--bg-panel);
+}
+
+.intro-words {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 36px 20px 18px;
+}
+
+.intro-name {
+  margin: 0;
+  font: var(--type-heading);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.intro-private {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.intro-private .icon {
+  flex: none;
+  color: var(--teal);
+}
+
+/* The line over the first message of a day: divider, label, divider. */
+.chat-day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px 6px;
+}
+
+.chat-day::before,
+.chat-day::after {
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+  content: "";
+}
+
+.chat-day-label {
+  margin: 0;
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+.message {
+  display: flex;
+  gap: 14px;
+  padding: 5px 20px;
+}
+
+.message.own .message-name {
+  color: var(--text-brand);
+}
+
+.message-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.message-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+/* Own and other messages are told apart by the name and its colour only. */
+.message-name {
+  font: var(--type-body-strong);
+  color: var(--text-contact);
+}
+
+.message-time {
+  font: var(--type-time);
+  color: var(--text-3);
+}
+
+.message-note {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+/* The delivery line under an own message of this run. */
+.delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+/* Not delivered: the alert, the words and "Try again" in one row. */
+.delivery.failed {
+  gap: 8px;
+  color: var(--danger);
+}
+
+.delivery-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.delivery-line {
+  margin: 0;
+}
+
+.delivery-why {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.composer-area {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px 16px;
+}
+
+/* The bar of a paused conversation: one row with the alert, why, and the way
+   to compare the number. */
+.hold-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--danger-edge);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+}
+
+.hold-bar > .icon {
+  flex: none;
+  color: var(--danger);
+}
+
+.hold-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hold-title {
+  margin: 0;
+  font: var(--type-body-strong);
+  color: var(--text-1);
+}
+
+.hold-text {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.composer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  padding: 0 8px 0 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+
+.composer.off .composer-input::placeholder {
+  color: var(--text-2);
+}
+
+/* Send: a round brand button with the send icon; off, a field fill. */
+.send-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+  color: var(--text-on-brand);
+  cursor: pointer;
+}
+
+.send-button:disabled,
+.composer.off .send-button {
+  background: var(--bg-field);
+  color: var(--text-3);
+  cursor: default;
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  font: var(--type-body);
+  color: var(--text-1);
+}
+
+.composer-input:focus-visible {
+  outline: none;
+}
+
+.composer:focus-within {
+  outline: var(--focus-ring);
+}

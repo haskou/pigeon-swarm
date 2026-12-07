@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The notice: an icon, a title and a sentence on a tinted bar.
+//!
+//! A notice never relies on colour alone: the icon and the words carry it. It
+//! is no live region: assistive technology reads it in the order of the page.
+
+use dioxus::prelude::*;
+
+use super::icon::{Icon, IconName, IconSize};
+
+/// The weight of a notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteKind {
+    /// Something to know.
+    Info,
+    /// Something to look at before going on.
+    Warn,
+    /// Something that stopped, failed or cannot be undone.
+    Danger,
+}
+
+impl NoteKind {
+    /// Every kind, for a test that walks them.
+    pub const ALL: [Self; 3] = [Self::Info, Self::Warn, Self::Danger];
+
+    /// The classes of the style sheet for this kind.
+    #[must_use]
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::Info => "note info",
+            Self::Warn => "note warn",
+            Self::Danger => "note danger",
+        }
+    }
+
+    /// The icon of this kind.
+    #[must_use]
+    pub const fn icon(self) -> IconName {
+        match self {
+            Self::Info => IconName::Info,
+            Self::Warn | Self::Danger => IconName::Alert,
+        }
+    }
+}
+
+/// A notice with a title and a sentence.
+#[component]
+pub fn Note(kind: NoteKind, title: String, text: String) -> Element {
+    rsx! {
+        div { class: kind.class(), role: "note",
+            Icon { name: kind.icon(), size: IconSize::Px17 }
+            div { class: "note-words",
+                p { class: "note-title", "{title}" }
+                p { class: "note-text", "{text}" }
+            }
+        }
+    }
+}

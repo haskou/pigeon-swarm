@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The body of the chat runtime thread: one `current_thread` runtime and one
+//! `LocalSet`, which serve the commands of the UI half one by one, each in a
+//! task of its own, and run the inbox loop and the tick.
+//!
+//! The quit, on [`ChatCommand::Quit`] or when every sender is gone: every task
+//! is aborted and has ended (a cut read parks its message in the library),
+//! then the re-check of the own device list stops, then the account is closed
+//! and the close is awaited: the root key is wiped and the lock of the profile
+//! is free when the thread ends. No call of the account comes after the close.
+
+use pigeon_sdk::Handle;
+use tokio::runtime::Runtime;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
+use tokio::task::{LocalSet, spawn_local};
+
+use std::future::Future;
+
+use super::session::{ChatSession, Shared, SharedState};
+use super::{adding, calls, open, talk, trust};
+use crate::port::chat::{
+    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage, Delivery,
+    FindFault, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, MessageText,
+    NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef,
+    StartFault, StartReport, Trust, TypedNumber,
+};
+
+/// Where the answer of a call goes.
+type Reply<T> = oneshot::Sender<T>;
+
+/// One request to the runtime.
+pub(super) enum ChatCommand {
+    /// The first run hands over the open account and its node. The answer
+    /// comes once the runtime holds it; a runtime that holds an account
+    /// already gives the handle back.
+    Adopt {
+        /// The open account.
+        handle: Handle,
+        /// The node the account was published on.
+        node: String,
+        /// The key of the own account.
+        own: AccountKey,
+        /// Where the answer goes.
+        done: oneshot::Sender<Result<(), Handle>>,
+    },
+    /// The port call `start`.
+    Start(oneshot::Sender<Result<StartReport, StartFault>>),
+    /// The port call `contacts`.
+    Contacts(oneshot::Sender<Result<ContactPage, ListFault>>),
+    /// The port call `own_card`.
+    OwnCard(Reply<Result<CardText, CardFault>>),
+    /// The port call `search`.
+    Search(SearchText, Reply<Result<Vec<Found>, FindFault>>),
+    /// The port call `add_found`.
+    AddFound(AccountKey, Reply<Result<Added, AddFault>>),
+    /// The port call `read_card`.
+    ReadCard(PastedCard, Reply<Result<CardFound, PasteFault>>),
+    /// The port call `add_card`.
+    AddCard(AccountKey, Reply<Result<Added, AddFault>>),
+    /// The port call `safety_number`.
+    SafetyNumber(AccountKey, Reply<Result<SafetyNumber, NumberFault>>),
+    /// The port call `verify`.
+    Verify(AccountKey, TypedNumber, Reply<Result<Trust, NumberFault>>),
+    /// The port call `page`.
+    Page(
+        AccountKey,
+        Option<HistoryPosition>,
+        Reply<Result<HistorySlice, HistoryFault>>,
+    ),
+    /// The port call `send`.
+    Send(
+        AccountKey,
+        MessageText,
+        Reply<Result<SendOutcome, SendFault>>,
+    ),
+    /// The port call `delivery`.
+    Delivery(SendRef, Reply<Option<Delivery>>),
+    /// The window closes: stop everything and close the account.
+    Quit,
+}
+
+impl ChatCommand {
+    /// The account an `Adopt` carries, for a command that could not be sent.
+    pub(super) fn into_handle(self) -> Option<Handle> {
+        match self {
+            Self::Adopt { handle, .. } => Some(handle),
+            Self::Start(_)
+            | Self::Contacts(_)
+            | Self::OwnCard(_)
+            | Self::Search(..)
+            | Self::AddFound(..)
+            | Self::ReadCard(..)
+            | Self::AddCard(..)
+            | Self::SafetyNumber(..)
+            | Self::Verify(..)
+            | Self::Page(..)
+            | Self::Send(..)
+            | Self::Delivery(..)
+            | Self::Quit => None,
+        }
+    }
+}
+
+/// Runs the runtime on this thread until the quit.
+pub(super) fn run(
+    runtime: &Runtime,
+    commands: UnboundedReceiver<ChatCommand>,
+    events: UnboundedSender<ChatEvent>,
+) {
+    let local = LocalSet::new();
+    local.block_on(runtime, serve(commands, events));
+}
+
+/// Serves commands until the quit, then shuts down.
+async fn serve(mut commands: UnboundedReceiver<ChatCommand>, events: UnboundedSender<ChatEvent>) {
+    let shared = Shared::new(events);
+    while let Some(command) = commands.recv().await {
+        if serve_one(&shared, command).await == Served::Quit {
+            break;
+        }
+    }
+    shut_down(&shared).await;
+    // An account handed over after the quit was sent is closed too: no
+    // command is dropped with an open account in it.
+    commands.close();
+    while let Ok(command) = commands.try_recv() {
+        if let Some(handle) = command.into_handle() {
+            let _ = handle.close().await;
+        }
+    }
+}
+
+/// What the loop does after a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Served {
+    /// Reads the next command.
+    Next,
+    /// Stops.
+    Quit,
+}
+
+/// Serves `command`: the handover of the account here, a port call in a task
+/// of its own.
+async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
+    match command {
+        ChatCommand::Adopt {
+            handle,
+            node,
+            own,
+            done,
+        } => adopt(shared, handle, node, own, done).await,
+        ChatCommand::Quit => return Served::Quit,
+        ChatCommand::Start(reply) => {
+            spawn(
+                shared,
+                reply,
+                |state| async move { open::start(&state).await },
+            );
+        }
+        ChatCommand::Contacts(reply) => spawn(shared, reply, |state| async move {
+            calls::contacts(&state).await
+        }),
+        ChatCommand::OwnCard(reply) => spawn(shared, reply, |state| async move {
+            adding::own_card(&state).await
+        }),
+        ChatCommand::Search(typed, reply) => spawn(shared, reply, |state| async move {
+            adding::search(&state, &typed).await
+        }),
+        ChatCommand::AddFound(key, reply) => spawn(shared, reply, |state| async move {
+            adding::add_found(&state, key).await
+        }),
+        ChatCommand::ReadCard(pasted, reply) => {
+            let _ = reply.send(adding::read_card(shared, &pasted));
+        }
+        ChatCommand::AddCard(key, reply) => spawn(shared, reply, |state| async move {
+            adding::add_card(&state, key).await
+        }),
+        ChatCommand::SafetyNumber(key, reply) => spawn(shared, reply, |state| async move {
+            trust::safety_number(&state, key).await
+        }),
+        ChatCommand::Verify(key, typed, reply) => spawn(shared, reply, |state| async move {
+            trust::verify(&state, key, &typed).await
+        }),
+        ChatCommand::Page(key, older, reply) => spawn(shared, reply, |state| async move {
+            talk::page(&state, key, older).await
+        }),
+        ChatCommand::Send(key, text, reply) => spawn(shared, reply, |state| async move {
+            talk::send(&state, key, text).await
+        }),
+        ChatCommand::Delivery(send, reply) => {
+            let _ = reply.send(talk::delivery(shared, send));
+        }
+    }
+    Served::Next
+}
+
+/// Runs `work` in a task of its own, tracked for the quit, and sends its
+/// answer to `reply`. An answer nobody waits for is dropped.
+fn spawn<T, F>(shared: &SharedState, reply: Reply<T>, work: impl FnOnce(SharedState) -> F)
+where
+    T: 'static,
+    F: Future<Output = T> + 'static,
+{
+    let work = work(std::rc::Rc::clone(shared));
+    let task = spawn_local(async move {
+        let _ = reply.send(work.await);
+    });
+    shared.borrow_mut().track(task);
+}
+
+/// Takes the account the first run hands over, whose key is `own`. A runtime
+/// that holds one already gives the new one back. An answer nobody waits for
+/// any more leaves no account behind: one given back is closed here.
+async fn adopt(
+    shared: &SharedState,
+    handle: Handle,
+    node: String,
+    own: AccountKey,
+    done: oneshot::Sender<Result<(), Handle>>,
+) {
+    let answer = {
+        let mut state = shared.borrow_mut();
+        if state.session.is_some() {
+            Err(handle)
+        } else {
+            state.session = Some(ChatSession::new(handle, node, own));
+            Ok(())
+        }
+    };
+    if let Err(Err(handle)) = done.send(answer) {
+        let _ = handle.close().await;
+    }
+}
+
+/// Stops every task, then the re-check, then closes the account.
+async fn shut_down(shared: &SharedState) {
+    let tasks = std::mem::take(&mut shared.borrow_mut().tasks);
+    for task in &tasks {
+        task.abort();
+    }
+    for task in tasks {
+        // An aborted task ends with a cancel; one that ended by itself is
+        // fine too.
+        let _ = task.await;
+    }
+    let session = shared.borrow_mut().session.take();
+    if let Some(session) = session {
+        let _ = session.handle.stop_own_list_recheck().await;
+        // The close fails only when the owner thread ended by a panic; the
+        // account is closed either way.
+        let _ = session.handle.close().await;
+    }
+}

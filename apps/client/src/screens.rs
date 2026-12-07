@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The screens of the client. A screen only draws: it holds no logic of its
+//! own, and every control is a form whose handler is one call.
+
+pub mod first_run;
+pub mod shell;

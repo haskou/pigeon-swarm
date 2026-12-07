@@ -1,0 +1,1932 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Render tests of the first-run flow: every state, and every variant that
+//! changes what a state shows. The texts are those of `strings`; a test names
+//! the text it expects by its constant, and the frame around it by its markup.
+
+use std::collections::BTreeSet;
+
+use super::{
+    CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS, SEED_HISTORIES,
+    SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry, every_state, gate,
+    names, node_fault, node_step, opened, protect, protect_notices, protect_without_key_store,
+    ready, ready_at, with_node,
+};
+use crate::app::{ASSETS, STYLESHEET_PATH};
+use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
+use crate::model::first_run::strings::{self, Notice, Tone};
+use crate::model::first_run::{
+    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, Protect, ProtectForm,
+    ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage,
+    StartRefusal, Welcome,
+};
+use crate::port::doubles::group;
+use crate::port::first_run::{
+    CreateFault, Findability, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
+    Tier,
+};
+use crate::screens::first_run::handlers::Control;
+use crate::test_probes::{
+    assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for, rule_body,
+    without_comments,
+};
+
+/// The markup of the flow at `stage` with `session`.
+fn draw(stage: Stage, session: Session) -> String {
+    Run::at(stage, session).html()
+}
+
+/// How the markup of the flow starts: its root and the top row.
+const TOP: &str = "<div id=\"first-run\" class=\"flow\"><div class=\"top-row\">";
+
+/// Where the top row ends and the room of the screen starts: the development
+/// notice closes, then the top row, then the stage and its window open.
+const ROOM: &str = "</p></div><div class=\"stage\"><main class=\"window\">";
+
+/// How the markup of the flow ends: the window closes, then the stage, then
+/// the root.
+const FRAME_END: &str = "</main></div></div>";
+
+/// The top row of `html`: the part between [`TOP`] and [`ROOM`].
+fn top_row(html: &str) -> Option<&str> {
+    let rest = html.strip_prefix(TOP)?;
+    rest.find(ROOM).map(|end| &rest[..end])
+}
+
+/// The screen of `html`: the part after the first [`ROOM`].
+fn screen(html: &str) -> Option<&str> {
+    html.strip_prefix(TOP)?
+        .split_once(ROOM)
+        .map(|(_, screen)| screen)
+}
+
+/// Whether the screen of `html` starts with `inside`, right after the frame.
+fn opens_with(html: &str, inside: &str) -> bool {
+    screen(html).is_some_and(|screen| screen.starts_with(inside))
+}
+
+/// The markup of a notice box.
+fn note(notice: Notice) -> String {
+    let class = match notice.tone {
+        Tone::Info => "note info",
+        Tone::Warn => "note warn",
+        Tone::Danger => "note danger",
+    };
+    format!("<div class=\"{class}\" role=\"note\">")
+}
+
+/// The words of a notice, as its box holds them.
+fn words(notice: Notice) -> String {
+    format!(
+        "<p class=\"note-title\">{}</p><p class=\"note-text\">{}</p>",
+        escaped(notice.title),
+        escaped(notice.text)
+    )
+}
+
+/// Checks that `html` shows `notice` in a box of its tone.
+fn assert_notice(html: &str, notice: Notice) {
+    assert!(html.contains(&words(notice)), "{notice:?} not in {html}");
+    let at = html.find(&words(notice)).unwrap_or_default();
+    let before = &html[..at];
+    let opened = before.rfind("<div class=\"note ").unwrap_or_default();
+    assert!(
+        before[opened..].starts_with(&note(notice)),
+        "{notice:?} in {html}"
+    );
+}
+
+/// The step line `text`.
+fn step_line(text: &str) -> String {
+    format!("<p class=\"step-line\">{text}</p>")
+}
+
+/// The title `text`, left aligned.
+fn title(text: &str) -> String {
+    format!("<h1 class=\"gate-title\">{}</h1>", escaped(text))
+}
+
+/// The sentence `text` under a title, left aligned.
+fn body(text: &str) -> String {
+    format!("<p class=\"gate-text\">{}</p>", escaped(text))
+}
+
+/// The button of the empty form of `control`.
+fn action(kind: &str, control: Control, label: &str) -> String {
+    format!(
+        "<button type=\"submit\" class=\"button {kind}\" form=\"{}\">{label}</button>",
+        control.form()
+    )
+}
+
+/// The main button of a form with fields: it sits inside its form.
+fn main_button(label: &str) -> String {
+    format!("<button type=\"submit\" class=\"button primary\">{label}</button>")
+}
+
+/// The empty form of `control`.
+fn empty_form(control: Control) -> String {
+    format!(
+        "<form id=\"{}\" class=\"action-form\"></form>",
+        control.form()
+    )
+}
+
+/// The cards the markers of `html` name.
+fn cards(html: &str) -> BTreeSet<&str> {
+    html.split("data-card=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+/// Checks that `html` has the marker of `card`, with the id of the card as
+/// visible text.
+fn assert_marker(html: &str, card: &str) {
+    assert!(
+        html.contains(&format!("data-card=\"{card}\"")),
+        "{card} not in {html}"
+    );
+    assert!(
+        html.contains(&format!("<span class=\"todo-card\">{card}</span>")),
+        "{card} not in {html}"
+    );
+    assert!(html.contains("Not built yet"), "{html}");
+}
+
+/// The forms of `html`, by id.
+fn forms(html: &str) -> BTreeSet<&str> {
+    html.split("<form id=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+/// The forms of `controls`, by id.
+fn forms_of(controls: &[Control]) -> BTreeSet<&'static str> {
+    controls.iter().map(|control| control.form()).collect()
+}
+
+/// The style sheet of the page, without its comments.
+fn sheet() -> String {
+    let asset = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .expect("the style sheet is a file of the page");
+    without_comments(std::str::from_utf8(asset.bytes).expect("a style sheet is UTF-8 text"))
+}
+
+// ---- welcome -------------------------------------------------------------------
+
+#[test]
+fn welcome_is_the_narrow_card_with_the_logo_and_the_two_ways_in() {
+    let html = draw(Stage::Welcome(Welcome::Idle), Session::new());
+    assert!(
+        opens_with(&html, "<section class=\"gate gate-460\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<div class=\"hero\"><img class=\"logo\" src=\"/logo.png\""),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<h1 class=\"gate-title centered\">{}</h1>",
+            strings::welcome::TITLE
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"gate-text centered\">{}</p>",
+            strings::welcome::BODY
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<div class=\"fact-chips\"><span class=\"chip info\">{}</span><span class=\"chip info\">{}</span></div>",
+            strings::welcome::FACT_ENCRYPTED,
+            strings::welcome::FACT_NO_PHONE
+        )),
+        "{html}"
+    );
+    let create = html
+        .find("class=\"button primary wide\" form=\"welcome-create\">Create a new account</button>")
+        .expect("the main button");
+    let existing = html
+        .find(
+            "class=\"button neutral wide\" form=\"welcome-existing\">I already have an account</button>",
+        )
+        .expect("the second button");
+    assert!(create < existing, "{html}");
+    assert_eq!(html.matches("<button").count(), 2, "{html}");
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::WelcomeCreate, Control::WelcomeExisting])
+    );
+    assert!(html.contains(&empty_form(Control::WelcomeCreate)), "{html}");
+    assert!(
+        html.contains(&empty_form(Control::WelcomeExisting)),
+        "{html}"
+    );
+    // No step line, no way back, no field, and no notice before a press.
+    assert!(!html.contains("step-line"), "{html}");
+    assert!(!html.contains(">Back<"), "{html}");
+    assert!(!html.contains("<input"), "{html}");
+    assert!(!html.contains("class=\"note "), "{html}");
+    assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+}
+
+#[test]
+fn welcome_has_its_main_button_off_while_the_folder_is_looked_at() {
+    let html = draw(Stage::Welcome(Welcome::Starting), Session::new());
+    assert!(
+        html.contains(
+            "class=\"button primary wide\" form=\"welcome-create\" disabled=true>Create a new account</button>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"button neutral wide\" form=\"welcome-existing\">"),
+        "{html}"
+    );
+}
+
+#[test]
+fn welcome_says_why_the_folder_cannot_take_a_new_account() {
+    for refusal in START_REFUSALS {
+        let html = draw(Stage::Welcome(Welcome::Refused(refusal)), Session::new());
+        assert_notice(&html, strings::welcome::refusal(refusal));
+        // The two ways in stay, and the main button can be pressed again.
+        assert!(
+            html.contains("form=\"welcome-create\">Create a new account</button>"),
+            "{html}"
+        );
+        assert!(html.contains("form=\"welcome-existing\">"), "{html}");
+        let expected = match refusal {
+            StartRefusal::ProfileExists => BTreeSet::from(["PS-1818", "PS-1838"]),
+            StartRefusal::TargetRefused
+            | StartRefusal::FolderMissing
+            | StartRefusal::Unclassified => BTreeSet::from(["PS-1838"]),
+        };
+        assert_eq!(cards(&html), expected, "{refusal:?}");
+    }
+    let html = draw(
+        Stage::Welcome(Welcome::Refused(StartRefusal::ProfileExists)),
+        Session::new(),
+    );
+    assert_marker(&html, "PS-1818");
+    assert!(html.contains("<div class=\"todo-panel\""), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<span class=\"todo-panel-detail\">{}</span>",
+            strings::UNLOCK_EXISTING.what
+        )),
+        "{html}"
+    );
+}
+
+// ---- I already have an account ---------------------------------------------------
+
+#[test]
+fn existing_account_shows_the_two_ways_as_not_built() {
+    let html = draw(Stage::ExistingAccount, Session::new());
+    assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
+    assert!(html.contains(&title(strings::existing::TITLE)), "{html}");
+    assert!(html.contains(&body(strings::existing::BODY)), "{html}");
+    for (form, marker, row_title, row_text, card) in [
+        (
+            "existing-link",
+            "existing-link-marker",
+            strings::existing::LINK_TITLE,
+            strings::existing::LINK_TEXT,
+            "PS-053",
+        ),
+        (
+            "existing-restore",
+            "existing-restore-marker",
+            strings::existing::RESTORE_TITLE,
+            strings::existing::RESTORE_TEXT,
+            "PS-1819",
+        ),
+    ] {
+        assert!(
+            html.contains(&format!(
+                "<button type=\"submit\" class=\"choice-row\" form=\"{form}\" aria-disabled=\"true\" aria-describedby=\"{marker}\">"
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<span class=\"choice-title\">{row_title}</span><span class=\"choice-text\">{row_text}</span>"
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "</button><span class=\"todo-marker\" id=\"{marker}\" role=\"note\""
+            )),
+            "{html}"
+        );
+        assert_marker(&html, card);
+    }
+    assert!(
+        html.contains(&action("ghost", Control::ExistingBack, "Back")),
+        "{html}"
+    );
+    assert_eq!(
+        forms(&html),
+        forms_of(&[
+            Control::ExistingBack,
+            Control::ExistingLink,
+            Control::ExistingRestore
+        ])
+    );
+    assert_eq!(
+        cards(&html),
+        BTreeSet::from(["PS-053", "PS-1819", "PS-1838"])
+    );
+    assert!(!html.contains("step-line"), "{html}");
+    assert!(!html.contains("<input"), "{html}");
+}
+
+// ---- choose a node ---------------------------------------------------------------
+
+#[test]
+fn node_asks_for_the_address() {
+    let html = draw(node_step("", None), Session::new());
+    assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
+    assert!(html.contains(&step_line("Step 1 of 5")), "{html}");
+    assert!(html.contains(&title(strings::node::TITLE)), "{html}");
+    assert!(html.contains(&body(strings::node::BODY)), "{html}");
+    assert!(
+        html.contains("<form id=\"node-connect\" class=\"stack\"><div class=\"field\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<label class=\"field-label\" for=\"field-node-address\">Node address</label>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<input id=\"field-node-address\" class=\"field-input\" type=\"text\" name=\"node-address\" placeholder=\"Paste the address you were given\" initial_value=\"\" required=true aria-describedby=\"help-node-address\"/>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
+            strings::node::ADDRESS_HELP
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("ghost", Control::NodeBack, "Back")),
+        "{html}"
+    );
+    assert!(html.contains(&main_button("Connect")), "{html}");
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::NodeConnect, Control::NodeBack])
+    );
+    assert_marker(&html, "PS-1821");
+    assert_marker(&html, "PS-1813");
+    // The part "Found on your network" of the design, as a panel after the
+    // markers of the address.
+    assert_marker(&html, "PS-1837");
+    assert!(
+        html.contains(&format!(
+            "<div class=\"todo-panel\" role=\"note\" tabindex=\"0\" aria-label=\"Not built yet: {}\" data-card=\"PS-1837\">",
+            strings::NODE_DISCOVERY.what
+        )),
+        "{html}"
+    );
+    assert_eq!(
+        cards(&html),
+        BTreeSet::from(["PS-1813", "PS-1821", "PS-1837", "PS-1838"])
+    );
+}
+
+#[test]
+fn node_says_why_an_address_was_refused_and_keeps_what_was_typed() {
+    let html = draw(
+        node_step("not an address", Some(NodeRefusal::Malformed)),
+        Session::new(),
+    );
+    assert!(
+        html.contains("class=\"stack\"><div class=\"field error\">"),
+        "{html}"
+    );
+    assert!(html.contains("initial_value=\"not an address\""), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
+            strings::node::refusal(NodeRefusal::Malformed)
+        )),
+        "{html}"
+    );
+    assert!(!html.contains(strings::node::ADDRESS_HELP), "{html}");
+}
+
+// ---- protect this device ---------------------------------------------------------
+
+#[test]
+fn protect_asks_for_the_password_twice() {
+    let html = draw(protect(None), with_node());
+    assert!(html.contains(&step_line("Step 2 of 5")), "{html}");
+    assert!(html.contains(&title(strings::protect::TITLE)), "{html}");
+    assert!(
+        html.contains("<form id=\"protect-continue\" class=\"stack\">"),
+        "{html}"
+    );
+    for (name, label) in [
+        ("password", "Password"),
+        ("password-repeat", "Repeat password"),
+    ] {
+        assert!(
+            html.contains(&format!(
+                "<label class=\"field-label\" for=\"field-{name}\">{label}</label>"
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<input id=\"field-{name}\" class=\"field-input secret\" type=\"password\" name=\"{name}\""
+            )),
+            "{html}"
+        );
+    }
+    assert!(html.contains("placeholder=\"Type it again\""), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<p class=\"field-help\" id=\"help-password\">{}</p>",
+            strings::protect::PASSWORD_HELP
+        )),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"help-password-repeat\""), "{html}");
+    assert!(!html.contains("type=\"text\""), "{html}");
+    assert_eq!(html.matches(">Show</summary>").count(), 2, "{html}");
+    assert!(html.contains("aria-label=\"Show password\""), "{html}");
+    assert!(
+        html.contains("aria-label=\"Show repeated password\""),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("ghost", Control::ProtectBack, "Back")),
+        "{html}"
+    );
+    assert!(html.contains(&main_button("Continue")), "{html}");
+    assert!(!html.contains("class=\"note "), "{html}");
+    assert!(!html.contains("role=\"dialog\""), "{html}");
+    assert_marker(&html, "PS-294");
+    assert_marker(&html, "PS-1820");
+    assert_eq!(
+        cards(&html),
+        BTreeSet::from(["PS-1820", "PS-1838", "PS-294"])
+    );
+    // The level of protection is not known before the account exists.
+    assert!(!html.contains("tier-banner"), "{html}");
+    assert!(!html.contains(strings::SYSTEM_LOGIN_NOTICE.title), "{html}");
+}
+
+#[test]
+fn protect_places_each_notice_where_it_belongs() {
+    use strings::protect::Placed;
+    for notice in protect_notices() {
+        let html = draw(protect(Some(notice)), with_node());
+        match strings::protect::notice(notice) {
+            Placed::Note(note) => {
+                assert_notice(&html, note);
+                assert!(
+                    !html.contains("class=\"field error\""),
+                    "{notice:?}: {html}"
+                );
+            }
+            Placed::PasswordHelp(help) => {
+                assert!(
+                    html.contains(&format!(
+                        "<p class=\"field-help\" id=\"help-password\">{help}</p>"
+                    )),
+                    "{notice:?}: {html}"
+                );
+                assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
+                assert!(!html.contains(strings::protect::PASSWORD_HELP), "{html}");
+            }
+            Placed::RepeatHelp(help) => {
+                assert!(
+                    html.contains(&format!(
+                        "<p class=\"field-help\" id=\"help-password-repeat\">{help}</p>"
+                    )),
+                    "{notice:?}: {html}"
+                );
+                assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
+                assert!(html.contains(strings::protect::PASSWORD_HELP), "{html}");
+            }
+        }
+        // A notice never brings the typed password back: both fields are empty.
+        assert!(!html.contains(" value=\""), "{notice:?}: {html}");
+        assert!(!html.contains("initial_value"), "{notice:?}: {html}");
+    }
+}
+
+#[test]
+fn protect_offers_the_lower_level_only_while_the_key_store_cannot_answer() {
+    for notice in protect_notices() {
+        let html = draw(protect(Some(notice)), with_node());
+        let lower = action(
+            "ghost",
+            Control::ProtectLowerAsk,
+            strings::protect::USE_PASSWORD_ONLY_INSTEAD,
+        );
+        if notice == ProtectNotice::Refused(ProtectRefusal::KeyStoreTemporary) {
+            assert!(html.contains(&lower), "{html}");
+            assert!(html.contains(&main_button("Try again")), "{html}");
+            assert!(!html.contains(">Back</button>"), "{html}");
+        } else {
+            assert!(!html.contains(&lower), "{notice:?}: {html}");
+            assert!(
+                html.contains(&main_button("Continue")),
+                "{notice:?}: {html}"
+            );
+            assert!(
+                html.contains(&action("ghost", Control::ProtectBack, "Back")),
+                "{html}"
+            );
+        }
+        // Nothing lowers the protection without the question.
+        assert!(!html.contains("role=\"dialog\""), "{notice:?}: {html}");
+    }
+}
+
+#[test]
+fn protect_shows_a_field_only_when_the_person_asked() {
+    for (password, repeat) in [(true, false), (false, true), (true, true)] {
+        let html = draw(
+            Stage::Protect(Protect::Editing(ProtectForm {
+                notice: None,
+                reveal: Reveal { password, repeat },
+                dialog: false,
+            })),
+            with_node(),
+        );
+        for (name, shown) in [("password", password), ("password-repeat", repeat)] {
+            let kind = if shown { "text" } else { "password" };
+            assert!(
+                html.contains(&format!(
+                    "class=\"field-input secret\" type=\"{kind}\" name=\"{name}\""
+                )),
+                "{html}"
+            );
+        }
+        let hides = usize::from(password) + usize::from(repeat);
+        assert_eq!(html.matches(">Hide</summary>").count(), hides, "{html}");
+        assert_eq!(html.matches(">Show</summary>").count(), 2 - hides, "{html}");
+        // The opt-outs of a secret field stay when it shows its text.
+        assert_eq!(html.matches("autocomplete=\"off\"").count(), 2, "{html}");
+        assert_eq!(html.matches("spellcheck=\"false\"").count(), 2, "{html}");
+        assert_eq!(html.matches("data-1p-ignore=\"true\"").count(), 2, "{html}");
+    }
+}
+
+#[test]
+fn protect_asks_before_it_lowers_the_protection() {
+    let html = draw(protect_without_key_store(true), with_node());
+    assert!(html.contains("<div class=\"dialog-layer\">"), "{html}");
+    assert!(!html.contains("dialog-layer opaque"), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<h2 class=\"dialog-title\" id=\"dialog-title\">{}</h2>",
+            strings::protect::LOWER_TITLE
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<div class=\"dialog-body\"><p>{}</p></div>",
+            strings::protect::LOWER_BODY
+        )),
+        "{html}"
+    );
+    // The safe answer has the focus; the close button and the backdrop give it too.
+    assert!(
+        html.contains(
+            "<button type=\"submit\" class=\"button neutral\" form=\"protect-lower-cancel\" autofocus=true>Cancel</button>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action(
+            "primary",
+            Control::ProtectLowerConfirm,
+            "Use password only"
+        )),
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("form=\"protect-lower-cancel\"").count(),
+        3,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("form=\"protect-lower-confirm\"").count(),
+        1,
+        "{html}"
+    );
+    assert_eq!(
+        forms(&html),
+        forms_of(&[
+            Control::ProtectContinue,
+            Control::ProtectBack,
+            Control::ProtectLowerAsk,
+            Control::ProtectLowerCancel,
+            Control::ProtectLowerConfirm,
+        ])
+    );
+}
+
+#[test]
+fn protect_is_off_while_the_backend_checks_the_password() {
+    let html = draw(Stage::Protect(Protect::Checking), with_node());
+    assert_eq!(
+        html.matches("class=\"field disabled\"").count(),
+        2,
+        "{html}"
+    );
+    assert_eq!(html.matches(" disabled=true").count(), 4, "{html}");
+    assert!(
+        html.contains(
+            "<button type=\"submit\" class=\"button primary\" disabled=true>Continue</button>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"button ghost\" form=\"protect-back\" disabled=true>Back</button>"),
+        "{html}"
+    );
+    // A field that is off has no Show control.
+    assert!(!html.contains("<details"), "{html}");
+}
+
+// ---- the recovery seed -----------------------------------------------------------
+
+#[test]
+fn the_gate_says_what_the_seed_is_and_shows_none() {
+    let html = draw(gate(), with_node());
+    assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
+    assert!(html.contains(&step_line("Step 3 of 5")), "{html}");
+    assert!(html.contains(&title(strings::seed::TITLE)), "{html}");
+    assert!(html.contains(&body(strings::seed::GATE_BODY)), "{html}");
+    for point in strings::seed::GATE_POINTS {
+        assert!(
+            html.contains(&format!("<span class=\"bullet-text\">{point}</span>")),
+            "{html}"
+        );
+    }
+    assert!(
+        html.contains(&format!(
+            "<div class=\"for-assistive\"><p>{}</p><p>{}</p></div>",
+            strings::seed::SCREEN_READER.title,
+            strings::seed::SCREEN_READER.text
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("ghost", Control::SeedGateCancel, "Cancel setup")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("primary", Control::SeedShow, "Show my seed")),
+        "{html}"
+    );
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::SeedGateCancel, Control::SeedShow])
+    );
+    assert!(!html.contains("class=\"note "), "{html}");
+    assert!(!html.contains("seed-grid"), "{html}");
+    assert!(!html.contains("seed-chars"), "{html}");
+    assert!(!html.contains(">Back<"), "{html}");
+    assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+}
+
+#[test]
+fn the_gate_says_what_happened_to_an_earlier_seed() {
+    for history in SEED_HISTORIES {
+        let html = draw(gate(), with_node().seed_history_set(history));
+        match strings::seed::history(history) {
+            Some(notice) => assert_notice(&html, notice),
+            None => assert!(!html.contains("class=\"note "), "{history:?}: {html}"),
+        }
+    }
+    assert!(strings::seed::history(SeedHistory::First).is_none());
+    assert!(strings::seed::history(SeedHistory::Discarded).is_some());
+    assert!(strings::seed::history(SeedHistory::Interrupted).is_some());
+}
+
+#[test]
+fn the_gate_says_why_no_seed_was_shown() {
+    for fault in SEED_FAULTS {
+        let html = draw(
+            Stage::SeedGate(SeedGate::Idle { fault: Some(fault) }),
+            with_node(),
+        );
+        assert_notice(&html, strings::seed::fault(fault));
+        assert!(
+            html.contains(&action("primary", Control::SeedShow, "Show my seed")),
+            "{html}"
+        );
+        assert!(!html.contains("seed-grid"), "{html}");
+    }
+}
+
+/// Checks the question that stops the setup, with the forms of its answers.
+fn assert_stop_question(html: &str, keep: Control, stop: Control) {
+    assert!(
+        html.contains("<div class=\"dialog-layer opaque\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<h2 class=\"dialog-title\" id=\"dialog-title\">{}</h2>",
+            strings::seed::STOP_TITLE
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<div class=\"dialog-body\"><p>{}</p></div>",
+            strings::seed::STOP_BODY
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("neutral", stop, "Stop setup")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<button type=\"submit\" class=\"button primary\" form=\"{}\" autofocus=true>Keep going</button>",
+            keep.form()
+        )),
+        "{html}"
+    );
+    // The close button and the backdrop keep going.
+    assert_eq!(
+        html.matches(&format!("form=\"{}\"", keep.form())).count(),
+        3,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches(&format!("form=\"{}\"", stop.form())).count(),
+        1,
+        "{html}"
+    );
+    assert!(html.contains(&empty_form(keep)), "{html}");
+    assert!(html.contains(&empty_form(stop)), "{html}");
+}
+
+#[test]
+fn the_gate_asks_before_it_stops_the_setup() {
+    let html = draw(
+        Stage::SeedGate(SeedGate::CancelAsked { fault: None }),
+        with_node(),
+    );
+    assert_stop_question(&html, Control::SeedGateKeepGoing, Control::SeedGateStop);
+    assert!(!html.contains("seed-grid"), "{html}");
+}
+
+#[test]
+fn the_seed_is_shown_as_sixteen_groups_in_the_wide_card() {
+    let html = Run::with_seed_shown(with_node()).html();
+    assert!(
+        opens_with(
+            &html,
+            "<div class=\"seed-stage\"><section class=\"gate gate-600\">"
+        ),
+        "{html}"
+    );
+    assert!(html.contains(&step_line("Step 3 of 5")), "{html}");
+    assert!(html.contains(&title(strings::seed::TITLE)), "{html}");
+    assert_notice(&html, strings::seed::KEEP_OFFLINE);
+    assert!(!html.contains(strings::seed::NEW_SEED.title), "{html}");
+    assert!(html.contains(&body(strings::seed::SHOWN_BODY)), "{html}");
+    assert!(
+        html.contains("<div class=\"seed\"><ol class=\"seed-grid\">"),
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("<li class=\"seed-group\" tabindex=\"0\"")
+            .count(),
+        16,
+        "{html}"
+    );
+    for (number, letter) in (1..=16).zip("abcdefghijklmnop".chars()) {
+        let data = letter.to_string().repeat(4);
+        assert!(
+            html.contains(&format!(
+                "<span class=\"seed-number\" aria-hidden=\"true\">{number}</span><span class=\"seed-chars\" aria-hidden=\"true\">{data}</span>"
+            )),
+            "group {number} in {html}"
+        );
+        // The check letter of the library is not drawn.
+        assert!(
+            !html.contains(&format!("{data}x")),
+            "group {number} in {html}"
+        );
+    }
+    // A screen reader hears each group one character at a time.
+    assert!(
+        html.contains("aria-label=\"Group 1: a, a, a, a\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("aria-label=\"Group 12: letter l, letter l, letter l, letter l\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("aria-label=\"Group 15: letter o, letter o, letter o, letter o\""),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"look-alikes\">{}</p>",
+            strings::seed::LOOK_ALIKES
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<input class=\"checkbox-input\" type=\"checkbox\" name=\"written-down\" value=\"yes\" required=true/>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<span class=\"checkbox-label\">{}</span>",
+            strings::seed::WRITTEN_DOWN
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("ghost", Control::SeedShownCancel, "Cancel setup")),
+        "{html}"
+    );
+    assert!(html.contains(&main_button("Continue")), "{html}");
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::SeedContinue, Control::SeedShownCancel])
+    );
+    assert!(!html.contains(">Back<"), "{html}");
+    assert!(!html.contains("covered"), "{html}");
+    assert_takes_nothing_from_outside(&html);
+}
+
+#[test]
+fn a_seed_after_an_earlier_one_says_that_it_is_new() {
+    for history in [SeedHistory::Discarded, SeedHistory::Interrupted] {
+        let html = Run::with_seed_shown(with_node().seed_history_set(history)).html();
+        assert_notice(&html, strings::seed::NEW_SEED);
+        assert!(!html.contains(strings::seed::KEEP_OFFLINE.title), "{html}");
+    }
+}
+
+#[test]
+fn the_question_over_the_seed_covers_it() {
+    let mut run = Run::with_seed_shown(with_node());
+    assert!(run.press(Control::SeedShownCancel));
+    let html = run.html();
+    assert!(
+        opens_with(&html, "<div class=\"seed-stage covered\">"),
+        "{html}"
+    );
+    assert_stop_question(&html, Control::SeedShownKeepGoing, Control::SeedShownStop);
+    let sheet = sheet();
+    assert!(
+        sheet.contains(".seed-stage.covered {\n  display: none;\n}"),
+        "the covered seed is not drawn"
+    );
+    assert!(
+        sheet.contains(".dialog-layer.opaque {\n  background: var(--bg-rail);\n}"),
+        "the layer over a seed lets nothing through"
+    );
+}
+
+#[test]
+fn the_seed_screen_shows_no_seed_that_was_not_revealed() {
+    // A state alone never brings a seed on screen: only the press of "Show my
+    // seed" does, through the backend.
+    let html = draw(
+        Stage::SeedShown(SeedShown::Shown {
+            group: group(7),
+            new_seed: false,
+        }),
+        with_node(),
+    );
+    assert!(html.contains("<div class=\"seed\"></div>"), "{html}");
+    assert!(!html.contains("seed-chars"), "{html}");
+}
+
+// ---- check your notes ------------------------------------------------------------
+
+#[test]
+fn check_asks_for_one_group_and_warns_before_the_answer() {
+    let html = draw(check(), with_node());
+    assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
+    assert!(html.contains(&title(strings::check::TITLE)), "{html}");
+    assert!(
+        html.contains(&body(
+            "Type group 7 of the seed you wrote down. The seed is not shown again."
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains("<label class=\"field-label\" for=\"field-group-answer\">Group 7</label>"),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<input id=\"field-group-answer\" class=\"field-input secret\" type=\"password\" name=\"group-answer\" placeholder=\"4 characters\" required=true minlength=\"4\" maxlength=\"4\" pattern=\"[0-9A-Za-z]{4}\""
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"field-help\" id=\"help-group-answer\">{}</p>",
+            strings::check::ANSWER_HELP
+        )),
+        "{html}"
+    );
+    assert!(html.contains("aria-label=\"Show group\""), "{html}");
+    assert_notice(&html, strings::check::ONE_TRY);
+    assert!(
+        html.contains(&action(
+            "ghost",
+            Control::CheckStartAgain,
+            "Start again with a new seed"
+        )),
+        "{html}"
+    );
+    assert!(html.contains(&main_button("Check")), "{html}");
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::CheckSubmit, Control::CheckStartAgain])
+    );
+    assert!(!html.contains(">Back<"), "{html}");
+    assert!(!html.contains("seed-grid"), "{html}");
+    assert!(!html.contains("class=\"field error\""), "{html}");
+    assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+}
+
+#[test]
+fn check_marks_an_answer_of_the_wrong_shape_and_shows_the_field_on_request() {
+    let html = draw(
+        Stage::CheckNotes(CheckNotes {
+            group: group(16),
+            malformed: true,
+            reveal: true,
+        }),
+        with_node(),
+    );
+    assert!(html.contains("Type group 16 of the seed"), "{html}");
+    assert!(html.contains(">Group 16</label>"), "{html}");
+    assert!(
+        html.contains("class=\"stack gated\"><div class=\"field error\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"field-input secret\" type=\"text\" name=\"group-answer\""),
+        "{html}"
+    );
+    assert!(html.contains(">Hide</summary>"), "{html}");
+    assert!(html.contains(strings::check::ANSWER_HELP), "{html}");
+    // The wrong answer is not brought back.
+    assert!(!html.contains(" value=\""), "{html}");
+}
+
+#[test]
+fn mismatch_says_the_seed_is_discarded_and_not_which_characters_were_right() {
+    let html = draw(Stage::Mismatch(MismatchStep::Shown), with_node());
+    assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
+    assert!(
+        html.contains(&title(strings::check::MISMATCH_TITLE)),
+        "{html}"
+    );
+    assert_notice(&html, strings::check::MISMATCH);
+    assert!(
+        html.contains(&action("ghost", Control::MismatchCancel, "Cancel setup")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action(
+            "primary",
+            Control::MismatchNewSeed,
+            "Show a new seed"
+        )),
+        "{html}"
+    );
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::MismatchCancel, Control::MismatchNewSeed])
+    );
+    assert!(!html.contains("<input"), "{html}");
+    assert!(!html.contains(">Back<"), "{html}");
+    assert!(!html.contains("role=\"dialog\""), "{html}");
+}
+
+#[test]
+fn mismatch_asks_before_it_stops_the_setup() {
+    let html = draw(Stage::Mismatch(MismatchStep::CancelAsked), with_node());
+    assert_stop_question(&html, Control::MismatchKeepGoing, Control::MismatchStop);
+}
+
+// ---- finishing -------------------------------------------------------------------
+
+#[test]
+fn finishing_says_what_the_backend_does_and_has_no_control() {
+    for (state, sentence) in [
+        (Finishing::Creating, strings::finishing::CREATING),
+        (Finishing::Publishing, strings::finishing::PUBLISHING),
+        (Finishing::Opening, strings::finishing::OPENING),
+    ] {
+        let html = draw(Stage::Finishing(state), with_node());
+        assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
+        assert!(html.contains(&title(strings::finishing::TITLE)), "{html}");
+        assert!(html.contains(&body(sentence)), "{html}");
+        assert!(!html.contains("<button"), "{html}");
+        assert!(!html.contains("<form"), "{html}");
+        assert!(!html.contains("<input"), "{html}");
+    }
+}
+
+#[test]
+fn a_failed_creation_says_why_and_offers_only_what_can_help() {
+    for fault in CREATE_FAULTS {
+        let html = draw(create_failed(fault, false), with_node());
+        assert_notice(&html, strings::finishing::create_fault(fault));
+        // The seed of the attempt is used up, whatever the cause.
+        assert!(
+            html.contains(strings::finishing::SEED_USED_UP.text),
+            "{fault:?}: {html}"
+        );
+        let new_seed = action("primary", Control::FinishingNewSeed, "Show a new seed");
+        assert_eq!(
+            html.contains(&new_seed),
+            can_start_again(fault),
+            "{fault:?}: {html}"
+        );
+        let lower = action(
+            "ghost",
+            Control::FinishingLowerAsk,
+            strings::protect::USE_PASSWORD_ONLY_INSTEAD,
+        );
+        assert_eq!(
+            html.contains(&lower),
+            offers_lower_tier(fault),
+            "{fault:?}: {html}"
+        );
+        // A fault no new seed gets past ends the setup: the one way on is
+        // back to the start.
+        let back = action(
+            "neutral",
+            Control::FinishingBackToStart,
+            strings::finishing::BACK_TO_START,
+        );
+        assert_eq!(
+            html.contains(&back),
+            !can_start_again(fault),
+            "{fault:?}: {html}"
+        );
+        let mut expected = BTreeSet::new();
+        expected.insert(if can_start_again(fault) {
+            Control::FinishingNewSeed.form()
+        } else {
+            Control::FinishingBackToStart.form()
+        });
+        if offers_lower_tier(fault) {
+            expected.insert(Control::FinishingLowerAsk.form());
+        }
+        assert_eq!(forms(&html), expected, "{fault:?}");
+        let cards_expected = if fault == CreateFault::Unclassified {
+            BTreeSet::from(["PS-1820", "PS-1838"])
+        } else {
+            BTreeSet::from(["PS-1838"])
+        };
+        assert_eq!(cards(&html), cards_expected, "{fault:?}");
+        // No second try with the same seed, and no step back to the check.
+        assert!(!html.contains(">Try again<"), "{fault:?}: {html}");
+        assert!(!html.contains(">Back<"), "{fault:?}: {html}");
+        assert!(!html.contains("role=\"dialog\""), "{fault:?}: {html}");
+    }
+    let html = draw(create_failed(CreateFault::Unclassified, false), with_node());
+    assert!(
+        html.contains(&format!(
+            "<span class=\"todo-panel-detail\">{}</span>",
+            strings::MEMORY_MESSAGE.what
+        )),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_failed_creation_asks_before_it_lowers_the_protection() {
+    let html = draw(
+        create_failed(CreateFault::KeyStoreTemporary, true),
+        with_node(),
+    );
+    assert!(html.contains("<div class=\"dialog-layer\">"), "{html}");
+    assert!(html.contains(strings::protect::LOWER_TITLE), "{html}");
+    assert!(html.contains(strings::protect::LOWER_BODY), "{html}");
+    assert!(
+        html.contains(
+            "<button type=\"submit\" class=\"button neutral\" form=\"finishing-lower-cancel\" autofocus=true>Cancel</button>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action(
+            "primary",
+            Control::FinishingLowerConfirm,
+            "Use password only"
+        )),
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("form=\"finishing-lower-cancel\"").count(),
+        3,
+        "{html}"
+    );
+}
+
+#[test]
+fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
+    for fault in PUBLISH_FAULTS {
+        let html = draw(node_fault(fault, NODE, None), created(Tier::SystemLogin));
+        assert!(html.contains(&title(strings::node::TITLE)), "{html}");
+        assert!(html.contains(&body(strings::node::BODY)), "{html}");
+        assert_notice(&html, strings::finishing::publish_fault(fault));
+        assert!(
+            html.contains(
+                "<form id=\"finishing-node-connect\" class=\"stack\"><div class=\"field error\">"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!("initial_value=\"{NODE}\"")),
+            "{html}"
+        );
+        assert!(html.contains(strings::node::ADDRESS_HELP), "{html}");
+        assert!(html.contains(&main_button("Connect")), "{html}");
+        assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeConnect]));
+        assert!(!html.contains("step-line"), "{fault:?}: {html}");
+        assert!(!html.contains(">Back<"), "{fault:?}: {html}");
+        assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+    }
+    let html = draw(
+        node_fault(
+            PublishFault::Unreachable,
+            "typed again",
+            Some(NodeRefusal::Malformed),
+        ),
+        created(Tier::SystemLogin),
+    );
+    assert!(html.contains("initial_value=\"typed again\""), "{html}");
+    assert!(
+        html.contains(strings::node::refusal(NodeRefusal::Malformed)),
+        "{html}"
+    );
+    assert!(!html.contains(strings::node::ADDRESS_HELP), "{html}");
+}
+
+#[test]
+fn a_failed_open_offers_another_try() {
+    for fault in SESSION_FAULTS {
+        let html = draw(
+            Stage::Finishing(Finishing::OpenFailed(fault)),
+            created(Tier::SystemLogin),
+        );
+        assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
+        assert!(html.contains(&title(strings::finishing::TITLE)), "{html}");
+        assert_notice(&html, strings::finishing::session_fault(fault));
+        assert!(
+            html.contains(&action("primary", Control::FinishingRetry, "Try again")),
+            "{html}"
+        );
+        assert_eq!(forms(&html), forms_of(&[Control::FinishingRetry]));
+        assert!(!html.contains(">Back<"), "{html}");
+        // The seed was not used up by an open: nothing says so.
+        assert!(
+            !html.contains(strings::finishing::SEED_USED_UP.title),
+            "{html}"
+        );
+    }
+}
+
+// ---- how people see you ----------------------------------------------------------
+
+#[test]
+fn names_asks_how_people_see_the_person() {
+    let html = draw(names(None, None), opened(Tier::Unrecognised));
+    assert!(html.contains(&step_line("Step 5 of 5")), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<div class=\"head\">{}{}</div>",
+            title(strings::names::TITLE),
+            body(strings::names::BODY)
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains("<form id=\"names-done\" class=\"stack\">"),
+        "{html}"
+    );
+    for (name, label, help) in [
+        (
+            "display-name",
+            "Display name",
+            strings::names::DISPLAY_NAME_HELP,
+        ),
+        ("username", "Username", strings::names::USERNAME_HELP),
+    ] {
+        assert!(
+            html.contains(&format!(
+                "<label class=\"field-label\" for=\"field-{name}\">{label}</label>"
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<input id=\"field-{name}\" class=\"field-input\" type=\"text\" name=\"{name}\" required=true aria-describedby=\"help-{name}\"/>"
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<p class=\"field-help\" id=\"help-{name}\">{help}</p>"
+            )),
+            "{html}"
+        );
+    }
+    assert!(
+        html.contains(&format!(
+            "<p class=\"find-title\">{}</p><p class=\"find-text\">{}</p>",
+            strings::names::FIND_TITLE,
+            strings::names::FIND_TEXT
+        )),
+        "{html}"
+    );
+    for (value, findable, chosen) in [
+        ("not-published", Findability::NotPublished, true),
+        ("full-username", Findability::FullUsernameOnly, false),
+        ("by-name", Findability::ByName, false),
+    ] {
+        assert!(
+            html.contains(&format!(
+                "<input class=\"radio-input\" type=\"radio\" name=\"findable\" value=\"{value}\" initial_checked={chosen}/>"
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<span class=\"radio-title\">{}</span><span class=\"radio-text\">{}</span>",
+                strings::names::find_title(findable),
+                strings::names::find_text(findable).unwrap_or("")
+            )),
+            "{html}"
+        );
+    }
+    assert!(html.contains(&main_button("Done")), "{html}");
+    assert_eq!(forms(&html), forms_of(&[Control::NamesDone]));
+    assert!(!html.contains(">Back<"), "{html}");
+    assert!(!html.contains("class=\"note "), "{html}");
+    assert_marker(&html, "PS-1822");
+    // An inline marker, one line high: with the password-only banner "Done"
+    // stays in view in a window of 1440 by 900; with a fault note as well the
+    // window scrolls to it (measured in WebKit).
+    assert!(
+        html.contains(&format!("title=\"{}\"", strings::FULL_USERNAME.what)),
+        "{html}"
+    );
+    assert!(!html.contains("todo-panel"), "{html}");
+    assert_eq!(cards(&html), BTreeSet::from(["PS-1822", "PS-1838"]));
+    assert_eq!(html.matches("data-card=\"PS-1822\"").count(), 1, "{html}");
+}
+
+#[test]
+fn names_places_each_fault_where_it_belongs() {
+    use strings::names::Placed;
+    for fault in NAMES_FAULTS {
+        let last = entry("Ada", "ada", Findability::FullUsernameOnly);
+        let html = draw(names(Some(fault), Some(last)), opened(Tier::Unrecognised));
+        match strings::names::fault(fault) {
+            Placed::Note(note) => {
+                assert_notice(&html, note);
+                assert!(!html.contains("class=\"field error\""), "{fault:?}: {html}");
+            }
+            Placed::DisplayNameHelp(help) => {
+                assert!(
+                    html.contains(&format!(
+                        "<p class=\"field-help\" id=\"help-display-name\">{help}</p>"
+                    )),
+                    "{fault:?}: {html}"
+                );
+                assert!(
+                    html.contains("class=\"stack\"><div class=\"field error\">"),
+                    "{fault:?}: {html}"
+                );
+                assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
+            }
+            Placed::UsernameHelp(help) => {
+                assert!(
+                    html.contains(&format!(
+                        "<p class=\"field-help\" id=\"help-username\">{help}</p>"
+                    )),
+                    "{fault:?}: {html}"
+                );
+                assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
+                assert!(
+                    html.contains("class=\"stack\"><div class=\"field\">"),
+                    "{fault:?}: {html}"
+                );
+            }
+        }
+        // The reasons a username is not published are not told apart yet.
+        let markers = html.matches("data-card=\"PS-1822\"").count();
+        let expected = if fault == NamesFault::UsernameNotPublished {
+            2
+        } else {
+            1
+        };
+        assert_eq!(markers, expected, "{fault:?}: {html}");
+        assert!(html.contains(&main_button("Done")), "{fault:?}: {html}");
+    }
+    let html = draw(
+        names(Some(NamesFault::UsernameNotPublished), None),
+        opened(Tier::Unrecognised),
+    );
+    assert!(
+        html.contains(&format!(
+            "aria-label=\"Not built yet: {}\"",
+            strings::USERNAME_REFUSALS.what
+        )),
+        "{html}"
+    );
+}
+
+#[test]
+fn names_starts_again_from_what_was_typed_and_chosen() {
+    let last = entry("Ada Lovelace", "ada.l", Findability::ByName);
+    let html = draw(
+        names(Some(NamesFault::Unreachable), Some(last)),
+        opened(Tier::Unrecognised),
+    );
+    assert!(
+        html.contains("name=\"display-name\" initial_value=\"Ada Lovelace\" required=true"),
+        "{html}"
+    );
+    assert!(
+        html.contains("name=\"username\" initial_value=\"ada.l\" required=true"),
+        "{html}"
+    );
+    assert!(
+        html.contains("value=\"not-published\" initial_checked=false/>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("value=\"full-username\" initial_checked=false/>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("value=\"by-name\" initial_checked=true/>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn names_is_off_while_the_backend_publishes() {
+    for progress in [NamesProgress::DisplayName, NamesProgress::Username] {
+        let html = draw(
+            Stage::Names(Names {
+                phase: NamesPhase::Publishing {
+                    progress,
+                    entry: entry("Ada", "ada", Findability::ByName),
+                },
+                published_name: None,
+            }),
+            opened(Tier::Unrecognised),
+        );
+        assert_eq!(
+            html.matches("class=\"field disabled\"").count(),
+            2,
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<button type=\"submit\" class=\"button primary\" disabled=true>Done</button>"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("initial_value=\"Ada\""), "{html}");
+        assert!(
+            html.contains("value=\"by-name\" initial_checked=true/>"),
+            "{html}"
+        );
+        assert!(!html.contains("class=\"note "), "{html}");
+    }
+}
+
+// ---- account ready ---------------------------------------------------------------
+
+#[test]
+fn ready_shows_the_node_the_protection_and_the_account_number() {
+    for tier in TIERS {
+        let html = draw(ready(tier), opened(tier));
+        assert!(
+            html.contains("<div class=\"done-mark\"><svg class=\"icon icon-28\""),
+            "{html}"
+        );
+        // Left aligned, as every screen after the welcome is.
+        assert!(html.contains(&title(strings::ready::TITLE)), "{html}");
+        assert!(html.contains(&body(strings::ready::BODY)), "{html}");
+        assert!(!html.contains("centered"), "{html}");
+        assert!(
+            html.contains(&format!(
+                "<dl class=\"facts\"><div class=\"fact\"><dt class=\"fact-key\">Node</dt><dd class=\"fact-value\">{NODE}</dd></div><div class=\"fact\"><dt class=\"fact-key\">This device is protected by</dt><dd class=\"fact-value\">{}</dd></div></dl>",
+                strings::ready::tier(tier)
+            )),
+            "{html}"
+        );
+        // The number is the text the backend gave, and is spelled for a screen reader.
+        assert!(
+            html.contains(&format!(
+                "<span class=\"code-label\">Your account number</span><div class=\"code-value\" tabindex=\"0\" aria-label=\"three, M, Y, six; zero, A, H, one; K, two, P, nine; Z, Z, seven, Q\"><span aria-hidden=\"true\">{NUMBER}</span></div><p class=\"code-help\">{}</p>",
+                strings::ready::NUMBER_HELP
+            )),
+            "{html}"
+        );
+        // The button opens the app: no marker is left on it.
+        assert!(
+            html.contains(
+                "<button type=\"submit\" class=\"button primary\" form=\"ready-open\">Open Pigeon Swarm</button>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("PS-051"), "{html}");
+        assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+        assert_eq!(forms(&html), forms_of(&[Control::ReadyOpen]));
+        assert!(!html.contains("step-line"), "{html}");
+        assert!(!html.contains(">Back<"), "{html}");
+        assert!(!html.contains("<input"), "{html}");
+    }
+}
+
+#[test]
+fn ready_is_busy_while_the_account_goes_over_to_the_app() {
+    let html = draw(
+        ready_at(Tier::PasswordOnly, ReadyPhase::Opening),
+        opened(Tier::PasswordOnly),
+    );
+    assert!(
+        html.contains(
+            "<button type=\"submit\" class=\"button primary\" form=\"ready-open\" disabled=true>Open Pigeon Swarm</button>"
+        ),
+        "{html}"
+    );
+    assert!(
+        !html.contains(strings::ready::open_fault(OpenAppFault::Unclassified).title),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_hand_over_that_failed_says_why_and_the_button_can_be_pressed_again() {
+    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
+        let html = draw(
+            ready_at(Tier::PasswordOnly, ReadyPhase::Failed(fault)),
+            opened(Tier::PasswordOnly),
+        );
+        assert_notice(&html, strings::ready::open_fault(fault));
+        assert!(
+            html.contains(
+                "<button type=\"submit\" class=\"button primary\" form=\"ready-open\">Open Pigeon Swarm</button>"
+            ),
+            "{html}"
+        );
+    }
+}
+
+// ---- what every state has --------------------------------------------------------
+
+/// The design tells the level of protection on the last screen, beside the
+/// row "This device is protected by"; the names step of the design has no
+/// notice, and at 1440 by 900 its "Done" must stay in view.
+#[test]
+fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
+    let notice = strings::SYSTEM_LOGIN_NOTICE;
+    for (name, stage, session) in every_state() {
+        let html = draw(stage.clone(), session.clone());
+        let shown = matches!(stage, Stage::Ready(_));
+        let expected = shown && session.tier() == Some(Tier::SystemLogin);
+        assert_eq!(html.contains(notice.title), expected, "{name}: {html}");
+        if expected {
+            assert_notice(&html, notice);
+        }
+    }
+}
+
+#[test]
+fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_known() {
+    let banner = strings::PASSWORD_ONLY_BANNER;
+    let mut with_banner = 0;
+    for (name, stage, session) in every_state() {
+        let html = draw(stage, session.clone());
+        let expected = session.tier() == Some(Tier::PasswordOnly);
+        assert_eq!(
+            html.contains("class=\"tier-banner\""),
+            expected,
+            "{name}: {html}"
+        );
+        if expected {
+            with_banner += 1;
+            assert!(
+                html.starts_with(&format!(
+                    "{TOP}<div class=\"tier-banner\"><div class=\"note warn\" role=\"note\">"
+                )),
+                "{name}: {html}"
+            );
+            // The banner is in the top row, above the room of the screen, so
+            // it takes its own height and lies over nothing. The development
+            // notice follows it in the same row.
+            let row = top_row(&html).unwrap_or_default();
+            assert!(row.contains(&words(banner)), "{name}: {html}");
+            assert!(
+                row.contains("</div></div><p class=\"dev-notice\""),
+                "{name}: {html}"
+            );
+            // It has no close control: nothing in it is a button.
+            let end = html.find("<main").unwrap_or_default();
+            assert!(!html[..end].contains("<button"), "{name}: {html}");
+        } else {
+            assert!(
+                html.starts_with(&format!("{TOP}<p class=\"dev-notice\"")),
+                "{name}: {html}"
+            );
+        }
+    }
+    assert!(with_banner > 5, "{with_banner}");
+    // Before the creation no level is known, whatever the person chose.
+    let html = draw(protect_without_key_store(false), with_node());
+    assert!(!html.contains("tier-banner"), "{html}");
+}
+
+#[test]
+fn the_development_notice_is_on_every_screen() {
+    for (name, stage, session) in every_state() {
+        let html = draw(stage, session);
+        assert!(
+            html.contains("<p class=\"dev-notice\" role=\"note\" data-card=\"PS-1838\">"),
+            "{name}: {html}"
+        );
+        assert!(
+            html.contains("<span>Development build, test accounts only</span><span class=\"todo-card\">PS-1838</span></p>"),
+            "{name}: {html}"
+        );
+        // It ends the top row, above the stage, so it never lies over a screen.
+        let row = top_row(&html).unwrap_or_default();
+        assert!(row.contains("<p class=\"dev-notice\""), "{name}: {html}");
+        assert!(
+            screen(&html).is_some_and(|screen| !screen.contains("dev-notice")),
+            "{name}: {html}"
+        );
+        assert!(html.ends_with(FRAME_END), "{name}: {html}");
+        assert_eq!(html.matches("class=\"dev-notice\"").count(), 1, "{name}");
+    }
+}
+
+// ---- layout: what lies where, and what scrolls ---------------------------------
+
+/// The declarations of the rule of the sheet whose selector list is `selector`.
+fn rule(sheet: &str, selector: &str) -> Vec<String> {
+    let body = rule_body(sheet, selector).unwrap_or_else(|| panic!("no rule {selector}"));
+    declarations(&body)
+}
+
+/// Checks that `rule` holds each declaration of `wanted`.
+fn assert_declares(rule: &[String], wanted: &[&str], selector: &str) {
+    for declaration in wanted {
+        assert!(
+            rule.iter().any(|held| held == declaration),
+            "{selector} lacks {declaration:?}: {rule:?}"
+        );
+    }
+}
+
+/// Checks that `rule` sets none of the properties of `properties`.
+fn assert_sets_none(rule: &[String], properties: &[&str], selector: &str) {
+    for property in properties {
+        let prefix = format!("{property}:");
+        assert!(
+            !rule.iter().any(|held| held.starts_with(&prefix)),
+            "{selector} sets {property}: {rule:?}"
+        );
+    }
+}
+
+#[test]
+fn the_dialog_of_every_state_with_a_question_is_inside_the_stage() {
+    let mut pages: Vec<(String, String)> = every_state()
+        .into_iter()
+        .map(|(name, stage, session)| (name, draw(stage, session)))
+        .collect();
+    let mut seed = Run::with_seed_shown(with_node());
+    assert!(seed.press(Control::SeedShownCancel));
+    pages.push(("seed question".to_owned(), seed.html()));
+    let mut with_dialog = 0;
+    for (name, html) in pages {
+        // The top row never holds a dialog, so a dialog never covers it.
+        let row = top_row(&html).unwrap_or_else(|| panic!("{name}: no top row in {html}"));
+        assert!(!row.contains("dialog"), "{name}: {html}");
+        if html.contains("class=\"dialog-layer") {
+            with_dialog += 1;
+            // The layer is drawn in the window of the stage, before the frame ends.
+            let screen = screen(&html).unwrap_or_default();
+            assert!(screen.contains("class=\"dialog-layer"), "{name}: {html}");
+            assert!(html.ends_with(FRAME_END), "{name}: {html}");
+        }
+    }
+    assert!(with_dialog > 1, "{with_dialog}");
+}
+
+#[test]
+fn only_the_window_scrolls_and_nothing_is_fixed_to_the_window() {
+    let sheet = sheet();
+    assert!(
+        !sheet.contains("position: fixed"),
+        "a fixed box lies over the screen"
+    );
+    assert!(
+        !sheet.contains("position: sticky"),
+        "a sticky box lies over the screen"
+    );
+    assert_declares(
+        &rule(&sheet, ".flow"),
+        &["height: 100vh", "flex-direction: column"],
+        ".flow",
+    );
+    assert_declares(
+        &rule(&sheet, ".stage"),
+        &["position: relative", "flex: 1", "min-height: 0"],
+        ".stage",
+    );
+    assert_declares(
+        &rule(&sheet, ".window"),
+        &["flex: 1", "min-height: 0", "overflow-y: auto"],
+        ".window",
+    );
+    // The window has no position, so a dialog layer inside it is placed in the
+    // stage: it neither scrolls with the screen nor is cut by it.
+    assert_sets_none(&rule(&sheet, ".window"), &["position"], ".window");
+}
+
+/// The webview scrolls a control that takes the focus only when none of it
+/// shows. With room at both ends of the scroll box, a field the top row half
+/// hides at 200 percent text is scrolled in whole when Tab reaches it
+/// (measured in a web view of the system at 960 by 640 and 1440 by 900).
+#[test]
+fn a_control_that_takes_the_focus_is_scrolled_in_whole() {
+    let sheet = sheet();
+    assert_declares(
+        &rule(&sheet, ".window"),
+        &["padding: 24px", "scroll-padding-block: 24px"],
+        ".window",
+    );
+}
+
+#[test]
+fn the_top_row_lies_over_nothing() {
+    let sheet = sheet();
+    let row = rule(&sheet, ".top-row");
+    assert_declares(&row, &["flex: none", "flex-wrap: wrap"], ".top-row");
+    assert_sets_none(&row, &["position", "z-index"], ".top-row");
+    for selector in [".tier-banner", ".dev-notice"] {
+        assert_sets_none(&rule(&sheet, selector), &["position", "z-index"], selector);
+    }
+    // The development notice takes no click.
+    assert_declares(
+        &rule(&sheet, ".dev-notice"),
+        &["pointer-events: none"],
+        ".dev-notice",
+    );
+    // The old bottom row is gone with its rule.
+    assert!(rule_body(&sheet, ".dev-strip").is_none(), "{sheet}");
+}
+
+#[test]
+fn a_dialog_scrolls_inside_the_stage_and_is_centred_safely() {
+    let sheet = sheet();
+    let layer = rule(&sheet, ".dialog-layer");
+    assert_declares(
+        &layer,
+        &["position: absolute", "inset: 0", "overflow-y: auto"],
+        ".dialog-layer",
+    );
+    // Centring by alignment cuts the top of a dialog taller than the stage.
+    for unsafe_centring in ["align-items: center", "justify-content: center"] {
+        assert!(
+            !layer.iter().any(|held| held == unsafe_centring),
+            "{layer:?}"
+        );
+    }
+    // The layer, not the backdrop, carries the scrim: it stays dim at any
+    // scroll position.
+    assert_declares(&layer, &["background: var(--bg-scrim)"], ".dialog-layer");
+    assert_declares(&rule(&sheet, ".dialog"), &["margin: auto"], ".dialog");
+    assert_declares(
+        &rule(&sheet, ".dialog-layer.opaque"),
+        &["background: var(--bg-rail)"],
+        ".dialog-layer.opaque",
+    );
+}
+
+#[test]
+fn a_choice_control_covers_its_card() {
+    // Focus brings the native control into view: covering the card, it brings
+    // the whole card.
+    let selector = ".radio-input, .checkbox-input";
+    assert_declares(
+        &rule(&sheet(), selector),
+        &[
+            "position: absolute",
+            "inset: 0",
+            "width: 100%",
+            "height: 100%",
+            "opacity: 0",
+            "pointer-events: none",
+        ],
+        selector,
+    );
+}
+
+#[test]
+fn the_cards_centre_safely_in_the_window() {
+    // Auto margins centre while there is room, and start a taller card at the
+    // top, reachable by scrolling. Centring by alignment would cut its top.
+    let sheet = sheet();
+    let selector = ".window > .gate, .window > .seed-stage";
+    assert_declares(&rule(&sheet, selector), &["margin: auto"], selector);
+    assert_sets_none(
+        &rule(&sheet, ".window"),
+        &["align-items", "justify-content"],
+        ".window",
+    );
+}
+
+#[test]
+fn every_state_takes_nothing_from_outside_and_carries_no_style_attribute() {
+    for (name, stage, session) in every_state() {
+        let html = draw(stage, session);
+        assert_takes_nothing_from_outside(&html);
+        assert!(!html.contains("style="), "{name}: {html}");
+        assert!(!html.contains("<script"), "{name}: {html}");
+        assert!(!html.contains("href="), "{name}: {html}");
+        // The one picture is the logo of the welcome screen.
+        let pictures = html.matches("src=").count();
+        assert!(pictures <= 1, "{name}: {html}");
+        if pictures == 1 {
+            assert!(html.contains("src=\"/logo.png\""), "{name}: {html}");
+        }
+    }
+}
+
+#[test]
+fn every_class_a_screen_draws_has_a_rule_in_the_style_sheet() {
+    let sheet = sheet();
+    let mut classes = BTreeSet::new();
+    for (_, stage, session) in every_state() {
+        classes.extend(classes_of(&draw(stage, session)));
+    }
+    let mut seed = Run::with_seed_shown(with_node());
+    classes.extend(classes_of(&seed.html()));
+    assert!(seed.press(Control::SeedShownCancel));
+    classes.extend(classes_of(&seed.html()));
+    assert!(classes.len() > 60, "{classes:?}");
+    for class in classes {
+        assert!(has_rule_for(&sheet, &class), "no rule for .{class}");
+    }
+}
+
+#[test]
+fn every_marker_of_a_state_names_the_card_of_its_part() {
+    for (name, stage, session) in every_state() {
+        let html = draw(stage.clone(), session);
+        let mut expected: BTreeSet<&str> = match &stage {
+            Stage::Welcome(Welcome::Refused(StartRefusal::ProfileExists)) => {
+                BTreeSet::from(["PS-1818"])
+            }
+            Stage::ExistingAccount => BTreeSet::from(["PS-053", "PS-1819"]),
+            Stage::Node(_) => BTreeSet::from(["PS-1821", "PS-1813", "PS-1837"]),
+            Stage::Protect(_) => BTreeSet::from(["PS-294", "PS-1820"]),
+            Stage::Finishing(Finishing::CreateFailed {
+                fault: CreateFault::Unclassified,
+                ..
+            }) => BTreeSet::from(["PS-1820"]),
+            Stage::Names(_) => BTreeSet::from(["PS-1822"]),
+            Stage::Welcome(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Ready(_) => BTreeSet::new(),
+        };
+        expected.insert("PS-1838");
+        assert_eq!(cards(&html), expected, "{name}");
+        // A marker shows the id of its card as text, beside "Not built yet".
+        for card in expected {
+            assert!(
+                html.contains(&format!("<span class=\"todo-card\">{card}</span>")),
+                "{name}: {card}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
+    for (name, stage, session) in every_state() {
+        let html = draw(stage.clone(), session);
+        let expected = match stage {
+            Stage::Node(_) => Some("Step 1 of 5"),
+            Stage::Protect(_) => Some("Step 2 of 5"),
+            Stage::SeedGate(_) | Stage::SeedShown(_) => Some("Step 3 of 5"),
+            // A failed publication shows the node step again, outside the count.
+            Stage::Finishing(Finishing::NodeFault { .. })
+            | Stage::Welcome(_)
+            | Stage::ExistingAccount
+            | Stage::Ready(_) => None,
+            Stage::CheckNotes(_) | Stage::Mismatch(_) | Stage::Finishing(_) => Some("Step 4 of 5"),
+            Stage::Names(_) => Some("Step 5 of 5"),
+        };
+        match expected {
+            Some(text) => assert!(html.contains(&step_line(text)), "{name}: {html}"),
+            None => assert!(!html.contains("step-line"), "{name}: {html}"),
+        }
+    }
+}
+
+#[test]
+fn no_screen_from_the_seed_on_has_a_way_back() {
+    for (name, stage, session) in every_state() {
+        let html = draw(stage.clone(), session);
+        let back = html.contains(">Back</button>");
+        let expected = match stage {
+            Stage::Protect(Protect::Editing(form)) => !form.offers_lower_tier(),
+            Stage::ExistingAccount | Stage::Node(_) | Stage::Protect(Protect::Checking) => true,
+            Stage::Welcome(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Names(_)
+            | Stage::Ready(_) => false,
+        };
+        assert_eq!(back, expected, "{name}: {html}");
+    }
+}
+
+#[test]
+fn every_control_is_drawn_by_some_state_with_a_form_of_its_own() {
+    let mut drawn = BTreeSet::new();
+    for (name, stage, session) in every_state() {
+        let html = draw(stage, session);
+        let ids = forms(&html);
+        // No two forms of a screen share an id.
+        assert_eq!(
+            ids.len(),
+            html.matches("<form id=\"").count(),
+            "{name}: {html}"
+        );
+        // Every button names a form of the screen, or sits inside one.
+        for form in html
+            .split(" form=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+        {
+            assert!(ids.contains(form), "{name}: no form {form} in {html}");
+        }
+        drawn.extend(ids.into_iter().map(str::to_owned));
+    }
+    let expected: BTreeSet<String> = Control::ALL
+        .iter()
+        .map(|control| control.form().to_owned())
+        .collect();
+    assert_eq!(drawn, expected);
+    assert_eq!(
+        expected.len(),
+        Control::ALL.len(),
+        "two controls share a form id"
+    );
+}

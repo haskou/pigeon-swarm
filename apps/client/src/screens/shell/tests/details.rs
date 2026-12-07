@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The details of a contact in a page: the verdict the library stores, the
+//! note of keys that changed, the comparison, and the markers of the actions
+//! the library has no call for.
+
+use std::collections::BTreeSet;
+
+use super::{Run, open_with};
+use crate::components::icon::IconName;
+use crate::model::shell::strings::trust;
+use crate::model::shell::{Check, Details, Main, Number, Shell};
+use crate::port::chat::{ContactLine, NumberFault, Trust, TypedNumber};
+use crate::port::doubles::chat::{ChatCall, contact, key, me, number};
+use crate::screens::shell::handlers::{FieldForm, ShellControl};
+
+/// The cards of the markers on the page.
+fn cards(html: &str) -> BTreeSet<&str> {
+    html.split("data-card=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+/// "Ada" with `trust`.
+fn ada(trust: Trust) -> ContactLine {
+    ContactLine {
+        trust,
+        ..contact(1, "Ada")
+    }
+}
+
+/// The details of "Ada" with `trust`, `number` and `check`.
+fn details(trust: Trust, number: Number, check: Check) -> Shell {
+    Shell {
+        main: Main::Contact(Details {
+            account: key(1),
+            number,
+            check,
+        }),
+        ..open_with(me("Sam", "sam"), vec![ada(trust)], 0)
+    }
+}
+
+#[test]
+fn the_details_show_the_verdict_the_library_stores() {
+    for trust_state in [
+        Trust::Verified,
+        Trust::NotVerified,
+        Trust::KeysChangedVerified,
+        Trust::KeysChangedNotVerified,
+    ] {
+        let html = Run::at(details(trust_state, Number::Hidden, Check::Idle)).html();
+        let (_, label) = trust::verdict(trust_state);
+        assert!(
+            html.contains(&format!(">{label}</span>")),
+            "{trust_state:?}: {html}"
+        );
+        assert!(
+            html.contains("<h2 class=\"details-name\"><bdi>Ada</bdi></h2>"),
+            "{html}"
+        );
+        // Ada (key 1) in her colour, #2c5389 by usercolor.py.
+        assert!(
+            html.contains("<header class=\"details-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#2c5389;\">A</span>"),
+            "{html}"
+        );
+        assert_eq!(
+            html.contains("Verified by you"),
+            trust_state == Trust::Verified,
+            "{trust_state:?}"
+        );
+    }
+}
+
+#[test]
+fn keys_that_changed_have_their_note_with_the_name_isolated() {
+    let html = Run::at(details(
+        Trust::KeysChangedVerified,
+        Number::Hidden,
+        Check::Idle,
+    ))
+    .html();
+    assert!(html.contains("class=\"note danger\""), "{html}");
+    assert!(
+        html.contains("<bdi>Ada</bdi>’s key may have been stolen or broken"),
+        "{html}"
+    );
+    assert!(html.contains("Sending is paused."), "{html}");
+    let html = Run::at(details(
+        Trust::KeysChangedNotVerified,
+        Number::Hidden,
+        Check::Idle,
+    ))
+    .html();
+    assert!(html.contains("class=\"note warn\""), "{html}");
+    assert!(html.contains("You can still write"), "{html}");
+    let html = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle)).html();
+    assert!(!html.contains("stolen or broken"), "{html}");
+}
+
+#[test]
+fn rename_block_and_delete_are_markers_that_do_nothing() {
+    let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
+    let html = run.html();
+    for card in ["PS-1824", "PS-504", "PS-1794"] {
+        assert!(cards(&html).contains(card), "{card}: {html}");
+    }
+    assert!(!cards(&html).contains("PS-1792"), "{html}");
+    assert!(html.contains("Rename <bdi>Ada</bdi>"), "{html}");
+    for control in [
+        ShellControl::Rename,
+        ShellControl::Block,
+        ShellControl::Delete,
+    ] {
+        let (html, model, calls) = (run.html(), run.model(), run.chat.calls());
+        assert!(run.press(control), "{control:?}");
+        assert_eq!(run.html(), html, "{control:?}");
+        assert_eq!(run.model(), model, "{control:?}");
+        assert_eq!(run.chat.calls(), calls, "{control:?}");
+    }
+}
+
+#[test]
+fn send_a_message_opens_the_conversation_and_reads_its_newest_page() {
+    let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
+    assert!(run.press(ShellControl::SendMessage));
+    let Main::Conversation(chat) = run.model().main else {
+        panic!("a conversation: {:?}", run.model().main);
+    };
+    assert_eq!(chat.with, key(1));
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::Page(key(1), None)]
+    );
+}
+
+#[test]
+fn verify_computes_the_number_and_the_library_compares_it() {
+    let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
+    assert!(
+        run.html().contains("Verify <bdi>Ada</bdi>"),
+        "{}",
+        run.html()
+    );
+    assert!(run.press(ShellControl::Compare));
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::SafetyNumber(key(1))]
+    );
+    let html = run.html();
+    assert!(html.contains(trust::YOUR_SCREEN), "{html}");
+    for group in number().groups() {
+        assert!(html.contains(&format!(">{group}</span>")), "{html}");
+    }
+    let form = FieldForm::Number;
+    assert!(run.page.submit(form.form(), &[(form.field(), "00000")]));
+    assert!(run.chat.calls().contains(&ChatCall::Verify(
+        key(1),
+        TypedNumber::new("00000".to_owned())
+    )));
+    assert!(run.chat.calls().contains(&ChatCall::Contacts));
+}
+
+#[test]
+fn a_number_that_could_not_be_computed_says_why() {
+    let html = Run::at(details(
+        Trust::NotVerified,
+        Number::Failed(NumberFault::NotAContact),
+        Check::Typing,
+    ))
+    .html();
+    assert!(
+        html.contains("<bdi>Ada</bdi> is not in your contacts."),
+        "{html}"
+    );
+    let html = Run::at(details(Trust::NotVerified, Number::Loading, Check::Typing)).html();
+    assert!(html.contains(trust::NUMBER_LOADING), "{html}");
+}
+
+#[test]
+fn not_now_closes_the_comparison() {
+    let mut run = Run::at(details(
+        Trust::NotVerified,
+        Number::Shown(number()),
+        Check::Typing,
+    ));
+    assert!(run.html().contains("<form id=\"shell-number\""));
+    assert!(run.press(ShellControl::NotNow));
+    assert!(!run.html().contains("<form id=\"shell-number\""));
+}
+
+#[test]
+fn a_verified_contact_offers_no_verify_but_its_number() {
+    let html = Run::at(details(Trust::Verified, Number::Hidden, Check::Idle)).html();
+    assert!(!html.contains("Verify <bdi>"), "{html}");
+    assert!(html.contains("Safety number"), "{html}");
+}
+
+#[test]
+fn a_warn_verdict_carries_the_alert_icon_and_verified_none() {
+    let alert = format!("<path d=\"{}\"></path></svg>", IconName::Alert.path());
+    for trust_state in [
+        Trust::NotVerified,
+        Trust::KeysChangedVerified,
+        Trust::KeysChangedNotVerified,
+    ] {
+        let html = Run::at(details(trust_state, Number::Hidden, Check::Idle)).html();
+        let (_, label) = trust::verdict(trust_state);
+        assert!(
+            html.contains(&format!("<span class=\"chip warn\"><svg class=\"icon icon-13\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">{alert}{label}</span>")),
+            "{trust_state:?}: {html}"
+        );
+    }
+    let html = Run::at(details(Trust::Verified, Number::Hidden, Check::Idle)).html();
+    assert!(
+        html.contains("<span class=\"chip ok\">Verified by you</span>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn keys_and_devices_is_a_marked_row_that_does_nothing() {
+    let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
+    let html = run.html();
+    assert!(html.contains(">Keys and devices</span>"), "{html}");
+    assert!(
+        html.contains("data-card=\"PS-1824\"") && html.contains("Keys and devices of a contact"),
+        "{html}"
+    );
+    let (html, model, calls) = (run.html(), run.model(), run.chat.calls());
+    assert!(run.press(ShellControl::KeysDevices));
+    assert_eq!(run.html(), html);
+    assert_eq!(run.model(), model);
+    assert_eq!(run.chat.calls(), calls);
+}

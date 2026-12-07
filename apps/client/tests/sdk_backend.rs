@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The real backend of the first-run flow, on the account library and a
+//! profile folder of its own.
+//!
+//! Nothing here is a double: every seed is made by the library, every profile
+//! is a real profile in a temporary folder, and every answer is the typed
+//! state the window would show. No test needs a node; the one publication is
+//! sent to a port of this computer that nothing listens on.
+//!
+//! The tests that open a profile fail with the `TargetRefused` state on a
+//! target the platform gate does not admit.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::Thread;
+
+use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
+use pigeon_client::port::first_run::{
+    CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
+    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, ProfileStart, ProtectRefusal,
+    PublishFault, SeedFault, SessionFault, Tier, UsernameText,
+};
+use pigeon_client::secret::SecretText;
+
+/// A node address with the form the library accepts. Nothing listens on its
+/// port.
+const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// The password of the profiles these tests make.
+const PASSWORD: &str = "four random words typed here";
+
+/// Wakes the thread that waits for a future.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs `future` to its end on this thread, as the UI runtime does in the
+/// window.
+fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::park();
+    }
+}
+
+/// A backend for the profile folder `dir`.
+fn start(dir: &Path) -> SdkFirstRunBackend {
+    match SdkFirstRunBackend::start(dir.to_path_buf()) {
+        Ok(backend) => backend,
+        Err(error) => panic!("the backend does not start: {error}"),
+    }
+}
+
+/// A new, empty folder that is removed when the test ends.
+fn folder() -> tempfile::TempDir {
+    match tempfile::tempdir() {
+        Ok(dir) => dir,
+        Err(error) => panic!("no temporary folder: {error}"),
+    }
+}
+
+/// The names of what `dir` holds.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
+)]
+fn entries(dir: &Path) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        panic!("the folder cannot be read");
+    };
+    let mut names: Vec<String> = read
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// What one display of a seed gave: the sixteen groups as shown, and the
+/// group the backend asks back.
+struct Shown {
+    groups: Vec<String>,
+    asked: GroupAsked,
+    displays: usize,
+}
+
+impl Shown {
+    /// The text of the asked group, as the person reads it from the notes.
+    fn right_answer(&self) -> SecretText {
+        let index = usize::from(self.asked.number()) - 1;
+        SecretText::from_field(self.groups[index].clone())
+    }
+
+    /// Four characters that are not the asked group.
+    fn wrong_answer(&self) -> SecretText {
+        let index = usize::from(self.asked.number()) - 1;
+        let right = &self.groups[index];
+        let first = if right.starts_with('a') { 'b' } else { 'a' };
+        let wrong: String = std::iter::once(first)
+            .chain(right.chars().skip(1))
+            .collect();
+        SecretText::from_field(wrong)
+    }
+}
+
+/// Asks `backend` for a new seed and keeps what it showed.
+fn reveal(backend: &SdkFirstRunBackend) -> Shown {
+    let mut groups = Vec::new();
+    let mut displays = 0;
+    let asked = backend.reveal_seed(&mut |sheet| {
+        displays += 1;
+        groups = sheet.groups().map(|group| group.data.to_owned()).collect();
+    });
+    match asked {
+        Ok(asked) => Shown {
+            groups,
+            asked,
+            displays,
+        },
+        Err(fault) => panic!("no seed was shown: {fault:?}"),
+    }
+}
+
+/// Sets the password as the window does: with the selection of the library
+/// first, and with the lower level only after the key store could not answer.
+/// Gives the choice that passed.
+fn protect(backend: &SdkFirstRunBackend) -> LowerTierChoice {
+    let password = || SecretText::from_field(PASSWORD.to_owned());
+    let first = LowerTierChoice::FollowSelection;
+    match block_on(backend.set_password(password(), first)) {
+        Ok(()) => first,
+        Err(ProtectRefusal::KeyStoreTemporary) => {
+            let lower = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+            assert_eq!(block_on(backend.set_password(password(), lower)), Ok(()));
+            lower
+        }
+        Err(refusal) => panic!("the password step answered {refusal:?}"),
+    }
+}
+
+/// Checks that `number` has the form of an account number as the account
+/// library writes it: four groups of four symbols, upper case, with one space
+/// between two groups, 19 characters in all. The symbols are digits and the
+/// letters of the alphabet of the library, which has no `I`, `L`, `O` or `U`.
+fn assert_account_number_form(number: &str) {
+    const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let groups: Vec<&str> = number.split(' ').collect();
+    assert_eq!(number.len(), 19, "the length of the number");
+    assert_eq!(groups.len(), 4, "the groups of the number");
+    for group in groups {
+        assert_eq!(group.len(), 4, "the length of a group");
+        assert!(
+            group.chars().all(|symbol| ALPHABET.contains(symbol)),
+            "a symbol outside the alphabet"
+        );
+    }
+}
+
+#[test]
+fn starting_and_stopping_the_backend_touches_no_file() {
+    let dir = folder();
+    start(dir.path()).shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_reported_and_not_made() {
+    let dir = folder();
+    let missing = dir.path().join("not-made");
+    let backend = start(&missing);
+    assert_eq!(
+        block_on(backend.profile_start()),
+        ProfileStart::FolderMissing
+    );
+    backend.shut_down();
+    assert!(!missing.exists());
+}
+
+#[test]
+fn an_empty_folder_can_take_a_new_account_and_the_question_writes_nothing() {
+    let dir = folder();
+    let backend = start(dir.path());
+    assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_node_address_is_accepted_as_typed_without_the_space_around_it() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let plain = backend.check_node_address(NODE);
+    assert_eq!(plain.as_ref().map(NodeAddress::text), Ok(NODE));
+    let padded = backend.check_node_address(&format!("  {NODE}\n"));
+    assert_eq!(padded, plain);
+    backend.shut_down();
+}
+
+#[test]
+fn a_text_that_is_no_node_address_is_refused() {
+    let dir = folder();
+    let backend = start(dir.path());
+    for typed in [
+        "",
+        "   ",
+        "not an address",
+        "https://example.org",
+        "/ip4/127.0.0.1/tcp/1",
+        "/ip4/127.0.0.1/tcp/1/p2p/not-a-peer-id",
+    ] {
+        assert_eq!(
+            backend.check_node_address(typed),
+            Err(NodeRefusal::Malformed),
+            "{typed:?}"
+        );
+    }
+    backend.shut_down();
+}
+
+#[test]
+fn a_seed_is_shown_once_as_sixteen_groups_and_one_of_them_is_asked_back() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    assert_eq!(shown.displays, 1);
+    assert_eq!(shown.groups.len(), 16);
+    for group in &shown.groups {
+        assert_eq!(group.len(), 4);
+        assert!(
+            group
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        );
+    }
+    assert!((1..=16).contains(&shown.asked.number()));
+    backend.shut_down();
+    // A seed alone is no account: nothing is on disk.
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn the_asked_group_typed_back_matches() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn a_wrong_group_is_a_mismatch_and_the_seed_is_gone() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.wrong_answer()),
+        Ok(GroupCheck::Mismatch)
+    );
+    // Not even the right group brings that seed back.
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Err(SeedFault::NoSeed)
+    );
+    assert_eq!(
+        block_on(backend.create_profile(LowerTierChoice::FollowSelection)),
+        Err(CreateFault::NotConfirmed)
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn a_check_without_a_seed_is_refused() {
+    let dir = folder();
+    let backend = start(dir.path());
+    assert_eq!(
+        backend.confirm_group(SecretText::from_field("abcd".to_owned())),
+        Err(SeedFault::NoSeed)
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn a_second_reveal_is_a_new_seed_and_the_first_one_is_gone() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let first = reveal(&backend);
+    let second = reveal(&backend);
+    assert_eq!(second.displays, 1);
+    assert_ne!(first.groups, second.groups);
+    assert_eq!(
+        backend.confirm_group(second.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn a_dropped_seed_cannot_be_confirmed_or_made_into_an_account() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    backend.discard_seed();
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Err(SeedFault::NoSeed)
+    );
+    // Also after its group matched.
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    backend.discard_seed();
+    assert_eq!(
+        block_on(backend.create_profile(LowerTierChoice::FollowSelection)),
+        Err(CreateFault::NotConfirmed)
+    );
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_cancelled_setup_holds_no_seed() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    block_on(backend.cancel());
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Err(SeedFault::NoSeed)
+    );
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    block_on(backend.cancel());
+    assert_eq!(
+        block_on(backend.create_profile(LowerTierChoice::FollowSelection)),
+        Err(CreateFault::NotConfirmed)
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn no_account_is_made_without_a_matched_group() {
+    let dir = folder();
+    let backend = start(dir.path());
+    assert_eq!(
+        block_on(backend.create_profile(LowerTierChoice::FollowSelection)),
+        Err(CreateFault::NotConfirmed)
+    );
+    // A shown seed that was not checked is not enough.
+    let _shown = reveal(&backend);
+    assert_eq!(
+        block_on(backend.create_profile(LowerTierChoice::PasswordOnlyIfStoreCannotAnswer)),
+        Err(CreateFault::NotConfirmed)
+    );
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_step_whose_earlier_step_did_not_happen_gives_the_generic_state_and_no_guess() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let node = match backend.check_node_address(NODE) {
+        Ok(node) => node,
+        Err(refusal) => panic!("the address was refused: {refusal:?}"),
+    };
+    assert_eq!(
+        block_on(backend.publish(&node)),
+        Err(PublishFault::Unclassified)
+    );
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    assert_eq!(
+        block_on(backend.publish_display_name(&DisplayName::typed("Sam".to_owned()))),
+        Err(NamesFault::Unclassified)
+    );
+    assert_eq!(
+        block_on(backend.publish_username(
+            &UsernameText::typed("sam".to_owned()),
+            Findability::FullUsernameOnly
+        )),
+        Err(NamesFault::Unclassified)
+    );
+    block_on(backend.close_session());
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_password_is_checked_before_any_seed_and_the_check_makes_no_profile() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let _choice = protect(&backend);
+    assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
+    backend.shut_down();
+    assert!(!dir.path().join(PROFILE_DATABASE_FILE).exists());
+}
+
+#[test]
+fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let choice = protect(&backend);
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    let created = block_on(backend.create_profile(choice));
+    assert!(
+        matches!(created, Ok(Tier::SystemLogin | Tier::PasswordOnly)),
+        "{created:?}"
+    );
+    assert!(dir.path().join(PROFILE_DATABASE_FILE).exists());
+    // The seed is used up: a second creation has nothing to make.
+    assert_eq!(
+        block_on(backend.create_profile(choice)),
+        Err(CreateFault::NotConfirmed)
+    );
+    // Nothing listens on the port of the address: a typed state, no guess.
+    let node = match backend.check_node_address(NODE) {
+        Ok(node) => node,
+        Err(refusal) => panic!("the address was refused: {refusal:?}"),
+    };
+    assert_eq!(
+        block_on(backend.publish(&node)),
+        Err(PublishFault::Unreachable)
+    );
+    // The account opens with the password the backend kept, and has a number.
+    let number = match block_on(backend.open_session()) {
+        Ok(number) => number,
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    };
+    assert_account_number_form(number.text());
+    block_on(backend.close_session());
+    backend.shut_down();
+
+    // The folder is taken now, for this backend and for a new one.
+    let later = start(dir.path());
+    assert_eq!(block_on(later.profile_start()), ProfileStart::ProfileExists);
+    let again = SecretText::from_field(PASSWORD.to_owned());
+    assert_eq!(
+        block_on(later.set_password(again, LowerTierChoice::FollowSelection)),
+        Err(ProtectRefusal::ProfileExists)
+    );
+    later.shut_down();
+}
+
+/// A creation that stopped after its key file and before its database was
+/// moved into place made no profile: the folder reads as fresh, so the next
+/// "Create a new account" makes the account (and clears what the stopped one
+/// left) instead of refusing a folder that holds no account.
+#[test]
+fn a_creation_that_stopped_before_its_database_was_in_place_leaves_a_fresh_folder() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let choice = protect(&backend);
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    assert!(block_on(backend.create_profile(choice)).is_ok());
+    backend.shut_down();
+    put_the_database_back_to_its_staging_name(dir.path());
+
+    let later = start(dir.path());
+    assert_eq!(block_on(later.profile_start()), ProfileStart::Fresh);
+    let choice = protect(&later);
+    let shown = reveal(&later);
+    assert_eq!(
+        later.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    assert!(block_on(later.create_profile(choice)).is_ok());
+    later.shut_down();
+    assert!(dir.path().join(PROFILE_DATABASE_FILE).exists());
+    assert!(
+        !dir.path()
+            .join(format!("{PROFILE_DATABASE_FILE}.creating"))
+            .exists(),
+        "the staging database of the stopped creation is gone"
+    );
+}
+
+/// Leaves in `dir` what a creation that stopped before its rename leaves: the
+/// key file beside the staging database of its own creation.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test makes the state a stopped creation leaves; the client itself moves no file (clippy.toml)"
+)]
+fn put_the_database_back_to_its_staging_name(dir: &Path) {
+    let database = dir.join(PROFILE_DATABASE_FILE);
+    let staging = dir.join(format!("{PROFILE_DATABASE_FILE}.creating"));
+    if let Err(error) = std::fs::rename(&database, &staging) {
+        panic!("the database does not move to its staging name: {error}");
+    }
+}

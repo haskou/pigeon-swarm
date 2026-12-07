@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The shell: the app after the first run.
+//!
+//! [`ShellScreen`] is its root. It owns the shell model and starts two tasks
+//! when it is first drawn: the driver of the open of the account, and the
+//! pump that hands every event of the chat runtime to the model. Both belong
+//! to the root, so they outlive every view under it, and they end with the
+//! page: when the window closes, the page drops, and with it the chat
+//! backend, whose drop stops the runtime and closes the account.
+//!
+//! Every control is the submit button of a form; four forms carry one text
+//! field each (the search, the pasted card, the typed number, the composer). The page
+//! listens for `submit`, and for `copy` on the own card, which carries no
+//! data. A view draws the state it is handed and says which control was
+//! pressed or which form was sent; the handler runs in the root.
+
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+
+use crate::components::action::ActionForm;
+use crate::components::banner::TierBanner;
+use crate::components::marker::DevBuildNotice;
+use crate::components::rail::Rail;
+use crate::components::user_colour::UserColour;
+use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
+use crate::model::shell::strings as text;
+use crate::model::shell::{Link, Main, Shell, ShellEffect};
+use crate::port::chat::ChatBackend;
+use crate::port::first_run::Tier;
+use crate::shell_driver;
+
+pub mod add_modal;
+pub mod card_column;
+pub mod compare;
+pub mod conversation;
+pub mod details;
+pub mod forms;
+pub mod handlers;
+pub mod home;
+pub mod notices;
+pub mod parts;
+pub mod side;
+pub mod who_is_this;
+
+#[cfg(test)]
+mod tests;
+
+use handlers::{FieldForm, ShellControl};
+
+/// The chat backend, as a value of the root context. Only the shell takes it
+/// from there. It cannot be printed.
+#[derive(Clone)]
+pub struct ChatHandle(pub Rc<dyn ChatBackend>);
+
+/// The id of the root element of the shell.
+pub const SHELL_ROOT: &str = "shell";
+
+/// The way from a control to the root of the shell: two callbacks, no state.
+#[derive(Clone, Copy)]
+pub(crate) struct Desk {
+    /// A control was pressed.
+    press: Callback<ShellControl>,
+    /// A form with a field was sent: which one, and its data.
+    submit: Callback<(FieldForm, Rc<FormData>)>,
+}
+
+impl Desk {
+    /// The press of `control`.
+    pub(crate) fn press(self, control: ShellControl) {
+        self.press.call(control);
+    }
+
+    /// The submit of the form `form`. The page never navigates.
+    pub(crate) fn submit(self, form: FieldForm, event: &FormEvent) {
+        event.prevent_default();
+        self.submit.call((form, event.data()));
+    }
+}
+
+/// The empty form of a control with a fixed form id. Its button sits anywhere
+/// on the screen and names this form.
+#[component]
+pub(crate) fn Fixed(control: ShellControl) -> Element {
+    let desk = use_context::<Desk>();
+    let Some(id) = control.form() else {
+        return rsx! {};
+    };
+    rsx! {
+        ActionForm { id, onsubmit: move |_| desk.press(control) }
+    }
+}
+
+/// Runs `effect`, and what follows it, as a task of the scope that calls
+/// this: the root of the shell.
+fn perform(mut shell: Signal<Shell>, backend: &Rc<dyn ChatBackend>, effect: ShellEffect) {
+    if effect == ShellEffect::None {
+        return;
+    }
+    spawn(shell_driver::run(
+        move |event| shell.write().apply(event),
+        Rc::clone(backend),
+        effect,
+    ));
+}
+
+/// The shell from its start, over the chat backend of the root context.
+/// `tier` is the protection of this device, for the banner of a device
+/// protected by its password alone.
+#[component]
+pub fn ShellScreen(tier: Option<Tier>) -> Element {
+    let shell = use_signal(Shell::new);
+    rsx! {
+        ShellView { shell, tier }
+    }
+}
+
+/// The root of the shell over the model `shell`: one column that fills the
+/// window. At the top the banner of a device protected by its password alone
+/// (when there is one) and the development notice; under it the left bar,
+/// the side column and the main pane.
+#[component]
+pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
+    let mut shell = shell;
+    let backend = use_context::<ChatHandle>().0;
+    use_hook({
+        let backend = Rc::clone(&backend);
+        move || {
+            // The account opens once, when the shell is first drawn.
+            if shell.peek().link == Link::Opening {
+                perform(shell, &backend, Shell::first_effect());
+            }
+            spawn(shell_driver::pump(
+                move |event| shell.write().apply(event),
+                backend,
+            ));
+        }
+    });
+    let press = use_callback({
+        let backend = Rc::clone(&backend);
+        move |control: ShellControl| {
+            let effect = handlers::handle(control, &mut shell.write());
+            perform(shell, &backend, effect);
+        }
+    });
+    let submit = use_callback(move |(form, data): (FieldForm, Rc<FormData>)| {
+        let effect = handlers::submit(form, &data, &mut shell.write());
+        perform(shell, &backend, effect);
+    });
+    use_context_provider(|| Desk { press, submit });
+
+    let state = shell.read().clone();
+    let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
+    let empty = state.contacts.rows.is_empty();
+    let open_row = match &state.main {
+        Main::Contact(details) => Some(details.account),
+        Main::Conversation(chat) => Some(chat.with),
+        Main::Home => None,
+    };
+    let details_row = open_row.and_then(|account| state.row(account).cloned());
+    let covered = state.add.is_some();
+    let chatting = matches!(
+        (&state.main, &details_row),
+        (Main::Conversation(_), Some(_))
+    );
+    rsx! {
+        div { id: SHELL_ROOT, class: "shell",
+            div { class: "top-row",
+                if let Some(notice) = banner {
+                    TierBanner { title: notice.title, text: notice.text }
+                }
+                DevBuildNotice {}
+            }
+            div { class: "shell-body",
+                Rail {
+                    form: ShellControl::Home.form().unwrap_or_default(),
+                    label: text::HOME,
+                    selected: state.main == Main::Home,
+                }
+                Fixed { control: ShellControl::Home }
+                side::Side {
+                    contacts: state.contacts.clone(),
+                    me: state.me.clone(),
+                    link: state.link,
+                    open: open_row,
+                }
+                // A conversation runs from edge to edge of the main pane.
+                main { class: if chatting { "shell-main flush" } else { "shell-main" },
+                    notices::OpenNotice { link: state.link }
+                    notices::UnnamedNotice { messages: state.unnamed.clone() }
+                    match (state.main.clone(), details_row) {
+                        (Main::Contact(details), Some(row)) => rsx! {
+                            details::DetailsView { details, row, covered }
+                        },
+                        (Main::Conversation(chat), Some(row)) => rsx! {
+                            conversation::ConversationView {
+                                shown: conversation::shown_of(
+                                    &chat,
+                                    state.local_of(chat.with),
+                                    |at| state.delivery_at(chat.with, at),
+                                ),
+                                me: side::own_name(state.me.as_ref()),
+                                own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
+                                composer: state.composer(chat.with),
+                                chat,
+                                row,
+                            }
+                        },
+                        (Main::Home | Main::Contact(_) | Main::Conversation(_), _) => rsx! {
+                            home::Home { me: state.me.clone(), empty }
+                        },
+                    }
+                }
+                if let Some(flow) = state.add.clone() {
+                    add_modal::AddModal { flow, card: state.card.clone() }
+                }
+            }
+        }
+    }
+}

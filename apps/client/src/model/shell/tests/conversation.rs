@@ -296,10 +296,7 @@ fn the_answer_of_the_newest_page_leaves_an_older_read_running() {
     moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
     moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received {
-            from: key(1),
-            page: None,
-        }),
+        ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
     moved(
         &mut shell,
@@ -345,88 +342,12 @@ fn an_answer_for_another_conversation_is_refused() {
     );
 }
 
-/// The event of a message of `byte` stored, with the newest page read after it.
-fn received_with(byte: u8, lines: HistorySlice) -> ShellEvent {
-    ShellEvent::Runtime(ChatEvent::Received {
-        from: key(byte),
-        page: Some(lines),
-    })
-}
-
-#[test]
-fn a_message_of_the_open_chat_that_brings_its_page_shows_its_row_with_no_read() {
-    let mut shell = chatting(
-        listed(),
-        1,
-        slice(vec![line(0, Direction::Received, "hola", 10)]),
-    );
-    let effect = moved(
-        &mut shell,
-        received_with(
-            1,
-            slice(vec![
-                line(0, Direction::Received, "hola", 10),
-                line(1, Direction::Received, "otra vez", 11),
-            ]),
-        ),
-    );
-    assert_eq!(effect, ShellEffect::None);
-    let chat = conversation(&shell);
-    let texts: Vec<&str> = chat.lines.values().map(|l| l.text.as_text()).collect();
-    assert_eq!(texts, ["hola", "otra vez"]);
-    assert!(!chat.loading_newest);
-    assert_eq!(chat.fault, None);
-}
-
-#[test]
-fn a_page_that_comes_with_a_message_leaves_a_newest_read_in_flight_running() {
-    // The chat opens; its first page is still being read when a message of
-    // Ada brings the page read after it.
-    let mut shell = listed();
-    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    let effect = moved(
-        &mut shell,
-        received_with(1, slice(vec![line(0, Direction::Received, "hola", 10)])),
-    );
-    assert_eq!(effect, ShellEffect::None);
-    let chat = conversation(&shell);
-    assert_eq!(chat.lines.len(), 1);
-    // The read in flight still answers, and that answer ends it.
-    assert!(chat.loading_newest);
-    moved(
-        &mut shell,
-        page(
-            1,
-            None,
-            slice(vec![line(0, Direction::Received, "hola", 10)]),
-        ),
-    );
-    let chat = conversation(&shell);
-    assert_eq!(chat.lines.len(), 1);
-    assert!(!chat.loading_newest);
-}
-
-#[test]
-fn a_page_that_comes_with_a_message_of_another_contact_changes_nothing() {
-    let mut shell = chatting(listed(), 1, slice(vec![]));
-    let before = shell.clone();
-    let effect = moved(
-        &mut shell,
-        received_with(2, slice(vec![line(0, Direction::Received, "x", 1)])),
-    );
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(shell, before);
-}
-
 #[test]
 fn a_message_of_the_open_chat_reads_the_newest_page() {
     let mut shell = chatting(listed(), 1, slice(vec![]));
     let effect = moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received {
-            from: key(1),
-            page: None,
-        }),
+        ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
     assert_eq!(
         effect,
@@ -444,10 +365,7 @@ fn a_message_of_another_contact_reads_nothing() {
     let before = shell.clone();
     let effect = moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received {
-            from: key(2),
-            page: None,
-        }),
+        ShellEvent::Runtime(ChatEvent::Received { from: key(2) }),
     );
     assert_eq!(effect, ShellEffect::None);
     assert_eq!(shell, before);
@@ -458,10 +376,7 @@ fn a_message_of_a_sender_the_list_does_not_hold_reads_the_list() {
     let mut shell = chatting(listed(), 1, slice(vec![]));
     let effect = moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received {
-            from: key(7),
-            page: None,
-        }),
+        ShellEvent::Runtime(ChatEvent::Received { from: key(7) }),
     );
     assert_eq!(effect, ShellEffect::LoadContacts);
 }
@@ -472,10 +387,7 @@ fn a_received_message_does_not_rebuild_the_composer() {
     let form = shell.composer(key(1));
     moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received {
-            from: key(1),
-            page: None,
-        }),
+        ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
     moved(
         &mut shell,

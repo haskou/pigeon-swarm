@@ -620,33 +620,22 @@ pub(super) fn page_loaded(
     }
     let mut shell = shell.clone();
     match answer {
-        Ok(slice) => next = shell.with_page(next, slice, older.is_none()),
+        Ok(slice) => {
+            if slice.reset {
+                shell.sends.remove(&with);
+            }
+            next.fault = None;
+            next = next.with_slice(slice);
+            if older.is_none() {
+                shell.place_unplaced(&next);
+            }
+        }
         Err(fault) => next.fault = Some(fault),
     }
     Ok((shell.with_chat(next), ShellEffect::None))
 }
 
 impl Shell {
-    /// `chat`, a conversation of this shell, with the lines of `slice`, a
-    /// page that was read: a reset page forgets the sends of the chat, and a
-    /// newest page gives each send whose place its answer could not say its
-    /// row. A newest page read by the screen and one that came with a
-    /// message go through here alike.
-    fn with_page(&mut self, chat: Conversation, slice: HistorySlice, newest: bool) -> Conversation {
-        if slice.reset {
-            self.sends.remove(&chat.with);
-        }
-        let next = Conversation {
-            fault: None,
-            ..chat
-        }
-        .with_slice(slice);
-        if newest {
-            self.place_unplaced(&next);
-        }
-        next
-    }
-
     /// Gives each send of the contact of `chat` stored at a place its answer
     /// could not say the newest own row of `chat` that no send of this run
     /// holds, newest send to newest row. One send runs at a time, so the
@@ -806,21 +795,10 @@ const fn is_final(state: Delivery) -> bool {
     matches!(state, Delivery::Sent | Delivery::NotDelivered(_))
 }
 
-/// A message of `from` was stored: the open conversation of `from` takes the
-/// newest page that came with it, as the answer of a read of its own (a read
-/// of its own still in flight keeps running), or reads that page itself when
-/// none came; a sender the list does not hold reads the list.
-pub(super) fn received(
-    shell: &Shell,
-    from: AccountKey,
-    page: Option<HistorySlice>,
-) -> (Shell, ShellEffect) {
+/// A message of `from` was stored: the open conversation of `from` reads
+/// its newest page again; a sender the list does not hold reads the list.
+pub(super) fn received(shell: &Shell, from: AccountKey) -> (Shell, ShellEffect) {
     if let Some(chat) = shell.chat().filter(|chat| chat.with == from) {
-        if let Some(slice) = page {
-            let mut next = shell.clone();
-            let chat = next.with_page(chat.clone(), slice, true);
-            return (next.with_chat(chat), ShellEffect::None);
-        }
         let next = Conversation {
             loading_newest: true,
             ..chat.clone()

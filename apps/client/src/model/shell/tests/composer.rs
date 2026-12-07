@@ -838,36 +838,6 @@ fn a_stored_send_whose_place_is_unknown_takes_the_newest_own_row_of_the_next_pag
 }
 
 #[test]
-fn a_stored_send_whose_place_is_unknown_takes_its_row_from_a_page_that_comes_with_a_message() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
-    let outcome = SendOutcome {
-        row: None,
-        saved: true,
-        delivery: failed,
-        slice: slice(vec![]),
-        ..sent_at(6, 0, "hola")
-    };
-    answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    // A message of Ada brings the page read after it before the read the
-    // answer asked for came back.
-    moved(
-        &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received {
-            from: key(1),
-            page: Some(slice(vec![
-                line(0, Direction::Received, "hola Sam", 0),
-                line(1, Direction::Sent, "hola", 0),
-                line(2, Direction::Received, "¿llegó?", 0),
-            ])),
-        }),
-    );
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(failed));
-    assert!(shell.unplaced.is_empty());
-}
-
-#[test]
 fn a_stored_send_whose_place_is_unknown_waits_for_the_page_and_follows_its_delivery() {
     let mut shell = with_ada();
     moved(&mut shell, submit("hola"));

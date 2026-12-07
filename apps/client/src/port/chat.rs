@@ -273,11 +273,6 @@ pub enum ChatEvent {
     Received {
         /// Who sent it.
         from: AccountKey,
-        /// The newest page of the history of `from`, read right after the
-        /// message was stored, before any other call of the account library;
-        /// `None` when that read failed, and the screen reads the page
-        /// itself.
-        page: Option<HistorySlice>,
     },
     /// A message of the contact `from` that this device could not store.
     ReceivedNotSaved {

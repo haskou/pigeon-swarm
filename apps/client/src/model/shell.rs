@@ -427,7 +427,7 @@ impl Shell {
     fn on_runtime(&self, event: ChatEvent) -> Step {
         match event {
             ChatEvent::Link(state) => link::changed(self, state),
-            ChatEvent::Received { from, page } => Ok(conversation::received(self, from, page)),
+            ChatEvent::Received { from } => Ok(conversation::received(self, from)),
             ChatEvent::ReceivedNotSaved { from, text } => {
                 Ok(conversation::received_not_saved(self, from, text))
             }

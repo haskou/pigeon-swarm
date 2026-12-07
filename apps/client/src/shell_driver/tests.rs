@@ -159,10 +159,7 @@ fn the_pump_hands_every_event_over_in_order_and_ends_with_the_runtime() {
 fn an_event_that_asks_for_an_effect_has_it_performed_before_the_next_event() {
     let double = Rc::new(ChatDouble::opened());
     let events = [
-        ChatEvent::Received {
-            from: key(7),
-            page: None,
-        },
+        ChatEvent::Received { from: key(7) },
         ChatEvent::Link(LinkState::Closed),
     ];
     double.rewrite(|script| script.events = events.into());

@@ -5,15 +5,10 @@
 //! - A read holds the gate of the loop, so a step that must not be overtaken
 //!   by a read (an add and its confirm, a send and its page read) can hold
 //!   it too.
-//! - A stored message is announced by its sender, with the newest page of
-//!   the history of that sender read before the gate is let go: the owner
-//!   thread of the library runs one command at a time, so a page the screen
-//!   asked for after the event would wait behind the next read, a whole
-//!   receive window. The history stays the one place stored text comes
-//!   from, so each row shows once and in order. A page that could not be
-//!   read leaves the event without one, and the screen reads it itself.
-//! - A message that could not be stored, and one from a sender this device
-//!   cannot name, carry their text, for this session only.
+//! - A stored message is announced by its sender only: the history is the one
+//!   place a screen reads stored text from, so each row shows once and in
+//!   order. A message that could not be stored, and one from a sender this
+//!   device cannot name, carry their text, for this session only.
 //! - The text leaves the wiping buffer of the library as a `String` inside
 //!   [`MessageText`]; the buffer is dropped at once.
 //! - The quit stops the loop by aborting its task. A read that is cut parks
@@ -25,16 +20,13 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::{Handle, HandleError, InboxOutcome, NetworkId, NodeRoles, ReceiverId};
+use pigeon_sdk::{Handle, InboxOutcome, NetworkId, NodeRoles, ReceiverId};
 use tokio::sync::Mutex;
 
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
-use super::talk;
 use super::timing::{BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff};
-use crate::port::chat::{
-    AccountKey, ChatEvent, HistoryFault, HistorySlice, LinkState, MessageText,
-};
+use crate::port::chat::{ChatEvent, LinkState, MessageText};
 
 /// What the loop reads with.
 pub(super) struct Reading {
@@ -91,21 +83,19 @@ pub(super) async fn run(mut reading: Reading) {
     // forgets each new one is waited for, not asked again at once.
     let mut republished = false;
     loop {
-        let (read, page) = read_under_gate(
-            &reading.gate,
+        let read = {
+            let _held = reading.gate.lock().await;
             reading
                 .handle
-                .receive(reading.rid, RECEIVE_WINDOW, RECEIVE_INTERVAL),
-            |read| stored_from(&reading.shared, read),
-            |from| talk::page(&reading.shared, from, None),
-        )
-        .await;
+                .receive(reading.rid, RECEIVE_WINDOW, RECEIVE_INTERVAL)
+                .await
+        };
         let after = match read {
             Ok(outcome) => {
                 backoff = BACKOFF_START;
                 republished = false;
                 link.set(&reading.shared, LinkState::Connected);
-                deliver(&reading, outcome, page).await;
+                deliver(&reading, outcome).await;
                 After::Again
             }
             Err(error) => match inbox_error(&error) {
@@ -131,50 +121,6 @@ pub(super) async fn run(mut reading: Reading) {
             After::Stop => return,
         }
     }
-}
-
-/// Runs `receive`, one read of the inbox, holding `gate`. A read that
-/// brings a message stored in the history of a sender (`stored` names the
-/// sender) has the newest page of that sender read (`newest`) before the
-/// gate is let go: no send and no next read is queued between the two. The
-/// page is `None` when the read brought no stored message, or when the page
-/// could not be read.
-pub(super) async fn read_under_gate<R, F>(
-    gate: &Mutex<()>,
-    receive: impl Future<Output = R>,
-    stored: impl FnOnce(&R) -> Option<AccountKey>,
-    newest: impl FnOnce(AccountKey) -> F,
-) -> (R, Option<HistorySlice>)
-where
-    F: Future<Output = Result<HistorySlice, HistoryFault>>,
-{
-    let _held = gate.lock().await;
-    let read = receive.await;
-    let page = match stored(&read) {
-        Some(from) => newest(from).await.ok(),
-        None => None,
-    };
-    (read, page)
-}
-
-/// The sender of the message `read` brought, when the library stored it in
-/// the history. A sender the library named joins the contacts of this
-/// session here, before its page is read and before the UI hears of it, so
-/// the list the UI reads holds it.
-fn stored_from(
-    shared: &SharedState,
-    read: &Result<InboxOutcome, HandleError>,
-) -> Option<AccountKey> {
-    let Ok(InboxOutcome::Message(_, sender)) = read else {
-        return None;
-    };
-    let account = sender.account_id();
-    let from = key_of(&account);
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        let own = session.own;
-        session.accounts.hear(from, account, own);
-    }
-    sender.history_error().is_none().then_some(from)
 }
 
 /// The step after a read that gave no message.
@@ -240,15 +186,20 @@ fn text_of(bytes: &[u8]) -> Option<MessageText> {
         .map(|text| MessageText::new(text.to_owned()))
 }
 
-/// Turns one read into an event, a stored message with `page`, the newest
-/// page of its sender read after it, and tells the node it can let go of it.
-/// The sender joined the contacts of this session in [`stored_from`].
-async fn deliver(reading: &Reading, outcome: InboxOutcome, page: Option<HistorySlice>) {
+/// Turns one read into an event and tells the node it can let go of it.
+async fn deliver(reading: &Reading, outcome: InboxOutcome) {
     let event = match outcome {
         InboxOutcome::Message(text, sender) => {
-            let from = key_of(&sender.account_id());
+            let account = sender.account_id();
+            let from = key_of(&account);
+            // A sender the library named is a contact of this session, held
+            // before the UI hears of it, so the list it reads holds it.
+            if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
+                let own = session.own;
+                session.accounts.hear(from, account, own);
+            }
             if sender.history_error().is_none() {
-                Some(ChatEvent::Received { from, page })
+                Some(ChatEvent::Received { from })
             } else {
                 text_of(&text).map(|text| ChatEvent::ReceivedNotSaved { from, text })
             }
@@ -266,6 +217,3 @@ async fn deliver(reading: &Reading, outcome: InboxOutcome, page: Option<HistoryS
     // changes nothing: the next read confirms it.
     let _ = reading.handle.confirm_delivered(reading.rid).await;
 }
-
-#[cfg(test)]
-mod tests;

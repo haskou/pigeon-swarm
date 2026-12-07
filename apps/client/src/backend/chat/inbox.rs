@@ -3,7 +3,8 @@
 //! account is open, and turns what it reads into events for the UI.
 //!
 //! - A read holds the gate of the loop, so a step that must not be overtaken
-//!   by a read (an add and its confirm) can hold it too.
+//!   by a read (an add and its confirm, a send and its page read) can hold
+//!   it too.
 //! - A stored message is announced by its sender only: the history is the one
 //!   place a screen reads stored text from, so each row shows once and in
 //!   order. A message that could not be stored, and one from a sender this

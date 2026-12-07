@@ -4,7 +4,14 @@
 
 use std::collections::HashMap;
 
-use super::{card_for_send, places, stored_row, unsent};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use tokio::sync::Mutex;
+use tokio::task::{LocalSet, spawn_local};
+
+use super::{card_for_send, one_send, places, stored_row, unsent};
 use crate::port::chat::{
     AccountKey, Direction, HistoryPosition, HistorySlice, Line, MessageText, SendFault,
 };
@@ -62,6 +69,78 @@ fn the_row_of_a_send_is_unknown_when_a_read_around_it_failed() {
     assert_eq!(stored_row(Some(3), None), None);
     // No own row from the old end on.
     assert_eq!(stored_row(Some(5), Some(&after)), None);
+}
+
+/// What the double of the inbox loop and the send did, in order.
+type Log = Rc<RefCell<Vec<&'static str>>>;
+
+/// A double of the inbox loop: each read holds `gate` for `window`, and the
+/// next read is asked for at once, as `inbox::run` does.
+async fn reading_loop(gate: Rc<Mutex<()>>, log: Log, window: Duration) {
+    loop {
+        let _held = gate.lock().await;
+        log.borrow_mut().push("receive");
+        tokio::time::sleep(window).await;
+        log.borrow_mut().push("received");
+    }
+}
+
+#[test]
+fn no_read_of_the_inbox_runs_between_a_send_and_the_page_reads_after_it() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime for the test");
+    let log: Log = Rc::default();
+    let gate = Rc::new(Mutex::new(()));
+    let lock = Rc::new(Mutex::new(()));
+    LocalSet::new().block_on(&runtime, async {
+        let reader = spawn_local(reading_loop(
+            Rc::clone(&gate),
+            Rc::clone(&log),
+            Duration::from_millis(20),
+        ));
+        // A read is in flight when the person presses Enter.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        for _ in 0..3 {
+            one_send(&lock, &gate, async {
+                log.borrow_mut().push("send");
+                // The send, then the page read after it: each yields to the
+                // runtime, as a call of the owner thread does.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                log.borrow_mut().push("page");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                log.borrow_mut().push("sent");
+            })
+            .await;
+        }
+        reader.abort();
+    });
+    let log = log.borrow();
+    let mut in_send = false;
+    for (place, step) in log.iter().enumerate() {
+        match *step {
+            "send" => {
+                // It waited for the one read in flight, never for a new one.
+                assert_eq!(log.get(place.wrapping_sub(1)), Some(&"received"), "{log:?}");
+                in_send = true;
+            }
+            "sent" => in_send = false,
+            "receive" => assert!(!in_send, "a read ran inside a send: {log:?}"),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        log.iter().filter(|step| **step == "sent").count(),
+        3,
+        "{log:?}"
+    );
+    // The loop reads again after each send: it waited at the gate.
+    for (place, step) in log.iter().enumerate() {
+        if *step == "sent" && place + 1 < log.len() {
+            assert_eq!(log.get(place + 1), Some(&"receive"), "{log:?}");
+        }
+    }
 }
 
 /// A line at `place` written by `direction`.

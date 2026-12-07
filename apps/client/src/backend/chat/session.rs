@@ -75,7 +75,8 @@ pub(super) struct ChatSession {
     /// contact list until the library reads the stored one (PS-1815).
     pub(super) accounts: Held<AccountId>,
     /// Held by each read of the inbox. A step that must not be overtaken by a
-    /// read (an add and the confirm that follows it) holds it too.
+    /// read (an add and the confirm that follows it, a send and the page read
+    /// after it) holds it too.
     pub(super) loop_gate: Rc<Mutex<()>>,
     /// The accounts the last search found: the UI hands back a key of one.
     pub(super) last_search: Vec<AccountHandle>,

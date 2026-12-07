@@ -13,6 +13,11 @@
 //!
 //! - The history is the one source of stored text. A row sits at the place
 //!   the library gives it: the returned cursor of its page, plus its rank.
+//! - A send holds the gate of the inbox loop from the send to the page read
+//!   after it: the owner thread of the library runs one command at a time,
+//!   so a read of the inbox queued in between would hold the send's answer
+//!   back by a whole receive window. The send waits at most for the one read
+//!   in flight; the loop reads again once the send let go.
 //! - One send at a time: the row a send stored is the newest own row after
 //!   the end of the history read just before it. When a read around the
 //!   send fails, the answer says it was stored at a place it cannot say; a
@@ -150,6 +155,8 @@ struct Talk {
     card: ContactCard,
     /// One send at a time.
     lock: std::rc::Rc<tokio::sync::Mutex<()>>,
+    /// The gate of the inbox loop.
+    gate: std::rc::Rc<tokio::sync::Mutex<()>>,
 }
 
 /// What a send to `key` needs, or why it cannot go.
@@ -165,7 +172,22 @@ fn talk_of(shared: &SharedState, key: AccountKey) -> Result<Talk, SendFault> {
         account,
         card,
         lock: std::rc::Rc::clone(&session.send_lock),
+        gate: std::rc::Rc::clone(&session.loop_gate),
     })
+}
+
+/// Runs `step`, the calls of one send, holding `lock` (one send at a time)
+/// and then `gate`, the gate of the inbox loop, so no read of the inbox is
+/// queued in front of any of them. The lock comes first: no path takes the
+/// gate and then the lock.
+pub(super) async fn one_send<T>(
+    lock: &tokio::sync::Mutex<()>,
+    gate: &tokio::sync::Mutex<()>,
+    step: impl Future<Output = T>,
+) -> T {
+    let _one_at_a_time = lock.lock().await;
+    let _no_read = gate.lock().await;
+    step.await
 }
 
 /// The port call `send`.
@@ -179,17 +201,38 @@ pub(super) async fn send(
     let size = page_size().ok_or(SendFault::Unclassified)?;
     let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec()).map_err(outgoing_fault)?;
     drop(text);
-    let _one_at_a_time = talk.lock.lock().await;
+    let (lock, gate) = (
+        std::rc::Rc::clone(&talk.lock),
+        std::rc::Rc::clone(&talk.gate),
+    );
+    one_send(
+        &lock,
+        &gate,
+        send_held(shared, key, &talk, &network, size, outgoing),
+    )
+    .await
+}
+
+/// The calls of the send of `outgoing` to `key`, under the send lock and the
+/// gate of the inbox loop.
+async fn send_held(
+    shared: &SharedState,
+    key: AccountKey,
+    talk: &Talk,
+    network: &NetworkId,
+    size: HistoryPageSize,
+    outgoing: OutgoingText,
+) -> Result<SendOutcome, SendFault> {
     let end = end_of(&talk.handle, &talk.account).await;
     // The copies of earlier sends go first, as the command-line client does.
-    let _ = resend(&talk.handle, talk.rid, &talk.account, &talk.card, &network).await;
+    let _ = resend(&talk.handle, talk.rid, &talk.account, &talk.card, network).await;
     #[expect(
         clippy::disallowed_methods,
         reason = "ruling G1: the one send, to the card the contact issued (card_for_send)"
     )]
     let report = talk
         .handle
-        .send(talk.rid, &talk.card, &network, outgoing)
+        .send(talk.rid, &talk.card, network, outgoing)
         .await
         .map_err(|error| send_fault(&error))?;
     let devices: Vec<Took> = report

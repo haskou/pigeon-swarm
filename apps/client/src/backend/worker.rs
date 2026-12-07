@@ -12,7 +12,8 @@
 //!
 //! An unlock has a path of its own: its password moves into the call that
 //! opens the account and is gone when that call ends, and the account it
-//! opened waits in [`Unlocked`] until the app takes it.
+//! opened waits in [`Unlocked`] until the app takes it with the node the
+//! person named, or until the person goes back and it is closed.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -101,8 +102,15 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<(String, Tier), UnlockFault>>,
     },
-    /// Hand the unlocked account to the chat runtime.
-    OpenUnlocked(Sender<Result<(), OpenAppFault>>),
+    /// Hand the unlocked account and this node to the chat runtime.
+    OpenUnlocked {
+        /// The address the person named after the unlock, checked.
+        node: String,
+        /// Where the answer goes.
+        reply: Sender<Result<(), OpenAppFault>>,
+    },
+    /// Close the unlocked account.
+    CloseUnlocked(Sender<()>),
 }
 
 /// What the worker holds between two calls.
@@ -129,6 +137,8 @@ struct Custody {
 struct Unlocked {
     /// The open account. It holds the lock of the profile.
     handle: Handle,
+    /// The key of the open account, which goes over with it.
+    own: AccountKey,
 }
 
 /// The state of the worker thread.
@@ -222,7 +232,11 @@ impl Worker {
                 policy,
                 reply,
             } => answer(reply, self.unlock(password, policy)),
-            Command::OpenUnlocked(reply) => answer(reply, self.open_unlocked()),
+            Command::OpenUnlocked { node, reply } => answer(reply, self.open_unlocked(node)),
+            Command::CloseUnlocked(reply) => {
+                self.close_unlocked();
+                answer(reply, ());
+            }
         }
     }
 
@@ -442,11 +456,11 @@ impl Worker {
             );
             drop(password);
             let profile = opened?;
-            if let Some((number, _own)) = account_read(&profile) {
+            if let Some((number, own)) = account_read(&profile) {
                 let tier = mapping::tier(&profile.key_protection());
                 // The worker reads it after the open; a worker that is gone
                 // needs no number.
-                let _ = read_out.send((number, tier));
+                let _ = read_out.send((number, tier, own));
             }
             Ok(profile)
         };
@@ -459,26 +473,45 @@ impl Worker {
                 open,
             ))
             .map_err(|error| mapping::unlock_fault(&error))?;
-        let Ok((number, tier)) = read_in.try_recv() else {
+        let Ok((number, tier, own)) = read_in.try_recv() else {
             // An account whose number cannot be read is not shown as open:
             // no number is made up.
             let _ = self.runtime.block_on(handle.close());
             return Err(UnlockFault::Unclassified);
         };
-        self.unlocked = Some(Unlocked { handle });
+        self.unlocked = Some(Unlocked { handle, own });
         Ok((number, tier))
     }
 
-    /// Hands the unlocked account to the chat runtime.
-    // TODO(PS-1813): the node the account was published on, from the settings
-    // of the profile.
-    fn open_unlocked(&self) -> Result<(), OpenAppFault> {
-        if self.chat.is_none() {
+    /// Moves the unlocked account, its key and `node` to the chat runtime,
+    /// and answers once the runtime holds them. An account the runtime could
+    /// not take stays here, with its key, so a close or the end of the worker
+    /// closes it and frees the lock of the profile.
+    // TODO(PS-1813): save the node, so the next unlock does not ask for it.
+    fn open_unlocked(&mut self, node: String) -> Result<(), OpenAppFault> {
+        let Some(chat) = self.chat.as_ref() else {
             return Err(OpenAppFault::Unclassified);
+        };
+        let Some(Unlocked { handle, own }) = self.unlocked.take() else {
+            return Err(OpenAppFault::NotOpen);
+        };
+        let taken = match chat.adopt(handle, node, own) {
+            Ok(answer) => self.runtime.block_on(answer),
+            Err(given_back) => {
+                self.unlocked = given_back.map(|handle| Unlocked { handle, own });
+                return Err(OpenAppFault::Unclassified);
+            }
+        };
+        match taken {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(handle)) => {
+                self.unlocked = Some(Unlocked { handle, own });
+                Err(OpenAppFault::Unclassified)
+            }
+            // The runtime ended before it answered; the account went with
+            // its command.
+            Err(_) => Err(OpenAppFault::Unclassified),
         }
-        // No node is known yet: an unlocked account stays open here, and the
-        // end of the worker closes it.
-        Err(OpenAppFault::NotOpen)
     }
 
     /// Closes the open account and waits until its owner thread ended: the

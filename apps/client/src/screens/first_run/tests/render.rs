@@ -15,8 +15,9 @@ use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, Notice, Tone};
 use crate::model::first_run::{
-    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, Protect, ProtectForm,
-    ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, Welcome,
+    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodeStep,
+    Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown,
+    Session, Stage, Welcome,
 };
 use crate::port::doubles::group;
 use crate::port::first_run::{
@@ -1535,9 +1536,14 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
     let mut with_banner = 0;
     for (name, stage, session) in every_state() {
         // The unlock gate fails closed: every level but the system login,
-        // and a level that is not known yet, shows the banner.
+        // and a level that is not known yet, shows the banner. So does the
+        // node step of the account it opened.
         let expected = match &stage {
             Stage::Unlock(unlock) => unlock.tier != Some(Tier::SystemLogin),
+            Stage::Node(NodeStep {
+                purpose: NodeFor::OpenedAccount,
+                ..
+            }) => session.tier() != Some(Tier::SystemLogin),
             Stage::Welcome(_)
             | Stage::ExistingAccount
             | Stage::Node(_)
@@ -1864,11 +1870,16 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session);
         let expected = match stage {
-            Stage::Node(_) => Some("Step 1 of 5"),
+            Stage::Node(NodeStep {
+                purpose: NodeFor::NewAccount,
+                ..
+            }) => Some("Step 1 of 5"),
             Stage::Protect(_) => Some("Step 2 of 5"),
             Stage::SeedGate(_) | Stage::SeedShown(_) => Some("Step 3 of 5"),
-            // A failed publication shows the node step again, outside the count.
+            // A failed publication shows the node step again, outside the
+            // count; after an unlock the node step is no step of the setup.
             Stage::Finishing(Finishing::NodeFault { .. })
+            | Stage::Node(_)
             | Stage::Welcome(_)
             | Stage::ExistingAccount
             | Stage::Ready(_)

@@ -405,8 +405,6 @@ pub enum UnlockFault {
     OpenElsewhere,
     /// This build opens no account on this operating system.
     TargetRefused,
-    /// The account is open but no node is known to talk to.
-    NoNode,
     /// An unlock came while an account is already held.
     Busy,
     /// The way asked for is not built yet.
@@ -504,8 +502,14 @@ pub trait FirstRunBackend {
     ) -> PortFuture<Result<Unlocked, UnlockFault>>;
 
     /// Hands the account that [`FirstRunBackend::unlock`] opened to the app,
-    /// with the node it was published on.
-    fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>>;
+    /// with the node `node` the person named after the unlock. The library
+    /// keeps no node. On `Err` the backend still holds the account, and the
+    /// end of the backend or [`FirstRunBackend::close_unlocked`] closes it.
+    fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>>;
+
+    /// Closes the account that [`FirstRunBackend::unlock`] opened, and frees
+    /// the lock of the profile. A backend that holds none does nothing.
+    fn close_unlocked(&self) -> PortFuture<()>;
 }
 
 #[cfg(test)]

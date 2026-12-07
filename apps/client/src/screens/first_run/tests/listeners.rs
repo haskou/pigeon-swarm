@@ -256,7 +256,8 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::OpenApp
             | Call::Cancel
             | Call::Unlock(..)
-            | Call::OpenUnlocked => None,
+            | Call::OpenUnlocked(_)
+            | Call::CloseUnlocked => None,
         });
     assert_eq!(
         last_creation,

@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
 
+use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
 use pigeon_client::port::first_run::{
     CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
@@ -538,6 +539,14 @@ fn make_account(dir: &Path) -> Tier {
     tier
 }
 
+/// The node address of these tests, as `backend` checked it.
+fn node_of(backend: &dyn FirstRunBackend) -> NodeAddress {
+    match backend.check_node_address(NODE) {
+        Ok(node) => node,
+        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
+    }
+}
+
 /// Unlocks the account of `backend` with `password`.
 fn unlock_with(
     backend: &SdkFirstRunBackend,
@@ -581,7 +590,7 @@ fn the_right_password_opens_the_account_that_is_in_the_folder() {
     assert_eq!(unlocked.tier, tier);
     // A backend with no app behind it has nowhere to hand the account.
     assert_eq!(
-        block_on(backend.open_unlocked()),
+        block_on(backend.open_unlocked(&node_of(&backend))),
         Err(OpenAppFault::Unclassified)
     );
     backend.shut_down();
@@ -678,7 +687,7 @@ fn an_unlock_of_an_empty_folder_opens_nothing_and_makes_no_account() {
         Err(UnlockFault::Unclassified)
     );
     assert_eq!(
-        block_on(backend.open_unlocked()),
+        block_on(backend.open_unlocked(&node_of(&backend))),
         Err(OpenAppFault::Unclassified)
     );
     // The open takes the lock of the profile before it reads anything; the
@@ -686,4 +695,63 @@ fn an_unlock_of_an_empty_folder_opens_nothing_and_makes_no_account() {
     assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
     backend.shut_down();
     assert!(!dir.path().join(PROFILE_DATABASE_FILE).exists());
+}
+
+#[test]
+fn closing_the_unlocked_account_frees_it_for_the_next_unlock() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    // "Back" on the node step: the account is closed and the lock is free.
+    block_on(backend.close_unlocked());
+    let other = start(dir.path());
+    assert!(unlock_with(&other, PASSWORD, UnlockPolicy::Checked).is_ok());
+    other.shut_down();
+    // The same backend opens it again: the close left nothing held.
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    // A close with nothing held does nothing.
+    block_on(backend.close_unlocked());
+    block_on(backend.close_unlocked());
+    backend.shut_down();
+}
+
+#[test]
+fn the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named() {
+    let dir = folder();
+    make_account(dir.path());
+    let backends = match backend::start(dir.path().to_path_buf()) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    let first_run = &backends.first_run;
+    // Nothing is unlocked yet: nothing goes over.
+    assert_eq!(
+        block_on(first_run.open_unlocked(&node_of(first_run))),
+        Err(OpenAppFault::NotOpen)
+    );
+    assert!(unlock_with(first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
+    // The hand-over contacts no node: the runtime takes the account.
+    assert_eq!(
+        block_on(first_run.open_unlocked(&node_of(first_run))),
+        Ok(())
+    );
+    // The first run holds no account after it.
+    assert_eq!(
+        block_on(first_run.open_unlocked(&node_of(first_run))),
+        Err(OpenAppFault::NotOpen)
+    );
+    block_on(first_run.close_unlocked());
+    // The runtime holds it: a second process finds it open.
+    let other = start(dir.path());
+    assert_eq!(
+        unlock_with(&other, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::OpenElsewhere)
+    );
+    other.shut_down();
+    // The quit closes it in the runtime, and frees the lock.
+    drop(backends);
+    let later = start(dir.path());
+    assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+    later.shut_down();
 }

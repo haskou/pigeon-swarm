@@ -3,8 +3,8 @@
 
 use super::{NODE, PROTECT_REFUSALS, flow, flow_with, form, moved, refused, with_node};
 use crate::model::first_run::{
-    Effect, Event, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice, Refusal, Reveal,
-    RevealField, SeedGate, Session, Stage,
+    Effect, Event, NodeFor, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice, Refusal,
+    Reveal, RevealField, SeedGate, Session, Stage,
 };
 use crate::port::first_run::{LowerTierChoice, NodeEntry, ProtectRefusal};
 use crate::secret::PasswordVerdict;
@@ -48,6 +48,7 @@ fn back_is_the_node_step_with_the_node_of_the_session() {
         &Stage::Node(NodeStep {
             entry: NodeEntry::typed(NODE.to_owned()),
             problem: None,
+            purpose: NodeFor::NewAccount,
         })
     );
 }

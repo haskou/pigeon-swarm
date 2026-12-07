@@ -428,11 +428,23 @@ fn a_fresh_folder_opens_on_the_welcome_at_the_launch() {
     assert!(!html.contains("id=\"unlock-submit\""), "{html}");
 }
 
+/// The node address a test names after the unlock.
+const UNLOCK_NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test";
+
 #[test]
-fn a_good_password_on_the_gate_leads_to_the_shell() {
+fn a_good_password_on_the_gate_asks_for_the_node_and_then_leads_to_the_shell() {
     let (mut page, backend) = root_over(ProfileStart::ProfileExists { tier: None });
     page.redraw();
     assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+    // The account is open and asks for its node, on the frame of the first run.
+    let html = page.html();
+    assert!(html.contains("id=\"first-run\""), "{html}");
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert!(html.contains("<form id=\"node-connect\""), "{html}");
+    assert!(html.contains(strings::node::OPENED_BODY), "{html}");
+    assert!(html.contains(strings::PASSWORD_ONLY_BANNER.title), "{html}");
+    assert!(page.submit("node-connect", &[("node-address", UNLOCK_NODE)]));
     page.redraw();
     let html = page.html();
     assert!(html.contains("id=\"shell\""), "{html}");
@@ -445,8 +457,33 @@ fn a_good_password_on_the_gate_leads_to_the_shell() {
                 "planted-launch-password".to_owned(),
                 crate::port::first_run::UnlockPolicy::Checked
             ),
-            Call::OpenUnlocked
+            Call::CheckNodeAddress(UNLOCK_NODE.to_owned()),
+            Call::OpenUnlocked(UNLOCK_NODE.to_owned()),
         ]
     );
     assert!(!html.contains("planted-launch-password"), "{html}");
+}
+
+#[test]
+fn a_bad_node_address_after_the_unlock_keeps_the_node_step_and_hands_nothing_over() {
+    let (mut page, backend) = root_over(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.node = Some(crate::port::first_run::NodeRefusal::Malformed));
+    page.redraw();
+    assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+    assert!(page.submit("node-connect", &[("node-address", "not an address")]));
+    page.redraw();
+    let html = page.html();
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert!(html.contains("<form id=\"node-connect\""), "{html}");
+    assert!(
+        html.contains(strings::node::refusal(
+            crate::port::first_run::NodeRefusal::Malformed
+        )),
+        "{html}"
+    );
+    assert_eq!(
+        backend.count(|call| matches!(call, Call::OpenUnlocked(_))),
+        0
+    );
 }

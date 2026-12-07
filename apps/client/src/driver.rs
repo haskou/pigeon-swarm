@@ -99,7 +99,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::PublishUsername(..)
         | Effect::OpenApp
         | Effect::Unlock(_)
-        | Effect::OpenUnlocked => Rest::NotMine(effect, carried),
+        | Effect::OpenUnlocked(_)
+        | Effect::CloseUnlocked => Rest::NotMine(effect, carried),
     }
 }
 
@@ -171,9 +172,13 @@ async fn perform(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Car
             ))),
             Carried::Nothing | Carried::Answer(_) => Rest::Done,
         },
-        Effect::OpenUnlocked => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
-            backend.open_unlocked().await,
+        Effect::OpenUnlocked(node) => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
+            backend.open_unlocked(&node).await,
         ))),
+        Effect::CloseUnlocked => {
+            backend.close_unlocked().await;
+            Rest::Done
+        }
         // A seed is revealed only by `reveal`, from the handler that holds
         // the place its node goes to.
         Effect::RevealSeed | Effect::None => Rest::Done,

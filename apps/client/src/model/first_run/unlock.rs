@@ -18,8 +18,11 @@
 //!   without a new submit.
 //! - A cause the account library does not tell apart is
 //!   [`UnlockState::Unclassified`], never a guess at a class.
+//! - An opened account goes to the node step: the library keeps no node, so
+//!   the person names it before the app takes the account (owner decision Q7,
+//!   option b). The hand-over waits on the gate in [`UnlockState::Opening`].
 
-use super::{Effect, Next, Refusal, Session, Stage, Step, strings};
+use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, strings};
 use crate::port::first_run::{MemorySize, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked};
 
 /// The unlock gate.
@@ -44,7 +47,8 @@ pub enum UnlockState {
     },
     /// The backend opens the account under the typed password.
     Unlocking,
-    /// The account is open; the backend hands it to the app.
+    /// The account is open and has its node; the backend hands it to the
+    /// app.
     Opening,
     /// Not enough free memory to derive the key.
     MemoryShort {
@@ -67,8 +71,6 @@ pub enum UnlockState {
     TargetRefused,
     /// The account did not open, for a cause that is not told apart.
     Unclassified,
-    /// The account opened, but no node is known to talk to.
-    NoNode,
     /// The account opened, but the app could not take it.
     HandOverFailed,
     /// The app holds the open account.
@@ -134,7 +136,7 @@ impl Unlock {
     }
 
     /// This gate in the state `state`, with the field masked.
-    const fn at(self, state: UnlockState) -> Self {
+    pub(super) const fn at(self, state: UnlockState) -> Self {
         Self {
             tier: self.tier,
             state,
@@ -186,7 +188,6 @@ const fn after_fault(fault: UnlockFault) -> UnlockState {
         UnlockFault::KeyLost => UnlockState::KeyLost,
         UnlockFault::OpenElsewhere => UnlockState::OpenElsewhere,
         UnlockFault::TargetRefused => UnlockState::TargetRefused,
-        UnlockFault::NoNode => UnlockState::NoNode,
         UnlockFault::Busy | UnlockFault::NotBuilt | UnlockFault::Unclassified => {
             UnlockState::Unclassified
         }
@@ -231,24 +232,25 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                 account_number,
                 tier,
             }) => {
+                // From here the flow shows the level the opened account
+                // names, not the one read before the password.
                 let mut opened = session.clone();
                 opened.tier = Some(tier);
                 opened.account_number = Some(account_number);
-                // From here the gate shows the level the opened account
-                // names, not the one read before the password.
-                let mut gate = unlock.at(UnlockState::Opening);
-                gate.tier = Some(tier);
-                Ok(Next::to(Stage::Unlock(gate), session)
-                    .keeping(opened)
-                    .then(Effect::OpenUnlocked))
+                opened.node = None;
+                Ok(Next::to(
+                    Stage::Node(NodeStep::for_opened_account()),
+                    &opened,
+                ))
             }
             Err(fault) => Ok(to(after_fault(fault))),
         },
         UnlockEvent::AppOpened(answer) if unlock.state == UnlockState::Opening => {
             Ok(to(match answer {
                 Ok(()) => UnlockState::Opened,
-                Err(OpenAppFault::NotOpen) => UnlockState::NoNode,
-                Err(OpenAppFault::Unclassified) => UnlockState::HandOverFailed,
+                Err(OpenAppFault::NotOpen | OpenAppFault::Unclassified) => {
+                    UnlockState::HandOverFailed
+                }
             }))
         }
         // TODO(PS-1837): "Try anyway", one attempt that runs the derivation
@@ -298,7 +300,6 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::Unclassified => true,
         UnlockState::Unlocking
         | UnlockState::Opening
-        | UnlockState::NoNode
         | UnlockState::HandOverFailed
         | UnlockState::Opened => false,
     }

@@ -60,7 +60,7 @@ mod tests;
 pub use check::{CheckEvent, CheckNotes, MismatchEvent, MismatchStep};
 pub use finishing::{Finishing, FinishingEvent};
 pub use names::{Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress};
-pub use node::{NodeEvent, NodeStep};
+pub use node::{NodeEvent, NodeFor, NodeStep};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyPhase};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
@@ -196,8 +196,11 @@ pub enum Effect {
     /// Hand the typed password to the backend to open the account that is
     /// already in the folder.
     Unlock(UnlockPolicy),
-    /// Hand the account the unlock opened to the app.
-    OpenUnlocked,
+    /// Hand the account the unlock opened to the app, with the node the
+    /// person named.
+    OpenUnlocked(NodeAddress),
+    /// Close the account the unlock opened.
+    CloseUnlocked,
 }
 
 /// What [`FirstRun::apply`] did with an event.

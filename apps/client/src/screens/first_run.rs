@@ -30,7 +30,9 @@ use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
 use crate::components::note::{Note, NoteKind};
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
-use crate::model::first_run::{Effect, Event, FirstRun, Outcome, Session, Stage, WelcomeEvent};
+use crate::model::first_run::{
+    Effect, Event, FirstRun, NodeFor, NodeStep, Outcome, Session, Stage, WelcomeEvent,
+};
 use crate::port::first_run::{FirstRunBackend, Tier};
 
 pub mod cancel_dialog;
@@ -223,10 +225,15 @@ const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
     }
 }
 
-/// The banner of the window at `stage` with the session `session`.
+/// The banner of the window at `stage` with the session `session`. The node
+/// step of an account the unlock opened keeps the banner of the gate.
 const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
     match stage {
         Stage::Unlock(unlock) => unlock_banner(unlock.tier),
+        Stage::Node(NodeStep {
+            purpose: NodeFor::OpenedAccount,
+            ..
+        }) => unlock_banner(session.tier()),
         Stage::Welcome(_)
         | Stage::ExistingAccount
         | Stage::Node(_)

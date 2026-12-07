@@ -139,8 +139,10 @@ pub(crate) enum Call {
     Cancel,
     /// `unlock`, with the planted text of its password.
     Unlock(String, UnlockPolicy),
-    /// `open_unlocked`.
-    OpenUnlocked,
+    /// `open_unlocked` with the node address.
+    OpenUnlocked(String),
+    /// `close_unlocked`.
+    CloseUnlocked,
 }
 
 /// A backend that answers from a script and records its calls.
@@ -295,9 +297,14 @@ impl FirstRunBackend for ScriptedBackend {
         self.answer(|script| script.unlock.clone())
     }
 
-    fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>> {
-        self.record(Call::OpenUnlocked);
+    fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>> {
+        self.record(Call::OpenUnlocked(node.text().to_owned()));
         self.answer(|script| script.open_unlocked)
+    }
+
+    fn close_unlocked(&self) -> PortFuture<()> {
+        self.record(Call::CloseUnlocked);
+        self.answer(|_| ())
     }
 }
 

@@ -345,8 +345,16 @@ impl FirstRunBackend for SdkFirstRunBackend {
         })
     }
 
-    fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>> {
-        self.ask(Command::OpenUnlocked, Err(OpenAppFault::Unclassified))
+    fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>> {
+        let node = node.text().to_owned();
+        self.ask(
+            |reply| Command::OpenUnlocked { node, reply },
+            Err(OpenAppFault::Unclassified),
+        )
+    }
+
+    fn close_unlocked(&self) -> PortFuture<()> {
+        self.ask(Command::CloseUnlocked, ())
     }
 }
 

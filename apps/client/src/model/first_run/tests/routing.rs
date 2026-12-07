@@ -10,10 +10,10 @@ use std::mem::discriminant;
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry};
 use crate::model::first_run::{
     CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
-    MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeEvent, NodeStep,
-    Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent,
-    ReadyPhase, Refusal, RevealField, SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage,
-    StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
+    MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeEvent, NodeFor,
+    NodeStep, Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready,
+    ReadyEvent, ReadyPhase, Refusal, RevealField, SeedGate, SeedGateEvent, SeedShown,
+    SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
 };
 use crate::port::doubles::{account_number, group, node_address};
 use crate::port::first_run::{
@@ -74,6 +74,12 @@ fn early_stages() -> Vec<Stage> {
         Stage::Node(NodeStep {
             entry: NodeEntry::typed(NODE.to_owned()),
             problem: None,
+            purpose: NodeFor::NewAccount,
+        }),
+        Stage::Node(NodeStep {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            problem: Some(NodeRefusal::Malformed),
+            purpose: NodeFor::OpenedAccount,
         }),
         Stage::Protect(Protect::Editing(form(None))),
         Stage::Protect(Protect::Editing(form(cannot_answer))),
@@ -185,7 +191,6 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::OpenElsewhere,
         UnlockState::TargetRefused,
         UnlockState::Unclassified,
-        UnlockState::NoNode,
         UnlockState::HandOverFailed,
         UnlockState::Opened,
     ]
@@ -229,7 +234,6 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockFault::KeyLost,
         UnlockFault::OpenElsewhere,
         UnlockFault::TargetRefused,
-        UnlockFault::NoNode,
         UnlockFault::Busy,
         UnlockFault::NotBuilt,
         UnlockFault::Unclassified,

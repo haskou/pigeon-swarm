@@ -15,7 +15,7 @@ use super::handlers::Control;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
     CheckNotes, Finishing, FirstRun, MismatchStep, Names, NamesEntry, NamesPhase, NamesProgress,
-    NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase, Reveal, SeedGate,
+    NodeFor, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase, Reveal, SeedGate,
     SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
 };
 use crate::port::doubles::{Script, ScriptedBackend, account_number, group, node_address};
@@ -172,6 +172,7 @@ fn node_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
     Stage::Node(NodeStep {
         entry: NodeEntry::typed(text.to_owned()),
         problem,
+        purpose: NodeFor::NewAccount,
     })
 }
 

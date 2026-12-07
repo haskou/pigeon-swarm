@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Choose a node.
 
-use super::{NODE, OTHER_NODE, flow, flow_with, form, moved, with_node};
-use crate::model::first_run::{Effect, Event, NodeEvent, NodeStep, Protect, Stage, Welcome};
-use crate::port::doubles::node_address;
-use crate::port::first_run::{NodeEntry, NodeRefusal};
+use super::{NODE, NUMBER, OTHER_NODE, flow, flow_with, form, moved, with_node};
+use crate::model::first_run::{
+    Effect, Event, NodeEvent, NodeFor, NodeStep, Protect, Session, Stage, Unlock, UnlockState,
+    Welcome,
+};
+use crate::port::doubles::{account_number, node_address};
+use crate::port::first_run::{NodeEntry, NodeRefusal, Tier};
 
 /// The node step with `text` in its field.
 fn step(text: &str, problem: Option<NodeRefusal>) -> Stage {
     Stage::Node(NodeStep {
         entry: NodeEntry::typed(text.to_owned()),
         problem,
+        purpose: NodeFor::NewAccount,
     })
 }
 
@@ -74,4 +78,84 @@ fn a_refused_address_stays_in_the_field_with_its_problem() {
         &step("not an address", Some(NodeRefusal::Malformed))
     );
     assert_eq!(flow.session().node(), None);
+}
+
+/// The node step of the account the unlock opened, with `text` in its field.
+fn opened_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
+    Stage::Node(NodeStep {
+        entry: NodeEntry::typed(text.to_owned()),
+        problem,
+        purpose: NodeFor::OpenedAccount,
+    })
+}
+
+/// The session right after an unlock opened an account of level `tier`.
+fn opened_session(tier: Tier) -> Session {
+    Session::new()
+        .tier_set(tier)
+        .account_number_set(account_number(NUMBER))
+}
+
+#[test]
+fn for_an_opened_account_a_submit_asks_for_the_same_check() {
+    let mut flow = flow_with(opened_step("", None), opened_session(Tier::PasswordOnly));
+    let typed = NodeEntry::typed(NODE.to_owned());
+    let effect = moved(&mut flow, Event::Node(NodeEvent::Submitted(typed.clone())));
+    assert_eq!(effect, Effect::CheckNode(typed));
+    assert_eq!(flow.stage(), &opened_step(NODE, None));
+}
+
+#[test]
+fn for_an_opened_account_a_refused_address_stays_in_the_field_with_its_problem() {
+    let mut flow = flow_with(
+        opened_step("not an address", None),
+        opened_session(Tier::PasswordOnly),
+    );
+    let effect = moved(
+        &mut flow,
+        Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed))),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(
+        flow.stage(),
+        &opened_step("not an address", Some(NodeRefusal::Malformed))
+    );
+    assert_eq!(flow.session().node(), None);
+}
+
+#[test]
+fn for_an_opened_account_an_accepted_address_hands_it_over_and_never_asks_a_new_password() {
+    for tier in [Tier::PasswordOnly, Tier::SystemLogin, Tier::Unrecognised] {
+        let mut flow = flow_with(opened_step(NODE, None), opened_session(tier));
+        let effect = moved(
+            &mut flow,
+            Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
+        );
+        assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)));
+        assert_eq!(
+            flow.stage(),
+            &Stage::Unlock(Unlock {
+                tier: Some(tier),
+                state: UnlockState::Opening,
+                revealed: false,
+            })
+        );
+        assert_eq!(flow.session().node(), Some(&node_address(NODE)));
+        assert_eq!(
+            flow.session().account_number(),
+            Some(&account_number(NUMBER))
+        );
+    }
+}
+
+#[test]
+fn for_an_opened_account_back_closes_it_and_asks_for_the_password_again() {
+    for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
+        let mut flow = flow_with(opened_step(NODE, None), opened_session(tier));
+        let effect = moved(&mut flow, Event::Node(NodeEvent::BackPressed));
+        assert_eq!(effect, Effect::CloseUnlocked);
+        assert_eq!(flow.stage(), &Stage::Unlock(Unlock::fresh(Some(tier))));
+        // Nothing of the closed account is kept: no number, no node.
+        assert_eq!(flow.session(), &Session::new());
+    }
 }

@@ -3,7 +3,7 @@
 
 use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, refused, with_node};
 use crate::model::first_run::{
-    Effect, Event, ExistingEvent, NodeStep, Refusal, Stage, StartRefusal, Unlock, Welcome,
+    Effect, Event, ExistingEvent, NodeFor, NodeStep, Refusal, Stage, StartRefusal, Unlock, Welcome,
     WelcomeEvent, strings,
 };
 use crate::port::first_run::{NodeEntry, ProfileStart, Tier};
@@ -65,6 +65,7 @@ fn a_fresh_folder_leads_to_the_node_step_with_an_empty_field() {
         &Stage::Node(NodeStep {
             entry: NodeEntry::typed(String::new()),
             problem: None,
+            purpose: NodeFor::NewAccount,
         })
     );
 }
@@ -81,6 +82,7 @@ fn the_node_step_starts_from_the_node_of_the_session() {
         &Stage::Node(NodeStep {
             entry: NodeEntry::typed(NODE.to_owned()),
             problem: None,
+            purpose: NodeFor::NewAccount,
         })
     );
 }

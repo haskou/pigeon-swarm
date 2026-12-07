@@ -2,13 +2,15 @@
 //! The unlock gate: one test per state and per rule of the attempt.
 
 use super::routing::{unlock_events, unlock_states};
-use super::{NUMBER, flow, flow_with, moved, refused};
+use super::{NODE, NUMBER, flow, flow_with, moved, refused};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, Problem, Refusal, Session, Stage, Unlock, UnlockEvent, UnlockState,
-    strings,
+    Effect, Event, FirstRun, NodeEvent, NodeFor, NodeStep, Problem, Refusal, Session, Stage,
+    Unlock, UnlockEvent, UnlockState, strings,
 };
-use crate::port::doubles::account_number;
-use crate::port::first_run::{MemorySize, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked};
+use crate::port::doubles::{account_number, node_address};
+use crate::port::first_run::{
+    MemorySize, NodeEntry, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked,
+};
 
 /// The gate in `state`, for a key file that names no level.
 fn gate(state: UnlockState) -> Stage {
@@ -97,21 +99,51 @@ fn a_submit_replaces_the_form_whatever_comes_of_it() {
     }
 }
 
+/// The node step for the account the unlock opened, as it first shows.
+fn node_step_of_the_opened_account() -> Stage {
+    Stage::Node(NodeStep {
+        entry: NodeEntry::typed(String::new()),
+        problem: None,
+        purpose: NodeFor::OpenedAccount,
+    })
+}
+
 #[test]
-fn a_good_password_opens_the_account_and_hands_it_to_the_app() {
+fn a_good_password_opens_the_account_and_asks_for_its_node() {
     for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
         let mut flow = flow(gate(UnlockState::Unlocking));
         let effect = moved(
             &mut flow,
             Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
         );
-        assert_eq!(effect, Effect::OpenUnlocked);
-        assert_eq!(state_of(&flow), UnlockState::Opening);
+        // No hand-over yet: the library keeps no node.
+        assert_eq!(effect, Effect::None);
+        assert_eq!(flow.stage(), &node_step_of_the_opened_account());
         assert_eq!(flow.session().tier(), Some(tier));
         assert_eq!(
             flow.session().account_number(),
             Some(&account_number(NUMBER))
         );
+        assert_eq!(flow.session().node(), None);
+        assert!(!flow.is_finished());
+    }
+}
+
+#[test]
+fn the_node_of_the_opened_account_leads_to_the_hand_over_and_then_to_the_app() {
+    for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
+        let mut flow = flow(gate(UnlockState::Unlocking));
+        moved(
+            &mut flow,
+            Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
+        );
+        let effect = moved(
+            &mut flow,
+            Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
+        );
+        assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)));
+        assert_eq!(state_of(&flow), UnlockState::Opening);
+        assert_eq!(flow.session().node(), Some(&node_address(NODE)));
         assert!(!flow.is_finished());
         let effect = moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Ok(()))));
         assert_eq!(effect, Effect::None);
@@ -121,10 +153,10 @@ fn a_good_password_opens_the_account_and_hands_it_to_the_app() {
 }
 
 #[test]
-fn the_gate_takes_the_level_the_opened_account_names_and_keeps_it() {
+fn the_flow_takes_the_level_the_opened_account_names_and_keeps_it() {
     let outcomes = [
         (Ok(()), UnlockState::Opened),
-        (Err(OpenAppFault::NotOpen), UnlockState::NoNode),
+        (Err(OpenAppFault::NotOpen), UnlockState::HandOverFailed),
         (Err(OpenAppFault::Unclassified), UnlockState::HandOverFailed),
     ];
     for tier in [Tier::SystemLogin, Tier::PasswordOnly, Tier::Unrecognised] {
@@ -134,8 +166,13 @@ fn the_gate_takes_the_level_the_opened_account_names_and_keeps_it() {
                 &mut flow,
                 Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
             );
+            assert_eq!(flow.session().tier(), Some(tier), "{tier:?} node step");
+            moved(
+                &mut flow,
+                Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
+            );
             let Stage::Unlock(opening) = flow.stage() else {
-                panic!("left the gate")
+                panic!("not back on the gate")
             };
             assert_eq!(opening.tier, Some(tier), "{tier:?} opening");
             moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(answer)));
@@ -167,7 +204,7 @@ fn a_refused_attempt_names_no_level() {
 #[test]
 fn an_account_the_app_cannot_take_is_a_dead_end_that_says_so() {
     let cases = [
-        (OpenAppFault::NotOpen, UnlockState::NoNode),
+        (OpenAppFault::NotOpen, UnlockState::HandOverFailed),
         (OpenAppFault::Unclassified, UnlockState::HandOverFailed),
     ];
     for (fault, state) in cases {
@@ -213,7 +250,6 @@ fn each_fault_leads_to_its_own_state() {
         (UnlockFault::KeyLost, UnlockState::KeyLost),
         (UnlockFault::OpenElsewhere, UnlockState::OpenElsewhere),
         (UnlockFault::TargetRefused, UnlockState::TargetRefused),
-        (UnlockFault::NoNode, UnlockState::NoNode),
         (UnlockFault::Busy, UnlockState::Unclassified),
         (UnlockFault::NotBuilt, UnlockState::Unclassified),
         (UnlockFault::Unclassified, UnlockState::Unclassified),
@@ -347,7 +383,6 @@ fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open
             state,
             UnlockState::Unlocking
                 | UnlockState::Opening
-                | UnlockState::NoNode
                 | UnlockState::HandOverFailed
                 | UnlockState::Opened
         );

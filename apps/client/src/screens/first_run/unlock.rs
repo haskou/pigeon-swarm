@@ -163,10 +163,9 @@ fn status(state: UnlockState) -> Element {
         UnlockState::Unclassified => rsx! {
             GateText { text: text::LEAD, align: Align::Centre }
         },
-        UnlockState::TargetRefused
-        | UnlockState::NoNode
-        | UnlockState::HandOverFailed
-        | UnlockState::Opened => rsx! {},
+        UnlockState::TargetRefused | UnlockState::HandOverFailed | UnlockState::Opened => {
+            rsx! {}
+        }
     }
 }
 
@@ -202,10 +201,6 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         // TODO(PS-1475): open an account on this operating system.
         UnlockState::TargetRefused => rsx! {
             Unbuilt { part: text::OPEN_ON_THIS_SYSTEM, kind: MarkerKind::Panel }
-        },
-        // TODO(PS-1813): open the chats after an unlock with no saved node.
-        UnlockState::NoNode => rsx! {
-            Unbuilt { part: text::NO_SAVED_NODE, kind: MarkerKind::Panel }
         },
         // TODO(PS-1837): say why the open account did not reach the app.
         UnlockState::HandOverFailed => rsx! {
@@ -314,7 +309,6 @@ fn fault_controls(state: UnlockState) -> Element {
         | UnlockState::OpenElsewhere
         | UnlockState::TargetRefused
         | UnlockState::Unclassified
-        | UnlockState::NoNode
         | UnlockState::HandOverFailed
         | UnlockState::Opened => rsx! {},
     }

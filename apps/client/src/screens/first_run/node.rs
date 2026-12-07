@@ -2,6 +2,10 @@
 //! Choose a node: the address of the node is typed and checked. No node is
 //! contacted on this screen; the first contact is the publication of the
 //! account.
+//!
+//! After an unlock the same screen asks for the node of the opened account:
+//! the same field, check, refusal and buttons. Only the head differs: no line
+//! of the setup steps, and a sentence that says the account is open.
 
 use dioxus::prelude::*;
 
@@ -12,8 +16,8 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::MarkerKind;
-use crate::model::first_run::NodeStep;
 use crate::model::first_run::strings::{self, SetupStep, node as text};
+use crate::model::first_run::{NodeFor, NodeStep};
 use crate::port::first_run::{NodeEntry, NodeRefusal};
 
 /// The address field of a node form: what the person typed last, and under it
@@ -48,20 +52,26 @@ pub(crate) fn AddressField(
 #[component]
 pub fn NodeView(state: NodeStep) -> Element {
     let flow = use_context::<Flow>();
+    let (body, reach) = match state.purpose {
+        NodeFor::NewAccount => (text::BODY, strings::NODE_REACH_CHECK),
+        NodeFor::OpenedAccount => (text::OPENED_BODY, strings::NODE_REACH_CHECK_OPENED),
+    };
     rsx! {
         GateCard { width: GateWidth::Regular,
-            StepLine { text: strings::step_line(SetupStep::Node) }
+            if state.purpose == NodeFor::NewAccount {
+                StepLine { text: strings::step_line(SetupStep::Node) }
+            }
             GateTitle { text: text::TITLE }
-            GateText { text: text::BODY }
+            GateText { text: body }
             form {
                 id: Control::NodeConnect.form(),
                 class: "stack",
                 onsubmit: move |event: FormEvent| flow.submit(Control::NodeConnect, &event),
                 AddressField { entry: state.entry, problem: state.problem, failed: false }
                 div { class: "markers",
-                    // TODO(PS-1821): check that the node answers and takes new
-                    // accounts before the account is made.
-                    Unbuilt { part: strings::NODE_REACH_CHECK }
+                    // TODO(PS-1821): check that the node answers (and, for a
+                    // new account, takes new accounts) before it is used.
+                    Unbuilt { part: reach }
                     // TODO(PS-1813): save the node address; it is kept for this
                     // run of the program only.
                     Unbuilt { part: strings::NODE_SAVED }

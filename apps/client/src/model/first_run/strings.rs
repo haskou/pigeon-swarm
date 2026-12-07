@@ -105,6 +105,13 @@ pub const NODE_REACH_CHECK: NotBuilt = NotBuilt {
     what: "Checking that the node can be reached before your account is made",
 };
 
+/// The check that a node answers, before the account the unlock opened goes
+/// to the app with it.
+pub const NODE_REACH_CHECK_OPENED: NotBuilt = NotBuilt {
+    card: todo_card!("PS-1821"),
+    what: "Checking that the node can be reached before your chats open",
+};
+
 /// Saving the node address.
 pub const NODE_SAVED: NotBuilt = NotBuilt {
     card: todo_card!("PS-1813"),
@@ -395,11 +402,6 @@ pub mod unlock {
         card: todo_card!("PS-1475"),
         what: "Opening an account on this operating system",
     };
-    /// Opening the chats after an unlock with no saved node.
-    pub const NO_SAVED_NODE: NotBuilt = NotBuilt {
-        card: todo_card!("PS-1813"),
-        what: "Opening your chats after unlock without a saved node",
-    };
 
     /// An amount of memory as the person reads it: whole megabytes below a
     /// gigabyte, gigabytes with one decimal from there on. The word "about"
@@ -462,6 +464,9 @@ pub mod node {
     pub const ADDRESS_HELP: &str = "The owner of the node can give you the address.";
     /// The primary button.
     pub const CONNECT: &str = "Connect";
+    /// Not in the design. The sentence under the title after an unlock: the
+    /// account is open and its node is not saved (PS-1813).
+    pub const OPENED_BODY: &str = "Your account is open. Choose the node to connect it to.";
 
     /// Not in the design. The help of the address field after a text that is
     /// not a node address.

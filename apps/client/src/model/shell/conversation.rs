@@ -10,13 +10,19 @@
 //!   place, so it outlives a switch to another chat. A send stored at a place
 //!   its answer could not say waits in [`Shell::unplaced`] until a page shows
 //!   the row.
-//! - The composer of a contact lives in [`Shell::composers`]: a send that runs
-//!   keeps it busy across a switch of the conversation, and only the send
-//!   that runs, by its ticket, takes an answer.
-//! - The composer form is rebuilt only after a submit the model took, or to
-//!   hand back the text of a send that failed: a message that arrives, a page
-//!   read again or a delivery that changes never wipes half-typed text. While
-//!   a send runs the field takes no text, so the text handed back wipes none.
+//! - The own message shows at once on Enter: a [`Pending`] row in
+//!   [`Shell::pending`], by contact, in the order of the sends, kept across a
+//!   switch of the conversation. The answer of its send, matched by its
+//!   ticket (a number of this process only), drops it for the stored row; a
+//!   newest page that shows the stored row before that answer hides it, so
+//!   the message never shows twice. A refused send turns it into a failed
+//!   row that keeps its text and says why; nothing is dropped silently.
+//! - The composer of a contact lives in [`Shell::composers`]. It takes the
+//!   next message while a send runs: the sends queue in the order they were
+//!   typed.
+//! - The composer form is rebuilt only after a submit the model took: a
+//!   message that arrives, a page read again, a delivery that changes or a
+//!   send that fails never wipes half-typed text.
 //! - Three refusals protect the person and ask the port for nothing: a
 //!   verified contact whose keys changed (sending is paused), a history this
 //!   device cannot read (sending is off), and a contact held with no card it
@@ -83,8 +89,27 @@ pub struct Composer {
     pub phase: ComposerPhase,
     /// The generation of its form: the form is drawn anew when it changes.
     pub form: u32,
-    /// The text the new form starts with: that of a send that failed.
+    /// The text the new form starts with. No answer sets it any more: a
+    /// refused send keeps its text on its pending row.
     pub refill: Option<MessageText>,
+}
+
+/// An own message sent from this window: shown at once, until the answer of
+/// its send or a newest page shows its stored row; or refused, and then kept
+/// with its text and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    /// The ticket of its send.
+    pub ticket: SendTicket,
+    /// What started it.
+    pub origin: Origin,
+    /// The text.
+    pub text: MessageText,
+    /// The newest place of the conversation when it was sent: its stored row
+    /// comes after it.
+    pub after: Option<HistoryPosition>,
+    /// Why it was not sent; `None` while it runs.
+    pub failed: Option<SendFault>,
 }
 
 impl Composer {
@@ -97,12 +122,6 @@ impl Composer {
             refill: None,
         }
     }
-
-    /// A send runs.
-    #[must_use]
-    pub const fn is_sending(&self) -> bool {
-        matches!(self.phase, ComposerPhase::Sending(..))
-    }
 }
 
 impl Default for Composer {
@@ -111,8 +130,8 @@ impl Default for Composer {
     }
 }
 
-/// The ticket of one send: the answer of a send is taken only by the composer
-/// whose send runs with the same ticket.
+/// The ticket of one send: the answer of a send is matched to its pending
+/// row by it. A number of this process only: it never leaves it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SendTicket(u64);
 
@@ -122,6 +141,12 @@ impl SendTicket {
     pub const fn new(number: u64) -> Self {
         Self(number)
     }
+
+    /// Its number.
+    #[must_use]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
 }
 
 /// Where the composer is.
@@ -129,9 +154,8 @@ impl SendTicket {
 pub enum ComposerPhase {
     /// It takes a message.
     Ready,
-    /// A send runs, with its ticket.
-    Sending(Origin, SendTicket),
-    /// The last send was refused; it takes a message again.
+    /// The last text was refused before it was sent (too long); it takes a
+    /// message again.
     Refused(SendFault),
 }
 
@@ -140,7 +164,7 @@ pub enum ComposerPhase {
 pub enum Origin {
     /// The composer form.
     Typed,
-    /// "Try again" under a message that was not delivered.
+    /// "Try again" under a message that was not delivered or not sent.
     Retry,
 }
 
@@ -196,6 +220,11 @@ impl Conversation {
         } else {
             Gate::Open
         }
+    }
+
+    /// The place of the newest message read.
+    fn newest(&self) -> Option<HistoryPosition> {
+        self.lines.keys().next_back().copied()
     }
 
     /// The newest own message read.
@@ -267,6 +296,64 @@ impl Shell {
     fn take_ticket(&mut self) -> SendTicket {
         let ticket = SendTicket::new(self.next_ticket);
         self.next_ticket = self.next_ticket.wrapping_add(1);
+        ticket
+    }
+
+    /// The pending rows of `with` that show, oldest first: every failed row,
+    /// and every row that runs unless the open conversation of `with` shows
+    /// its stored row already. That row is an own row after the place the
+    /// conversation ended at when it was sent, with its text, that no send of
+    /// this run and no older pending row holds.
+    #[must_use]
+    pub fn pending_shown(&self, with: AccountKey) -> Vec<&Pending> {
+        let Some(pending) = self.pending.get(&with) else {
+            return Vec::new();
+        };
+        let chat = self.chat().filter(|chat| chat.with == with);
+        let held = self.sends.get(&with);
+        let mut taken: Vec<HistoryPosition> = Vec::new();
+        pending
+            .iter()
+            .filter(|row| {
+                if row.failed.is_some() {
+                    return true;
+                }
+                let Some(chat) = chat else {
+                    return true;
+                };
+                let stored = chat.lines.values().find(|line| {
+                    line.direction == Direction::Sent
+                        && row.after.is_none_or(|after| line.at > after)
+                        && line.text == row.text
+                        && !held.is_some_and(|sends| sends.contains_key(&line.at))
+                        && !taken.contains(&line.at)
+                });
+                match stored {
+                    Some(line) => {
+                        taken.push(line.at);
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .collect()
+    }
+
+    /// This shell with a pending row of `text` to `to` kept last; gives the
+    /// ticket of its send.
+    fn with_pending(&mut self, to: AccountKey, text: &MessageText, origin: Origin) -> SendTicket {
+        let ticket = self.take_ticket();
+        let after = self
+            .chat()
+            .filter(|chat| chat.with == to)
+            .and_then(Conversation::newest);
+        self.pending.entry(to).or_default().push(Pending {
+            ticket,
+            origin,
+            text: text.clone(),
+            after,
+            failed: None,
+        });
         ticket
     }
 
@@ -367,8 +454,7 @@ pub(super) fn older(shell: &Shell) -> Step {
 
 /// The open conversation and the row of its contact, when it takes a
 /// message now; else why not. The three gates ask the port for nothing.
-/// A send that runs for the contact keeps it busy, whatever opened or closed
-/// since.
+/// A send that runs does not keep the composer busy: the next one queues.
 fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
     let chat = shell.chat().ok_or(Refusal::Unexpected)?;
     let row = shell.row(chat.with).ok_or(Refusal::Unexpected)?;
@@ -378,11 +464,7 @@ fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
         Gate::Off => return Err(Refusal::Off),
         Gate::HeldOnly => return Err(Refusal::HeldOnly),
     }
-    let composer = shell.composer(chat.with);
-    if composer.is_sending() {
-        return Err(Refusal::Busy);
-    }
-    Ok((chat, composer))
+    Ok((chat, shell.composer(chat.with)))
 }
 
 /// The composer form, with the text as typed. A text longer than the
@@ -405,11 +487,11 @@ pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
         );
         return Ok((next, ShellEffect::None));
     }
-    let ticket = next.take_ticket();
+    let ticket = next.with_pending(to, text, Origin::Typed);
     next.composers.insert(
         to,
         Composer {
-            phase: ComposerPhase::Sending(Origin::Typed, ticket),
+            phase: ComposerPhase::Ready,
             form: composer.form.wrapping_add(1),
             refill: None,
         },
@@ -425,10 +507,10 @@ pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
     ))
 }
 
-/// "Try again" under the message at `at`: a new send of its text. The row
-/// that failed keeps its state.
+/// "Try again" under the message at `at`: a new send of its text, pending
+/// last. The row that failed keeps its state; the composer is not touched.
 pub(super) fn retry(shell: &Shell, at: HistoryPosition) -> Step {
-    let (chat, composer) = writable(shell)?;
+    let (chat, _) = writable(shell)?;
     let send = shell
         .sends
         .get(&chat.with)
@@ -440,19 +522,42 @@ pub(super) fn retry(shell: &Shell, at: HistoryPosition) -> Step {
     let text = send.text.clone();
     let to = chat.with;
     let mut next = shell.clone();
-    let ticket = next.take_ticket();
-    next.composers.insert(
-        to,
-        Composer {
-            phase: ComposerPhase::Sending(Origin::Retry, ticket),
-            ..composer
-        },
-    );
+    let ticket = next.with_pending(to, &text, Origin::Retry);
     Ok((
         next,
         ShellEffect::Send {
             to,
             text,
+            origin: Origin::Retry,
+            ticket,
+        },
+    ))
+}
+
+/// "Try again" under the pending row of `ticket` that was refused: a new
+/// send of its text, pending last; the failed row gives way to it.
+pub(super) fn retry_pending(shell: &Shell, ticket: SendTicket) -> Step {
+    let (chat, _) = writable(shell)?;
+    let to = chat.with;
+    let place = shell
+        .pending
+        .get(&to)
+        .and_then(|rows| {
+            rows.iter()
+                .position(|row| row.ticket == ticket && row.failed.is_some())
+        })
+        .ok_or(Refusal::Unexpected)?;
+    let mut next = shell.clone();
+    let Some(rows) = next.pending.get_mut(&to) else {
+        return Err(Refusal::Unexpected);
+    };
+    let failed = rows.remove(place);
+    let ticket = next.with_pending(to, &failed.text, Origin::Retry);
+    Ok((
+        next,
+        ShellEffect::Send {
+            to,
+            text: failed.text,
             origin: Origin::Retry,
             ticket,
         },
@@ -531,33 +636,24 @@ impl Shell {
     }
 }
 
-/// The answer of `send` of `text` to `to`, started by `origin` with its
-/// ticket. A send that went out is kept, whatever conversation is open now:
-/// at its place, or as a line of this session when this device could not
-/// store it, or until a page shows its row when the answer could not say
-/// where it was stored. Only the composer whose send runs with that ticket
-/// takes the rest; a refusal nobody waits for is refused.
+/// The answer of `send` of `text` to `to`, started with its ticket. A send
+/// that went out is kept, whatever conversation is open now: at its place,
+/// or as a line of this session when this device could not store it, or
+/// until a page shows its row when the answer could not say where it was
+/// stored; its pending row gives way. A refusal turns the pending row of
+/// that ticket into a failed row; a refusal no pending row waits for is
+/// refused.
 pub(super) fn sent(
     shell: &Shell,
     to: AccountKey,
     text: MessageText,
-    (origin, ticket): (Origin, SendTicket),
+    ticket: SendTicket,
     answer: Result<SendOutcome, SendFault>,
 ) -> Step {
-    let composer = shell.composer(to);
-    let waiting = composer.phase == ComposerPhase::Sending(origin, ticket);
     match answer {
         Ok(outcome) => {
             let mut next = shell.clone();
-            if waiting {
-                next.composers.insert(
-                    to,
-                    Composer {
-                        phase: ComposerPhase::Ready,
-                        ..composer
-                    },
-                );
-            }
+            next.drop_pending(to, ticket);
             if outcome.slice.reset {
                 next.sends.remove(&to);
             }
@@ -615,19 +711,16 @@ pub(super) fn sent(
             Ok((next, effect))
         }
         Err(fault) => {
-            if !waiting {
-                return Err(Refusal::Unexpected);
-            }
-            let mut refused = Composer {
-                phase: ComposerPhase::Refused(fault),
-                ..composer
-            };
-            if origin == Origin::Typed {
-                refused.refill = Some(text);
-                refused.form = refused.form.wrapping_add(1);
-            }
             let mut next = shell.clone();
-            next.composers.insert(to, refused);
+            let row = next
+                .pending
+                .get_mut(&to)
+                .and_then(|rows| {
+                    rows.iter_mut()
+                        .find(|row| row.ticket == ticket && row.failed.is_none())
+                })
+                .ok_or(Refusal::Unexpected)?;
+            row.failed = Some(fault);
             match fault {
                 // The trust or the route of the contact changed: the list
                 // says how.
@@ -644,6 +737,18 @@ pub(super) fn sent(
                 | SendFault::Busy
                 | SendFault::Closed
                 | SendFault::Unclassified => Ok((next, ShellEffect::None)),
+            }
+        }
+    }
+}
+
+impl Shell {
+    /// Lets go of the pending row of `ticket` to `to`.
+    fn drop_pending(&mut self, to: AccountKey, ticket: SendTicket) {
+        if let Some(rows) = self.pending.get_mut(&to) {
+            rows.retain(|row| row.ticket != ticket);
+            if rows.is_empty() {
+                self.pending.remove(&to);
             }
         }
     }

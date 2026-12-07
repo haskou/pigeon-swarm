@@ -10,9 +10,10 @@
 //! - A name goes into a sentence only through [`FramedLine`], isolated; into
 //!   the placeholder of the composer only through [`attr_text`].
 //! - The composer form is drawn anew only when the model bumps its
-//!   generation, so a message that arrives never wipes half-typed text; while
-//!   a send runs its field is off, so the text a refused send hands back wipes
-//!   nothing typed meanwhile.
+//!   generation, so a message that arrives never wipes half-typed text. It
+//!   takes the next message while a send runs.
+//! - An own message shows at once on Enter, after the history, marked as
+//!   sending; a refused one stays there with why, and "Try again".
 //! - Nothing here announces itself: the page has no live region.
 //! - Each avatar is filled with the colour of its account, and the name over
 //!   a message is written in the lighter shade of the colour of who wrote it,
@@ -21,7 +22,7 @@
 
 use dioxus::prelude::*;
 
-use super::handlers::{FieldForm, ShellControl, retry_form};
+use super::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use super::parts::{FramedLine, NamedNote, TrustChip};
 use super::{Desk, Fixed};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
@@ -31,13 +32,17 @@ use crate::components::untrusted::{MessageBody, Untrusted, attr_text};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::chat::{
     CHAT_DETAILS, COMPARE_NUMBER, COMPOSER_OFF, DELIVERED, HELD_ONLY, HELD_ONLY_NOTE,
-    LOADING_OLDER, NOT_DELIVERED, NOT_SAVED, PLACEHOLDER, PRIVATE, SEND, SENT, SHOW_OLDER,
+    LOADING_OLDER, NOT_DELIVERED, NOT_SAVED, PLACEHOLDER, PRIVATE, SEND, SENDING, SENT, SHOW_OLDER,
     TRY_AGAIN, WAITING, history_fault, not_delivered_why, send_fault,
 };
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
-use crate::model::shell::{Composer, ComposerPhase, Conversation, Gate, LocalLine};
-use crate::port::chat::{ContactLine, Delivery, Direction, HistoryPosition, MessageText, Trust};
+use crate::model::shell::{
+    Composer, ComposerPhase, Conversation, Gate, LocalLine, Pending, SendTicket,
+};
+use crate::port::chat::{
+    ContactLine, Delivery, Direction, HistoryPosition, MessageText, SendFault, Trust,
+};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 
 /// One message as the view draws it.
@@ -57,6 +62,18 @@ pub struct Shown {
     /// The delivery line under it, for an own message of this run: under
     /// the newest own message only when it is "Sent".
     pub delivery: Option<Delivery>,
+    /// For an own message sent from this window and not stored yet: where
+    /// its send is.
+    pub pending: Option<PendingMark>,
+}
+
+/// Where the send of a pending own message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingMark {
+    /// It runs.
+    Sending,
+    /// It was refused, for this reason; its ticket sends it again.
+    Failed(SendFault, SendTicket),
 }
 
 /// The conversation `chat` with the contact `row`. `me` is the own name and
@@ -75,8 +92,7 @@ pub fn ConversationView(
     let name = row.name.text().to_owned();
     let colour = UserColour::of(row.account.bytes());
     let gate = chat.gate(&row);
-    let sending = composer.is_sending();
-    let retry = gate == Gate::Open && !sending;
+    let retry = gate == Gate::Open;
     let chip = matches!(
         row.trust,
         Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
@@ -164,11 +180,14 @@ fn IntroCard(name: String, colour: UserColour) -> Element {
 }
 
 /// The messages of `chat` as the view draws them: the history oldest first,
-/// then `local`, the messages of the contact this session could not store.
-/// `delivery` is the delivery line of the own message at a place.
+/// then `local`, the messages of the contact this session could not store,
+/// then `pending`, the own messages sent from this window and not stored
+/// yet, in the order they were sent. `delivery` is the delivery line of the
+/// own message at a place.
 pub fn shown_of(
     chat: &Conversation,
     local: &[LocalLine],
+    pending: &[&Pending],
     delivery: impl Fn(HistoryPosition) -> Option<Delivery>,
 ) -> Vec<Shown> {
     let mut previous_day = None;
@@ -189,6 +208,7 @@ pub fn shown_of(
                     Direction::Sent => delivery(line.at),
                     Direction::Received => None,
                 },
+                pending: None,
             }
         })
         .collect();
@@ -199,6 +219,19 @@ pub fn shown_of(
         first_of_day: false,
         text: local.text.clone(),
         delivery: local.delivery.map(|(_, state)| state),
+        pending: None,
+    }));
+    shown.extend(pending.iter().map(|row| Shown {
+        at: None,
+        direction: Direction::Sent,
+        time_ms: None,
+        first_of_day: false,
+        text: row.text.clone(),
+        delivery: None,
+        pending: Some(match row.failed {
+            Some(fault) => PendingMark::Failed(fault, row.ticket),
+            None => PendingMark::Sending,
+        }),
     }));
     // "Sent" stays under the newest own message only, as for the stored ones.
     let newest_own = shown
@@ -241,11 +274,14 @@ fn Message(
                     }
                 }
                 MessageBody { text: one.text.as_text().to_owned() }
-                if one.at.is_none() {
+                if one.at.is_none() && one.pending.is_none() {
                     p { class: "message-note", "{NOT_SAVED}" }
                 }
                 if let Some(delivery) = one.delivery {
-                    DeliveryLine { delivery, name, retry: retry_at }
+                    DeliveryLine { delivery, name: name.clone(), retry: retry_at }
+                }
+                if let Some(mark) = one.pending {
+                    PendingLine { mark, name, retry }
                 }
             }
         }
@@ -310,6 +346,42 @@ fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>
                         onsubmit: move |event: FormEvent| {
                             event.prevent_default();
                             desk.press(ShellControl::Retry(at));
+                        },
+                        Button {
+                            kind: ButtonKind::Neutral,
+                            label: TRY_AGAIN,
+                            small: true,
+                            icon: IconName::Retry,
+                        }
+                    }
+                }
+            }
+        },
+    }
+}
+
+/// The line under an own message not stored yet: "Sending…" while its send
+/// runs; why it was refused, and "Try again" when `retry`, once it failed.
+#[component]
+fn PendingLine(mark: PendingMark, name: String, retry: bool) -> Element {
+    let desk = use_context::<Desk>();
+    match mark {
+        PendingMark::Sending => rsx! {
+            p { class: "delivery",
+                Icon { name: IconName::Clock, size: IconSize::Px13 }
+                "{SENDING}"
+            }
+        },
+        PendingMark::Failed(fault, ticket) => rsx! {
+            div { class: "delivery failed",
+                NamedNote { notice: send_fault(fault), name }
+                if retry {
+                    form {
+                        id: retry_pending_form(ticket),
+                        class: "action-form",
+                        onsubmit: move |event: FormEvent| {
+                            event.prevent_default();
+                            desk.press(ShellControl::RetryPending(ticket));
                         },
                         Button {
                             kind: ButtonKind::Neutral,
@@ -407,11 +479,10 @@ fn ComposerOff() -> Element {
 
 /// The composer: one text field and Send, a round button with the send
 /// icon. The form is keyed on its generation, so a new one replaces it only
-/// when the model says so. While a send runs the field and Send are off.
+/// when the model says so. It takes the next message while a send runs.
 #[component]
 fn ComposerForm(composer: Composer, name: String) -> Element {
     let desk = use_context::<Desk>();
-    let busy = composer.is_sending();
     let refill = composer
         .refill
         .as_ref()
@@ -440,13 +511,11 @@ fn ComposerForm(composer: Composer, name: String) -> Element {
                     initial_value: refill.clone(),
                     autocomplete: "off",
                     required: true,
-                    disabled: busy,
                 }
                 button {
                     r#type: "submit",
                     class: "send-button",
                     "aria-label": SEND,
-                    disabled: busy,
                     Icon { name: IconName::Send, size: IconSize::Px17 }
                 }
             }

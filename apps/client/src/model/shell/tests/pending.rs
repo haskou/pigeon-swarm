@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The own message on Enter: it shows at once as pending, the answer of its
+//! send turns it into its stored row with no copy left behind, a refusal
+//! turns it into a failed row that keeps its text, and quick sends keep
+//! their order.
+
+use super::conversation::{chatting, conversation, listed};
+use super::{moved, refused};
+use crate::model::shell::{
+    ComposerPhase, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
+    ShellEvent, UserEvent,
+};
+use crate::port::chat::{Delivery, Direction, MessageText, SendFault, SendOutcome, Trust};
+use crate::port::doubles::chat::{at, key, line, send_ref, sent_at, slice};
+
+/// `text` as a message.
+fn text(text: &str) -> MessageText {
+    MessageText::new(text.to_owned())
+}
+
+/// The submit of `typed`.
+fn submit(typed: &str) -> ShellEvent {
+    ShellEvent::User(UserEvent::SendSubmitted(text(typed)))
+}
+
+/// The answer of the send of `typed` to Ada with `ticket`.
+fn answer(typed: &str, ticket: SendTicket, answer: Result<SendOutcome, SendFault>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::Sent {
+        to: key(1),
+        text: text(typed),
+        origin: Origin::Typed,
+        ticket,
+        answer,
+    })
+}
+
+/// The ticket of the send of `effect`.
+#[track_caller]
+fn ticket_of(effect: &ShellEffect) -> SendTicket {
+    let ShellEffect::Send { ticket, .. } = effect else {
+        panic!("no send: {effect:?}");
+    };
+    *ticket
+}
+
+/// The chat with Ada, with one received row at place 0.
+fn with_ada() -> Shell {
+    chatting(
+        listed(),
+        1,
+        slice(vec![line(0, Direction::Received, "hola Sam", 0)]),
+    )
+}
+
+/// The texts of the pending rows of Ada that show, oldest first, each with
+/// why it failed.
+fn shown(shell: &Shell) -> Vec<(String, Option<SendFault>)> {
+    shell
+        .pending_shown(key(1))
+        .into_iter()
+        .map(|pending| (pending.text.as_text().to_owned(), pending.failed))
+        .collect()
+}
+
+#[test]
+fn enter_shows_the_own_message_at_once_as_pending_and_frees_the_composer() {
+    let mut shell = with_ada();
+    let effect = moved(&mut shell, submit("hola"));
+    assert_eq!(
+        effect,
+        ShellEffect::Send {
+            to: key(1),
+            text: text("hola"),
+            origin: Origin::Typed,
+            ticket: SendTicket::new(0),
+        }
+    );
+    assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
+    assert_eq!(
+        shell.pending.get(&key(1)).map(Vec::as_slice),
+        Some(
+            &[Pending {
+                ticket: SendTicket::new(0),
+                origin: Origin::Typed,
+                text: text("hola"),
+                after: Some(at(0)),
+                failed: None,
+            }][..]
+        )
+    );
+    // The form is drawn anew and takes the next message while the send runs.
+    let composer = shell.composer(key(1));
+    assert_eq!(composer.phase, ComposerPhase::Ready);
+    assert_eq!(composer.form, 1);
+    assert_eq!(composer.refill, None);
+}
+
+#[test]
+fn the_answer_turns_the_pending_row_into_its_stored_row_with_no_copy() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    let mut outcome = sent_at(3, 1, "hola");
+    outcome.slice = slice(vec![
+        line(0, Direction::Received, "hola Sam", 0),
+        line(1, Direction::Sent, "hola", 0),
+    ]);
+    moved(&mut shell, answer("hola", ticket, Ok(outcome)));
+    assert_eq!(shown(&shell), []);
+    assert!(shell.pending.is_empty());
+    let chat = conversation(&shell);
+    assert_eq!(chat.lines.len(), 2);
+    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
+}
+
+#[test]
+fn a_page_that_shows_the_stored_row_before_the_answer_hides_the_pending_row() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    // A message of Ada came meanwhile: its page holds the stored own row,
+    // and the answer of the send has not come yet.
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Ok(slice(vec![
+                line(0, Direction::Received, "hola Sam", 0),
+                line(1, Direction::Sent, "hola", 0),
+                line(2, Direction::Received, "¿qué tal?", 0),
+            ])),
+        }),
+    );
+    assert_eq!(shown(&shell), []);
+    // The answer keeps the send at its row, still once.
+    moved(
+        &mut shell,
+        answer("hola", ticket, Ok(sent_at(3, 1, "hola"))),
+    );
+    assert_eq!(shown(&shell), []);
+    assert_eq!(conversation(&shell).lines.len(), 3);
+    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
+}
+
+#[test]
+fn an_older_own_row_or_another_text_never_hides_a_pending_row() {
+    let mut shell = chatting(
+        listed(),
+        1,
+        slice(vec![line(0, Direction::Sent, "hola", 0)]),
+    );
+    moved(&mut shell, submit("hola"));
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Ok(slice(vec![
+                line(0, Direction::Sent, "hola", 0),
+                line(1, Direction::Sent, "de otro dispositivo", 0),
+            ])),
+        }),
+    );
+    assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
+}
+
+#[test]
+fn a_refused_send_turns_the_pending_row_into_a_failed_row_that_keeps_its_text() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    // The person types the next message meanwhile: its form stays.
+    let form = shell.composer(key(1)).form;
+    let effect = moved(
+        &mut shell,
+        answer("hola", ticket, Err(SendFault::Unreachable)),
+    );
+    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(
+        shown(&shell),
+        [("hola".to_owned(), Some(SendFault::Unreachable))]
+    );
+    let composer = shell.composer(key(1));
+    assert_eq!(composer.form, form);
+    assert_eq!(composer.refill, None);
+    assert!(shell.sends.is_empty());
+    // It is not dropped by a page read again.
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Ok(slice(vec![line(0, Direction::Received, "hola Sam", 0)])),
+        }),
+    );
+    assert_eq!(
+        shown(&shell),
+        [("hola".to_owned(), Some(SendFault::Unreachable))]
+    );
+}
+
+#[test]
+fn a_failed_row_can_be_sent_again_and_goes_last() {
+    let mut shell = with_ada();
+    let first = ticket_of(&moved(&mut shell, submit("uno")));
+    moved(&mut shell, answer("uno", first, Err(SendFault::NotSent)));
+    moved(&mut shell, submit("dos"));
+    let effect = moved(
+        &mut shell,
+        ShellEvent::User(UserEvent::RetryPendingPressed(first)),
+    );
+    let again = ticket_of(&effect);
+    assert_ne!(again, first);
+    assert_eq!(
+        effect,
+        ShellEffect::Send {
+            to: key(1),
+            text: text("uno"),
+            origin: Origin::Retry,
+            ticket: again,
+        }
+    );
+    assert_eq!(
+        shown(&shell),
+        [("dos".to_owned(), None), ("uno".to_owned(), None)]
+    );
+    // A row that runs, and a ticket of no row, cannot be sent again.
+    assert_eq!(
+        refused(
+            &mut shell,
+            ShellEvent::User(UserEvent::RetryPendingPressed(again))
+        ),
+        Refusal::Unexpected
+    );
+    assert_eq!(
+        refused(
+            &mut shell,
+            ShellEvent::User(UserEvent::RetryPendingPressed(SendTicket::new(99)))
+        ),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn a_failed_row_of_a_paused_contact_is_not_sent_again() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    moved(&mut shell, answer("hola", ticket, Err(SendFault::Paused)));
+    if let Some(row) = shell
+        .contacts
+        .rows
+        .iter_mut()
+        .find(|row| row.account == key(1))
+    {
+        row.trust = Trust::KeysChangedVerified;
+    }
+    assert_eq!(
+        refused(
+            &mut shell,
+            ShellEvent::User(UserEvent::RetryPendingPressed(ticket))
+        ),
+        Refusal::Paused
+    );
+    assert_eq!(
+        shown(&shell),
+        [("hola".to_owned(), Some(SendFault::Paused))]
+    );
+}
+
+#[test]
+fn two_quick_sends_keep_their_order_while_they_run_and_once_stored() {
+    let mut shell = with_ada();
+    let first = ticket_of(&moved(&mut shell, submit("uno")));
+    let second = ticket_of(&moved(&mut shell, submit("dos")));
+    assert_ne!(first, second);
+    assert_eq!(
+        shown(&shell),
+        [("uno".to_owned(), None), ("dos".to_owned(), None)]
+    );
+    // The first is stored: its row is drawn from the history, the second
+    // still pending after it.
+    let mut one = sent_at(1, 1, "uno");
+    one.slice = slice(vec![
+        line(0, Direction::Received, "hola Sam", 0),
+        line(1, Direction::Sent, "uno", 0),
+    ]);
+    moved(&mut shell, answer("uno", first, Ok(one)));
+    assert_eq!(shown(&shell), [("dos".to_owned(), None)]);
+    let mut two = sent_at(2, 2, "dos");
+    two.slice = slice(vec![
+        line(0, Direction::Received, "hola Sam", 0),
+        line(1, Direction::Sent, "uno", 0),
+        line(2, Direction::Sent, "dos", 0),
+    ]);
+    moved(&mut shell, answer("dos", second, Ok(two)));
+    assert_eq!(shown(&shell), []);
+    let texts: Vec<&str> = conversation(&shell)
+        .lines
+        .values()
+        .map(|line| line.text.as_text())
+        .collect();
+    assert_eq!(texts, ["hola Sam", "uno", "dos"]);
+}
+
+#[test]
+fn two_quick_sends_of_one_text_each_take_their_own_row() {
+    let mut shell = with_ada();
+    moved(&mut shell, submit("sí"));
+    moved(&mut shell, submit("sí"));
+    // A page shows the first stored copy only: the second stays pending.
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Ok(slice(vec![
+                line(0, Direction::Received, "hola Sam", 0),
+                line(1, Direction::Sent, "sí", 0),
+            ])),
+        }),
+    );
+    assert_eq!(shown(&shell), [("sí".to_owned(), None)]);
+}
+
+#[test]
+fn a_pending_row_outlives_a_switch_of_chat_and_its_answer_still_lands() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
+    moved(&mut shell, answer("hola", ticket, Err(SendFault::NotSent)));
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    assert_eq!(
+        shown(&shell),
+        [("hola".to_owned(), Some(SendFault::NotSent))]
+    );
+    // The composer of Bruno never saw any of it.
+    assert_eq!(shell.composer(key(2)), crate::model::shell::Composer::new());
+}
+
+#[test]
+fn a_refusal_for_no_pending_row_is_refused() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    moved(&mut shell, answer("hola", ticket, Err(SendFault::NotSent)));
+    // The same refusal again: the row failed already.
+    assert_eq!(
+        refused(&mut shell, answer("hola", ticket, Err(SendFault::NotSent))),
+        Refusal::Unexpected
+    );
+    assert_eq!(
+        refused(
+            &mut shell,
+            answer("x", SendTicket::new(42), Err(SendFault::NotSent))
+        ),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn a_stored_answer_after_a_switch_of_chat_drops_its_pending_row() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
+    moved(
+        &mut shell,
+        answer("hola", ticket, Ok(sent_at(5, 1, "hola"))),
+    );
+    assert!(shell.pending.is_empty());
+    assert_eq!(
+        shell
+            .sends
+            .get(&key(1))
+            .and_then(|sends| sends.get(&at(1)))
+            .map(|run| run.send),
+        Some(send_ref(5))
+    );
+}

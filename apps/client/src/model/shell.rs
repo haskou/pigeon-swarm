@@ -41,7 +41,8 @@ pub use add::{AddFlow, AddPhase, AddStep, Way};
 pub use card::OwnCard;
 pub use contacts::Contacts;
 pub use conversation::{
-    Composer, ComposerPhase, Conversation, Gate, LocalLine, Origin, RunSend, SendTicket, Sends,
+    Composer, ComposerPhase, Conversation, Gate, LocalLine, Origin, Pending, RunSend, SendTicket,
+    Sends,
 };
 pub use details::{Details, Number};
 pub use link::Link;
@@ -76,9 +77,12 @@ pub struct Shell {
     /// the conversation.
     pub sends: Sends,
     /// The composer of each contact, kept across a switch of the
-    /// conversation: a send that runs keeps it busy, and the words and the
-    /// text of a send that failed wait for the person there.
+    /// conversation, with why the last text was refused before it was sent.
     pub composers: BTreeMap<AccountKey, Composer>,
+    /// The own messages sent from this window whose answer has not come, or
+    /// that were refused, by contact, in the order of the sends; kept across
+    /// a switch of the conversation.
+    pub pending: BTreeMap<AccountKey, Vec<Pending>>,
     /// Messages sent or received in this session that this device could not
     /// store, by contact, oldest first, at most [`LOCAL_KEPT`] each. They are
     /// kept whatever conversation is open.
@@ -135,6 +139,8 @@ pub enum UserEvent {
     SendSubmitted(MessageText),
     /// "Try again" under the own message at this place.
     RetryPressed(HistoryPosition),
+    /// "Try again" under the own message of this send that was not sent.
+    RetryPendingPressed(SendTicket),
     /// "Add a contact" or "New message": the add flow opens.
     AddPressed,
     /// A segment of the add flow: by username or by contact card.
@@ -209,7 +215,7 @@ pub enum PortAnswer {
         text: MessageText,
         /// What started the send.
         origin: Origin,
-        /// The ticket of the send: only the send that runs takes its answer.
+        /// The ticket of the send: its pending row takes its answer.
         ticket: SendTicket,
         /// What the send came to, or why not.
         answer: Result<SendOutcome, SendFault>,
@@ -317,6 +323,7 @@ impl Shell {
             unnamed: Vec::new(),
             sends: Sends::new(),
             composers: BTreeMap::new(),
+            pending: BTreeMap::new(),
             local: BTreeMap::new(),
             unplaced: BTreeMap::new(),
             next_ticket: 0,
@@ -368,6 +375,7 @@ impl Shell {
             UserEvent::OlderPressed => conversation::older(self),
             UserEvent::SendSubmitted(text) => conversation::submit(self, &text),
             UserEvent::RetryPressed(at) => conversation::retry(self, at),
+            UserEvent::RetryPendingPressed(ticket) => conversation::retry_pending(self, ticket),
             UserEvent::AddPressed => add::open(self),
             UserEvent::WayPressed(way) => add::way(self, way),
             UserEvent::SearchSubmitted(typed) => add::search(self, &typed),
@@ -405,10 +413,10 @@ impl Shell {
             PortAnswer::Sent {
                 to,
                 text,
-                origin,
                 ticket,
                 answer,
-            } => conversation::sent(self, to, text, (origin, ticket), answer),
+                ..
+            } => conversation::sent(self, to, text, ticket, answer),
             PortAnswer::DeliveryRead { send, state } => {
                 Ok(conversation::delivery_read(self, send, state))
             }

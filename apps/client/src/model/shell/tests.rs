@@ -7,6 +7,7 @@ mod composer;
 mod contacts;
 mod conversation;
 mod link;
+mod pending;
 mod texts;
 mod time;
 mod verify;

@@ -11,7 +11,7 @@
 use dioxus::prelude::FormData;
 
 use super::forms;
-use crate::model::shell::{Outcome, Shell, ShellEffect, ShellEvent, UserEvent, Way};
+use crate::model::shell::{Outcome, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way};
 use crate::port::chat::{
     AccountKey, HistoryPosition, MessageText, PastedCard, SearchText, TypedNumber,
 };
@@ -73,6 +73,8 @@ pub enum ShellControl {
     Older,
     /// "Try again" under the own message at a place of the history.
     Retry(HistoryPosition),
+    /// "Try again" under the own message of a send that was not sent.
+    RetryPending(SendTicket),
 }
 
 impl ShellControl {
@@ -131,7 +133,11 @@ impl ShellControl {
             Self::Delete => Some("shell-delete"),
             Self::ChatDetails => Some("shell-chat-details"),
             Self::Older => Some("shell-older"),
-            Self::OpenChat(_) | Self::Pick(_) | Self::CardCopied | Self::Retry(_) => None,
+            Self::OpenChat(_)
+            | Self::Pick(_)
+            | Self::CardCopied
+            | Self::Retry(_)
+            | Self::RetryPending(_) => None,
         }
     }
 }
@@ -194,6 +200,13 @@ pub fn retry_form(at: HistoryPosition) -> String {
     format!("shell-retry-{}", at.value())
 }
 
+/// The id of the form of "Try again" under the own message of the send of
+/// `ticket` that was not sent.
+#[must_use]
+pub fn retry_pending_form(ticket: SendTicket) -> String {
+    format!("shell-retry-pending-{}", ticket.value())
+}
+
 /// The event of the model for `control`, or `None` for a control of a part
 /// that is not built.
 const fn event_of(control: ShellControl) -> Option<UserEvent> {
@@ -220,6 +233,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::ChatDetails => UserEvent::DetailsPressed,
         ShellControl::Older => UserEvent::OlderPressed,
         ShellControl::Retry(at) => UserEvent::RetryPressed(at),
+        ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
         // TODO(PS-1822): publish the username.
         ShellControl::PublishUsername
         // TODO(PS-1827): the user settings.

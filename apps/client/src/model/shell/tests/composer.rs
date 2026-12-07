@@ -24,13 +24,23 @@ fn submit(typed: &str) -> ShellEvent {
     ShellEvent::User(UserEvent::SendSubmitted(text(typed)))
 }
 
-/// The ticket of the send that runs for `byte` in `shell`; a ticket nobody
-/// waits for when none runs.
+/// The ticket of the newest send that runs for `byte` in `shell`; a ticket
+/// nobody waits for when none runs.
 fn ticket(shell: &Shell, byte: u8) -> SendTicket {
-    match shell.composer(key(byte)).phase {
-        ComposerPhase::Sending(_, ticket) => ticket,
-        ComposerPhase::Ready | ComposerPhase::Refused(_) => SendTicket::new(u64::MAX),
-    }
+    shell
+        .pending
+        .get(&key(byte))
+        .and_then(|rows| rows.iter().rev().find(|row| row.failed.is_none()))
+        .map_or(SendTicket::new(u64::MAX), |row| row.ticket)
+}
+
+/// The pending rows of Ada that show: each text with why it failed.
+fn pending(shell: &Shell) -> Vec<(String, Option<SendFault>)> {
+    shell
+        .pending_shown(key(1))
+        .into_iter()
+        .map(|row| (row.text.as_text().to_owned(), row.failed))
+        .collect()
 }
 
 /// The answer of a send of `typed` to `byte` started by `origin`, with the
@@ -132,11 +142,10 @@ fn a_valid_send_asks_for_one_send_and_draws_a_new_form() {
             ticket: SendTicket::new(0),
         }
     );
+    // The message shows at once; the composer takes the next one.
+    assert_eq!(pending(&shell), [("hola".to_owned(), None)]);
     let composer = &composer(&shell);
-    assert_eq!(
-        composer.phase,
-        ComposerPhase::Sending(Origin::Typed, SendTicket::new(0))
-    );
+    assert_eq!(composer.phase, ComposerPhase::Ready);
     assert_eq!(composer.form, 1);
     assert_eq!(composer.refill, None);
 }
@@ -213,10 +222,24 @@ fn a_text_of_spaces_only_is_refused() {
 }
 
 #[test]
-fn a_second_send_waits_for_the_first_and_keeps_the_form() {
+fn a_second_send_queues_behind_the_first_with_its_own_ticket() {
     let mut shell = with_ada();
     moved(&mut shell, submit("uno"));
-    assert_eq!(refused(&mut shell, submit("dos")), Refusal::Busy);
+    let effect = moved(&mut shell, submit("dos"));
+    assert_eq!(
+        effect,
+        ShellEffect::Send {
+            to: key(1),
+            text: text("dos"),
+            origin: Origin::Typed,
+            ticket: SendTicket::new(1),
+        }
+    );
+    assert_eq!(composer(&shell).form, 2);
+    assert_eq!(
+        pending(&shell),
+        [("uno".to_owned(), None), ("dos".to_owned(), None)]
+    );
 }
 
 #[test]
@@ -279,13 +302,16 @@ fn a_refused_send_keeps_the_typed_text() {
         Err(SendFault::Unreachable),
     );
     assert_eq!(effect, ShellEffect::None);
-    let composer = &composer(&shell);
+    // The text stays on its row, with why; the form, which may hold the
+    // next message by now, is not drawn anew.
     assert_eq!(
-        composer.phase,
-        ComposerPhase::Refused(SendFault::Unreachable)
+        pending(&shell),
+        [("hola".to_owned(), Some(SendFault::Unreachable))]
     );
-    assert_eq!(composer.refill, Some(text("hola")));
-    assert_eq!(composer.form, 2);
+    let composer = &composer(&shell);
+    assert_eq!(composer.phase, ComposerPhase::Ready);
+    assert_eq!(composer.refill, None);
+    assert_eq!(composer.form, 1);
     assert!(shell.sends.is_empty());
 }
 
@@ -573,13 +599,20 @@ fn a_new_list_keeps_the_open_chat_and_its_route() {
 }
 
 #[test]
-fn a_send_that_runs_keeps_the_composer_busy_across_a_switch_and_back() {
+fn a_send_that_runs_keeps_its_pending_row_across_a_switch_and_back() {
     let mut shell = with_ada();
     moved(&mut shell, submit("uno"));
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    assert!(composer(&shell).is_sending());
-    assert_eq!(refused(&mut shell, submit("dos")), Refusal::Busy);
+    assert_eq!(pending(&shell), [("uno".to_owned(), None)]);
+    assert!(matches!(
+        moved(&mut shell, submit("dos")),
+        ShellEffect::Send { .. }
+    ));
+    assert_eq!(
+        pending(&shell),
+        [("uno".to_owned(), None), ("dos".to_owned(), None)]
+    );
 }
 
 #[test]
@@ -596,13 +629,11 @@ fn a_send_refused_after_a_trip_through_the_details_keeps_its_text_and_says_why()
         Err(SendFault::Unreachable),
     );
     assert_eq!(effect, ShellEffect::None);
-    let composer = composer(&shell);
     assert_eq!(
-        composer.phase,
-        ComposerPhase::Refused(SendFault::Unreachable)
+        pending(&shell),
+        [("hola".to_owned(), Some(SendFault::Unreachable))]
     );
-    assert_eq!(composer.refill, Some(text("hola")));
-    assert_eq!(composer.form, 2);
+    assert_eq!(composer(&shell).refill, None);
 }
 
 #[test]
@@ -617,15 +648,14 @@ fn a_send_refused_while_another_chat_is_open_waits_in_its_own_composer() {
         Origin::Typed,
         Err(SendFault::NotSent),
     );
-    // The chat of Bruno is untouched; Ada's composer holds the text and why.
+    // The chat of Bruno is untouched; Ada's row holds the text and why.
     assert_eq!(shell.composer(key(2)), Composer::new());
-    assert_eq!(
-        composer(&shell).phase,
-        ComposerPhase::Refused(SendFault::NotSent)
-    );
-    assert_eq!(composer(&shell).refill, Some(text("hola")));
+    assert_eq!(shell.pending_shown(key(2)).len(), 0);
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    assert_eq!(composer(&shell).refill, Some(text("hola")));
+    assert_eq!(
+        pending(&shell),
+        [("hola".to_owned(), Some(SendFault::NotSent))]
+    );
 }
 
 #[test]
@@ -671,18 +701,16 @@ fn an_answer_with_another_ticket_never_touches_the_send_that_runs() {
         Refusal::Unexpected
     );
     // A late success with the first ticket keeps its row but leaves the
-    // composer of the second send busy.
+    // pending row of the second send as it is.
     let mut late = sent_at(9, 5, "uno");
     late.slice = slice(vec![]);
     moved(
         &mut shell,
         answer_with(1, "uno", Origin::Typed, first, Ok(late)),
     );
-    assert_eq!(
-        composer(&shell).phase,
-        ComposerPhase::Sending(Origin::Typed, second)
-    );
-    assert_eq!(refused(&mut shell, submit("tres")), Refusal::Busy);
+    assert_eq!(ticket(&shell, 1), second);
+    assert_eq!(pending(&shell), [("dos".to_owned(), None)]);
+    assert_eq!(composer(&shell).phase, ComposerPhase::Ready);
 }
 
 #[test]

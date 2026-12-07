@@ -37,6 +37,8 @@ pub const NOT_SAVED: &str = "Not saved on this device";
 pub const WAITING: &str = "Waiting to send. It goes out as soon as a node is reachable.";
 /// The delivery line of a message a node took.
 pub const SENT: &str = "Sent";
+/// The delivery line of an own message whose send runs.
+pub const SENDING: &str = "Sending…";
 /// The delivery line of a message that will not go out.
 pub const NOT_DELIVERED: Framed = Framed::named("Not delivered. ", " may not have it.");
 /// The button beside it.

@@ -11,8 +11,8 @@ use crate::components::icon::IconName;
 use crate::model::shell::strings::{chat, trust};
 use crate::model::shell::time::{clock, day_line};
 use crate::model::shell::{
-    Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, RunSend,
-    SendTicket, Shell,
+    Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, Pending,
+    RunSend, SendTicket, Shell,
 };
 use crate::port::chat::{
     ContactLine, ContactName, Delivery, Direction, HistoryFault, MAX_MESSAGE_BYTES, MessageText,
@@ -22,7 +22,7 @@ use crate::port::doubles::chat::{
     ChatCall, at, contact, held_only, key, line, me, number, send_ref, sent_at,
 };
 use crate::screens::shell::conversation::shown_of;
-use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form};
+use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
     assert_only_user_colours, assert_slot_shows_text, assert_takes_nothing_from_outside,
     classes_of, has_rule_for, rule_body, without_comments,
@@ -124,8 +124,18 @@ fn composing(mut shell: Shell, phase: ComposerPhase) -> Shell {
     shell
 }
 
-/// The phase of a send that runs.
-const SENDING: ComposerPhase = ComposerPhase::Sending(Origin::Typed, SendTicket::new(0));
+/// `shell` with a pending own message of `text` to Ada, ticket `number`,
+/// whose send runs, or was refused for `failed`.
+fn pending(mut shell: Shell, number: u64, text: &str, failed: Option<SendFault>) -> Shell {
+    shell.pending.entry(key(1)).or_default().push(Pending {
+        ticket: SendTicket::new(number),
+        origin: Origin::Typed,
+        text: MessageText::new(text.to_owned()),
+        after: None,
+        failed,
+    });
+    shell
+}
 
 /// `shell` with `lines` kept as the messages of Ada this device could not
 /// store.
@@ -153,7 +163,19 @@ fn every_state() -> Vec<(String, Shell)> {
         ),
         ("talking".to_owned(), talking()),
         ("three sends".to_owned(), three_sends()),
-        ("sending".to_owned(), composing(three_sends(), SENDING)),
+        (
+            "sending".to_owned(),
+            pending(three_sends(), 0, "fourth", None),
+        ),
+        (
+            "not sent".to_owned(),
+            pending(
+                pending(three_sends(), 0, "fourth", Some(SendFault::Unreachable)),
+                1,
+                "fifth",
+                None,
+            ),
+        ),
         (
             "paused".to_owned(),
             chatting(ada(Trust::KeysChangedVerified), read(Vec::new())),
@@ -441,13 +463,18 @@ fn try_again_sends_the_text_of_that_message_again() {
 }
 
 #[test]
-fn try_again_is_not_offered_while_a_send_runs_or_when_sending_is_shut() {
-    let run = Run::at(composing(three_sends(), SENDING));
-    assert!(!run.page.shows_id(&retry_form(at(1))), "{}", run.html());
-    let mut paused = three_sends();
+fn try_again_is_offered_while_a_send_runs_and_not_when_sending_is_shut() {
+    let run = Run::at(pending(three_sends(), 0, "fourth", None));
+    assert!(run.page.shows_id(&retry_form(at(1))), "{}", run.html());
+    let mut paused = pending(three_sends(), 0, "fourth", Some(SendFault::NotSent));
     paused.contacts.rows = vec![ada(Trust::KeysChangedVerified)];
     let run = Run::at(paused);
     assert!(!run.page.shows_id(&retry_form(at(1))), "{}", run.html());
+    assert!(
+        !run.page.shows_id(&retry_pending_form(SendTicket::new(0))),
+        "{}",
+        run.html()
+    );
 }
 
 #[test]
@@ -478,13 +505,25 @@ fn the_composer_hands_the_typed_text_to_the_port_and_takes_the_next() {
 }
 
 #[test]
-fn a_send_that_runs_turns_the_send_button_off() {
-    let html = Run::at(composing(talking(), SENDING)).html();
-    assert!(html.contains("disabled=true"), "{html}");
+fn an_own_message_shows_at_once_as_sending_last_and_leaves_send_on() {
+    let html = Run::at(pending(talking(), 0, "en camino", None)).html();
+    assert!(
+        !tag_with_class(&html, "send-button").contains("disabled"),
+        "{html}"
+    );
+    let sending = html.find(chat::SENDING).unwrap_or_else(|| panic!("{html}"));
+    let text = html.find("en camino").unwrap_or_else(|| panic!("{html}"));
+    // After every stored message, and not marked as not saved.
+    assert!(
+        html.rfind("Hi Ada").is_some_and(|stored| stored < text),
+        "{html}"
+    );
+    assert!(text < sending, "{html}");
+    assert!(!html.contains(chat::NOT_SAVED), "{html}");
 }
 
 #[test]
-fn a_refused_send_says_why_and_hands_the_typed_text_back() {
+fn a_refused_send_says_why_on_its_row_keeps_its_text_and_offers_try_again() {
     let mut run = Run::at(talking());
     run.chat
         .rewrite(|script| script.send = Err(SendFault::Unreachable));
@@ -494,7 +533,18 @@ fn a_refused_send_says_why_and_hands_the_typed_text_back() {
         html.contains("Your node cannot be reached. Try again."),
         "{html}"
     );
-    assert!(html.contains("initial_value=\"hola\""), "{html}");
+    assert!(html.contains("hola"), "{html}");
+    // The new form is empty: the text waits on its row, not in the field.
+    assert!(html.contains("initial_value=\"\""), "{html}");
+    let retry = retry_pending_form(SendTicket::new(0));
+    assert!(run.page.shows_id(&retry), "{html}");
+    run.chat
+        .rewrite(|script| script.send = Ok(sent_at(1, 2, "hola")));
+    assert!(run.page.submit(&retry, &[]));
+    assert_eq!(
+        run.chat.calls().last(),
+        Some(&ChatCall::Send(key(1), MessageText::new("hola".to_owned())))
+    );
 }
 
 #[test]
@@ -790,6 +840,13 @@ fn the_text_handed_back_to_the_composer_shows_a_payload_as_text() {
 }
 
 #[test]
+fn a_pending_or_refused_own_message_shows_a_payload_as_text() {
+    for failed in [None, Some(SendFault::NotSent)] {
+        assert_slot_shows_text(|text| Run::at(pending(talking(), 0, text, failed)).html());
+    }
+}
+
+#[test]
 fn a_link_in_a_message_is_text_that_goes_nowhere() {
     let planted = "see https://planted.example/x and <a href=\"https://planted.example\">here</a>";
     let html = Run::at(chatting(
@@ -836,7 +893,14 @@ fn a_message_as_the_view_draws_it_prints_no_text() {
         text: MessageText::new("local secret".to_owned()),
         delivery: None,
     }];
-    let printed = format!("{:?}", shown_of(&chat, &local, |_| None));
+    let planted = Pending {
+        ticket: SendTicket::new(0),
+        origin: Origin::Typed,
+        text: MessageText::new("pending secret".to_owned()),
+        after: None,
+        failed: None,
+    };
+    let printed = format!("{:?}", shown_of(&chat, &local, &[&planted], |_| None));
     assert!(!printed.contains("secret"), "{printed}");
 }
 
@@ -855,7 +919,7 @@ fn sent_shows_under_the_newest_own_message_only_also_when_it_was_not_stored() {
             delivery: Some((send_ref(3), Delivery::Sent)),
         },
     ];
-    let shown = shown_of(&chat, &local, |_| Some(Delivery::Sent));
+    let shown = shown_of(&chat, &local, &[], |_| Some(Delivery::Sent));
     let lines: Vec<Option<Delivery>> = shown.iter().map(|one| one.delivery).collect();
     assert_eq!(lines, [None, None, Some(Delivery::Sent)]);
 }
@@ -890,14 +954,14 @@ fn tag_with_class<'a>(html: &'a str, class: &str) -> &'a str {
 }
 
 #[test]
-fn a_send_that_runs_turns_the_field_off_so_nothing_typed_is_wiped() {
-    let html = Run::at(composing(talking(), SENDING)).html();
+fn a_send_that_runs_leaves_the_field_on_for_the_next_message() {
+    let html = Run::at(pending(talking(), 0, "en camino", None)).html();
     assert!(
-        tag_with_class(&html, "composer-input").contains("disabled=true"),
+        !tag_with_class(&html, "composer-input").contains("disabled"),
         "{html}"
     );
     assert!(
-        tag_with_class(&html, "send-button").contains("disabled=true"),
+        !tag_with_class(&html, "send-button").contains("disabled"),
         "{html}"
     );
     let ready = Run::at(talking()).html();

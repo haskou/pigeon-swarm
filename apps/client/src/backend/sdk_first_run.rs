@@ -326,15 +326,26 @@ impl FirstRunBackend for SdkFirstRunBackend {
     fn unlock(
         &self,
         password: SecretText,
-        _policy: UnlockPolicy,
+        policy: UnlockPolicy,
     ) -> PortFuture<Result<Unlocked, UnlockFault>> {
-        // TODO(PS-1818): open the account that is already in the folder.
-        drop(password);
-        Box::pin(std::future::ready(Err(UnlockFault::NotBuilt)))
+        let answer = self.ask(
+            |reply| Command::Unlock {
+                password,
+                policy,
+                reply,
+            },
+            Err(UnlockFault::Unclassified),
+        );
+        Box::pin(async move {
+            answer.await.map(|(number, tier)| Unlocked {
+                account_number: AccountNumber::new(number),
+                tier,
+            })
+        })
     }
 
     fn open_unlocked(&self) -> PortFuture<Result<(), OpenAppFault>> {
-        Box::pin(std::future::ready(Err(OpenAppFault::NotOpen)))
+        self.ask(Command::OpenUnlocked, Err(OpenAppFault::Unclassified))
     }
 }
 

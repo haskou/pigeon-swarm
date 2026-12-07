@@ -14,16 +14,19 @@ use pigeon_sdk::{
     HandleError, LinkingCodeError, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
-    profile::{FirstRunChoice, KeyProtection, SetUpRefusal, username::UsernameError},
+    profile::{
+        FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal, username::UsernameError,
+    },
 };
 
 use super::{
-    confirm_fault, create_fault, first_run_choice, names_fault, node_refusal, profile_start,
-    protect_refusal, publication_state, publish_fault, reveal_fault, session_fault, tier,
+    OpenKind, classify, confirm_fault, create_fault, first_run_choice, names_fault, node_refusal,
+    profile_start, protect_refusal, publication_state, publish_fault, reveal_fault, session_fault,
+    tier, unlock_fault,
 };
 use crate::port::first_run::{
     CreateFault, Findability, LowerTierChoice, NamesFault, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
 };
 
 /// A cause for a transport error.
@@ -415,4 +418,90 @@ fn any_other_error_of_the_names_is_the_generic_state() {
         ))),
         NamesFault::Unclassified
     );
+}
+
+/// Every kind of a failed open.
+const OPEN_KINDS: [OpenKind; 5] = [
+    OpenKind::AlreadyOpen,
+    OpenKind::TargetRefused,
+    OpenKind::IncompleteCreation,
+    OpenKind::Other,
+    OpenKind::NotOpenFailed,
+];
+
+#[test]
+fn a_lost_key_is_a_lost_key_whatever_the_kind_of_the_failure() {
+    for kind in OPEN_KINDS {
+        assert_eq!(
+            classify(Some(KeyStoreClass::KeyLost), kind),
+            UnlockFault::KeyLost,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_key_store_that_cannot_answer_is_unclassified_and_never_a_lost_key() {
+    // The library folds an unexpected answer of the store into this class:
+    // it is not shown as "try again" until the two are told apart.
+    for kind in OPEN_KINDS {
+        assert_eq!(
+            classify(Some(KeyStoreClass::Temporary), kind),
+            UnlockFault::Unclassified,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn each_kind_with_no_key_store_class_gives_its_unlock_fault() {
+    let table = [
+        (OpenKind::AlreadyOpen, UnlockFault::OpenElsewhere),
+        (OpenKind::TargetRefused, UnlockFault::TargetRefused),
+        (OpenKind::IncompleteCreation, UnlockFault::Unclassified),
+        (OpenKind::Other, UnlockFault::Unclassified),
+        (OpenKind::NotOpenFailed, UnlockFault::Unclassified),
+    ];
+    for (kind, fault) in table {
+        assert_eq!(classify(None, kind), fault, "{kind:?}");
+    }
+}
+
+#[test]
+fn an_unlock_on_a_profile_open_elsewhere_says_so() {
+    assert_eq!(
+        unlock_fault(&HandleError::OpenFailed(ProfileError::AlreadyOpen)),
+        UnlockFault::OpenElsewhere
+    );
+}
+
+#[test]
+fn an_unlock_this_build_does_not_run_is_target_refused() {
+    assert_eq!(
+        unlock_fault(&HandleError::OpenFailed(ProfileError::TargetRefused(
+            TargetRefused
+        ))),
+        UnlockFault::TargetRefused
+    );
+}
+
+#[test]
+fn an_unlock_the_key_store_stops_is_unclassified() {
+    assert_eq!(
+        unlock_fault(&HandleError::OpenFailed(store_cannot_answer())),
+        UnlockFault::Unclassified
+    );
+}
+
+#[test]
+fn any_other_failure_of_an_unlock_is_unclassified() {
+    for error in [
+        HandleError::OpenFailed(ProfileError::IncompleteCreation),
+        HandleError::OpenFailed(ProfileError::PasswordEncoding),
+        HandleError::OpenFailed(ProfileError::RecordMissing),
+        HandleError::ActorPanicked,
+        HandleError::Spawn(cause()),
+    ] {
+        assert_eq!(unlock_fault(&error), UnlockFault::Unclassified);
+    }
 }

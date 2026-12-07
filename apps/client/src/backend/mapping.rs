@@ -18,7 +18,7 @@ use pigeon_sdk::{
 
 use crate::port::first_run::{
     CreateFault, Findability, LowerTierChoice, NamesFault, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -186,6 +186,61 @@ pub(super) const fn session_fault(error: &HandleError) -> SessionFault {
             KeyStore::Lost | KeyStore::NotTheCause => SessionFault::Unclassified,
         },
         _ => SessionFault::Unclassified,
+    }
+}
+
+/// The kind of a failed open, read from the variants the client can match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OpenKind {
+    /// Another process holds the lock of the profile.
+    AlreadyOpen,
+    /// This build opens no profile on this operating system.
+    TargetRefused,
+    /// The profile changed between the check and the open.
+    IncompleteCreation,
+    /// Any other refusal of the open.
+    Other,
+    /// The account library failed after the open, or before it began.
+    NotOpenFailed,
+}
+
+/// Why an unlock did not open the account, from the class of a key-store
+/// failure and the kind of the failure.
+///
+/// The library does not yet tell a wrong password from short memory, a failed
+/// allocation, a damaged file or a missing profile, nor a key store that
+/// cannot answer from one that answered with something unexpected. Each of
+/// those is [`UnlockFault::Unclassified`]: no class is guessed, and a key
+/// store that cannot answer is never shown as a lost key.
+pub(super) const fn classify(class: Option<KeyStoreClass>, kind: OpenKind) -> UnlockFault {
+    match (class, kind) {
+        (Some(KeyStoreClass::KeyLost), _) => UnlockFault::KeyLost,
+        // TODO(PS-1837): the key store that cannot answer, apart from the
+        // one that answered with something unexpected (G3).
+        (Some(KeyStoreClass::Temporary), _) => UnlockFault::Unclassified,
+        (None, OpenKind::AlreadyOpen) => UnlockFault::OpenElsewhere,
+        (None, OpenKind::TargetRefused) => UnlockFault::TargetRefused,
+        (None, OpenKind::IncompleteCreation | OpenKind::Other | OpenKind::NotOpenFailed) => {
+            UnlockFault::Unclassified
+        }
+    }
+}
+
+/// Why an unlock did not open the account.
+pub(super) const fn unlock_fault(error: &HandleError) -> UnlockFault {
+    match error {
+        HandleError::OpenFailed(profile) => classify(profile.key_store_class(), open_kind(profile)),
+        _ => classify(None, OpenKind::NotOpenFailed),
+    }
+}
+
+/// The kind of a refused open.
+const fn open_kind(error: &ProfileError) -> OpenKind {
+    match error {
+        ProfileError::AlreadyOpen => OpenKind::AlreadyOpen,
+        ProfileError::TargetRefused(_) => OpenKind::TargetRefused,
+        ProfileError::IncompleteCreation => OpenKind::IncompleteCreation,
+        _ => OpenKind::Other,
     }
 }
 

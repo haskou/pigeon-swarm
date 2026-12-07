@@ -18,8 +18,9 @@ use std::thread::Thread;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
 use pigeon_client::port::first_run::{
     CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, ProfileStart, ProtectRefusal,
-    PublishFault, SeedFault, SessionFault, Tier, UsernameText,
+    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, ProfileStart,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault, UnlockPolicy,
+    Unlocked, UsernameText,
 };
 use pigeon_client::secret::SecretText;
 
@@ -517,4 +518,172 @@ fn put_the_database_back_to_its_staging_name(dir: &Path) {
     if let Err(error) = std::fs::rename(&database, &staging) {
         panic!("the database does not move to its staging name: {error}");
     }
+}
+
+/// Makes an account in `dir` under [`PASSWORD`] and stops its backend, as a
+/// person who made the account and closed the app. Gives its protection.
+fn make_account(dir: &Path) -> Tier {
+    let backend = start(dir);
+    let choice = protect(&backend);
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    let tier = match block_on(backend.create_profile(choice)) {
+        Ok(tier) => tier,
+        Err(fault) => panic!("no account was made: {fault:?}"),
+    };
+    backend.shut_down();
+    tier
+}
+
+/// Unlocks the account of `backend` with `password`.
+fn unlock_with(
+    backend: &SdkFirstRunBackend,
+    password: &str,
+    policy: UnlockPolicy,
+) -> Result<Unlocked, UnlockFault> {
+    block_on(backend.unlock(SecretText::from_field(password.to_owned()), policy))
+}
+
+/// The name and the bytes of each file in `dir`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
+)]
+fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    entries(dir)
+        .into_iter()
+        .map(|name| {
+            let Ok(bytes) = std::fs::read(dir.join(&name)) else {
+                panic!("a file of the folder cannot be read");
+            };
+            (name, bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn the_right_password_opens_the_account_that_is_in_the_folder() {
+    let dir = folder();
+    let tier = make_account(dir.path());
+    let backend = start(dir.path());
+    assert_eq!(
+        block_on(backend.profile_start()),
+        ProfileStart::ProfileExists { tier: None }
+    );
+    let unlocked = match unlock_with(&backend, PASSWORD, UnlockPolicy::Checked) {
+        Ok(unlocked) => unlocked,
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    };
+    assert_account_number_form(unlocked.account_number.text());
+    assert_eq!(unlocked.tier, tier);
+    // A backend with no app behind it has nowhere to hand the account.
+    assert_eq!(
+        block_on(backend.open_unlocked()),
+        Err(OpenAppFault::Unclassified)
+    );
+    backend.shut_down();
+
+    // The end of the backend closed the account: it opens again.
+    let later = start(dir.path());
+    assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+    later.shut_down();
+}
+
+#[test]
+fn a_wrong_password_opens_nothing_and_changes_no_file() {
+    let dir = folder();
+    make_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start(dir.path());
+    // The library does not yet tell a wrong password from other causes.
+    assert_eq!(
+        unlock_with(
+            &backend,
+            "not the password of this account",
+            UnlockPolicy::Checked
+        ),
+        Err(UnlockFault::Unclassified)
+    );
+    assert_eq!(snapshot(dir.path()), before);
+    // A refused attempt holds nothing: the right password opens afterwards.
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    backend.shut_down();
+}
+
+#[test]
+fn a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::Busy)
+    );
+    // The first account is still held: a second process finds it open.
+    let other = start(dir.path());
+    assert_eq!(
+        unlock_with(&other, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::OpenElsewhere)
+    );
+    other.shut_down();
+    backend.shut_down();
+}
+
+#[test]
+fn the_launch_check_does_not_lock_and_the_open_finds_an_account_open_elsewhere() {
+    let dir = folder();
+    make_account(dir.path());
+    let holder = start(dir.path());
+    assert!(unlock_with(&holder, PASSWORD, UnlockPolicy::Checked).is_ok());
+    // The check only picks the screen: it reads the folder as holding an
+    // account while another backend holds the lock.
+    let second = start(dir.path());
+    assert_eq!(
+        block_on(second.profile_start()),
+        ProfileStart::ProfileExists { tier: None }
+    );
+    // The open itself takes the lock, and says the account is open elsewhere.
+    assert_eq!(
+        unlock_with(&second, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::OpenElsewhere)
+    );
+    second.shut_down();
+    holder.shut_down();
+}
+
+#[test]
+fn an_open_with_less_memory_than_asked_is_not_built_and_opens_nothing() {
+    let dir = folder();
+    make_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start(dir.path());
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::TryAnyway),
+        Err(UnlockFault::NotBuilt)
+    );
+    assert_eq!(snapshot(dir.path()), before);
+    backend.shut_down();
+}
+
+#[test]
+fn an_unlock_of_an_empty_folder_opens_nothing_and_makes_no_account() {
+    let dir = folder();
+    let backend = start(dir.path());
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::Unclassified)
+    );
+    assert_eq!(
+        block_on(backend.open_unlocked()),
+        Err(OpenAppFault::Unclassified)
+    );
+    // The open takes the lock of the profile before it reads anything; the
+    // lock file it leaves is no account.
+    assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
+    backend.shut_down();
+    assert!(!dir.path().join(PROFILE_DATABASE_FILE).exists());
 }

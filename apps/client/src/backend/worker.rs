@@ -9,6 +9,10 @@
 //! [`Custody`] is the one place that holds the password, the confirmed seed,
 //! the identity of the new device and the open account. Each is dropped as
 //! soon as the flow no longer needs it, on a cancel, and when the worker ends.
+//!
+//! An unlock has a path of its own: its password moves into the call that
+//! opens the account and is gone when that call ends, and the account it
+//! opened waits in [`Unlocked`] until the app takes it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,7 +30,7 @@ use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run::{
     CreateFault, Findability, LowerTierChoice, NamesFault, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFault, SessionFault, Tier,
+    ProtectRefusal, PublishFault, SessionFault, Tier, UnlockFault, UnlockPolicy,
 };
 use crate::secret::SecretText;
 
@@ -86,6 +90,19 @@ pub(super) enum Command {
     HandOver(Sender<Result<(), OpenAppFault>>),
     /// Cancel setup: drop everything that is held.
     Cancel(Sender<()>),
+    /// Open the account that is already in the folder, under this password.
+    /// The answer is its account number, as the library writes it, and its
+    /// protection.
+    Unlock {
+        /// The typed password.
+        password: SecretText,
+        /// Whether the memory check of the derivation holds.
+        policy: UnlockPolicy,
+        /// Where the answer goes.
+        reply: Sender<Result<(String, Tier), UnlockFault>>,
+    },
+    /// Hand the unlocked account to the chat runtime.
+    OpenUnlocked(Sender<Result<(), OpenAppFault>>),
 }
 
 /// What the worker holds between two calls.
@@ -108,6 +125,12 @@ struct Custody {
     own: Option<AccountKey>,
 }
 
+/// An account the unlock opened, until the app takes it.
+struct Unlocked {
+    /// The open account. It holds the lock of the profile.
+    handle: Handle,
+}
+
 /// The state of the worker thread.
 pub(super) struct Worker {
     /// The runtime the calls of the library that talk to a node run on.
@@ -118,6 +141,8 @@ pub(super) struct Worker {
     database: PathBuf,
     /// What is held between two calls.
     custody: Custody,
+    /// The account the unlock opened, until the app takes it.
+    unlocked: Option<Unlocked>,
     /// The way to the chat runtime, which takes the open account when the
     /// person opens the app; `None` for a worker with no app behind it.
     chat: Option<ChatInbox>,
@@ -144,6 +169,7 @@ impl Worker {
             profile_dir,
             database,
             custody: Custody::default(),
+            unlocked: None,
             chat,
         }
     }
@@ -155,6 +181,7 @@ impl Worker {
             self.serve(command);
         }
         self.close_session();
+        self.close_unlocked();
     }
 
     /// Runs one command and answers.
@@ -190,6 +217,12 @@ impl Worker {
                 self.cancel();
                 answer(reply, ());
             }
+            Command::Unlock {
+                password,
+                policy,
+                reply,
+            } => answer(reply, self.unlock(password, policy)),
+            Command::OpenUnlocked(reply) => answer(reply, self.open_unlocked()),
         }
     }
 
@@ -370,6 +403,84 @@ impl Worker {
         }
     }
 
+    /// `true` while this worker holds an open account or the lock of the
+    /// profile, from either path.
+    const fn holds_an_account(&self) -> bool {
+        self.unlocked.is_some() || self.custody.session.is_some() || self.custody.identity.is_some()
+    }
+
+    /// Opens the account in the folder on the owner thread of the library,
+    /// and reads its account number and protection there. The password moves
+    /// into the call that opens the account and is wiped when that call ends,
+    /// whatever came of it. A second unlock while an account is held is
+    /// refused, and the held account stays open.
+    fn unlock(
+        &mut self,
+        password: SecretText,
+        policy: UnlockPolicy,
+    ) -> Result<(String, Tier), UnlockFault> {
+        if self.holds_an_account() {
+            drop(password);
+            return Err(UnlockFault::Busy);
+        }
+        match policy {
+            UnlockPolicy::Checked => {}
+            // TODO(PS-1837): an open that runs the derivation with less free
+            // memory than it asks for (G2).
+            UnlockPolicy::TryAnyway => {
+                drop(password);
+                return Err(UnlockFault::NotBuilt);
+            }
+        }
+        let (read_out, read_in) = std::sync::mpsc::channel();
+        let database = self.database.clone();
+        let open = move || {
+            let opened = Profile::open_existing_in(
+                &database,
+                password.as_bytes(),
+                &ProfileEnvironment::for_open(),
+            );
+            drop(password);
+            let profile = opened?;
+            if let Some((number, _own)) = account_read(&profile) {
+                let tier = mapping::tier(&profile.key_protection());
+                // The worker reads it after the open; a worker that is gone
+                // needs no number.
+                let _ = read_out.send((number, tier));
+            }
+            Ok(profile)
+        };
+        let handle = self
+            .runtime
+            .block_on(Handle::spawn(
+                HandleLimits::default(),
+                connector::clock(),
+                connector::connector(),
+                open,
+            ))
+            .map_err(|error| mapping::unlock_fault(&error))?;
+        let Ok((number, tier)) = read_in.try_recv() else {
+            // An account whose number cannot be read is not shown as open:
+            // no number is made up.
+            let _ = self.runtime.block_on(handle.close());
+            return Err(UnlockFault::Unclassified);
+        };
+        self.unlocked = Some(Unlocked { handle });
+        Ok((number, tier))
+    }
+
+    /// Hands the unlocked account to the chat runtime.
+    // TODO(PS-1813): the node the account was published on, from the settings
+    // of the profile.
+    fn open_unlocked(&self) -> Result<(), OpenAppFault> {
+        if self.chat.is_none() {
+            return Err(OpenAppFault::Unclassified);
+        }
+        // No node is known yet: an unlocked account stays open here, and the
+        // end of the worker closes it.
+        Err(OpenAppFault::NotOpen)
+    }
+
     /// Closes the open account and waits until its owner thread ended: the
     /// lock of the profile is free afterwards.
     fn close_session(&mut self) {
@@ -377,6 +488,15 @@ impl Worker {
         if let Some(handle) = self.custody.session.take() {
             // The close fails only when the owner thread ended by a panic;
             // the account is closed either way.
+            let _ = self.runtime.block_on(handle.close());
+        }
+    }
+
+    /// Closes the account the unlock opened and waits until its owner thread
+    /// ended.
+    fn close_unlocked(&mut self) {
+        if let Some(Unlocked { handle, .. }) = self.unlocked.take() {
+            // As for the session: the account is closed either way.
             let _ = self.runtime.block_on(handle.close());
         }
     }

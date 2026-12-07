@@ -147,7 +147,6 @@ fn a_valid_send_asks_for_one_send_and_draws_a_new_form() {
     let composer = &composer(&shell);
     assert_eq!(composer.phase, ComposerPhase::Ready);
     assert_eq!(composer.form, 1);
-    assert_eq!(composer.refill, None);
 }
 
 #[test]
@@ -310,7 +309,6 @@ fn a_refused_send_keeps_the_typed_text() {
     );
     let composer = &composer(&shell);
     assert_eq!(composer.phase, ComposerPhase::Ready);
-    assert_eq!(composer.refill, None);
     assert_eq!(composer.form, 1);
     assert!(shell.sends.is_empty());
 }
@@ -400,7 +398,6 @@ fn retry_sends_the_text_of_that_row_and_keeps_its_state() {
     moved(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0))));
     answered(&mut shell, 1, "uno", Origin::Retry, Err(SendFault::NotSent));
     let composer = &composer(&shell);
-    assert_eq!(composer.refill, None);
     assert_eq!(composer.form, form);
 }
 
@@ -673,7 +670,6 @@ fn a_send_refused_after_a_trip_through_the_details_keeps_its_text_and_says_why()
         pending(&shell),
         [("hola".to_owned(), Some(SendFault::Unreachable))]
     );
-    assert_eq!(composer(&shell).refill, None);
 }
 
 #[test]

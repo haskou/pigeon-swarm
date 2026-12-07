@@ -94,7 +94,6 @@ fn enter_shows_the_own_message_at_once_as_pending_and_frees_the_composer() {
     let composer = shell.composer(key(1));
     assert_eq!(composer.phase, ComposerPhase::Ready);
     assert_eq!(composer.form, 1);
-    assert_eq!(composer.refill, None);
 }
 
 #[test]
@@ -215,7 +214,6 @@ fn a_refused_send_turns_the_pending_row_into_a_failed_row_that_keeps_its_text() 
     );
     let composer = shell.composer(key(1));
     assert_eq!(composer.form, form);
-    assert_eq!(composer.refill, None);
     assert!(shell.sends.is_empty());
     // It is not dropped by a page read again.
     moved(

@@ -519,12 +519,9 @@ fn the_composer_hands_the_typed_text_to_the_port_and_takes_the_next() {
     );
     let composer = run.model().composer(key(1));
     assert_eq!(composer.phase, ComposerPhase::Ready);
-    assert_eq!(composer.refill, None);
-    assert!(
-        run.html().contains("initial_value=\"\""),
-        "a new form: {}",
-        run.html()
-    );
+    // A new, empty form: no form is ever drawn with a text in it.
+    assert_eq!(composer.form, 1);
+    assert!(!run.html().contains("initial_value"), "{}", run.html());
 }
 
 #[test]
@@ -558,7 +555,8 @@ fn a_refused_send_says_why_on_its_row_keeps_its_text_and_offers_try_again() {
     );
     assert!(html.contains("hola"), "{html}");
     // The new form is empty: the text waits on its row, not in the field.
-    assert!(html.contains("initial_value=\"\""), "{html}");
+    assert!(!html.contains("initial_value"), "{html}");
+    assert_eq!(html.matches("hola").count(), 1, "{html}");
     let retry = retry_pending_form(SendTicket::new(0));
     assert!(run.page.shows_id(&retry), "{html}");
     run.chat
@@ -843,22 +841,6 @@ fn the_name_in_the_note_of_a_contact_held_without_its_card_shows_a_payload_as_te
             ..held_only(1, "x")
         };
         Run::at(chatting(row, read(Vec::new()))).html()
-    });
-}
-
-#[test]
-fn the_text_handed_back_to_the_composer_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
-        let mut shell = chatting(ada(Trust::NotVerified), read(Vec::new()));
-        shell.composers.insert(
-            key(1),
-            Composer {
-                phase: ComposerPhase::Refused(SendFault::Unreachable),
-                form: 1,
-                refill: Some(MessageText::new(text.to_owned())),
-            },
-        );
-        Run::at(shell).html()
     });
 }
 

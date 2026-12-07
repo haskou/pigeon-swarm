@@ -87,11 +87,10 @@ pub struct LocalLine {
 pub struct Composer {
     /// Where it is.
     pub phase: ComposerPhase,
-    /// The generation of its form: the form is drawn anew when it changes.
+    /// The generation of its form: the form is drawn anew, empty, when it
+    /// changes. A refused send keeps its text on its pending row, never in
+    /// the form.
     pub form: u32,
-    /// The text the new form starts with. No answer sets it any more: a
-    /// refused send keeps its text on its pending row.
-    pub refill: Option<MessageText>,
 }
 
 /// An own message sent from this window: shown at once, until the answer of
@@ -126,7 +125,6 @@ impl Composer {
         Self {
             phase: ComposerPhase::Ready,
             form: 0,
-            refill: None,
         }
     }
 }
@@ -526,7 +524,6 @@ pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
         Composer {
             phase: ComposerPhase::Ready,
             form: composer.form.wrapping_add(1),
-            refill: None,
         },
     );
     Ok((

@@ -493,11 +493,6 @@ fn ComposerOff() -> Element {
 #[component]
 fn ComposerForm(composer: Composer, name: String) -> Element {
     let desk = use_context::<Desk>();
-    let refill = composer
-        .refill
-        .as_ref()
-        .map(|text| text.as_text().to_owned())
-        .unwrap_or_default();
     let placeholder = format!(
         "{}{}{}",
         PLACEHOLDER.before,
@@ -518,7 +513,6 @@ fn ComposerForm(composer: Composer, name: String) -> Element {
                     name: form.field(),
                     placeholder: placeholder.clone(),
                     "aria-label": placeholder.clone(),
-                    initial_value: refill.clone(),
                     autocomplete: "off",
                     required: true,
                 }

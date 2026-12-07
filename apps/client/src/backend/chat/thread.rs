@@ -182,9 +182,16 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         ChatCommand::Verify(key, typed, reply) => spawn(shared, reply, |state| async move {
             trust::verify(&state, key, &typed).await
         }),
-        ChatCommand::Page(key, older, reply) => spawn(shared, reply, |state| async move {
-            talk::page(&state, key, older).await
-        }),
+        ChatCommand::Page(key, older, reply) => {
+            // Kept before the read starts, so the next read of the inbox
+            // already knows the chat the screen shows.
+            if older.is_none() {
+                talk::shown(shared, key);
+            }
+            spawn(shared, reply, |state| async move {
+                talk::page(&state, key, older).await
+            });
+        }
         ChatCommand::Send(key, text, reply) => spawn(shared, reply, |state| async move {
             talk::send(&state, key, text).await
         }),

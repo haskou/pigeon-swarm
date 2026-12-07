@@ -78,6 +78,10 @@ pub(super) struct ChatSession {
     /// read (an add and the confirm that follows it, a send and the page read
     /// after it) holds it too.
     pub(super) loop_gate: Rc<Mutex<()>>,
+    /// The contact whose newest page the screen asked for last: the chat it
+    /// shows, or showed last (the port tells no close). A stored message of
+    /// it comes with its newest page, read by the inbox loop.
+    pub(super) open_chat: Option<AccountKey>,
     /// The accounts the last search found: the UI hands back a key of one.
     pub(super) last_search: Vec<AccountHandle>,
     /// The card the person pasted last, read and not added yet.
@@ -129,6 +133,7 @@ impl ChatSession {
             loop_running: false,
             accounts: Held::default(),
             loop_gate: Rc::new(Mutex::new(())),
+            open_chat: None,
             last_search: Vec::new(),
             last_card: None,
             usernames: HashMap::new(),

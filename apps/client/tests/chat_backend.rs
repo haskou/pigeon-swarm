@@ -590,8 +590,6 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
             .send(ada_key, MessageText::new("before the card".to_owned())),
     );
     assert_eq!(refused.err(), Some(SendFault::HeldOnly));
-    // The newest page read opens the chat with Ada on Bruno's screen: a
-    // message of hers comes with her newest page.
     assert_eq!(history(&bruno, ada_key), Vec::<(Direction, String)>::new());
 
     // They exchange the cards they issued themselves.
@@ -613,7 +611,6 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
     };
     assert_eq!(sent.delivery, Delivery::Sent);
     assert!(sent.row.is_some(), "the send has no row: {sent:?}");
-    // The chat with Bruno is now the one Ada's screen shows.
     assert_eq!(
         history(&ada, bruno_key),
         [(Direction::Sent, planted.to_owned())]

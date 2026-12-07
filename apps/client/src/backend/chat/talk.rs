@@ -107,14 +107,6 @@ pub(super) async fn page(
     Ok(slice)
 }
 
-/// Keeps `key` as the chat the screen shows: the screen asked for its
-/// newest page.
-pub(super) fn shown(shared: &SharedState, key: AccountKey) {
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.open_chat = Some(key);
-    }
-}
-
 /// The place after the newest row of `slice`, a newest page: 0 for an
 /// empty history.
 pub(super) fn end_of_slice(slice: &HistorySlice) -> u64 {

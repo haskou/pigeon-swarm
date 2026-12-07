@@ -5,16 +5,13 @@
 //! - A read holds the gate of the loop, so a step that must not be overtaken
 //!   by a read (an add and its confirm, a send and its page read) can hold
 //!   it too.
-//! - A stored message is announced by its sender. When the sender is the
-//!   contact whose chat the screen shows (the one whose newest page it asked
-//!   for last), the newest page of that history is read before the gate is
-//!   let go: the owner thread of the library runs one command at a time, so a
-//!   page the screen asked for after the event would wait behind the next
-//!   read, a whole receive window. The history stays the one place stored
-//!   text comes from, so each row shows once and in order. A page that could
-//!   not be read leaves the event without one, and the screen reads it
-//!   itself. A message of another chat reads no page: the screen would not
-//!   use it.
+//! - A stored message is announced by its sender, with the newest page of
+//!   the history of that sender read before the gate is let go: the owner
+//!   thread of the library runs one command at a time, so a page the screen
+//!   asked for after the event would wait behind the next read, a whole
+//!   receive window. The history stays the one place stored text comes
+//!   from, so each row shows once and in order. A page that could not be
+//!   read leaves the event without one, and the screen reads it itself.
 //! - A message that could not be stored, and one from a sender this device
 //!   cannot name, carry their text, for this session only.
 //! - The text leaves the wiping buffer of the library as a `String` inside
@@ -32,7 +29,7 @@ use pigeon_sdk::{Handle, HandleError, InboxOutcome, NetworkId, NodeRoles, Receiv
 use tokio::sync::Mutex;
 
 use super::mapping::{InboxError, inbox_error};
-use super::session::{Held, SharedState, key_of};
+use super::session::{SharedState, key_of};
 use super::talk;
 use super::timing::{BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff};
 use crate::port::chat::{
@@ -136,12 +133,12 @@ pub(super) async fn run(mut reading: Reading) {
     }
 }
 
-/// Runs `receive`, one read of the inbox, holding `gate`. A read for which
-/// `stored` names a sender (a message stored in the history of the chat the
-/// screen shows) has the newest page of that sender read (`newest`) before
-/// the gate is let go: no send and no next read is queued between the two.
-/// The page is `None` when `stored` named no sender, or when the page could
-/// not be read.
+/// Runs `receive`, one read of the inbox, holding `gate`. A read that
+/// brings a message stored in the history of a sender (`stored` names the
+/// sender) has the newest page of that sender read (`newest`) before the
+/// gate is let go: no send and no next read is queued between the two. The
+/// page is `None` when the read brought no stored message, or when the page
+/// could not be read.
 pub(super) async fn read_under_gate<R, F>(
     gate: &Mutex<()>,
     receive: impl Future<Output = R>,
@@ -160,8 +157,10 @@ where
     (read, page)
 }
 
-/// The sender of the message `read` brought whose newest page is read with
-/// it: see [`page_for`].
+/// The sender of the message `read` brought, when the library stored it in
+/// the history. A sender the library named joins the contacts of this
+/// session here, before its page is read and before the UI hears of it, so
+/// the list the UI reads holds it.
 fn stored_from(
     shared: &SharedState,
     read: &Result<InboxOutcome, HandleError>,
@@ -170,36 +169,12 @@ fn stored_from(
         return None;
     };
     let account = sender.account_id();
-    let mut state = shared.borrow_mut();
-    let session = state.session.as_mut()?;
-    let (own, open) = (session.own, session.open_chat);
-    page_for(
-        &mut session.accounts,
-        own,
-        key_of(&account),
-        account,
-        sender.history_error().is_none(),
-        open,
-    )
-}
-
-/// The sender `from`, of the account `account`, of a message: it joins the
-/// contacts `held` here, before its page is read and before the UI hears of
-/// it, so the list the UI reads holds it (`own`, the own account named for a
-/// message of a linked device, never does). `from` is given back, for its
-/// newest page to be read with the message, only when the library stored the
-/// message in the history (`saved`) and `open` is `from`: the chat the screen
-/// shows is the only one that uses that page.
-pub(super) fn page_for<A: Copy>(
-    held: &mut Held<A>,
-    own: AccountKey,
-    from: AccountKey,
-    account: A,
-    saved: bool,
-    open: Option<AccountKey>,
-) -> Option<AccountKey> {
-    held.hear(from, account, own);
-    (saved && from != own && open == Some(from)).then_some(from)
+    let from = key_of(&account);
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        let own = session.own;
+        session.accounts.hear(from, account, own);
+    }
+    sender.history_error().is_none().then_some(from)
 }
 
 /// The step after a read that gave no message.
@@ -266,8 +241,7 @@ fn text_of(bytes: &[u8]) -> Option<MessageText> {
 }
 
 /// Turns one read into an event, a stored message with `page`, the newest
-/// page of its sender read after it when its chat is the one the screen
-/// shows, and tells the node it can let go of it.
+/// page of its sender read after it, and tells the node it can let go of it.
 /// The sender joined the contacts of this session in [`stored_from`].
 async fn deliver(reading: &Reading, outcome: InboxOutcome, page: Option<HistorySlice>) {
     let event = match outcome {

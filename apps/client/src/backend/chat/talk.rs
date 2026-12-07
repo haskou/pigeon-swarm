@@ -21,14 +21,17 @@
 //! - One send at a time: the row a send stored is the newest own row after
 //!   the end of the newest page read of that contact before it (kept by
 //!   every newest page read, so a send asks for no read before it; read
-//!   once when no page was read yet). When a read around the send fails,
-//!   the answer says it was stored at a place it cannot say; a failed read
-//!   never makes a stored message "not sent".
+//!   once when no page was read yet, or when the read after the last send
+//!   failed). A send this device did not store names no row: an own row
+//!   from an old end on is an earlier send's. When a read around the send
+//!   fails, the answer says it was stored at a place it cannot say; a
+//!   failed read never makes a stored message "not sent".
 //! - "Sent" means a node took a copy. A copy no node took waits in the
 //!   outbox of the library; the tick sends it again and follows its state.
 //!   A send asks for no resend before it: the next tick sends again the
-//!   copies of every contact written to since the last tick, which covers
-//!   copies an earlier run queued.
+//!   copies of every contact a send was tried to since the last tick, which
+//!   covers copies an earlier run queued, also when the send failed. Those
+//!   copies go out after the new message, not before it.
 //! - Text leaves the wiping buffer of the library as a `String` inside
 //!   [`MessageText`]; the buffer is dropped at once. Nothing is logged.
 
@@ -116,7 +119,7 @@ pub(super) fn end_of_slice(slice: &HistorySlice) -> u64 {
 /// Keeps the end of `slice`, a newest page of `key`, for the next send.
 fn keep_end(shared: &SharedState, key: AccountKey, slice: &HistorySlice) {
     if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.ends.insert(key, end_of_slice(slice));
+        keep_or_forget_end(&mut session.ends, key, Some(slice));
     }
 }
 
@@ -126,7 +129,46 @@ fn kept_end(shared: &SharedState, key: AccountKey) -> Option<u64> {
         .borrow()
         .session
         .as_ref()
-        .and_then(|session| session.ends.get(&key).copied())
+        .and_then(|session| end_for_send(&session.ends, key))
+}
+
+/// The end in `ends` the next send to `key` starts from; `None` when it
+/// must be read before the send.
+pub(super) fn end_for_send(ends: &HashMap<AccountKey, u64>, key: AccountKey) -> Option<u64> {
+    ends.get(&key).copied()
+}
+
+/// Keeps in `ends` the end of `after`, a newest page of `key`; forgets the
+/// end of `key` when the read failed (`None`), so the next send to it reads
+/// its end anew instead of starting from before a send it did not see.
+pub(super) fn keep_or_forget_end(
+    ends: &mut HashMap<AccountKey, u64>,
+    key: AccountKey,
+    after: Option<&HistorySlice>,
+) {
+    match after {
+        Some(slice) => {
+            ends.insert(key, end_of_slice(slice));
+        }
+        None => {
+            ends.remove(&key);
+        }
+    }
+}
+
+/// Marks `key` in `due`: the next tick sends again the copies an earlier
+/// run queued for it. A send marks it before it is tried, so a send that
+/// fails still has them sent again.
+pub(super) fn mark_due(due: &mut HashSet<AccountKey>, key: AccountKey) {
+    due.insert(key);
+}
+
+/// What a resend of the copies of `key` came to: one that `went` clears it
+/// from `due`; one that failed leaves it for the next tick.
+pub(super) fn resend_done(due: &mut HashSet<AccountKey>, key: AccountKey, went: bool) {
+    if went {
+        due.remove(&key);
+    }
 }
 
 /// The page of `account` that ends before `cursor`. A history that became
@@ -261,6 +303,9 @@ async fn send_held(
         Some(end) => Some(end),
         None => end_of(&talk.handle, &talk.account).await,
     };
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        mark_due(&mut session.resend_due, key);
+    }
     #[expect(
         clippy::disallowed_methods,
         reason = "ruling G1: the one send, to the card the contact issued (card_for_send)"
@@ -285,19 +330,16 @@ async fn send_held(
     if let Some(fault) = unsent(left, saved) {
         return Err(fault);
     }
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.resend_due.insert(key);
-    }
     let after = read_page(&talk.handle, &talk.account, None, size)
         .await
         .ok();
-    if let Some(after) = after.as_ref() {
-        keep_end(shared, key, after);
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        keep_or_forget_end(&mut session.ends, key, after.as_ref());
     }
     // A read that failed gives no row: the answer says the message was
     // stored at a place it cannot say, and the shell finds the row on its
     // next page. A read never turns a stored message into one not sent.
-    let row = stored_row(end, after.as_ref());
+    let row = row_of_send(saved, end, after.as_ref());
     let slice = after.unwrap_or_default();
     let send = track(shared, key, copies, delivery);
     Ok(SendOutcome {
@@ -334,6 +376,17 @@ pub(super) fn stored_row(
         .rev()
         .find(|line| line.direction == Direction::Sent && line.at.value() >= end)
         .map(|line| line.at)
+}
+
+/// The row a send stored: none when this device stored nothing (`saved`
+/// false), whatever own row shows from `end` on, for that row is the one of
+/// an earlier send; else [`stored_row`].
+pub(super) fn row_of_send(
+    saved: bool,
+    end: Option<u64>,
+    after: Option<&HistorySlice>,
+) -> Option<HistoryPosition> {
+    if saved { stored_row(end, after) } else { None }
 }
 
 /// The port call `delivery`: the state the runtime holds for `send`. It asks
@@ -449,10 +502,9 @@ pub(super) async fn resend_waiting(shared: &SharedState, handle: &Handle) {
     for (key, rid, account, card) in waiting {
         // A resend that fails leaves its copies, and the contact due, for
         // the next tick.
-        if resend(handle, rid, &account, &card, &network).await.is_ok()
-            && let Some(session) = shared.borrow_mut().session.as_mut()
-        {
-            session.resend_due.remove(&key);
+        let went = resend(handle, rid, &account, &card, &network).await.is_ok();
+        if let Some(session) = shared.borrow_mut().session.as_mut() {
+            resend_done(&mut session.resend_due, key, went);
         }
     }
 }

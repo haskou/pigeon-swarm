@@ -12,7 +12,10 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::task::{LocalSet, spawn_local};
 
-use super::{card_for_send, end_of_slice, one_send, places, resend_keys, stored_row, unsent};
+use super::{
+    card_for_send, end_for_send, end_of_slice, keep_or_forget_end, mark_due, one_send, places,
+    resend_done, resend_keys, row_of_send, stored_row, unsent,
+};
 use crate::backend::chat::session::SendTrack;
 use crate::port::chat::{
     AccountKey, Delivery, Direction, HistoryPosition, HistorySlice, Line, MessageText,
@@ -72,6 +75,58 @@ fn the_row_of_a_send_is_unknown_when_a_read_around_it_failed() {
     assert_eq!(stored_row(Some(3), None), None);
     // No own row from the old end on.
     assert_eq!(stored_row(Some(5), Some(&after)), None);
+}
+
+#[test]
+fn a_send_this_device_did_not_store_names_no_row_even_from_an_old_end() {
+    // The end kept for the contact is older than the row of the send before
+    // (its page read after the send failed): row 4 is the earlier send's.
+    let after = HistorySlice {
+        lines: vec![line(3, Direction::Received), line(4, Direction::Sent)],
+        reset: false,
+    };
+    // A copy went out but the history kept nothing: the row of the earlier
+    // send is never handed to this one.
+    assert_eq!(row_of_send(false, Some(3), Some(&after)), None);
+    // A send that stored its row: the newest own row from the end on.
+    assert_eq!(
+        row_of_send(true, Some(3), Some(&after)),
+        Some(HistoryPosition::new(4))
+    );
+}
+
+#[test]
+fn a_failed_read_after_a_send_forgets_the_end_kept_for_the_contact() {
+    let ada = AccountKey::new([1; 32]);
+    let bo = AccountKey::new([2; 32]);
+    let mut ends = HashMap::from([(ada, 3), (bo, 7)]);
+    let after = HistorySlice {
+        lines: vec![line(3, Direction::Received), line(4, Direction::Sent)],
+        reset: false,
+    };
+    // A read that answered keeps the end of its page.
+    keep_or_forget_end(&mut ends, ada, Some(&after));
+    assert_eq!(end_for_send(&ends, ada), Some(5));
+    // A read that failed: the end of the next send to the contact is read
+    // anew, never taken from before the send that just went.
+    keep_or_forget_end(&mut ends, ada, None);
+    assert_eq!(end_for_send(&ends, ada), None);
+    assert_eq!(end_for_send(&ends, bo), Some(7));
+}
+
+#[test]
+fn a_contact_is_due_for_a_resend_from_the_try_of_a_send_until_a_resend_went() {
+    let ada = AccountKey::new([1; 32]);
+    let mut due = HashSet::new();
+    // Marked before the send is tried: a send that fails still has the
+    // copies an earlier run queued sent again on the next tick.
+    mark_due(&mut due, ada);
+    assert_eq!(resend_keys(&std::collections::HashMap::new(), &due), [ada]);
+    // A resend that failed keeps it due; one that went clears it.
+    resend_done(&mut due, ada, false);
+    assert!(due.contains(&ada));
+    resend_done(&mut due, ada, true);
+    assert!(due.is_empty());
 }
 
 /// What the double of the inbox loop and the send did, in order.

@@ -94,10 +94,11 @@ pub(super) struct ChatSession {
     pub(super) send_lock: Rc<Mutex<()>>,
     /// The place after the newest row of the newest page read of each
     /// contact: where the row of the next send to it starts. A page read
-    /// meanwhile may set it lower, never past a row it did not read.
+    /// meanwhile may set it lower, never past a row it did not read; a read
+    /// after a send that failed removes it.
     pub(super) ends: HashMap<AccountKey, u64>,
-    /// The contacts written to in this run since the last tick: copies an
-    /// earlier run queued for them go out again on the next tick.
+    /// The contacts a send was tried to in this run since the last tick:
+    /// copies an earlier run queued for them go out again on the next tick.
     pub(super) resend_due: HashSet<AccountKey>,
     /// The number of the next send.
     pub(super) next_send: u64,

@@ -21,6 +21,8 @@ clippy.toml
 Cargo.lock
 fuzz/Cargo.lock
 vendor/yamux/Cargo.lock
+vendor/dioxus-interpreter-js/Cargo.lock
+vendor/muda/Cargo.lock
 .gitignore
 rustfmt.toml
 REUSE.toml
@@ -64,3 +66,6 @@ crates/win32/Cargo.toml
 crates/win32/clippy.toml
 fuzz/Cargo.toml
 vendor/yamux/Cargo.toml
+vendor/dioxus-desktop/Cargo.toml
+vendor/dioxus-interpreter-js/Cargo.toml
+vendor/muda/Cargo.toml

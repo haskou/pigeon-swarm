@@ -48,9 +48,45 @@ SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 # `PIGEON-PATCH.md`) keep it. The patched files keep the crate's own licence, which
 # AGPL-3.0 accepts (deny.toml allows both).
 [[annotations]]
-path = ["vendor/**"]
+path = ["vendor/yamux/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs"]
+SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
+# Vendored third-party crates: `vendor/dioxus-desktop` and
+# `vendor/dioxus-interpreter-js` are dioxus-desktop and dioxus-interpreter-js
+# 0.7.10, licensed MIT OR Apache-2.0 by Jonathan Kelley and the Dioxus authors;
+# their files carry no SPDX tags. The files and changes Pigeon Swarm added (each
+# listed in the crate's `PIGEON-PATCH.md`) keep the crate's licence.
+[[annotations]]
+path = ["vendor/dioxus-desktop/**", "vendor/dioxus-interpreter-js/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Jonathan Kelley and the Dioxus authors", "Pigeon Swarm contributors"]
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# Vendored third-party crate: `vendor/muda` is muda 0.17.2, licensed Apache-2.0 OR
+# MIT by the Tauri Programme within The Commons Conservancy; most source files
+# carry their own SPDX tags. The change Pigeon Swarm made (listed in
+# `vendor/muda/PIGEON-PATCH.md`) keeps the crate's licence.
+[[annotations]]
+path = ["vendor/muda/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Tauri Programme within The Commons Conservancy", "Pigeon Swarm contributors"]
+SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
+# Five files of the muda release carry the upstream typo `Apache-2.inner` in their SPDX
+# header; the crate licence (`Cargo.toml`: `Apache-2.0 OR MIT`) overrides it, and the
+# vendored files stay byte for byte as released.
+[[annotations]]
+path = [
+    "vendor/muda/src/items/check.rs",
+    "vendor/muda/src/items/icon.rs",
+    "vendor/muda/src/items/predefined.rs",
+    "vendor/muda/src/items/submenu.rs",
+    "vendor/muda/src/menu.rs",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Tauri Programme within The Commons Conservancy"
 SPDX-License-Identifier = "Apache-2.0 OR MIT"
 
 # Project documentation (prose written before headers were required, and the

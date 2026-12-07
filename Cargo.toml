@@ -34,8 +34,25 @@ exclude = ["spikes", "tools", "vendor"]
 # for the reasons, the bound and the condition under which this patch goes away.
 # `libp2p-yamux` reaches the crate through this entry, so every transport shares
 # the one patched copy.
+#
+# `dioxus-desktop` 0.7.10 is vendored with code removed and its page closed (no
+# socket for the UI, own-page checks, a content security policy, a closed list of
+# files, no data on disk): see `vendor/dioxus-desktop/PIGEON-PATCH.md` and ADR
+# 0004 section 6 item 5.
+#
+# `dioxus-interpreter-js` 0.7.10 is vendored with one change: the channel of the
+# edits wipes its buffers when it is reset, so the text of the last batch (a shown
+# seed among it) does not stay in their capacity: see
+# `vendor/dioxus-interpreter-js/PIGEON-PATCH.md`.
+#
+# `muda` 0.17.2 is vendored with one change: the macOS menu icon is no longer
+# encoded as PNG, so no image codec is in the closure of the client (ADR 0004
+# section 7): see `vendor/muda/PIGEON-PATCH.md`.
 [patch.crates-io]
 yamux = { path = "vendor/yamux" }
+dioxus-desktop = { path = "vendor/dioxus-desktop" }
+dioxus-interpreter-js = { path = "vendor/dioxus-interpreter-js" }
+muda = { path = "vendor/muda" }
 
 [workspace.package]
 version = "0.0.0"

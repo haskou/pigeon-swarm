@@ -13,6 +13,10 @@ use pigeon_client::startup::{StartupError, secure_process};
 use pigeon_platform::{HardenError, Hardening, error_chain::chain_text};
 
 /// The `Max core file size` soft and hard values from `/proc/self/limits`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
+)]
 fn own_core_limits() -> (String, String) {
     let limits = fs::read_to_string("/proc/self/limits").unwrap();
     let line = limits

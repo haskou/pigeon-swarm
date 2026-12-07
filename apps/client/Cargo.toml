@@ -11,6 +11,28 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# ADR 0004: `SSLKEYLOGFILE` refusal at start-up.
+# ADR 0004: the client is a composition root, as `pigeon-cli` is. It reaches the
+# account calls through `sdk`, takes the process guards and the system clock
+# from `platform`, and hands the adapter of `libp2p-client` to `sdk`. It names
+# no crypto type.
 [dependencies]
+# `Libp2pConnector`, named in `src/backend/connector.rs` only.
+pigeon-libp2p-client = { workspace = true }
 pigeon-platform = { workspace = true }
+# The account calls, named under `src/backend/` and in `src/startup.rs` only.
+pigeon-sdk = { workspace = true }
+# The runtime of the account worker thread and the one-shot replies it sends.
+tokio = { workspace = true }
+# `SecretText`: a typed password or seed group is wiped when dropped.
+zeroize = { workspace = true }
+# The UI runtime, exact pins and a closed feature list (ADR 0004 section 6 item 5).
+# Never `dioxus/desktop`, `devtools` or `logger`. `dioxus-desktop` is the patched
+# copy in `vendor/dioxus-desktop`. No `router`: the client has one window and no
+# route, and the feature would add `dioxus-router` and its procedural macro.
+dioxus = { version = "=0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+dioxus-desktop = { version = "=0.7.10", default-features = false, features = ["tokio_runtime"] }
+
+[dev-dependencies]
+dioxus-ssr = { version = "=0.7.10", default-features = false }
+# The profile folder of `tests/sdk_backend.rs`.
+tempfile = { workspace = true }

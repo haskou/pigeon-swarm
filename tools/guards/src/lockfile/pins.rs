@@ -76,9 +76,21 @@ pub const REVIEWED_PINS: &[PinRow] = &[
         versions: &["0.10.7", "0.11.3"],
         source: PinSource::CratesIo,
     },
+    // 0.1.16 (below `rand` 0.7.3 and `rand_core` 0.5.1), and `rand` 0.7.3 and 0.8.8, `rand_core`
+    // 0.5.1 and `rand_pcg` 0.2.1 in the rows below, are the build-time perfect-hash generator of
+    // `phf_generator` below the crates.io `wry` 0.53.5 for `target_os = "android"`, under
+    // `pigeon-client` (ADR 0004 section 6 item 6); no member names them. Read against
+    // tools/guards/clippy-bans.toml at these versions: `getrandom::getrandom` (0.1),
+    // `rand::thread_rng`, `rand::rngs::mock::StepRng` (0.7, 0.8), `rand::rngs::EntropyRng` (0.7) and
+    // `rand_core::SeedableRng::from_entropy` (0.5) have no entry that reaches these versions;
+    // `rand::random`, `rand::rngs::ThreadRng`, `rand_core::OsRng` (re-exported as
+    // `rand::rngs::OsRng`), the other `SeedableRng` methods and the `rand_pcg` constructors have
+    // entries for every version. The gap is closed by the `[[bans.deny]]` wrapper rows of
+    // `deny.toml` (no member may depend on `rand`, `rand_core`, `getrandom` or `rand_pcg` but those
+    // listed there), not by entries: no member source can name these versions.
     PinRow {
         package: "getrandom",
-        versions: &["0.2.17", "0.3.4", "0.4.3"],
+        versions: &["0.1.16", "0.2.17", "0.3.4", "0.4.3"],
         source: PinSource::CratesIo,
     },
     PinRow {
@@ -118,17 +130,17 @@ pub const REVIEWED_PINS: &[PinRow] = &[
     },
     PinRow {
         package: "rand",
-        versions: &["0.9.5", "0.10.3"],
+        versions: &["0.7.3", "0.8.8", "0.9.5", "0.10.3"],
         source: PinSource::CratesIo,
     },
     PinRow {
         package: "rand_core",
-        versions: &["0.6.4", "0.9.5", "0.10.1"],
+        versions: &["0.5.1", "0.6.4", "0.9.5", "0.10.1"],
         source: PinSource::CratesIo,
     },
     PinRow {
         package: "rand_pcg",
-        versions: &["0.10.2"],
+        versions: &["0.2.1", "0.10.2"],
         source: PinSource::CratesIo,
     },
     PinRow {
@@ -136,9 +148,14 @@ pub const REVIEWED_PINS: &[PinRow] = &[
         versions: &["0.38.44", "1.1.6"],
         source: PinSource::CratesIo,
     },
+    // 0.10.9 is the hasher of `wry` 0.53.5 (a content security policy script, a dependency for
+    // `target_os = "android"` only), below `pigeon-client` (ADR 0004 section 6 item 6); no member names it (`[crypto]` of metadata_check.py). Read against
+    // tools/guards/clippy-bans.toml at that version: no `[[ban]]` entry and no generated set names a
+    // `sha2` path (the pin goes ahead of the sets, as for 0.11.1); `digest` 0.10.7 and
+    // `crypto-common` 0.1.7 below it carry their own rows above.
     PinRow {
         package: "sha2",
-        versions: &["0.11.1"],
+        versions: &["0.10.9", "0.11.1"],
         source: PinSource::CratesIo,
     },
     PinRow {

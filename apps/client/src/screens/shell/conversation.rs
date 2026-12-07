@@ -65,6 +65,9 @@ pub struct Shown {
     /// For an own message sent from this window and not stored yet: where
     /// its send is.
     pub pending: Option<PendingMark>,
+    /// A retry of this message is pending or was refused: it offers no
+    /// "Try again" of its own.
+    pub retrying: bool,
 }
 
 /// Where the send of a pending own message is.
@@ -183,12 +186,14 @@ fn IntroCard(name: String, colour: UserColour) -> Element {
 /// then `local`, the messages of the contact this session could not store,
 /// then `pending`, the own messages sent from this window and not stored
 /// yet, in the order they were sent. `delivery` is the delivery line of the
-/// own message at a place.
+/// own message at a place, and `retrying` says whether a retry of it is
+/// pending or was refused.
 pub fn shown_of(
     chat: &Conversation,
     local: &[LocalLine],
     pending: &[&Pending],
     delivery: impl Fn(HistoryPosition) -> Option<Delivery>,
+    retrying: impl Fn(HistoryPosition) -> bool,
 ) -> Vec<Shown> {
     let mut previous_day = None;
     let mut shown: Vec<Shown> = chat
@@ -209,6 +214,7 @@ pub fn shown_of(
                     Direction::Received => None,
                 },
                 pending: None,
+                retrying: line.direction == Direction::Sent && retrying(line.at),
             }
         })
         .collect();
@@ -220,6 +226,7 @@ pub fn shown_of(
         text: local.text.clone(),
         delivery: local.delivery.map(|(_, state)| state),
         pending: None,
+        retrying: false,
     }));
     shown.extend(pending.iter().map(|row| Shown {
         at: None,
@@ -232,11 +239,14 @@ pub fn shown_of(
             Some(fault) => PendingMark::Failed(fault, row.ticket),
             None => PendingMark::Sending,
         }),
+        retrying: false,
     }));
     // "Sent" stays under the newest own message only, as for the stored ones.
+    // A pending row, refused or running, never takes it from a message that
+    // went out.
     let newest_own = shown
         .iter()
-        .rposition(|one| one.direction == Direction::Sent);
+        .rposition(|one| one.direction == Direction::Sent && one.pending.is_none());
     for (place, one) in shown.iter_mut().enumerate() {
         if one.delivery == Some(Delivery::Sent) && Some(place) != newest_own {
             one.delivery = None;
@@ -257,7 +267,7 @@ fn Message(
 ) -> Element {
     let own = one.direction == Direction::Sent;
     let class = if own { "message own" } else { "message" };
-    let retry_at = one.at.filter(|_| retry);
+    let retry_at = one.at.filter(|_| retry && !one.retrying);
     rsx! {
         if let Some(day) = day {
             div { class: "chat-day",

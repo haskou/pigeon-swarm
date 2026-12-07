@@ -124,16 +124,28 @@ fn composing(mut shell: Shell, phase: ComposerPhase) -> Shell {
     shell
 }
 
-/// `shell` with a pending own message of `text` to Ada, ticket `number`,
-/// whose send runs, or was refused for `failed`.
-fn pending(mut shell: Shell, number: u64, text: &str, failed: Option<SendFault>) -> Shell {
-    shell.pending.entry(key(1)).or_default().push(Pending {
+/// A pending own message of `text`, ticket `number`, whose send runs, or
+/// was refused for `failed`.
+fn pending_row(number: u64, text: &str, failed: Option<SendFault>) -> Pending {
+    Pending {
         ticket: SendTicket::new(number),
         origin: Origin::Typed,
         text: MessageText::new(text.to_owned()),
         after: None,
+        known: true,
+        source: None,
         failed,
-    });
+    }
+}
+
+/// `shell` with a pending own message of `text` to Ada, ticket `number`,
+/// whose send runs, or was refused for `failed`.
+fn pending(mut shell: Shell, number: u64, text: &str, failed: Option<SendFault>) -> Shell {
+    shell
+        .pending
+        .entry(key(1))
+        .or_default()
+        .push(pending_row(number, text, failed));
     shell
 }
 
@@ -460,6 +472,17 @@ fn try_again_sends_the_text_of_that_message_again() {
             ChatCall::Send(key(1), MessageText::new("second".to_owned()))
         ]
     );
+}
+
+#[test]
+fn try_again_is_not_offered_under_a_message_whose_retry_is_pending() {
+    let mut shell = three_sends();
+    shell.pending.entry(key(1)).or_default().push(Pending {
+        source: Some(at(1)),
+        ..pending_row(0, "second", None)
+    });
+    let run = Run::at(shell);
+    assert!(!run.page.shows_id(&retry_form(at(1))), "{}", run.html());
 }
 
 #[test]
@@ -893,14 +916,11 @@ fn a_message_as_the_view_draws_it_prints_no_text() {
         text: MessageText::new("local secret".to_owned()),
         delivery: None,
     }];
-    let planted = Pending {
-        ticket: SendTicket::new(0),
-        origin: Origin::Typed,
-        text: MessageText::new("pending secret".to_owned()),
-        after: None,
-        failed: None,
-    };
-    let printed = format!("{:?}", shown_of(&chat, &local, &[&planted], |_| None));
+    let planted = pending_row(0, "pending secret", None);
+    let printed = format!(
+        "{:?}",
+        shown_of(&chat, &local, &[&planted], |_| None, |_| false)
+    );
     assert!(!printed.contains("secret"), "{printed}");
 }
 
@@ -919,9 +939,22 @@ fn sent_shows_under_the_newest_own_message_only_also_when_it_was_not_stored() {
             delivery: Some((send_ref(3), Delivery::Sent)),
         },
     ];
-    let shown = shown_of(&chat, &local, &[], |_| Some(Delivery::Sent));
+    let shown = shown_of(&chat, &local, &[], |_| Some(Delivery::Sent), |_| false);
     let lines: Vec<Option<Delivery>> = shown.iter().map(|one| one.delivery).collect();
     assert_eq!(lines, [None, None, Some(Delivery::Sent)]);
+}
+
+#[test]
+fn a_refused_own_message_never_takes_sent_from_a_stored_one_after_it() {
+    // 'a' was refused and stays shown; 'b' went out after it.
+    let chat = read(vec![line(1, Direction::Sent, "b", NOV_12_0905)]);
+    let refused = pending_row(0, "a", Some(SendFault::Unreachable));
+    let shown = shown_of(&chat, &[], &[&refused], |_| Some(Delivery::Sent), |_| false);
+    let lines: Vec<(Option<Delivery>, bool)> = shown
+        .iter()
+        .map(|one| (one.delivery, one.pending.is_some()))
+        .collect();
+    assert_eq!(lines, [(Some(Delivery::Sent), false), (None, true)]);
 }
 
 // ---- the layout of the design ------------------------------------------------

@@ -405,6 +405,46 @@ fn retry_sends_the_text_of_that_row_and_keeps_its_state() {
 }
 
 #[test]
+fn a_second_retry_of_a_row_whose_retry_is_pending_sends_nothing() {
+    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
+    let mut shell = after_sends(&[("uno", failed)]);
+    let effect = moved(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0))));
+    assert!(matches!(effect, ShellEffect::Send { .. }), "{effect:?}");
+    // A double click, or a click while the retry still shows "Sending…":
+    // the contact gets the message once.
+    assert_eq!(
+        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0)))),
+        Refusal::Busy
+    );
+    assert!(shell.retrying(key(1), at(0)));
+    // The retry was refused: its failed row offers the next try, the row
+    // it came from does not.
+    answered(&mut shell, 1, "uno", Origin::Retry, Err(SendFault::NotSent));
+    assert_eq!(
+        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0)))),
+        Refusal::Busy
+    );
+    assert!(shell.retrying(key(1), at(0)));
+    // The retry went: the row it came from can be sent again.
+    let ticket = shell
+        .pending_shown(key(1))
+        .first()
+        .map(|row| row.ticket)
+        .expect("the failed retry row");
+    moved(
+        &mut shell,
+        ShellEvent::User(UserEvent::RetryPendingPressed(ticket)),
+    );
+    let mut outcome = sent_at(9, 1, "uno");
+    outcome.slice = slice(vec![
+        line(0, Direction::Sent, "uno", 0),
+        line(1, Direction::Sent, "uno", 0),
+    ]);
+    answered(&mut shell, 1, "uno", Origin::Retry, Ok(outcome));
+    assert!(!shell.retrying(key(1), at(0)));
+}
+
+#[test]
 fn retry_of_a_message_that_went_out_is_refused() {
     let mut shell = after_sends(&[("uno", Delivery::Sent)]);
     assert_eq!(

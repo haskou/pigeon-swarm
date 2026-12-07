@@ -199,6 +199,7 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                                     state.local_of(chat.with),
                                     &state.pending_shown(chat.with),
                                     |at| state.delivery_at(chat.with, at),
+                                    |at| state.retrying(chat.with, at),
                                 ),
                                 me: side::own_name(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),

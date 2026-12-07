@@ -108,6 +108,13 @@ pub struct Pending {
     /// The newest place of the conversation when it was sent: its stored row
     /// comes after it.
     pub after: Option<HistoryPosition>,
+    /// The conversation had read its newest page when it was sent, so
+    /// `after` says where it ended. Else no row of a page is taken for its
+    /// stored row: the answer of its send replaces it.
+    pub known: bool,
+    /// For a retry under a message that was not delivered: the place of that
+    /// message.
+    pub source: Option<HistoryPosition>,
     /// Why it was not sent; `None` while it runs.
     pub failed: Option<SendFault>,
 }
@@ -227,6 +234,13 @@ impl Conversation {
         self.lines.keys().next_back().copied()
     }
 
+    /// Whether the newest page was read: it holds lines, or it was read and
+    /// is empty. A conversation whose first page is still being read, or
+    /// failed, has not.
+    fn read_newest(&self) -> bool {
+        !self.lines.is_empty() || (!self.loading_newest && self.fault.is_none())
+    }
+
     /// The newest own message read.
     fn newest_own(&self) -> Option<HistoryPosition> {
         self.lines
@@ -303,7 +317,9 @@ impl Shell {
     /// and every row that runs unless the open conversation of `with` shows
     /// its stored row already. That row is an own row after the place the
     /// conversation ended at when it was sent, with its text, that no send of
-    /// this run and no older pending row holds.
+    /// this run and no older pending row holds. A row sent before the first
+    /// page of its conversation was read has no such place: only the answer
+    /// of its send replaces it.
     #[must_use]
     pub fn pending_shown(&self, with: AccountKey) -> Vec<&Pending> {
         let Some(pending) = self.pending.get(&with) else {
@@ -315,7 +331,7 @@ impl Shell {
         pending
             .iter()
             .filter(|row| {
-                if row.failed.is_some() {
+                if row.failed.is_some() || !row.known {
                     return true;
                 }
                 let Some(chat) = chat else {
@@ -339,22 +355,39 @@ impl Shell {
             .collect()
     }
 
-    /// This shell with a pending row of `text` to `to` kept last; gives the
-    /// ticket of its send.
-    fn with_pending(&mut self, to: AccountKey, text: &MessageText, origin: Origin) -> SendTicket {
+    /// This shell with a pending row of `text` to `to` kept last, sent again
+    /// from the message at `source` if any; gives the ticket of its send.
+    fn with_pending(
+        &mut self,
+        to: AccountKey,
+        text: &MessageText,
+        origin: Origin,
+        source: Option<HistoryPosition>,
+    ) -> SendTicket {
         let ticket = self.take_ticket();
-        let after = self
-            .chat()
-            .filter(|chat| chat.with == to)
-            .and_then(Conversation::newest);
+        let chat = self.chat().filter(|chat| chat.with == to);
+        let after = chat.and_then(Conversation::newest);
+        let known = chat.is_some_and(Conversation::read_newest);
         self.pending.entry(to).or_default().push(Pending {
             ticket,
             origin,
             text: text.clone(),
             after,
+            known,
+            source,
             failed: None,
         });
         ticket
+    }
+
+    /// Whether a retry of the own message at `at` of `with` is pending, or
+    /// was refused and offers its own "Try again": the message itself then
+    /// offers none.
+    #[must_use]
+    pub fn retrying(&self, with: AccountKey, at: HistoryPosition) -> bool {
+        self.pending
+            .get(&with)
+            .is_some_and(|rows| rows.iter().any(|row| row.source == Some(at)))
     }
 
     /// The open conversation.
@@ -487,7 +520,7 @@ pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
         );
         return Ok((next, ShellEffect::None));
     }
-    let ticket = next.with_pending(to, text, Origin::Typed);
+    let ticket = next.with_pending(to, text, Origin::Typed, None);
     next.composers.insert(
         to,
         Composer {
@@ -509,6 +542,7 @@ pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
 
 /// "Try again" under the message at `at`: a new send of its text, pending
 /// last. The row that failed keeps its state; the composer is not touched.
+/// Refused while a retry of that message is pending or was refused.
 pub(super) fn retry(shell: &Shell, at: HistoryPosition) -> Step {
     let (chat, _) = writable(shell)?;
     let send = shell
@@ -519,10 +553,15 @@ pub(super) fn retry(shell: &Shell, at: HistoryPosition) -> Step {
     let Delivery::NotDelivered(_) = send.delivery else {
         return Err(Refusal::Unexpected);
     };
-    let text = send.text.clone();
     let to = chat.with;
+    // One retry of a message at a time: a second press while it runs, or
+    // after it was refused (its own row offers the next try), sends nothing.
+    if shell.retrying(to, at) {
+        return Err(Refusal::Busy);
+    }
+    let text = send.text.clone();
     let mut next = shell.clone();
-    let ticket = next.with_pending(to, &text, Origin::Retry);
+    let ticket = next.with_pending(to, &text, Origin::Retry, Some(at));
     Ok((
         next,
         ShellEffect::Send {
@@ -552,7 +591,7 @@ pub(super) fn retry_pending(shell: &Shell, ticket: SendTicket) -> Step {
         return Err(Refusal::Unexpected);
     };
     let failed = rows.remove(place);
-    let ticket = next.with_pending(to, &failed.text, Origin::Retry);
+    let ticket = next.with_pending(to, &failed.text, Origin::Retry, failed.source);
     Ok((
         next,
         ShellEffect::Send {

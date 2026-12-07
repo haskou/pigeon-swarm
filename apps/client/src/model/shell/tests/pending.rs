@@ -84,6 +84,8 @@ fn enter_shows_the_own_message_at_once_as_pending_and_frees_the_composer() {
                 origin: Origin::Typed,
                 text: text("hola"),
                 after: Some(at(0)),
+                known: true,
+                source: None,
                 failed: None,
             }][..]
         )
@@ -161,6 +163,39 @@ fn an_older_own_row_or_another_text_never_hides_a_pending_row() {
         }),
     );
     assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
+}
+
+#[test]
+fn an_older_own_row_of_one_text_never_hides_a_message_sent_before_the_first_page() {
+    // The chat opens and the person sends before its first page came.
+    let mut shell = listed();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    moved(&mut shell, submit("ok"));
+    // The page holds an "ok" of an earlier run: not the row of this send.
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Ok(slice(vec![line(0, Direction::Sent, "ok", 0)])),
+        }),
+    );
+    assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
+}
+
+#[test]
+fn the_first_message_of_an_empty_chat_gives_way_to_its_stored_row() {
+    let mut shell = chatting(listed(), 1, slice(Vec::new()));
+    moved(&mut shell, submit("ok"));
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: None,
+            answer: Ok(slice(vec![line(0, Direction::Sent, "ok", 0)])),
+        }),
+    );
+    assert_eq!(shown(&shell), []);
 }
 
 #[test]

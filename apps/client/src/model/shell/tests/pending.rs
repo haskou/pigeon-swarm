@@ -10,7 +10,9 @@ use crate::model::shell::{
     ComposerPhase, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
     ShellEvent, UserEvent,
 };
-use crate::port::chat::{Delivery, Direction, MessageText, SendFault, SendOutcome, Trust};
+use crate::port::chat::{
+    ChatEvent, Delivery, Direction, MessageText, SendFault, SendOutcome, Trust,
+};
 use crate::port::doubles::chat::{at, key, line, send_ref, sent_at, slice};
 
 /// `text` as a message.
@@ -133,6 +135,34 @@ fn a_page_that_shows_the_stored_row_before_the_answer_hides_the_pending_row() {
     );
     assert_eq!(shown(&shell), []);
     // The answer keeps the send at its row, still once.
+    moved(
+        &mut shell,
+        answer("hola", ticket, Ok(sent_at(3, 1, "hola"))),
+    );
+    assert_eq!(shown(&shell), []);
+    assert_eq!(conversation(&shell).lines.len(), 3);
+    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
+}
+
+#[test]
+fn a_page_that_comes_with_a_message_hides_the_pending_row_once() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    // A message of Ada came meanwhile and brings the page read after it,
+    // which holds the stored own row; the answer of the send has not come.
+    let effect = moved(
+        &mut shell,
+        ShellEvent::Runtime(ChatEvent::Received {
+            from: key(1),
+            page: Some(slice(vec![
+                line(0, Direction::Received, "hola Sam", 0),
+                line(1, Direction::Sent, "hola", 0),
+                line(2, Direction::Received, "¿qué tal?", 0),
+            ])),
+        }),
+    );
+    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(shown(&shell), []);
     moved(
         &mut shell,
         answer("hola", ticket, Ok(sent_at(3, 1, "hola"))),

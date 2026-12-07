@@ -200,6 +200,7 @@ fn a_message_from_a_sender_the_list_does_not_hold_reads_the_list() {
     let script = ChatScript {
         events: VecDeque::from([ChatEvent::Received {
             from: crate::port::doubles::chat::key(5),
+            page: None,
         }]),
         contacts: Ok(crate::port::chat::ContactPage {
             rows: vec![contact(5, "Eve")],

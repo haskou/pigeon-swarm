@@ -520,16 +520,30 @@ fn the_list_holds_the_contacts_of_this_session_in_the_order_they_came() {
 }
 
 /// Waits up to `wait` for the event that says a message of `from` was
-/// stored; every other event is passed over, except a message the runtime
+/// stored, and gives the texts of the newest page that came with it, oldest
+/// first; every other event is passed over, except a message the runtime
 /// could not name or store, which fails the test with what it was.
-fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
+fn wait_for_message(
+    backends: &Backends,
+    from: AccountKey,
+    wait: Duration,
+) -> Vec<(Direction, String)> {
     let deadline = Instant::now() + wait;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         assert!(!left.is_zero(), "no message arrived in {wait:?}");
         let mut next = backends.chat.next_event();
         match block_on_for(next.as_mut(), left) {
-            Some(Some(ChatEvent::Received { from: sender })) if sender == from => return,
+            Some(Some(ChatEvent::Received { from: sender, page })) if sender == from => {
+                let Some(page) = page else {
+                    panic!("the newest page did not come with the message");
+                };
+                return page
+                    .lines
+                    .iter()
+                    .map(|line| (line.direction, line.text.as_text().to_owned()))
+                    .collect();
+            }
             Some(Some(
                 ChatEvent::Link(_) | ChatEvent::Delivery { .. } | ChatEvent::Received { .. },
             )) => {}
@@ -608,22 +622,21 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
         history(&ada, bruno_key),
         [(Direction::Sent, planted.to_owned())]
     );
-    wait_for_message(&bruno, ada_key, Duration::from_secs(90));
-    assert_eq!(
-        history(&bruno, ada_key),
-        [(Direction::Received, planted.to_owned())]
-    );
+    let came = wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+    assert_eq!(came, [(Direction::Received, planted.to_owned())]);
+    assert_eq!(history(&bruno, ada_key), came);
 
     // Bruno answers; Ada receives it.
     let reply = "Hola Ada";
     let answered = block_on(bruno.chat.send(ada_key, MessageText::new(reply.to_owned())));
     assert!(answered.is_ok(), "{answered:?}");
-    wait_for_message(&ada, bruno_key, Duration::from_secs(90));
+    let came = wait_for_message(&ada, bruno_key, Duration::from_secs(90));
     assert_eq!(
-        history(&ada, bruno_key),
+        came,
         [
             (Direction::Sent, planted.to_owned()),
             (Direction::Received, reply.to_owned()),
         ]
     );
+    assert_eq!(history(&ada, bruno_key), came);
 }

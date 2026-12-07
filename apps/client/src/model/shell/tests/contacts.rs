@@ -57,7 +57,10 @@ fn a_list_that_could_not_be_read_keeps_the_rows_and_says_why() {
 fn a_message_from_a_contact_of_the_list_asks_for_nothing() {
     let mut shell = open();
     let before = shell.clone();
-    let event = ShellEvent::Runtime(ChatEvent::Received { from: key(1) });
+    let event = ShellEvent::Runtime(ChatEvent::Received {
+        from: key(1),
+        page: None,
+    });
     assert_eq!(moved(&mut shell, event), ShellEffect::None);
     assert_eq!(shell, before);
 }
@@ -102,7 +105,12 @@ fn an_unnamed_message_is_kept_before_the_open_answered_too() {
 #[test]
 fn a_change_while_a_read_runs_drops_that_answer_and_reads_the_list_again() {
     let mut shell = open();
-    let unknown = |byte| ShellEvent::Runtime(ChatEvent::Received { from: key(byte) });
+    let unknown = |byte| {
+        ShellEvent::Runtime(ChatEvent::Received {
+            from: key(byte),
+            page: None,
+        })
+    };
     assert_eq!(moved(&mut shell, unknown(8)), ShellEffect::LoadContacts);
     // A second sender the list does not hold, while that read runs: the read
     // may have started before it was added, so one more read is queued.
@@ -137,7 +145,10 @@ fn a_list_read_that_was_overtaken_never_closes_the_open_chat() {
     let mut shell = open();
     moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received { from: key(8) }),
+        ShellEvent::Runtime(ChatEvent::Received {
+            from: key(8),
+            page: None,
+        }),
     );
     // The new contact arrives by another way and its chat opens.
     shell.contacts.rows.push(contact(8, "Hugo"));
@@ -147,7 +158,10 @@ fn a_list_read_that_was_overtaken_never_closes_the_open_chat() {
     );
     moved(
         &mut shell,
-        ShellEvent::Runtime(ChatEvent::Received { from: key(9) }),
+        ShellEvent::Runtime(ChatEvent::Received {
+            from: key(9),
+            page: None,
+        }),
     );
     // The overtaken read does not hold Hugo: its answer is dropped.
     let stale = ContactPage {

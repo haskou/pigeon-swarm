@@ -193,6 +193,7 @@ impl Profile {
                 "an acknowledgement was opened and its move was not recorded; the copy stays awaiting"
             );
         }
+        note_sender_time(&opened);
         let replies = Replies {
             answer: IntroAnswer::minted(self, source.sender, from),
             ack: AckDue::minted(self, source.sender, opened.message_id()),
@@ -235,5 +236,51 @@ impl Received {
             (false, Some(sender)) => Self::Message(opened.plaintext, sender, None),
             (false, None) => Self::Unconfirmed(opened.plaintext),
         }
+    }
+}
+
+/// Hands the sender time of an opened message to the hook a test armed
+/// ([`seen_times::collect`]). Nothing happens in a release build: the time is never displayed or
+/// kept.
+#[cfg(test)]
+fn note_sender_time(opened: &OpenOutcome) {
+    seen_times::run(opened.sender_time_ms());
+}
+
+/// Nothing is observed outside tests.
+#[cfg(not(test))]
+const fn note_sender_time(_opened: &OpenOutcome) {}
+
+/// The test hook that reads the sender time of each message this test thread opens.
+#[cfg(test)]
+pub(crate) mod seen_times {
+    use std::{cell::RefCell, rc::Rc};
+
+    use crate::hook_slot::{self, Armed, HookSlot};
+
+    type TimeHook = Box<dyn FnMut(Option<u64>)>;
+
+    /// The times a collecting hook saw, in the order the messages were opened.
+    pub(crate) type SeenTimes = Rc<RefCell<Vec<Option<u64>>>>;
+
+    thread_local! {
+        /// What runs with the sender time of each opened message; empty unless a test arms it.
+        static SEEN: HookSlot<TimeHook> = const { hook_slot::empty() };
+    }
+
+    pub(super) fn run(sent_ms: Option<u64>) {
+        hook_slot::run(&SEEN, |hook| hook(sent_ms));
+    }
+
+    /// Arms the hook until the guard is dropped, and returns the times it saw, one per opened
+    /// message in order: `None` for a control message.
+    pub(crate) fn collect() -> (Armed<TimeHook>, SeenTimes) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&seen);
+        let armed = hook_slot::arm(
+            &SEEN,
+            Box::new(move |sent_ms| sink.borrow_mut().push(sent_ms)),
+        );
+        (armed, seen)
     }
 }

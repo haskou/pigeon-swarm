@@ -210,6 +210,7 @@ async fn the_gate_hashes_no_byte() {
                 &peer,
                 SdkDeviceId::from_crypto(device_id),
                 b"never sealed",
+                crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),

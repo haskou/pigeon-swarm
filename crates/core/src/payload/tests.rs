@@ -44,6 +44,12 @@ const TEXT_HELLO: &[u8] = b"\x01hello";
 /// A message id body: 16 bytes.
 const ID_BODY: &[u8] = &[0x6D; 16];
 
+/// A sender time body: 8 bytes, big-endian [`SENT_MS`].
+const TIME_BODY: &[u8] = &SENT_MS.to_be_bytes();
+
+/// The sender time of every text below, in milliseconds.
+const SENT_MS: u64 = 1_700_000_123_456;
+
 /// The message id of [`ID_BODY`].
 const ID: MessageId = MessageId::from_bytes([0x6D; 16]);
 
@@ -66,12 +72,18 @@ fn own_grant(network: &[u8]) -> WriteGrant {
 #[test]
 fn a_text_and_grant_payload_has_text_then_grant_entries() {
     let record = grant_record(9);
-    let bytes = envelope(&[(0x01, TEXT_HELLO), (0x0C, &record), (0x0E, ID_BODY)]);
+    let bytes = envelope(&[
+        (0x01, TEXT_HELLO),
+        (0x0C, &record),
+        (0x0E, ID_BODY),
+        (0x10, TIME_BODY),
+    ]);
 
     let opened = read(&bytes).unwrap();
 
     assert_eq!(opened.text(), Some(&b"hello"[..]));
     assert_eq!(opened.message_id(), Some(&ID));
+    assert_eq!(opened.sender_time_ms(), Some(SENT_MS));
     let grant = opened.into_parts().grant.unwrap();
     assert_eq!(grant.mailbox_id().as_bytes(), &[9; 32]);
     assert_eq!(grant.registration_version(), 3);
@@ -86,15 +98,22 @@ fn a_grant_only_payload_has_no_text() {
 
     assert_eq!(opened.text(), None);
     assert_eq!(opened.message_id(), None);
+    assert_eq!(opened.sender_time_ms(), None);
     assert!(opened.carries_grant());
 }
 
 #[test]
 fn a_text_only_payload_carries_no_grant() {
-    let opened = read(&envelope(&[(0x01, TEXT_HELLO), (0x0E, ID_BODY)])).unwrap();
+    let opened = read(&envelope(&[
+        (0x01, TEXT_HELLO),
+        (0x0E, ID_BODY),
+        (0x10, TIME_BODY),
+    ]))
+    .unwrap();
 
     assert_eq!(opened.text(), Some(&b"hello"[..]));
     assert_eq!(opened.message_id(), Some(&ID));
+    assert_eq!(opened.sender_time_ms(), Some(SENT_MS));
     assert!(!opened.carries_grant());
 }
 
@@ -102,7 +121,12 @@ fn a_text_only_payload_carries_no_grant() {
 fn a_grant_body_with_a_trailing_byte_refuses_the_payload() {
     let mut record = grant_record(9);
     record.push(0);
-    let bytes = envelope(&[(0x01, TEXT_HELLO), (0x0C, &record), (0x0E, ID_BODY)]);
+    let bytes = envelope(&[
+        (0x01, TEXT_HELLO),
+        (0x0C, &record),
+        (0x0E, ID_BODY),
+        (0x10, TIME_BODY),
+    ]);
 
     let refused = read(&bytes);
 
@@ -161,10 +185,10 @@ fn the_plan_counts_the_version_and_one_header_per_entry() {
     let grant = own_grant(b"public");
 
     assert_eq!(
-        OutgoingPayload::text(b"hello", &ID)
+        OutgoingPayload::text(b"hello", &ID, SENT_MS)
             .envelope_length()
             .unwrap(),
-        1 + 5 + 1 + 5 + 5 + 16
+        1 + 5 + 1 + 5 + 5 + 16 + 5 + 8
     );
     assert_eq!(
         OutgoingPayload::grant_only(&grant)
@@ -173,11 +197,11 @@ fn the_plan_counts_the_version_and_one_header_per_entry() {
         1 + 5 + grant.encoded_len()
     );
     assert_eq!(
-        OutgoingPayload::text(b"hello", &ID)
+        OutgoingPayload::text(b"hello", &ID, SENT_MS)
             .with_grant(&grant)
             .envelope_length()
             .unwrap(),
-        1 + 5 + 1 + 5 + 5 + grant.encoded_len() + 5 + 16
+        1 + 5 + 1 + 5 + 5 + grant.encoded_len() + 5 + 16 + 5 + 8
     );
     assert_eq!(
         OutgoingPayload::delivery_ack(&ID)
@@ -190,11 +214,11 @@ fn the_plan_counts_the_version_and_one_header_per_entry() {
 #[test]
 fn an_empty_text_is_refused_before_anything_is_written() {
     assert!(matches!(
-        OutgoingPayload::text(b"", &ID).envelope_length(),
+        OutgoingPayload::text(b"", &ID, SENT_MS).envelope_length(),
         Err(CoreError::PayloadEnvelope(PayloadEnvelopeError::EmptyText))
     ));
     assert!(matches!(
-        OutgoingPayload::text(b"", &ID).ratchet_plaintext(SizeClass::MailboxPut),
+        OutgoingPayload::text(b"", &ID, SENT_MS).ratchet_plaintext(SizeClass::MailboxPut),
         Err(CoreError::PayloadEnvelope(PayloadEnvelopeError::EmptyText))
     ));
 }
@@ -204,11 +228,11 @@ fn a_text_that_is_not_utf8_is_refused_before_anything_is_written() {
     let bad = [0xE2, 0x82];
 
     assert!(matches!(
-        OutgoingPayload::text(&bad, &ID).envelope_length(),
+        OutgoingPayload::text(&bad, &ID, SENT_MS).envelope_length(),
         Err(CoreError::PayloadEnvelope(PayloadEnvelopeError::NotUtf8))
     ));
     assert!(matches!(
-        OutgoingPayload::text(&bad, &ID).ratchet_plaintext(SizeClass::MailboxPut),
+        OutgoingPayload::text(&bad, &ID, SENT_MS).ratchet_plaintext(SizeClass::MailboxPut),
         Err(CoreError::PayloadEnvelope(PayloadEnvelopeError::NotUtf8))
     ));
 }
@@ -219,19 +243,19 @@ fn a_text_over_the_text_room_is_refused_before_anything_is_written() {
     let one_more = vec![b'x'; MAX_TEXT_BYTES + 1];
 
     assert_eq!(
-        OutgoingPayload::text(&largest, &ID)
+        OutgoingPayload::text(&largest, &ID, SENT_MS)
             .envelope_length()
             .unwrap(),
         pigeon_proto::payload_envelope::MAX_ENVELOPE_BYTES
     );
     assert!(matches!(
-        OutgoingPayload::text(&one_more, &ID).envelope_length(),
+        OutgoingPayload::text(&one_more, &ID, SENT_MS).envelope_length(),
         Err(CoreError::PayloadEnvelope(
             PayloadEnvelopeError::TextTooLarge
         ))
     ));
     assert!(matches!(
-        OutgoingPayload::text(&one_more, &ID).ratchet_plaintext(SizeClass::MailboxPut),
+        OutgoingPayload::text(&one_more, &ID, SENT_MS).ratchet_plaintext(SizeClass::MailboxPut),
         Err(CoreError::PayloadEnvelope(
             PayloadEnvelopeError::TextTooLarge
         ))
@@ -248,6 +272,7 @@ fn a_text_body_that_is_not_utf8_refuses_the_whole_payload_with_its_grant() {
         (0x01, &text_body),
         (0x0C, &record),
         (0x0E, ID_BODY),
+        (0x10, TIME_BODY),
     ]));
 
     assert!(matches!(
@@ -259,7 +284,7 @@ fn a_text_body_that_is_not_utf8_refuses_the_whole_payload_with_its_grant() {
 #[test]
 fn a_text_the_writer_plans_is_one_the_reader_takes_back_byte_exact() {
     let text = "a\u{FEFF}b\0\u{202E}";
-    let length = OutgoingPayload::text(text.as_bytes(), &ID)
+    let length = OutgoingPayload::text(text.as_bytes(), &ID, SENT_MS)
         .envelope_length()
         .unwrap();
     let mut wire = vec![1, 0x01];
@@ -268,9 +293,13 @@ fn a_text_the_writer_plans_is_one_the_reader_takes_back_byte_exact() {
     wire.extend_from_slice(text.as_bytes());
     wire.extend_from_slice(&[0x0E, 0, 0, 0, 16]);
     wire.extend_from_slice(ID.as_bytes());
+    wire.extend_from_slice(&[0x10, 0, 0, 0, 8]);
+    wire.extend_from_slice(&SENT_MS.to_be_bytes());
 
     assert_eq!(length, wire.len());
-    assert_eq!(read(&wire).unwrap().text(), Some(text.as_bytes()));
+    let opened = read(&wire).unwrap();
+    assert_eq!(opened.text(), Some(text.as_bytes()));
+    assert_eq!(opened.sender_time_ms(), Some(SENT_MS));
 }
 
 #[test]
@@ -350,11 +379,13 @@ fn an_acknowledgement_beside_a_text_and_its_id_is_read_with_both() {
         (0x01, TEXT_HELLO),
         (0x0E, ID_BODY),
         (0x0F, &acked),
+        (0x10, TIME_BODY),
     ]))
     .unwrap();
 
     assert_eq!(opened.text(), Some(&b"hello"[..]));
     assert_eq!(opened.message_id(), Some(&ID));
+    assert_eq!(opened.sender_time_ms(), Some(SENT_MS));
     assert_eq!(opened.delivery_ack(), Some(&MessageId::from_bytes(acked)));
 }
 
@@ -379,6 +410,7 @@ fn an_acknowledgement_beside_a_text_its_id_and_a_grant_is_refused() {
             (0x0C, &record),
             (0x0E, ID_BODY),
             (0x0F, &acked),
+            (0x10, TIME_BODY),
         ])),
         Err(CoreError::PayloadEnvelope(
             PayloadEnvelopeError::AckBesideControl
@@ -427,3 +459,5 @@ fn the_written_acknowledgement_is_the_one_entry_the_reader_takes_back() {
     assert_eq!(length, wire.len());
     assert_eq!(read(&wire).unwrap().delivery_ack(), Some(&ID));
 }
+
+mod sender_time;

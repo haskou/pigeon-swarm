@@ -1201,14 +1201,14 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 |---|---|
 | Command queue | 32 by default, `HandleLimits` accepts 1 to 256 and refuses the rest; `mpsc::channel(0)` would panic, and 256 bounds the plaintext in flight at about 66 MB |
 | A full queue | `HandleError::Busy`; the call enqueues when it is made (`try_send`), so nothing is queued and the payload is dropped, which zeroizes it |
-| Worst case in the queue | 32 commands of at most 258 004 bytes (the largest text) is about 8.3 MB |
+| Worst case in the queue | 32 commands of at most 257 991 bytes (the largest text) is about 8.3 MB |
 | Receivers per network | 1, not configurable: it is rule A1, enforced by `ReceiverExists` |
 | Live receivers per handle | at most `MAX_NETWORKS` (64, `pigeon_proto`), enforced by `ReceiverLimit` |
-| Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (258 004 bytes: the 258 032 of `MAX_RATCHET_PAYLOAD_BYTES` minus the envelope version, one entry header and the text version byte, and the message id entry of 21 bytes that every text carries): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
+| Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (257 991 bytes: the 258 032 of `MAX_RATCHET_PAYLOAD_BYTES` minus the envelope version, one entry header and the text version byte, the message id entry of 21 bytes and the sender time entry of 13 bytes that every text carries): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
 | Largest linking code, check code, typed seed or typed safety number text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new`, `CheckCodeText::new`, `TypedSeed::new` and `TypedSafetyNumber::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
 | Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
 | Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
-| History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 258 004 bytes of text, about 25.8 MB (section 2.10) |
+| History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 257 991 bytes of text, about 25.8 MB (section 2.10) |
 | History delete chunk | 100 rows per `delete_name_range` (the page maximum), so a delete never loads more than 100 values at once (section 2.10) |
 | Shutdown | its own signal in the shared state; it never waits behind the queue |
 | Username configuration | `UsernameConfig` (the reserved names, the clock skew and the renewal age; values in ADR 0030 sections 1 to 3), set with `HandleLimits::with_usernames`; without it `UsernameConfig::standard` applies. It is built once, at spawn, and a standard configuration that is not valid is `HandleError::UsernameConfig` |
@@ -1355,7 +1355,7 @@ construction: the `HistoryKey` of ADR 0019 is for swarm objects and is not used.
 
 | Record | Value |
 |---|---|
-| `history.v1.<account hex>.m.<index 16 hex>` | one message, written once (`put_if_absent`; a row already there is `HistoryDamaged`): format `0x01`, direction (`0x01` sent, `0x02` received), the local time in milliseconds as `u64` big endian, then the text (1 to `MAX_TEXT_BYTES` = 258 004 bytes of strict UTF-8, the text rule of `pigeon_proto::payload_envelope`; 11 to 258 014 bytes in all) |
+| `history.v1.<account hex>.m.<index 16 hex>` | one message, written once (`put_if_absent`; a row already there is `HistoryDamaged`): format `0x01`, direction (`0x01` sent, `0x02` received), the local time in milliseconds as `u64` big endian, then the text (1 to `MAX_TEXT_BYTES` = 257 991 bytes of strict UTF-8, the text rule of `pigeon_proto::payload_envelope`; 11 to 258 001 bytes in all) |
 | `history.v1.<account hex>.n` | the index the next message takes, 8 bytes, `u64` big endian |
 
 The names use lower-case hex of a fixed width and are computed, never parsed back, so one message has one name. The prefix
@@ -1393,15 +1393,15 @@ text and retries. A received message keeps its own rule: the text is handed out 
 it, logged without text, account or index, and there is no retry: a second write for one opened blob would break "once per blob".
 
 **Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `n`, write row
-`n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries no sender time,
-and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes
+`n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries the same time as a sender time entry, kind `0x10`, that the history neither
+stores nor displays, and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes
 `[max(0, c - k), c)` newest first, where `c` is the cursor or `n` for the first page, read with one `read_name_range` over at most
 `k` names. The next cursor is the lowest index returned if it is above 0, else none. A cursor above `n` is
 `CursorOutOfRange` before any row is read, and cursor 0 is an empty page. The cursor is a `u64` newtype that the sdk never
 computes with. The counter is incremented with `checked_add` (`HistoryCounterOverflow`).
 
 **Values.** Page size: 50 by default, 1 to 100 (`HistoryPageSize`, refused at the call before it is queued); the worst page is 100 x
-258 014 bytes, about 25.8 MB. Delete chunk: 100 rows (`MAX_PAGE_ROWS`). A conversation is deleted in one transaction, walking the
+258 001 bytes, about 25.8 MB. Delete chunk: 100 rows (`MAX_PAGE_ROWS`). A conversation is deleted in one transaction, walking the
 indexes in chunks of 100 with `delete_name_range` and then removing the counter, never one range over the whole conversation
 (`delete_name_range` loads and tags every value it removes). Removing the profile removes the database file and so the
 history. The history is read by the owner thread through `history_page` and `delete_conversation` (section 2.9); `HistoryPage` is a

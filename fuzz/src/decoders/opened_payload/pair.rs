@@ -90,6 +90,9 @@ const NETWORK: &[u8] = b"public";
 /// The copy id the first text of the pairs carries.
 const TEXT_ID: MessageId = MessageId::from_bytes([0x6D; 16]);
 
+/// The sender time, in milliseconds, the first text of the pairs carries.
+const TEXT_SENT_MS: u64 = 1_700_000_000_000;
+
 /// Where a sealed input comes from, which decides the kinds its payload may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -328,7 +331,7 @@ impl Pairs {
         let own_device = device(RECEIVER_SEED, 2, &root_key, clock.as_ref());
         let mut table = Table::default();
 
-        let text = OutgoingPayload::text(b"first", &TEXT_ID);
+        let text = OutgoingPayload::text(b"first", &TEXT_ID, TEXT_SENT_MS);
         let to_other = first_message(&receiver, &other_account.0, &text, &mut table, &clock);
 
         let write_key = step(

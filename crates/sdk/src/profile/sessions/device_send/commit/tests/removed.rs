@@ -66,6 +66,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
             &SendContent::text(
                 b"text",
                 pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
+                1_700_000_000_000,
                 &network(b"public"),
                 SizeClass::MailboxPut,
             ),

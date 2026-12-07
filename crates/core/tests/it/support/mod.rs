@@ -334,7 +334,7 @@ impl Peer {
     pub fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(text, &TEST_MESSAGE_ID),
+                &OutgoingPayload::text(text, &TEST_MESSAGE_ID, TEST_SENT_MS),
                 SizeClass::MailboxPut,
                 &self.sending(),
             )
@@ -361,13 +361,17 @@ pub fn text_envelope(text: &[u8]) -> Vec<u8> {
 }
 
 /// What a text adds to its own length in a payload envelope: the envelope
-/// version byte, the header of the text entry, the text version byte and the
-/// message id entry every text carries (its header and 16 bytes).
-pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5 + 1 + 5 + 16;
+/// version byte, the header of the text entry, the text version byte, and the
+/// message id and sender time entries every text carries (each a header, then
+/// 16 and 8 bytes).
+pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5 + 1 + 5 + 16 + 5 + 8;
 
 /// The message id of every test text: the id is session data the tests here do
 /// not decide on.
 pub const TEST_MESSAGE_ID: MessageId = MessageId::from_bytes([0x4D; 16]);
+
+/// The sender time, in milliseconds, of every test text.
+pub const TEST_SENT_MS: u64 = 1_700_000_000_000;
 
 /// Why the honest receiver refused a blob.
 #[derive(Debug)]

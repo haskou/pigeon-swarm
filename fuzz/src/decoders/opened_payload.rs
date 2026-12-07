@@ -10,9 +10,10 @@
 //! the receiver's own account; the kind rule makes them read different kinds. An input is the
 //! unpadded payload. The oracles:
 //! - C1: an accepted payload is rebuilt from what the open handed out (the text, the write grant,
-//!   the batch entries, the message id and the delivery acknowledgement) with the envelope's own
-//!   header writer (`entry_header`), and the rebuilt bytes are the input. A write key has no exit from `pigeon-crypto`, so its 32 bytes are taken
-//!   from the input at the offset the rebuilt bytes give it, as in [`super::grants_and_proofs`];
+//!   the batch entries, the message id, the delivery acknowledgement and the sender time) with the
+//!   envelope's own header writer (`entry_header`), and the rebuilt bytes are the input. A write
+//!   key has no exit from `pigeon-crypto`, so its 32 bytes are taken from the input at the offset
+//!   the rebuilt bytes give it, as in [`super::grants_and_proofs`];
 //! - C4: the two decoders keep the kind rule between them: an own device's payload is exactly one
 //!   batch, another account's payload holds none;
 //! - every refusal is one of the reader's: an error that is not `PayloadEnvelope` or
@@ -139,8 +140,8 @@ pub fn check_re_encode(decoder: &'static str, opened: &Opened, payload: &[u8]) {
 }
 
 /// The payload of `opened` in the writer's order (text, write grant, batch, message id,
-/// acknowledgement); the key bytes of each grant record come from `payload` at the offset the
-/// rebuilt bytes reach.
+/// acknowledgement, sender time); the key bytes of each grant record come from `payload` at the
+/// offset the rebuilt bytes reach.
 fn rebuilt(decoder: &'static str, opened: &Opened, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![ENVELOPE_VERSION];
     if let Some(text) = opened.text() {
@@ -191,6 +192,11 @@ fn rebuilt(decoder: &'static str, opened: &Opened, payload: &[u8]) -> Vec<u8> {
             push_header(decoder, &mut bytes, kind, id.as_bytes().len());
             bytes.extend_from_slice(id.as_bytes());
         }
+    }
+    if let Some(sent_ms) = opened.outcome.sender_time_ms() {
+        let body = sent_ms.to_be_bytes();
+        push_header(decoder, &mut bytes, PayloadKind::SenderTime, body.len());
+        bytes.extend_from_slice(&body);
     }
     bytes
 }
@@ -252,8 +258,37 @@ fn batch_body(entries: &[(u8, &[u8])]) -> Vec<u8> {
 const SEED_ID: [u8; 16] = [0x6D; 16];
 const SEED_ACK: [u8; 16] = [0x6E; 16];
 
+/// The sender time a seed text carries, as the 8 bytes of its entry.
+const SEED_TIME: [u8; 8] = 1_700_000_000_000_u64.to_be_bytes();
+
+/// An entry written by hand: the kind byte, a 4-byte length and the body, with no check of any
+/// rule, for the seeds whose body length the envelope's header writer would refuse.
+fn raw_entry(kind: PayloadKind, body: &[u8]) -> Vec<u8> {
+    let Ok(length) = u32::try_from(body.len()) else {
+        harness_fault("a seed body is longer than a length field");
+    };
+    let mut bytes = vec![kind.as_byte()];
+    bytes.extend_from_slice(&length.to_be_bytes());
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+/// A text and its id, then `time_entries` written by hand, as the payload of a seed.
+fn text_then(time_entries: &[Vec<u8>]) -> Vec<u8> {
+    let mut bytes = envelope(&[
+        (PayloadKind::Text, b"\x01hello"),
+        (PayloadKind::MessageId, &SEED_ID),
+    ]);
+    for entry in time_entries {
+        bytes.extend_from_slice(entry);
+    }
+    bytes
+}
+
 /// The seeds: a text, a grant, both from another account; one and two batch entries from an own
-/// device; an acknowledgement alone and beside a text, from another account.
+/// device; an acknowledgement alone and beside a text, from another account; then the refusals
+/// of the sender time: a text with none, a time with no text, a time body of 7 and of 9 bytes, a
+/// second time entry, a time beside an acknowledgement only.
 #[must_use]
 pub fn seeds() -> Vec<Vec<u8>> {
     let record = grant_record(b"public");
@@ -263,6 +298,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
             &envelope(&[
                 (PayloadKind::Text, b"\x01hello"),
                 (PayloadKind::MessageId, &SEED_ID),
+                (PayloadKind::SenderTime, &SEED_TIME),
             ]),
         ),
         seed(0, &envelope(&[(PayloadKind::WriteGrant, &record)])),
@@ -272,6 +308,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
                 (PayloadKind::Text, b"\x01hello"),
                 (PayloadKind::WriteGrant, &record),
                 (PayloadKind::MessageId, &SEED_ID),
+                (PayloadKind::SenderTime, &SEED_TIME),
             ]),
         ),
         seed(
@@ -295,9 +332,43 @@ pub fn seeds() -> Vec<Vec<u8>> {
                 (PayloadKind::Text, b"\x01hello"),
                 (PayloadKind::MessageId, &SEED_ID),
                 (PayloadKind::DeliveryAck, &SEED_ACK),
+                (PayloadKind::SenderTime, &SEED_TIME),
             ]),
         ),
         // The largest payload of a plain ratchet message, which the padding refuses before any seal.
         over_cap_seed(0, MAX_RATCHET_PAYLOAD_BYTES),
+        seed(
+            0,
+            &envelope(&[
+                (PayloadKind::Text, b"\x01hello"),
+                (PayloadKind::MessageId, &SEED_ID),
+            ]),
+        ),
+        seed(0, &envelope(&[(PayloadKind::SenderTime, &SEED_TIME)])),
+        seed(
+            0,
+            &text_then(&[raw_entry(PayloadKind::SenderTime, &SEED_TIME[..7])]),
+        ),
+        seed(
+            0,
+            &text_then(&[raw_entry(
+                PayloadKind::SenderTime,
+                &[SEED_TIME.as_slice(), &[0]].concat(),
+            )]),
+        ),
+        seed(
+            0,
+            &text_then(&[
+                raw_entry(PayloadKind::SenderTime, &SEED_TIME),
+                raw_entry(PayloadKind::SenderTime, &SEED_TIME),
+            ]),
+        ),
+        seed(
+            0,
+            &envelope(&[
+                (PayloadKind::DeliveryAck, &SEED_ACK),
+                (PayloadKind::SenderTime, &SEED_TIME),
+            ]),
+        ),
     ]
 }

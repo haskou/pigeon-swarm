@@ -18,7 +18,7 @@ fn body(version: u8, text: &[u8]) -> Vec<u8> {
 
 #[test]
 fn the_text_room_is_the_body_room_minus_the_version_byte() {
-    assert_eq!(MAX_TEXT_BYTES, 258_004);
+    assert_eq!(MAX_TEXT_BYTES, 257_991);
     assert_eq!(MAX_TEXT_BYTES + 1, MAX_TEXT_BODY_BYTES);
     assert_eq!(TEXT_BODY_VERSION, 0x01);
 }
@@ -171,11 +171,14 @@ fn the_error_of_a_text_names_the_error_of_the_envelope() {
 
 /// Frozen vector (ADR 0012 row V21): the text `hi` as one envelope: the
 /// envelope version, the text kind, the length 3, the text version, `hi`, then
-/// its message id entry (kind `0x0E`, length 16, sixteen bytes of `0xAB`).
-/// Changing a byte of it is a new envelope or text version.
-const HI_VECTOR: [u8; 30] = [
+/// its message id entry (kind `0x0E`, length 16, sixteen bytes of `0xAB`) and
+/// its sender time entry (kind `0x10`, length 8, the milliseconds
+/// `0x0000018e23f14c00`). Changing a byte of it is a new envelope or text
+/// version.
+const HI_VECTOR: [u8; 43] = [
     0x01, 0x01, 0x00, 0x00, 0x00, 0x03, 0x01, 0x68, 0x69, 0x0E, 0x00, 0x00, 0x00, 0x10, 0xAB, 0xAB,
-    0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB,
+    0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0x10, 0x00,
+    0x00, 0x00, 0x08, 0x00, 0x00, 0x01, 0x8E, 0x23, 0xF1, 0x4C, 0x00,
 ];
 
 #[test]
@@ -185,7 +188,8 @@ fn the_frozen_text_vector_round_trips() {
     assert_eq!(
         check_plan(&[
             (PayloadKind::Text, body_length),
-            (PayloadKind::MessageId, 16)
+            (PayloadKind::MessageId, 16),
+            (PayloadKind::SenderTime, 8),
         ]),
         Ok(wire.len())
     );
@@ -195,6 +199,8 @@ fn the_frozen_text_vector_round_trips() {
     written.extend_from_slice(b"hi");
     written.extend_from_slice(&entry_header(PayloadKind::MessageId, 16).unwrap());
     written.extend_from_slice(&[0xAB; 16]);
+    written.extend_from_slice(&entry_header(PayloadKind::SenderTime, 8).unwrap());
+    written.extend_from_slice(&1_710_000_000_000_u64.to_be_bytes());
     assert_eq!(written, wire);
 
     let layout = EnvelopeLayout::locate(wire).unwrap();

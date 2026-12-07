@@ -399,6 +399,7 @@ pub(super) async fn sealed_for(scene: &Scene, text: &[u8]) -> Vec<u8> {
             &OutgoingPayload::text(
                 text,
                 &pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
+                crate::test_network::SENT_MS,
             ),
             SizeClass::MailboxPut,
             &sending,

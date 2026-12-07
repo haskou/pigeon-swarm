@@ -93,6 +93,7 @@ fn roundtrip(with_one_time_prekey: bool) {
     assert!(Inbox::starts_session(&first).unwrap());
     let opened = open_first(&bob, &mut inbox, &first, None).unwrap();
     assert_eq!(opened.plaintext.as_slice(), b"DEVICE-BOUND-first");
+    assert_eq!(opened.sender_time_ms(), Some(support::TEST_SENT_MS));
 
     // Until a reply arrives the next message is session-starting too: it
     // carries its own binding and goes through bind again, also now that the
@@ -101,6 +102,7 @@ fn roundtrip(with_one_time_prekey: bool) {
     assert!(Inbox::starts_session(&second).unwrap());
     let opened = open_first(&bob, &mut inbox, &second, Some(&alice.remote)).unwrap();
     assert_eq!(opened.plaintext.as_slice(), b"DEVICE-BOUND-second");
+    assert_eq!(opened.sender_time_ms(), Some(support::TEST_SENT_MS));
 }
 
 #[test]
@@ -722,7 +724,7 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     assert_eq!(session.provenance(), SessionProvenance::BoundNotConfirmed);
     let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
 
-    let plain = conversation.seal(b"a reply", &support::TEST_MESSAGE_ID);
+    let plain = conversation.seal(b"a reply", &support::TEST_MESSAGE_ID, support::TEST_SENT_MS);
     let grant = WriteGrant::new(
         NetworkId::new(b"public".to_vec()).unwrap(),
         MailboxId::new([7; 32]),
@@ -744,13 +746,15 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     // session first. A refusal deleted from either call shows here as another
     // error.
     assert_eq!(
-        conversation.seal(b"", &support::TEST_MESSAGE_ID).err(),
+        conversation
+            .seal(b"", &support::TEST_MESSAGE_ID, support::TEST_SENT_MS)
+            .err(),
         refused
     );
     assert_eq!(
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(b"", &support::TEST_MESSAGE_ID),
+                &OutgoingPayload::text(b"", &support::TEST_MESSAGE_ID, support::TEST_SENT_MS),
                 SizeClass::MailboxPut,
                 &bob.sending(),
             )
@@ -781,7 +785,11 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
     );
     assert!(
         conversation
-            .seal(b"too early", &support::TEST_MESSAGE_ID)
+            .seal(
+                b"too early",
+                &support::TEST_MESSAGE_ID,
+                support::TEST_SENT_MS
+            )
             .is_err()
     );
 
@@ -790,7 +798,7 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
         .unwrap();
     assert_eq!(conversation.provenance(), SessionProvenance::SendReady);
     conversation
-        .seal(b"a reply", &support::TEST_MESSAGE_ID)
+        .seal(b"a reply", &support::TEST_MESSAGE_ID, support::TEST_SENT_MS)
         .unwrap();
     conversation.commit(&mut inbox.sessions).unwrap();
     let reread = stored_session(&bob, &inbox, &alice.remote_with_keys);

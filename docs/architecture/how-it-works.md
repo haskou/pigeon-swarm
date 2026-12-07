@@ -1378,8 +1378,8 @@ section 2.11.
 
 The SDK keeps the text of every 1:1 conversation on the device, inside the encrypted profile
 database and nowhere else. A conversation is the account of the contact, and its messages are
-numbered in the order this device stored them (the wire carries no sender time, so the time shown
-is the local clock at the moment of storing and is for display only). Two messages are stored: a
+numbered in the order this device stored them (the time shown is the local clock at the moment of
+storing and is for display only; the sender time a text carries on the wire is not stored or shown). Two messages are stored: a
 text the user sent, once per send and only when the transaction that queues a copy for at least one device of the
 contact committed (a node may not have taken the copy yet), and a
 text the contact sent, once per message and only after the sender is confirmed by a fetched device

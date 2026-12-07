@@ -214,6 +214,7 @@ impl Peer {
                 &to.id(),
                 SdkDeviceId::from_crypto(to.account.device_id()),
                 text,
+                crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),

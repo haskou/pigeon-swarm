@@ -116,7 +116,11 @@ impl Measured {
     fn first_message(&self, bob: &Peer, text_len: usize) -> Result<Vec<u8>, CoreError> {
         let mut conversation = start(&self.account, bob);
         conversation.seal_from_device(
-            &OutgoingPayload::text(&vec![0x5A; text_len], &support::TEST_MESSAGE_ID),
+            &OutgoingPayload::text(
+                &vec![0x5A; text_len],
+                &support::TEST_MESSAGE_ID,
+                support::TEST_SENT_MS,
+            ),
             SizeClass::MailboxPut,
             &self.sending(),
         )
@@ -360,7 +364,11 @@ fn the_plain_seal_of_a_session_starting_conversation_is_refused() {
     let bob = peer(BOB_SEED, false);
     let mut conversation = start(&alice.account, &bob);
 
-    let refused = conversation.seal(b"no binding, no records", &support::TEST_MESSAGE_ID);
+    let refused = conversation.seal(
+        b"no binding, no records",
+        &support::TEST_MESSAGE_ID,
+        support::TEST_SENT_MS,
+    );
 
     assert!(matches!(
         refused,
@@ -386,7 +394,7 @@ fn a_device_not_active_in_its_own_list_seals_nothing_and_returns_the_binding_err
     )
     .unwrap();
 
-    let hello = OutgoingPayload::text(b"hello", &support::TEST_MESSAGE_ID);
+    let hello = OutgoingPayload::text(b"hello", &support::TEST_MESSAGE_ID, support::TEST_SENT_MS);
     let refused = conversation.seal_from_device(&hello, SizeClass::MailboxPut, &wrong_list);
 
     assert_eq!(

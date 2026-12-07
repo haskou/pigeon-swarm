@@ -656,14 +656,55 @@ fn opened_seed(origin: Origin, index: usize) -> opened_payload::Opened {
         .unwrap_or_else(|_| panic!("seed {index} was refused"))
 }
 
-/// Seed 0 of `opened_payload` is a text and its id from another account, seed 1 a write grant from
-/// another account, seed 3 a one-entry batch from an own device, seed 5 an acknowledgement alone
-/// and seed 6 a text, its id and an acknowledgement, both from another account.
+/// Seed 0 of `opened_payload` is a text with its id and sender time from another account, seed 1 a
+/// write grant from another account, seed 3 a one-entry batch from an own device, seed 5 an
+/// acknowledgement alone and seed 6 a text with its id, an acknowledgement and its time, both from
+/// another account. Seeds 8 to 13 are the refusals of the sender time (`TIME_REFUSALS`).
 const TEXT_SEED: usize = 0;
 const GRANT_SEED: usize = 1;
 const BATCH_SEED: usize = 3;
 const ACK_SEED: usize = 5;
 const TEXT_AND_ACK_SEED: usize = 6;
+
+/// The seeds of `opened_payload` that the sender time rule or its length rule refuses, with the
+/// reason: a text with no time, a time with no text, a time body of 7 and of 9 bytes, a second time
+/// entry, and a time beside an acknowledgement only.
+const TIME_REFUSALS: [(usize, PayloadEnvelopeError); 6] = [
+    (8, PayloadEnvelopeError::TextWithoutSenderTime),
+    (9, PayloadEnvelopeError::SenderTimeWithoutText),
+    (10, PayloadEnvelopeError::BodyLengthNotFixed),
+    (11, PayloadEnvelopeError::BodyLengthNotFixed),
+    (12, PayloadEnvelopeError::KindOutOfOrder),
+    (13, PayloadEnvelopeError::SenderTimeWithoutText),
+];
+
+#[test]
+fn the_payload_readers_refuse_each_sender_time_seed_with_its_reason() {
+    for (index, reason) in TIME_REFUSALS {
+        let refused =
+            opened_payload::open(Origin::OtherAccount, &seed_body("opened_payload", index))
+                .expect("the padding takes a seed");
+        assert_eq!(
+            refused.err(),
+            Some(CoreError::PayloadEnvelope(reason)),
+            "seed {index}"
+        );
+    }
+}
+
+#[test]
+fn every_text_seed_that_opens_ends_with_its_sender_time_entry() {
+    for index in [TEXT_SEED, TEXT_AND_ACK_SEED] {
+        let payload = seed_body("opened_payload", index);
+        assert_eq!(
+            payload[payload.len() - 13..payload.len() - 8],
+            [0x10, 0, 0, 0, 8],
+            "seed {index}"
+        );
+        // The seed opens, so the reader took the time entry beside the text.
+        let _opened = opened_seed(Origin::OtherAccount, index);
+    }
+}
 
 #[test]
 fn the_payload_readers_refuse_a_batch_from_another_account_by_the_kind_rule() {
@@ -722,6 +763,17 @@ fn the_opened_payload_re_encode_raises_on_a_text_byte_the_open_did_not_hand_out(
 #[test]
 #[should_panic(expected = "HIGH oracle C1 breached")]
 fn the_opened_payload_re_encode_raises_on_a_message_id_byte_the_open_did_not_hand_out() {
+    let opened = opened_seed(Origin::OtherAccount, TEXT_SEED);
+    let mut payload = seed_body("opened_payload", TEXT_SEED);
+    // The last id byte: the sender time entry (a header and 8 bytes) follows it.
+    let last_id_byte = payload.len() - 1 - (5 + 8);
+    payload[last_id_byte] ^= 0x01;
+    opened_payload::check_re_encode("control", &opened, &payload);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C1 breached")]
+fn the_opened_payload_re_encode_raises_on_a_sender_time_byte_the_open_did_not_hand_out() {
     let opened = opened_seed(Origin::OtherAccount, TEXT_SEED);
     let mut payload = seed_body("opened_payload", TEXT_SEED);
     let last = payload.len() - 1;

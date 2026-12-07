@@ -249,7 +249,7 @@ libsignal session: no fake crypto.
 | `contact_card` | F7 | `ContactCard::decode` |
 | `webp_image` | F8 | `validate_received` and `decode_rgb` of `pigeon-image` under every received-image role |
 | `session_message` | F9, libsignal messages | `UnboundProvisioning::open`: the framing of `pigeon-crypto`, then libsignal's `PreKeySignalMessage` and `SignalMessage` readers |
-| `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule, `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
+| `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule and the composition of a text with its message id and sender time (seeds of the refusals: a text with no time, a time with no text, a time body of 7 and of 9 bytes, a second time, a time beside an acknowledgement only), `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
 | `yamux_frames` | F12, the stream multiplexer of every TCP connection | `yamux::Connection` of the vendored `yamux` (`vendor/yamux`, rules Y-C and Y-W) with the configuration of a node connection: frame headers, data, window updates, pings, go-aways, the stream table and the windows |
 | `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts` |
 

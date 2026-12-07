@@ -459,6 +459,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let network = &SdkNetworkId::from_proto(network.clone());
         match content {
             Content::Text(text) => {
+                // A text target always has its send time; none would mean no timestamp can be made.
+                let sent_ms = target.sent_ms().ok_or(SdkError::ClockUnusable)?;
                 self.profile
                     .seal_for_device(
                         &self.account,
@@ -466,6 +468,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                         peer,
                         device_id,
                         text,
+                        sent_ms,
                         network,
                         class,
                         clock,

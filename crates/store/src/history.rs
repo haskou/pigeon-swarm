@@ -82,9 +82,9 @@ impl Cursor {
 }
 
 /// One stored message: its direction, the local time it was written at in
-/// milliseconds since 1970 (display only: the wire carries no sender time) and
-/// its text, wiped on drop. No `Debug`, `Display`, `Clone` or `Serialize`: it
-/// holds message content.
+/// milliseconds since 1970 (display only: the sender time the wire carries is
+/// neither stored nor shown) and its text, wiped on drop. No `Debug`,
+/// `Display`, `Clone` or `Serialize`: it holds message content.
 pub struct StoredMessage {
     direction: Direction,
     time_ms: u64,

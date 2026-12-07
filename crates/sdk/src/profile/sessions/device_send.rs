@@ -108,8 +108,10 @@ enum Stored {
 }
 
 impl Profile {
-    /// Seals `plaintext` for device `device_id` of `peer` and stores the
-    /// session's new state; returns the blob of size class `class`. The only
+    /// Seals `plaintext`, sent at `sent_ms` (milliseconds since 1970, the one
+    /// time of the send, equal on every copy of it), for device `device_id` of
+    /// `peer` and stores the session's new state; returns the blob of size
+    /// class `class`. The only
     /// send path of the profile; rule R4 applies to every kind of message. A
     /// grant of this device's mailbox in `network` goes along when the send
     /// gate lets one go.
@@ -131,6 +133,7 @@ impl Profile {
         peer: &AccountId,
         device_id: SdkDeviceId,
         plaintext: &[u8],
+        sent_ms: u64,
         network: &SdkNetworkId,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
@@ -147,7 +150,7 @@ impl Profile {
                 peer,
                 device_id: device_id.to_crypto(),
             },
-            &SendContent::text(plaintext, id, network.as_proto(), class.to_core()),
+            &SendContent::text(plaintext, id, sent_ms, network.as_proto(), class.to_core()),
             clock,
             queue,
         )

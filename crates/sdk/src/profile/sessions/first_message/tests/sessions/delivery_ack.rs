@@ -54,6 +54,7 @@ async fn send_text(
             &peer,
             SdkDeviceId::from_crypto(device_id),
             text,
+            crate::test_network::SENT_MS,
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             clock(),

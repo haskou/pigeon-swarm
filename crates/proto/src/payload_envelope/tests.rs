@@ -7,7 +7,7 @@ use super::{
     DELIVERY_ACK_BODY_BYTES, ENTRY_HEADER_BYTES, ENVELOPE_VERSION, EnvelopeLayout,
     MAX_ENVELOPE_BYTES, MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_TEXT_BODY_BYTES,
     MAX_WRITE_GRANT_BODY_BYTES, MESSAGE_ID_BODY_BYTES, PayloadEnvelopeError, PayloadKind,
-    RESERVED_PAYLOAD_KINDS, check_plan, entry_header,
+    RESERVED_PAYLOAD_KINDS, SENDER_TIME_BODY_BYTES, check_plan, entry_header,
 };
 
 const TEXT: u8 = 0x01;
@@ -15,6 +15,7 @@ const GRANT: u8 = 0x0C;
 const BATCH: u8 = 0x0D;
 const ID: u8 = 0x0E;
 const ACK: u8 = 0x0F;
+const TIME: u8 = 0x10;
 
 /// An envelope written by hand: the version byte, then each entry as its raw
 /// kind byte, a 4-byte length and the body, with no check of any rule.
@@ -103,6 +104,27 @@ const TEXT_ID_ACK_VECTOR: &str = concat!(
     "0f",
     "00000010",
     "44444444444444444444444444444444",
+);
+
+/// Frozen vector (ADR 0012 row V21, ADR 0021 section 2.6.2): the version, a
+/// text entry with the body `hello`, the message id entry (16 bytes of
+/// `0x33`), a delivery acknowledgement entry (16 bytes of `0x44`) and a
+/// sender time entry (the 8 bytes `0x0000018e23f14c00`, 1 710 000 000 000
+/// ms). Changing a byte of it is a new envelope version.
+const TEXT_ID_ACK_TIME_VECTOR: &str = concat!(
+    "01",
+    "01",
+    "00000005",
+    "68656c6c6f",
+    "0e",
+    "00000010",
+    "33333333333333333333333333333333",
+    "0f",
+    "00000010",
+    "44444444444444444444444444444444",
+    "10",
+    "00000008",
+    "0000018e23f14c00",
 );
 
 #[test]
@@ -244,7 +266,7 @@ fn a_version_below_the_floor_is_refused() {
 #[test]
 fn an_unknown_kind_is_refused_before_its_length_is_read() {
     // The length 0xFFFFFFFF would be Truncated or BodyTooLarge if it were read.
-    for kind in [0x10, 0x05, 0xFF] {
+    for kind in [0x11, 0x05, 0xFF] {
         let bytes = [ENVELOPE_VERSION, kind, 0xFF, 0xFF, 0xFF, 0xFF];
         assert_eq!(refusal(&bytes), PayloadEnvelopeError::UnknownKind, "{kind}");
     }
@@ -294,22 +316,27 @@ fn an_oversize_envelope_is_refused_before_its_version_is_read() {
 #[test]
 fn an_envelope_at_the_size_limit_is_accepted() {
     let body = body_of(MAX_TEXT_BODY_BYTES);
-    let bytes = envelope(&[(TEXT, &body), (ID, &[0x01; 16])]);
+    let bytes = envelope(&[(TEXT, &body), (ID, &[0x01; 16]), (TIME, &[0x02; 8])]);
     assert_eq!(bytes.len(), 258_032);
     let layout = locate(&bytes).unwrap();
     assert_eq!(
         layout.body(PayloadKind::Text, &bytes).map(<[u8]>::len),
-        Some(258_005)
+        Some(257_992)
     );
 }
 
 #[test]
-fn the_text_body_room_leaves_room_for_the_message_id_entry() {
-    assert_eq!(MAX_TEXT_BODY_BYTES, MAX_ENVELOPE_BYTES - 1 - 5 - 5 - 16);
+fn the_text_body_room_leaves_room_for_the_message_id_and_sender_time_entries() {
+    assert_eq!(
+        MAX_TEXT_BODY_BYTES,
+        MAX_ENVELOPE_BYTES - 1 - 5 - 5 - 16 - 5 - 8
+    );
+    assert_eq!(MAX_TEXT_BODY_BYTES, 257_992);
     assert_eq!(
         check_plan(&[
             (PayloadKind::Text, MAX_TEXT_BODY_BYTES),
             (PayloadKind::MessageId, 16),
+            (PayloadKind::SenderTime, 8),
         ]),
         Ok(MAX_ENVELOPE_BYTES)
     );
@@ -412,6 +439,7 @@ fn the_plan_refuses_an_envelope_over_the_limit_and_out_of_order() {
             (PayloadKind::Text, MAX_TEXT_BODY_BYTES - 5),
             (PayloadKind::WriteGrant, 100),
             (PayloadKind::MessageId, 16),
+            (PayloadKind::SenderTime, 8),
         ]),
         Err(PayloadEnvelopeError::TooLarge)
     );
@@ -471,7 +499,7 @@ fn only_the_implemented_kind_bytes_have_a_kind() {
     let with_a_kind: Vec<u8> = (0..=u8::MAX)
         .filter(|byte| PayloadKind::from_byte(*byte).is_some())
         .collect();
-    assert_eq!(with_a_kind, vec![TEXT, GRANT, BATCH, ID, ACK]);
+    assert_eq!(with_a_kind, vec![TEXT, GRANT, BATCH, ID, ACK, TIME]);
 }
 
 #[test]
@@ -599,6 +627,17 @@ fn a_header_of_a_fixed_kind_is_written_only_for_its_length() {
         }
     }
     assert_eq!(
+        entry_header(PayloadKind::SenderTime, 8),
+        Ok([TIME, 0, 0, 0, 0x08])
+    );
+    for length in [0, 1, 7, 9, 16] {
+        assert_eq!(
+            entry_header(PayloadKind::SenderTime, length),
+            Err(PayloadEnvelopeError::BodyLengthNotFixed),
+            "{length}"
+        );
+    }
+    assert_eq!(
         check_plan(&[(PayloadKind::Text, 6), (PayloadKind::MessageId, 15)]),
         Err(PayloadEnvelopeError::BodyLengthNotFixed)
     );
@@ -609,6 +648,19 @@ fn a_header_of_a_fixed_kind_is_written_only_for_its_length() {
             (PayloadKind::DeliveryAck, 16),
         ]),
         Ok(1 + 5 + 6 + 5 + 16 + 5 + 16)
+    );
+    assert_eq!(
+        check_plan(&[(PayloadKind::Text, 6), (PayloadKind::SenderTime, 7)]),
+        Err(PayloadEnvelopeError::BodyLengthNotFixed)
+    );
+    assert_eq!(
+        check_plan(&[
+            (PayloadKind::Text, 6),
+            (PayloadKind::MessageId, 16),
+            (PayloadKind::DeliveryAck, 16),
+            (PayloadKind::SenderTime, 8),
+        ]),
+        Ok(1 + 5 + 6 + 5 + 16 + 5 + 16 + 5 + 8)
     );
 }
 
@@ -631,6 +683,98 @@ fn the_id_and_ack_kinds_sort_after_the_batch_kind() {
         refusal(&envelope(&[(ACK, &id), (ACK, &id)])),
         PayloadEnvelopeError::KindOutOfOrder
     );
+}
+
+#[test]
+fn the_frozen_text_id_ack_time_vector_decodes_to_its_entries() {
+    let bytes = from_hex(TEXT_ID_ACK_TIME_VECTOR);
+    assert_eq!(bytes.len(), 66);
+    let layout = locate(&bytes).unwrap();
+    assert_eq!(layout.range(PayloadKind::DeliveryAck), Some(&(37..53)));
+    assert_eq!(layout.range(PayloadKind::SenderTime), Some(&(58..66)));
+    assert_eq!(
+        layout.body(PayloadKind::SenderTime, &bytes),
+        Some(&1_710_000_000_000_u64.to_be_bytes()[..])
+    );
+}
+
+#[test]
+fn the_sender_time_kind_is_0x10_and_was_never_reserved() {
+    assert_eq!(PayloadKind::SenderTime.as_byte(), 0x10);
+    assert_eq!(PayloadKind::from_byte(0x10), Some(PayloadKind::SenderTime));
+    assert_eq!(SENDER_TIME_BODY_BYTES, 8);
+    assert_eq!(PayloadKind::SenderTime.fixed_body_bytes(), Some(8));
+    assert_eq!(PayloadKind::SenderTime.max_body_bytes(), 8);
+    assert!(PayloadKind::ALL.contains(&PayloadKind::SenderTime));
+    assert!(!RESERVED_PAYLOAD_KINDS.contains(&0x10));
+    assert_eq!(PayloadKind::from_byte(0x11), None);
+}
+
+#[test]
+fn a_sender_time_entry_round_trips_with_every_value_canonical() {
+    for time in [1_u64, 1_710_000_000_000, u64::MAX] {
+        let bytes = envelope(&[(TEXT, b"hello"), (TIME, &time.to_be_bytes())]);
+        let layout = locate(&bytes).unwrap();
+        assert_eq!(
+            layout.body(PayloadKind::SenderTime, &bytes),
+            Some(&time.to_be_bytes()[..])
+        );
+        assert_eq!(rebuilt(&bytes, &layout), bytes);
+    }
+}
+
+#[test]
+fn a_sender_time_body_of_any_other_length_is_refused_before_it_is_read() {
+    for declared in [0_u32, 1, 7, 9, 16, u32::MAX] {
+        assert_eq!(
+            refusal(&declared_entry(TIME, declared)),
+            PayloadEnvelopeError::BodyLengthNotFixed,
+            "{declared}"
+        );
+    }
+    for length in [1_usize, 7, 9] {
+        assert_eq!(
+            refusal(&envelope(&[(TIME, &body_of(length))])),
+            PayloadEnvelopeError::BodyLengthNotFixed,
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn a_second_sender_time_entry_is_refused_and_the_kind_sorts_last() {
+    let time = [0x07; 8];
+    assert_eq!(
+        refusal(&envelope(&[(TIME, &time), (TIME, &time)])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        refusal(&envelope(&[(TIME, &time), (ACK, &[0x07; 16])])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        refusal(&envelope(&[(TIME, &time), (ID, &[0x07; 16])])),
+        PayloadEnvelopeError::KindOutOfOrder
+    );
+    assert_eq!(
+        check_plan(&[(PayloadKind::SenderTime, 8), (PayloadKind::SenderTime, 8)]),
+        Err(PayloadEnvelopeError::KindOutOfOrder)
+    );
+    assert_eq!(
+        check_plan(&[(PayloadKind::SenderTime, 8), (PayloadKind::MessageId, 16)]),
+        Err(PayloadEnvelopeError::KindOutOfOrder)
+    );
+}
+
+#[test]
+fn is_only_sees_a_sender_time_entry_beside_another_kind() {
+    let batch = body_of(144);
+    let bytes = envelope(&[(BATCH, &batch), (TIME, &[0x07; 8])]);
+    let layout = locate(&bytes).unwrap();
+    assert!(!layout.is_only(PayloadKind::OwnGrantBatch));
+    assert!(!layout.is_only(PayloadKind::SenderTime));
+    let alone = locate(&envelope(&[(TIME, &[0x07; 8])])).unwrap();
+    assert!(alone.is_only(PayloadKind::SenderTime));
 }
 
 /// A small deterministic generator, so the property test needs no dependency
@@ -673,6 +817,7 @@ fn any_input_either_is_refused_or_re_encodes_to_the_same_bytes() {
     let grant = body_of(77);
     let seeds = [
         from_hex(TEXT_ID_ACK_VECTOR),
+        from_hex(TEXT_ID_ACK_TIME_VECTOR),
         from_hex(ONE_ENTRY_BATCH_VECTOR),
         envelope(&[(TEXT, b"hello")]),
         envelope(&[(GRANT, &grant)]),

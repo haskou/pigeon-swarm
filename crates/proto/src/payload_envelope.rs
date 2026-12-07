@@ -49,14 +49,16 @@ pub const ENTRY_HEADER_BYTES: usize = 5;
 pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 329;
 
 /// The most bytes of a text body: what is left of [`MAX_ENVELOPE_BYTES`] after
-/// the version byte, the text entry header and the message id entry every text
-/// carries (ADR 0021 section 2.6.2). The text itself has one byte less
+/// the version byte, the text entry header and the message id and sender time
+/// entries every text carries (ADR 0021 section 2.6.2). The text itself has one byte less
 /// ([`MAX_TEXT_BYTES`]); its rule is [`read_text_body`].
 pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES
     - VERSION_BYTES
     - ENTRY_HEADER_BYTES
     - ENTRY_HEADER_BYTES
-    - MESSAGE_ID_BODY_BYTES;
+    - MESSAGE_ID_BODY_BYTES
+    - ENTRY_HEADER_BYTES
+    - SENDER_TIME_BODY_BYTES;
 
 /// The most bytes of an own-device grant batch body: the whole room of the
 /// envelope after the version byte and one entry header (spec §3.8.11). The
@@ -75,6 +77,13 @@ pub const MESSAGE_ID_BODY_BYTES: usize = 16;
 /// byte: a new layout is a new kind. Every 16-byte value is canonical.
 pub const DELIVERY_ACK_BODY_BYTES: usize = 16;
 
+/// The exact bytes of a sender time body, kind `0x10`: the milliseconds since
+/// 1970 UTC at which the sender sent the text, as a `u64` in big-endian (ADR
+/// 0021 section 2.6.2). No version byte: a new layout is a new kind. Every
+/// 8-byte value is canonical here; the range of a value is a rule of
+/// `pigeon-core`.
+pub const SENDER_TIME_BODY_BYTES: usize = 8;
+
 /// Bytes of the version at the start of an envelope.
 const VERSION_BYTES: usize = 1;
 
@@ -83,10 +92,11 @@ const VERSION_BYTES: usize = 1;
 /// for another meaning: `0x02` reply, `0x03` edit, `0x04` delete, `0x05`
 /// reaction, `0x06` receipt, `0x07` typing, `0x08` attachment descriptor,
 /// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll. `0x00` is never a
-/// kind and `0x10` to `0xFF` are unassigned. A kind that decodes has left this
-/// list and is never reused for another meaning (row V21): `0x0D`, `0x0E` and
-/// `0x0F`, held here first, are now [`PayloadKind::OwnGrantBatch`],
-/// [`PayloadKind::MessageId`] and [`PayloadKind::DeliveryAck`].
+/// kind and `0x11` to `0xFF` are unassigned. A kind that decodes has left this
+/// list and is never reused for another meaning (row V21): `0x0D`, `0x0E`,
+/// `0x0F` and `0x10`, held first in row V21, are now
+/// [`PayloadKind::OwnGrantBatch`], [`PayloadKind::MessageId`],
+/// [`PayloadKind::DeliveryAck`] and [`PayloadKind::SenderTime`].
 pub const RESERVED_PAYLOAD_KINDS: [u8; 10] =
     [0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B];
 
@@ -111,16 +121,22 @@ pub enum PayloadKind {
     /// The acknowledgement of one received copy: its 16-byte message id
     /// ([`DELIVERY_ACK_BODY_BYTES`], ADR 0021 section 2.6.2).
     DeliveryAck = 0x0F,
+    /// The time the sender sent the text, in milliseconds
+    /// ([`SENDER_TIME_BODY_BYTES`]); every copy of one send carries the same
+    /// value, and the envelope rule of `pigeon-core` ties it to the text entry
+    /// (ADR 0021 section 2.6.2).
+    SenderTime = 0x10,
 }
 
 impl PayloadKind {
     /// Every kind that decodes, in ascending wire order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Text,
         Self::WriteGrant,
         Self::OwnGrantBatch,
         Self::MessageId,
         Self::DeliveryAck,
+        Self::SenderTime,
     ];
 
     /// The kind with this wire byte, or `None` for a reserved, unassigned or
@@ -133,6 +149,7 @@ impl PayloadKind {
             0x0D => Some(Self::OwnGrantBatch),
             0x0E => Some(Self::MessageId),
             0x0F => Some(Self::DeliveryAck),
+            0x10 => Some(Self::SenderTime),
             _ => None,
         }
     }
@@ -152,6 +169,7 @@ impl PayloadKind {
             Self::OwnGrantBatch => MAX_OWN_GRANT_BATCH_BODY_BYTES,
             Self::MessageId => MESSAGE_ID_BODY_BYTES,
             Self::DeliveryAck => DELIVERY_ACK_BODY_BYTES,
+            Self::SenderTime => SENDER_TIME_BODY_BYTES,
         }
     }
 
@@ -163,6 +181,7 @@ impl PayloadKind {
             Self::Text | Self::WriteGrant | Self::OwnGrantBatch => None,
             Self::MessageId => Some(MESSAGE_ID_BODY_BYTES),
             Self::DeliveryAck => Some(DELIVERY_ACK_BODY_BYTES),
+            Self::SenderTime => Some(SENDER_TIME_BODY_BYTES),
         }
     }
 }
@@ -244,6 +263,12 @@ pub enum PayloadEnvelopeError {
     /// A message id entry with no text entry beside it (the envelope rule).
     #[error("a message id entry has no text entry")]
     MessageIdWithoutText,
+    /// A text entry with no sender time entry beside it (the envelope rule).
+    #[error("a text entry has no sender time entry")]
+    TextWithoutSenderTime,
+    /// A sender time entry with no text entry beside it (the envelope rule).
+    #[error("a sender time entry has no text entry")]
+    SenderTimeWithoutText,
     /// A delivery acknowledgement that is neither alone nor beside a text and
     /// its message id (the envelope rule).
     #[error("a delivery acknowledgement is neither alone nor beside a text")]
@@ -259,6 +284,7 @@ pub struct EnvelopeLayout {
     own_grant_batch: Option<Range<usize>>,
     message_id: Option<Range<usize>>,
     delivery_ack: Option<Range<usize>>,
+    sender_time: Option<Range<usize>>,
 }
 
 impl EnvelopeLayout {
@@ -310,6 +336,7 @@ impl EnvelopeLayout {
             PayloadKind::OwnGrantBatch => self.own_grant_batch.as_ref(),
             PayloadKind::MessageId => self.message_id.as_ref(),
             PayloadKind::DeliveryAck => self.delivery_ack.as_ref(),
+            PayloadKind::SenderTime => self.sender_time.as_ref(),
         }
     }
 
@@ -337,6 +364,7 @@ impl EnvelopeLayout {
             PayloadKind::OwnGrantBatch => self.own_grant_batch = Some(body),
             PayloadKind::MessageId => self.message_id = Some(body),
             PayloadKind::DeliveryAck => self.delivery_ack = Some(body),
+            PayloadKind::SenderTime => self.sender_time = Some(body),
         }
     }
 }

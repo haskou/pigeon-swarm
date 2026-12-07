@@ -56,8 +56,8 @@ pub enum HistoryDirection {
 }
 
 /// One message of a conversation: its direction, the local time it was written at in milliseconds
-/// since 1970 (display only; the wire carries no sender time) and its text. No `Debug`, `Display`,
-/// `Clone` or `Serialize`: it holds message content.
+/// since 1970 (display only; the sender time the wire carries is neither stored nor shown) and its
+/// text. No `Debug`, `Display`, `Clone` or `Serialize`: it holds message content.
 pub struct HistoryMessage {
     direction: HistoryDirection,
     time_ms: u64,

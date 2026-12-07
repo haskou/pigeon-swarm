@@ -55,8 +55,9 @@ pub(in crate::profile) struct SendContent<'a> {
 
 /// The body of a [`SendContent`].
 enum Body<'a> {
-    /// A text and the id of the copy that carries it.
-    Text(&'a [u8], MessageId),
+    /// A text, the id of the copy that carries it and the time of its send in
+    /// milliseconds, the same on every copy of the send.
+    Text(&'a [u8], MessageId, u64),
     /// A grant-only message.
     GrantOnly,
     /// An acknowledgement of the received copy of this id, alone.
@@ -64,16 +65,17 @@ enum Body<'a> {
 }
 
 impl<'a> SendContent<'a> {
-    /// A message of `text` in the copy `id`, with a grant of the mailbox in
-    /// `network` when the send gate lets one go.
+    /// A message of `text` in the copy `id`, sent at `sent_ms`, with a grant
+    /// of the mailbox in `network` when the send gate lets one go.
     pub(in crate::profile) const fn text(
         text: &'a [u8],
         id: MessageId,
+        sent_ms: u64,
         network: &'a NetworkId,
         class: SizeClass,
     ) -> Self {
         Self {
-            body: Body::Text(text, id),
+            body: Body::Text(text, id, sent_ms),
             network,
             class,
         }
@@ -105,7 +107,7 @@ impl<'a> SendContent<'a> {
     /// The text of a message, which the history row of its send holds.
     pub(in crate::profile) const fn text_bytes(&self) -> Option<&'a [u8]> {
         match self.body {
-            Body::Text(text, _) => Some(text),
+            Body::Text(text, ..) => Some(text),
             Body::GrantOnly | Body::Ack(_) => None,
         }
     }
@@ -230,10 +232,12 @@ impl Profile {
             )
         };
         match &content.body {
-            Body::Text(text, id) => {
+            Body::Text(text, id, sent_ms) => {
                 match self.grant_offer(device.account_id(), basis, content.network)? {
-                    Ok(grant) => seal(&OutgoingPayload::text(text, id).with_grant(&grant)),
-                    Err(_) => seal(&OutgoingPayload::text(text, id)),
+                    Ok(grant) => {
+                        seal(&OutgoingPayload::text(text, id, *sent_ms).with_grant(&grant))
+                    }
+                    Err(_) => seal(&OutgoingPayload::text(text, id, *sent_ms)),
                 }
             }
             Body::GrantOnly => {

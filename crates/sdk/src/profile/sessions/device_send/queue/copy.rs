@@ -57,8 +57,9 @@ impl SentRow {
         })
     }
 
-    /// The time of the row, in milliseconds since 1970.
-    pub(super) const fn time_ms(&self) -> u64 {
+    /// The time of the row, in milliseconds since 1970: the time every copy of the send carries
+    /// in its payload.
+    pub(crate) const fn time_ms(&self) -> u64 {
         self.time_ms
     }
 
@@ -92,8 +93,8 @@ pub(crate) enum CopyLine {
     Reseal {
         /// The index of the history row that holds the text.
         history_index: u64,
-        /// The time of that row, in unix seconds.
-        enqueued_at: u64,
+        /// The time of that row, in milliseconds since 1970.
+        sent_ms: u64,
     },
 }
 
@@ -136,19 +137,19 @@ impl QueueCopy {
     }
 
     /// The new seal of the copy `id`, whose text is row `history_index` of the history, written
-    /// at `enqueued_at`.
+    /// at `sent_ms`.
     pub(crate) const fn resealed(
         id: MessageId,
         route: CopyRoute,
         history_index: u64,
-        enqueued_at: u64,
+        sent_ms: u64,
     ) -> Self {
         Self {
             id,
             route,
             line: CopyLine::Reseal {
                 history_index,
-                enqueued_at,
+                sent_ms,
             },
         }
     }
@@ -165,7 +166,7 @@ impl QueueCopy {
     pub(super) fn queued_at(&self, now: u64) -> u64 {
         match &self.line {
             CopyLine::Fresh(Some(row)) => row.enqueued_at(),
-            CopyLine::Reseal { enqueued_at, .. } => *enqueued_at,
+            CopyLine::Reseal { sent_ms, .. } => *sent_ms / 1000,
             CopyLine::Fresh(None) | CopyLine::Reroute => now,
         }
     }

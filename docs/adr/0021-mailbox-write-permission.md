@@ -1255,15 +1255,15 @@ refused before its length is read (ADR 0011 §2.2, kind-byte rule 2). `0x00` is 
 a kind, so a zeroed buffer never parses. A reserved value that gets its
 meaning leaves the list and joins `PayloadKind`, and keeps that one
 meaning for good (row V21): `0x0D` did so for the own-device grant batch,
-`0x0E` for the message id and `0x0F` for the delivery acknowledgement
-(section 2.6.2). `0x06` stays reserved for switchable read receipts; the
+`0x0E` for the message id, `0x0F` for the delivery acknowledgement and `0x10`
+for the sender time (section 2.6.2). `0x06` stays reserved for switchable read receipts; the
 acknowledgement is never switchable, so it has its own kind.
 
 **Text body (`text.rs`).**
 The body of kind `0x01` is `TEXT_BODY_VERSION` (`0x01`), then UTF-8 text of
-1 to `MAX_TEXT_BYTES` bytes (258 004: the 258 005 of `MAX_TEXT_BODY_BYTES` minus the
-version byte; `MAX_TEXT_BODY_BYTES` leaves room for the message id entry that
-every text carries, section 2.6.2). The message id is its own entry of kind
+1 to `MAX_TEXT_BYTES` bytes (257 991: the 257 992 of `MAX_TEXT_BODY_BYTES` minus the
+version byte; `MAX_TEXT_BODY_BYTES` leaves room for the message id entry and the
+sender time entry that every text carries, section 2.6.2). The message id is its own entry of kind
 `0x0E`, not part of the text body; a later text body (a reply reference) is a
 new text version, not a new kind. `read_text_body` checks in this order: size
 (`TextTooLarge`), version (`UnknownTextVersion`), empty (`EmptyText`), then one
@@ -1592,13 +1592,18 @@ encryption, in the payload envelope (ADR 0012 row V21):
 |---|---|---|
 | message id | `0x0E` | exactly 16 bytes: the id of the copy (ADR 0013 row 35); every 16-byte value is canonical |
 | delivery acknowledgement | `0x0F` | exactly 16 bytes: the id of the copy it acknowledges |
+| sender time | `0x10` | exactly 8 bytes: the milliseconds since 1970 UTC at which the text was sent, a `u64` in big-endian; every 8-byte value is canonical here, and its range is a rule of `pigeon-core` |
 
-Any other body length of either kind is refused by the strict reader before the body is read
-(`PayloadEnvelopeError::BodyLengthNotFixed`). The composition rule, read in `pigeon_core::payload` beside the rule of kind `0x0D`:
-a payload carries a text if and only if it carries exactly one message id (`TextWithoutMessageId`, `MessageIdWithoutText`); an
-acknowledgement goes alone or beside a text and its id, never beside a grant or the own-device grant batch
-(`AckBesideControl`); a grant-only answer carries no id. An acknowledgement-only payload is padded as every payload of its size
-class. The id entry takes room from the text: `MAX_TEXT_BYTES` is 258 004.
+Any other body length of these kinds is refused by the strict reader before the body is read
+(`PayloadEnvelopeError::BodyLengthNotFixed`); a second sender time is `KindOutOfOrder`. The composition rule, read in
+`pigeon_core::payload` beside the rule of kind `0x0D`: a payload carries a text if and only if it carries exactly one message id
+(`TextWithoutMessageId`, `MessageIdWithoutText`) and exactly one sender time (`TextWithoutSenderTime`, `SenderTimeWithoutText`),
+checked in that order; an acknowledgement goes alone or beside a text with its id and time, never beside a grant or the own-device
+grant batch (`AckBesideControl`); a grant-only answer carries no id and no time. The sender checks the same rule on the plan of its
+envelope (`OutgoingPayload::envelope_length`), so a payload the reader would refuse is never built. The time is the one `time_ms`
+of the history row of the send: every copy of the send carries it (each device copy, the new seal of a copy, the copy of the next
+route), and the receiver does not display or store it. An acknowledgement-only payload is padded as every payload of its size
+class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 991.
 
 - The receiver queues one acknowledgement-only copy for each text of an accepted correspondent's device it opens, after the
   receive commit and the receive-side R3 of that blob: sealed on the session stored for that device (never on a new state, no

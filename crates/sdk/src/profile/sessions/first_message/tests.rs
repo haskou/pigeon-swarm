@@ -245,6 +245,7 @@ impl Sender {
                 &OutgoingPayload::text(
                     text,
                     &pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
+                    crate::test_network::SENT_MS,
                 ),
                 SizeClass::MailboxPut,
                 &self.sending(),

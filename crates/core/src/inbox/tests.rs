@@ -139,10 +139,14 @@ fn device(seed: &[u8; 64]) -> Device {
     }
 }
 
+/// The sender time, in milliseconds, of every `text_envelope`.
+const TEXT_SENT_MS: u64 = 1_700_000_123_456;
+
 /// `text` as the text entry of a payload envelope of version 1, with the
-/// message id entry every text carries, the payload every device-bound message
-/// carries (`crate::payload`): the text body is the text version byte, then
-/// the text; the id is 16 bytes of `0x1D`.
+/// message id and sender time entries every text carries, the payload every
+/// device-bound message carries (`crate::payload`): the text body is the text
+/// version byte, then the text; the id is 16 bytes of `0x1D`, the time
+/// `TEXT_SENT_MS`.
 fn text_envelope(text: &[u8]) -> Vec<u8> {
     let mut envelope = vec![1, 0x01];
     envelope.extend_from_slice(&u32::try_from(1 + text.len()).unwrap().to_be_bytes());
@@ -150,6 +154,8 @@ fn text_envelope(text: &[u8]) -> Vec<u8> {
     envelope.extend_from_slice(text);
     envelope.extend_from_slice(&[0x0E, 0, 0, 0, 16]);
     envelope.extend_from_slice(&[0x1D; 16]);
+    envelope.extend_from_slice(&[0x10, 0, 0, 0, 8]);
+    envelope.extend_from_slice(&TEXT_SENT_MS.to_be_bytes());
     envelope
 }
 
@@ -301,6 +307,7 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
         opened.message_id(),
         Some(&crate::outbox::MessageId::from_bytes([0x1D; 16]))
     );
+    assert_eq!(opened.sender_time_ms(), Some(TEXT_SENT_MS));
     assert_eq!(opened.delivery_ack(), None);
 }
 
@@ -327,6 +334,7 @@ fn an_acknowledgement_only_message_hands_out_the_id_it_acknowledges_and_no_text(
     assert!(opened.is_control());
     assert!(opened.plaintext.is_empty());
     assert_eq!(opened.message_id(), None);
+    assert_eq!(opened.sender_time_ms(), None);
     assert_eq!(
         opened.delivery_ack(),
         Some(&crate::outbox::MessageId::from_bytes([0x2E; 16]))

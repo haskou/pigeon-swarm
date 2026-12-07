@@ -221,6 +221,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 self.drop_copy(device, &copy.id, DropReason::HistoryGone, report)?;
                 continue;
             };
+            let sent_ms = message.time_ms();
             let text = message.into_text();
             let target = Target {
                 peer,
@@ -230,7 +231,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 origin: Origin::Reseal {
                     id: copy.id,
                     history_index: copy.history_index,
-                    enqueued_at: copy.written_at,
+                    sent_ms,
                 },
             };
             let mut trail = CopyTrail::default();

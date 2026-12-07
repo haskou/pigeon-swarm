@@ -17,11 +17,11 @@ fn the_outgoing_text_gives_back_the_bytes_it_was_made_with() {
 
 #[test]
 fn a_text_of_exactly_the_text_room_is_taken_and_one_byte_more_is_too_long() {
-    let taken = OutgoingText::new(vec![b'x'; 258_004]);
-    let refused = OutgoingText::new(vec![b'x'; 258_005]);
+    let taken = OutgoingText::new(vec![b'x'; 257_991]);
+    let refused = OutgoingText::new(vec![b'x'; 257_992]);
 
     assert!(taken.is_ok());
-    assert_eq!(MAX_TEXT_BYTES, 258_004);
+    assert_eq!(MAX_TEXT_BYTES, 257_991);
     assert_eq!(refused.err(), Some(OutgoingTextError::TooLong));
 }
 

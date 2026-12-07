@@ -59,6 +59,7 @@ mod revoked_sweep;
 mod rolled_back_profile;
 mod send_conflict;
 mod sender;
+mod sender_time;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
 const SEND_READY: u8 = 0x02;
@@ -274,6 +275,7 @@ async fn send_at(
             &peer,
             SdkDeviceId::from_crypto(device_id),
             plaintext,
+            crate::test_network::SENT_MS,
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             at,

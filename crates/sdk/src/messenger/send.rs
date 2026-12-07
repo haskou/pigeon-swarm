@@ -84,11 +84,11 @@ enum Origin {
     /// that commits writes; a grant-only message has none.
     Send(Option<Arc<SentRow>>),
     /// The one new seal of a copy a node took and nothing acknowledged: it keeps the id, takes
-    /// the text from the history row `history_index` and the time of that row.
+    /// the text from the history row `history_index` and the time `sent_ms` of that row.
     Reseal {
         id: CoreMessageId,
         history_index: u64,
-        enqueued_at: u64,
+        sent_ms: u64,
     },
 }
 
@@ -120,8 +120,17 @@ impl Target<'_> {
             Origin::Reseal {
                 id,
                 history_index,
-                enqueued_at,
-            } => QueueCopy::resealed(*id, route, *history_index, *enqueued_at),
+                sent_ms,
+            } => QueueCopy::resealed(*id, route, *history_index, *sent_ms),
+        }
+    }
+
+    /// The time every copy of this target's text carries in its payload, in milliseconds since
+    /// 1970: the time of the history row of the send. `None` for a target with no text.
+    fn sent_ms(&self) -> Option<u64> {
+        match &self.origin {
+            Origin::Send(row) => row.as_ref().map(|row| row.time_ms()),
+            Origin::Reseal { sent_ms, .. } => Some(*sent_ms),
         }
     }
 }

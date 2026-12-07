@@ -210,7 +210,8 @@ const fn banner(tier: Option<Tier>) -> Option<Notice> {
     }
 }
 
-/// The banner of the unlock gate, for the level `tier` its key file named.
+/// The banner of the unlock gate, for the level `tier` its key file named or,
+/// once the account is open, the level the opened account names.
 /// It fails closed: a level that is not known before the password, or one
 /// this build has no name for, gets the banner of a key protected by the
 /// password alone, never less. Only a key file that names the system login

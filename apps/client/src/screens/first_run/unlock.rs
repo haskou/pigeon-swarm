@@ -84,7 +84,7 @@ pub fn UnlockView(unlock: Unlock, generation: u64) -> Element {
 
 /// The top of the card: the screen of a lost device key has a title of its
 /// own; every other state has the logo, the title of the gate and, when the
-/// key file named it, the level of protection.
+/// key file or the opened account named it, the level of protection.
 fn head(unlock: Unlock) -> Element {
     if unlock.state == UnlockState::KeyLost {
         return rsx! {
@@ -108,7 +108,8 @@ fn head(unlock: Unlock) -> Element {
 }
 
 /// The chip of the level `tier`, with the words of "This device is protected
-/// by". Drawn only for a level the key file named, never from a guess.
+/// by". Drawn only for a level the key file or the opened account named,
+/// never from a guess.
 const fn level(tier: Tier) -> (ChipKind, &'static str, Option<IconName>) {
     let label = ready::tier(tier);
     match tier {

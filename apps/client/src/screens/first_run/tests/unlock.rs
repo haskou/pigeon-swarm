@@ -597,7 +597,11 @@ fn an_account_with_no_node_is_a_dead_end_after_the_open() {
     script.open_unlocked = Err(OpenAppFault::NotOpen);
     let mut run = on_the_form(script);
     assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
-    assert_eq!(run.stage(), gate(None, UnlockState::NoNode));
+    // The gate now names the level the opened account answered with.
+    assert_eq!(
+        run.stage(),
+        gate(Some(Tier::PasswordOnly), UnlockState::NoNode)
+    );
     assert!(run.html().contains(text::NO_SAVED_NODE.what));
 }
 
@@ -653,6 +657,38 @@ fn show_and_hide_carry_nothing_to_the_backend() {
     };
     assert!(unlock.revealed);
     assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn once_open_the_window_shows_the_level_the_opened_account_names() {
+    let tiers = [Tier::SystemLogin, Tier::PasswordOnly, Tier::Unrecognised];
+    let hand_overs = [OpenAppFault::NotOpen, OpenAppFault::Unclassified];
+    for tier in tiers {
+        for fault in hand_overs {
+            let mut script = answering(Ok(Unlocked {
+                account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
+                tier,
+            }));
+            script.open_unlocked = Err(fault);
+            let mut run = on_the_form(script);
+            assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+            let html = run.html();
+            let label = format!("{tier:?} {fault:?}");
+            // The banner fails closed: only the system login goes without it.
+            assert_eq!(
+                has_banner(&html),
+                tier != Tier::SystemLogin,
+                "{label}: {html}"
+            );
+            assert!(html.contains("class=\"level\""), "{label}: {html}");
+            assert!(html.contains(text_of_tier(tier)), "{label}: {html}");
+            assert_eq!(
+                html.contains(strings::SYSTEM_LOGIN_NOTICE.title),
+                tier == Tier::SystemLogin,
+                "{label}: {html}"
+            );
+        }
+    }
 }
 
 #[test]

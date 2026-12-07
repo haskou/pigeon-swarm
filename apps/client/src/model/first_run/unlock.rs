@@ -26,7 +26,7 @@ use crate::port::first_run::{MemorySize, OpenAppFault, Tier, UnlockFault, Unlock
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unlock {
     /// The protection the key file names, when it is known before the
-    /// password.
+    /// password; once the account is open, the protection it names.
     pub tier: Option<Tier>,
     /// Where the unlock stands.
     pub state: UnlockState,
@@ -234,7 +234,11 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                 let mut opened = session.clone();
                 opened.tier = Some(tier);
                 opened.account_number = Some(account_number);
-                Ok(to(UnlockState::Opening)
+                // From here the gate shows the level the opened account
+                // names, not the one read before the password.
+                let mut gate = unlock.at(UnlockState::Opening);
+                gate.tier = Some(tier);
+                Ok(Next::to(Stage::Unlock(gate), session)
                     .keeping(opened)
                     .then(Effect::OpenUnlocked))
             }

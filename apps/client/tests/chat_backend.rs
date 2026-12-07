@@ -269,16 +269,7 @@ fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the
     // The quit: the drop stops the inbox loop and the tick, stops the re-check
     // and closes the account before it returns.
     drop(backends);
-    let database = dir.path().join(PROFILE_DATABASE_FILE);
-    let again = Profile::open_existing_in(
-        &database,
-        PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    );
-    assert!(
-        !matches!(again, Err(ProfileError::AlreadyOpen)),
-        "the lock of the profile is still held after the drop"
-    );
+    assert_lock_free(dir.path());
 }
 
 /// An account of `display` made, published and opened by the chat runtime
@@ -647,18 +638,19 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
 }
 
 /// The lock of the profile in `dir` is free: the library opens it, and the
-/// open is closed again at once.
+/// open is closed again at once. Any refusal fails, not only `AlreadyOpen`:
+/// a profile that does not open proves nothing about its lock.
 fn assert_lock_free(dir: &Path) {
     let database = dir.join(PROFILE_DATABASE_FILE);
-    let again = Profile::open_existing_in(
+    match Profile::open_existing_in(
         &database,
         PASSWORD.as_bytes(),
         &ProfileEnvironment::for_open(),
-    );
-    assert!(
-        !matches!(again, Err(ProfileError::AlreadyOpen)),
-        "the lock of the profile is still held"
-    );
+    ) {
+        Ok(again) => drop(again),
+        Err(ProfileError::AlreadyOpen) => panic!("the lock of the profile is still held"),
+        Err(refused) => panic!("the profile did not open again: {refused:?}"),
+    }
 }
 
 #[test]

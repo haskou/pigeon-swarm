@@ -112,6 +112,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // The caps and the age limit of the own outbox: local state no blob byte can fill.
         | SdkError::OutboxFull(_)
         | SdkError::CopyExpired
+        // The local chat history of a send: no blob byte reaches it.
+        | SdkError::HistoryWrite(_)
         // The send gate of an identity change: a send-side refusal from the
         // local trust state, which no blob byte opens or refuses.
         | SdkError::VerifiedIdentityChanged

@@ -31,6 +31,7 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
     assert_eq!(defaults.awaiting_per_account(), 4096);
     assert_eq!(defaults.awaiting_total(), 16_384);
     assert_eq!(defaults.acknowledgement_share(), 2048);
+    assert_eq!(defaults.reseal_wait(), Duration::from_hours(72));
 }
 
 #[test]
@@ -304,4 +305,39 @@ fn the_awaiting_total_runs_from_twice_the_awaiting_per_account_cap_to_65536() {
             OutboxRelation::AwaitingPerAccountAboveHalfTotal
         ))
     );
+}
+
+#[test]
+fn the_reseal_wait_is_between_1_hour_and_7_days() {
+    assert!(settings(|v| v.reseal_wait = Duration::from_hours(1)).is_ok());
+    assert!(settings(|v| v.reseal_wait = Duration::from_hours(7 * 24)).is_ok());
+    assert_eq!(
+        settings(|v| v.reseal_wait = Duration::from_secs(3599)),
+        out_of_range(OutboxValue::ResealWait)
+    );
+    assert_eq!(
+        settings(|v| v.reseal_wait = Duration::from_secs(7 * 24 * 3600 + 1)),
+        out_of_range(OutboxValue::ResealWait)
+    );
+    assert_eq!(
+        settings(|v| v.reseal_wait = Duration::ZERO),
+        out_of_range(OutboxValue::ResealWait)
+    );
+}
+
+#[test]
+fn the_reseal_wait_has_no_relation_to_another_value() {
+    let widest_other = settings(|v| {
+        v.max_delay = Duration::from_hours(1);
+        v.reseal_wait = Duration::from_hours(1);
+        v.max_age = Duration::from_hours(1);
+    });
+    assert!(widest_other.is_ok());
+}
+
+#[test]
+fn the_longest_age_limit_is_inside_the_grace_of_a_retired_prekey() {
+    assert!(LONGEST_AGE <= RETIRED_STATIC_PREKEY_GRACE);
+    assert!(settings(|v| v.max_age = LONGEST_AGE).is_ok());
+    assert!(settings(|v| v.max_age = LONGEST_AGE + Duration::from_secs(1)).is_err());
 }

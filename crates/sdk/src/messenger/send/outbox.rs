@@ -17,6 +17,7 @@ use super::{
     CardNodes, Delivery, DeviceUnreachable, Target,
     answers::{IntroQueueAnswer, PutOutcome},
     copies::MessageId,
+    reseal::ResealPass,
     routes::{CopyTrail, IntroSeal, IntroSent},
 };
 use crate::{
@@ -28,7 +29,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector},
-    profile::{CopyRoute, QueueCopy},
+    profile::CopyRoute,
 };
 
 mod pacing;
@@ -39,14 +40,15 @@ pub(crate) use self::pacing::OutboxPacing;
 /// or network.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ResendReport {
-    sent: usize,
-    still_queued: usize,
-    failed: usize,
-    dropped: usize,
+    pub(super) sent: usize,
+    pub(super) still_queued: usize,
+    pub(super) failed: usize,
+    pub(super) dropped: usize,
+    pub(super) undecided: usize,
 }
 
 impl ResendReport {
-    /// The copies a node took in this run.
+    /// The copies a node took in this run, a copy sealed again included.
     #[must_use]
     pub const fn sent(&self) -> usize {
         self.sent
@@ -60,8 +62,9 @@ impl ResendReport {
     }
 
     /// The copies that ended as `Failed` in this run: past their age limit at its start (every
-    /// address of the account, before any node is asked), or refused for good by the node they
-    /// were bound to. A copy that crossed its age limit while the run was sending ends too and
+    /// address of the account, before any node is asked), refused for good by the node they
+    /// were bound to, or sent and never acknowledged (the re-sealed round, or a re-seal that found
+    /// no queued room). A copy that crossed its age limit while the run was sending ends too and
     /// shows in `outbox_state`, but is not counted here.
     #[must_use]
     pub const fn failed(&self) -> usize {
@@ -69,12 +72,21 @@ impl ResendReport {
     }
 
     /// The copies this run itself ended as `Dropped`: their device has no active holder in the
-    /// list this run fetched, or their account is no contact. The copies of a key that the fetched
+    /// list this run fetched, their account is no contact, or the text they carry is gone from the
+    /// chat history. The copies of a key that the fetched
     /// list shows revoked are dropped inside the store of that list, before the run counts, and
     /// are not counted here ([`Messenger::outbox_state`] reads them).
     #[must_use]
     pub const fn dropped(&self) -> usize {
         self.dropped
+    }
+
+    /// The copies awaiting their acknowledgement whose end this run could not decide because the
+    /// store could not say whether the contact ever granted this device a write grant. They stay
+    /// awaiting and the next run reads again.
+    #[must_use]
+    pub const fn undecided(&self) -> usize {
+        self.undecided
     }
 }
 
@@ -160,6 +172,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Ok(report);
         };
         let before: Vec<RemoteDevice> = held.active_holders();
+        // The copies a node took and nothing acknowledged: the local rules end the ones they end
+        // before any node is asked, and the rest wait for the list of the contact below.
+        let due_reseals = self.settle_awaiting(&claimed, &before, &mut report)?;
+        // Nothing to send and nothing to seal again: no node is asked.
+        if due_reseals.is_empty() && !self.profile.holds_unsent_copy(&claimed)? {
+            return Ok(report);
+        }
         let now_ms = timestamp_ms(self.clock.as_ref())?;
         let settings = self.profile.outbox_settings();
         let due = |device: &RemoteDevice| -> Result<bool, SdkError> {
@@ -182,8 +201,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // A resend is a send (rule R4): the list is fetched first. A failure of the fetch keeps
         // every copy and makes every address wait, the way a failed send does.
         let fetched = self.refetch_contact(card, &nodes).await;
-        let contact = match fetched {
-            Ok(contact) => contact,
+        let (mut directory, contact) = match fetched {
+            Ok(fetched) => fetched,
             Err(error) => {
                 for device in &before {
                     self.wait_after_failure(device, now_ms)?;
@@ -193,8 +212,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         let after = contact.active_holders();
         report.dropped += self.drop_changed_holders(&before, &contact)?;
+        let mut pass = ResealPass {
+            directory: &mut directory,
+            nodes: &nodes,
+            network,
+        };
         for device in &after {
             if !due(device)? {
+                continue;
+            }
+            let waits = self
+                .reseal_due(inbox, &mut pass, device, &due_reseals, &mut report)
+                .await?;
+            if waits {
                 continue;
             }
             let flushed = self
@@ -207,17 +237,23 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(report)
     }
 
-    /// The list of the contact of `card` fetched and stored as step 1 of a send does, and the
-    /// stored contact. The stores of a revocation drop the copies of the revoked keys inside their
-    /// transaction.
+    /// The list of the contact of `card` fetched and stored as step 1 of a send does, with the
+    /// directory connection it was fetched on and the stored contact. The stores of a revocation
+    /// drop the copies of the revoked keys inside their transaction.
     async fn refetch_contact(
         &self,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
-    ) -> Result<crate::contacts::StoredContact, SdkError> {
+    ) -> Result<
+        (
+            DirectoryClient<<C as DirectoryConnector>::Node>,
+            crate::contacts::StoredContact,
+        ),
+        SdkError,
+    > {
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
         match self.store_fetched(&mut directory, &peer, &document).await {
-            Ok(contact) => Ok(contact),
+            Ok(contact) => Ok((directory, contact)),
             Err(refused) => Err(self.block_or(&peer, refused)),
         }
     }
@@ -305,7 +341,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// Sets the wait of `device`'s address after one more failure: the backoff of the number of
     /// failures in a row, drawn from the hedged generator of the profile (ADR 0013 row 36).
-    fn wait_after_failure(&self, device: &RemoteDevice, now_ms: u64) -> Result<(), SdkError> {
+    pub(super) fn wait_after_failure(
+        &self,
+        device: &RemoteDevice,
+        now_ms: u64,
+    ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
         let failures = self.outbox.failures(address.as_str());
         let wait = self
@@ -417,7 +457,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let by_put = matches!(ahead, Route::Mailbox { network } if network.as_slice() == target.network.as_bytes())
             && self.profile.held_grant(device, target.network)?.is_some();
         let (queue, route_is_put) = if by_put {
-            let queue = QueueCopy::fresh(CopyRoute::Mailbox {
+            let queue = target.copy(CopyRoute::Mailbox {
                 network: target.network.as_bytes().to_vec(),
             });
             self.seal(
@@ -436,7 +476,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .or_else(|| nodes.intro.first().copied())
             .ok_or(SdkError::NoNodeAddress)?;
             let bytes = peer_id_bytes(custodian).ok_or(SdkError::NoNodeAddress)?;
-            let queue = QueueCopy::fresh(CopyRoute::Intro { custodian: bytes });
+            let queue = target.copy(CopyRoute::Intro { custodian: bytes });
             match self.seal_for_intro(custodian, target, Some(&queue)).await? {
                 IntroSeal::Blob(_) => {}
                 IntroSeal::Ended(IntroSent::Unsealed(error)) => return Err(error),
@@ -458,7 +498,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let state = self.profile.queue_state(&address, &queue.id)?;
         Ok(match state {
             // A node took it: a text awaits its acknowledgement from there.
-            Some(CoreState::Sent | CoreState::AwaitingAck | CoreState::Acknowledged) => {
+            Some(CoreState::Sent | CoreState::AwaitingAck(_) | CoreState::Acknowledged) => {
                 trail.queued = false;
                 if route_is_put {
                     Delivery::Put
@@ -466,11 +506,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     Delivery::Intro
                 }
             }
-            // A copy of this route is superseded only by a later route of the same send, which
-            // this flush never makes: the message is still held by a live copy.
-            Some(CoreState::Queued(_) | CoreState::Failed(FailureReason::Superseded)) | None => {
-                Delivery::Queued
-            }
+            Some(CoreState::Queued(_)) | None => Delivery::Queued,
             // The copy ended in the flush above, by its real reason.
             Some(CoreState::Failed(FailureReason::Unreachable)) => {
                 trail.queued = false;
@@ -478,7 +514,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     device: SdkDeviceId::from_crypto(target.device_id),
                 })
             }
-            Some(CoreState::Failed(FailureReason::Expired)) => {
+            // The reasons that follow a node's acceptance cannot end a copy in this flush; the
+            // message is read as it is: failed, nothing to send.
+            Some(CoreState::Failed(
+                FailureReason::Expired | FailureReason::Unacknowledged | FailureReason::Unanswered,
+            )) => {
                 trail.queued = false;
                 Delivery::Failed(SdkError::CopyExpired)
             }
@@ -486,7 +526,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 DropReason::Revoked
                 | DropReason::DeviceNotActive
                 | DropReason::ContactGone
-                | DropReason::AccountSealed,
+                | DropReason::AccountSealed
+                | DropReason::HistoryGone,
             )) => {
                 trail.queued = false;
                 Delivery::Failed(SdkError::from(
@@ -499,9 +540,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The state of the copy `id` of a message, as the outbox holds it now
     /// ([`DeliveryState`](super::DeliveryState)): queued, sent and awaiting its acknowledgement,
     /// or the state of its finished record;
-    /// `None` for a copy that never existed or whose finished record was pruned. The id is 16
-    /// random bytes drawn once per copy, so it names the copy by itself, also after the key that
-    /// held the device id was revoked or replaced.
+    /// `None` for a copy that never existed or whose finished record was pruned. The id is the
+    /// message id, drawn once when the text is first sent and kept across a re-seal, so it names
+    /// the copy by itself, also after the key that held the device id was revoked or replaced.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the profile cannot read its records.

@@ -6,8 +6,9 @@
 //! Received: the text of a message whose sender this open confirmed is stored once, under the
 //! account of the confirmed sender; a message that fails a check, one with no confirmed sender, a
 //! control message and a message of an own device store nothing. A write that fails still hands
-//! the text out, with the error beside it. Sent: `Messenger::send` stores a text once, after some
-//! device took it, and a send that placed nothing or a grant-only `accept` stores nothing.
+//! the text out, with the error beside it. Sent: `Messenger::send` stores a text once, in the
+//! transaction of the first copy that is queued, and a send that placed nothing or a grant-only
+//! `accept` stores nothing.
 //! "Once per opened blob" when an unread outcome is parked again is proved where the parking is:
 //! `an_outcome_that_was_given_back_is_returned_again_once_and_confirmed_after_that` in
 //! `messenger/receiver/tests/handout.rs` (the blob is opened once, and the write is part of the
@@ -352,7 +353,6 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
             Delivery::Intro
         )]
     );
-    assert_eq!(sent.history_error(), None);
     assert_eq!(
         conversation(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],
@@ -366,7 +366,6 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
             .iter()
             .all(|(_, delivery)| matches!(delivery, Delivery::Put | Delivery::Intro))
     );
-    assert_eq!(accepted.history_error(), None);
     assert_eq!(
         conversation(&alice, &bob).len(),
         1,
@@ -390,7 +389,6 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         .unwrap();
 
     assert!(nothing.devices().is_empty(), "{:?}", nothing.devices());
-    assert_eq!(nothing.history_error(), None);
     assert_eq!(
         conversation(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],

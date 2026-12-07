@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The page read over real rows: empty, one page, a page that does not move when
 //! a message is written, a reopened profile, a conversation larger than a page
-//! and a conversation that never shows another's messages, and the index the
-//! next message takes. The cursor and size
+//! and a conversation that never shows another's messages, and the index a sent
+//! message is given. The cursor and size
 //! rules are cases of the pure unit tests in `history/window.rs`.
 
 use pigeon_store::history::{self, Direction, MAX_PAGE_ROWS};
@@ -104,20 +104,30 @@ fn a_conversation_larger_than_a_page_is_read_whole_in_pages_of_the_maximum() {
 }
 
 #[test]
-fn the_next_index_is_the_row_the_next_message_of_that_conversation_takes() {
+fn a_sent_message_is_given_the_index_of_its_row_in_its_own_conversation() {
     let profile = Profile::new();
     let database = &profile.database;
     let (a, b) = (account_a(), account_b());
-    let next = |account| {
+    let record = |account, text: &str| {
         database
-            .transaction(|transaction| history::next_index(transaction, account))
+            .transaction(|transaction| {
+                history::record_sent(transaction, account, 0, text.as_bytes())
+            })
             .unwrap()
     };
-    assert_eq!(next(&a), 0);
 
-    send_all(database, &a, &["a0", "a1"]);
-    send_all(database, &b, &["b0"]);
+    assert_eq!(record(&a, "a0"), 0);
+    assert_eq!(record(&a, "a1"), 1);
+    assert_eq!(record(&b, "b0"), 0);
+    assert_eq!(record(&a, "a2"), 2);
 
-    assert_eq!(next(&a), 2);
-    assert_eq!(next(&b), 1);
+    let sent = |account, index| {
+        history::sent_message(database, account, index)
+            .unwrap()
+            .map(|message| message.text().to_vec())
+    };
+    assert_eq!(sent(&a, 1), Some(b"a1".to_vec()));
+    assert_eq!(sent(&b, 0), Some(b"b0".to_vec()));
+    assert_eq!(sent(&b, 1), None, "no such row");
+    assert_eq!(sent(&a, 3), None, "no such row");
 }

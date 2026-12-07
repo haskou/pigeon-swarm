@@ -5,7 +5,7 @@
 //! restored file left behind. Real profiles of one account; a row or a grant is
 //! planted back only where the deletion already removed it.
 
-use pigeon_core::outbox::state::{Admission, CopyKind};
+use pigeon_core::outbox::state::CopyKind;
 use pigeon_crypto::work_count;
 
 use pigeon_core::outbox::state::{DeliveryState, DropReason};
@@ -149,17 +149,7 @@ fn plant_copy(owner: &Party, to: &Party) -> QueueCopy {
     let now = owner.profile.outbox_now().unwrap();
     owner
         .profile
-        .database
-        .transaction(|transaction| {
-            owner.profile.enqueue_in(
-                transaction,
-                &to.remote(),
-                &queue,
-                Admission::Control,
-                &[9; 64],
-                now,
-            )
-        })
+        .queue_copy_for_test(&to.remote(), &queue, &[9; 64], now)
         .unwrap();
     queue
 }

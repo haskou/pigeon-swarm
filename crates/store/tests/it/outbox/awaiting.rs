@@ -7,7 +7,7 @@
 
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
-use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, Trigger};
+use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, Round, Trigger};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
@@ -94,7 +94,7 @@ fn a_taken_message_copy_awaits_in_its_record_and_a_taken_control_copy_is_sent() 
     enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 
     accept(&profile.database, &all, &device, &id(1, 0), NOW + 5);
@@ -105,11 +105,11 @@ fn a_taken_message_copy_awaits_in_its_record_and_a_taken_control_copy_is_sent() 
     assert_eq!(finished_rows(&profile.database), 1);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
     assert_eq!(
         state_of_copy(&profile.database, &id(1, 0)).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 1)).unwrap(),
@@ -141,7 +141,7 @@ fn an_awaiting_record_survives_every_prune() {
 
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
 }
 
@@ -182,7 +182,7 @@ fn an_acknowledgement_of_another_address_or_an_unknown_id_changes_nothing() {
     assert_eq!(finished_rows(&profile.database), 0);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
     assert_eq!(
         delivery_state(&profile.database, &other, &id(1, 0)).unwrap(),
@@ -256,7 +256,7 @@ fn a_move_that_ends_nothing_changes_no_row_even_when_the_caller_commits() {
     assert_eq!(finished_rows(&profile.database), 0);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 }
 

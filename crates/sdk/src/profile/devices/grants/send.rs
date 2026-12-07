@@ -102,6 +102,14 @@ impl<'a> SendContent<'a> {
         }
     }
 
+    /// The text of a message, which the history row of its send holds.
+    pub(in crate::profile) const fn text_bytes(&self) -> Option<&'a [u8]> {
+        match self.body {
+            Body::Text(text, _) => Some(text),
+            Body::GrantOnly | Body::Ack(_) => None,
+        }
+    }
+
     /// The admission of the copy this content is queued as
     /// ([`ContentKind::admission`]).
     pub(in crate::profile) const fn admission(&self) -> Admission {

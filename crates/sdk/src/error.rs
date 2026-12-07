@@ -15,7 +15,7 @@ use pigeon_store::error::StoreError;
 
 use crate::{
     contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
-    messenger::OutboxCap,
+    messenger::OutboxCap, profile::HistoryWriteError,
 };
 
 mod cause;
@@ -218,6 +218,12 @@ pub enum SdkError {
     /// no copy was queued, so the message was not sent (ADR 0021 section 2.6).
     #[error("the outbox is full: {0:?} cap reached")]
     OutboxFull(OutboxCap),
+    /// The text of a message could not be written to the local chat history in the
+    /// transaction of its first copy, so the send ended before any device was routed: no copy
+    /// was queued, no ratchet moved and nothing was sent. The caller still has the text and may
+    /// send it again.
+    #[error(transparent)]
+    HistoryWrite(#[from] HistoryWriteError),
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),

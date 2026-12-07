@@ -21,6 +21,8 @@ use pigeon_crypto::session::record::{
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ID;
 
+use super::awaiting::AwaitingRecord;
+use super::copy::QueuedCopy;
 use crate::database::range_of_prefix;
 use crate::record_hex::unhex;
 
@@ -98,14 +100,27 @@ impl NameRange {
     }
 
     /// The copies of every device of one account that await their
-    /// acknowledgement.
+    /// acknowledgement, from the account part of an address.
     pub(super) fn awaiting_account(account_part: &str) -> Self {
         Self::of_prefix(&format!("{AWAITING_PREFIX}{account_part}."))
     }
 
-    /// The copies of every device of one account that await their acknowledgement.
+    /// The copies of every device of one account that await their
+    /// acknowledgement.
     pub(super) fn awaiting_of_account(account: &AccountId) -> Self {
         Self::awaiting_account(&StoredAddressKey::account_part_of(account))
+    }
+
+    /// The copies of exactly one device address that await their
+    /// acknowledgement.
+    pub(super) fn awaiting_address(address: &SessionRecordAddress) -> Self {
+        Self::of_prefix(&format!("{AWAITING_PREFIX}{}.", address.as_str()))
+    }
+
+    /// The copies of one device key, under any device id, that await their
+    /// acknowledgement.
+    pub(super) fn awaiting_key(prefix: &SessionRecordKeyPrefix) -> Self {
+        Self::of_prefix(&format!("{AWAITING_PREFIX}{}", prefix.as_str()))
     }
 
     /// The queued copies of exactly one device address.
@@ -134,6 +149,13 @@ pub(super) fn queued_account_part(name: &str) -> Option<&str> {
     StoredAddressKey::parse(address).map(|key| key.account_part())
 }
 
+/// The account part of the address inside an awaiting name, as for a queued
+/// one.
+pub(super) fn awaiting_account_part(name: &str) -> Option<&str> {
+    let address = name.strip_prefix(AWAITING_PREFIX)?;
+    StoredAddressKey::parse(address).map(|key| key.account_part())
+}
+
 /// What a canonical queued name says about its copy: its sequence, its
 /// message id and the name of the finished record of the same identity.
 pub(super) struct QueuedIdentity {
@@ -158,42 +180,61 @@ pub(super) fn queued_identity(name: &str) -> Option<QueuedIdentity> {
     })
 }
 
+/// What a canonical awaiting name says about its copy: the address text it was
+/// sent to, its message id and the name of the finished record of the same
+/// identity. The address is only compared with the addresses of the holders the
+/// caller computed, never turned into a send target.
+pub(super) struct AwaitingIdentity {
+    pub(super) address: String,
+    pub(super) terminal_name: String,
+    pub(super) id: MessageId,
+}
+
+/// The queued copy a row holds, when the row is canonical: the name is exactly a queued name and
+/// the value is a copy that says the id and the sequence of its name. The one test of every
+/// reader that acts on the value of a queued row.
+pub(super) fn canonical_queued(name: &str, value: &[u8]) -> Option<(QueuedIdentity, QueuedCopy)> {
+    let identity = queued_identity(name)?;
+    let copy = QueuedCopy::decode(value)
+        .filter(|copy| copy.id() == &identity.id && copy.sequence() == identity.sequence)?;
+    Some((identity, copy))
+}
+
+/// The awaiting record a row holds, when the row is canonical: the name is exactly an awaiting
+/// name and the value says the id of its name.
+pub(super) fn canonical_awaiting(
+    name: &str,
+    value: &[u8],
+) -> Option<(AwaitingIdentity, AwaitingRecord)> {
+    let identity = awaiting_identity(name)?;
+    let record = AwaitingRecord::decode(value).filter(|record| *record.id() == identity.id)?;
+    Some((identity, record))
+}
+
 /// The message id of the finished record name `name`, or `None` when it is not
 /// exactly `outbox.t.v1.<canonical address>.<32 lower-case hex digits>`.
 pub(super) fn terminal_identity(name: &str) -> Option<MessageId> {
-    address_and_id(name, TERMINAL_PREFIX)
+    address_and_id(name, TERMINAL_PREFIX).map(|(_address, id)| id)
 }
 
-/// The message id of the awaiting name `name`, or `None` when it is not exactly
+/// The identity of the awaiting name `name`, or `None` when it is not exactly
 /// `outbox.s.v1.<canonical address>.<32 lower-case hex digits>`.
-pub(super) fn awaiting_identity(name: &str) -> Option<MessageId> {
-    address_and_id(name, AWAITING_PREFIX)
+pub(super) fn awaiting_identity(name: &str) -> Option<AwaitingIdentity> {
+    let (address, id) = address_and_id(name, AWAITING_PREFIX)?;
+    Some(AwaitingIdentity {
+        terminal_name: format!("{TERMINAL_PREFIX}{address}.{}", id_text(&id)),
+        address: address.to_owned(),
+        id,
+    })
 }
 
-/// The message id of a name `<prefix><canonical address>.<32 lower-case hex
-/// digits>`, or `None` for any other name.
-fn address_and_id(name: &str, prefix: &str) -> Option<MessageId> {
-    split_address_and_id(name, prefix).map(|(_, id, _)| id)
-}
-
-/// The finished record that ends the awaiting copy named `name`: its message id and the name of
-/// its finished record, or `None` when `name` is not exactly `outbox.s.v1.<canonical
-/// address>.<32 lower-case hex digits>`.
-pub(super) fn awaiting_ending_name(name: &str) -> Option<(MessageId, String)> {
-    let (address, id, id_hex) = split_address_and_id(name, AWAITING_PREFIX)?;
-    Some((id, format!("{TERMINAL_PREFIX}{address}.{id_hex}")))
-}
-
-/// The canonical address, the message id and the text of the id of a name
-/// `<prefix><canonical address>.<32 lower-case hex digits>`.
-fn split_address_and_id<'name>(
-    name: &'name str,
-    prefix: &str,
-) -> Option<(&'name str, MessageId, &'name str)> {
+/// The address text and the message id of a name `<prefix><canonical
+/// address>.<32 lower-case hex digits>`, or `None` for any other name.
+fn address_and_id<'name>(name: &'name str, prefix: &str) -> Option<(&'name str, MessageId)> {
     let rest = name.strip_prefix(prefix)?;
     let (address, id_hex) = rest.rsplit_once('.')?;
     let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
-    is_canonical_address(address).then_some((address, id, id_hex))
+    is_canonical_address(address).then_some((address, id))
 }
 
 /// Whether `address` is a session address as `SessionRecordAddress::as_str`

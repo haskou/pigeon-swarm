@@ -7,9 +7,19 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
+
 use super::{MAX_QUEUED_VALUE_BYTES, timing::MIN_ATTEMPT_DELAY};
 
 const MIB: u64 = 1024 * 1024;
+
+/// The longest age limit and terminal retention a setting may have. A text is sealed again only
+/// while it is younger than its age limit, and the receiving device keeps the private prekeys of
+/// a bundle for [`RETIRED_STATIC_PREKEY_GRACE`] after they left the pool, so a new seal of the
+/// first message still opens through any custodian only while this bound stays inside the grace.
+pub const LONGEST_AGE: Duration = Duration::from_hours(30 * 24);
+
+const _: () = assert!(LONGEST_AGE.as_secs() <= RETIRED_STATIC_PREKEY_GRACE.as_secs());
 
 /// One value that [`OutboxSettings::new`] checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +50,9 @@ pub enum OutboxValue {
     AwaitingPerAccount,
     /// Message copies awaiting their acknowledgement in total.
     AwaitingTotal,
+    /// How long a copy a node took waits for its acknowledgement before it is
+    /// sealed again.
+    ResealWait,
 }
 
 /// Which cap refuses a new queued copy.
@@ -132,6 +145,10 @@ pub struct OutboxValues {
     /// Message copies awaiting their acknowledgement in total. Default 16384,
     /// allowed twice the awaiting cap per account to 65536.
     pub awaiting_total: u32,
+    /// How long a copy a node took waits for its acknowledgement before it is
+    /// sealed again (and, after that, before it fails). Default 72 hours,
+    /// allowed 1 hour to 7 days.
+    pub reseal_wait: Duration,
 }
 
 impl Default for OutboxValues {
@@ -150,6 +167,7 @@ impl Default for OutboxValues {
             max_age: Duration::from_hours(7 * 24),
             awaiting_per_account: 4096,
             awaiting_total: 16_384,
+            reseal_wait: Duration::from_hours(72),
         }
     }
 }
@@ -263,6 +281,13 @@ impl OutboxSettings {
     pub const fn awaiting_total(&self) -> u32 {
         self.values.awaiting_total
     }
+
+    /// How long a copy a node took waits for its acknowledgement before it is
+    /// sealed again, and then before it fails.
+    #[must_use]
+    pub const fn reseal_wait(&self) -> Duration {
+        self.values.reseal_wait
+    }
 }
 
 /// An inclusive range of one value, with the reason it is that range in the
@@ -314,7 +339,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     .check(&values.terminal_total, OutboxValue::TerminalTotal)?;
     let day_range = Bounds {
         min: Duration::from_hours(1),
-        max: Duration::from_hours(30 * 24),
+        max: LONGEST_AGE,
     };
     day_range.check(&values.terminal_retention, OutboxValue::TerminalRetention)?;
     day_range.check(&values.max_age, OutboxValue::MaxAge)?;
@@ -332,7 +357,12 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
         min: 32,
         max: 65_536,
     }
-    .check(&values.awaiting_total, OutboxValue::AwaitingTotal)
+    .check(&values.awaiting_total, OutboxValue::AwaitingTotal)?;
+    Bounds {
+        min: Duration::from_hours(1),
+        max: Duration::from_hours(7 * 24),
+    }
+    .check(&values.reseal_wait, OutboxValue::ResealWait)
 }
 
 fn check_relations(values: &OutboxValues) -> Result<(), OutboxSettingsError> {

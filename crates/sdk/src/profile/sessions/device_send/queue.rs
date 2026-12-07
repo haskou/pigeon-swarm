@@ -7,12 +7,13 @@
 //! - A seal queues its copy inside the transaction that stores the session row
 //!   ([`Profile::enqueue_in`], called by `commit.rs`), so a ratchet step never leaves a copy
 //!   unstored and a refusal by a cap rolls both back.
-//! - A copy of a text carries the index its history row takes, read in the same transaction, so
-//!   a later seal of that copy can read the text back; a control copy (a grant-only answer, an
-//!   acknowledgement) carries none and ends when a node takes it.
+//! - A copy of a text carries the index of its history row, which the first copy of the send that
+//!   commits writes in its own transaction, so a later seal of that copy can read the text back;
+//!   a control copy (a grant-only answer, an acknowledgement) carries none and ends when a node
+//!   takes it.
 //! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an age limit, a
-//!   custodian that refused for good, a holder that changed, the copy of the next route that
-//!   replaced it; and [`QueueDrop`] for the revocation of its key and the seal of its account,
+//!   custodian that refused for good, a holder that changed; the copy of the next route takes
+//!   its place under the same id and ends nothing; and [`QueueDrop`] for the revocation of its key and the seal of its account,
 //!   inside the transaction that deletes the session rows. A copy of a text a node took awaits
 //!   its acknowledgement, which [`Profile::acknowledge_copy`] reads.
 //! - Every address is computed from the active holder of a device id in the stored contact, never
@@ -20,6 +21,9 @@
 
 use std::num::NonZeroU64;
 
+use self::copy::CopyLine;
+pub(crate) use self::copy::{CopyRoute, QueueCopy, SentRow};
+pub(in crate::profile) use self::copy::{EnqueueError, Entry};
 use crate::{
     error::{SdkError, StoreCause},
     profile::{Profile, wall_clock::unix_seconds},
@@ -40,59 +44,15 @@ use pigeon_crypto::{
 use pigeon_store::{
     contact_removal,
     database::Transaction,
-    error::{OutboxError, StoreError},
+    error::{HistoryError, OutboxError, StoreError},
     history,
-    outbox::{self, QueuedCopy, Route},
+    outbox::{self, QueuedCopy},
 };
 
-/// Where a queued copy goes: the route the seal was made for.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum CopyRoute {
-    /// A `Put` into the mailbox of a grant of the network `network` (its id
-    /// bytes), sealed at the size of a put; it goes by the grant of that
-    /// network only.
-    Mailbox {
-        /// The network id bytes.
-        network: Vec<u8>,
-    },
-    /// An intro blob sealed with the bundle of the node `custodian` (its peer
-    /// id) and sent to that node only.
-    Intro {
-        /// The node peer id of the custodian.
-        custodian: Vec<u8>,
-    },
-}
-
-/// The copy a seal leaves in the queue: its identity and where it goes. Made by
-/// the route, which decides the seal (a `Put` at the size of a put, an intro
-/// blob at the size of an intro, per custodian).
-#[derive(Clone)]
-pub(crate) struct QueueCopy {
-    pub(crate) id: MessageId,
-    pub(crate) route: CopyRoute,
-}
-
-impl QueueCopy {
-    /// A copy with a fresh id for `route` (ADR 0013 row 35).
-    pub(crate) fn fresh(route: CopyRoute) -> Self {
-        Self {
-            id: MessageId::fresh(),
-            route,
-        }
-    }
-
-    /// The route as the store keeps it.
-    fn store_route(&self) -> Route {
-        match &self.route {
-            CopyRoute::Mailbox { network } => Route::Mailbox {
-                network: network.clone(),
-            },
-            CopyRoute::Intro { custodian } => Route::Intro {
-                custodian: custodian.clone(),
-            },
-        }
-    }
-}
+#[cfg(test)]
+pub(crate) mod ack_fault;
+mod copy;
+mod reseal;
 
 /// What a deletion of session rows needs to drop the queued copies of the
 /// keys it deletes: the settings of the outbox and the time of the drop, which
@@ -231,43 +191,127 @@ impl Profile {
 
     /// Queues `blob`, the seal of `queue.id` admitted as `admission`, for
     /// `device` inside the transaction `transaction` that stores the session
-    /// row it belongs to (`commit.rs`). A copy of a text carries the index the
-    /// next history row of the device's account takes, read in this
-    /// transaction. The caps are checked again there against the rows of the
-    /// transaction; a refusal rolls the transaction back, so the ratchet does
-    /// not move and no copy exists.
+    /// row it belongs to (`commit.rs`). The caps are checked again there
+    /// against the rows of the transaction; a refusal rolls the transaction
+    /// back, so the ratchet does not move and no copy exists.
+    ///
+    /// By its line the copy is a new one (a text carries the index of its history row, which
+    /// this transaction writes when no earlier copy of the send did, from `text`), the copy of
+    /// the next route that replaces the queued copy of its id, or the one new seal of a copy that
+    /// awaits its acknowledgement. Returns the index of the history row this transaction wrote.
     #[deny(clippy::wildcard_enum_match_arm)]
     pub(in crate::profile) fn enqueue_in(
         &self,
         transaction: &Transaction<'_>,
         device: &RemoteDevice,
         queue: &QueueCopy,
-        admission: Admission,
+        entry: Entry<'_>,
         blob: &[u8],
-        enqueued_at: u64,
-    ) -> Result<(), StoreError> {
-        let address = SessionRecordAddress::of(device).map_err(|_| OutboxError::AddressInvalid)?;
-        let attempt = match admission {
-            Admission::Control | Admission::Acknowledgement => Attempt::Control,
-            Admission::Message => Attempt::First {
-                history_index: history::next_index(transaction, device.account_id())?,
-            },
-        };
-        let copy = QueuedCopy::new(
-            queue.id,
-            enqueued_at,
-            queue.store_route(),
-            attempt,
-            blob.to_vec(),
-        )?;
+        now: u64,
+    ) -> Result<Option<u64>, EnqueueError> {
+        let address = SessionRecordAddress::of(device)
+            .map_err(|_| StoreError::from(OutboxError::AddressInvalid))?;
         let settings = self.outbox_settings();
-        match admission {
-            Admission::Acknowledgement => {
-                outbox::enqueue_acknowledgement_in(transaction, &settings, &address, &copy)
+        let enqueued_at = queue.queued_at(now);
+        match &queue.line {
+            CopyLine::Reroute => {
+                outbox::reroute_in(
+                    transaction,
+                    &settings,
+                    &address,
+                    &queue.id,
+                    queue.route.to_store(),
+                    blob.to_vec(),
+                )?;
+                Ok(None)
             }
-            Admission::Control | Admission::Message => {
-                outbox::enqueue_in(transaction, &settings, &address, &copy)
+            CopyLine::Reseal { history_index, .. } => {
+                let copy = QueuedCopy::new(
+                    queue.id,
+                    enqueued_at,
+                    queue.route.to_store(),
+                    Attempt::Reseal {
+                        history_index: *history_index,
+                    },
+                    blob.to_vec(),
+                )?;
+                outbox::reseal_in(transaction, &settings, &address, &copy)?;
+                Ok(None)
             }
+            CopyLine::Fresh(row) => {
+                let (attempt, written) =
+                    Self::attempt_of_new_copy(transaction, device, row.as_deref(), &entry)?;
+                let copy = QueuedCopy::new(
+                    queue.id,
+                    enqueued_at,
+                    queue.route.to_store(),
+                    attempt,
+                    blob.to_vec(),
+                )?;
+                match entry.admission {
+                    Admission::Acknowledgement => {
+                        outbox::enqueue_acknowledgement_in(transaction, &settings, &address, &copy)
+                    }
+                    Admission::Control | Admission::Message | Admission::Continuation => {
+                        outbox::enqueue_in(transaction, &settings, &address, &copy)
+                    }
+                }?;
+                Ok(written)
+            }
+        }
+    }
+
+    /// The attempt a new copy carries and the index of the history row this transaction wrote
+    /// for it, if it did: a text takes the index of the row of its send, written here by the
+    /// first copy that commits; a control copy has no text.
+    fn attempt_of_new_copy(
+        transaction: &Transaction<'_>,
+        device: &RemoteDevice,
+        row: Option<&SentRow>,
+        entry: &Entry<'_>,
+    ) -> Result<(Attempt, Option<u64>), EnqueueError> {
+        match (entry.admission, row, entry.text) {
+            (Admission::Control | Admission::Acknowledgement, None, _) => {
+                Ok((Attempt::Control, None))
+            }
+            (Admission::Message, Some(row), Some(text)) => {
+                let (index, written) = if let Some(index) = row.index() {
+                    Self::ensure_row_is_still_the_text(transaction, device, row, text, index)?;
+                    (index, None)
+                } else {
+                    let index =
+                        Self::write_sent_row(transaction, device.account_id(), row.time_ms(), text)
+                            .map_err(EnqueueError::HistoryRow)?;
+                    (index, Some(index))
+                };
+                Ok((
+                    Attempt::First {
+                        history_index: index,
+                    },
+                    written,
+                ))
+            }
+            _ => Err(StoreError::from(OutboxError::CopyInvalid).into()),
+        }
+    }
+
+    /// Refuses a later copy of a send whose history row is not the text of the send any more: a
+    /// handle that deleted the conversation and wrote a new row between two commits leaves the
+    /// cached `index` naming another text, which the copy would carry to the re-seal.
+    fn ensure_row_is_still_the_text(
+        transaction: &Transaction<'_>,
+        device: &RemoteDevice,
+        row: &SentRow,
+        text: &[u8],
+        index: u64,
+    ) -> Result<(), EnqueueError> {
+        let held = history::sent_message_in(transaction, device.account_id(), index)
+            .map_err(EnqueueError::HistoryRow)?;
+        match held {
+            Some(message) if message.time_ms() == row.time_ms() && message.text() == text => Ok(()),
+            _ => Err(EnqueueError::HistoryRow(
+                HistoryError::HistoryDamaged.into(),
+            )),
         }
     }
 
@@ -284,6 +328,8 @@ impl Profile {
         let address = SessionRecordAddress::of(sender)?;
         let settings = self.outbox_settings();
         let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        #[cfg(test)]
+        ack_fault::fail_when_armed()?;
         Ok(self.database.transaction(|transaction| {
             outbox::acknowledge_in(transaction, &settings, &address, id, now)
         })?)
@@ -349,10 +395,16 @@ impl Profile {
         Ok(outbox::head_of_line(&self.database, address)?.copy)
     }
 
-    /// Whether any queued copy of the account `account` exists, from names
-    /// alone: the drain skips an account with none before it asks a node.
+    /// Whether any copy of the account `account` is queued or awaits its acknowledgement, from
+    /// names alone: the drain skips an account with none before it asks a node.
     pub(crate) fn queues_account(&self, account: &AccountId) -> Result<bool, SdkError> {
         Ok(outbox::queued_accounts(&self.database)?.holds_account(account))
+    }
+
+    /// Whether any copy of the account `account` is queued, that is, no node took it: only those
+    /// need a node to be sent.
+    pub(crate) fn holds_unsent_copy(&self, account: &AccountId) -> Result<bool, SdkError> {
+        Ok(outbox::queued_accounts(&self.database)?.holds_queued(account))
     }
 
     /// The account of the queued copies has no stored contact: they can never
@@ -409,8 +461,14 @@ impl Profile {
         blob: &[u8],
         queued_at: u64,
     ) -> Result<(), SdkError> {
+        let entry = Entry {
+            admission,
+            text: None,
+        };
         Ok(self.database.transaction(|transaction| {
-            self.enqueue_in(transaction, device, queue, admission, blob, queued_at)
+            self.enqueue_in(transaction, device, queue, entry, blob, queued_at)
+                .map(drop)
+                .map_err(EnqueueError::into_store)
         })?)
     }
 

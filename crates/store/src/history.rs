@@ -20,6 +20,7 @@ mod names;
 mod record;
 mod window;
 
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::account::AccountId;
 use zeroize::Zeroizing;
@@ -27,6 +28,7 @@ use zeroize::Zeroizing;
 use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
+use crate::outbox;
 
 /// The prefix of every history record name; the account in lower-case hex and
 /// the message or counter part follow. Every name that starts with `history.` is
@@ -142,8 +144,11 @@ impl Page {
     }
 }
 
-/// Stores a message the user sent to `account`, in the caller's transaction.
-/// `account` is the account the send proved, never a claim of a contact card.
+/// Stores a message the user sent to `account`, in the caller's transaction, and returns the
+/// index of its row: the history index a queued copy of the text carries, so the text can be read
+/// back for a new seal of that copy. `account` is the account the send proved, never a claim of a
+/// contact card. The row and the first queued copy of the send are written in one transaction,
+/// so a write that fails ends the send before any copy exists.
 ///
 /// # Errors
 ///
@@ -157,7 +162,7 @@ pub fn record_sent(
     account: &AccountId,
     time_ms: u64,
     text: &[u8],
-) -> Result<(), StoreError> {
+) -> Result<u64, StoreError> {
     append(transaction, account, Direction::Sent, time_ms, text)
 }
 
@@ -175,33 +180,63 @@ pub fn record_received<P>(
     text: &[u8],
 ) -> Result<(), StoreError> {
     let account = sender.as_ref().account_id();
-    append(transaction, account, Direction::Received, time_ms, text)
+    append(transaction, account, Direction::Received, time_ms, text).map(drop)
 }
 
-/// The index the next message of the conversation with `account` takes, read in
-/// the caller's transaction: the counter, or 0 for a conversation with no
-/// message yet. A queued copy of a text carries it, so the text can be read
-/// back for a new seal of that copy.
+/// The message the user sent to `account`, row `index` of the conversation: its text, in a
+/// zeroizing buffer, and the time it was written at. `None` when there is no such row, the row is
+/// not a sent message or its value is not what the writer writes: the text a copy was sealed from
+/// is gone, and nothing is left to seal again.
 ///
 /// # Errors
 ///
-/// [`HistoryError::HistoryMalformed`] for a counter that is not 8 bytes;
-/// [`StoreError::BackendFault`] and the authentication errors of a row read.
-pub fn next_index(transaction: &Transaction<'_>, account: &AccountId) -> Result<u64, StoreError> {
-    counter(transaction, account)
+/// [`StoreError::BackendFault`] and the authentication errors of a row read. A value that is not
+/// a message is the answer `None`, never an error that holds a copy for ever.
+pub fn sent_message(
+    database: &Database,
+    account: &AccountId,
+    index: u64,
+) -> Result<Option<StoredMessage>, StoreError> {
+    sent_of(database.get(&names::message_name(account, index))?)
+}
+
+/// [`sent_message`], read inside `transaction`: the row a write of the same transaction sees.
+///
+/// # Errors
+///
+/// As [`sent_message`].
+pub fn sent_message_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    index: u64,
+) -> Result<Option<StoredMessage>, StoreError> {
+    sent_of(transaction.get(&names::message_name(account, index))?)
+}
+
+/// The sent message a stored value holds: `None` for no value, a received message or a value that
+/// is not a message.
+fn sent_of(value: Option<Zeroizing<Vec<u8>>>) -> Result<Option<StoredMessage>, StoreError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match record::decode(value) {
+        Ok(message) if message.direction() == Direction::Sent => Ok(Some(message)),
+        Ok(_) | Err(StoreError::History(HistoryError::HistoryMalformed)) => Ok(None),
+        Err(other) => Err(other),
+    }
 }
 
 /// The one write path: the value is checked and built first, then the counter is
 /// read, the row is inserted at that index and the counter moves up, all in the
 /// transaction (its write lock keeps any other writer out between the read and
-/// the writes).
+/// the writes). Returns the index of the row.
 fn append(
     transaction: &Transaction<'_>,
     account: &AccountId,
     direction: Direction,
     time_ms: u64,
     text: &[u8],
-) -> Result<(), StoreError> {
+) -> Result<u64, StoreError> {
     let value = record::encode(direction, time_ms, text)?;
     let index = counter(transaction, account)?;
     let next = window::counter_after(index)?;
@@ -214,7 +249,8 @@ fn append(
         transaction,
         &names::counter_name(account),
         &next.to_be_bytes(),
-    )
+    )?;
+    Ok(index)
 }
 
 /// The number of messages of the conversation: the counter, or 0 when there is
@@ -293,6 +329,12 @@ fn read_window(
 /// blocks the next write would sit. A conversation with no row at all (not even
 /// the counter) is left as it is.
 ///
+/// The copies of the outbox that carry a text of this conversation, queued or awaiting their
+/// acknowledgement, end in the same transaction as `Dropped(HistoryGone)` (`settings` and `now`,
+/// unix seconds, are what that drop needs): the index restarts at 0 after a delete, so a live
+/// copy would otherwise be sealed again from another message. A control copy holds no text and
+/// stays.
+///
 /// A counter that is not 8 bytes is not repaired here: it stays
 /// [`HistoryError::HistoryMalformed`] and only removing the profile clears it.
 /// A row that cannot be planted from outside (its tag and the keyed set sum are
@@ -307,8 +349,11 @@ fn read_window(
 pub fn delete_conversation(
     transaction: &Transaction<'_>,
     account: &AccountId,
+    settings: &OutboxSettings,
+    now: u64,
 ) -> Result<(), StoreError> {
     let count = counter(transaction, account)?;
+    outbox::drop_history_gone_in(transaction, settings, account, now)?;
     for chunk in window::delete_chunks(count).chain([window::stray_chunk(count)]) {
         if chunk.width() == 0 {
             continue;

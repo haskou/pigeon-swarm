@@ -3,20 +3,26 @@
 //! reasons.
 
 use super::*;
-use pigeon_core::outbox::state::CopyKind;
+use pigeon_core::outbox::state::{CopyKind, Round};
 
 const ID: MessageId = MessageId::from_bytes([0x22; 16]);
 
-const STATES: [(DeliveryState, u8, u8); 9] = [
+const STATES: [(DeliveryState, u8, u8); 11] = [
     (DeliveryState::Sent, 0x02, 0),
     (DeliveryState::Acknowledged, 0x05, 0),
     (DeliveryState::Failed(FailureReason::Expired), 0x03, 1),
     (DeliveryState::Failed(FailureReason::Unreachable), 0x03, 2),
-    (DeliveryState::Failed(FailureReason::Superseded), 0x03, 3),
+    (
+        DeliveryState::Failed(FailureReason::Unacknowledged),
+        0x03,
+        4,
+    ),
+    (DeliveryState::Failed(FailureReason::Unanswered), 0x03, 5),
     (DeliveryState::Dropped(DropReason::Revoked), 0x04, 1),
     (DeliveryState::Dropped(DropReason::AccountSealed), 0x04, 2),
     (DeliveryState::Dropped(DropReason::DeviceNotActive), 0x04, 3),
     (DeliveryState::Dropped(DropReason::ContactGone), 0x04, 4),
+    (DeliveryState::Dropped(DropReason::HistoryGone), 0x04, 5),
 ];
 
 #[test]
@@ -43,8 +49,10 @@ fn a_finished_record_is_27_bytes_in_format_one() {
 fn a_queued_or_awaiting_state_is_never_a_finished_record() {
     for state in [
         DeliveryState::Queued(CopyKind::Control),
-        DeliveryState::Queued(CopyKind::Message),
-        DeliveryState::AwaitingAck,
+        DeliveryState::Queued(CopyKind::Message(Round::First)),
+        DeliveryState::Queued(CopyKind::Message(Round::Reseal)),
+        DeliveryState::AwaitingAck(Round::First),
+        DeliveryState::AwaitingAck(Round::Reseal),
     ] {
         assert_eq!(
             TerminalRecord::new(ID, state, 1).encode(),
@@ -76,8 +84,8 @@ fn every_value_that_is_not_exactly_a_record_reads_as_none() {
     // Every reason outside the closed set of its state.
     for (state, reasons) in [
         (0x02_u8, 1..=255_u8),
-        (0x03, 4..=255),
-        (0x04, 5..=255),
+        (0x03, 6..=255),
+        (0x04, 6..=255),
         (0x05, 1..=255),
     ] {
         for reason in reasons.step_by(37).chain([255]) {
@@ -111,9 +119,9 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
     for (state, reason) in [
         (0x02, 1),
         (0x03, 0),
-        (0x03, 4),
+        (0x03, 6),
         (0x04, 0),
-        (0x04, 5),
+        (0x04, 6),
         (0x01, 0),
         (0x05, 1),
         (0x06, 0),
@@ -123,7 +131,18 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
     // The positive control: the pairs of the closed sets read.
     assert!(read(0x02, 0).is_some());
     assert!(read(0x03, 2).is_some());
-    assert!(read(0x03, 3).is_some());
+    assert!(read(0x03, 4).is_some());
+    assert!(read(0x03, 5).is_some());
     assert!(read(0x04, 4).is_some());
+    assert!(read(0x04, 5).is_some());
     assert!(read(0x05, 0).is_some());
+}
+
+#[test]
+fn the_retired_failure_reason_three_is_malformed_and_never_reused() {
+    let mut value = vec![1];
+    value.extend_from_slice(ID.as_bytes());
+    value.extend_from_slice(&[0x03, 0x03]);
+    value.extend_from_slice(&7_u64.to_be_bytes());
+    assert!(TerminalRecord::decode(&value).is_none());
 }

@@ -1383,14 +1383,14 @@ a clear header, the identity key alone or a device id.
 **What is written, and when.** One row per received message, written in `Profile::received_holding` (the one choke that
 every caller reaches, after the ratchet commit) only when the outcome is a `Received::Message` of a confirmed sender: a refused
 blob, a control message, a linking message, a message of an own device (a sibling) and an unconfirmed message
-(`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) are never stored. One row per send, written once after
-the device loop of `Messenger::deliver`, only for a text and only when the enqueue transaction of some device committed (a copy is queued,
-whether a node has taken it yet or not; the durable outbox sends it again until one does); a send that
-queued nothing writes nothing, and a grant-only `accept` writes nothing. The write is a transaction of its own and is not atomic
-with the ratchet step, so a failed write never loses the text and never fails the send: the text is handed out as before, with
-a typed `HistoryWriteError` (`Damaged` or `Unavailable`) beside it (`MessageSender::history_error` on a received message,
-`SendReport::history_error` on a send), logged without text, account or index. There is no retry: a second write for one
-opened blob would break "once per blob".
+(`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) are never stored. One row per send, written in the commit transaction of the
+first copy of the send (the transaction that stores its session row and its q row, `Profile::enqueue_in`), only for a text: a send
+that queued nothing writes nothing, and a grant-only `accept` writes nothing. Every later copy of the send (another device, the copy of
+the next route) carries the index of that row, and a re-seal reads the text by it (ADR 0021 section 2.6.2, "Re-seal"). A write that
+fails fails the whole send with `SdkError::HistoryWrite` (`HistoryWriteError`, `Damaged` or `Unavailable`) before any other device is
+routed: the transaction rolls back, so no ratchet moves, no copy is queued for any device and no row exists, and the caller keeps the
+text and retries. A received message keeps its own rule: the text is handed out as before with `MessageSender::history_error` beside
+it, logged without text, account or index, and there is no retry: a second write for one opened blob would break "once per blob".
 
 **Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `n`, write row
 `n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries no sender time,

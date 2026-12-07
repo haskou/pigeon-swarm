@@ -25,7 +25,7 @@ use pigeon_store::{
 use super::super::Messenger;
 use super::answers::PutOutcome;
 use super::routes::IntroSent;
-use super::{Content, Target, resolve_claimed_account};
+use super::{Content, Origin, Target, resolve_claimed_account};
 use crate::{
     contact_card::CardNodes,
     contacts::StoredContact,
@@ -177,6 +177,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                     device_id: device.device_id(),
                     network,
                     content: Content::GrantOnly,
+                    origin: Origin::Send(None),
                 },
                 device: &device,
                 grant: &grant,

@@ -4,14 +4,15 @@
 //! A queued row and a finished record both name the session address of the
 //! device key that held the id when the copy was sealed. A revocation or a
 //! rotation changes that holder, so a reader that must compute the address from
-//! the holder of today finds nothing. The id is 16 random bytes that the seal
-//! draws once per copy, so it names the copy by itself: this read scans the
-//! names of the three families and never computes an address.
+//! the holder of today finds nothing. The message id is 16 random bytes drawn
+//! once when the text is first sent and kept across a re-seal, so it names the
+//! copy of a device by itself: this read scans the names of the three families
+//! and never computes an address.
 
 use pigeon_core::outbox::{MessageId, state::DeliveryState};
 
 use super::copy::QueuedCopy;
-use super::ending::{read_awaiting_value, read_terminal_value};
+use super::held::{read_awaiting_value, read_terminal_value};
 use super::names::{
     AWAITING_PREFIX, QUEUED_PREFIX, TERMINAL_PREFIX, awaiting_identity, queued_identity,
     terminal_identity,
@@ -46,10 +47,9 @@ pub fn state_of_copy(
         return Ok(Some(DeliveryState::Queued(copy.attempt().kind())));
     }
     for name in RawRecords::names_with_prefix(database, AWAITING_PREFIX)? {
-        if awaiting_identity(&name).as_ref() == Some(id) {
-            return Ok(
-                read_awaiting_value(database, &name, id)?.map(|_| DeliveryState::AwaitingAck)
-            );
+        if awaiting_identity(&name).is_some_and(|identity| identity.id == *id) {
+            return Ok(read_awaiting_value(database, &name, id)?
+                .map(|record| DeliveryState::AwaitingAck(record.round())));
         }
     }
     for name in RawRecords::names_with_prefix(database, TERMINAL_PREFIX)? {

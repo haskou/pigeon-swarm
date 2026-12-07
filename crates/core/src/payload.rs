@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a device-bound message carries: the payload envelope of `pigeon_proto::payload_envelope`
-//! (ADR 0012 section 10.2 row V21) with a text entry and its message id (kind `0x0E`), a
-//! write-grant entry (ADR 0021 section 2.5, kind `0x0C`) or both, a delivery acknowledgement (kind
-//! `0x0F`, ADR 0021 section 2.6.2), or the one own-device grant batch entry (spec section 3.8.11,
-//! kind `0x0D`, `grant_batch`), written into a `SecretPayload` with its padding and read back.
+//! What a device-bound message carries: the payload envelope of
+//! `pigeon_proto::payload_envelope` (ADR 0012 section 10.2 row V21) with a text
+//! and its message id (kind `0x0E`), a write grant (kind `0x0C`), both, a
+//! delivery acknowledgement (kind `0x0F`) or the own-device grant batch (kind
+//! `0x0D`), written into a `SecretPayload` with its padding and read back.
 //!
-//! Writing: a write grant holds the private write key, so every device-bound plaintext is built
-//! inside one `SecretPayload` (ADR 0021 section 2.2, "Secret exits"), which has no bytes getter
-//! and leaves only through its two encrypting exits, which refuse a session that is not `0x02`
-//! send-ready. `check_plan` refuses what the reader would refuse before anything is written.
-//! Reading: `OpenedPayload::read` locates the envelope once and reads every body from that slice;
-//! a payload that is not one canonical envelope, or whose text body is not one valid text (version
-//! byte, strict UTF-8) or whose grant body is not one exact record, is refused whole with a typed
-//! error that carries no byte, with no raw fallback. The kind rule (spec section 3.8.11, "Kind") and
-//! the envelope rule (`check_entry_rule`) are checked before any body is read. Whether a grant may
-//! be stored is the SDK's decision. The caller
-//! names the [`SizeClass`]; a session-starting message keeps the 16 KiB floor. Notes: ADR 0021
-//! section 2.5.3, `payload.rs`.
+//! Writing: a write grant holds the private write key, so every plaintext is
+//! built inside one `SecretPayload`, which leaves only through its two
+//! encrypting exits and refuses a session that is not `0x02` send-ready (ADR
+//! 0021 section 2.2). `check_plan` refuses what the reader would refuse.
+//! Reading: `OpenedPayload::read` locates the envelope once and reads every
+//! body from that slice; anything that is not one canonical envelope of valid
+//! entries is refused whole with a typed error and no raw fallback. The caller
+//! names the [`SizeClass`]; whether a grant may be stored is the SDK's call.
 
 use pigeon_crypto::{
     secret_payload::SecretPayload,

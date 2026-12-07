@@ -60,7 +60,7 @@ pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
-pub(crate) use self::sessions::device_send::{CopyRoute, QueueCopy, SpentListFetch};
+pub(crate) use self::sessions::device_send::{CopyRoute, QueueCopy, SentRow, SpentListFetch};
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub(crate) use self::sessions::first_message::Replies;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};

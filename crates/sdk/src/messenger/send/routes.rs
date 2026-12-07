@@ -11,9 +11,9 @@
 //! route on which no node answered leaves the copy queued ([`Delivery::Queued`]).
 //!
 //! Each seal of the route queues its copy with the session row (ADR 0021 section 2.6.2). One
-//! message has one live copy per device: the copy of a route left for the next one is ended, so a
-//! later resend does not send it again. If the store cannot write that end, both copies stay
-//! queued and the contact may get the message twice (delivery is at least once).
+//! message has one live copy per device: the copy of the next route takes the place of the queued
+//! copy of the route before it, under the same id, in the transaction that stores its session row;
+//! if that transaction fails, the copy of the route before it stays live.
 
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::received_grants::ReceivedGrant;
 
 use super::{
-    CardNodes, Content, Delivery, DeviceUnreachable, Target,
+    CardNodes, Content, Delivery, DeviceUnreachable, Origin, Target,
     answers::{IntroQueueAnswer, PutOutcome},
     copies::MessageId,
     outbox::{Ahead, peer_id_bytes},
@@ -101,7 +101,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         trail.routed(delivery)
     }
 
-    async fn route_device<N: DirectoryNode>(
+    pub(super) async fn route_device<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         directory: &mut DirectoryClient<N>,
@@ -112,7 +112,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let device = self.active_holder(target)?;
         // Before the seal: a refusal by a cap spends no ratchet step, bundle fetch or network work.
         self.profile
-            .check_outbox_room(&device, target.content.kind().admission())?;
+            .check_outbox_room(&device, target.admission())?;
         let address = SessionRecordAddress::of(&device)?;
         if let Some(ahead) = self.profile.queue_head(&address)? {
             return self
@@ -170,6 +170,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             device_id,
             network,
             content: Content::GrantOnly,
+            origin: Origin::Send(None),
         };
         let device = self.active_holder(&target)?;
         let sealed = PutBlob::<<C as DirectoryConnector>::Node>::Sealed(blob);
@@ -216,7 +217,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         let blob = match blob {
             PutBlob::Seal(directory) => {
-                let queue = QueueCopy::fresh(CopyRoute::Mailbox {
+                let queue = target.copy(CopyRoute::Mailbox {
                     network: target.network.as_bytes().to_vec(),
                 });
                 let blob = self
@@ -342,32 +343,39 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
         mut trail: Option<&mut CopyTrail>,
     ) -> Result<IntroSent, SdkError> {
+        // The copy an earlier route left queued: the copy of this route takes its place under the
+        // same id, in the transaction that stores the seal, never before, so a seal that fails
+        // leaves the message its live copy.
+        let earlier = trail
+            .as_deref()
+            .filter(|trail| trail.queued)
+            .and_then(|trail| trail.id);
+        // A new seal of a copy that an earlier node refused for good ended it: no other node
+        // gets a seal of it.
+        if matches!(target.origin, Origin::Reseal { .. })
+            && trail
+                .as_deref()
+                .is_some_and(|trail| trail.id.is_some() && !trail.queued)
+        {
+            return Ok(IntroSent::Refused);
+        }
         let queue = match trail {
             Some(_) => {
                 let Some(custodian) = peer_id_bytes(address) else {
                     return Ok(IntroSent::Unsealed(SdkError::NoNodeAddress));
                 };
-                Some(QueueCopy::fresh(CopyRoute::Intro { custodian }))
+                let route = CopyRoute::Intro { custodian };
+                Some(match earlier {
+                    Some(id) => QueueCopy::rerouted(id, route),
+                    None => target.copy(route),
+                })
             }
             None => None,
         };
-        // The copy an earlier route left queued: it ends once this one is stored, never before, so
-        // a seal that fails leaves the message its live copy.
-        let earlier = trail
-            .as_deref()
-            .filter(|trail| trail.queued)
-            .and_then(|trail| trail.id);
         match self.seal_for_intro(address, target, queue.as_ref()).await? {
             IntroSeal::Blob(blob) => {
                 if let (Some(trail), Some(queue)) = (trail.as_deref_mut(), &queue) {
                     trail.enqueued(queue.id);
-                    if let Some(earlier) = earlier {
-                        // When the store cannot write the end, both copies stay queued: each is
-                        // a separate seal, so the contact may get the message twice.
-                        let _ = self
-                            .profile
-                            .end_queued_copy(device, &earlier, Trigger::Superseded);
-                    }
                 }
                 self.send_intro_blob(address, device, blob, trail).await
             }
@@ -400,8 +408,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// `blob`, sealed for the node `address`, sent to its intro queue. A copy of the `trail` ends
-    /// as `Sent` when the node took it and as `Failed(Unreachable)` when it refused it; a copy
-    /// the next route replaces ends as `Failed(Superseded)` ([`Messenger::intro_at`]).
+    /// as `Sent` when the node took it and as `Failed(Unreachable)` when it refused it.
     async fn send_intro_blob(
         &self,
         address: &str,
@@ -446,6 +453,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             device_id,
             network,
             content,
+            ..
         } = *target;
         let device_id = SdkDeviceId::from_crypto(device_id);
         let network = &SdkNetworkId::from_proto(network.clone());

@@ -48,5 +48,5 @@ pub fn delete_contact_in(
     received_grants::delete_account_in(transaction, account_id)?;
     grant_fanout::delete_in(transaction, account_id)?;
     outbox::drop_for_deleted_contact_in(transaction, settings, account_id, now)?;
-    history::delete_conversation(transaction, account_id)
+    history::delete_conversation(transaction, account_id, settings, now)
 }

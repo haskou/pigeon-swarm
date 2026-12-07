@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The new seal of a copy that a node took and no acknowledgement answered (ADR 0021 section
+//! 2.6.2, "Re-seal"), against the real `pigeon-node` binary. The profile of every party reads a
+//! wall clock the test moves: the wait before a re-seal is 72 hours and no test sleeps. The
+//! messenger of a party keeps the system clock (or a clock a few seconds ahead of it), so the
+//! proofs of its puts stay inside the window of the node.
+//!
+//! A text the node took and the receiver lost reaches the receiver once through the new seal and
+//! its acknowledgement ends the copy under the id it had; an intro copy whose custodian ended
+//! custody is sealed again for the intro queue of the contact's other node; a copy nothing
+//! answers ends as failed, with the reason the grants of the sender give; and the original and
+//! the new seal both open on the receiver's side.
+
+use std::{sync::Arc, time::Duration};
+
+use pigeon_crypto::{clock::Clock, mailbox_write_proof::BlobDigest};
+use pigeon_libp2p_client::{
+    Libp2pConnector,
+    libp2p_node::{ClassU, Libp2pNode},
+};
+use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_proto::mailbox_v1::{MailboxBlobDigest, MailboxBlobDigests};
+use pigeon_sdk::{
+    AccountId, ContactCard, DeliveryState, DeviceId, FailedReason, InboxOutcome, Messenger,
+    NodeRoles, Profile, PublishRequest, Receiver, ResendReport,
+    messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, MessageId, SendReport},
+    port::{NodeConnector, OwnMailboxNode as _},
+};
+
+use super::{
+    WAIT,
+    delivery_ack::{AheadClock, PAST_THE_FIRST_DELAY},
+};
+use crate::support::{
+    self, displayed_seed::confirm_new_identity, networks::network, node_process::NodeProcess,
+    recording_connector::Recording, test_cost_environment, username::roles_of,
+};
+
+const PASSWORD: &str = "re-seal test password";
+/// A little past the wait before a re-seal (72 hours, the default of the outbox settings).
+const PAST_THE_WAIT: Duration = Duration::from_mins(72 * 60 + 1);
+
+/// One account with one device, whose profile reads the manual clock.
+struct Party {
+    profile: Profile,
+    account_id: AccountId,
+    device: DeviceId,
+    clock: ManualClock,
+    _directory: tempfile::TempDir,
+}
+
+impl Party {
+    /// A new account published at each of `addresses`, then reopened with its password alone, with
+    /// a mailbox in `public`; its wall clock starts at the real time.
+    async fn published_at(addresses: &[&str]) -> Self {
+        let (confirmed, _seed) = confirm_new_identity();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let clock = ManualClock::at_unix_secs(now);
+        let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.db");
+        let identity = confirmed
+            .open_profile_in(&path, PASSWORD.as_bytes(), &environment)
+            .unwrap();
+        for address in addresses {
+            identity
+                .publish(
+                    &Libp2pConnector,
+                    &PublishRequest {
+                        node_address: (*address).to_owned(),
+                        networks: vec![b"public".to_vec()],
+                        one_time_prekeys: 3,
+                    },
+                    &SystemClock,
+                )
+                .await
+                .unwrap();
+        }
+        drop(identity);
+        let profile = Profile::open_existing_in(&path, PASSWORD.as_bytes(), &environment).unwrap();
+        profile
+            .create_mailbox_for_test(&network(), &SystemClock)
+            .unwrap();
+        Self {
+            account_id: profile.device_account().unwrap().account_id().unwrap(),
+            device: profile.device_id(),
+            profile,
+            clock,
+            _directory: directory,
+        }
+    }
+}
+
+type PartyInbox<'a> =
+    Receiver<'a, <Recording as NodeConnector>::Own, <Recording as NodeConnector>::Outbound>;
+
+/// The device of a party: its messenger over the recording connector, its receiver and its card.
+struct Device<'a> {
+    messenger: Messenger<'a, Recording>,
+    inbox: PartyInbox<'a>,
+    card: ContactCard,
+}
+
+impl<'a> Device<'a> {
+    async fn start(
+        party: &'a Party,
+        connector: Recording,
+        roles: &NodeRoles,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let messenger = Messenger::new(connector, &party.profile, clock).unwrap();
+        let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
+        let card = messenger.contact_card(roles).await.unwrap();
+        Self {
+            messenger,
+            inbox,
+            card,
+        }
+    }
+
+    async fn on_the_system_clock(
+        party: &'a Party,
+        connector: Recording,
+        roles: &NodeRoles,
+    ) -> Self {
+        Self::start(party, connector, roles, Arc::new(SystemClock)).await
+    }
+
+    async fn send(&mut self, to: &ContactCard, text: &[u8]) -> SendReport {
+        self.messenger
+            .send(&mut self.inbox, to, &network(), text)
+            .await
+            .unwrap()
+    }
+
+    async fn accept(&mut self, to: &ContactCard) -> SendReport {
+        self.messenger
+            .accept(&mut self.inbox, to, &network())
+            .await
+            .unwrap()
+    }
+
+    /// The drain of the copies queued or awaiting for `to`, with the card that reaches it now.
+    async fn resend(&mut self, to: &Party, card: &ContactCard) -> ResendReport {
+        self.messenger
+            .resend_queued(&mut self.inbox, &to.account_id, card, &network())
+            .await
+            .unwrap()
+    }
+
+    fn state(&self, id: &MessageId) -> DeliveryState {
+        self.messenger.outbox_state(id).unwrap().unwrap()
+    }
+
+    async fn next_message(&mut self) -> Vec<u8> {
+        support::text_of(&mut self.inbox).await
+    }
+
+    /// Waits until a control message was read.
+    async fn next_control(&mut self) {
+        loop {
+            if matches!(
+                self.inbox
+                    .receive(WAIT, MIN_RECEIVE_POLL_INTERVAL)
+                    .await
+                    .unwrap(),
+                InboxOutcome::Control
+            ) {
+                return;
+            }
+        }
+    }
+}
+
+/// Alice sent a first message through the intro queue and Bob, who read it, accepted her: she
+/// holds the grant of his mailbox, so her next messages go by `Put`.
+async fn granted(alice: &mut Device<'_>, bob: &mut Device<'_>) {
+    let first = alice.send(&bob.card, b"first").await;
+    assert_eq!(first.devices().len(), 1);
+    assert_eq!(bob.next_message().await, b"first");
+    assert!(bob.accept(&alice.card).await.delivered_to_all());
+    alice.next_control().await;
+}
+
+/// The newest blob a node holds for the mailbox of `bob`, taken out of it unread: a copy a node
+/// took and the receiver lost. Returns how many blobs the mailbox held.
+async fn lose_the_newest_blob_of(bob: &Party, address: &str) -> usize {
+    let mailbox = bob.profile.mailbox_for_test(&network()).unwrap().unwrap();
+    let blobs = support::blobs_of(address, &mailbox).await;
+    let newest = blobs.last().expect("the node holds the copy");
+    Libp2pNode::<ClassU>::connect(address)
+        .await
+        .unwrap()
+        .confirm(
+            mailbox.mailbox_key(),
+            support::now_ms(),
+            &MailboxBlobDigests::new(vec![MailboxBlobDigest::new(
+                *BlobDigest::of(newest).as_bytes(),
+            )])
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    blobs.len()
+}
+
+/// How many blobs the node holds for the mailbox of `bob`.
+async fn blobs_for(bob: &Party, address: &str) -> usize {
+    let mailbox = bob.profile.mailbox_for_test(&network()).unwrap().unwrap();
+    support::blobs_of(address, &mailbox).await.len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_a_node_took_and_the_receiver_lost_reaches_it_once_through_a_new_seal() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let (alice, bob) = (
+        Party::published_at(&[&address]).await,
+        Party::published_at(&[&address]).await,
+    );
+    let bobs_clock = Arc::new(AheadClock::default());
+    let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
+    let mut bob_device = Device::start(
+        &bob,
+        Recording::new(),
+        &roles,
+        Arc::clone(&bobs_clock) as Arc<dyn Clock>,
+    )
+    .await;
+    granted(&mut alice_device, &mut bob_device).await;
+    let second = alice_device.send(&bob_device.card, b"second").await;
+    assert_eq!(second.devices(), &[(bob.device, Delivery::Put)]);
+    let id = second.copies()[0].id;
+    let held = lose_the_newest_blob_of(&bob, &address).await;
+    assert_eq!(
+        blobs_for(&bob, &address).await,
+        held - 1,
+        "the node took it"
+    );
+
+    // Before the wait nothing is sealed again.
+    let early = alice_device.resend(&bob, &bob_device.card).await;
+    assert_eq!(early.sent(), 0);
+
+    // After it the text is sealed again from the history row; the message request "first", which
+    // nothing answered either, goes with it.
+    alice.clock.advance(PAST_THE_WAIT);
+    let report = alice_device.resend(&bob, &bob_device.card).await;
+    assert_eq!(report.sent(), 2, "{report:?}");
+    assert_eq!(alice_device.state(&id), DeliveryState::Sent);
+    let mut texts = vec![
+        bob_device.next_message().await,
+        bob_device.next_message().await,
+    ];
+    texts.sort();
+    assert_eq!(
+        texts,
+        [b"first".to_vec(), b"second".to_vec()],
+        "the text that was lost reads once"
+    );
+
+    // The acknowledgement of the new seal carries the id of the first one: it ends the copy.
+    bobs_clock.move_ahead(PAST_THE_FIRST_DELAY);
+    let acknowledged = bob_device.resend(&alice, &alice_device.card).await;
+    assert_eq!(acknowledged.sent(), 2);
+    alice_device.next_control().await;
+    alice_device.next_control().await;
+    assert_eq!(alice_device.state(&id), DeliveryState::Acknowledged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_intro_copy_its_custodian_took_and_lost_is_sealed_again_and_read_once() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let (alice, bob) = (
+        Party::published_at(&[&address]).await,
+        Party::published_at(&[&address]).await,
+    );
+    let held = Recording::new();
+    let mut alice_device = Device::on_the_system_clock(&alice, held.clone(), &roles).await;
+    let mut bob_device = Device::on_the_system_clock(&bob, Recording::new(), &roles).await;
+    held.hold_intros();
+
+    // The custodian answers "stored" and loses the blob with its custody.
+    let first = alice_device.send(&bob_device.card, b"hello").await;
+    assert_eq!(first.devices(), &[(bob.device, Delivery::Intro)]);
+    let id = first.copies()[0].id;
+    assert_eq!(held.take_held_intros().len(), 1);
+    held.pass_intros();
+
+    // After the wait the text is sealed again for the intro queue the card names now, with the
+    // bundle and device-list checks of a first send.
+    alice.clock.advance(PAST_THE_WAIT);
+    let report = alice_device.resend(&bob, &bob_device.card).await;
+
+    assert_eq!(report.sent(), 1, "{report:?}");
+    assert_eq!(held.addresses_with("send_intro").len(), 2);
+    assert_eq!(bob_device.next_message().await, b"hello");
+    assert_eq!(
+        alice_device.state(&id),
+        DeliveryState::Sent,
+        "a message request is not acknowledged before it is accepted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_that_nothing_acknowledges_in_two_waits_ends_as_unacknowledged_and_is_never_sent_again()
+ {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let (alice, bob) = (
+        Party::published_at(&[&address]).await,
+        Party::published_at(&[&address]).await,
+    );
+    let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
+    let mut bob_device = Device::on_the_system_clock(&bob, Recording::new(), &roles).await;
+    granted(&mut alice_device, &mut bob_device).await;
+    let second = alice_device.send(&bob_device.card, b"second").await;
+    let id = second.copies()[0].id;
+    let before = blobs_for(&bob, &address).await;
+
+    // Bob never reads it, so nothing acknowledges either seal.
+    alice.clock.advance(PAST_THE_WAIT);
+    let resealed = alice_device.resend(&bob, &bob_device.card).await;
+    assert_eq!(resealed.sent(), 2, "{resealed:?}");
+    assert_eq!(alice_device.state(&id), DeliveryState::Sent);
+    let blobs = blobs_for(&bob, &address).await;
+    assert_eq!(
+        blobs,
+        before + 2,
+        "one new seal of the text and one of the request"
+    );
+    alice.clock.advance(PAST_THE_WAIT);
+    let ended = alice_device.resend(&bob, &bob_device.card).await;
+
+    assert_eq!(ended.failed(), 2, "{ended:?}");
+    assert_eq!(
+        alice_device.state(&id),
+        DeliveryState::Failed(FailedReason::Unacknowledged),
+        "Bob granted a mailbox: his account accepted, so the text may be lost"
+    );
+    alice.clock.advance(PAST_THE_WAIT);
+    assert_eq!(
+        alice_device.resend(&bob, &bob_device.card).await,
+        ResendReport::default()
+    );
+    assert_eq!(blobs_for(&bob, &address).await, blobs, "no third seal");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_to_an_account_that_never_answered_ends_as_unanswered() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let (alice, bob) = (
+        Party::published_at(&[&address]).await,
+        Party::published_at(&[&address]).await,
+    );
+    let recording = Recording::new();
+    let mut alice_device = Device::on_the_system_clock(&alice, recording.clone(), &roles).await;
+    let bob_device = Device::on_the_system_clock(&bob, Recording::new(), &roles).await;
+    let sent = alice_device.send(&bob_device.card, b"hello").await;
+    let id = sent.copies()[0].id;
+
+    // Bob never reads the request and never grants a mailbox.
+    alice.clock.advance(PAST_THE_WAIT);
+    assert_eq!(alice_device.resend(&bob, &bob_device.card).await.sent(), 1);
+    alice.clock.advance(PAST_THE_WAIT);
+    let ended = alice_device.resend(&bob, &bob_device.card).await;
+
+    assert_eq!(ended.failed(), 1, "{ended:?}");
+    assert_eq!(
+        alice_device.state(&id),
+        DeliveryState::Failed(FailedReason::Unanswered)
+    );
+    assert_eq!(
+        recording.addresses_with("send_intro").len(),
+        2,
+        "the request and its one new seal"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_original_and_the_new_seal_both_open_and_their_acknowledgements_end_the_one_copy() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let (alice, bob) = (
+        Party::published_at(&[&address]).await,
+        Party::published_at(&[&address]).await,
+    );
+    let bobs_clock = Arc::new(AheadClock::default());
+    let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
+    let mut bob_device = Device::start(
+        &bob,
+        Recording::new(),
+        &roles,
+        Arc::clone(&bobs_clock) as Arc<dyn Clock>,
+    )
+    .await;
+    granted(&mut alice_device, &mut bob_device).await;
+    let second = alice_device.send(&bob_device.card, b"second").await;
+    let id = second.copies()[0].id;
+    assert_eq!(
+        bob_device.next_message().await,
+        b"second",
+        "the original arrives"
+    );
+
+    // Its acknowledgement is held back by the first delay and has not reached Alice: the new seal
+    // goes out after the wait and Bob reads the text a second time (showing it once is the
+    // receiver's own rule).
+    alice.clock.advance(PAST_THE_WAIT);
+    assert_eq!(alice_device.resend(&bob, &bob_device.card).await.sent(), 2);
+    let mut texts = vec![
+        bob_device.next_message().await,
+        bob_device.next_message().await,
+    ];
+    texts.sort();
+    assert_eq!(texts, [b"first".to_vec(), b"second".to_vec()]);
+
+    // Three acknowledgements are due, each of the id its copy carried; the first one that reaches
+    // Alice ends the copy and the others change nothing.
+    bobs_clock.move_ahead(PAST_THE_FIRST_DELAY);
+    let due = bob_device.resend(&alice, &alice_device.card).await;
+    assert_eq!(due.sent(), 3, "{due:?}");
+    for _ in 0..3 {
+        alice_device.next_control().await;
+    }
+    assert_eq!(alice_device.state(&id), DeliveryState::Acknowledged);
+    assert_eq!(
+        alice_device.resend(&bob, &bob_device.card).await,
+        ResendReport::default()
+    );
+}

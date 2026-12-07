@@ -4,6 +4,7 @@
 //! the module would never write are planted through `RawRecords`; there is no
 //! public plant function.
 
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::send::fetched_lists::{ConfirmedSender, ListsFetched};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
@@ -13,6 +14,7 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 
 use super::*;
+use crate::database::Transaction;
 use crate::test_fixture::real_keys;
 
 /// The proof type of the sender token in these tests: one address.
@@ -75,7 +77,13 @@ fn fixture() -> Fixture {
 }
 
 fn send(database: &Database, account: &AccountId, text: &str) -> Result<(), StoreError> {
-    database.transaction(|transaction| record_sent(transaction, account, 1_000, text.as_bytes()))
+    database
+        .transaction(|transaction| record_sent(transaction, account, 1_000, text.as_bytes()))
+        .map(drop)
+}
+
+fn delete(transaction: &Transaction<'_>, account: &AccountId) -> Result<(), StoreError> {
+    delete_conversation(transaction, account, &OutboxSettings::default(), 5_000)
 }
 
 fn texts(page: &Page) -> Vec<String> {
@@ -170,6 +178,49 @@ fn a_received_message_lands_under_the_account_of_the_confirmed_sender_only() {
             names::counter_name(&id_of(&sender)),
         ]
     );
+}
+
+#[test]
+fn a_received_row_is_not_a_sent_message_and_a_sent_row_is() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let sender = account_a();
+    let token = confirmed(&sender);
+    let account = id_of(&sender);
+    database
+        .transaction(|transaction| record_received(transaction, &token, 7, b"hello"))
+        .unwrap();
+    send(database, &account, "mine").unwrap();
+
+    assert!(sent_message(database, &account, 0).unwrap().is_none());
+    let sent = sent_message(database, &account, 1).unwrap().unwrap();
+    assert_eq!(sent.text(), b"mine");
+    assert_eq!(sent.direction(), Direction::Sent);
+}
+
+#[test]
+fn a_sent_row_is_read_inside_a_transaction_that_has_just_written_it() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let sender = account_a();
+    let token = confirmed(&sender);
+    let account = id_of(&sender);
+    database
+        .transaction(|transaction| record_received(transaction, &token, 7, b"hello"))
+        .unwrap();
+
+    let (received, sent) = database
+        .transaction(|transaction| {
+            record_sent(transaction, &account, 1_000, b"mine")?;
+            Ok::<_, StoreError>((
+                sent_message_in(transaction, &account, 0)?,
+                sent_message_in(transaction, &account, 1)?,
+            ))
+        })
+        .unwrap();
+
+    assert!(received.is_none(), "a received row is not a sent message");
+    assert_eq!(sent.unwrap().text(), b"mine");
 }
 
 #[test]
@@ -387,7 +438,7 @@ fn a_delete_removes_what_exists_of_a_conversation_with_a_gap_and_a_stray_row_at_
     assert_eq!(page(database, &account, None, 3).err(), Some(damaged()));
 
     database
-        .transaction(|transaction| delete_conversation(transaction, &account))
+        .transaction(|transaction| delete(transaction, &account))
         .unwrap();
 
     let names = database.names_with_prefix("history.").unwrap();
@@ -421,7 +472,7 @@ fn a_counter_that_is_not_eight_bytes_is_not_repaired_by_a_delete() {
     plant(database, &names::counter_name(&account), &[1, 2, 3]);
     let rows_before = database.names_with_prefix("history.").unwrap();
 
-    let result = database.transaction(|transaction| delete_conversation(transaction, &account));
+    let result = database.transaction(|transaction| delete(transaction, &account));
 
     assert_eq!(result, Err(malformed()));
     assert_eq!(database.names_with_prefix("history.").unwrap(), rows_before);
@@ -435,7 +486,7 @@ fn a_delete_of_a_conversation_with_no_message_changes_nothing() {
     let rows_before = database.names_with_prefix("history.").unwrap();
 
     database
-        .transaction(|transaction| delete_conversation(transaction, &account))
+        .transaction(|transaction| delete(transaction, &account))
         .unwrap();
 
     assert_eq!(database.names_with_prefix("history.").unwrap(), rows_before);

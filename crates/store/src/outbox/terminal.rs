@@ -5,8 +5,11 @@
 //! state byte (`0x02` sent, `0x03` failed, `0x04` dropped, `0x05`
 //! acknowledged), the reason byte and the finish time (`u64` big-endian, unix
 //! seconds). The reason byte is 0 for a sent and an acknowledged copy; for
-//! failed and dropped it is one of the closed set below, numbered in the order
-//! of the design (ADR 0021 section 2.6.2). Anything else is not a record.
+//! failed and dropped it is one of the closed set below (ADR 0021 section
+//! 2.6.2): failed 1 expired, 2 unreachable, 4 unacknowledged, 5 unanswered
+//! (3 is never written and never read); dropped 1 revoked, 2 account sealed, 3
+//! device not active, 4 contact gone, 5 history gone. Anything else is not a
+//! record.
 
 use pigeon_core::outbox::{
     MESSAGE_ID_LEN, MessageId,
@@ -91,16 +94,18 @@ impl TerminalRecord {
 #[deny(clippy::wildcard_enum_match_arm)]
 const fn state_bytes(state: DeliveryState) -> Option<(u8, u8)> {
     match state {
-        DeliveryState::Queued(_) | DeliveryState::AwaitingAck => None,
+        DeliveryState::Queued(_) | DeliveryState::AwaitingAck(_) => None,
         DeliveryState::Sent => Some((STATE_SENT, 0)),
         DeliveryState::Acknowledged => Some((STATE_ACKNOWLEDGED, 0)),
         DeliveryState::Failed(FailureReason::Expired) => Some((STATE_FAILED, 1)),
         DeliveryState::Failed(FailureReason::Unreachable) => Some((STATE_FAILED, 2)),
-        DeliveryState::Failed(FailureReason::Superseded) => Some((STATE_FAILED, 3)),
+        DeliveryState::Failed(FailureReason::Unacknowledged) => Some((STATE_FAILED, 4)),
+        DeliveryState::Failed(FailureReason::Unanswered) => Some((STATE_FAILED, 5)),
         DeliveryState::Dropped(DropReason::Revoked) => Some((STATE_DROPPED, 1)),
         DeliveryState::Dropped(DropReason::AccountSealed) => Some((STATE_DROPPED, 2)),
         DeliveryState::Dropped(DropReason::DeviceNotActive) => Some((STATE_DROPPED, 3)),
         DeliveryState::Dropped(DropReason::ContactGone) => Some((STATE_DROPPED, 4)),
+        DeliveryState::Dropped(DropReason::HistoryGone) => Some((STATE_DROPPED, 5)),
     }
 }
 
@@ -112,11 +117,13 @@ const fn state_of_bytes(state: u8, reason: u8) -> Option<DeliveryState> {
         (STATE_ACKNOWLEDGED, 0) => Some(DeliveryState::Acknowledged),
         (STATE_FAILED, 1) => Some(DeliveryState::Failed(FailureReason::Expired)),
         (STATE_FAILED, 2) => Some(DeliveryState::Failed(FailureReason::Unreachable)),
-        (STATE_FAILED, 3) => Some(DeliveryState::Failed(FailureReason::Superseded)),
+        (STATE_FAILED, 4) => Some(DeliveryState::Failed(FailureReason::Unacknowledged)),
+        (STATE_FAILED, 5) => Some(DeliveryState::Failed(FailureReason::Unanswered)),
         (STATE_DROPPED, 1) => Some(DeliveryState::Dropped(DropReason::Revoked)),
         (STATE_DROPPED, 2) => Some(DeliveryState::Dropped(DropReason::AccountSealed)),
         (STATE_DROPPED, 3) => Some(DeliveryState::Dropped(DropReason::DeviceNotActive)),
         (STATE_DROPPED, 4) => Some(DeliveryState::Dropped(DropReason::ContactGone)),
+        (STATE_DROPPED, 5) => Some(DeliveryState::Dropped(DropReason::HistoryGone)),
         _ => None,
     }
 }

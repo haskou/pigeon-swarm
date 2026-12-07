@@ -31,6 +31,7 @@ use crate::support::{
 mod delivery_ack;
 mod identity_change;
 pub(crate) mod nodes;
+mod reseal;
 
 const WAIT: Duration = Duration::from_secs(30);
 

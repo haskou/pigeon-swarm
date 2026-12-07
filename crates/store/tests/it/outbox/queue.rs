@@ -10,7 +10,8 @@ use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{check_room, delivery_state, finish_in, head_of_line, queued_accounts};
 
 use super::support::{
-    NOW, SEED_A, SEED_B, account, address, copy, enqueue, id, key, queued_rows, settings,
+    NOW, SEED_A, SEED_B, account, address, awaiting_first, copy, enqueue, id, key, queued_rows,
+    settings,
 };
 use crate::shared::Profile;
 
@@ -276,6 +277,36 @@ fn the_accounts_with_queued_rows_are_counted_one_per_account_and_none_for_an_emp
     let held = queued_accounts(&profile.database).unwrap();
     assert_eq!((held.len(), held.is_empty()), (2, false));
     assert!(held.holds_account(&account(SEED_A)) && held.holds_account(&account(SEED_B)));
+}
+
+#[test]
+fn an_account_with_only_awaiting_copies_is_held_but_has_nothing_queued() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    enqueue(
+        &profile.database,
+        &all,
+        &address(SEED_A, 1, key()),
+        &copy(id(1, 0), NOW),
+    )
+    .unwrap();
+    awaiting_first(
+        &profile.database,
+        &all,
+        &address(SEED_B, 1, key()),
+        id(2, 0),
+        NOW,
+        1,
+    );
+
+    let held = queued_accounts(&profile.database).unwrap();
+
+    assert!(held.holds_account(&account(SEED_A)) && held.holds_queued(&account(SEED_A)));
+    assert!(held.holds_account(&account(SEED_B)));
+    assert!(
+        !held.holds_queued(&account(SEED_B)),
+        "a copy a node took is not queued"
+    );
 }
 
 #[test]

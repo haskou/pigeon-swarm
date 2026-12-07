@@ -11,9 +11,12 @@ use pigeon_core::outbox::state::Admission;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
-use pigeon_store::outbox::{QueuedCopy, Route, check_room, enqueue_acknowledgement_in};
+use pigeon_store::outbox::{QueuedCopy, Route, check_room, enqueue_acknowledgement_in, reseal_in};
 
-use super::support::{NOW, SEED_A, SEED_B, address, copy, enqueue, id, key, queued_rows, settings};
+use super::support::{
+    NOW, SEED_A, SEED_B, SEED_C, address, awaiting_first, copy, enqueue, id, key, queued_rows,
+    reseal_copy, settings,
+};
 use crate::shared::Profile;
 
 /// A total cap of 32, so the acknowledgement share is 16.
@@ -140,4 +143,40 @@ fn an_acknowledgement_that_is_not_a_control_copy_is_refused() {
 
     assert_eq!(refused, Err(OutboxError::CopyInvalid.into()));
     assert_eq!(queued_rows(&profile.database), 0);
+}
+
+#[test]
+fn re_sealed_copies_past_half_the_total_cap_refuse_an_acknowledgement_and_still_go_to_the_whole_cap()
+ {
+    let profile = Profile::new();
+    let (mine, theirs) = (address(SEED_A, 1, key()), address(SEED_B, 1, key()));
+    for number in 0..16 {
+        awaiting_first(&profile.database, &small(), &mine, id(1, number), NOW, 0);
+        awaiting_first(&profile.database, &small(), &theirs, id(2, number), NOW, 0);
+    }
+    let reseal = |device: &SessionRecordAddress, copy_id: MessageId| {
+        profile.database.transaction(|transaction| {
+            reseal_in(transaction, &small(), device, &reseal_copy(copy_id, NOW, 0))
+        })
+    };
+    for number in 0..16 {
+        reseal(&mine, id(1, number)).unwrap();
+    }
+    assert_eq!(queued_rows(&profile.database), 16, "the share is used");
+
+    let stranger = address(SEED_C, 1, key());
+    let refused = acknowledge(&profile.database, &stranger, id(3, 0));
+
+    assert_eq!(
+        refused,
+        Err(OutboxError::OutboxFull(CapKind::AcknowledgementShare).into())
+    );
+    for number in 0..16 {
+        reseal(&theirs, id(2, number)).unwrap();
+    }
+    assert_eq!(
+        queued_rows(&profile.database),
+        32,
+        "the re-seals went up to the whole cap"
+    );
 }

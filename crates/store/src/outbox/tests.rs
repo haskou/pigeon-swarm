@@ -14,8 +14,8 @@ use pigeon_crypto::mothers;
 use super::names::{NameRange, queued_name, terminal_name};
 use super::test_support::{Profile, account, address_of, id};
 use super::{
-    QueuedCopy, Route, delivery_state, drop_address_in, enqueue_in, expire_account_in, finish_in,
-    head_of_line, prune_terminal_in, queued_accounts,
+    QueuedCopy, Route, delivery_state, drop_address_in, drop_history_gone_in, enqueue_in,
+    expire_account_in, finish_in, head_of_line, prune_terminal_in, queued_accounts,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
@@ -331,6 +331,60 @@ fn plant_copy(
         database,
         &queued_name(address, sequence, copy.id()),
         &copy.encode_at(sequence),
+    );
+}
+
+/// A text copy of `byte`, for the history row `index`.
+fn text_copy(byte: u8, index: u64) -> QueuedCopy {
+    QueuedCopy::new(
+        id(byte),
+        NOW,
+        Route::Mailbox { network: vec![1] },
+        Attempt::First {
+            history_index: index,
+        },
+        vec![1, 2, 3],
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_deletion_of_a_conversation_deletes_a_queued_row_that_is_not_its_name_with_no_record() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    let honest = text_copy(1, 0);
+    plant(
+        &profile.database,
+        &queued_name(&device, 0, honest.id()),
+        &honest.encode_at(0),
+    );
+    // The value of the second name is the copy of another id.
+    let other = text_copy(3, 1);
+    plant(
+        &profile.database,
+        &queued_name(&device, 1, &id(2)),
+        &other.encode_at(1),
+    );
+
+    profile
+        .database
+        .transaction(|transaction| {
+            drop_history_gone_in(transaction, &OutboxSettings::default(), &account(), NOW)
+        })
+        .unwrap();
+
+    assert_eq!(
+        profile.database.names_with_prefix("outbox.q.v1.").unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        profile.database.names_with_prefix("outbox.t.v1.").unwrap(),
+        [terminal_name(&device, honest.id())],
+        "the canonical copy ends as dropped; the row that is not its name leaves no record"
+    );
+    assert_eq!(
+        delivery_state(&profile.database, &device, honest.id()).unwrap(),
+        Some(DeliveryState::Dropped(DropReason::HistoryGone))
     );
 }
 

@@ -11,7 +11,7 @@ use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 
-use super::SenderDeviceAddress;
+use super::{SenderAccountId, SenderDeviceAddress};
 use crate::database::range_of_prefix;
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{PUBLIC_LEN, SEALED_LEN, VERSION_LEN, network_from_hex, network_hex};
@@ -42,13 +42,17 @@ pub(super) fn sender_range(sender: &SenderDeviceAddress) -> (String, String) {
     range_of_prefix(&sender_prefix(sender))
 }
 
-/// The names of every grant of every device of one account, in every network: from the first,
-/// `grant.v1.<account>.`, up to and without the end. The dot ends the account part.
+/// The start of the name of every grant of every device of one account, in every network:
+/// `grant.v1.<account hex>.`. The dot ends the account, so no name of an account whose hex shares
+/// this one's digits starts with it.
+pub(super) fn account_prefix(account: &SenderAccountId) -> String {
+    format!("{GRANT_PREFIX}{}{END_OF_SENDER}", hex::encode(&account.0))
+}
+
+/// The names of every grant of every device of one account, in every network: from
+/// [`account_prefix`] up to and without the end.
 pub(super) fn account_range(account_id: &AccountId) -> (String, String) {
-    range_of_prefix(&format!(
-        "{GRANT_PREFIX}{}{END_OF_SENDER}",
-        hex::encode(account_id.as_bytes())
-    ))
+    range_of_prefix(&account_prefix(&SenderAccountId(*account_id.as_bytes())))
 }
 
 /// The prefix, the address of `sender` and the dot: the part of a record name

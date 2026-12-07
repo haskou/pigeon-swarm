@@ -9,7 +9,7 @@ use std::{cell::Cell, rc::Rc};
 use pigeon_core::outbox::{
     MessageId,
     settings::{OutboxSettings, OutboxValues},
-    state::{Admission, CopyKind, DeliveryState, DropReason, Trigger},
+    state::{Admission, CopyKind, DeliveryState, DropReason, Round, Trigger},
 };
 use pigeon_store::error::{OutboxError, StoreError};
 
@@ -33,9 +33,12 @@ pub(super) async fn send_queued(
     to: &mut Party,
     plaintext: &[u8],
 ) -> (Result<Vec<u8>, SdkError>, QueueCopy) {
-    let queue = QueueCopy::fresh(CopyRoute::Mailbox {
-        network: b"public".to_vec(),
-    });
+    let queue = QueueCopy::of_text(
+        CopyRoute::Mailbox {
+            network: b"public".to_vec(),
+        },
+        from.profile.sent_row_now(),
+    );
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     let sealed = from
@@ -114,7 +117,7 @@ async fn a_sealed_copy_is_stored_with_the_session_row_and_is_the_blob_the_seal_r
     assert_eq!(head.blob(), sealed_bytes.as_slice());
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
     assert_eq!(alice.row_for(&bob).unwrap()[0], SEND_READY);
 }
@@ -155,7 +158,7 @@ async fn copies_of_one_device_come_out_in_the_order_they_were_queued() {
     assert_eq!(head.id(), &second.id);
     assert_eq!(
         state_of(&alice, &bob, &first.id),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
 }
 
@@ -297,7 +300,7 @@ async fn a_failed_write_beside_the_revocation_keeps_the_copy_with_the_row() {
     assert!(alice.row_for(&bob).is_some(), "the deletion rolled back");
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 }
 
@@ -357,7 +360,7 @@ async fn the_seal_of_an_account_drops_every_copy_of_it_and_only_its_copies() {
     );
     assert_eq!(
         state_of(&alice, &carol, &for_carol.id),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 }
 
@@ -377,12 +380,12 @@ async fn a_drop_in_a_transaction_that_rolls_back_keeps_the_copies() {
     assert!(refused.is_err());
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 }
 
 #[tokio::test]
-async fn a_copy_that_left_queued_never_returns_to_queued() {
+async fn a_copy_that_left_queued_never_returns_to_queued_and_a_revocation_ends_it() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     let (_, queue) = send_queued(&alice, &mut bob, b"hello").await;
@@ -391,27 +394,24 @@ async fn a_copy_that_left_queued_never_returns_to_queued() {
         .end_queued_copy(&bob.remote(), &queue.id, Trigger::NodeAccepted)
         .unwrap();
 
-    // A second end, of any kind, changes nothing: a text a node took awaits
-    // its acknowledgement, and nothing but that acknowledgement moves it.
-    for trigger in [
-        Trigger::AgeLimit,
-        Trigger::CustodianRefused,
-        Trigger::NodeAccepted,
-    ] {
+    // A second end of a kind that only a queued copy has changes nothing: a text a node took
+    // awaits its acknowledgement, and only that acknowledgement, the age of its message or the
+    // end of its re-sealed round moves it (`reseal.rs`).
+    for trigger in [Trigger::CustodianRefused, Trigger::NodeAccepted] {
         alice
             .profile
             .end_queued_copy(&bob.remote(), &queue.id, trigger)
             .unwrap();
         assert_eq!(
             state_of(&alice, &bob, &queue.id),
-            Some(DeliveryState::AwaitingAck)
+            Some(DeliveryState::AwaitingAck(Round::First))
         );
     }
     learn(&alice, &bob, &revoking_list(&bob, FIRST_VERSION + 1)).unwrap();
     assert_eq!(
         state_of(&alice, &bob, &queue.id),
-        Some(DeliveryState::AwaitingAck),
-        "a revocation does not end a copy a node took"
+        Some(DeliveryState::Dropped(DropReason::Revoked)),
+        "a revocation ends a copy a node took too: nothing is sealed again for a revoked key"
     );
 }
 
@@ -441,9 +441,12 @@ async fn an_unconfirmed_record_whose_confirmation_fails_queues_nothing_and_stays
     // A node that says nothing, and a node that does not know the account: neither confirms.
     for answers in [vec![], vec![DirectoryResponse::error(ErrorCode::NotFound)]] {
         let mut node = DirectoryClient::new(ScriptedNode::answering(answers));
-        let queue = QueueCopy::fresh(CopyRoute::Mailbox {
-            network: b"public".to_vec(),
-        });
+        let queue = QueueCopy::of_text(
+            CopyRoute::Mailbox {
+                network: b"public".to_vec(),
+            },
+            bob.profile.sent_row_now(),
+        );
 
         let refused = seal_queued_through(&bob, &mut node, &peer, device_id, &queue).await;
 
@@ -470,9 +473,12 @@ async fn a_list_that_gives_the_id_of_an_unconfirmed_record_to_a_new_key_queues_n
     let revoking = alices_revoking_list(&alice, FIRST_VERSION + 1, true);
     serve_list(&mut alice, revoking).await;
     let (peer, device_id) = (alice.account_id(), alice.account.device_id());
-    let queue = QueueCopy::fresh(CopyRoute::Mailbox {
-        network: b"public".to_vec(),
-    });
+    let queue = QueueCopy::of_text(
+        CopyRoute::Mailbox {
+            network: b"public".to_vec(),
+        },
+        bob.profile.sent_row_now(),
+    );
 
     let refused = seal_queued_through(&bob, &mut alice.served, &peer, device_id, &queue).await;
 

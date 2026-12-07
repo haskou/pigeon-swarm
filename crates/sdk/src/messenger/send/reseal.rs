@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The new seal of a copy a node took and nothing acknowledged (ADR 0021 section 2.6.2,
+//! "Re-seal"), run inside [`Messenger::resend_queued`](crate::Messenger::resend_queued).
+//!
+//! The pass has two parts. [`Messenger::settle_awaiting`] reads only the profile, before any node
+//! is asked: it applies `pigeon_core::outbox::reseal::verdict` to each copy awaiting its
+//! acknowledgement, ends the ones the rules end (a holder that changed, a text that is gone, a
+//! message past its age limit, a re-sealed round that nothing answered) and returns the ones that
+//! are due. [`Messenger::reseal_due`] then seals each due copy again, after the list of the
+//! contact was fetched and its dropped keys were removed: the queued room is checked, the text is
+//! read from its history row, and the copy takes the route of a fresh send of the device, which
+//! queues it, in the transaction of its session row, as the one re-seal. A failure of any step
+//! before that transaction leaves the copy awaiting its acknowledgement for the next resend.
+//!
+//! The text of a copy is read for one copy at a time and dropped with it.
+
+use pigeon_core::outbox::{
+    MessageId as CoreMessageId,
+    reseal::{Gate, HistoryRow, Holder, ResealFacts, ResealVerdict, verdict},
+    state::{Admission, DeliveryState as CoreState, DropReason, Round, Trigger, Unconfirmed},
+};
+use pigeon_crypto::{
+    account::AccountId, identity_records::device_list::RemoteDevice,
+    session::record::SessionRecordAddress,
+};
+use pigeon_proto::identity_records::NetworkId;
+
+use super::{
+    CardNodes, Content, Delivery, Origin, Target, outbox::ResendReport, routes::CopyTrail,
+};
+use crate::{
+    directory::DirectoryClient,
+    error::SdkError,
+    messenger::{Messenger, Receiver, timestamp_ms},
+    port::{DirectoryConnector, DirectoryNode, NodeConnector},
+};
+
+/// What one resend pass seals with: its directory connection, the nodes of the card and the
+/// network of the send.
+pub(super) struct ResealPass<'p, N: DirectoryNode> {
+    pub(super) directory: &'p mut DirectoryClient<N>,
+    pub(super) nodes: &'p CardNodes<'p>,
+    pub(super) network: &'p NetworkId,
+}
+
+/// A copy awaiting its acknowledgement that the local rules let seal again.
+pub(super) struct DueReseal {
+    address: SessionRecordAddress,
+    id: CoreMessageId,
+    history_index: u64,
+    written_at: u64,
+}
+
+impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
+    /// Applies the local rules of the re-seal to every copy awaiting its acknowledgement under
+    /// the address of one of `holders`, the active holders of the stored contact `peer`, and ends
+    /// the ones they end. Copies under any other address of the account are dropped first: a copy
+    /// is never sent to a new holder of its device id. Reads the profile only. Returns the copies
+    /// that are due for a new seal.
+    pub(super) fn settle_awaiting(
+        &self,
+        peer: &AccountId,
+        holders: &[RemoteDevice],
+        report: &mut ResendReport,
+    ) -> Result<Vec<DueReseal>, SdkError> {
+        let settings = self.profile.outbox_settings();
+        let now = self.profile.outbox_now()?;
+        let addresses = holders
+            .iter()
+            .map(SessionRecordAddress::of)
+            .collect::<Result<Vec<_>, _>>()?;
+        report.dropped += self.profile.drop_awaiting_outside(peer, &addresses)?;
+        let gate = match self.profile.send_gate(peer) {
+            Ok(_) => Gate::Open,
+            Err(SdkError::VerifiedIdentityChanged) => Gate::Closed,
+            Err(other) => return Err(other),
+        };
+        let mut due = Vec::new();
+        for (device, address) in holders.iter().zip(&addresses) {
+            for record in self.profile.awaiting_copies(address)? {
+                if !settings.is_reseal_due(record.sent_at(), now) {
+                    continue;
+                }
+                let history_index = record.attempt().history_index();
+                let history = match self.profile.sent_message(peer, history_index)? {
+                    Some(message) => HistoryRow::Written {
+                        written_at: message.time_ms() / 1000,
+                    },
+                    None => HistoryRow::Gone,
+                };
+                let facts = ResealFacts {
+                    round: record.round(),
+                    sent_at: record.sent_at(),
+                    now,
+                    holder: Holder::Active,
+                    history,
+                    gate,
+                };
+                let id = *record.id();
+                match verdict(&settings, &facts) {
+                    ResealVerdict::NotDue | ResealVerdict::WaitForGate => {}
+                    ResealVerdict::Drop(reason) => self.drop_copy(device, &id, reason, report)?,
+                    ResealVerdict::Expire => {
+                        self.profile
+                            .end_queued_copy(device, &id, Trigger::AgeLimit)?;
+                        report.failed += 1;
+                    }
+                    ResealVerdict::GiveUp => {
+                        if let HistoryRow::Written { written_at } = history {
+                            self.fail_unconfirmed(device, peer, &id, written_at, report)?;
+                        }
+                    }
+                    ResealVerdict::Reseal => {
+                        if let HistoryRow::Written { written_at } = history {
+                            due.push(DueReseal {
+                                address: address.clone(),
+                                id,
+                                history_index,
+                                written_at,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(due)
+    }
+
+    /// Ends the copy `id` of `device` as `Dropped` for `reason` and counts it in `report`.
+    fn drop_copy(
+        &self,
+        device: &RemoteDevice,
+        id: &CoreMessageId,
+        reason: DropReason,
+        report: &mut ResendReport,
+    ) -> Result<(), SdkError> {
+        self.profile
+            .end_queued_copy(device, id, Trigger::Dropped(reason))?;
+        report.dropped += 1;
+        Ok(())
+    }
+
+    /// Ends the copy `id` of `device` as `Failed` with the reason the grants of `peer` give: the
+    /// receiver accepted the sender at some point (`Unacknowledged`) or never answered
+    /// (`Unanswered`). A store that cannot say leaves the copy awaiting, counted as undecided,
+    /// never read as "no grant", until the text written at `written_at` is past the lifetime of
+    /// any copy of it: then the copy ends as `Unacknowledged`, the label that claims nothing
+    /// about the receiver, without the read.
+    fn fail_unconfirmed(
+        &self,
+        device: &RemoteDevice,
+        peer: &AccountId,
+        id: &CoreMessageId,
+        written_at: u64,
+        report: &mut ResendReport,
+    ) -> Result<(), SdkError> {
+        let reason = match self.profile.holds_grant_of_account(peer) {
+            Ok(holds) => Unconfirmed::of_grant(holds),
+            Err(_)
+                if self
+                    .profile
+                    .outbox_settings()
+                    .is_past_lifetime(written_at, self.profile.outbox_now()?) =>
+            {
+                Unconfirmed::Unacknowledged
+            }
+            Err(_) => {
+                report.undecided += 1;
+                return Ok(());
+            }
+        };
+        self.profile
+            .end_queued_copy(device, id, Trigger::Unconfirmed(reason))?;
+        report.failed += 1;
+        Ok(())
+    }
+
+    /// Seals again, once, each copy of `due` that awaits under the address of `device`, over the
+    /// route of a fresh send (module documentation). The caller sends the copies the seal queued
+    /// behind older ones with the rest of the queue of the device.
+    ///
+    /// Returns whether a new seal failed before its commit and the address waits now: the flush of
+    /// the address that follows would clear that wait, so the caller skips it.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`] and the errors of the store the profile cannot read.
+    pub(super) async fn reseal_due<N: DirectoryNode>(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        pass: &mut ResealPass<'_, N>,
+        device: &RemoteDevice,
+        due: &[DueReseal],
+        report: &mut ResendReport,
+    ) -> Result<bool, SdkError> {
+        let ResealPass {
+            directory,
+            nodes,
+            network,
+        } = pass;
+        let address = SessionRecordAddress::of(device)?;
+        let peer = device.account_id();
+        let mut waits = false;
+        for copy in due.iter().filter(|copy| copy.address == address) {
+            // A holder the fetched list changed, or a revoked key, ended the copy meanwhile.
+            let state = self.profile.queue_state(&address, &copy.id)?;
+            if state != Some(CoreState::AwaitingAck(Round::First)) {
+                continue;
+            }
+            match self
+                .profile
+                .check_outbox_room(device, Admission::Continuation)
+            {
+                Ok(()) => {}
+                Err(SdkError::OutboxFull(_)) => {
+                    self.fail_unconfirmed(device, peer, &copy.id, copy.written_at, report)?;
+                    continue;
+                }
+                Err(other) => return Err(other),
+            }
+            let Some(message) = self.profile.sent_message(peer, copy.history_index)? else {
+                self.drop_copy(device, &copy.id, DropReason::HistoryGone, report)?;
+                continue;
+            };
+            let text = message.into_text();
+            let target = Target {
+                peer,
+                device_id: device.device_id(),
+                network,
+                content: Content::Text(text.as_slice()),
+                origin: Origin::Reseal {
+                    id: copy.id,
+                    history_index: copy.history_index,
+                    enqueued_at: copy.written_at,
+                },
+            };
+            let mut trail = CopyTrail::default();
+            let sealed = self
+                .route_device(inbox, directory, nodes, &target, &mut trail)
+                .await;
+            waits |=
+                self.count_resealed(device, peer, &copy.id, copy.written_at, &sealed, report)?;
+        }
+        Ok(waits)
+    }
+
+    /// What one new seal came to, in the counts of the report. A queued room that filled between
+    /// the check and the commit ended the seal with nothing written: the copy fails. Any other
+    /// refusal before the commit leaves the copy awaiting, and the address waits (the answer is
+    /// `true`).
+    fn count_resealed(
+        &self,
+        device: &RemoteDevice,
+        peer: &AccountId,
+        id: &CoreMessageId,
+        written_at: u64,
+        sealed: &Result<Delivery, SdkError>,
+        report: &mut ResendReport,
+    ) -> Result<bool, SdkError> {
+        let waits = match sealed {
+            Ok(Delivery::Put | Delivery::Intro) => {
+                report.sent += 1;
+                false
+            }
+            Ok(Delivery::Unreachable(_)) => {
+                report.failed += 1;
+                false
+            }
+            // The copy is queued under its own id: the flush of the address that follows tries it
+            // and counts the address when it stays.
+            Ok(Delivery::Queued) => false,
+            // No step reached a node before the commit (every intro node unreached, a seal step
+            // that failed): the copy stays awaiting. A copy the seal did queue is the flush's.
+            Ok(Delivery::Failed(_)) => {
+                let address = SessionRecordAddress::of(device)?;
+                self.profile.queue_state(&address, id)?
+                    == Some(CoreState::AwaitingAck(Round::First))
+            }
+            Err(SdkError::OutboxFull(_)) => {
+                self.fail_unconfirmed(device, peer, id, written_at, report)?;
+                false
+            }
+            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+            Err(_) => true,
+        };
+        if waits {
+            self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+        }
+        Ok(waits)
+    }
+}

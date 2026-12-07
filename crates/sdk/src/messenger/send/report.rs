@@ -4,7 +4,7 @@
 use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
 use super::copies::QueuedCopyRef;
-use crate::{error::SdkError, identifiers::DeviceId, profile::HistoryWriteError};
+use crate::{error::SdkError, identifiers::DeviceId};
 
 /// No card node of the card took the message for this device: its intro queue
 /// could not be written at any of them. It carries no cause: a node answers one
@@ -54,26 +54,22 @@ impl Delivery {
     }
 }
 
-/// What a send did, for each active device of the recipient, in device-id order,
-/// whether it went to a contact whose identity is marked changed, and why the
-/// message has no row in the local chat history when it has none.
+/// What a send did, for each active device of the recipient, in device-id order, and
+/// whether it went to a contact whose identity is marked changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendReport {
     devices: Vec<(DeviceId, Delivery)>,
     copies: Vec<QueuedCopyRef>,
     identity_changed: bool,
-    history: Option<HistoryWriteError>,
 }
 
 impl SendReport {
     /// The report of a send that handled `devices`, in device-id order, and
-    /// queued `copies`; `identity_changed` is the warning of the send gate and
-    /// `history` the failure of the history write that followed the send.
+    /// queued `copies`; `identity_changed` is the warning of the send gate.
     pub(super) fn new(
         devices: Vec<(CryptoDeviceId, Delivery)>,
         copies: Vec<QueuedCopyRef>,
         identity_changed: bool,
-        history: Option<HistoryWriteError>,
     ) -> Self {
         Self {
             devices: devices
@@ -82,17 +78,7 @@ impl SendReport {
                 .collect(),
             copies,
             identity_changed,
-            history,
         }
-    }
-
-    /// Why the message is not in the local chat history, `None` when it is (and
-    /// for a send that writes none: a grant-only answer, or a text that no
-    /// device took). The send itself happened: never send the text again for
-    /// this error, or the contact gets it twice.
-    #[must_use]
-    pub const fn history_error(&self) -> Option<HistoryWriteError> {
-        self.history
     }
 
     /// The warning of spec section 3.2, "Verification": the recipient's
@@ -132,7 +118,7 @@ mod tests {
     use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
     use super::{Delivery, DeviceUnreachable, SendReport};
-    use crate::{error::SdkError, identifiers::DeviceId, profile::HistoryWriteError};
+    use crate::{error::SdkError, identifiers::DeviceId};
 
     #[test]
     fn only_a_put_and_an_intro_blob_count_as_a_device_that_took_the_message() {
@@ -149,7 +135,7 @@ mod tests {
         let device = |id| CryptoDeviceId::new(id).unwrap();
         let report = |deliveries: Vec<Delivery>| {
             let devices = (1..).map(device).zip(deliveries).collect();
-            SendReport::new(devices, Vec::new(), false, None).delivered_to_all()
+            SendReport::new(devices, Vec::new(), false).delivered_to_all()
         };
         assert!(report(vec![Delivery::Put, Delivery::Intro]));
         assert!(!report(vec![
@@ -167,27 +153,7 @@ mod tests {
 
     #[test]
     fn the_report_carries_the_warning_of_the_gate() {
-        assert!(SendReport::new(Vec::new(), Vec::new(), true, None).identity_changed());
-        assert!(!SendReport::new(Vec::new(), Vec::new(), false, None).identity_changed());
-    }
-
-    #[test]
-    fn the_report_carries_the_failure_of_the_history_write_and_nothing_else_changes() {
-        let failed = SendReport::new(
-            Vec::new(),
-            Vec::new(),
-            false,
-            Some(HistoryWriteError::Unavailable),
-        );
-        assert_eq!(failed.history_error(), Some(HistoryWriteError::Unavailable));
-        assert_eq!(
-            SendReport::new(Vec::new(), Vec::new(), false, None).history_error(),
-            None
-        );
-        assert!(!failed.identity_changed());
-        assert!(
-            failed.delivered_to_all(),
-            "no device was asked, none failed"
-        );
+        assert!(SendReport::new(Vec::new(), Vec::new(), true).identity_changed());
+        assert!(!SendReport::new(Vec::new(), Vec::new(), false).identity_changed());
     }
 }

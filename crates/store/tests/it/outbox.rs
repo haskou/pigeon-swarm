@@ -10,12 +10,15 @@
 
 mod acknowledgement_share;
 mod awaiting;
+mod awaiting_drops;
 mod caps;
 mod drops;
 mod expiry;
 mod forward_only;
+mod history_gone;
 mod pruning;
 mod queue;
+mod reseal;
 mod reserved_names;
 mod state_of_copy;
 mod support;

@@ -8,7 +8,7 @@
 use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{CopyKind, DeliveryState, DropReason, Trigger};
+use pigeon_core::outbox::state::{CopyKind, DeliveryState, DropReason, Round, Trigger};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::hex;
 use pigeon_crypto::mothers::device_auth_public_key;
@@ -210,7 +210,7 @@ fn a_deleted_contact_keeps_only_its_tombstone_and_the_other_contact_is_untouched
     for (address, id) in &bob.awaiting {
         assert_eq!(
             delivery_state(database, address, id).unwrap(),
-            Some(DeliveryState::AwaitingAck)
+            Some(DeliveryState::AwaitingAck(Round::First))
         );
     }
 }

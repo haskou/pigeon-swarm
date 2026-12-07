@@ -8,19 +8,28 @@
 //! 2. Each active device gets its own sealed message: a `Put` when a grant is held (a `DENIED`
 //!    starts the recovery of ADR 0021 section 2.15, then the intro queue; any other failure is a
 //!    retryable [`Delivery::Failed`]), else an intro blob, node by node in card order.
-//! 3. A text that some device got a copy of is written once to the local chat history; a failed
-//!    write is only reported ([`SendReport::history_error`]).
+//!
+//! The text is written once to the local chat history, in the transaction that stores the first
+//! copy of the send, whichever device it is for; every later copy carries the index of that row.
+//! A failed write fails the whole send ([`SdkError::HistoryWrite`]) before any other device is
+//! routed: no copy exists, no ratchet moved, and the caller keeps the text.
 //!
 //! Every copy is stored with its session row; one no node took stays queued and is sent again
-//! ([`Messenger::resend_queued`]). No log line or error carries a message, blob, grant or address.
+//! ([`Messenger::resend_queued`]). A copy a node took awaits its acknowledgement, and one that
+//! nothing answers is sealed again once from its history row, then fails. No log line or error
+//! carries a message, blob, grant or address.
 
 mod answers;
 mod copies;
 mod fanout;
 mod outbox;
 mod report;
+mod reseal;
 mod routes;
 
+use std::sync::Arc;
+
+use pigeon_core::outbox::{MessageId as CoreMessageId, state::Admission};
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, error::RecordError,
     identity_records::identity_doc::account_of_doc,
@@ -44,7 +53,7 @@ use crate::{
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::{ContentKind, HistoryWriteError},
+    profile::{ContentKind, CopyRoute, QueueCopy, SentRow},
 };
 
 /// What a send carries to each device.
@@ -68,12 +77,53 @@ impl Content<'_> {
     }
 }
 
+/// Where the copies a route queues come from.
+#[derive(Clone)]
+enum Origin {
+    /// A new send: the copies of a text share the history row of the send, which the first one
+    /// that commits writes; a grant-only message has none.
+    Send(Option<Arc<SentRow>>),
+    /// The one new seal of a copy a node took and nothing acknowledged: it keeps the id, takes
+    /// the text from the history row `history_index` and the time of that row.
+    Reseal {
+        id: CoreMessageId,
+        history_index: u64,
+        enqueued_at: u64,
+    },
+}
+
 /// One device of the recipient and what is sent to it.
 struct Target<'a> {
     peer: &'a AccountId,
     device_id: DeviceId,
     network: &'a NetworkId,
     content: Content<'a>,
+    origin: Origin,
+}
+
+impl Target<'_> {
+    /// The caps a copy of this target is queued under: the new seal of a text that already holds
+    /// its place takes the queued caps only.
+    const fn admission(&self) -> Admission {
+        match self.origin {
+            Origin::Send(_) => self.content.kind().admission(),
+            Origin::Reseal { .. } => Admission::Continuation,
+        }
+    }
+
+    /// A new copy of this target for `route`: with a fresh id for a send, with the id of the copy
+    /// it seals again for a re-seal.
+    fn copy(&self, route: CopyRoute) -> QueueCopy {
+        match &self.origin {
+            Origin::Send(Some(row)) => QueueCopy::of_text(route, Arc::clone(row)),
+            Origin::Send(None) => QueueCopy::fresh(route),
+            Origin::Reseal {
+                id,
+                history_index,
+                enqueued_at,
+            } => QueueCopy::resealed(*id, route, *history_index, *enqueued_at),
+        }
+    }
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -188,6 +238,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         let gate = self.profile.send_gate(&peer)?;
         self.profile.add_correspondent_crypto(&peer)?;
+        let row = match content {
+            Content::Text(_) => Some(self.profile.sent_row_now()),
+            Content::GrantOnly => None,
+        };
         let mut devices = Vec::new();
         let mut copies = Vec::new();
         for (device_id, _key) in contact.device_list_crypto().devices().active() {
@@ -196,8 +250,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 device_id,
                 network,
                 content,
+                origin: Origin::Send(row.clone()),
             };
             let routed = self.route(inbox, &mut directory, &nodes, &target).await;
+            // The row is written with the first copy that commits: its failure leaves nothing of
+            // the send anywhere, and no other device is routed after it.
+            if let Delivery::Failed(SdkError::HistoryWrite(error)) = &routed.delivery {
+                return Err(SdkError::HistoryWrite(*error));
+            }
             if let Some(id) = routed.copy {
                 copies.push(QueuedCopyRef {
                     device: SdkDeviceId::from_crypto(device_id),
@@ -206,30 +266,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
             devices.push((device_id, routed.delivery));
         }
-        let history = self.record_sent(&peer, content, &copies);
-        Ok(SendReport::new(devices, copies, gate.warns(), history))
-    }
-
-    /// Writes the text of a send to the history of the conversation with `peer`,
-    /// once per send and not once per device: only a text, and only when the
-    /// enqueue transaction of some device committed (it queued a copy, which a node
-    /// took or which the outbox sends again), so a message that every device
-    /// refused at first still shows, once, and a send that queued nothing writes
-    /// nothing. `peer` is the account the card's node proved, never the claim of
-    /// the card. The send happened either way: the failure of the write is only
-    /// reported, never an error of the send, so no caller sends again.
-    fn record_sent(
-        &self,
-        peer: &AccountId,
-        content: Content<'_>,
-        copies: &[QueuedCopyRef],
-    ) -> Option<HistoryWriteError> {
-        let Content::Text(text) = content else {
-            return None;
-        };
-        (!copies.is_empty())
-            .then(|| self.profile.record_sent_text(peer, text))
-            .flatten()
+        Ok(SendReport::new(devices, copies, gate.warns()))
     }
 
     /// The error of a send whose records `peer`'s node served were refused: the

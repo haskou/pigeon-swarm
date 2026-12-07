@@ -5,7 +5,7 @@
 use pigeon_core::outbox::{
     MessageId as CoreMessageId,
     settings::CapKind,
-    state::{CopyKind, DeliveryState as CoreState, DropReason, FailureReason},
+    state::{CopyKind, DeliveryState as CoreState, DropReason, FailureReason, Round},
 };
 
 use super::{DeliveryState, DroppedReason, FailedReason, MessageId, OutboxCap};
@@ -23,9 +23,17 @@ fn an_id_keeps_its_sixteen_bytes_through_the_core_type() {
 fn every_state_of_the_core_has_one_public_name() {
     let table = [
         (CoreState::Queued(CopyKind::Control), DeliveryState::Queued),
-        (CoreState::Queued(CopyKind::Message), DeliveryState::Queued),
+        (
+            CoreState::Queued(CopyKind::Message(Round::First)),
+            DeliveryState::Queued,
+        ),
+        (
+            CoreState::Queued(CopyKind::Message(Round::Reseal)),
+            DeliveryState::Queued,
+        ),
         (CoreState::Sent, DeliveryState::Sent),
-        (CoreState::AwaitingAck, DeliveryState::Sent),
+        (CoreState::AwaitingAck(Round::First), DeliveryState::Sent),
+        (CoreState::AwaitingAck(Round::Reseal), DeliveryState::Sent),
         (CoreState::Acknowledged, DeliveryState::Acknowledged),
         (
             CoreState::Failed(FailureReason::Expired),
@@ -36,8 +44,12 @@ fn every_state_of_the_core_has_one_public_name() {
             DeliveryState::Failed(FailedReason::Unreachable),
         ),
         (
-            CoreState::Failed(FailureReason::Superseded),
-            DeliveryState::Failed(FailedReason::Superseded),
+            CoreState::Failed(FailureReason::Unacknowledged),
+            DeliveryState::Failed(FailedReason::Unacknowledged),
+        ),
+        (
+            CoreState::Failed(FailureReason::Unanswered),
+            DeliveryState::Failed(FailedReason::Unanswered),
         ),
         (
             CoreState::Dropped(DropReason::Revoked),
@@ -54,6 +66,10 @@ fn every_state_of_the_core_has_one_public_name() {
         (
             CoreState::Dropped(DropReason::ContactGone),
             DeliveryState::Dropped(DroppedReason::ContactGone),
+        ),
+        (
+            CoreState::Dropped(DropReason::HistoryGone),
+            DeliveryState::Dropped(DroppedReason::HistoryGone),
         ),
     ];
 

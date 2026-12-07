@@ -60,7 +60,11 @@ pub(crate) use first_send::SpentListFetch;
 pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
 pub(in crate::profile) use queue::QueueDrop;
-pub(crate) use queue::{CopyRoute, QueueCopy};
+#[cfg(test)]
+pub(crate) use queue::ack_fault;
+pub(crate) use queue::{CopyRoute, QueueCopy, SentRow};
+#[cfg(test)]
+pub(in crate::profile) use queue::{EnqueueError, Entry};
 pub(in crate::profile) use rounds::Sealed;
 
 /// What a round of a send seals and stamps with: the content, the own records

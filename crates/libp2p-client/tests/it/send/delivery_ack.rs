@@ -26,12 +26,12 @@ use crate::support::{
 
 /// The system clock moved forward by the seconds a test sets.
 #[derive(Default)]
-struct AheadClock {
+pub(super) struct AheadClock {
     seconds: AtomicU64,
 }
 
 impl AheadClock {
-    fn move_ahead(&self, seconds: u64) {
+    pub(super) fn move_ahead(&self, seconds: u64) {
         self.seconds.store(seconds, Ordering::SeqCst);
     }
 }
@@ -44,7 +44,7 @@ impl Clock for AheadClock {
 
 /// Past the longest first delay of the default outbox settings (30 s, of
 /// which jitter takes at most half): the acknowledgement is due then.
-const PAST_THE_FIRST_DELAY: u64 = 31;
+pub(super) const PAST_THE_FIRST_DELAY: u64 = 31;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_is_acknowledged_after_the_first_delay_and_reads_as_acknowledged() {

@@ -1147,14 +1147,17 @@ older than 7 days or when its key is revoked; the drop on an account seal waits 
 Every text carries the id of its copy inside the session. The receiving device acknowledges each
 text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
 sent into the sender's mailbox after a jittered delay; a copy of a text a node took shows as sent
-until that acknowledgement arrives, then as acknowledged. A message request is acknowledged by
-nothing before the user accepts it.
+until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
+within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
+history, under the same message id; if that gets no acknowledgement either it ends as failed (not
+acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
+again by hand. A message request is acknowledged by nothing before the user accepts it.
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A message
 that could not be sealed is not queued. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
-`messenger::send::outbox`, `messenger::receiver`, `profile::sessions::delivery_ack`; `pigeon-store` `outbox`;
+`messenger::send::outbox`, `messenger::send::reseal`, `messenger::receiver`, `profile::sessions::delivery_ack`; `pigeon-store` `outbox`;
 `e2e/flows/skeleton_two_cli_roundtrip`; [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1, 2.6.2
 and 2.7.1.
 
@@ -1684,8 +1687,9 @@ Each item is one line; the guides list the details of what the binaries cannot d
 ([client](../guide/cli.md#what-is-not-implemented-yet),
 [node](../guide/node.md#not-implemented-yet)).
 
-- Recovery of a lost message: a text that a node took and its device then lost stays shown as sent
-  without an acknowledgement; it is not sealed again yet.
+- Showing a text once when the original and its new seal both arrive: the receiver opens both and
+  acknowledges both under the one message id, but shows the text twice until its own check on the id
+  is built.
 - Looking up a contact other than by a contact card file in the command line, and usernames there:
   the CLI cannot look up or publish a username; the node and the SDK have them ([section 6.5](#65-usernames),
   [ADR 0030](../adr/0030-usernames.md)).

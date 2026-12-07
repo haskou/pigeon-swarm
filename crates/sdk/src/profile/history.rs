@@ -2,22 +2,27 @@
 //! The local chat history of the profile: the two writes, the paged read and
 //! the delete, over the history rows of the store (ADR 0028 section 2.10).
 //!
-//! A write is one transaction of its own and never fails the call it follows: a
-//! message that was sent or received is still handed out when its history row
-//! was not written, with a [`HistoryWriteError`] beside it, so a caller never
-//! resends (no duplicate) and never loses a received text. The error carries no
-//! text, account or index. The time of a row is the wall clock of the profile in
+//! A received text is written in a transaction of its own and never fails the call it follows:
+//! the message is still handed out when its history row was not written, with a
+//! [`HistoryWriteError`] beside it, so a caller never loses a received text. A sent text is
+//! written in the transaction of the first copy of its send ([`Profile::write_sent_row`]): when
+//! the write fails, no copy of the send exists and the send ends with the error. The error
+//! carries no text, account or index. The time of a row is the wall clock of the profile in
 //! milliseconds and is for display only; a clock before 1970 reads 0 and never
 //! fails the write.
 
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
+    database::Transaction,
     error::{HistoryError, StoreError},
-    history::{self, Cursor, Page},
+    history::{self, Cursor, Page, StoredMessage},
 };
 
-use super::{Profile, SpentListFetch, wall_clock::unix_millis};
+use super::{
+    Profile, SentRow, SpentListFetch,
+    wall_clock::{unix_millis, unix_seconds},
+};
 
 /// Why a message that was sent or received has no row in the local chat
 /// history. The message itself went through; no variant carries text, account or
@@ -70,7 +75,8 @@ impl Profile {
     }
 
     /// Writes the text of a message the user sent to `peer`, the account the
-    /// send proved. `None` when the row is stored.
+    /// send proved, in a transaction of its own. `None` when the row is stored.
+    #[cfg(test)]
     pub(crate) fn record_sent_text(
         &self,
         peer: &AccountId,
@@ -82,7 +88,7 @@ impl Profile {
             fault_hook::fail_when_armed()?;
             history::record_sent(transaction, peer, time_ms, text)
         });
-        history_outcome(stored)
+        history_outcome(stored.map(drop))
     }
 
     /// One page of the conversation with `account`, newest first.
@@ -98,14 +104,53 @@ impl Profile {
         history::page(&self.database, account, cursor, rows)
     }
 
-    /// Removes the whole conversation with `account` in one transaction.
+    /// Writes the text of a message the user sent to `account`, in the caller's transaction:
+    /// the commit of the first copy of the send. Returns the index of the row, which every copy
+    /// of the send carries so a later seal can read the text back. An error rolls the whole
+    /// transaction back: no copy exists without its row.
+    ///
+    /// # Errors
+    /// The errors of [`history::record_sent`].
+    pub(in crate::profile) fn write_sent_row(
+        transaction: &Transaction<'_>,
+        account: &AccountId,
+        time_ms: u64,
+        text: &[u8],
+    ) -> Result<u64, StoreError> {
+        #[cfg(test)]
+        fault_hook::fail_when_armed()?;
+        history::record_sent(transaction, account, time_ms, text)
+    }
+
+    /// The message the user sent to `account`, row `index`, for a new seal of its text: `None`
+    /// when the row is gone or is not a sent message. The text is in a zeroizing buffer.
+    ///
+    /// # Errors
+    /// The errors of [`history::sent_message`].
+    pub(crate) fn sent_message(
+        &self,
+        account: &AccountId,
+        index: u64,
+    ) -> Result<Option<StoredMessage>, StoreError> {
+        history::sent_message(&self.database, account, index)
+    }
+
+    /// Removes the whole conversation with `account` in one transaction, and every copy of the
+    /// outbox that carries one of its texts.
     ///
     /// # Errors
     /// The errors of [`history::delete_conversation`]; nothing is removed then.
     pub(crate) fn delete_history(&self, account: &AccountId) -> Result<(), StoreError> {
+        let settings = self.outbox_settings();
+        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
         self.transact_with::<_, StoreError>(|transaction| {
-            history::delete_conversation(transaction, account)
+            history::delete_conversation(transaction, account, &settings, now)
         })
+    }
+
+    /// The row a send of a text is stamped with: the wall clock read once, in milliseconds.
+    pub(crate) fn sent_row_now(&self) -> std::sync::Arc<SentRow> {
+        SentRow::at(self.history_time_ms())
     }
 
     /// The display time of a row: the wall clock in milliseconds since 1970, 0

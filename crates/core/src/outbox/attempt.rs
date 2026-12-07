@@ -6,7 +6,7 @@
 //! functions that match [`Attempt`] list every variant
 //! (`wildcard_enum_match_arm` is denied on each).
 
-use super::state::CopyKind;
+use super::state::{CopyKind, Round};
 
 /// The attempt of a queued copy, with the history row of a text copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,8 @@ impl Attempt {
     pub const fn kind(self) -> CopyKind {
         match self {
             Self::Control => CopyKind::Control,
-            Self::First { .. } | Self::Reseal { .. } => CopyKind::Message,
+            Self::First { .. } => CopyKind::Message(Round::First),
+            Self::Reseal { .. } => CopyKind::Message(Round::Reseal),
         }
     }
 }

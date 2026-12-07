@@ -6,10 +6,10 @@
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::history::{self, MAX_PAGE_ROWS};
+use pigeon_store::history::MAX_PAGE_ROWS;
 use pigeon_store::key_files::{PlatformFiles, ProfileRemoved};
 
-use super::support::{account_a, account_b, read, send_all, texts};
+use super::support::{account_a, account_b, delete_conversation, read, send_all, texts};
 use crate::key_file_removal::support::fixtures::{DELETED, Profile as RemovedProfile};
 use crate::key_file_removal::support::log::Log;
 use crate::key_file_removal::support::store::{Store, remove};
@@ -32,7 +32,7 @@ fn deleting_a_conversation_of_several_chunks_removes_every_row_and_its_counter()
     assert_eq!(of_b, 4, "three messages and a counter of account B");
 
     database
-        .transaction(|transaction| history::delete_conversation(transaction, &account_a()))
+        .transaction(|transaction| delete_conversation(transaction, &account_a()))
         .unwrap();
 
     assert_eq!(rows(database).len(), 4, "only account B's rows are left");
@@ -58,7 +58,7 @@ fn deleting_exactly_one_chunk_and_one_message_more_both_remove_everything() {
         send_all(database, &account_a(), &borrowed);
 
         database
-            .transaction(|transaction| history::delete_conversation(transaction, &account_a()))
+            .transaction(|transaction| delete_conversation(transaction, &account_a()))
             .unwrap();
 
         assert!(rows(database).is_empty(), "{count} messages");
@@ -71,7 +71,7 @@ fn a_conversation_written_again_after_a_delete_starts_at_its_first_message() {
     let database = &profile.database;
     send_all(database, &account_a(), &["old 0", "old 1"]);
     database
-        .transaction(|transaction| history::delete_conversation(transaction, &account_a()))
+        .transaction(|transaction| delete_conversation(transaction, &account_a()))
         .unwrap();
 
     send_all(database, &account_a(), &["new"]);
@@ -88,7 +88,7 @@ fn a_delete_that_the_caller_rolls_back_leaves_the_conversation_whole() {
     send_all(database, &account_a(), &["m0", "m1"]);
 
     let result = database.transaction(|transaction| {
-        history::delete_conversation(transaction, &account_a())?;
+        delete_conversation(transaction, &account_a())?;
         Err::<(), _>(StoreError::StorageMissingOrPresent)
     });
 

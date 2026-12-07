@@ -11,7 +11,7 @@
 use pigeon_core::{
     outbox::{
         settings::{OutboxSettings, OutboxValues},
-        state::{Admission, CopyKind, DeliveryState, Trigger},
+        state::{Admission, CopyKind, DeliveryState, Round, Trigger},
     },
     payload::{BlobSource, SizeClass},
 };
@@ -19,12 +19,15 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 
 use super::grants::{received_grant, with_mailbox};
 use super::*;
+use pigeon_store::error::StoreError;
+
 use crate::profile::{
     AckDue, CopyRoute, QueueCopy,
     devices::grants::{
         gate::GrantSource,
         send::{PeerDevice, SendContent},
     },
+    sessions::device_send::ack_fault,
     sessions::first_message::Replies,
 };
 
@@ -35,9 +38,12 @@ async fn send_text(
     to: &mut Party,
     text: &[u8],
 ) -> (Vec<u8>, pigeon_core::outbox::MessageId) {
-    let queue = QueueCopy::fresh(CopyRoute::Mailbox {
-        network: b"public".to_vec(),
-    });
+    let queue = QueueCopy::of_text(
+        CopyRoute::Mailbox {
+            network: b"public".to_vec(),
+        },
+        from.profile.sent_row_now(),
+    );
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     let blob = from
@@ -142,7 +148,7 @@ async fn a_taken_text_awaits_its_acknowledgement_and_shows_as_sent_until_then() 
     let (_, id) = send_text(&alice, &mut bob, b"hello bob").await;
     assert_eq!(
         alice.profile.copy_state(&id).unwrap(),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 
     alice
@@ -152,7 +158,7 @@ async fn a_taken_text_awaits_its_acknowledgement_and_shows_as_sent_until_then() 
 
     assert_eq!(
         alice.profile.copy_state(&id).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
 }
 
@@ -186,7 +192,7 @@ async fn an_accepted_correspondents_text_queues_one_acknowledgement_that_ends_th
     // The first text was acknowledged by nobody: it still awaits.
     assert_eq!(
         alice.profile.copy_state(&first_id).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
     // The acknowledgement copy ends as sent when a node takes it.
     bob.profile
@@ -195,6 +201,23 @@ async fn an_accepted_correspondents_text_queues_one_acknowledgement_that_ends_th
     assert_eq!(
         bob.profile.copy_state(copy.id()).unwrap(),
         Some(DeliveryState::Sent)
+    );
+}
+
+#[tokio::test]
+async fn an_acknowledgement_whose_move_cannot_be_written_leaves_the_copy_awaiting() {
+    let (mut alice, bob, due, [_, second_id]) = acknowledged_scene().await;
+    let address = queue_ack(&bob, &mut alice.served, due).await.unwrap();
+    let copy = bob.profile.queue_head(&address).unwrap().unwrap();
+    let _fault = ack_fault::set(|| Err(StoreError::StorageMissingOrPresent));
+
+    let (received, _) = open_with_replies(&alice, copy.blob());
+
+    assert!(matches!(received, Received::Control), "{received:?}");
+    assert_eq!(
+        alice.profile.copy_state(&second_id).unwrap(),
+        Some(DeliveryState::AwaitingAck(Round::First)),
+        "the move failed after the ratchet step: the copy awaits, and the wait seals it again"
     );
 }
 
@@ -217,7 +240,7 @@ async fn a_message_request_that_is_not_accepted_gets_no_acknowledgement() {
         assert!(bob.profile.queue_head(&alices).unwrap().is_none());
         assert_eq!(
             alice.profile.copy_state(&id).unwrap(),
-            Some(DeliveryState::AwaitingAck)
+            Some(DeliveryState::AwaitingAck(Round::First))
         );
     }
 }
@@ -243,7 +266,7 @@ async fn accepting_a_message_request_acknowledges_none_of_its_texts() {
     );
     assert_eq!(
         alice.profile.copy_state(&id).unwrap(),
-        Some(DeliveryState::AwaitingAck)
+        Some(DeliveryState::AwaitingAck(Round::First))
     );
 }
 
@@ -302,7 +325,7 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
     assert!(replies.ack.is_none());
     assert_eq!(
         alice.profile.copy_state(&second_id).unwrap(),
-        Some(DeliveryState::AwaitingAck),
+        Some(DeliveryState::AwaitingAck(Round::First)),
         "only an acknowledgement on the session of Bob's device ends it"
     );
 }
@@ -359,7 +382,7 @@ async fn acknowledgements_that_fill_their_share_of_the_queue_leave_the_users_own
     let (_, id) = send_text(&bob, &mut alice, b"a reply").await;
     assert_eq!(
         bob.profile.copy_state(&id).unwrap(),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 }
 

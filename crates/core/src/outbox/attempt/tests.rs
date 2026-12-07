@@ -46,14 +46,14 @@ fn the_history_index_of_a_control_copy_is_zero_and_of_a_text_copy_its_own() {
 }
 
 #[test]
-fn only_a_control_copy_is_of_the_control_kind() {
+fn only_a_control_copy_is_of_the_control_kind_and_a_text_copy_is_of_its_round() {
     assert_eq!(Attempt::Control.kind(), CopyKind::Control);
     assert_eq!(
         Attempt::First { history_index: 0 }.kind(),
-        CopyKind::Message
+        CopyKind::Message(Round::First)
     );
     assert_eq!(
         Attempt::Reseal { history_index: 0 }.kind(),
-        CopyKind::Message
+        CopyKind::Message(Round::Reseal)
     );
 }

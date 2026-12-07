@@ -9,7 +9,11 @@
 //! (`u64` big-endian). Anything else is not a record. It is never pruned: only
 //! a move of the state table ends it.
 
-use pigeon_core::outbox::{MESSAGE_ID_LEN, MessageId, attempt::Attempt, state::CopyKind};
+use pigeon_core::outbox::{
+    MESSAGE_ID_LEN, MessageId,
+    attempt::Attempt,
+    state::{CopyKind, Round},
+};
 use pigeon_core::record::RecordReader;
 
 use super::copy::{ROUTE_INTRO, ROUTE_MAILBOX};
@@ -26,6 +30,7 @@ pub(super) const LENGTH: usize = 1 + MESSAGE_ID_LEN + 1 + 1 + 8 + 8;
 pub struct AwaitingRecord {
     id: MessageId,
     attempt: Attempt,
+    round: Round,
     route: u8,
     sent_at: u64,
 }
@@ -35,11 +40,14 @@ impl AwaitingRecord {
     /// the route of `route` (a route byte of a queued copy) at `sent_at`; `None`
     /// for a control attempt or a route byte that is not one.
     pub(super) fn new(id: MessageId, attempt: Attempt, route: u8, sent_at: u64) -> Option<Self> {
-        let message = attempt.kind() == CopyKind::Message;
+        let CopyKind::Message(round) = attempt.kind() else {
+            return None;
+        };
         let known_route = route == ROUTE_MAILBOX || route == ROUTE_INTRO;
-        (message && known_route).then_some(Self {
+        known_route.then_some(Self {
             id,
             attempt,
+            round,
             route,
             sent_at,
         })
@@ -56,6 +64,12 @@ impl AwaitingRecord {
     #[must_use]
     pub const fn attempt(&self) -> Attempt {
         self.attempt
+    }
+
+    /// Which seal of its text the copy was.
+    #[must_use]
+    pub const fn round(&self) -> Round {
+        self.round
     }
 
     /// Whether the copy went by the intro queue (else by a mailbox put).

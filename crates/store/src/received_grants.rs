@@ -29,7 +29,7 @@ use pigeon_proto::identity_records::NetworkId;
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 pub use self::loaded::ReceivedGrant;
 use self::records::{
-    GRANT_PREFIX, GrantRecord, account_range, grant_name, name_parts, sender_range,
+    GRANT_PREFIX, GrantRecord, account_prefix, account_range, grant_name, name_parts, sender_range,
 };
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
@@ -247,6 +247,33 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
         .iter()
         .map(|name| name_parts(name))
         .collect()
+}
+
+/// Whether this device holds a write grant from any device of `account`, in any network: names
+/// only, over the names that start with `grant.v1.<account hex>.`. A grant is held only for a correspondent the
+/// other account accepted (ADR 0021 section 2.5), so a grant of any of its devices says that the
+/// account answered. No record is read, no key is opened and no root key is needed.
+///
+/// Every name in the range must be the canonical name of a grant: a name that is not is an error
+/// and never counts as "no grant", because the answer "no grant" stands for a request nobody
+/// answered and must not hide a possible loss.
+///
+/// # Errors
+///
+/// [`MailboxError::ReceivedGrantMalformed`] for a name in the range that is not the canonical
+/// name of a grant of `account`, [`StoreError::BackendFault`].
+pub fn holds_any_of_account(
+    database: &Database,
+    account: &SenderAccountId,
+) -> Result<bool, StoreError> {
+    let names = database.names_with_prefix(&account_prefix(account))?;
+    for name in &names {
+        let (sender, _network) = name_parts(name)?;
+        if sender.account_part() != *account {
+            return Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed));
+        }
+    }
+    Ok(!names.is_empty())
 }
 
 /// Removes, inside `transaction`, every grant of `sender` in every network, and

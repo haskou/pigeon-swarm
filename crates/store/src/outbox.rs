@@ -8,24 +8,32 @@
 //! reads a value: a queued copy
 //! `outbox.q.v1.<session address>.<sequence>.<message id>` with its blob
 //! (`copy`), a message copy a node took that awaits its acknowledgement
-//! `outbox.s.v1.<session address>.<message id>` (`awaiting`) and a finished
-//! record `outbox.t.v1.…` (`terminal`), the last two with no blob; the names
-//! are in `names`, the queued names of one address in `address_rows`. A copy
-//! moves by the table of `pigeon_core::outbox::state`, which this module
-//! enforces; nothing writes a queued row from another one. `queue` holds the
-//! caps and the reads of the drain, `ending` the moves, the acknowledgement,
-//! the range drops of a revocation or a seal and the pruning, `contact_gone` the
-//! end of every copy of a deleted contact, `by_id` the
-//! state of a copy read by its message id alone. The generic writers of the
-//! database refuse the prefix; only this module writes it.
+//! `outbox.s.v1.<session address>.<message id>` (`awaiting`, read for the
+//! re-seal pass by `awaiting_rows`) and a finished record `outbox.t.v1.…`
+//! (`terminal`), the last two with no blob; the names are in `names`, the
+//! queued names of one address in `address_rows`. A copy moves by the table of
+//! `pigeon_core::outbox::state`, which this module enforces; nothing writes a
+//! queued row from another one but `continuation`, which seals an awaiting copy
+//! again once and puts a copy on its next route. `queue` holds the caps and the
+//! reads of the drain, `held` what the store holds for a copy, `ending` the
+//! moves and the acknowledgement, `drops` the range drops of a revocation, a
+//! seal, a deleted history and the age limit, `contact_gone` the end of every
+//! copy of a deleted contact, `pruning` the finished records, `by_id` the state
+//! of a copy read by its message id alone. The generic writers of the database
+//! refuse the prefix; only this module writes it.
 
 mod address_rows;
 mod awaiting;
+mod awaiting_rows;
 mod by_id;
 mod contact_gone;
+mod continuation;
 mod copy;
+mod drops;
 mod ending;
+mod held;
 mod names;
+mod pruning;
 mod queue;
 mod room;
 mod terminal;
@@ -35,13 +43,18 @@ mod test_support;
 mod tests;
 
 pub use awaiting::AwaitingRecord;
+pub use awaiting_rows::{AwaitingOfAddress, awaiting_of_address};
 pub use by_id::state_of_copy;
 pub use contact_gone::drop_for_deleted_contact_in;
+pub use continuation::{reroute_in, reseal_in};
 pub use copy::{QueuedCopy, Route};
-pub use ending::{
-    acknowledge_in, awaiting_record, delivery_state, drop_address_in, drop_key_in,
-    drop_queued_for_account, expire_account_in, finish_in, prune_terminal_in, terminal_record,
+pub use drops::{
+    drop_address_in, drop_awaiting_outside_in, drop_history_gone_in, drop_key_in,
+    drop_queued_for_account, expire_account_in,
 };
+pub use ending::{acknowledge_in, finish_in};
+pub use held::{awaiting_record, delivery_state, terminal_record};
+pub use pruning::prune_terminal_in;
 pub use queue::{
     HeadOfLine, QueuedAccounts, check_room, enqueue_acknowledgement_in, enqueue_in, head_of_line,
     queued_accounts,

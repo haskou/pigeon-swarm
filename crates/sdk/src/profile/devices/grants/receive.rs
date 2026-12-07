@@ -183,8 +183,15 @@ impl Profile {
         let held = opened
             .take_write_grant()
             .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
-        if let Some(acked) = opened.delivery_ack() {
-            let _ = self.acknowledge_copy(source.sender, acked);
+        if let Some(acked) = opened.delivery_ack()
+            && let Err(error) = self.acknowledge_copy(source.sender, acked)
+        {
+            // The ratchet step is stored and the blob is not opened again: the copy stays
+            // awaiting until its wait passes and it is sealed again.
+            tracing::warn!(
+                error = %pigeon_platform::error_chain::chain_text(&error),
+                "an acknowledgement was opened and its move was not recorded; the copy stays awaiting"
+            );
         }
         let replies = Replies {
             answer: IntroAnswer::minted(self, source.sender, from),

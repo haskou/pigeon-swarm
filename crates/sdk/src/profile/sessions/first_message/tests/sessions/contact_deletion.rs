@@ -7,7 +7,7 @@
 
 use pigeon_core::{
     inbox::intro_answers::AnswerKey,
-    outbox::state::{CopyKind, DeliveryState, DropReason, Trigger},
+    outbox::state::{CopyKind, DeliveryState, DropReason, Round, Trigger},
 };
 use pigeon_crypto::{account::AccountId, hex};
 use pigeon_store::{
@@ -162,7 +162,7 @@ async fn a_deleted_contact_has_only_its_tombstone_left_and_another_contact_is_un
     );
     assert_eq!(
         state_of(&alice, &carol, &hold_queued_id(&alice, &carol)),
-        Some(DeliveryState::Queued(CopyKind::Message))
+        Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
     );
 }
 

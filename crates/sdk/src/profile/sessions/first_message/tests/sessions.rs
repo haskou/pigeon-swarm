@@ -50,6 +50,7 @@ mod own_races;
 mod own_rows;
 mod own_send;
 mod own_support;
+mod reseal;
 mod revoked_receive;
 mod revoked_rows;
 mod revoked_sends;
@@ -83,6 +84,23 @@ async fn party(word: &str, one_time_prekeys: usize) -> Party {
 /// As [`party`], for device `device_id` of the account the word names: two
 /// parties of one word are two devices of one account (the own account tests).
 async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> Party {
+    party_in(
+        word,
+        one_time_prekeys,
+        device_id,
+        &ProfileEnvironment::for_open(),
+    )
+    .await
+}
+
+/// As [`party_as_device`], with the profile opened in `environment` (a test that moves the wall
+/// clock of the profile).
+async fn party_in(
+    word: &str,
+    one_time_prekeys: usize,
+    device_id: u8,
+    environment: &ProfileEnvironment,
+) -> Party {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = {
@@ -91,7 +109,7 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
             PASSWORD.as_bytes(),
             &seed,
             SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
-            &ProfileEnvironment::for_open(),
+            environment,
         )
         .unwrap()
     };

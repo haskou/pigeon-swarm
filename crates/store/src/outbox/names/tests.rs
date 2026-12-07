@@ -186,7 +186,7 @@ fn a_canonical_awaiting_name_gives_its_id_and_the_name_of_its_finished_record() 
     let awaiting = awaiting_name(&address, &id(0x5a));
 
     assert_eq!(
-        awaiting_ending_name(&awaiting),
+        awaiting_identity(&awaiting).map(|identity| (identity.id, identity.terminal_name)),
         Some((id(0x5a), terminal_name(&address, &id(0x5a))))
     );
 }
@@ -206,7 +206,7 @@ fn an_awaiting_name_that_is_not_canonical_ends_in_no_finished_record() {
         good.replacen(&id_text, &"5a".repeat(15), 1),
     ];
     for name in &bad {
-        assert!(awaiting_ending_name(name).is_none(), "{name}");
+        assert!(awaiting_identity(name).is_none(), "{name}");
     }
 }
 

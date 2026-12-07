@@ -39,8 +39,9 @@ use crate::port::first_run::{
 };
 use crate::secret::SecretText;
 
-/// The name of the database file inside the profile folder.
-// TODO(PS-1813): the settings of the client decide where a profile lives.
+/// The name of the database file inside the profile folder. The profile of an
+/// instance is `<--profile-dir>/profile.db` (design rule 22): the folder is
+/// the one argument, and no setting moves the database.
 pub const PROFILE_DATABASE_FILE: &str = "profile.db";
 
 /// The name of the account worker thread.

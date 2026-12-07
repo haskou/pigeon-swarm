@@ -44,9 +44,10 @@ use pigeon_crypto::{
 use pigeon_store::{
     contact_removal,
     database::Transaction,
-    error::{HistoryError, OutboxError, StoreError},
+    error::{HistoryError, OutboxError, SeenMessageError, StoreError},
     history,
     outbox::{self, QueuedCopy},
+    seen_messages,
 };
 
 #[cfg(test)]
@@ -256,6 +257,14 @@ impl Profile {
                         outbox::enqueue_in(transaction, &settings, &address, &copy)
                     }
                 }?;
+                // A copy that settles an owed entry carries its acknowledgement only while the
+                // entry is still owed: a second settle rolls the transaction back, so one id
+                // never has two acknowledgements queued.
+                if let Some((sender, id)) = &queue.settles
+                    && !seen_messages::settle_in(transaction, sender, id)?
+                {
+                    return Err(StoreError::from(SeenMessageError::SeenMessageNotOwed).into());
+                }
                 Ok(written)
             }
         }

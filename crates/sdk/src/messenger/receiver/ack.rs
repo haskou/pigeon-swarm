@@ -6,6 +6,8 @@
 //! jittered first delay of the outbox (ADR 0013 row 36), so the drain of the
 //! messenger does not send it at the moment the text was read.
 
+use pigeon_crypto::account::AccountId;
+
 use super::Receiver;
 use crate::{
     messenger::timestamp_ms,
@@ -14,6 +16,25 @@ use crate::{
 };
 
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
+    /// Queues the acknowledgements that are owed (`Profile::owed_acks`): those of `only` when
+    /// given, else of every account that owes one, in name order. An acknowledgement that cannot
+    /// be queued now (no grant, a cap full) stays owed for the next trigger.
+    pub(super) async fn settle_owed_acks(&mut self, only: Option<&AccountId>) {
+        for due in self.profile.owed_acks(only) {
+            // Boxed: the queue holds a seal of the send path, as for the first try.
+            Box::pin(self.queue_ack(due)).await;
+        }
+    }
+
+    /// The settle of a drain of the outbox: at the first drain of this receiver and at each one
+    /// that ended a queued copy, which also frees room in the outbox.
+    pub(in crate::messenger) async fn settle_owed_after_drain(&mut self, ended_a_copy: bool) {
+        if !self.owed_settled || ended_a_copy {
+            self.owed_settled = true;
+            self.settle_owed_acks(None).await;
+        }
+    }
+
     /// Queues the acknowledgement `due` for the network of the mailbox this
     /// receiver reads, and holds its address back. Without a directory
     /// connection nothing is acknowledged, as an answer is not sent then.

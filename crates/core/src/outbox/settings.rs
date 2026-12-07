@@ -21,6 +21,11 @@ pub const LONGEST_AGE: Duration = Duration::from_hours(30 * 24);
 
 const _: () = assert!(LONGEST_AGE.as_secs() <= RETIRED_STATIC_PREKEY_GRACE.as_secs());
 
+/// The longest wait before an unacknowledged text is sealed again (ADR 0021 section 2.6.2): the
+/// upper bound of the re-seal wait setting, and so of the time a re-sealed copy of a text can
+/// trail the first one.
+pub const LONGEST_RESEAL_WAIT: Duration = Duration::from_hours(7 * 24);
+
 /// One value that [`OutboxSettings::new`] checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboxValue {
@@ -360,7 +365,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     .check(&values.awaiting_total, OutboxValue::AwaitingTotal)?;
     Bounds {
         min: Duration::from_hours(1),
-        max: Duration::from_hours(7 * 24),
+        max: LONGEST_RESEAL_WAIT,
     }
     .check(&values.reseal_wait, OutboxValue::ResealWait)
 }

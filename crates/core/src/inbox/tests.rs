@@ -281,6 +281,64 @@ fn established_between(
     (alice, bob, inbox, sessions, at_alice)
 }
 
+/// Bob binds the first message `first` of Alice and hands back what the bound message says of its
+/// id before the commit, and what the outcome says after it.
+fn bound_message_ids(first_payload: &[u8]) -> (Option<MessageId>, Option<MessageId>) {
+    let alice = device(ALICE_SEED);
+    let mut bob = device(BOB_SEED);
+    let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
+    let mut sessions = MemorySessions::default();
+    let seen = MemorySeen::default();
+    let (_, first) = first_message_with(&alice, &bob, first_payload);
+    let identity = bob.account.identity().unwrap();
+    let held = StoredSessions::new(
+        &identity,
+        bob.account.keys().unwrap(),
+        bob.account.device_id(),
+        bob.account.registration_id(),
+        &sessions,
+        clock(),
+    );
+    let bound = inbox
+        .begin_first_message(
+            &ReceivingDevice::new(
+                &identity,
+                bob.account.keys().unwrap(),
+                bob.auth_key.public_key().unwrap(),
+            ),
+            &first,
+            None,
+            &held,
+            &seen,
+        )
+        .unwrap()
+        .bind(&alice.peer)
+        .unwrap();
+    let before = bound.message_id().copied();
+    drop(held);
+    let after = bound.commit(&mut sessions).unwrap().message_id().copied();
+    (before, after)
+}
+
+#[test]
+fn a_bound_first_message_names_the_id_of_its_text_before_it_commits() {
+    let (before, after) = bound_message_ids(&text_envelope(b"first"));
+
+    assert_eq!(before, Some(MessageId::from_bytes([0x1D; 16])));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_bound_first_message_without_a_text_names_no_id() {
+    let mut payload = vec![1, 0x0F, 0, 0, 0, 16];
+    payload.extend_from_slice(&[0x2E; 16]);
+
+    let (before, after) = bound_message_ids(&payload);
+
+    assert_eq!(before, None);
+    assert_eq!(after, None);
+}
+
 #[test]
 fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();

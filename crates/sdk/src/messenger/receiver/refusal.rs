@@ -62,7 +62,10 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // (spec section 3.10.4 point 4): the second result is final.
         | ReceiveError::OwnHolderNotKept
         // The envelope bytes alone name another account under the own key.
-        | ReceiveError::OwnKeyForeignClaim => Refusal::Permanent,
+        | ReceiveError::OwnKeyForeignClaim
+        // A copy of a message shown already: the sender resealed it, and no later
+        // read opens it to anything else.
+        | ReceiveError::AlreadyShown => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
         ReceiveError::Core(CoreCause(error)) => of_core_error(*error),

@@ -14,13 +14,16 @@
 use pigeon_core::{
     contacts::trust::TrustRead,
     error::CoreError,
-    inbox::{BoundMessage, ClaimedSender, Inbox, OpenOutcome, PendingFirstMessage},
+    inbox::{BoundMessage, ClaimedSender, Inbox, PendingFirstMessage},
 };
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice, session::peer::SessionPeer,
 };
 
-use super::{Failure, ProfileInbox, ReceiveError, contention, store::CommitScope};
+use super::{
+    Failure, ProfileInbox, ReceiveError, contention,
+    store::{CommitScope, Committed},
+};
 use crate::profile::transaction::SWAP_ROUNDS;
 use crate::{
     contacts::{Acceptance, IdentityChange, KnownTrust, Source, accept_from},
@@ -77,6 +80,7 @@ pub(super) struct BoundAttached {
 fn failure_error(failure: Failure) -> ReceiveError {
     match failure {
         Failure::InboxIntact(error) | Failure::InboxStale(error) => error,
+        Failure::AlreadyShown(_) => ReceiveError::AlreadyShown,
     }
 }
 
@@ -231,7 +235,7 @@ impl ProfileInbox<'_> {
         acceptance: &AttachedAcceptance,
         attached: Option<&AttachedRecords>,
         bound: BoundMessage,
-    ) -> Result<OpenOutcome, Failure> {
+    ) -> Result<Committed, Failure> {
         let scope = CommitScope::Contact {
             account_id,
             read,
@@ -247,6 +251,7 @@ impl ProfileInbox<'_> {
         let (variant, error): (fn(ReceiveError) -> Failure, ReceiveError) = match refused {
             Failure::InboxIntact(error) => (Failure::InboxIntact, error),
             Failure::InboxStale(error) => (Failure::InboxStale, error),
+            shown @ Failure::AlreadyShown(_) => return Err(shown),
         };
         match self.keep_after_refused_commit(account_id, read, acceptance, attached) {
             Err(kept) if !matches!(kept, ReceiveError::Contended) => Err(variant(kept)),

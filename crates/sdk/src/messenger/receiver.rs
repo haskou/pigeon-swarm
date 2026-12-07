@@ -30,7 +30,7 @@ use crate::{
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OutboundNode, OwnMailboxNode},
-    profile::{Profile, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, SweepSeat, devices::grants::receive::ReceiverDirectory},
 };
 
 mod ack;
@@ -105,6 +105,11 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     last_errors: LastErrors,
     /// The prekey step ran (`prekeys`): it runs once per receiver.
     prekeys_kept: bool,
+    /// The owed acknowledgements were tried at a drain once (`ack`).
+    owed_settled: bool,
+    /// This receiver's place in the sweep state of the profile: the expired seen message ids are
+    /// swept once every receiver has caught up (`Profile::sweep_seen_ids`).
+    seat: SweepSeat<'profile>,
     /// The waits of the outbox of the messenger that made this receiver: an
     /// acknowledgement this receiver queues holds its address back (`ack`).
     pacing: Arc<OutboxPacing>,
@@ -180,6 +185,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
             prekeys_kept: false,
+            owed_settled: false,
+            seat: profile.seen_sweep().seat(),
             pacing,
         }
     }
@@ -213,6 +220,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
             prekeys_kept: false,
+            owed_settled: false,
+            seat: profile.seen_sweep().seat(),
             pacing: Arc::new(OutboxPacing::new()),
         }
     }
@@ -324,9 +333,15 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             return Ok(Some(outcome));
         }
         // Both sources were read and neither gave a blob to handle: only now
-        // may a key be wiped, and only a round that opens blobs counts.
+        // may a key be wiped, and only a round that opens blobs counts. The same
+        // round is the first one over every page waiting at its start, after
+        // which the expired seen message ids may be swept.
         if take == Take::Everything {
             self.keep_prekeys_after_reads().await;
+            if matches!((&mailbox, &intro), (Read::Nothing, Read::Nothing)) {
+                self.seat.caught_up();
+                self.profile.sweep_seen_ids();
+            }
         }
         match (mailbox, intro) {
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),

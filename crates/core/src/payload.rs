@@ -444,8 +444,7 @@ impl OpenedPayload {
     }
 
     /// The message id of the text, or `None` for a control message.
-    #[cfg(test)]
-    const fn message_id(&self) -> Option<&MessageId> {
+    pub(crate) const fn message_id(&self) -> Option<&MessageId> {
         self.message_id.as_ref()
     }
 

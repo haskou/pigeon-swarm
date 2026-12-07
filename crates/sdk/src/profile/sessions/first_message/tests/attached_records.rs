@@ -524,3 +524,34 @@ fn a_conflicting_attached_doc_beside_a_list_that_teaches_is_marked_with_the_revo
     ));
     assert!(changed(&bob, &alice));
 }
+
+#[test]
+fn a_sealed_again_first_message_whose_list_revokes_a_device_is_not_shown_and_stores_the_revocation()
+{
+    let mut alice = sender("alice");
+    let second = second_device();
+    let bob = receiver(3);
+    let id = pigeon_core::outbox::MessageId::fresh();
+    alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, false);
+    let first = alice.seal_with_id(&mut bob.conversation(&alice, 0), b"hello", &id);
+    let mut inbox = bob.profile.inbox(clock());
+    assert_eq!(
+        inbox.open(&bob.device.account, &first).unwrap().as_slice(),
+        b"hello"
+    );
+    assert!(!second_is_revoked_in(
+        &bob.contact_of(&alice).unwrap(),
+        &second
+    ));
+    // The copy sealed again carries a newer list that revokes the second device.
+    alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION + 1, &second, true);
+    let again = alice.seal_with_id(&mut bob.conversation(&alice, 1), b"hello", &id);
+
+    let opened = inbox.open(&bob.device.account, &again);
+
+    assert!(matches!(opened, Err(ReceiveError::AlreadyShown)));
+    assert!(
+        second_is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
+        "the revocation the duplicate carried is stored although its text is not shown"
+    );
+}

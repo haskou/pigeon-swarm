@@ -14,6 +14,7 @@ use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_core::{account::Account, inbox::OpenOutcome, payload::BlobSource};
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::seen_messages::Seen;
 use zeroize::Zeroizing;
 
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
@@ -22,6 +23,7 @@ use crate::{
     profile::{
         AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch,
         pending_publication::Attempt,
+        sessions::owed_acks::{IdState, ShownId},
     },
 };
 
@@ -169,6 +171,13 @@ impl Profile {
     /// passes after the ratchet step was stored, and no message of the own
     /// account does.
     ///
+    /// The id of a text is added to the seen message ids of its sender with its
+    /// history row (`sessions/owed_acks.rs`), before the grant is stored or
+    /// an acknowledgement it carries is applied. An id found present at that
+    /// insert (two copies that raced past the lookup of the open) makes the
+    /// message a duplicate: nothing is stored or handed out, and
+    /// [`AlreadyShown`] carries the acknowledgement the copy is owed.
+    ///
     /// An acknowledgement the message carries ends the copy it names only when
     /// that copy awaits it under the address of the device the open bound
     /// (`Profile::acknowledge_copy`); it is never shown or written to the
@@ -179,12 +188,27 @@ impl Profile {
         source: &GrantSource<'_>,
         from: BlobSource,
         standing: Option<ConfirmedSender<SpentListFetch>>,
-    ) -> (Received, Option<HeldGrant>, Replies) {
-        let held = opened
-            .take_write_grant()
-            .and_then(|grant| self.receive_grant(opened.provenance(), source, grant));
-        if let Some(acked) = opened.delivery_ack()
-            && let Err(error) = self.acknowledge_copy(source.sender, acked)
+    ) -> Result<(Received, Option<HeldGrant>, Replies), AlreadyShown> {
+        let grant = opened.take_write_grant();
+        let provenance = opened.provenance();
+        let acked = opened.delivery_ack().copied();
+        let id = opened.message_id().copied();
+        note_sender_time(&opened);
+        let due = AckDue::minted(self, source.sender, id.as_ref());
+        let entry = id.map(|id| ShownId::new(source.sender, id, due.is_some()));
+        let (received, state) = match self.recorded(Received::of(opened, standing), entry.as_ref())
+        {
+            Ok(recorded) => recorded,
+            Err(seen) => {
+                return Err(AlreadyShown {
+                    ack: AckDue::again(self, source.sender, id.as_ref(), &seen),
+                });
+            }
+        };
+        let granted = grant.is_some().then(|| *source.sender.account_id());
+        let held = grant.and_then(|grant| self.receive_grant(provenance, source, grant));
+        if let Some(acked) = acked
+            && let Err(error) = self.acknowledge_copy(source.sender, &acked)
         {
             // The ratchet step is stored and the blob is not opened again: the copy stays
             // awaiting until its wait passes and it is sealed again.
@@ -193,26 +217,51 @@ impl Profile {
                 "an acknowledgement was opened and its move was not recorded; the copy stays awaiting"
             );
         }
-        note_sender_time(&opened);
         let replies = Replies {
             answer: IntroAnswer::minted(self, source.sender, from),
-            ack: AckDue::minted(self, source.sender, opened.message_id()),
+            // A text whose id could not be recorded has no entry to settle: it is shown and
+            // not acknowledged.
+            ack: due.filter(|_| state == IdState::Recorded),
+            granted,
         };
-        (self.recorded(Received::of(opened, standing)), held, replies)
+        Ok((received, held, replies))
     }
 
     /// `received` with its history row written when it is a message of a
     /// confirmed sender: the text is kept whatever the write did, and a failed
-    /// write rides beside it.
-    fn recorded(&self, received: Received) -> Received {
+    /// write rides beside it. The id of its text is added with the row, or alone
+    /// for a text that has none; the entry that held the id is the error.
+    fn recorded(
+        &self,
+        received: Received,
+        id: Option<&ShownId<'_>>,
+    ) -> Result<(Received, IdState), Seen> {
         match received {
             Received::Message(text, sender, _) => {
-                let history = self.record_received_text(&sender, &text);
-                Received::Message(text, sender, history)
+                let written = self.record_received_text(&sender, &text, id);
+                match written.id {
+                    IdState::Present(seen) => Err(seen),
+                    state @ (IdState::Unnamed | IdState::Recorded | IdState::Unrecorded) => {
+                        Ok((Received::Message(text, sender, written.history), state))
+                    }
+                }
             }
-            kept @ (Received::Unconfirmed(_) | Received::Control) => kept,
+            Received::Unconfirmed(text) => match self.record_shown_id(id) {
+                IdState::Present(seen) => Err(seen),
+                state @ (IdState::Unnamed | IdState::Recorded | IdState::Unrecorded) => {
+                    Ok((Received::Unconfirmed(text), state))
+                }
+            },
+            Received::Control => Ok((Received::Control, IdState::Unnamed)),
         }
     }
+}
+
+/// A message whose text a second insert of its id found shown already: what is owed for the
+/// copy.
+pub(in crate::profile) struct AlreadyShown {
+    /// The acknowledgement of the copy, when an accepted correspondent's one is owed.
+    pub(in crate::profile) ack: Option<AckDue>,
 }
 
 impl Received {

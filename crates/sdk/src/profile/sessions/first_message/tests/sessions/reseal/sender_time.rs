@@ -44,6 +44,15 @@ async fn a_new_seal_carries_the_time_of_the_history_row_and_not_the_time_of_the_
     assert_eq!(counts(&report), (1, 0, 0, 0));
     let intros = run.mesh.stored_intros();
     assert_eq!(intros.len(), 2, "the original and the new seal");
-    assert_eq!(time_of(&bob, &intros[0].blob), Some(row_time));
+    // The new seal is opened first: a message is shown once by its id, so the seal opened
+    // second is a duplicate and hands out nothing whose time could be read.
     assert_eq!(time_of(&bob, &intros[1].blob), Some(row_time));
+    let original = bob
+        .profile
+        .inbox(crate::profile::sessions::first_message::tests::clock())
+        .open_handing(&bob.account, &intros[0].blob, BlobSource::IntroQueue);
+    assert!(
+        matches!(original, Err(ReceiveError::AlreadyShown)),
+        "the original seal of the shown message is a duplicate"
+    );
 }

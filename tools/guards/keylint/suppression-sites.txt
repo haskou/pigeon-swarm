@@ -192,7 +192,7 @@ row pigeon-sdk src/profile/environment.rs disallowed_methods
 site profile::environment::{impl#0}::system let_statement 3c714dbf5753930dd8e49601d7f065e79efd5bc443a62793d906f3de676b2cca
 site profile::environment::{impl#0}::without_raise let_statement 3c714dbf5753930dd8e49601d7f065e79efd5bc443a62793d906f3de676b2cca
 row pigeon-sdk src/profile/sessions/first_message/tests/sessions.rs disallowed_methods
-site profile::sessions::first_message::tests::sessions::{impl#0}::plant_row_at let_statement 380b2c4b8ff6ffad783910477d0105edd431a8fa135d90b34d471ef994a19206
+site profile::sessions::first_message::tests::sessions::plant_row_in let_statement a59dc4e18d0cbbd6f8db71e3136af2a44177c62d3da34ca6d9bb5e33993ab5f0
 row pigeon-sdk src/profile/key_protection/change.rs disallowed_methods
 site profile::key_protection::change::rewrap_password_only let_statement 7195bc25cefbf7d1dcd13f9537262e3203cd3f4b37bc757fdc46b1fbc2867065
 site profile::key_protection::change::rewrap_with_os_keychain let_statement 251973b60728d4218322c5e58263a445fe078cefd4f908fa56a6c52f10b04d63

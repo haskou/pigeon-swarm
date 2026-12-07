@@ -54,6 +54,12 @@ pub enum ReceiveError {
     /// The blob did not open.
     #[error(transparent)]
     Core(CoreCause),
+    /// The message was opened and its ratchet step stored, and the id of its
+    /// text is one this device showed already (a late replica or a sealed
+    /// copy): it is not shown again, nothing else is stored and the blob is
+    /// done. The id of a text never leaves this error.
+    #[error("the message was shown already")]
+    AlreadyShown,
     /// The envelope carries the own classical identity key and a `pq_key_hash`
     /// claim that is not the own one, so it names another account (spec section
     /// 3.11.3 step 1). Refused before any decrypt: no prekey read or spent,

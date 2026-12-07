@@ -55,6 +55,7 @@ pub mod record;
 pub mod recovery;
 pub mod registration;
 pub mod rotation;
+pub mod seen_messages;
 pub mod send;
 #[cfg(test)]
 mod test_seed;

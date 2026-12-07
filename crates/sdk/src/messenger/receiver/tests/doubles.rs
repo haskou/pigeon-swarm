@@ -75,6 +75,8 @@ struct NodeState {
     answers: VecDeque<Result<(), TransportError>>,
     /// A confirm of the own mailbox waits for ever (a node that does not answer).
     holds_confirms: bool,
+    /// The read of the intro queue fails (a node that does not answer on the named connection).
+    intro_unreadable: bool,
 }
 
 /// The node of a test, shared by its two connections and the test.
@@ -117,6 +119,11 @@ impl Node {
     /// The confirms of the own mailbox wait for ever while `held` is set: nothing is applied.
     pub(super) fn hold_confirms(&self, held: bool) {
         self.state().holds_confirms = held;
+    }
+
+    /// The reads of the intro queue fail while `failing` is set.
+    pub(super) fn fail_intro_reads(&self, failing: bool) {
+        self.state().intro_unreadable = failing;
     }
 
     /// The node serves the whole queue, not the first 64 blobs.
@@ -221,7 +228,12 @@ impl IntroNode for NamedConnection {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        ready(Ok(self.0.read(BlobSource::IntroQueue)))
+        let unreadable = self.0.state().intro_unreadable;
+        ready(if unreadable {
+            Err(TransportError::TimedOut)
+        } else {
+            Ok(self.0.read(BlobSource::IntroQueue))
+        })
     }
 
     fn confirm_own_intro(

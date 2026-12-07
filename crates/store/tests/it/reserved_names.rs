@@ -24,7 +24,7 @@ struct Namespace {
     neighbours: &'static [&'static str],
 }
 
-const NAMESPACES: [Namespace; 3] = [
+const NAMESPACES: [Namespace; 4] = [
     Namespace {
         label: "history",
         reserved: &[
@@ -60,6 +60,23 @@ const NAMESPACES: [Namespace; 3] = [
             "contact.tombstone.v1",
             "contact.v1.tombstone",
             "Contact.tombstone.v1.x",
+        ],
+    },
+    Namespace {
+        label: "seen message id",
+        reserved: &[
+            "seen-message.v1.s.anything",
+            "seen-message.v1.o.anything",
+            "seen-message.v1.n.anything",
+            "seen-message.v1.total",
+            "seen-message.",
+            "seen-message.future.v9.x",
+        ],
+        neighbours: &[
+            "seen-message",
+            "Seen-message.v1.total",
+            "seen_message.v1.total",
+            "xseen-message.v1.total",
         ],
     },
 ];

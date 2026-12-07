@@ -8,6 +8,7 @@
 mod classes;
 mod confirm;
 mod doubles;
+mod duplicate;
 mod expiry;
 mod handout;
 mod intro_answer;

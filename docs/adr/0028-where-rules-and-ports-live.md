@@ -1392,6 +1392,8 @@ routed: the transaction rolls back, so no ratchet moves, no copy is queued for a
 text and retries. A received message keeps its own rule: the text is handed out as before with `MessageSender::history_error` beside
 it, logged without text, account or index, and there is no retry: a second write for one opened blob would break "once per blob".
 
+The seen message ids of ADR 0021 section 2.6.2 are pruned apart from the history: no history delete, by the user, with a contact removal or by retention, removes a seen id, and the expiry sweep of the seen ids never removes a history row.
+
 **Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `n`, write row
 `n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries the same time as a sender time entry, kind `0x10`, that the history neither
 stores nor displays, and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes

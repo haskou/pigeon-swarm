@@ -4,7 +4,10 @@
 //!
 //! A received text is written in a transaction of its own and never fails the call it follows:
 //! the message is still handed out when its history row was not written, with a
-//! [`HistoryWriteError`] beside it, so a caller never loses a received text. A sent text is
+//! [`HistoryWriteError`] beside it, so a caller never loses a received text. The id of the text
+//! is added to the seen message ids in that same transaction (`sessions/owed_acks.rs`); a text
+//! whose row failed adds its id in a transaction of its own, and an id found present ends the
+//! write with no row. A sent text is
 //! written in the transaction of the first copy of its send ([`Profile::write_sent_row`]): when
 //! the write fails, no copy of the send exists and the send ends with the error. The error
 //! carries no text, account or index. The time of a row is the wall clock of the profile in
@@ -21,6 +24,7 @@ use pigeon_store::{
 
 use super::{
     Profile, SentRow, SpentListFetch,
+    sessions::owed_acks::{IdState, ShownId},
     wall_clock::{unix_millis, unix_seconds},
 };
 
@@ -57,21 +61,62 @@ impl From<StoreError> for HistoryWriteError {
     }
 }
 
+/// What the write of a received text came to.
+pub(in crate::profile) struct Recorded {
+    /// Why the history row was not written, `None` when it was (or the text is a duplicate).
+    pub(in crate::profile) history: Option<HistoryWriteError>,
+    /// How the id of the text stands.
+    pub(in crate::profile) id: IdState,
+}
+
 impl Profile {
     /// Writes the text of a message that `sender` sent, confirmed in this open,
-    /// to the conversation with its account. `None` when the row is stored.
+    /// to the conversation with its account, and adds `id` to the seen message ids in the same
+    /// transaction. An id found present writes no row: the text is a duplicate. A transaction
+    /// that fails writes neither; the id is then added alone.
     pub(in crate::profile) fn record_received_text(
         &self,
         sender: &ConfirmedSender<SpentListFetch>,
         text: &[u8],
-    ) -> Option<HistoryWriteError> {
+        id: Option<&ShownId<'_>>,
+    ) -> Recorded {
         let time_ms = self.history_time_ms();
+        let named = id.zip(self.first_seen_now());
+        #[cfg(test)]
+        fault_hook::run_before_write();
         let stored = self.transact_with::<_, StoreError>(|transaction| {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
-            history::record_received(transaction, sender, time_ms, text)
+            if let Some((entry, first_seen)) = named
+                && let Some(seen) = Self::add_shown_id_in(transaction, entry, first_seen)?
+            {
+                return Ok(Some(seen));
+            }
+            history::record_received(transaction, sender, time_ms, text)?;
+            Ok(None)
         });
-        history_outcome(stored)
+        match (stored, id) {
+            (Ok(Some(seen)), _) => Recorded {
+                history: None,
+                id: IdState::Present(seen),
+            },
+            (Ok(None), None) => Recorded {
+                history: None,
+                id: IdState::Unnamed,
+            },
+            (Ok(None), Some(_)) => Recorded {
+                history: None,
+                id: if named.is_some() {
+                    IdState::Recorded
+                } else {
+                    IdState::Unrecorded
+                },
+            },
+            (Err(error), id) => Recorded {
+                history: history_outcome(Err(error)),
+                id: self.record_shown_id(id),
+            },
+        }
     }
 
     /// Writes the text of a message the user sent to `peer`, the account the
@@ -180,6 +225,18 @@ pub(crate) mod fault_hook {
 
     thread_local! {
         static BEFORE_ROW: HookSlot<Fault> = const { hook_slot::empty() };
+        static BEFORE_WRITE: HookSlot<hook_slot::Hook> = const { hook_slot::empty() };
+    }
+
+    /// Makes the next write of a received text of this test thread run `hook` just before its
+    /// transaction begins, the gap in which another copy of the same message could be opened.
+    pub(crate) fn before_write(hook: impl FnMut() + 'static) -> Armed<hook_slot::Hook> {
+        hook_slot::arm(&BEFORE_WRITE, Box::new(hook))
+    }
+
+    /// Runs the hook armed by [`before_write`], once.
+    pub(super) fn run_before_write() {
+        hook_slot::run_once(&BEFORE_WRITE, |mut hook| hook());
     }
 
     /// Makes every history write of this test thread meet `fault` inside its

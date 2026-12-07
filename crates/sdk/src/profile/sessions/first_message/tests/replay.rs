@@ -134,7 +134,9 @@ fn a_replayed_first_message_is_refused_after_its_state_left_the_archived_states(
 
 /// The control of the case above: the state really left the record, so only
 /// the seen-base-key row refused the replay. Without the row the same replay
-/// opens again, which is what the table exists to prevent.
+/// opens again as a session start, which is what the table exists to prevent;
+/// what is left of it is the seen message id, which does not show the text a
+/// second time (`AlreadyShown`, not the refusal of a replay).
 #[test]
 fn a_replay_past_the_archived_states_opens_again_once_its_seen_row_is_gone() {
     let (bob, alice, first) = bob_accepted_alices_first_message();
@@ -149,7 +151,11 @@ fn a_replay_past_the_archived_states_opens_again_once_its_seen_row_is_gone() {
         .inbox(clock())
         .open(&bob.device.account, &first);
 
-    assert_eq!(replayed.unwrap().as_slice(), b"only once");
+    assert!(!is_refused_as_a_replay(&replayed), "{replayed:?}");
+    assert!(
+        matches!(replayed, Err(ReceiveError::AlreadyShown)),
+        "{replayed:?}"
+    );
 }
 
 #[test]

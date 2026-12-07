@@ -239,14 +239,21 @@ impl Sender {
         .unwrap()
     }
 
+    /// Seals `text` under a fresh message id, as every text of the product has its own.
     fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
+        self.seal_with_id(conversation, text, &pigeon_core::outbox::MessageId::fresh())
+    }
+
+    /// Seals `text` as the copy `id`: two seals of one id are two ciphertexts of one message.
+    fn seal_with_id(
+        &self,
+        conversation: &mut OutboundConversation,
+        text: &[u8],
+        id: &pigeon_core::outbox::MessageId,
+    ) -> Vec<u8> {
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(
-                    text,
-                    &pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
-                    crate::test_network::SENT_MS,
-                ),
+                &OutgoingPayload::text(text, id, crate::test_network::SENT_MS),
                 SizeClass::MailboxPut,
                 &self.sending(),
             )

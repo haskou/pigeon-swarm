@@ -5,7 +5,8 @@
 //! [`StoreError`] holds the errors of the database and the file system itself
 //! and wraps one family enum per responsibility (key files, identity, prekeys,
 //! contacts, sessions, own records, the profile format, own-device state,
-//! mailboxes, batch sequences, the chat history, the outbox); a new variant goes into its family.
+//! mailboxes, batch sequences, the chat history, the outbox, the seen message ids); a new variant
+//! goes into its family.
 
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use thiserror::Error;
@@ -21,6 +22,7 @@ mod own_device;
 mod own_record;
 mod prekey;
 mod profile_format;
+mod seen_message;
 mod session;
 
 pub use batch_sequence::BatchSequenceError;
@@ -34,6 +36,7 @@ pub use own_device::OwnDeviceError;
 pub use own_record::OwnRecordError;
 pub use prekey::PrekeyError;
 pub use profile_format::ProfileFormatError;
+pub use seen_message::SeenMessageError;
 pub use session::SessionError;
 
 /// Everything the store can fail with.
@@ -87,7 +90,8 @@ pub enum StoreError {
     Io(std::io::ErrorKind),
     /// A generic writer or deleter of the database was given a name in a
     /// namespace that only its own module writes: the sessions table, the chat
-    /// history or the outbox (a deleter: the history and the outbox only).
+    /// history, the outbox, a contact tombstone or the seen message ids (a deleter: every one
+    /// but the sessions table).
     /// Nothing was written or removed. The error carries neither the name nor
     /// the value (ADR 0011 section 2.6).
     #[error("the record name is reserved for a table of the store")]
@@ -130,6 +134,9 @@ pub enum StoreError {
     /// The queued sealed copies, their delivery state and their caps.
     #[error(transparent)]
     Outbox(#[from] OutboxError),
+    /// The ids of the messages this device showed, per sender.
+    #[error(transparent)]
+    SeenMessage(#[from] SeenMessageError),
 }
 
 /// The code of a [`StoreError::BackendFault`] as the end of its text: ` <code>`

@@ -66,6 +66,7 @@ pub mod received_grants;
 mod record_hex;
 pub mod rotation_mark;
 pub mod seen_base_keys;
+pub mod seen_messages;
 pub mod sessions;
 
 // The unit tests build their real password chain with the one fixture the

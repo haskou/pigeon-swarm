@@ -11,6 +11,14 @@
 //! the state the message started. What differs between the two paths is the
 //! guard that opens the transaction, a [`CommitScope`]: a contact swaps the
 //! contact the records make, a sibling asks for its holder again.
+//!
+//! A contact's message also looks its message id up in the seen ids of its
+//! account, inside that transaction (ADR 0021 section 2.6.2, "Seen message
+//! ids (receiver)"). A hit commits the transaction whole (the contact, the
+//! spent prekey, the base key and the session are stored) and is reported in
+//! [`Committed`]; nothing is shown or recorded for it. A stored id that does
+//! not read back rolls the transaction back. A message of a sibling records no
+//! id.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_crypto::session::seen_base_key::SeenBaseKey;
@@ -19,6 +27,7 @@ use pigeon_store::{
     database::Transaction,
     error::{SessionError, StoreError},
     seen_base_keys,
+    seen_messages::{self, Seen},
     sessions::SessionRows,
 };
 
@@ -51,6 +60,15 @@ pub(super) enum CommitScope<'a> {
 }
 
 impl CommitScope<'_> {
+    /// The account whose seen ids the message is looked up in: the sender of a
+    /// contact's message, none for a sibling's.
+    const fn sender_account(&self) -> Option<&AccountId> {
+        match self {
+            Self::Contact { account_id, .. } => Some(*account_id),
+            Self::Own { .. } => None,
+        }
+    }
+
     /// Runs just before the transaction of a contact's message; a gap tests
     /// use to make another handle write the contact. Nothing for a sibling.
     fn before_store(&self) {
@@ -59,6 +77,15 @@ impl CommitScope<'_> {
             Self::Own { .. } => {}
         }
     }
+}
+
+/// What the transaction of step 6 stored and found.
+pub(super) struct Committed {
+    /// The message as the commit opened it.
+    pub(super) outcome: OpenOutcome,
+    /// What the seen ids of the sender hold for the id of its text: `Some` is a
+    /// copy of a text shown before.
+    pub(super) shown: Option<Seen>,
 }
 
 /// Runs between the bind and the commit with the base key the commit will
@@ -103,7 +130,7 @@ impl ProfileInbox<'_> {
         inbox: &mut Inbox,
         scope: &CommitScope<'_>,
         bound: BoundMessage,
-    ) -> Result<OpenOutcome, Failure> {
+    ) -> Result<Committed, Failure> {
         before_commit(bound.fresh_state().as_ref());
         let Some(id) = bound.spent_one_time_prekey() else {
             scope.before_store();
@@ -132,7 +159,7 @@ impl ProfileInbox<'_> {
         scope: &CommitScope<'_>,
         id: u32,
         bound: BoundMessage,
-    ) -> Result<OpenOutcome, ReceiveError> {
+    ) -> Result<Committed, ReceiveError> {
         let profile = self.profile;
         let registration_id = profile.signer.registration_id();
         let device_id = profile.device_id;
@@ -165,9 +192,11 @@ impl ProfileInbox<'_> {
         scope: &CommitScope<'_>,
         bound: BoundMessage,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<OpenOutcome, ReceiveError> {
+    ) -> Result<Committed, ReceiveError> {
         let fresh_state = bound.fresh_state();
+        let named = scope.sender_account().zip(bound.message_id().copied());
         let mut outcome = None;
+        let mut shown = None;
         self.transact_in_scope(scope, |writes| {
             store_fresh_state(writes, fresh_state.as_ref())?;
             outcome = Some(
@@ -175,9 +204,14 @@ impl ProfileInbox<'_> {
                     .commit(&mut SessionRows::new(writes))
                     .map_err(session_commit_error)?,
             );
+            if let Some((account, id)) = &named {
+                shown = seen_messages::lookup_in(writes, account, id)?;
+            }
             also(writes)
         })?;
-        outcome.ok_or(ReceiveError::Contended)
+        outcome
+            .map(|outcome| Committed { outcome, shown })
+            .ok_or(ReceiveError::Contended)
     }
 
     /// Runs `writes` in one transaction behind the guard of `scope`.

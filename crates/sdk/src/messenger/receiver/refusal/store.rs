@@ -18,8 +18,8 @@
 
 use pigeon_store::error::{
     BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
-    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SessionError,
-    StoreError,
+    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SeenMessageError,
+    SessionError, StoreError,
 };
 
 use super::Refusal;
@@ -146,6 +146,13 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | OutboxError::Transition(_)
             | OutboxError::NotAnEnding
             | OutboxError::SequenceExhausted,
+        )
+        // A stored seen id that does not read back is local state, never a blob byte: the blob
+        // stays and opens again once the row is repaired. `SeenMessageNotOwed` is local state too:
+        // only the queue of an acknowledgement meets it, never an open; it is classed retryable
+        // for the sake of an exhaustive match.
+        | StoreError::SeenMessage(
+            SeenMessageError::SeenMessageMalformed | SeenMessageError::SeenMessageNotOwed,
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)

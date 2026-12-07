@@ -147,6 +147,22 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         card: &ContactCard,
         network: &SdkNetworkId,
     ) -> Result<ResendReport, SdkError> {
+        let drained = self.drain_queued(inbox, account, card, network).await;
+        let ended = drained
+            .as_ref()
+            .is_ok_and(|report| report.sent + report.failed + report.dropped > 0);
+        inbox.settle_owed_after_drain(ended).await;
+        drained
+    }
+
+    /// The drain of [`Messenger::resend_queued`], before the owed acknowledgements are tried.
+    async fn drain_queued(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        account: &crate::identifiers::AccountId,
+        card: &ContactCard,
+        network: &SdkNetworkId,
+    ) -> Result<ResendReport, SdkError> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }

@@ -333,7 +333,7 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
 
 /// Sets a total cap of 32 on `bob`, so acknowledgements may take 16 of it,
 /// and queues 16 acknowledgement copies for `carol`: the share is full.
-async fn fill_the_acknowledgement_share(bob: &Party) {
+pub(super) async fn fill_the_acknowledgement_share(bob: &Party) {
     let carol = party("carol", 3).await;
     bob.profile.set_outbox_settings(
         OutboxSettings::new(OutboxValues {

@@ -42,6 +42,7 @@ impl Profile {
             events,
             lists_fetched: _,
             intro_answers: _,
+            seen_sweep: _,
             contact_events,
             vault,
             _lock: lock,

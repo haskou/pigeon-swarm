@@ -11,6 +11,7 @@
 //! [`ProfileOpens`], over `ProfileInbox::open`.
 
 use pigeon_core::{account::Account, payload::BlobSource};
+use pigeon_crypto::account::AccountId;
 
 use crate::profile::{
     AckDue, ProfileInbox, ReceiveError, Received, Replies,
@@ -51,6 +52,13 @@ pub(crate) trait Opens {
     fn take_ack_due(&mut self) -> Option<AckDue> {
         None
     }
+
+    /// The account whose device sent the message the last [`Opens::open`] opened, when that
+    /// message carried a write grant, taken out: `None` otherwise, and for a handler that never
+    /// reports one. The receiver then sends what is owed that account.
+    fn take_granted(&mut self) -> Option<AccountId> {
+        None
+    }
 }
 
 /// The production handler: the inbox of the profile.
@@ -63,6 +71,8 @@ pub(crate) struct ProfileOpens<'profile> {
     answer: Option<IntroAnswer>,
     /// The acknowledgement the last open minted, assigned the same way.
     ack: Option<AckDue>,
+    /// The account of the grant the last open carried, assigned the same way.
+    granted: Option<AccountId>,
 }
 
 impl<'profile> ProfileOpens<'profile> {
@@ -73,6 +83,7 @@ impl<'profile> ProfileOpens<'profile> {
             held: None,
             answer: None,
             ack: None,
+            granted: None,
         }
     }
 }
@@ -87,11 +98,22 @@ impl Opens for ProfileOpens<'_> {
         let opened = self.inbox.open_handing(account, blob, source);
         let (received, held, replies) = match opened {
             Ok((received, held, replies)) => (Ok(received), held, replies),
+            // A copy of a text shown before is refused, and still owed an acknowledgement
+            // when it comes from an accepted correspondent.
+            Err(ReceiveError::AlreadyShown) => (
+                Err(ReceiveError::AlreadyShown),
+                None,
+                Replies {
+                    ack: self.inbox.take_duplicate_ack(),
+                    ..Replies::default()
+                },
+            ),
             Err(error) => (Err(error), None, Replies::default()),
         };
         self.held = held;
         self.answer = replies.answer;
         self.ack = replies.ack;
+        self.granted = replies.granted;
         received
     }
 
@@ -105,5 +127,9 @@ impl Opens for ProfileOpens<'_> {
 
     fn take_ack_due(&mut self) -> Option<AckDue> {
         self.ack.take()
+    }
+
+    fn take_granted(&mut self) -> Option<AccountId> {
+        self.granted.take()
     }
 }

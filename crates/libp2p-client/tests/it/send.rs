@@ -32,6 +32,7 @@ mod delivery_ack;
 mod identity_change;
 pub(crate) mod nodes;
 mod reseal;
+mod seen_message;
 
 const WAIT: Duration = Duration::from_secs(30);
 

@@ -52,6 +52,10 @@ fn a_family_variant_converts_into_the_store_error_that_wraps_it() {
         StoreError::from(OutboxError::CopyInvalid),
         StoreError::Outbox(OutboxError::CopyInvalid)
     );
+    assert_eq!(
+        StoreError::from(SeenMessageError::SeenMessageMalformed),
+        StoreError::SeenMessage(SeenMessageError::SeenMessageMalformed)
+    );
 }
 
 #[test]
@@ -71,6 +75,14 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
     assert_eq!(
         StoreError::History(HistoryError::CursorOutOfRange).to_string(),
         "the history cursor is above the end of the conversation"
+    );
+    assert_eq!(
+        StoreError::SeenMessage(SeenMessageError::SeenMessageMalformed).to_string(),
+        "a seen message record is malformed"
+    );
+    assert_eq!(
+        StoreError::SeenMessage(SeenMessageError::SeenMessageNotOwed).to_string(),
+        "the seen message is not owed an acknowledgement"
     );
 }
 

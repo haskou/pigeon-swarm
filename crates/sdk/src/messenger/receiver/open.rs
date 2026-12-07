@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::{account::Account, payload::BlobSource};
+use pigeon_crypto::account::AccountId;
 use pigeon_platform::error_chain::chain_text;
 
 use super::{
@@ -38,6 +39,7 @@ struct Handed {
     held: Option<Held>,
     answer: Option<IntroAnswer>,
     ack: Option<AckDue>,
+    granted: Option<AccountId>,
 }
 
 /// What one read of a source returned.
@@ -227,6 +229,15 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 self.settle_refusal(source, entry.digest, class);
                 match error {
                     InboxError::Linking(error) => Err(error.into()),
+                    InboxError::Receive(ReceiveError::AlreadyShown) => {
+                        tracing::debug!(?source, "dropped a copy of a message shown before");
+                        // The sender sealed this copy again because no acknowledgement
+                        // reached it: one more, for an accepted correspondent.
+                        if let Some(due) = handed.and_then(|handed| handed.ack) {
+                            Box::pin(self.queue_ack(due)).await;
+                        }
+                        Ok(false)
+                    }
                     InboxError::Receive(error) => {
                         tracing::warn!(?source, ?class, error = %chain_text(&error), "skipped a blob that does not open");
                         Ok(false)
@@ -267,6 +278,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             held: self.opens.take_held(),
             answer: self.opens.take_intro_answer(),
             ack: self.opens.take_ack_due(),
+            granted: self.opens.take_granted(),
         }
     }
 
@@ -284,6 +296,10 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         if let Some(due) = handed.ack {
             // Boxed for the same reason as the answer.
             Box::pin(self.queue_ack(due)).await;
+        }
+        // The grant the open carried is kept now (or dropped): what is owed its sender goes.
+        if let Some(account) = handed.granted {
+            Box::pin(self.settle_owed_acks(Some(&account))).await;
         }
     }
 

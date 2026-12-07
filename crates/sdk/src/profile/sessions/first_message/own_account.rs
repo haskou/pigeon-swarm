@@ -113,8 +113,9 @@ impl ProfileInbox<'_> {
                 Ok((bound, holder))
             },
         )?;
-        let outcome =
-            self.commit_first_message(inbox, &CommitScope::Own { holder: &holder }, bound)?;
+        let outcome = self
+            .commit_first_message(inbox, &CommitScope::Own { holder: &holder }, bound)?
+            .outcome;
         let standing = self.profile.lists_fetched.confirm(&holder);
         Ok(self.received_with_grant(outcome, &holder, standing))
     }

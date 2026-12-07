@@ -27,8 +27,8 @@ use pigeon_crypto::{
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
-    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SessionError,
-    StoreError,
+    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SeenMessageError,
+    SessionError, StoreError,
 };
 
 use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
@@ -54,6 +54,7 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::Contended, RETRYABLE);
     receive_row(&ReceiveError::NoHeldPrekeys, RETRYABLE);
     receive_row(&ReceiveError::PrekeyAlreadySpent, PERMANENT);
+    receive_row(&ReceiveError::AlreadyShown, PERMANENT);
     receive_row(&ReceiveError::NoActiveHolder, PERMANENT);
     receive_row(&ReceiveError::OwnHolderNotKept, PERMANENT);
 }
@@ -249,6 +250,8 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
 /// of `every_store_refusal_is_classed_as_the_holder_table_says`).
 const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::ReservedRecordName,
+    StoreError::SeenMessage(SeenMessageError::SeenMessageMalformed),
+    StoreError::SeenMessage(SeenMessageError::SeenMessageNotOwed),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),

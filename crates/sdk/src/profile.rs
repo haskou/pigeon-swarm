@@ -64,6 +64,7 @@ pub(crate) use self::sessions::device_send::{CopyRoute, QueueCopy, SentRow, Spen
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub(crate) use self::sessions::first_message::Replies;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
+pub(crate) use self::sessions::owed_acks::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
 use self::{
     capability::{DeviceSigner, Vault},
@@ -124,6 +125,9 @@ pub struct Profile {
     /// Bound B1 of the answers to intro messages
     /// (`pigeon_core::inbox::intro_answers`): in memory, shared by every receiver.
     intro_answers: IntroAnswers<SenderDeviceAddress>,
+    /// When the expired seen message ids are swept (`sessions/owed_acks.rs`): in memory, one
+    /// state for every receiver of this open.
+    seen_sweep: SeenSweep,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
     /// The events of the notice of a removed contact device (ADR 0011 section

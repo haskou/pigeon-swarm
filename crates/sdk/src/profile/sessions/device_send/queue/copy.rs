@@ -5,6 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use pigeon_core::outbox::{MessageId, state::Admission};
+use pigeon_crypto::account::AccountId;
 use pigeon_store::{error::StoreError, outbox::Route};
 
 /// Where a queued copy goes: the route the seal was made for.
@@ -106,6 +107,9 @@ pub(crate) struct QueueCopy {
     pub(crate) id: MessageId,
     pub(crate) route: CopyRoute,
     pub(super) line: CopyLine,
+    /// The owed entry of the seen message ids (sender account, message id) that
+    /// the commit of this copy settles: the copy is the acknowledgement it owed.
+    pub(super) settles: Option<(AccountId, MessageId)>,
 }
 
 impl QueueCopy {
@@ -115,6 +119,7 @@ impl QueueCopy {
             id: MessageId::fresh(),
             route,
             line: CopyLine::Fresh(None),
+            settles: None,
         }
     }
 
@@ -124,6 +129,7 @@ impl QueueCopy {
             id: MessageId::fresh(),
             route,
             line: CopyLine::Fresh(Some(row)),
+            settles: None,
         }
     }
 
@@ -133,6 +139,7 @@ impl QueueCopy {
             id,
             route,
             line: CopyLine::Reroute,
+            settles: None,
         }
     }
 
@@ -151,7 +158,15 @@ impl QueueCopy {
                 history_index,
                 sent_ms,
             },
+            settles: None,
         }
+    }
+
+    /// This copy settles the owed entry (`sender`, `id`) of the seen message ids in
+    /// the transaction that queues it.
+    pub(crate) const fn settling(mut self, sender: AccountId, id: MessageId) -> Self {
+        self.settles = Some((sender, id));
+        self
     }
 
     /// The commit of this copy wrote the history row of its send at `index`: the copies of the

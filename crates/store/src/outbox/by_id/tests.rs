@@ -6,7 +6,7 @@
 //! canonical is no copy.
 
 use pigeon_core::outbox::attempt::Attempt;
-use pigeon_core::outbox::state::Trigger;
+use pigeon_core::outbox::state::{Admission, Trigger};
 use pigeon_crypto::mothers;
 
 use super::*;
@@ -33,7 +33,7 @@ fn finished_sent(profile: &Profile, byte: u8) -> String {
     profile
         .database
         .transaction(|transaction| {
-            enqueue_in(transaction, &settings, &address, &copy)?;
+            enqueue_in(transaction, &settings, &address, &copy, Admission::Control)?;
             finish_in(
                 transaction,
                 &settings,
@@ -119,7 +119,7 @@ fn an_awaiting_record_that_is_not_the_canonical_one_of_its_name_is_an_error_in_e
     profile
         .database
         .transaction(|transaction| {
-            enqueue_in(transaction, &settings, &address, &text)?;
+            enqueue_in(transaction, &settings, &address, &text, Admission::Message)?;
             finish_in(
                 transaction,
                 &settings,
@@ -184,7 +184,9 @@ fn a_queued_value_that_is_not_the_copy_of_its_name_is_an_error() {
     let profile = Profile::new();
     profile
         .database
-        .transaction(|transaction| enqueue_in(transaction, &settings, &address, &copy))
+        .transaction(|transaction| {
+            enqueue_in(transaction, &settings, &address, &copy, Admission::Control)
+        })
         .unwrap();
     let name = queued_name(&address, 0, &id(6));
     let good = RawRecords::get(&profile.database, &name)

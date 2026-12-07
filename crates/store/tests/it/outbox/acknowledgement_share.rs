@@ -11,11 +11,11 @@ use pigeon_core::outbox::state::Admission;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
-use pigeon_store::outbox::{QueuedCopy, Route, check_room, enqueue_acknowledgement_in, reseal_in};
+use pigeon_store::outbox::{QueuedCopy, Route, check_room, reseal_in};
 
 use super::support::{
-    NOW, SEED_A, SEED_B, SEED_C, address, awaiting_first, copy, enqueue, id, key, queued_rows,
-    reseal_copy, settings,
+    NOW, SEED_A, SEED_B, SEED_C, address, awaiting_first, copy, enqueue, enqueue_admitted, id, key,
+    queued_rows, reseal_copy, settings,
 };
 use crate::shared::Profile;
 
@@ -35,9 +35,13 @@ fn acknowledge(
     device: &SessionRecordAddress,
     copy_id: MessageId,
 ) -> Result<(), StoreError> {
-    database.transaction(|transaction| {
-        enqueue_acknowledgement_in(transaction, &small(), device, &copy(copy_id, NOW))
-    })
+    enqueue_admitted(
+        database,
+        &small(),
+        device,
+        &copy(copy_id, NOW),
+        Admission::Acknowledgement,
+    )
 }
 
 /// Queues `count` control copies for one device of the account of `SEED_A`.
@@ -130,19 +134,6 @@ fn acknowledgements_to_eight_accepted_accounts_leave_the_users_own_sends_room() 
         32,
         "the whole total cap was reachable"
     );
-}
-
-#[test]
-fn an_acknowledgement_that_is_not_a_control_copy_is_refused() {
-    let profile = Profile::new();
-    let contact = address(SEED_B, 1, key());
-
-    let refused = profile.database.transaction(|transaction| {
-        enqueue_acknowledgement_in(transaction, &small(), &contact, &text(id(2, 0)))
-    });
-
-    assert_eq!(refused, Err(OutboxError::CopyInvalid.into()));
-    assert_eq!(queued_rows(&profile.database), 0);
 }
 
 #[test]

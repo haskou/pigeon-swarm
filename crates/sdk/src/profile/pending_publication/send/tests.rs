@@ -124,7 +124,7 @@ async fn a_send_the_node_answers_confirms_the_batch_in_the_ledger() {
 }
 
 /// Kills: a finish that stamps 0 (the refusal of the time 0 dropped from
-/// `stamp_seconds`) or that drops the record on a clock it cannot read.
+/// `publication_stamp_seconds`) or that drops the record on a clock it cannot read.
 #[tokio::test]
 async fn a_clock_at_1970_is_refused_at_the_finish_and_the_record_stays() {
     let (scene, pending) = kept();

@@ -7,6 +7,7 @@
 
 use std::{path::Path, sync::Mutex};
 
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::{
     account::AccountId,
@@ -147,6 +148,7 @@ impl Profile {
             timer: environment.timer_handle(),
             rotation_delay: Mutex::new(CoreRotationDelay::default()),
             outbox_settings: Mutex::new(outbox_settings),
+            history_settings: Mutex::new(HistorySettings::default()),
             database,
             events,
             lists_fetched: ListsFetched::default(),

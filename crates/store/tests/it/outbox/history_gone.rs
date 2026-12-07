@@ -3,6 +3,7 @@
 //! the history index restarts at 0, so no live copy may point at a row of a conversation that is
 //! gone. A control copy holds no text and stays.
 
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::outbox::state::{CopyKind, DeliveryState, DropReason, Round};
 use pigeon_store::error::StoreError;
@@ -31,7 +32,15 @@ fn delete(
 fn sent(profile: &Profile, seed: &[u8], text: &[u8]) -> u64 {
     profile
         .database
-        .transaction(|transaction| record_sent(transaction, &account(seed), 5, text))
+        .transaction(|transaction| {
+            record_sent(
+                transaction,
+                &HistorySettings::default(),
+                &account(seed),
+                5,
+                text,
+            )
+        })
         .unwrap()
 }
 

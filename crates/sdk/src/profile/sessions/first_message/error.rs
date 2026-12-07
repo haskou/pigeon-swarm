@@ -6,7 +6,7 @@
 //! blob can never open or is kept for the next read, is decided in
 //! `messenger/receiver/refusal.rs`, which matches every variant.
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{error::CoreError, seen_messages::SenderTimeRefusal};
 use pigeon_crypto::session::record::SessionRecordError;
 use pigeon_store::error::{ContactError, PrekeyError, SessionError, StoreError};
 
@@ -60,6 +60,17 @@ pub enum ReceiveError {
     /// done. The id of a text never leaves this error.
     #[error("the message was shown already")]
     AlreadyShown,
+    /// The message was opened and its ratchet step stored, and the sender time of its text is
+    /// above the clock of this device plus the ahead limit: the text is not shown, and nothing
+    /// else is stored or acknowledged. The sender time never leaves this error.
+    #[error("the sender time of the message is ahead of this device")]
+    SenderTimeAhead,
+    /// The message was opened and its ratchet step stored, and its id is not in the seen ids but
+    /// its sender time is at or below the eviction watermark of its sender or the floor: the
+    /// text may have been shown before and is not shown again, nothing else is stored or
+    /// acknowledged. The sender time never leaves this error.
+    #[error("the message is at or below the eviction watermark of its sender")]
+    AtOrBelowWatermark,
     /// The envelope carries the own classical identity key and a `pq_key_hash`
     /// claim that is not the own one, so it names another account (spec section
     /// 3.11.3 step 1). Refused before any decrypt: no prekey read or spent,
@@ -67,6 +78,15 @@ pub enum ReceiveError {
     /// on it would be a forgeable alarm.
     #[error("the envelope has the own identity key and the claim of another account")]
     OwnKeyForeignClaim,
+}
+
+impl From<SenderTimeRefusal> for ReceiveError {
+    fn from(refusal: SenderTimeRefusal) -> Self {
+        match refusal {
+            SenderTimeRefusal::SenderTimeAhead => Self::SenderTimeAhead,
+            SenderTimeRefusal::AtOrBelowWatermark => Self::AtOrBelowWatermark,
+        }
+    }
 }
 
 from_lower!(ReceiveError {

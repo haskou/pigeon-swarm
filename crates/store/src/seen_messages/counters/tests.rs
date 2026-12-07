@@ -5,10 +5,12 @@ use pigeon_crypto::account::ACCOUNT_ID_LEN;
 
 use super::*;
 use crate::database::Database;
-use crate::seen_messages::{insert_in, lookup_bytes};
+use crate::seen_messages::{Insert, insert_in, lookup_bytes, tests::times};
 
 const ACCOUNT: AccountBytes = [0x0A; ACCOUNT_ID_LEN];
 const OTHER: AccountBytes = [0x0B; ACCOUNT_ID_LEN];
+/// The clock of a test that does not look at it, in unix milliseconds.
+const NOW_MS: u64 = 1_000_000;
 
 fn database() -> (tempfile::TempDir, Database) {
     let (_, key, _) = crate::test_fixture::real_keys("seen counters unit test password");
@@ -24,18 +26,26 @@ fn id(number: u16) -> MessageId {
 }
 
 fn add(database: &Database, account: &AccountBytes, number: u16) {
-    let value = record::encode_shown(100 + u64::from(number));
+    let times = times(100 + u64::from(number));
+    let value = record::encode_shown(times);
     let added = database
         .transaction(|transaction| {
-            insert_in(transaction, account, &id(number), Form::Shown, &value)
+            insert_in(
+                transaction,
+                account,
+                &id(number),
+                Form::Shown,
+                (&value, times.sender_time_ms),
+                NOW_MS,
+            )
         })
         .expect("insert");
-    assert!(added);
+    assert_eq!(added, Insert::Added);
 }
 
 fn counts(database: &Database, account: &AccountBytes) -> Counts {
     database
-        .transaction(|transaction| read_in(transaction, account))
+        .transaction(|transaction| read_in(transaction, account, NOW_MS))
         .expect("counts")
 }
 
@@ -177,7 +187,9 @@ fn a_count_that_the_rows_do_not_back_is_corrected_by_the_rebuild() {
     let (_directory, database) = database();
     add(&database, &ACCOUNT, 1);
     RawRecords::put(&database, &names::counter_name(&OTHER), &[0x01, 0, 5]).expect("plant");
-    database.transaction(rebuild_in).expect("rebuild");
+    database
+        .transaction(|transaction| rebuild_in(transaction, NOW_MS))
+        .expect("rebuild");
     assert_eq!(count_value(&database, &names::counter_name(&OTHER)), None);
     assert_eq!(
         counts(&database, &ACCOUNT),
@@ -195,8 +207,10 @@ fn a_rebuild_deletes_a_row_that_is_not_exactly_what_the_writer_writes() {
     let bad_value = names::entry_name(Form::Shown, &ACCOUNT, &id(2));
     RawRecords::put(&database, &bad_value, &[0x01, 0]).expect("plant");
     let bad_name = format!("{}x", names::entry_name(Form::Shown, &ACCOUNT, &id(3)));
-    RawRecords::put(&database, &bad_name, &record::encode_shown(5)).expect("plant");
-    database.transaction(rebuild_in).expect("rebuild");
+    RawRecords::put(&database, &bad_name, &record::encode_shown(times(5))).expect("plant");
+    database
+        .transaction(|transaction| rebuild_in(transaction, NOW_MS))
+        .expect("rebuild");
     assert_eq!(count_value(&database, &bad_value), None);
     assert_eq!(count_value(&database, &bad_name), None);
     assert_eq!(
@@ -217,7 +231,7 @@ fn forgetting_takes_deleted_entries_off_both_counts_and_removes_a_count_that_rea
     database
         .transaction(|transaction| {
             RawRecords::delete(transaction, &names::entry_name(Form::Shown, &OTHER, &id(3)))?;
-            forget_in(transaction, &[(OTHER, 1)])
+            forget_in(transaction, &[(OTHER, 1)], NOW_MS)
         })
         .expect("forget");
     assert_eq!(count_value(&database, &names::counter_name(&OTHER)), None);
@@ -235,7 +249,7 @@ fn forgetting_more_than_a_count_holds_rebuilds_it() {
     let (_directory, database) = database();
     add(&database, &ACCOUNT, 1);
     database
-        .transaction(|transaction| forget_in(transaction, &[(ACCOUNT, 4)]))
+        .transaction(|transaction| forget_in(transaction, &[(ACCOUNT, 4)], NOW_MS))
         .expect("forget");
     assert_eq!(
         counts(&database, &ACCOUNT),
@@ -263,7 +277,7 @@ fn forgetting_nothing_touches_nothing() {
     let (_directory, database) = database();
     let damaged = plant_damaged_row(&database);
     database
-        .transaction(|transaction| forget_in(transaction, &[(ACCOUNT, 0)]))
+        .transaction(|transaction| forget_in(transaction, &[(ACCOUNT, 0)], NOW_MS))
         .expect("forget");
     assert_eq!(count_value(&database, names::TOTAL_NAME), None);
     assert!(
@@ -285,7 +299,7 @@ fn forgetting_what_the_counts_hold_is_a_subtraction_and_never_a_rebuild() {
                 transaction,
                 &names::entry_name(Form::Shown, &ACCOUNT, &id(3)),
             )?;
-            forget_in(transaction, &[(ACCOUNT, 1)])
+            forget_in(transaction, &[(ACCOUNT, 1)], NOW_MS)
         })
         .expect("forget");
     assert_eq!(
@@ -312,7 +326,7 @@ fn forgetting_every_entry_removes_both_counts_without_a_rebuild() {
                     &names::entry_name(Form::Shown, &ACCOUNT, &id(number)),
                 )?;
             }
-            forget_in(transaction, &[(ACCOUNT, 2)])
+            forget_in(transaction, &[(ACCOUNT, 2)], NOW_MS)
         })
         .expect("forget");
     assert_eq!(count_value(&database, &names::counter_name(&ACCOUNT)), None);
@@ -342,7 +356,7 @@ fn forgetting_more_than_the_total_holds_rebuilds_it() {
                     &names::entry_name(Form::Shown, &ACCOUNT, &id(number)),
                 )?;
             }
-            forget_in(transaction, &[(ACCOUNT, 2)])
+            forget_in(transaction, &[(ACCOUNT, 2)], NOW_MS)
         })
         .expect("forget");
     assert_eq!(count_value(&database, names::TOTAL_NAME), None);
@@ -373,10 +387,10 @@ fn a_rebuild_counts_an_account_at_the_cap_of_one_sender_at_most() {
                 RawRecords::put(
                     transaction,
                     &names::entry_name(Form::Shown, &ACCOUNT, &id(number)),
-                    &record::encode_shown(1),
+                    &record::encode_shown(times(1)),
                 )?;
             }
-            rebuild_in(transaction)
+            rebuild_in(transaction, NOW_MS)
         })
         .expect("rebuild");
     assert_eq!(

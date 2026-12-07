@@ -14,16 +14,15 @@ use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_core::{account::Account, inbox::OpenOutcome, payload::BlobSource};
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::seen_messages::Seen;
 use zeroize::Zeroizing;
 
-use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
+use super::gate::{AnswerNode, GrantSource, Held, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
     profile::{
         AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch,
         pending_publication::Attempt,
-        sessions::owed_acks::{IdState, ShownId},
+        sessions::owed_acks::{Found, IdState, ShownId},
     },
 };
 
@@ -188,25 +187,32 @@ impl Profile {
         source: &GrantSource<'_>,
         from: BlobSource,
         standing: Option<ConfirmedSender<SpentListFetch>>,
-    ) -> Result<(Received, Option<HeldGrant>, Replies), AlreadyShown> {
+    ) -> Result<(Received, Replies), AlreadyShown> {
         let grant = opened.take_write_grant();
         let provenance = opened.provenance();
         let acked = opened.delivery_ack().copied();
         let id = opened.message_id().copied();
+        let sent_ms = opened.sender_time_ms();
         note_sender_time(&opened);
         let due = AckDue::minted(self, source.sender, id.as_ref());
-        let entry = id.map(|id| ShownId::new(source.sender, id, due.is_some()));
+        let entry = id
+            .zip(sent_ms)
+            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms));
         let (received, state) = match self.recorded(Received::of(opened, standing), entry.as_ref())
         {
             Ok(recorded) => recorded,
-            Err(seen) => {
+            Err(found) => {
                 return Err(AlreadyShown {
-                    ack: AckDue::again(self, source.sender, id.as_ref(), &seen),
+                    ack: found
+                        .entry()
+                        .and_then(|seen| AckDue::again(self, source.sender, id.as_ref(), seen)),
                 });
             }
         };
         let granted = grant.is_some().then(|| *source.sender.account_id());
-        let held = grant.and_then(|grant| self.receive_grant(provenance, source, grant));
+        let held = grant
+            .and_then(|grant| self.receive_grant(provenance, source, grant))
+            .map(Held::Correspondent);
         if let Some(acked) = acked
             && let Err(error) = self.acknowledge_copy(source.sender, &acked)
         {
@@ -218,13 +224,14 @@ impl Profile {
             );
         }
         let replies = Replies {
+            held,
             answer: IntroAnswer::minted(self, source.sender, from),
             // A text whose id could not be recorded has no entry to settle: it is shown and
             // not acknowledged.
             ack: due.filter(|_| state == IdState::Recorded),
             granted,
         };
-        Ok((received, held, replies))
+        Ok((received, replies))
     }
 
     /// `received` with its history row written when it is a message of a
@@ -235,19 +242,19 @@ impl Profile {
         &self,
         received: Received,
         id: Option<&ShownId<'_>>,
-    ) -> Result<(Received, IdState), Seen> {
+    ) -> Result<(Received, IdState), Found> {
         match received {
             Received::Message(text, sender, _) => {
                 let written = self.record_received_text(&sender, &text, id);
                 match written.id {
-                    IdState::Present(seen) => Err(seen),
+                    IdState::Present(found) => Err(found),
                     state @ (IdState::Unnamed | IdState::Recorded | IdState::Unrecorded) => {
                         Ok((Received::Message(text, sender, written.history), state))
                     }
                 }
             }
             Received::Unconfirmed(text) => match self.record_shown_id(id) {
-                IdState::Present(seen) => Err(seen),
+                IdState::Present(found) => Err(found),
                 state @ (IdState::Unnamed | IdState::Recorded | IdState::Unrecorded) => {
                     Ok((Received::Unconfirmed(text), state))
                 }

@@ -3,20 +3,20 @@
 //!
 //! [`enqueue_in`] runs inside the transaction that seals the copy, so the
 //! ratchet step and the copy commit together or not at all; it checks the caps
-//! again there, and a refusal rolls the transaction back. An acknowledgement
-//! copy goes through [`enqueue_acknowledgement_in`], which takes only the
-//! acknowledgement share of the total cap. [`check_room`] is the cheap check
-//! before the seal: names only, and for a message copy the awaiting caps too.
-//! Each copy gets the next sequence of its address, and [`head_of_line`] reads
-//! the one with the lowest sequence, never the target from a name. A row that
-//! is not the canonical copy of its name is never returned: it is deleted, in a
-//! transaction of its own, so it cannot hold cap space for ever.
+//! of its admission again there, and a refusal rolls the transaction back. An
+//! acknowledgement copy takes only the acknowledgement share of the total cap.
+//! [`check_room`] is the cheap check before the seal: names only, and for a
+//! message copy the awaiting caps too. Each copy gets the next sequence of its
+//! address, and [`head_of_line`] reads the one with the lowest sequence, never
+//! the target from a name. A row that is not the canonical copy of its name is
+//! never returned: it is deleted, in a transaction of its own, so it cannot
+//! hold cap space for ever.
 
 use std::collections::BTreeSet;
 
 use pigeon_core::outbox::{
     settings::OutboxSettings,
-    state::{Admission, CopyKind, Trigger, transition},
+    state::{Admission, Trigger, transition},
 };
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::SessionRecordAddress;
@@ -74,71 +74,37 @@ fn check_admission(
     }
 }
 
-/// Queues `copy`, a copy of the user's own send (a text or a grant-only
-/// answer, by its attempt), for `address` inside the transaction of the seal,
-/// at the next sequence of the address: one above the largest queued one, or
-/// 0. The message id must be free of a queued copy (at any sequence), of an
-/// awaiting record and of a finished record: a copy never returns to the
-/// queue.
+/// Queues `copy`, a new copy of the user's own send (a text, a grant-only
+/// answer or an acknowledgement, by its attempt and `admission`), for `address`
+/// inside the transaction of the seal, at the next sequence of the address: one
+/// above the largest queued one, or 0. The message id must be free of a queued
+/// copy (at any sequence), of an awaiting record and of a finished record: a
+/// copy never returns to the queue.
 ///
-/// The caps are checked again here, against the rows of this transaction (the
-/// awaiting caps for a message copy); a refusal returns an error the caller
-/// propagates, which rolls the transaction back (no copy, no moved ratchet).
+/// A pair of `admission` and kind that [`Admission::admits_new_copy`] refuses is
+/// refused before any row is read, and nothing is written. The caps of
+/// `admission` are checked again here, against the rows of this transaction; a
+/// refusal returns an error the caller propagates, which rolls the transaction
+/// back (no copy, no moved ratchet).
 ///
 /// # Errors
+/// [`OutboxError::CopyInvalid`] for a pair `admission` does not admit;
 /// [`OutboxError::Transition`] when a queued copy, an awaiting record or a
 /// finished record has the id; [`OutboxError::OutboxFull`];
 /// [`OutboxError::SequenceExhausted`] when the address already holds a copy at
 /// `u64::MAX`; [`OutboxError::RecordMalformed`] for a queued value, an awaiting
 /// record or a finished record of that id that does not read;
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub fn enqueue_in(
-    transaction: &Transaction<'_>,
-    settings: &OutboxSettings,
-    address: &SessionRecordAddress,
-    copy: &QueuedCopy,
-) -> Result<(), StoreError> {
-    let admission = match copy.attempt().kind() {
-        CopyKind::Control => Admission::Control,
-        CopyKind::Message(_) => Admission::Message,
-    };
-    enqueue_admitted(transaction, settings, address, copy, admission)
-}
-
-/// [`enqueue_in`] for an acknowledgement copy, which takes only the
-/// acknowledgement share of the total cap ([`check_room`]).
-///
-/// # Errors
-/// As [`enqueue_in`]; [`OutboxError::CopyInvalid`] for a copy that is not a
-/// control copy.
-pub fn enqueue_acknowledgement_in(
-    transaction: &Transaction<'_>,
-    settings: &OutboxSettings,
-    address: &SessionRecordAddress,
-    copy: &QueuedCopy,
-) -> Result<(), StoreError> {
-    if copy.attempt().kind() != CopyKind::Control {
-        return Err(OutboxError::CopyInvalid.into());
-    }
-    enqueue_admitted(
-        transaction,
-        settings,
-        address,
-        copy,
-        Admission::Acknowledgement,
-    )
-}
-
-/// The write of a new queued copy, under the caps of `admission`: the table must allow a seal of
-/// the kind of `copy` over what the store holds for its id.
-fn enqueue_admitted(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
     copy: &QueuedCopy,
     admission: Admission,
 ) -> Result<(), StoreError> {
+    if !admission.admits_new_copy(copy.attempt().kind()) {
+        return Err(OutboxError::CopyInvalid.into());
+    }
     let rows = read_address_rows(transaction, address)?;
     let existing = state_of(transaction, &rows, address, copy.id())?;
     transition(existing, Trigger::Sealed(copy.attempt().kind())).map_err(OutboxError::from)?;

@@ -23,13 +23,12 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::received_grants::ReceivedGrant;
+use pigeon_store::{outbox::Route, received_grants::ReceivedGrant};
 
 use super::{
-    CardNodes, Content, Delivery, DeviceUnreachable, Origin, Target,
+    CardNodes, Content, Delivery, DeviceUnreachable, Target,
     answers::{IntroQueueAnswer, PutOutcome},
     copies::MessageId,
-    outbox::{Ahead, peer_id_bytes},
 };
 use crate::{
     directory::DirectoryClient,
@@ -41,6 +40,12 @@ use crate::{
     profile::{CopyRoute, QueueCopy},
     size_class::SizeClass,
 };
+
+/// The copies a new message queues behind: the device they are for and the route of the first.
+pub(super) struct Ahead<'a> {
+    pub(super) device: &'a RemoteDevice,
+    pub(super) route: &'a Route,
+}
 
 /// What the route of one device did: its outcome, and the copy it left in the outbox, if it queued
 /// one: the live copy while it is queued, else the one a node took or that ended.
@@ -170,7 +175,6 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             device_id,
             network,
             content: Content::GrantOnly,
-            origin: Origin::Send(None),
         };
         let device = self.active_holder(&target)?;
         let sealed = PutBlob::<<C as DirectoryConnector>::Node>::Sealed(blob);
@@ -352,7 +356,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .and_then(|trail| trail.id);
         // A new seal of a copy that an earlier node refused for good ended it: no other node
         // gets a seal of it.
-        if matches!(target.origin, Origin::Reseal { .. })
+        if matches!(target.content, Content::Reseal { .. })
             && trail
                 .as_deref()
                 .is_some_and(|trail| trail.id.is_some() && !trail.queued)
@@ -361,7 +365,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
         let queue = match trail {
             Some(_) => {
-                let Some(custodian) = peer_id_bytes(address) else {
+                let Some(custodian) = CardNodes::peer_id_bytes(address) else {
                     return Ok(IntroSent::Unsealed(SdkError::NoNodeAddress));
                 };
                 let route = CopyRoute::Intro { custodian };
@@ -452,15 +456,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             peer,
             device_id,
             network,
-            content,
-            ..
+            ref content,
         } = *target;
         let device_id = SdkDeviceId::from_crypto(device_id);
         let network = &SdkNetworkId::from_proto(network.clone());
-        match content {
-            Content::Text(text) => {
-                // A text target always has its send time; none would mean no timestamp can be made.
-                let sent_ms = target.sent_ms().ok_or(SdkError::ClockUnusable)?;
+        match content.text_sent() {
+            Some((text, sent_ms)) => {
                 self.profile
                     .seal_for_device(
                         &self.account,
@@ -476,7 +477,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     )
                     .await
             }
-            Content::GrantOnly => {
+            None => {
                 self.profile
                     .seal_grant_only_for_device(
                         &self.account,

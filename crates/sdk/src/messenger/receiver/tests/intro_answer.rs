@@ -61,8 +61,8 @@ use crate::{
     peer::fetch_verified_bundle,
     port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
-        Profile, ReceiveError, Received,
-        devices::grants::gate::{Held, IntroAnswer, delete_session_row, session_row},
+        Profile, ReceiveError, Received, Replies,
+        devices::grants::gate::{IntroAnswer, delete_session_row, session_row},
         test_hook,
     },
     scripted::MemoryDirectory,
@@ -484,14 +484,15 @@ impl Opens for Handing<'_> {
         opened
     }
 
-    fn take_held(&mut self) -> Option<Held> {
-        self.inner.take_held()
-    }
-
-    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
+    fn take_replies(&mut self) -> Replies {
         self.asked.set(self.asked.get() + 1);
         (self.before.borrow_mut())();
-        std::mem::take(&mut self.opened_from_intro).then(|| IntroAnswer::for_a_test(self.answers))
+        Replies {
+            held: self.inner.take_replies().held,
+            answer: std::mem::take(&mut self.opened_from_intro)
+                .then(|| IntroAnswer::for_a_test(self.answers)),
+            ..Replies::default()
+        }
     }
 }
 
@@ -711,7 +712,7 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
     let account = &scene.bob.account;
 
     let opened = opens.open(account, &scene.first, BlobSource::IntroQueue);
-    let token = opens.take_intro_answer();
+    let token = opens.take_replies().answer;
     assert!(opened.is_ok(), "{opened:?}");
     let token = token.expect(
         "the control: an accepted correspondent's message from the intro queue hands the answer",
@@ -721,9 +722,9 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
         "the answer is for the device the message was opened on"
     );
     let sibling_opened = opens.open(account, &from_sibling, BlobSource::IntroQueue);
-    let sibling_token = opens.take_intro_answer();
+    let sibling_token = opens.take_replies().answer;
     let stranger_opened = opens.open(account, &from_stranger, BlobSource::IntroQueue);
-    let stranger_token = opens.take_intro_answer();
+    let stranger_token = opens.take_replies().answer;
 
     assert!(
         sibling_opened.is_ok(),
@@ -751,7 +752,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
     opens
         .open(account, &scene.first, BlobSource::IntroQueue)
         .unwrap();
-    let control = opens.take_intro_answer();
+    let control = opens.take_replies().answer;
     let later = {
         let handle = scene.alice.profile.device_account().unwrap();
         let (peer, device_id) = (scene.bob.id(), scene.bob.account.device_id());
@@ -775,7 +776,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
     };
 
     let opened = opens.open(account, &later, BlobSource::Mailbox);
-    let token = opens.take_intro_answer();
+    let token = opens.take_replies().answer;
 
     assert!(
         control.is_some(),

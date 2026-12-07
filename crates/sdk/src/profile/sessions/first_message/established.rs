@@ -11,13 +11,13 @@ use pigeon_core::{
     account::Account, inbox::Inbox, inbox::OpenOutcome, send::fetched_lists::ConfirmedSender,
 };
 use pigeon_crypto::{account::AccountId, session::peer::SessionPeer};
-use pigeon_store::{
-    seen_messages::{self, Seen},
-    sessions::SessionRows,
-};
+use pigeon_store::sessions::SessionRows;
 
 use super::{Failure, ProfileInbox, ReceiveError, contention};
-use crate::profile::SpentListFetch;
+use crate::profile::{
+    SpentListFetch,
+    sessions::seen_verdict::{SeenText, SeenVerdict, seen_verdict_in},
+};
 
 /// What the open of an established message came to inside its transaction.
 pub(super) struct Established {
@@ -25,9 +25,8 @@ pub(super) struct Established {
     pub(super) outcome: OpenOutcome,
     /// The holder's confirmation, if a list served in this open gave one.
     pub(super) standing: Option<ConfirmedSender<SpentListFetch>>,
-    /// What the seen ids of the sender hold for the id of its text: `Some` is a copy of a text
-    /// shown before.
-    pub(super) shown: Option<Seen>,
+    /// What the seen ids of the sender say of the id and the sender time of its text.
+    pub(super) verdict: SeenVerdict,
 }
 
 /// The blob an open is given and the queue it came from.
@@ -58,10 +57,11 @@ impl ProfileInbox<'_> {
         Ok((opened.outcome, opened.standing))
     }
 
-    /// [`ProfileInbox::open_established_with`] that also looks the id of the text up in the seen
-    /// ids of `shown_by`, inside the transaction of the ratchet step and after the message
-    /// opened. A hit commits the step unchanged and is returned, never acted on here; a stored id
-    /// that does not read back rolls the step back.
+    /// [`ProfileInbox::open_established_with`] that also gives the verdict of the seen ids of
+    /// `shown_by` on the id and the sender time of the text (`seen_verdict.rs`), inside the
+    /// transaction of the ratchet step and after the message opened. A hit or a refusal commits
+    /// the step unchanged and is returned, never acted on here; a stored record that does not
+    /// read back rolls the step back.
     pub(super) fn open_established_checking(
         &self,
         inbox: &Inbox,
@@ -71,7 +71,7 @@ impl ProfileInbox<'_> {
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
         shown_by: Option<&AccountId>,
     ) -> Result<Established, Failure> {
-        let (outcome, shown) = self
+        let (outcome, verdict) = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {
                 in_transaction()?;
@@ -82,20 +82,26 @@ impl ProfileInbox<'_> {
                     &mut SessionRows::new(transaction),
                     arrival.source,
                 )?;
-                let shown = match (shown_by, outcome.message_id()) {
-                    (Some(account), Some(id)) => {
-                        seen_messages::lookup_in(transaction, account, id)?
+                let verdict = match (shown_by, outcome.message_id(), outcome.sender_time_ms()) {
+                    (Some(account), Some(id), Some(sender_time_ms)) => {
+                        let text = SeenText {
+                            account,
+                            id,
+                            sender_time_ms,
+                            now_ms: self.profile.verdict_clock_ms()?,
+                        };
+                        seen_verdict_in(transaction, &text)?
                     }
-                    _ => None,
+                    _ => SeenVerdict::Unseen,
                 };
-                Ok((outcome, shown))
+                Ok((outcome, verdict))
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;
         let standing = self.profile.lists_fetched.confirm(sender.device());
         Ok(Established {
             outcome,
             standing,
-            shown,
+            verdict,
         })
     }
 }

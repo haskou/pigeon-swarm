@@ -113,11 +113,72 @@ impl SendReport {
     }
 }
 
+/// What one [`Messenger::resend_queued`] did, in counts only: it names no
+/// account, device, message or network.
+///
+/// [`Messenger::resend_queued`]: crate::Messenger::resend_queued
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResendReport {
+    pub(super) sent: usize,
+    pub(super) still_queued: usize,
+    pub(super) failed: usize,
+    pub(super) dropped: usize,
+    pub(super) undecided: usize,
+}
+
+impl ResendReport {
+    /// The copies a node took in this run, a copy sealed again included.
+    #[must_use]
+    pub const fn sent(&self) -> usize {
+        self.sent
+    }
+
+    /// The copies of the devices this run tried that are still queued: a node
+    /// did not answer, a grant is missing, or an earlier copy of the device is.
+    #[must_use]
+    pub const fn still_queued(&self) -> usize {
+        self.still_queued
+    }
+
+    /// The copies that ended as `Failed` in this run: past their age limit at
+    /// its start (every address of the account, before any node is asked),
+    /// refused for good by the node they were bound to, or sent and never
+    /// acknowledged (the re-sealed round, or a re-seal that found no queued
+    /// room). A copy that crossed its age limit while the run was sending ends
+    /// too and shows in `outbox_state`, but is not counted here.
+    #[must_use]
+    pub const fn failed(&self) -> usize {
+        self.failed
+    }
+
+    /// The copies this run itself ended as `Dropped`: their device has no
+    /// active holder in the list this run fetched, their account is no contact,
+    /// or the text they carry is gone from the chat history. The copies of a
+    /// key that the fetched list shows revoked are dropped inside the store of
+    /// that list, before the run counts, and are not counted here
+    /// ([`Messenger::outbox_state`] reads them).
+    ///
+    /// [`Messenger::outbox_state`]: crate::Messenger::outbox_state
+    #[must_use]
+    pub const fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    /// The copies awaiting their acknowledgement whose end this run could not
+    /// decide because the store could not say whether the contact ever granted
+    /// this device a write grant. They stay awaiting and the next run reads
+    /// again.
+    #[must_use]
+    pub const fn undecided(&self) -> usize {
+        self.undecided
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
-    use super::{Delivery, DeviceUnreachable, SendReport};
+    use super::{Delivery, DeviceUnreachable, ResendReport, SendReport};
     use crate::{error::SdkError, identifiers::DeviceId};
 
     #[test]
@@ -155,5 +216,20 @@ mod tests {
     fn the_report_carries_the_warning_of_the_gate() {
         assert!(SendReport::new(Vec::new(), Vec::new(), true).identity_changed());
         assert!(!SendReport::new(Vec::new(), Vec::new(), false).identity_changed());
+    }
+
+    #[test]
+    fn a_fresh_report_counts_nothing() {
+        let report = ResendReport::default();
+
+        assert_eq!(
+            (
+                report.sent(),
+                report.still_queued(),
+                report.failed(),
+                report.dropped()
+            ),
+            (0, 0, 0, 0)
+        );
     }
 }

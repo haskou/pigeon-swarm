@@ -78,7 +78,7 @@ pub(super) async fn transmit<N: DirectoryNode>(
         Ok(receipt) => {
             let rejected = rejected_ids(receipt.stored, receipt.rejected, &ids)
                 .ok_or(RefillError::ReceiptInvalid)?;
-            let now = profile.custody_time();
+            let now = profile.stamp_seconds();
             profile.settle(|state| {
                 state.apply_answer(&Answer {
                     peer_id: node_peer_id,
@@ -121,7 +121,7 @@ impl Profile {
     /// Applies a refusal or a `STALE` answer to a kept batch at the time of the
     /// profile's clock; whether it answered the first request of the signer.
     fn refuse_batch(&self, refusal: &Refusal<'_>) -> Result<bool, RefillError> {
-        let now = self.custody_time();
+        let now = self.stamp_seconds();
         let first_request = Cell::new(false);
         self.settle(|state| first_request.set(state.refuse(refusal, now)))?;
         Ok(first_request.get())
@@ -142,7 +142,7 @@ impl Profile {
         let Some(rejected) = rejected_ids(receipt.stored, receipt.rejected, &ids) else {
             return Ok(());
         };
-        let now = self.custody_time();
+        let now = self.stamp_seconds();
         self.settle(|state| {
             state.apply_answer(&Answer {
                 peer_id: node_peer_id,

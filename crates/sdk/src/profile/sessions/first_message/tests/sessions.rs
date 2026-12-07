@@ -50,6 +50,7 @@ mod own_races;
 mod own_rows;
 mod own_send;
 mod own_support;
+mod request_ack;
 mod reseal;
 mod revoked_receive;
 mod revoked_rows;
@@ -61,6 +62,7 @@ mod seen_messages;
 mod send_conflict;
 mod sender;
 mod sender_time;
+mod watermark;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
 const SEND_READY: u8 = 0x02;

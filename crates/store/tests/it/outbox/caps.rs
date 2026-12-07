@@ -175,6 +175,7 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
             &bytes_for_sixteen,
             &seventeenth,
             &copy_of_len(id(1, 95), NOW, 4016),
+            Admission::Control,
         )
     });
     assert_eq!(refused, Err(full(CapKind::Bytes)));
@@ -198,7 +199,13 @@ fn a_refusal_in_the_transaction_rolls_back_the_writes_beside_it() {
     }
     let refused: Result<(), StoreError> = profile.database.transaction(|transaction| {
         transaction.put_if_absent("beside.the.copy", b"seal")?;
-        enqueue_in(transaction, &small(), &device, &copy(id(1, 99), NOW))
+        enqueue_in(
+            transaction,
+            &small(),
+            &device,
+            &copy(id(1, 99), NOW),
+            Admission::Control,
+        )
     });
     assert_eq!(refused, Err(full(CapKind::Device)));
     assert_eq!(profile.database.get("beside.the.copy").unwrap(), None);

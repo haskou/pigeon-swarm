@@ -24,7 +24,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
-use super::OutboxPacing;
+use super::pacing::OutboxPacing;
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
@@ -115,6 +115,20 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     pacing: Arc<OutboxPacing>,
 }
 
+/// What a [`Receiver`] is made of, named: the profile, account and clock, the
+/// two connections, the mailbox, the directory connection and the waits of the
+/// outbox the messenger shares.
+pub(super) struct ReceiverParts<'profile, N, I> {
+    pub(super) profile: &'profile Profile,
+    pub(super) account: Arc<DeviceAccount>,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) mailbox_node: N,
+    pub(super) intro_node: I,
+    pub(super) mailbox: OwnMailbox,
+    pub(super) directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    pub(super) pacing: Arc<OutboxPacing>,
+}
+
 /// An outcome that waits for the next [`Receiver::poll`], with the source and
 /// the digest of the blob it came from.
 struct Opened {
@@ -150,25 +164,22 @@ enum Read {
 }
 
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
-    /// The receiver of `profile`: its inbox opens the blobs and its one linking
+    /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the profile, account and clock, the two connections, the mailbox, the directory connection and the waits of the outbox the messenger shares"
-    )]
-    pub(super) fn over(
-        profile: &'profile Profile,
-        account: Arc<DeviceAccount>,
-        clock: Arc<dyn Clock>,
-        mailbox_node: N,
-        intro_node: I,
-        mailbox: OwnMailbox,
-        directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
-        pacing: Arc<OutboxPacing>,
-    ) -> Self
+    pub(super) fn over(parts: ReceiverParts<'profile, N, I>) -> Self
     where
         I: OutboundNode,
     {
+        let ReceiverParts {
+            profile,
+            account,
+            clock,
+            mailbox_node,
+            intro_node,
+            mailbox,
+            directory,
+            pacing,
+        } = parts;
         Self {
             mailbox_node,
             intro_node,

@@ -9,7 +9,7 @@ fn every_closed_prefix_is_refused_to_a_writer() {
     for name in [
         "session.v1.x",
         "history.",
-        "history.v1.a.n",
+        "history.v1.n.a",
         "outbox.q.v1.x",
         "contact.tombstone.v1.x",
     ] {
@@ -25,7 +25,7 @@ fn every_closed_prefix_is_refused_to_a_writer() {
 fn the_history_the_outbox_and_the_tombstones_are_refused_to_a_deleter_and_the_sessions_are_not() {
     for name in [
         "history.",
-        "history.v1.a.n",
+        "history.v1.n.a",
         "outbox.",
         "outbox.t.v1.x",
         "contact.tombstone.v1.x",

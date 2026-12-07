@@ -4,7 +4,8 @@
 //! accepted correspondent with an acknowledgement-only message, held back by
 //! the jittered first delay of the outbox and sent by its drain into the
 //! sender's mailbox; the sender's copy then reads as acknowledged. A message
-//! request gets no acknowledgement before it is accepted.
+//! request gets no acknowledgement before it is accepted and its sender's grant arrived
+//! (`request_ack.rs` follows that chain from the request on).
 
 use std::{
     sync::{
@@ -63,9 +64,9 @@ async fn a_text_is_acknowledged_after_the_first_delay_and_reads_as_acknowledged(
         Arc::clone(&bobs_clock) as Arc<dyn Clock>,
     )
     .await;
-    // Alice's first text was a message request: Bob read it before he accepted
-    // her, so it gets no acknowledgement (the drain below sends one copy only).
-    bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
+    // Alice's first text was a message request: Bob read it before he accepted her, so it was
+    // acknowledged only once he accepted her and her grant reached him.
+    let request = bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
 
     let second = alice_device.send(&bob_device.card, b"second").await;
     assert_eq!(second.devices(), &[(bob.device, Delivery::Put)]);
@@ -76,7 +77,7 @@ async fn a_text_is_acknowledged_after_the_first_delay_and_reads_as_acknowledged(
     );
     assert_eq!(bob_device.next_message().await, b"second");
 
-    // The acknowledgement is queued and waits the first delay.
+    // The acknowledgements are queued and wait the first delay.
     let early = bob_device
         .messenger
         .resend_queued(
@@ -101,13 +102,16 @@ async fn a_text_is_acknowledged_after_the_first_delay_and_reads_as_acknowledged(
         .unwrap();
     assert_eq!(
         due.sent(),
-        1,
-        "one acknowledgement-only copy: the text, not the message request"
+        2,
+        "two acknowledgement-only copies: the text and the message request"
     );
 
     alice_device.next_control().await;
-    assert_eq!(
-        alice_device.messenger.outbox_state(&id).unwrap(),
-        Some(DeliveryState::Acknowledged)
-    );
+    alice_device.next_control().await;
+    for id in [id, request] {
+        assert_eq!(
+            alice_device.messenger.outbox_state(&id).unwrap(),
+            Some(DeliveryState::Acknowledged)
+        );
+    }
 }

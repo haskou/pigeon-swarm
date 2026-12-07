@@ -2,12 +2,16 @@
 //! The record names of one conversation: lower-case hex of fixed width, so one
 //! message has one name and the names of a conversation sort by index.
 //!
-//! `history.v1.<account hex>.m.<index hex>` is one message and
-//! `history.v1.<account hex>.n` is its counter. The names are computed from the
-//! account and the index and compared with what a read returns, never parsed
-//! back, so a row under another spelling is not a message of the conversation.
+//! `history.v1.<account hex>.m.<index hex>` is one message,
+//! `history.v1.n.<account hex>` is the counter of its conversation and
+//! `history.v1.total` is the total of the profile. The counters sit under one
+//! prefix that no message name can share (`n` is not a hex digit), so the total
+//! is rebuilt from one range read. The names are computed from the account and
+//! the index and compared with what a read returns, never parsed back, so a row
+//! under another spelling is not a message of the conversation.
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::hex;
 
 use super::NAME_PREFIX;
 use crate::contacts::account_hex;
@@ -22,15 +26,24 @@ pub(super) fn message_name(account: &AccountId, index: u64) -> String {
     format!("{}m.{index:016x}", conversation_prefix(account))
 }
 
-/// The name of the counter of the conversation: the index the next message
-/// takes.
-pub(super) fn counter_name(account: &AccountId) -> String {
-    format!("{}n", conversation_prefix(account))
+/// The start of every counter name: one record per conversation, read as one
+/// range when the total is rebuilt.
+pub(super) const COUNTER_PREFIX: &str = "history.v1.n.";
+
+/// The name of the counter of the conversation with the account of `account` bytes: its rows
+/// and their value bytes. A read may name the account by the bytes a contact card claims (the
+/// pre-check of a send); a write always has the `AccountId` its send proved.
+pub(super) fn counter_name(account: &[u8; ACCOUNT_ID_LEN]) -> String {
+    format!("{COUNTER_PREFIX}{}", hex::encode(account))
 }
+
+/// The name of the total of the profile: the rows and value bytes of every
+/// conversation.
+pub(super) const TOTAL_NAME: &str = "history.v1.total";
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::{hex, mothers};
+    use pigeon_crypto::mothers;
 
     use super::*;
 
@@ -52,10 +65,18 @@ mod tests {
                 hex::encode(account.as_bytes())
             )
         );
+    }
+
+    #[test]
+    fn the_counter_is_one_name_under_the_counter_prefix_and_the_total_is_outside_it() {
+        let account = account_a();
         assert_eq!(
-            counter_name(&account),
-            format!("history.v1.{}.n", hex::encode(account.as_bytes()))
+            counter_name(account.as_bytes()),
+            format!("history.v1.n.{}", hex::encode(account.as_bytes()))
         );
+        assert!(counter_name(account.as_bytes()).starts_with(COUNTER_PREFIX));
+        assert!(!TOTAL_NAME.starts_with(COUNTER_PREFIX));
+        assert_eq!(TOTAL_NAME, "history.v1.total");
     }
 
     #[test]
@@ -77,7 +98,17 @@ mod tests {
         let second = conversation_prefix(&account_b());
         assert_ne!(first, second);
         assert!(!message_name(&account_b(), 0).starts_with(&first));
-        assert!(!counter_name(&account_b()).starts_with(&first));
-        assert!(counter_name(&account_a()).starts_with(&first));
+        assert_ne!(
+            counter_name(account_a().as_bytes()),
+            counter_name(account_b().as_bytes())
+        );
+    }
+
+    #[test]
+    fn no_counter_or_total_name_is_inside_the_prefix_of_a_conversation() {
+        let prefix = conversation_prefix(&account_a());
+        assert!(!counter_name(account_a().as_bytes()).starts_with(&prefix));
+        assert!(!TOTAL_NAME.starts_with(&prefix));
+        assert!(!message_name(&account_a(), 0).starts_with(COUNTER_PREFIX));
     }
 }

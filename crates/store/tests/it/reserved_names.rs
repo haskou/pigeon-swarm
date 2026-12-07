@@ -28,7 +28,8 @@ const NAMESPACES: [Namespace; 4] = [
     Namespace {
         label: "history",
         reserved: &[
-            "history.v1.0000000000000000000000000000000000000000000000000000000000000000.n",
+            "history.v1.n.0000000000000000000000000000000000000000000000000000000000000000",
+            "history.v1.total",
             "history.v1.0000000000000000000000000000000000000000000000000000000000000000.m.0000000000000000",
             "history.",
         ],
@@ -69,6 +70,9 @@ const NAMESPACES: [Namespace; 4] = [
             "seen-message.v1.o.anything",
             "seen-message.v1.n.anything",
             "seen-message.v1.total",
+            "seen-message.v1.w.anything",
+            "seen-message.v1.g",
+            "seen-message.v1.wn",
             "seen-message.",
             "seen-message.future.v9.x",
         ],

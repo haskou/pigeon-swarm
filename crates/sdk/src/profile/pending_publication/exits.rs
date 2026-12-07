@@ -34,9 +34,9 @@ use pigeon_store::error::{PrekeyError, StoreError};
 use super::{
     PendingPublication, PublicationState, first_refusal,
     new_batch::{BatchFor, directory_error},
+    publication_stamp_seconds,
     retired::StoredRetired,
     signed_floor::StoredFloor,
-    stamp_seconds,
 };
 use crate::{
     directory::DirectoryClient,
@@ -99,7 +99,7 @@ where
         return Ok(kept);
     }
     let _ = profile.refuse_sending_when_removed()?;
-    let now = stamp_seconds(reached.clock)?;
+    let now = publication_stamp_seconds(reached.clock)?;
     let first = first_refusal::record_first_refusal(profile, now)?;
     if !first.allows_move_at(now) {
         return Err(ForAnotherNode {

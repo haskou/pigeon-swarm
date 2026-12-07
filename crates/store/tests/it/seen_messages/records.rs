@@ -4,11 +4,11 @@
 
 use pigeon_crypto::hex;
 use pigeon_store::seen_messages::{
-    Seen, insert_shown_in, lookup_in, owe_in, owed_accounts_in, owed_in, owed_row_name, settle_in,
+    Insert, Seen, insert_shown_in, lookup_in, owe_in, owed_in, owed_row_name, settle_in,
     shown_row_name,
 };
 
-use super::support::{account_a, account_b, id, owe, owed, seen, show};
+use super::support::{account_a, account_b, id, owe, owed, seen, show, shown};
 use crate::shared::Profile;
 
 #[test]
@@ -21,9 +21,24 @@ fn an_id_that_was_never_inserted_is_not_seen() {
 fn an_inserted_id_is_seen_with_the_time_it_was_first_seen() {
     let profile = Profile::new();
     assert!(show(&profile.database, &account_a(), 1, 1_234));
+    assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(1_234)));
+}
+
+#[test]
+fn a_lookup_gives_the_first_seen_time_and_the_sender_time_of_either_form() {
+    let profile = Profile::new();
+    assert!(show(&profile.database, &account_a(), 1, 1_234));
+    assert!(owe(&profile.database, &account_a(), 2, 5_678));
+
+    let shown = seen(&profile.database, &account_a(), 1).unwrap();
     assert_eq!(
-        seen(&profile.database, &account_a(), 1),
-        Some(Seen::Shown { first_seen: 1_234 })
+        (shown.first_seen(), shown.sender_time_ms()),
+        (1_234, 1_234_000)
+    );
+    let owed = seen(&profile.database, &account_a(), 2).unwrap();
+    assert_eq!(
+        (owed.first_seen(), owed.sender_time_ms()),
+        (5_678, 5_678_000)
     );
 }
 
@@ -32,10 +47,7 @@ fn a_second_insert_of_an_id_writes_nothing_and_says_so() {
     let profile = Profile::new();
     assert!(show(&profile.database, &account_a(), 1, 10));
     assert!(!show(&profile.database, &account_a(), 1, 99));
-    assert_eq!(
-        seen(&profile.database, &account_a(), 1),
-        Some(Seen::Shown { first_seen: 10 })
-    );
+    assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(10)));
 }
 
 #[test]
@@ -53,10 +65,7 @@ fn the_same_id_from_another_account_is_another_entry() {
     assert!(show(&profile.database, &account_a(), 1, 10));
     assert_eq!(seen(&profile.database, &account_b(), 1), None);
     assert!(show(&profile.database, &account_b(), 1, 20));
-    assert_eq!(
-        seen(&profile.database, &account_a(), 1),
-        Some(Seen::Shown { first_seen: 10 })
-    );
+    assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(10)));
 }
 
 #[test]
@@ -64,7 +73,10 @@ fn a_lookup_sees_the_insert_of_its_own_transaction_and_a_rollback_leaves_nothing
     let profile = Profile::new();
     let rolled_back: Result<(), pigeon_store::error::StoreError> =
         profile.database.transaction(|transaction| {
-            assert!(insert_shown_in(transaction, &account_a(), &id(1), 5)?);
+            assert_eq!(
+                insert_shown_in(transaction, &account_a(), &id(1), 5, 5_000)?,
+                Insert::Added
+            );
             assert!(lookup_in(transaction, &account_a(), &id(1))?.is_some());
             Err(pigeon_store::error::StoreError::ReservedRecordName)
         });
@@ -85,10 +97,7 @@ fn an_owed_entry_remembers_the_device_and_settles_into_a_shown_one_with_the_same
         .transaction(|transaction| settle_in(transaction, &account_a(), &id(1)))
         .unwrap();
     assert!(settled);
-    assert_eq!(
-        seen(&profile.database, &account_a(), 1),
-        Some(Seen::Shown { first_seen: 77 })
-    );
+    assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(77)));
     let again = profile
         .database
         .transaction(|transaction| settle_in(transaction, &account_a(), &id(1)))
@@ -133,7 +142,7 @@ fn a_shown_entry_is_owed_again_with_the_same_time_and_a_missing_one_is_not() {
 }
 
 #[test]
-fn the_owed_entries_of_an_account_are_listed_in_name_order_and_the_accounts_once() {
+fn the_owed_entries_of_an_account_are_listed_in_name_order_and_no_other_accounts() {
     let profile = Profile::new();
     for number in [5, 2, 9] {
         assert!(owe(&profile.database, &account_a(), number, 10));
@@ -142,14 +151,10 @@ fn the_owed_entries_of_an_account_are_listed_in_name_order_and_the_accounts_once
     assert!(show(&profile.database, &account_b(), 2, 10));
     let listed = profile
         .database
-        .transaction(|transaction| owed_in(transaction, &account_a()))
+        .transaction(|transaction| owed_in(transaction, &account_a(), 1_000_000))
         .unwrap();
     let ids: Vec<_> = listed.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, vec![id(2), id(5), id(9)]);
-    let accounts = profile.database.transaction(owed_accounts_in).unwrap();
-    let mut expected = vec![*account_a().as_bytes(), *account_b().as_bytes()];
-    expected.sort_unstable();
-    assert_eq!(accounts, expected);
 }
 
 #[test]
@@ -158,10 +163,7 @@ fn the_entries_are_still_there_after_a_restart() {
     assert!(show(&profile.database, &account_a(), 1, 10));
     assert!(owe(&profile.database, &account_a(), 2, 20));
     profile.restart();
-    assert_eq!(
-        seen(&profile.database, &account_a(), 1),
-        Some(Seen::Shown { first_seen: 10 })
-    );
+    assert_eq!(seen(&profile.database, &account_a(), 1), Some(shown(10)));
     assert_eq!(
         seen(&profile.database, &account_a(), 2),
         Some(Seen::Owed(owed(20)))
@@ -188,7 +190,7 @@ fn the_names_of_the_rows_are_the_family_the_form_the_account_and_the_id_in_fixed
 
 #[test]
 fn the_first_seen_time_of_an_entry_is_the_one_its_form_holds() {
-    assert_eq!(Seen::Shown { first_seen: 77 }.first_seen(), 77);
+    assert_eq!(shown(77).first_seen(), 77);
     assert_eq!(Seen::Owed(owed(88)).first_seen(), 88);
-    assert_ne!(Seen::Shown { first_seen: 77 }.first_seen(), 0);
+    assert_ne!(shown(77).first_seen(), 0);
 }

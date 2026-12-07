@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rules of the set of seen message ids (ADR 0021 section 2.6.2, "Seen message ids
 //! (receiver)"), as pure values: the caps and the lifetime of an entry, which entry a full set
-//! gives up, when an entry has expired and what a duplicate costs. The records and their
-//! transactions live in `pigeon-store`; the clock is injected by the caller.
+//! gives up, when an entry has expired, what a duplicate costs and, in [`watermark`], which copy
+//! of an id that left the set is refused. The records and their transactions live in
+//! `pigeon-store`; the clock is injected by the caller.
 //!
-//! The set is a cache of what this device showed: a cap never refuses a payload, and an entry
-//! that left the set costs at most one more display of that message (residual R of ADR 0021
-//! section 4). The constants are derived values, not settings.
+//! The set is a cache of what this device showed: a cap never refuses a payload. An entry that
+//! left the set raises the eviction watermark of its sender or the floor, and a later copy of its
+//! id is refused by that mark. The constants are derived values, not settings.
 
 use std::time::Duration;
+
+pub mod watermark;
+
+pub use self::watermark::SenderTimeRefusal;
 
 /// The most entries (shown and owed) one sender account holds.
 ///

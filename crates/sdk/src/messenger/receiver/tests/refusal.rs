@@ -9,6 +9,7 @@ use pigeon_core::{
     envelope::EnvelopeError,
     error::CoreError,
     frame::FrameError,
+    history::charge::Scope,
     outbox::{
         settings::CapKind,
         state::{TransitionRefused, Trigger},
@@ -55,6 +56,8 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::NoHeldPrekeys, RETRYABLE);
     receive_row(&ReceiveError::PrekeyAlreadySpent, PERMANENT);
     receive_row(&ReceiveError::AlreadyShown, PERMANENT);
+    receive_row(&ReceiveError::SenderTimeAhead, PERMANENT);
+    receive_row(&ReceiveError::AtOrBelowWatermark, PERMANENT);
     receive_row(&ReceiveError::NoActiveHolder, PERMANENT);
     receive_row(&ReceiveError::OwnHolderNotKept, PERMANENT);
 }
@@ -312,6 +315,8 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::History(HistoryError::HistoryMalformed),
     StoreError::History(HistoryError::CursorOutOfRange),
     StoreError::History(HistoryError::HistoryCounterOverflow),
+    StoreError::History(HistoryError::HistoryFull(Scope::Conversation)),
+    StoreError::History(HistoryError::HistoryFull(Scope::Profile)),
     StoreError::History(HistoryError::PageSizeOutOfRange),
     StoreError::Outbox(OutboxError::OutboxFull(CapKind::Device)),
     StoreError::Outbox(OutboxError::CopyInvalid),

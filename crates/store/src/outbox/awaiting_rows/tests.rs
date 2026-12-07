@@ -6,7 +6,7 @@
 
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{DropReason, Trigger};
+use pigeon_core::outbox::state::{Admission, DropReason, Trigger};
 use pigeon_crypto::mothers;
 use pigeon_crypto::session::record::SessionRecordAddress;
 
@@ -33,7 +33,7 @@ fn awaiting(database: &Database, address: &SessionRecordAddress, byte: u8) {
     let settings = OutboxSettings::default();
     database
         .transaction(|transaction| {
-            enqueue_in(transaction, &settings, address, &copy)?;
+            enqueue_in(transaction, &settings, address, &copy, Admission::Message)?;
             finish_in(
                 transaction,
                 &settings,

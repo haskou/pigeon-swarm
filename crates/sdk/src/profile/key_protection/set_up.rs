@@ -35,8 +35,8 @@ use pigeon_store::{
 use super::{
     super::{Environment, ProfileError},
     clean_up::clean_up_under_lock,
-    plan::{FirstRunChoice, FirstRunTier, first_run_tier},
     staged::{KeyFileTier, NewKeys, create_staged},
+    tier::{FirstRunChoice, ResolvedTier, first_run_tier},
 };
 
 mod failure;
@@ -66,10 +66,10 @@ pub(in crate::profile) fn write_new_key_files(
 ) -> Result<NewKeys, ProfileError> {
     let choice = environment.first_run_choice();
     match first_run_tier(environment, choice)? {
-        FirstRunTier::PasswordOnly => {
+        ResolvedTier::PasswordOnly => {
             create_on_t2(files, lock, password, seed, records, environment)
         }
-        FirstRunTier::OsKeychain => {
+        ResolvedTier::OsKeychain => {
             match create_on_t1(files, lock, password, seed, records, environment) {
                 Ok(made) => Ok(made),
                 // Nothing but the attempt entry was written, and the staged
@@ -291,8 +291,8 @@ pub(crate) fn begin_linked_t1<'lock>(
         })
     };
     match first_run_tier(environment, choice)? {
-        FirstRunTier::PasswordOnly => Ok(draft_wraps()),
-        FirstRunTier::OsKeychain => match rewrap_the_draft(files, lock, draft, environment) {
+        ResolvedTier::PasswordOnly => Ok(draft_wraps()),
+        ResolvedTier::OsKeychain => match rewrap_the_draft(files, lock, draft, environment) {
             Ok(linked) => Ok(KeyFileTier::OsKeychain(linked)),
             Err(T1Failure::Refused(_))
                 if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>

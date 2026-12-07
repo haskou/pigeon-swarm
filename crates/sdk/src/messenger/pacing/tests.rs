@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wait of an address between two failed sends or before the first try of an
-//! acknowledgement, and the custodian a card address names. The
-//! resend itself, with real nodes and real profiles, is under
-//! `crates/libp2p-client/tests/it/outbox/`.
+//! acknowledgement.
 
-use super::{OutboxPacing, ResendReport, peer_id_bytes};
+use super::OutboxPacing;
 
 const LONGEST: u64 = 960_000;
 
@@ -75,25 +73,4 @@ fn a_cleared_address_is_due_again() {
 
     assert!(pacing.is_due("a", 1_000, LONGEST));
     assert_eq!(pacing.failures("a"), 0);
-}
-
-#[test]
-fn an_address_that_is_not_a_node_address_names_no_custodian() {
-    assert_eq!(peer_id_bytes("not an address"), None);
-    assert_eq!(peer_id_bytes("/ip4/127.0.0.1/tcp/4001"), None);
-}
-
-#[test]
-fn a_fresh_report_counts_nothing() {
-    let report = ResendReport::default();
-
-    assert_eq!(
-        (
-            report.sent(),
-            report.still_queued(),
-            report.failed(),
-            report.dropped()
-        ),
-        (0, 0, 0, 0)
-    );
 }

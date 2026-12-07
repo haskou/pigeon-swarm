@@ -115,12 +115,18 @@ impl<'a> SendContent<'a> {
     /// The admission of the copy this content is queued as
     /// ([`ContentKind::admission`]).
     pub(in crate::profile) const fn admission(&self) -> Admission {
-        let kind = match self.body {
-            Body::Text(..) => ContentKind::Text,
-            Body::GrantOnly => ContentKind::GrantOnly,
-            Body::Ack(_) => ContentKind::Ack,
-        };
-        kind.admission()
+        self.body.kind().admission()
+    }
+}
+
+impl Body<'_> {
+    /// What this body is, without its bytes.
+    const fn kind(&self) -> ContentKind {
+        match self {
+            Self::Text(..) => ContentKind::Text,
+            Self::GrantOnly => ContentKind::GrantOnly,
+            Self::Ack(_) => ContentKind::Ack,
+        }
     }
 }
 

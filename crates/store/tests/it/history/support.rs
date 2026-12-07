@@ -2,6 +2,7 @@
 //! What the history tests share: two accounts, a writer of sent messages and the
 //! texts of a page.
 
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::mothers;
@@ -25,7 +26,13 @@ pub(crate) fn send_all(database: &Database, account: &AccountId, texts: &[&str])
     database
         .transaction(|transaction| {
             for (time, text) in (0_u64..).zip(texts) {
-                history::record_sent(transaction, account, time, text.as_bytes())?;
+                history::record_sent(
+                    transaction,
+                    &HistorySettings::default(),
+                    account,
+                    time,
+                    text.as_bytes(),
+                )?;
             }
             Ok::<(), StoreError>(())
         })

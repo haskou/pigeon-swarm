@@ -65,7 +65,11 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         | ReceiveError::OwnKeyForeignClaim
         // A copy of a message shown already: the sender resealed it, and no later
         // read opens it to anything else.
-        | ReceiveError::AlreadyShown => Refusal::Permanent,
+        | ReceiveError::AlreadyShown
+        // The sender time of the copy is a byte of the blob; the verdict on it only moves forward
+        // (the watermark and the floor never go down, the clock of this device moves on).
+        | ReceiveError::SenderTimeAhead
+        | ReceiveError::AtOrBelowWatermark => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
         ReceiveError::Core(CoreCause(error)) => of_core_error(*error),

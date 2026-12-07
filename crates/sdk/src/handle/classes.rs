@@ -31,7 +31,10 @@ use crate::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
     own_recheck::NetworkNodes,
-    profile::username::{AccountHandle, HandleLookup, UsernameOutcome},
+    profile::{
+        HistoryUsage,
+        username::{AccountHandle, HandleLookup, UsernameOutcome},
+    },
 };
 
 // Public: each has `Debug`, which `wire_public!` asserts.
@@ -51,6 +54,7 @@ wire_public!(HandleName);
 wire_public!(HandleSuffix);
 wire_public!(HistoryCursor);
 wire_public!(HistoryPageSize);
+wire_public!(HistoryUsage);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
 wire_public!(MessageId);

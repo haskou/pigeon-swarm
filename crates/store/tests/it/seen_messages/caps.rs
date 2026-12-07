@@ -5,7 +5,7 @@
 use pigeon_core::seen_messages::PER_SENDER_CAP;
 use pigeon_store::seen_messages::{Seen, insert_owed_in, insert_shown_in};
 
-use super::support::{account_a, id, owed, seen, show};
+use super::support::{account_a, id, owed, seen, sender_time, show};
 use crate::shared::Profile;
 
 fn cap() -> u16 {
@@ -25,6 +25,7 @@ fn fill_with_one_owed(profile: &Profile) {
                     &account_a(),
                     &id(number),
                     100 + u64::from(number),
+                    sender_time(100 + u64::from(number)),
                 )?;
             }
             Ok::<_, pigeon_store::error::StoreError>(())

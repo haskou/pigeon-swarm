@@ -33,6 +33,7 @@ use crate::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
     own_recheck::NetworkNodes,
+    profile::HistoryUsage,
 };
 
 /// The answer of one command: sent once, by the owner thread.
@@ -144,6 +145,7 @@ commands! {
             size: HistoryPageSize,
         } -> HistoryPage,
         DeleteConversation { account: AccountId } -> (),
+        HistoryUsage { account: AccountId } -> HistoryUsage,
         OutboxState { id: MessageId } -> Option<DeliveryState>,
         ResendQueued {
             receiver: ReceiverId,
@@ -205,6 +207,7 @@ impl Command {
             | Self::CloseReceiver { .. }
             | Self::HistoryPage { .. }
             | Self::DeleteConversation { .. }
+            | Self::HistoryUsage { .. }
             | Self::OutboxState { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }

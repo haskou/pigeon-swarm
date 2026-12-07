@@ -17,9 +17,10 @@ use crate::{
 
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// Queues the acknowledgements that are owed (`Profile::owed_acks`): those of `only` when
-    /// given, else of every account that owes one, in name order. An acknowledgement that cannot
-    /// be queued now (no grant, a cap full) stays owed for the next trigger.
-    pub(super) async fn settle_owed_acks(&mut self, only: Option<&AccountId>) {
+    /// given, else of every accepted correspondent that holds a contact, in the order of the
+    /// listing the grants use. An acknowledgement that cannot be queued now (no grant, a cap
+    /// full) stays owed for the next trigger.
+    pub(in crate::messenger) async fn settle_owed_acks(&mut self, only: Option<&AccountId>) {
         for due in self.profile.owed_acks(only) {
             // Boxed: the queue holds a seal of the send path, as for the first try.
             Box::pin(self.queue_ack(due)).await;
@@ -58,11 +59,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         else {
             return;
         };
-        let settings = self.profile.outbox_settings();
-        let wait = settings.next_attempt(0, |bound| {
-            self.profile.outbox_retry_jitter(bound, self.clock.as_ref())
-        });
-        let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+        let wait_ms = self.profile.outbox_wait_ms(0, self.clock.as_ref());
         // A clock that cannot be read sets no wait: the copy goes with the
         // next drain that can read it.
         let Ok(now_ms) = timestamp_ms(self.clock.as_ref()) else {

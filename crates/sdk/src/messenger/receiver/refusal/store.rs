@@ -16,6 +16,7 @@
 //! every variant the receive path cannot reach: the chat history is written
 //! after the open and never fails it, and the outbox is written by sends only.
 
+use pigeon_core::history::charge::Scope;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
     OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SeenMessageError,
@@ -136,6 +137,9 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | HistoryError::HistoryMalformed
             | HistoryError::CursorOutOfRange
             | HistoryError::HistoryCounterOverflow
+            // Unreachable on a receive: a history write never fails the open (a text at a bound
+            // is handed out and its blob confirmed). Classed local for the exhaustive match.
+            | HistoryError::HistoryFull(Scope::Conversation | Scope::Profile)
             | HistoryError::PageSizeOutOfRange,
         )
         | StoreError::Outbox(

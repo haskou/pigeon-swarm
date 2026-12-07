@@ -81,11 +81,12 @@ fn start() -> ManualClock {
     ManualClock::at(UNIX_EPOCH + Duration::from_hours(500_000))
 }
 
-/// Alice on a profile whose clock is `clock`, and Bob with the node that serves his records.
+/// Alice and Bob on profiles whose wall clock is `clock` (a copy sealed at the scene's time is
+/// not ahead of Bob's clock), and the node that serves Bob's records.
 async fn parties(clock: &ManualClock) -> (Party, Party, OneNode) {
     let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
     let alice = party_in("alice", 3, 1, &environment).await;
-    let mut bob = party("bob", 3).await;
+    let mut bob = party_in("bob", 3, 1, &environment).await;
     let node = node_of(&mut bob);
     (alice, bob, node)
 }
@@ -855,7 +856,13 @@ async fn a_copy_whose_history_row_is_missing_is_dropped_and_the_next_one_is_seal
         .profile
         .database
         .transaction(|transaction| {
-            enqueue_in(transaction, &settings, &address, &queued)?;
+            enqueue_in(
+                transaction,
+                &settings,
+                &address,
+                &queued,
+                Admission::Message,
+            )?;
             finish_in(
                 transaction,
                 &settings,
@@ -1204,4 +1211,5 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
     );
 }
 
+mod request_settle;
 mod sender_time;

@@ -7,30 +7,39 @@
 //! [`HistoryWriteError`] beside it, so a caller never loses a received text. The id of the text
 //! is added to the seen message ids in that same transaction (`sessions/owed_acks.rs`); a text
 //! whose row failed adds its id in a transaction of its own, and an id found present ends the
-//! write with no row. A sent text is
-//! written in the transaction of the first copy of its send ([`Profile::write_sent_row`]): when
-//! the write fails, no copy of the send exists and the send ends with the error. The error
+//! write with no row. A sent text is written in the transaction of the first copy of its send
+//! ([`Profile::write_sent_row`]): when the write fails, no copy of the send exists and the send
+//! ends with the error. The history is bounded in charged bytes: a send checks the room before
+//! it resolves, fetches or seals ([`Profile::check_history_room`]) and again in that
+//! transaction; a received text that does not fit is handed out and not stored. The error
 //! carries no text, account or index. The time of a row is the wall clock of the profile in
-//! milliseconds and is for display only; a clock before 1970 reads 0 and never
-//! fails the write.
+//! milliseconds and is for display only; a clock before 1970 reads 0 and never fails the write.
 
+mod settings;
+mod usage;
+
+use pigeon_core::history::charge::{Room, Scope};
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::send::fetched_lists::ConfirmedSender;
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
     database::Transaction,
     error::{HistoryError, StoreError},
     history::{self, Cursor, Page, StoredMessage},
 };
 
+pub use self::usage::HistoryUsage;
+
 use super::{
     Profile, SentRow, SpentListFetch,
     sessions::owed_acks::{IdState, ShownId},
-    wall_clock::{unix_millis, unix_seconds},
+    wall_clock::unix_millis,
 };
+use crate::error::SdkError;
 
-/// Why a message that was sent or received has no row in the local chat
-/// history. The message itself went through; no variant carries text, account or
-/// index.
+/// Why a message that was sent or received has no row in the local chat history. On a send,
+/// nothing was sent or kept; on a receive, the text was handed out once and not stored. No
+/// variant carries text, account, index or a size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum HistoryWriteError {
@@ -38,19 +47,38 @@ pub enum HistoryWriteError {
     /// in: a stray row sits where the next message goes, so this one and the
     /// later ones are refused until the conversation is deleted (a row missing
     /// below the counter does not stop a write: the next message goes on at the
-    /// counter). A counter that is not in the shape the store writes is cleared
-    /// only by removing the profile.
+    /// counter). A counter that is not in the shape the store writes is
+    /// cleared only by removing the profile; a total that is not is rebuilt
+    /// by the next deletion of a conversation.
     #[error("the chat history of the conversation is damaged")]
     Damaged,
     /// The history could not be written now: the store failed. A later message
     /// may be written.
     #[error("the chat history could not be written")]
     Unavailable,
+    /// The row would pass the size bound of this conversation; nothing is deleted to make room.
+    /// Deleting the conversation, or part of the history once the user can, makes room.
+    #[error("the chat history of the conversation is full")]
+    ConversationFull,
+    /// The row would pass the size bound of the whole history; nothing is deleted to make room.
+    /// Deleting any conversation makes room.
+    #[error("the chat history is full")]
+    ProfileFull,
+}
+
+impl From<Scope> for HistoryWriteError {
+    fn from(scope: Scope) -> Self {
+        match scope {
+            Scope::Conversation => Self::ConversationFull,
+            Scope::Profile => Self::ProfileFull,
+        }
+    }
 }
 
 impl From<StoreError> for HistoryWriteError {
     fn from(error: StoreError) -> Self {
         match error {
+            StoreError::History(HistoryError::HistoryFull(scope)) => Self::from(scope),
             StoreError::History(
                 HistoryError::HistoryDamaged
                 | HistoryError::HistoryMalformed
@@ -81,6 +109,7 @@ impl Profile {
         id: Option<&ShownId<'_>>,
     ) -> Recorded {
         let time_ms = self.history_time_ms();
+        let settings = self.history_settings();
         let named = id.zip(self.first_seen_now());
         #[cfg(test)]
         fault_hook::run_before_write();
@@ -92,7 +121,7 @@ impl Profile {
             {
                 return Ok(Some(seen));
             }
-            history::record_received(transaction, sender, time_ms, text)?;
+            history::record_received(transaction, &settings, sender, time_ms, text)?;
             Ok(None)
         });
         match (stored, id) {
@@ -128,12 +157,35 @@ impl Profile {
         text: &[u8],
     ) -> Option<HistoryWriteError> {
         let time_ms = self.history_time_ms();
+        let settings = self.history_settings();
         let stored = self.transact_with::<_, StoreError>(|transaction| {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
-            history::record_sent(transaction, peer, time_ms, text)
+            history::record_sent(transaction, &settings, peer, time_ms, text)
         });
         history_outcome(stored.map(drop))
+    }
+
+    /// Whether a text of `text_len` bytes sent to the account `claimed` would fit the bounds of
+    /// the history now: two point reads, before anything is resolved, fetched or sealed. The
+    /// write of the first copy asks again inside its transaction, so a text that passes here can
+    /// still be refused there.
+    ///
+    /// # Errors
+    /// [`SdkError::HistoryWrite`] with [`HistoryWriteError::ConversationFull`] or
+    /// [`HistoryWriteError::ProfileFull`] for a text that does not fit, and with
+    /// [`HistoryWriteError::Damaged`] or [`HistoryWriteError::Unavailable`] for a store that
+    /// cannot say.
+    pub(crate) fn check_history_room(
+        &self,
+        claimed: &[u8; ACCOUNT_ID_LEN],
+        text_len: usize,
+    ) -> Result<(), SdkError> {
+        match history::room(&self.database, &self.history_settings(), claimed, text_len) {
+            Ok(Room::Fits) => Ok(()),
+            Ok(Room::Full(scope)) => Err(HistoryWriteError::from(scope).into()),
+            Err(error) => Err(HistoryWriteError::from(error).into()),
+        }
     }
 
     /// One page of the conversation with `account`, newest first.
@@ -158,13 +210,14 @@ impl Profile {
     /// The errors of [`history::record_sent`].
     pub(in crate::profile) fn write_sent_row(
         transaction: &Transaction<'_>,
+        settings: &HistorySettings,
         account: &AccountId,
         time_ms: u64,
         text: &[u8],
     ) -> Result<u64, StoreError> {
         #[cfg(test)]
         fault_hook::fail_when_armed()?;
-        history::record_sent(transaction, account, time_ms, text)
+        history::record_sent(transaction, settings, account, time_ms, text)
     }
 
     /// The message the user sent to `account`, row `index`, for a new seal of its text: `None`
@@ -187,7 +240,7 @@ impl Profile {
     /// The errors of [`history::delete_conversation`]; nothing is removed then.
     pub(crate) fn delete_history(&self, account: &AccountId) -> Result<(), StoreError> {
         let settings = self.outbox_settings();
-        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        let now = self.stamp_seconds();
         self.transact_with::<_, StoreError>(|transaction| {
             history::delete_conversation(transaction, account, &settings, now)
         })
@@ -212,6 +265,9 @@ fn history_outcome(stored: Result<(), StoreError>) -> Option<HistoryWriteError> 
     tracing::warn!(%error, "a message has no row in the chat history");
     Some(error)
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 pub(crate) mod fault_hook {

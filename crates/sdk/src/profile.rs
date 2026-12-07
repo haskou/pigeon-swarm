@@ -19,8 +19,8 @@ use std::{
 };
 
 use pigeon_core::{
-    inbox::intro_answers::IntroAnswers, outbox::settings::OutboxSettings,
-    send::fetched_lists::ListsFetched,
+    history::settings::HistorySettings, inbox::intro_answers::IntroAnswers,
+    outbox::settings::OutboxSettings, send::fetched_lists::ListsFetched,
 };
 use pigeon_crypto::{account::AccountId, clock::Timer, device::DeviceId, kdf::cost::KdfCost};
 use pigeon_platform::clock::Clock;
@@ -49,7 +49,7 @@ pub use self::devices::{
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
-pub use self::history::HistoryWriteError;
+pub use self::history::{HistoryUsage, HistoryWriteError};
 pub use self::key_protection::{
     ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
     PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal, TierOffer,
@@ -66,6 +66,7 @@ pub(crate) use self::sessions::first_message::Replies;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::owed_acks::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
+pub(crate) use self::wall_clock::duration_ms;
 use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
@@ -118,6 +119,9 @@ pub struct Profile {
     /// The values of the durable outbox (ADR 0021 section 2.6.2):
     /// the defaults of `OutboxSettings`, fixed at every open.
     outbox_settings: Mutex<OutboxSettings>,
+    /// The bounds of the local chat history in charged bytes (ADR 0028 section 2.10): the
+    /// defaults of `HistorySettings`, fixed at every open.
+    history_settings: Mutex<HistorySettings>,
     database: Database,
     /// The device addresses whose `DeviceList` this open already fetched (spec
     /// section 3.11.4, rule R4); in memory only, so a restart fetches again.

@@ -12,13 +12,13 @@
 //! guard that opens the transaction, a [`CommitScope`]: a contact swaps the
 //! contact the records make, a sibling asks for its holder again.
 //!
-//! A contact's message also looks its message id up in the seen ids of its
-//! account, inside that transaction (ADR 0021 section 2.6.2, "Seen message
-//! ids (receiver)"). A hit commits the transaction whole (the contact, the
-//! spent prekey, the base key and the session are stored) and is reported in
-//! [`Committed`]; nothing is shown or recorded for it. A stored id that does
-//! not read back rolls the transaction back. A message of a sibling records no
-//! id.
+//! A contact's message also gets the verdict of the seen ids of its account on
+//! its id and sender time, inside that transaction (`seen_verdict.rs`; ADR 0021
+//! section 2.6.2, "Seen message ids (receiver)"). A hit or a refusal commits
+//! the transaction whole (the contact, the spent prekey, the base key and the
+//! session are stored) and is reported in [`Committed`]; nothing is shown or
+//! recorded for it. A stored record that does not read back rolls the
+//! transaction back. A message of a sibling records no id.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_crypto::session::seen_base_key::SeenBaseKey;
@@ -27,14 +27,19 @@ use pigeon_store::{
     database::Transaction,
     error::{SessionError, StoreError},
     seen_base_keys,
-    seen_messages::{self, Seen},
     sessions::SessionRows,
 };
 
 use super::{Failure, ProfileInbox, ReceiveError, before_contact_store, before_swap, contention};
 use crate::{
     contacts::StoredContact,
-    profile::{directory::stored_contacts::ReadContact, sessions::session_commit_error},
+    profile::{
+        directory::stored_contacts::ReadContact,
+        sessions::{
+            seen_verdict::{SeenText, SeenVerdict, seen_verdict_in},
+            session_commit_error,
+        },
+    },
 };
 
 /// What the transaction of step 6 also guards, besides the session, the base
@@ -83,9 +88,9 @@ impl CommitScope<'_> {
 pub(super) struct Committed {
     /// The message as the commit opened it.
     pub(super) outcome: OpenOutcome,
-    /// What the seen ids of the sender hold for the id of its text: `Some` is a
-    /// copy of a text shown before.
-    pub(super) shown: Option<Seen>,
+    /// What the seen ids of the sender say of the id and the sender time of its
+    /// text.
+    pub(super) verdict: SeenVerdict,
 }
 
 /// Runs between the bind and the commit with the base key the commit will
@@ -194,24 +199,39 @@ impl ProfileInbox<'_> {
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<Committed, ReceiveError> {
         let fresh_state = bound.fresh_state();
-        let named = scope.sender_account().zip(bound.message_id().copied());
-        let mut outcome = None;
-        let mut shown = None;
+        // The clock is read before the transaction: a clock before 1970 keeps the blob and
+        // writes nothing.
+        let now_ms = match (scope.sender_account(), bound.message_id()) {
+            (Some(_), Some(_)) => Some(self.profile.verdict_clock_ms()?),
+            _ => None,
+        };
+        let mut committed = None;
         self.transact_in_scope(scope, |writes| {
             store_fresh_state(writes, fresh_state.as_ref())?;
-            outcome = Some(
-                bound
-                    .commit(&mut SessionRows::new(writes))
-                    .map_err(session_commit_error)?,
-            );
-            if let Some((account, id)) = &named {
-                shown = seen_messages::lookup_in(writes, account, id)?;
-            }
+            let outcome = bound
+                .commit(&mut SessionRows::new(writes))
+                .map_err(session_commit_error)?;
+            let verdict = match (
+                scope.sender_account(),
+                outcome.message_id(),
+                outcome.sender_time_ms(),
+                now_ms,
+            ) {
+                (Some(account), Some(id), Some(sender_time_ms), Some(now_ms)) => {
+                    let text = SeenText {
+                        account,
+                        id,
+                        sender_time_ms,
+                        now_ms,
+                    };
+                    seen_verdict_in(writes, &text)?
+                }
+                _ => SeenVerdict::Unseen,
+            };
+            committed = Some(Committed { outcome, verdict });
             also(writes)
         })?;
-        outcome
-            .map(|outcome| Committed { outcome, shown })
-            .ok_or(ReceiveError::Contended)
+        committed.ok_or(ReceiveError::Contended)
     }
 
     /// Runs `writes` in one transaction behind the guard of `scope`.

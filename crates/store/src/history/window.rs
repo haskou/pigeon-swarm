@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The arithmetic of the history window over `u64` indexes: which rows a page
-//! covers, where the next page starts, how a delete is cut into chunks, and the
-//! counter that gives the next index. Pure: no store, no name, no clock.
+//! covers, where the next page starts, and how a delete is cut into chunks. Pure: no store, no
+//! name, no clock.
 //!
 //! A conversation of `count` messages holds the indexes `0..count`. A page
 //! covers `[max(0, cursor - rows), cursor)` where `cursor` is the one the last
@@ -76,16 +76,6 @@ pub(super) fn stray_chunk(count: u64) -> Window {
         first: count,
         end: count.saturating_add(MAX_PAGE_ROWS as u64),
     }
-}
-
-/// The counter after one more message.
-///
-/// # Errors
-/// [`HistoryError::HistoryCounterOverflow`] when `count` is `u64::MAX`.
-pub(super) fn counter_after(count: u64) -> Result<u64, StoreError> {
-    count
-        .checked_add(1)
-        .ok_or_else(|| HistoryError::HistoryCounterOverflow.into())
 }
 
 #[cfg(test)]
@@ -187,16 +177,6 @@ mod tests {
             stray_chunk(u64::MAX - 10),
             window(u64::MAX - 10, u64::MAX),
             "it stops at the largest index"
-        );
-    }
-
-    #[test]
-    fn the_counter_goes_up_by_one_and_stops_at_the_largest_value() {
-        assert_eq!(counter_after(0), Ok(1));
-        assert_eq!(counter_after(u64::MAX - 1), Ok(u64::MAX));
-        assert_eq!(
-            counter_after(u64::MAX),
-            Err(HistoryError::HistoryCounterOverflow.into())
         );
     }
 }

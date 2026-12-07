@@ -37,7 +37,7 @@ use crate::{
     identifiers::AccountId as SdkAccountId,
     messenger::Delivery,
     port::{DirectoryConnector, NodeConnector, OwnMailboxNode},
-    profile::{CopyRoute, QueueCopy, SdkError, devices::grants::gate::GrantSource},
+    profile::{CopyRoute, QueueCopy, SdkError, devices::grants::gate::GrantSource, duration_ms},
     test_network::fixed_peer_id,
 };
 
@@ -366,6 +366,32 @@ async fn the_retry_jitter_is_a_draw_below_its_bound_and_is_not_a_constant() {
         draws[0]
     );
     assert_eq!(alice.profile.outbox_retry_jitter(0, &TestClock), 0);
+}
+
+#[tokio::test]
+async fn the_wait_of_an_address_is_its_backoff_between_the_jittered_bounds() {
+    let alice = party("alice", 3).await;
+    let settings = alice.profile.outbox_settings();
+    let bounds = |failures: u32| {
+        (
+            duration_ms(settings.next_attempt(failures, |_| 0)),
+            duration_ms(settings.next_attempt(failures, |bound| bound - 1)),
+        )
+    };
+
+    for failures in [0, 3, 20] {
+        let (lowest, highest) = bounds(failures);
+        let wait = alice.profile.outbox_wait_ms(failures, &TestClock);
+
+        assert!(
+            (lowest..=highest).contains(&wait),
+            "{failures} failures: {wait} ms is not in {lowest}..={highest}"
+        );
+    }
+    assert!(
+        bounds(0).1 < bounds(20).0,
+        "the wait of a long failure run is above the longest first wait"
+    );
 }
 
 /// A connector of one node that counts the reads of the own mailbox: a test sees whether a

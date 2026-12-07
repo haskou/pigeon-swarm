@@ -11,12 +11,14 @@
 
 use pigeon_core::outbox::{MessageId, state::DeliveryState};
 
+use super::awaiting::AwaitingRecord;
 use super::copy::QueuedCopy;
-use super::held::{read_awaiting_value, read_terminal_value};
+use super::held::read_record;
 use super::names::{
     AWAITING_PREFIX, QUEUED_PREFIX, TERMINAL_PREFIX, awaiting_identity, queued_identity,
     terminal_identity,
 };
+use super::terminal::TerminalRecord;
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
 
@@ -48,13 +50,26 @@ pub fn state_of_copy(
     }
     for name in RawRecords::names_with_prefix(database, AWAITING_PREFIX)? {
         if awaiting_identity(&name).is_some_and(|identity| identity.id == *id) {
-            return Ok(read_awaiting_value(database, &name, id)?
-                .map(|record| DeliveryState::AwaitingAck(record.round())));
+            let record = read_record(
+                database,
+                &name,
+                id,
+                AwaitingRecord::decode,
+                AwaitingRecord::id,
+            )?;
+            return Ok(record.map(|record| DeliveryState::AwaitingAck(record.round())));
         }
     }
     for name in RawRecords::names_with_prefix(database, TERMINAL_PREFIX)? {
         if terminal_identity(&name).as_ref() == Some(id) {
-            return Ok(read_terminal_value(database, &name, id)?.map(|record| record.state()));
+            let record = read_record(
+                database,
+                &name,
+                id,
+                TerminalRecord::decode,
+                TerminalRecord::id,
+            )?;
+            return Ok(record.map(|record| record.state()));
         }
     }
     Ok(None)

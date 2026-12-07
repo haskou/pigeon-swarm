@@ -11,8 +11,11 @@ use crate::mailbox_common;
 use mailbox_common::{hex, new_database, real_keys, reopen};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
-use pigeon_store::correspondents::{add, add_carried_in, add_in, contains};
+use pigeon_store::contacts::{ContactRecord, SignedRecord, replace};
+use pigeon_store::correspondents::{accepted_account_ids, add, add_carried_in, add_in, contains};
+use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -248,4 +251,79 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
         [1_u8, 0].as_slice(),
         "nothing is written over a damaged record"
     );
+}
+
+/// Stores a contact of the account of `seed`: its real identity document, pinned to its own key.
+fn store_contact(database: &Database, seed: &[u8]) -> AccountId {
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let account = *signer.keys().account_id();
+    let record = ContactRecord::new(
+        signer.keys().identity_pq_public_key().clone(),
+        SignedRecord::new(1, signer.identity_doc(1, Vec::new(), None).unwrap()).unwrap(),
+        SignedRecord::new(1, b"list".to_vec()).unwrap(),
+    );
+    replace(database, &account, None, &record).unwrap();
+    account
+}
+
+fn contact_row_name(account_id: &AccountId) -> String {
+    format!("contact.v1.{}", hex(account_id.as_bytes()))
+}
+
+#[test]
+fn the_listing_holds_the_accepted_correspondents_that_have_a_contact_and_no_other_account() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let accepted = store_contact(&database, SEED_ONE);
+    add(&database, &accepted).unwrap();
+    let stranger = store_contact(&database, SEED_TWO);
+    let no_contact = account_of(mothers::provisioning_c());
+    add(&database, &no_contact).unwrap();
+    // The row of a stranger is never read: damaged, it changes nothing.
+    database
+        .put(&contact_row_name(&stranger), b"not a contact")
+        .unwrap();
+
+    let listed = accepted_account_ids(&database).unwrap();
+
+    assert_eq!(listed.accounts, vec![accepted]);
+    assert_eq!(listed.skipped, 0);
+}
+
+#[test]
+fn a_damaged_correspondent_record_or_contact_row_is_skipped_and_counted() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let sound = store_contact(&database, SEED_ONE);
+    add(&database, &sound).unwrap();
+    let damaged_contact = store_contact(&database, SEED_TWO);
+    add(&database, &damaged_contact).unwrap();
+    database
+        .put(&contact_row_name(&damaged_contact), b"not a contact")
+        .unwrap();
+    let damaged_record = store_contact(&database, mothers::provisioning_c());
+    database
+        .put(&record_name(&damaged_record), &[1, 0])
+        .unwrap();
+
+    let listed = accepted_account_ids(&database).unwrap();
+
+    assert_eq!(listed.accounts, vec![sound]);
+    assert_eq!(listed.skipped, 2, "each damaged record is counted");
+}
+
+#[test]
+fn an_empty_profile_lists_no_correspondent() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+
+    let listed = accepted_account_ids(&database).unwrap();
+
+    assert_eq!(listed.accounts, Vec::<AccountId>::new());
+    assert_eq!(listed.skipped, 0);
 }

@@ -17,6 +17,7 @@ use crate::{
         typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
+    profile::HistoryUsage,
     test_type_probes::implements,
 };
 
@@ -145,6 +146,12 @@ fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
     assert!(!implements!(HistoryMessage: Clone));
     assert!(!implements!(HistoryMessage: Serialize));
     assert!(!implements!(HistoryMessage: DeserializeOwned));
+}
+
+#[test]
+fn the_history_usage_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(HistoryUsage: Debug));
+    assert!(!implements!(HistoryUsage: Serialize));
 }
 
 #[test]

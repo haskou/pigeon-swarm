@@ -8,6 +8,8 @@
 //! or remove a credential-store item. A key file that names the failed set-up's
 //! item makes it live, so its entry is dropped, never the item.
 
+use super::Profile;
+
 // The negative control of the ban on `draft_root_key`, a crate-private function
 // that no example can reach: compiled only for the tests with the
 // `lint-negative-controls` feature, which only `tests/key_protection_bans.rs`
@@ -22,6 +24,7 @@ mod protection_offer;
 mod remove_anyway;
 mod set_up;
 mod staged;
+mod tier;
 mod unlock;
 mod unlock_hint;
 
@@ -39,12 +42,24 @@ pub use pigeon_crypto::local_protection::PasswordRule;
 pub use pigeon_crypto::local_protection::protection::{
     ClaimedProtection, Protection, ProtectionLevel, UnlockMode,
 };
-pub use plan::FirstRunChoice;
 pub(super) use plan::check_first_run;
 pub use protection_offer::{ProtectionOffer, TierOffer};
 pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
 pub(in crate::profile) use set_up::write_new_key_files;
 pub(crate) use set_up::{DraftKeys, begin_linked_t1, draft_root_key};
 pub(crate) use staged::{Failed, KeyFileTier, Left, NewKeys, StagedFailure, create_staged};
+pub use tier::FirstRunChoice;
 pub(super) use unlock::unlock_root_key;
 pub use unlock_hint::UnlockHint;
+
+impl Profile {
+    /// How the root key of this profile is protected: the level and mode of
+    /// the wrap whose tag verified when this profile was opened or created,
+    /// never a re-read of the key file nor a selection. What the client tells
+    /// the user (ADR 0008 section 2.3 rules 5 and 6); a password change keeps
+    /// the kind and the mode.
+    #[must_use]
+    pub const fn protection(&self) -> Protection {
+        self.protection
+    }
+}

@@ -218,9 +218,12 @@ pub enum SdkError {
     /// no copy was queued, so the message was not sent (ADR 0021 section 2.6).
     #[error("the outbox is full: {0:?} cap reached")]
     OutboxFull(OutboxCap),
-    /// The text of a message could not be written to the local chat history in the
-    /// transaction of its first copy, so the send ended before any device was routed: no copy
-    /// was queued, no ratchet moved and nothing was sent. The caller still has the text and may
+    /// The text of a message could not be written to the local chat history in
+    /// the transaction of a copy, so the send ended: that copy was not queued,
+    /// its ratchet did not move and it was not sent. An earlier device copy of
+    /// the same send may already be committed, and taken by its node, when the
+    /// refusal comes: a delete of the conversation replaced the history row the
+    /// send holds and removed that copy. The caller still has the text and may
     /// send it again.
     #[error(transparent)]
     HistoryWrite(#[from] HistoryWriteError),

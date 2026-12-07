@@ -7,11 +7,15 @@ use pigeon_crypto::device::DeviceId;
 
 use super::*;
 use crate::database::Database;
-use crate::seen_messages::{OwedAck, insert_in, lookup_bytes, names::Form, record};
+use crate::seen_messages::{
+    Insert, OwedAck, insert_in, lookup_bytes, names::Form, record, tests::times,
+};
 
 const A: AccountBytes = [0x0A; ACCOUNT_ID_LEN];
 const B: AccountBytes = [0x0B; ACCOUNT_ID_LEN];
 const C: AccountBytes = [0x0C; ACCOUNT_ID_LEN];
+/// The clock of a test that does not look at it, in unix milliseconds.
+const NOW_MS: u64 = 1_000_000;
 
 fn database() -> (tempfile::TempDir, Database) {
     let (_, key, _) = crate::test_fixture::real_keys("seen evict unit test password");
@@ -29,6 +33,7 @@ fn id(number: u16) -> MessageId {
 fn owed(first_seen: u64) -> Vec<u8> {
     record::encode_owed(&OwedAck::new(
         first_seen,
+        first_seen * 1_000,
         [7; 32],
         DeviceId::new(1).expect("device"),
     ))
@@ -44,7 +49,7 @@ fn plant(
     seen: u64,
 ) {
     let value = match form {
-        Form::Shown => record::encode_shown(seen).to_vec(),
+        Form::Shown => record::encode_shown(times(seen)).to_vec(),
         Form::Owed => owed(seen),
     };
     RawRecords::put(
@@ -62,22 +67,27 @@ fn has(database: &Database, form: Form, account: &AccountBytes, number: u16) -> 
 }
 
 fn insert(database: &Database, account: &AccountBytes, number: u16) {
-    let value = record::encode_shown(10_000);
-    assert!(
+    let times = times(10_000 + u64::from(number));
+    let value = record::encode_shown(times);
+    assert_eq!(
         database
             .transaction(|transaction| insert_in(
                 transaction,
                 account,
                 &id(number),
                 Form::Shown,
-                &value
+                (&value, times.sender_time_ms),
+                NOW_MS,
             ))
-            .expect("insert")
+            .expect("insert"),
+        Insert::Added
     );
 }
 
 fn rebuilt(database: &Database) {
-    database.transaction(counters::rebuild_in).expect("rebuild");
+    database
+        .transaction(|transaction| counters::rebuild_in(transaction, NOW_MS))
+        .expect("rebuild");
 }
 
 /// The rows of one account to plant: form, number, first-seen time.
@@ -132,7 +142,7 @@ fn a_sender_at_its_cap_gives_up_its_oldest_shown_entry_before_any_owed_one() {
     assert!(has(&database, Form::Shown, &A, 2));
     assert!(has(&database, Form::Shown, &A, 5_000));
     let counts = database
-        .transaction(|transaction| counters::read_in(transaction, &A))
+        .transaction(|transaction| counters::read_in(transaction, &A, NOW_MS))
         .expect("counts");
     assert_eq!(counts.sender, PER_SENDER_CAP);
 }
@@ -352,7 +362,7 @@ fn the_rows_an_account_holds_are_listed_and_a_malformed_one_is_deleted_and_taken
         })
         .expect("plant");
     let rows = database
-        .transaction(|transaction| held_by_in(transaction, &A))
+        .transaction(|transaction| held_by_in(transaction, &A, NOW_MS))
         .expect("rows");
     assert_eq!(rows.len(), 1);
     assert!(
@@ -361,7 +371,7 @@ fn the_rows_an_account_holds_are_listed_and_a_malformed_one_is_deleted_and_taken
             .is_none()
     );
     let counts = database
-        .transaction(|transaction| counters::read_in(transaction, &A))
+        .transaction(|transaction| counters::read_in(transaction, &A, NOW_MS))
         .expect("counts");
     assert_eq!(
         counts,
@@ -369,5 +379,13 @@ fn the_rows_an_account_holds_are_listed_and_a_malformed_one_is_deleted_and_taken
             sender: 1,
             total: 1
         }
+    );
+    let marks = database
+        .transaction(|transaction| watermark::marks_in(transaction, &A))
+        .expect("marks");
+    assert_eq!(
+        marks.floor(),
+        Some(NOW_MS + 3_600_000),
+        "the deleted row may have held a shown id: the floor covers it"
     );
 }

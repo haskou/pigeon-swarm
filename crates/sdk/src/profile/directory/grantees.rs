@@ -2,19 +2,18 @@
 //! The accounts a write grant of this device may go to: the accepted
 //! correspondents this profile holds a contact of (ADR 0021 section 2.5; spec
 //! section 4.5.7; row W8 of section 3.2.1). The one enumeration of them: the
-//! contacts of `stored_account_ids`, never this profile's own account, filtered
-//! by `correspondents::contains`. The rotation grants each of them; the linking
-//! provisioning carries those that have no trust record (`correspondents.rs`).
+//! correspondent records of `correspondents::accepted_account_ids`, each with
+//! its contact, never this profile's own account. The rotation grants each of
+//! them, the settle of owed acknowledgements lists their owed entries, and the
+//! linking provisioning carries those that have no trust record
+//! (`correspondents.rs`). The contacts of strangers are never read.
 //!
 //! A damaged contact or correspondent record is skipped and counted, never an
 //! error: it must not hold the rotation of a mailbox nor make an account
 //! impossible to link. Only a database failure stops the read.
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::{
-    contacts, correspondents,
-    error::{ContactError, StoreError},
-};
+use pigeon_store::correspondents;
 
 use crate::{error::SdkError, profile::Profile};
 
@@ -24,7 +23,7 @@ use crate::{error::SdkError, profile::Profile};
 pub(crate) struct Grantees {
     /// The accounts, strictly ascending by their bytes.
     pub(crate) accounts: Vec<AccountId>,
-    /// The contacts whose contact record or correspondent record is damaged.
+    /// The accepted correspondents whose contact record or correspondent record is damaged.
     pub(crate) skipped: usize,
 }
 
@@ -33,25 +32,17 @@ impl Profile {
     /// own account (see the module documentation). Errors: [`SdkError::Store`]
     /// for a failure of the database.
     pub(crate) fn grantees(&self) -> Result<Grantees, SdkError> {
-        let mut accounts = Vec::new();
-        let mut skipped = 0;
-        for listed in contacts::stored_account_ids(&self.database)? {
-            let Ok(account) = listed else {
-                skipped += 1;
-                continue;
-            };
-            if &account == self.account_id() {
-                continue;
-            }
-            match correspondents::contains(&self.database, &account) {
-                Ok(true) => accounts.push(account),
-                Ok(false) => {}
-                Err(StoreError::Contact(ContactError::CorrespondentMalformed)) => skipped += 1,
-                Err(other) => return Err(other.into()),
-            }
-        }
+        let listed = correspondents::accepted_account_ids(&self.database)?;
+        let mut accounts: Vec<AccountId> = listed
+            .accounts
+            .into_iter()
+            .filter(|account| account != self.account_id())
+            .collect();
         accounts.sort_unstable_by_key(|account| *account.as_bytes());
-        Ok(Grantees { accounts, skipped })
+        Ok(Grantees {
+            accounts,
+            skipped: listed.skipped,
+        })
     }
 }
 

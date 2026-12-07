@@ -5,8 +5,11 @@
 //!
 //! - Receive side: the open of a contact's text mints an [`AckDue`], only when
 //!   the sender's account is an accepted correspondent. A stranger's message
-//!   request gets none: an acknowledgement would tell an unknown sender that
-//!   the address is live and when it was online. The receiver hands the token,
+//!   request gets none while it is not accepted: an acknowledgement would tell
+//!   an unknown sender that the address is live and when it was online. Its
+//!   text is stored owed, and the settle at its acceptance (below) sends one
+//!   acknowledgement for each id once a grant of the sender's mailbox is held.
+//!   The receiver hands the token,
 //!   after the receive commit and the receive-side R3 of the same blob, to its
 //!   class N directory connection ([`AckQueuer`]), which seals the
 //!   acknowledgement on the session stored for the sender device and queues it

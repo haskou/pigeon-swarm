@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands that read or delete the local chat history: each is one call of the profile in the
+//! The commands that read, measure or delete the local chat history: each is one call of the profile in the
 //! owner thread, with no await, so it is never cut short half way.
 
 use super::Session;
@@ -10,6 +10,7 @@ use crate::{
     },
     identifiers::AccountId,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    profile::HistoryUsage,
 };
 
 impl<C> Session<'_, '_, C>
@@ -36,6 +37,17 @@ where
             .map(HistoryPage::of)
             .map_err(read_error);
         reply.send(page);
+    }
+
+    /// Reads what the conversation with `account` and the whole history hold against their
+    /// bounds.
+    pub(super) fn history_usage(&mut self, account: Slot<AccountId>, reply: Reply<HistoryUsage>) {
+        let account = account.into_inner();
+        reply.send(
+            self.profile
+                .history_usage(account.as_crypto())
+                .map_err(read_error),
+        );
     }
 
     /// Deletes the conversation with `account`.

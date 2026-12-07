@@ -8,7 +8,7 @@
 
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{DeliveryState, DropReason, Trigger};
+use pigeon_core::outbox::state::{Admission, DeliveryState, DropReason, Trigger};
 use pigeon_crypto::mothers;
 
 use super::names::{NameRange, queued_name, terminal_name};
@@ -37,7 +37,13 @@ fn enqueue(
     .unwrap();
     database
         .transaction(|transaction| {
-            enqueue_in(transaction, &OutboxSettings::default(), address, &copy)
+            enqueue_in(
+                transaction,
+                &OutboxSettings::default(),
+                address,
+                &copy,
+                Admission::Control,
+            )
         })
         .unwrap();
 }
@@ -404,7 +410,13 @@ fn the_largest_sequence_refuses_the_next_copy_with_a_rollback_and_heals_when_it_
 
     let refused: Result<(), StoreError> = profile.database.transaction(|transaction| {
         transaction.put_if_absent("beside.the.copy", b"seal")?;
-        enqueue_in(transaction, &OutboxSettings::default(), &device, &next)
+        enqueue_in(
+            transaction,
+            &OutboxSettings::default(),
+            &device,
+            &next,
+            Admission::Control,
+        )
     });
 
     assert_eq!(
@@ -448,7 +460,13 @@ fn the_sequence_one_below_the_largest_is_still_taken_and_the_one_after_is_refuse
             vec![1],
         )
         .unwrap();
-        enqueue_in(transaction, &OutboxSettings::default(), &device, &third)
+        enqueue_in(
+            transaction,
+            &OutboxSettings::default(),
+            &device,
+            &third,
+            Admission::Control,
+        )
     });
     assert_eq!(
         refused,

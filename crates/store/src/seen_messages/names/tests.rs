@@ -26,6 +26,9 @@ fn every_name_of_the_set_starts_with_the_reserved_prefix() {
         entry_name(Form::Owed, &ACCOUNT, &id()),
         counter_name(&ACCOUNT),
         TOTAL_NAME.to_owned(),
+        watermark_name(&ACCOUNT),
+        FLOOR_NAME.to_owned(),
+        MARK_COUNT_NAME.to_owned(),
     ] {
         assert!(name.starts_with("seen-message.v1."), "{name}");
         assert!(name.starts_with(super::super::RESERVED_PREFIX), "{name}");
@@ -84,4 +87,43 @@ fn a_counter_name_in_another_spelling_is_not_an_account() {
         parse_counter(&format!("{COUNTER_PREFIX}{}", hex::encode(&[1; 3]))),
         None
     );
+}
+
+#[test]
+fn the_watermark_the_floor_and_their_count_have_fixed_names() {
+    assert_eq!(
+        watermark_name(&ACCOUNT),
+        format!("seen-message.v1.w.{}", "ab".repeat(32))
+    );
+    assert_eq!(FLOOR_NAME, "seen-message.v1.g");
+    assert_eq!(MARK_COUNT_NAME, "seen-message.v1.wn");
+    assert_eq!(parse_watermark(&watermark_name(&ACCOUNT)), Some(ACCOUNT));
+}
+
+#[test]
+fn a_watermark_name_in_another_spelling_is_not_an_account() {
+    let name = watermark_name(&ACCOUNT);
+    assert_eq!(parse_watermark(&name.replace("ab", "AB")), None);
+    assert_eq!(parse_watermark(&name[..name.len() - 2]), None);
+    assert_eq!(parse_watermark(&format!("{name}00")), None);
+    assert_eq!(parse_watermark(FLOOR_NAME), None);
+    assert_eq!(parse_watermark(MARK_COUNT_NAME), None);
+    assert_eq!(parse_watermark(&counter_name(&ACCOUNT)), None);
+}
+
+#[test]
+fn the_range_of_the_watermarks_holds_neither_the_floor_nor_their_count_nor_an_entry() {
+    let (first, end) = crate::database::range_of_prefix(WATERMARK_PREFIX);
+    let inside = |name: &str| first.as_str() <= name && name < end.as_str();
+    assert!(inside(&watermark_name(&ACCOUNT)));
+    for name in [
+        FLOOR_NAME.to_owned(),
+        MARK_COUNT_NAME.to_owned(),
+        TOTAL_NAME.to_owned(),
+        counter_name(&ACCOUNT),
+        entry_name(Form::Shown, &ACCOUNT, &id()),
+        entry_name(Form::Owed, &ACCOUNT, &id()),
+    ] {
+        assert!(!inside(&name), "{name}");
+    }
 }

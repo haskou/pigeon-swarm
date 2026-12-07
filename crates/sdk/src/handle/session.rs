@@ -220,6 +220,7 @@ where
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }
+            Command::HistoryUsage { account, reply } => self.history_usage(account, reply),
             Command::OutboxState { id, reply } => self.outbox_state(id, reply),
             Command::ResendQueued {
                 receiver,

@@ -257,6 +257,26 @@ async fn deleting_a_conversation_with_no_message_succeeds_and_a_new_message_star
     .await;
 }
 
+#[tokio::test]
+async fn the_usage_is_the_charged_bytes_of_the_conversation_and_of_the_profile() {
+    within(async {
+        let home = home_with(account_a(), &numbered(3));
+        let handle = running(&home).await;
+
+        let usage = handle.history_usage(&of(account_a())).await.unwrap();
+        let other = handle.history_usage(&of(account_b())).await.unwrap();
+
+        // "message 0" is 9 bytes: a 19-byte row value and 1 024 bytes of overhead each.
+        assert_eq!(usage.conversation_charged(), 3 * (19 + 1_024));
+        assert_eq!(usage.profile_charged(), usage.conversation_charged());
+        assert_eq!(usage.conversation_bound(), 32 * 1024 * 1024);
+        assert_eq!(usage.profile_bound(), 64 * 1024 * 1024);
+        assert_eq!(other.conversation_charged(), 0);
+        assert_eq!(other.profile_charged(), usage.profile_charged());
+    })
+    .await;
+}
+
 #[test]
 fn a_stale_cursor_and_a_damaged_conversation_have_names_and_every_other_failure_is_the_stores() {
     assert!(matches!(

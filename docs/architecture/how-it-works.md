@@ -1379,19 +1379,27 @@ section 2.11.
 The SDK keeps the text of every 1:1 conversation on the device, inside the encrypted profile
 database and nowhere else. A conversation is the account of the contact, and its messages are
 numbered in the order this device stored them (the time shown is the local clock at the moment of
-storing and is for display only; the sender time a text carries on the wire is not stored or shown). Two messages are stored: a
+storing and is for display only; the sender time a text carries on the wire is not shown and not kept in the history; only the seen
+message ids keep it, for the eviction watermark). Two messages are stored: a
 text the user sent, once per send and only when the transaction that queues a copy for at least one device of the
 contact committed (a node may not have taken the copy yet), and a
 text the contact sent, once per message and only after the sender is confirmed by a fetched device
 list. A message that fails any check, a message of an unconfirmed sender, a control message and a
-message of a sibling device are never stored. A history that cannot be written does not lose the
-message: the text is still handed out, with a typed error beside it, and a send is never reported as
-failed because of it.
+message of a sibling device are never stored. A history that cannot be written does not lose a
+received message: the text is still handed out, with a typed error beside it. A send is refused,
+before anything is sent, when its text cannot be stored.
+
+The history is bounded in bytes, so that opening the profile stays quick: one bound for the whole
+history (64 MiB by default, 4 to 64 MiB) and one for each conversation (32 MiB by default, 1 to 32 MiB,
+at most half of the first). Each message counts its stored size plus 1 024 bytes, so many short
+messages count too. At a bound nothing is deleted: a send is refused with an error that names the
+conversation or the whole history, and a received text is shown once and not saved; the user makes
+room by deleting a conversation. `history_usage` reports what a conversation and the whole history
+hold against the bounds.
 
 A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
 and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in
-one transaction. There is no automatic limit on the size of a history, no search and no sync to
-another device. Storing and layout: [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section
+one transaction. There is no search and no sync to another device. Storing and layout: [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section
 2.10.
 
 Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::history`,

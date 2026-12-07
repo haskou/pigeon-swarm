@@ -5,7 +5,7 @@
 use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::{OutboxSettings, OutboxValues};
-use pigeon_core::outbox::state::Trigger;
+use pigeon_core::outbox::state::{Admission, CopyKind, Trigger};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
@@ -91,14 +91,35 @@ pub(crate) fn settings(change: impl FnOnce(&mut OutboxValues)) -> OutboxSettings
     OutboxSettings::new(values).unwrap()
 }
 
-/// Queues `copy` for `address` in a transaction of its own.
+/// The admission an ordinary send queues `copy` under: a control copy as a
+/// grant-only answer, a text as a message.
+pub(crate) fn admission_of(copy: &QueuedCopy) -> Admission {
+    match copy.attempt().kind() {
+        CopyKind::Control => Admission::Control,
+        CopyKind::Message(_) => Admission::Message,
+    }
+}
+
+/// Queues `copy` for `address` in a transaction of its own, as an ordinary send
+/// ([`admission_of`]).
 pub(crate) fn enqueue(
     database: &Database,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
     copy: &QueuedCopy,
 ) -> Result<(), StoreError> {
-    database.transaction(|transaction| enqueue_in(transaction, settings, address, copy))
+    enqueue_admitted(database, settings, address, copy, admission_of(copy))
+}
+
+/// Queues `copy` for `address` in a transaction of its own, under `admission`.
+pub(crate) fn enqueue_admitted(
+    database: &Database,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    copy: &QueuedCopy,
+    admission: Admission,
+) -> Result<(), StoreError> {
+    database.transaction(|transaction| enqueue_in(transaction, settings, address, copy, admission))
 }
 
 /// How many queued rows the database holds.

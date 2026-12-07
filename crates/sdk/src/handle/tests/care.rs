@@ -316,7 +316,7 @@ fn contact_rows(account: &AccountId) -> Vec<Row> {
     )]
 }
 
-/// The commands of the local history: one read and one delete, each a short store call.
+/// The commands of the local history: two reads and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
@@ -332,6 +332,14 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
         (
             "DeleteConversation",
             Command::DeleteConversation {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "HistoryUsage",
+            Command::HistoryUsage {
                 account: Slot::new(*account),
                 reply: Reply::channel().0,
             },
@@ -546,7 +554,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 46, "one row per command");
+    assert_eq!(table.len(), 47, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

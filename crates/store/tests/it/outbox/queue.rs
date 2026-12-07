@@ -10,8 +10,8 @@ use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{check_room, delivery_state, finish_in, head_of_line, queued_accounts};
 
 use super::support::{
-    NOW, SEED_A, SEED_B, account, address, awaiting_first, copy, enqueue, id, key, queued_rows,
-    settings,
+    NOW, SEED_A, SEED_B, account, address, awaiting_first, copy, enqueue, enqueue_admitted, id,
+    key, message_copy, queued_rows, settings,
 };
 use crate::shared::Profile;
 
@@ -48,6 +48,94 @@ fn the_copies_survive_a_restart() {
             .unwrap()
             .copy
             .is_some()
+    );
+}
+
+#[test]
+fn a_text_copy_under_the_control_acknowledgement_or_continuation_admission_is_refused() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let text = message_copy(id(1, 0), NOW, 7);
+
+    for admission in [
+        Admission::Control,
+        Admission::Acknowledgement,
+        Admission::Continuation,
+    ] {
+        assert_eq!(
+            enqueue_admitted(
+                &profile.database,
+                &settings(|_| {}),
+                &device,
+                &text,
+                admission
+            ),
+            Err(OutboxError::CopyInvalid.into()),
+            "{admission:?}"
+        );
+    }
+    assert_eq!(queued_rows(&profile.database), 0, "nothing was written");
+}
+
+#[test]
+fn the_same_text_copy_under_the_message_admission_is_queued() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let text = message_copy(id(1, 0), NOW, 7);
+
+    enqueue_admitted(
+        &profile.database,
+        &settings(|_| {}),
+        &device,
+        &text,
+        Admission::Message,
+    )
+    .unwrap();
+
+    assert_eq!(queued_rows(&profile.database), 1);
+}
+
+#[test]
+fn a_control_copy_under_the_message_or_continuation_admission_is_refused() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let control = copy(id(1, 0), NOW);
+
+    for admission in [Admission::Message, Admission::Continuation] {
+        assert_eq!(
+            enqueue_admitted(
+                &profile.database,
+                &settings(|_| {}),
+                &device,
+                &control,
+                admission
+            ),
+            Err(OutboxError::CopyInvalid.into()),
+            "{admission:?}"
+        );
+    }
+    assert_eq!(queued_rows(&profile.database), 0, "nothing was written");
+}
+
+#[test]
+fn a_refused_pair_is_refused_before_the_id_is_looked_up() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let queued = copy(id(1, 0), NOW);
+    enqueue(&profile.database, &settings(|_| {}), &device, &queued).unwrap();
+
+    let again = enqueue_admitted(
+        &profile.database,
+        &settings(|_| {}),
+        &device,
+        &queued,
+        Admission::Message,
+    );
+
+    assert_eq!(
+        again,
+        Err(OutboxError::CopyInvalid.into()),
+        "the id is queued, so a transition refusal would show if a row were read first"
     );
 }
 

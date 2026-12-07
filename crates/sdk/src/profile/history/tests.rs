@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The bounds of the history at the profile: what each store refusal is for a caller, which bound
+//! the pre-check of a send names, and what the usage says. The rules of the bounds are in
+//! `pigeon-core` and their enforcement in `pigeon-store`.
+
+use pigeon_core::history::{
+    charge::Scope,
+    settings::{HistorySettings, HistoryValues},
+};
+use pigeon_crypto::{account::AccountId as CryptoAccountId, mothers};
+use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
+use pigeon_store::error::{HistoryError, StoreError};
+
+use crate::{
+    Profile,
+    error::SdkError,
+    profile::{HistoryWriteError, environment::ProfileEnvironment},
+};
+
+const MIB: u64 = 1024 * 1024;
+
+fn account_a() -> CryptoAccountId {
+    *mothers::account_keys_a().unwrap().account_id()
+}
+
+fn account_b() -> CryptoAccountId {
+    *mothers::account_keys_b().unwrap().account_id()
+}
+
+fn profile_in(folder: &tempfile::TempDir) -> Profile {
+    Profile::open_or_create_in(
+        &folder.path().join("profile.db"),
+        b"history bound test password",
+        mothers::provisioning_a(),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap()
+}
+
+fn bounds(profile_bytes: u64, conversation_bytes: u64) -> HistorySettings {
+    HistorySettings::new(HistoryValues {
+        profile_bytes,
+        conversation_bytes,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_store_refusal_at_a_bound_is_the_error_of_its_scope_and_never_unavailable() {
+    let refused =
+        |scope| HistoryWriteError::from(StoreError::History(HistoryError::HistoryFull(scope)));
+
+    assert_eq!(
+        refused(Scope::Conversation),
+        HistoryWriteError::ConversationFull
+    );
+    assert_eq!(refused(Scope::Profile), HistoryWriteError::ProfileFull);
+}
+
+#[test]
+fn the_pre_check_names_the_bound_a_text_would_pass_and_a_lowered_bound_deletes_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = profile_in(&folder);
+    let text = "x".repeat(MAX_TEXT_BYTES);
+    // 17 rows of the longest text fill 4.2 MiB of one conversation under the default bounds.
+    for _ in 0..17 {
+        assert_eq!(
+            profile.record_sent_text(&account_a(), text.as_bytes()),
+            None
+        );
+    }
+    assert_eq!(
+        profile.check_history_room(account_b().as_bytes(), 1),
+        Ok(())
+    );
+    let held = profile.history_usage(&account_a()).unwrap();
+
+    profile.set_history_settings(bounds(4 * MIB, 2 * MIB));
+
+    assert_eq!(
+        profile.check_history_room(account_a().as_bytes(), 1),
+        Err(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)),
+        "the conversation is checked first"
+    );
+    assert_eq!(
+        profile.check_history_room(account_b().as_bytes(), 1),
+        Err(SdkError::HistoryWrite(HistoryWriteError::ProfileFull)),
+        "an empty conversation is refused by the profile bound"
+    );
+    let usage = profile.history_usage(&account_a()).unwrap();
+    assert_eq!(usage.conversation_charged(), held.conversation_charged());
+    assert_eq!(usage.profile_charged(), held.profile_charged());
+    let page = profile.history_page(&account_a(), None, 100).unwrap();
+    assert_eq!(page.messages().len(), 17, "every row is still there");
+}
+
+#[test]
+fn the_usage_is_the_charged_bytes_of_the_conversation_and_of_the_profile_with_both_bounds() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = profile_in(&folder);
+    assert_eq!(profile.record_sent_text(&account_a(), b"a"), None);
+    assert_eq!(profile.record_sent_text(&account_a(), b"bb"), None);
+    assert_eq!(profile.record_sent_text(&account_b(), b"c"), None);
+
+    let usage = profile.history_usage(&account_a()).unwrap();
+
+    // Each row is its 10 header bytes, its text and 1 024 bytes of overhead.
+    assert_eq!(usage.conversation_charged(), 1_035 + 1_036);
+    assert_eq!(usage.profile_charged(), 1_035 + 1_036 + 1_035);
+    assert_eq!(usage.conversation_bound(), 32 * MIB);
+    assert_eq!(usage.profile_bound(), 64 * MIB);
+    let stranger = *mothers::account_keys_c().unwrap().account_id();
+    assert_eq!(
+        profile
+            .history_usage(&stranger)
+            .unwrap()
+            .conversation_charged(),
+        0
+    );
+}

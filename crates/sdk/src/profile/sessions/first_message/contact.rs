@@ -28,8 +28,7 @@ use super::{
     store::Committed,
 };
 use crate::profile::{
-    AckDue,
-    devices::grants::gate::{GrantSource, Held},
+    AckDue, devices::grants::gate::GrantSource, sessions::seen_verdict::SeenVerdict,
 };
 
 impl ProfileInbox<'_> {
@@ -59,7 +58,7 @@ impl ProfileInbox<'_> {
         let Established {
             outcome: opened,
             standing,
-            shown,
+            verdict,
         } = self.open_established_checking(
             inbox,
             account,
@@ -68,14 +67,17 @@ impl ProfileInbox<'_> {
             || Ok(()),
             Some(holder.account_id()),
         )?;
-        if let Some(seen) = shown {
-            let ack = AckDue::again(self.profile, &holder, opened.message_id(), &seen);
-            return Err(Failure::AlreadyShown(ack));
+        match verdict {
+            SeenVerdict::Unseen => {}
+            SeenVerdict::Shown(seen) => {
+                let ack = AckDue::again(self.profile, &holder, opened.message_id(), &seen);
+                return Err(Failure::AlreadyShown(ack));
+            }
+            SeenVerdict::Refused(refusal) => return Err(Failure::Refused(refusal)),
         }
         let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
         self.profile
             .received_holding(opened, &bound, source, standing)
-            .map(|(message, held, replies)| (message, held.map(Held::Correspondent), replies))
             .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 
@@ -105,7 +107,7 @@ impl ProfileInbox<'_> {
             provisional.as_ref(),
             |pending| self.bind_attached(pending, claimed, read.as_ref()),
         )?;
-        let Committed { outcome, shown } = self.commit_keeping_what_was_learned(
+        let Committed { outcome, verdict } = self.commit_keeping_what_was_learned(
             inbox,
             sender.account_id(),
             read.as_ref(),
@@ -113,11 +115,15 @@ impl ProfileInbox<'_> {
             records.as_ref(),
             bound,
         )?;
-        if let Some(seen) = shown {
-            // The commit stored the contact, the spent prekey, the base key and the session;
-            // the text was shown before and is not shown again.
-            let ack = AckDue::again(self.profile, &sender, outcome.message_id(), &seen);
-            return Err(Failure::AlreadyShown(ack));
+        // The commit stored the contact, the spent prekey, the base key and the session;
+        // a text shown before, or whose sender time is refused, is not shown.
+        match verdict {
+            SeenVerdict::Unseen => {}
+            SeenVerdict::Shown(seen) => {
+                let ack = AckDue::again(self.profile, &sender, outcome.message_id(), &seen);
+                return Err(Failure::AlreadyShown(ack));
+            }
+            SeenVerdict::Refused(refusal) => return Err(Failure::Refused(refusal)),
         }
         // The attached list bound the message but confirms nothing: only a list
         // served in this open does (`pigeon_core::send::fetched_lists`, the receive side).
@@ -129,7 +135,6 @@ impl ProfileInbox<'_> {
         );
         self.profile
             .received_holding(outcome, &bound, source, standing)
-            .map(|(message, held, replies)| (message, held.map(Held::Correspondent), replies))
             .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 }

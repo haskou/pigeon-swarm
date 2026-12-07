@@ -264,10 +264,13 @@ async fn a_copy_a_node_took_and_the_receiver_lost_reaches_it_once_through_a_new_
 
     // The acknowledgement of the new seal carries the id of the first one: it ends the copy.
     bobs_clock.move_ahead(PAST_THE_FIRST_DELAY);
+    // The request "first" is acknowledged too: once when Alice's grant reached Bob and settled
+    // it, and its new seal is a copy of an id he shows already, one more.
     let acknowledged = bob_device.resend(&alice, &alice_device.card).await;
-    assert_eq!(acknowledged.sent(), 2);
-    alice_device.next_control().await;
-    alice_device.next_control().await;
+    assert_eq!(acknowledged.sent(), 3);
+    for _ in 0..3 {
+        alice_device.next_control().await;
+    }
     assert_eq!(alice_device.state(&id), DeliveryState::Acknowledged);
 }
 
@@ -419,12 +422,13 @@ async fn the_original_and_the_new_seal_both_reach_bob_and_their_acknowledgements
         Vec::<Vec<u8>>::new()
     );
 
-    // Three acknowledgements are due, each of the id its copy carried; the first one that reaches
-    // Alice ends the copy and the others change nothing.
+    // Four acknowledgements are due, each of the id its copy carried: the request that Alice's
+    // grant settled, the original, its new seal and the new seal of the request; the first one
+    // that reaches Alice ends the copy and the others change nothing.
     bobs_clock.move_ahead(PAST_THE_FIRST_DELAY);
     let due = bob_device.resend(&alice, &alice_device.card).await;
-    assert_eq!(due.sent(), 3, "{due:?}");
-    for _ in 0..3 {
+    assert_eq!(due.sent(), 4, "{due:?}");
+    for _ in 0..4 {
         alice_device.next_control().await;
     }
     assert_eq!(alice_device.state(&id), DeliveryState::Acknowledged);

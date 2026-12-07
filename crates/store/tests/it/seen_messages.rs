@@ -11,3 +11,4 @@ mod caps;
 mod records;
 mod support;
 mod sweep;
+mod watermark;

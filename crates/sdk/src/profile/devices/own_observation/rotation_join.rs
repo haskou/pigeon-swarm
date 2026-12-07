@@ -39,9 +39,9 @@ use crate::{
         devices::rotation_schedule::{
             CoreRotationDelay, DelayDraw, HedgedDelayDraw, round_refusal,
         },
-        directory::{contact_device_notices::notice_seconds, revoked_rows},
+        directory::revoked_rows,
         sessions::device_send::QueueDrop,
-        wall_clock::unix_seconds,
+        wall_clock::{seconds_or_zero, unix_seconds},
     },
 };
 
@@ -92,7 +92,7 @@ pub(crate) fn commit_transition(
     draw: &dyn DelayDraw,
 ) -> Result<Option<ChangeId>, SdkError> {
     let change =
-        own_device_notices::commit_in(transaction, transition, notice_seconds(schedule.clock))
+        own_device_notices::commit_in(transaction, transition, seconds_or_zero(schedule.clock))
             .map_err(own_store_error)?;
     join_in(transaction, transition, schedule, draw)?;
     Ok(change)

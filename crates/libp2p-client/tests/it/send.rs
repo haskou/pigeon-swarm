@@ -31,6 +31,7 @@ use crate::support::{
 mod delivery_ack;
 mod identity_change;
 pub(crate) mod nodes;
+mod request_ack;
 mod reseal;
 mod seen_message;
 
@@ -133,11 +134,12 @@ where
 
 /// Alice sent a first message to Bob (through his intro queue, no grant exists
 /// yet) and Bob, who read it, accepted her: Alice holds the grant of Bob's
-/// mailbox.
+/// mailbox. Returns the id of that first message, the request Bob accepted.
 pub(crate) async fn bob_has_granted_alice<'a, 'b, A, B>(
     alice: &mut Device<'a, A>,
     bob: &mut Device<'b, B>,
-) where
+) -> pigeon_sdk::MessageId
+where
     A: NodeConnector + DirectoryConnector,
     B: NodeConnector + DirectoryConnector,
     <A as DirectoryConnector>::Node: 'a,
@@ -150,6 +152,7 @@ pub(crate) async fn bob_has_granted_alice<'a, 'b, A, B>(
     assert!(accepted.delivered_to_all());
     alice.next_control().await;
     assert_eq!(alice.grants_held(), 1);
+    first.copies()[0].id
 }
 
 #[tokio::test(flavor = "multi_thread")]

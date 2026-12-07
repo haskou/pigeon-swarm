@@ -26,8 +26,12 @@ pub(crate) use self::copy::{CopyRoute, QueueCopy, SentRow};
 pub(in crate::profile) use self::copy::{EnqueueError, Entry};
 use crate::{
     error::{SdkError, StoreCause},
-    profile::{Profile, wall_clock::unix_seconds},
+    profile::{
+        Profile, duration_ms,
+        wall_clock::{seconds_or_zero, unix_seconds},
+    },
 };
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::{
     MessageId,
     attempt::Attempt,
@@ -65,13 +69,12 @@ pub(in crate::profile) struct QueueDrop {
 }
 
 impl QueueDrop {
-    /// The drop of a profile at `clock`. A clock before 1970 gives the time 0:
-    /// the time is shown and pruned by, never decided on, so a drop is never
-    /// refused for it.
+    /// The drop of a profile at `clock`, stamped as [`seconds_or_zero`]: a drop
+    /// is never refused for a clock before 1970.
     pub(in crate::profile) fn at(settings: OutboxSettings, clock: &dyn Clock) -> Self {
         Self {
             settings,
-            now: unix_seconds(clock).unwrap_or(0),
+            now: seconds_or_zero(clock),
         }
     }
 
@@ -240,8 +243,13 @@ impl Profile {
                 Ok(None)
             }
             CopyLine::Fresh(row) => {
-                let (attempt, written) =
-                    Self::attempt_of_new_copy(transaction, device, row.as_deref(), &entry)?;
+                let (attempt, written) = Self::attempt_of_new_copy(
+                    transaction,
+                    &self.history_settings(),
+                    device,
+                    row.as_deref(),
+                    &entry,
+                )?;
                 let copy = QueuedCopy::new(
                     queue.id,
                     enqueued_at,
@@ -249,14 +257,7 @@ impl Profile {
                     attempt,
                     blob.to_vec(),
                 )?;
-                match entry.admission {
-                    Admission::Acknowledgement => {
-                        outbox::enqueue_acknowledgement_in(transaction, &settings, &address, &copy)
-                    }
-                    Admission::Control | Admission::Message | Admission::Continuation => {
-                        outbox::enqueue_in(transaction, &settings, &address, &copy)
-                    }
-                }?;
+                outbox::enqueue_in(transaction, &settings, &address, &copy, entry.admission)?;
                 // A copy that settles an owed entry carries its acknowledgement only while the
                 // entry is still owed: a second settle rolls the transaction back, so one id
                 // never has two acknowledgements queued.
@@ -275,6 +276,7 @@ impl Profile {
     /// first copy that commits; a control copy has no text.
     fn attempt_of_new_copy(
         transaction: &Transaction<'_>,
+        history_settings: &HistorySettings,
         device: &RemoteDevice,
         row: Option<&SentRow>,
         entry: &Entry<'_>,
@@ -288,9 +290,14 @@ impl Profile {
                     Self::ensure_row_is_still_the_text(transaction, device, row, text, index)?;
                     (index, None)
                 } else {
-                    let index =
-                        Self::write_sent_row(transaction, device.account_id(), row.time_ms(), text)
-                            .map_err(EnqueueError::HistoryRow)?;
+                    let index = Self::write_sent_row(
+                        transaction,
+                        history_settings,
+                        device.account_id(),
+                        row.time_ms(),
+                        text,
+                    )
+                    .map_err(EnqueueError::HistoryRow)?;
                     (index, Some(index))
                 };
                 Ok((
@@ -336,7 +343,7 @@ impl Profile {
     ) -> Result<bool, SdkError> {
         let address = SessionRecordAddress::of(sender)?;
         let settings = self.outbox_settings();
-        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        let now = self.stamp_seconds();
         #[cfg(test)]
         ack_fault::fail_when_armed()?;
         Ok(self.database.transaction(|transaction| {
@@ -358,7 +365,7 @@ impl Profile {
     ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
         let settings = self.outbox_settings();
-        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        let now = self.stamp_seconds();
         let ended = self.database.transaction(|transaction| {
             outbox::finish_in(transaction, &settings, &address, id, trigger, now)
         });
@@ -376,7 +383,7 @@ impl Profile {
         reason: DropReason,
     ) -> Result<usize, SdkError> {
         let settings = self.outbox_settings();
-        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        let now = self.stamp_seconds();
         Ok(self.database.transaction(|transaction| {
             outbox::drop_address_in(transaction, &settings, address, reason, now)
         })?)
@@ -485,7 +492,7 @@ impl Profile {
     /// its own.
     pub(crate) fn prune_finished_copies(&self) -> Result<usize, SdkError> {
         let settings = self.outbox_settings();
-        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        let now = self.stamp_seconds();
         Ok(self
             .database
             .transaction(|transaction| outbox::prune_terminal_in(transaction, &settings, now))?)
@@ -502,6 +509,16 @@ impl Profile {
         self.vault
             .uniform_below(UniformUse::OutboxRetryJitter, bound, clock)
             .unwrap_or(longest_draw(bound))
+    }
+
+    /// The wait in milliseconds before the next attempt at an address that has
+    /// failed `failures` times in a row: the backoff of the outbox settings with
+    /// its jitter from [`Profile::outbox_retry_jitter`] (ADR 0013 row 36).
+    pub(crate) fn outbox_wait_ms(&self, failures: u32, clock: &dyn Clock) -> u64 {
+        duration_ms(
+            self.outbox_settings()
+                .next_attempt(failures, |bound| self.outbox_retry_jitter(bound, clock)),
+        )
     }
 }
 

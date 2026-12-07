@@ -497,3 +497,29 @@ fn the_reason_of_a_failure_follows_the_grant_the_sender_holds() {
     );
     assert_eq!(Unconfirmed::Unanswered.reason(), FailureReason::Unanswered);
 }
+
+const ADMISSIONS: [Admission; 4] = [
+    Admission::Message,
+    Admission::Control,
+    Admission::Acknowledgement,
+    Admission::Continuation,
+];
+
+#[test]
+fn an_admission_admits_exactly_three_of_the_twelve_pairs_of_a_new_copy() {
+    let admitted: Vec<(Admission, CopyKind)> = ADMISSIONS
+        .into_iter()
+        .flat_map(|admission| KINDS.into_iter().map(move |kind| (admission, kind)))
+        .filter(|(admission, kind)| admission.admits_new_copy(*kind))
+        .collect();
+
+    assert_eq!(
+        admitted,
+        vec![
+            (Admission::Message, CopyKind::Message(Round::First)),
+            (Admission::Control, CopyKind::Control),
+            (Admission::Acknowledgement, CopyKind::Control),
+        ]
+    );
+    assert_eq!(ADMISSIONS.len() * KINDS.len(), 12);
+}

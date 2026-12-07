@@ -56,8 +56,7 @@ pub use ending::{acknowledge_in, finish_in};
 pub use held::{awaiting_record, delivery_state, terminal_record};
 pub use pruning::prune_terminal_in;
 pub use queue::{
-    HeadOfLine, QueuedAccounts, check_room, enqueue_acknowledgement_in, enqueue_in, head_of_line,
-    queued_accounts,
+    HeadOfLine, QueuedAccounts, check_room, enqueue_in, head_of_line, queued_accounts,
 };
 pub use terminal::TerminalRecord;
 

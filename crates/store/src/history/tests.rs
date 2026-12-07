@@ -4,6 +4,8 @@
 //! the module would never write are planted through `RawRecords`; there is no
 //! public plant function.
 
+use pigeon_core::history::charge::{Room, Scope, Usage};
+use pigeon_core::history::settings::{HistorySettings, HistoryValues};
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::send::fetched_lists::{ConfirmedSender, ListsFetched};
 use pigeon_crypto::account::AccountId;
@@ -76,10 +78,30 @@ fn fixture() -> Fixture {
     }
 }
 
+fn defaults() -> HistorySettings {
+    HistorySettings::default()
+}
+
 fn send(database: &Database, account: &AccountId, text: &str) -> Result<(), StoreError> {
+    send_under(database, &defaults(), account, text)
+}
+
+fn send_under(
+    database: &Database,
+    settings: &HistorySettings,
+    account: &AccountId,
+    text: &str,
+) -> Result<(), StoreError> {
     database
-        .transaction(|transaction| record_sent(transaction, account, 1_000, text.as_bytes()))
+        .transaction(|transaction| {
+            record_sent(transaction, settings, account, 1_000, text.as_bytes())
+        })
         .map(drop)
+}
+
+/// The value of a counter or total of `rows` rows and `value_bytes` value bytes.
+fn tally(rows: u64, value_bytes: u64) -> Vec<u8> {
+    counter::encode(Usage::new(rows, value_bytes)).to_vec()
 }
 
 fn delete(transaction: &Transaction<'_>, account: &AccountId) -> Result<(), StoreError> {
@@ -137,15 +159,17 @@ fn a_message_is_one_row_at_the_next_index_and_the_counter_moves_up() {
         Some(row)
     );
     assert_eq!(
-        stored(database, &names::counter_name(&account)),
-        Some(2_u64.to_be_bytes().to_vec())
+        stored(database, &names::counter_name(account.as_bytes())),
+        Some(tally(2, 15 + 16))
     );
+    assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(2, 15 + 16)));
     assert_eq!(
         database.names_with_prefix("history.").unwrap(),
         [
             names::message_name(&account, 0),
             names::message_name(&account, 1),
-            names::counter_name(&account),
+            names::counter_name(account.as_bytes()),
+            names::TOTAL_NAME.to_owned(),
         ]
     );
 }
@@ -158,7 +182,7 @@ fn a_received_message_lands_under_the_account_of_the_confirmed_sender_only() {
     let token = confirmed(&sender);
 
     database
-        .transaction(|transaction| record_received(transaction, &token, 7, b"hello"))
+        .transaction(|transaction| record_received(transaction, &defaults(), &token, 7, b"hello"))
         .unwrap();
 
     let from_sender = page(database, &id_of(&sender), None, 10).unwrap();
@@ -175,7 +199,8 @@ fn a_received_message_lands_under_the_account_of_the_confirmed_sender_only() {
         database.names_with_prefix("history.").unwrap(),
         [
             names::message_name(&id_of(&sender), 0),
-            names::counter_name(&id_of(&sender)),
+            names::counter_name(id_of(&sender).as_bytes()),
+            names::TOTAL_NAME.to_owned(),
         ]
     );
 }
@@ -188,7 +213,7 @@ fn a_received_row_is_not_a_sent_message_and_a_sent_row_is() {
     let token = confirmed(&sender);
     let account = id_of(&sender);
     database
-        .transaction(|transaction| record_received(transaction, &token, 7, b"hello"))
+        .transaction(|transaction| record_received(transaction, &defaults(), &token, 7, b"hello"))
         .unwrap();
     send(database, &account, "mine").unwrap();
 
@@ -206,12 +231,12 @@ fn a_sent_row_is_read_inside_a_transaction_that_has_just_written_it() {
     let token = confirmed(&sender);
     let account = id_of(&sender);
     database
-        .transaction(|transaction| record_received(transaction, &token, 7, b"hello"))
+        .transaction(|transaction| record_received(transaction, &defaults(), &token, 7, b"hello"))
         .unwrap();
 
     let (received, sent) = database
         .transaction(|transaction| {
-            record_sent(transaction, &account, 1_000, b"mine")?;
+            record_sent(transaction, &defaults(), &account, 1_000, b"mine")?;
             Ok::<_, StoreError>((
                 sent_message_in(transaction, &account, 0)?,
                 sent_message_in(transaction, &account, 1)?,
@@ -236,7 +261,11 @@ fn a_row_already_at_the_next_index_is_damage_and_nothing_is_written() {
         stored(database, &names::message_name(&account, 0)),
         Some(planted)
     );
-    assert_eq!(stored(database, &names::counter_name(&account)), None);
+    assert_eq!(
+        stored(database, &names::counter_name(account.as_bytes())),
+        None
+    );
+    assert_eq!(stored(database, names::TOTAL_NAME), None);
 }
 
 fn encode_for_plant(direction: Direction, text: &str) -> Vec<u8> {
@@ -246,13 +275,13 @@ fn encode_for_plant(direction: Direction, text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_counter_that_is_not_eight_bytes_is_malformed_for_a_write_and_a_read() {
+fn a_counter_the_writer_would_not_write_is_malformed_for_a_write_and_a_read() {
     let fixture = fixture();
     let (database, account) = (&fixture.database, id_of(&account_a()));
     plant(
         database,
-        &names::counter_name(&account),
-        &[0, 0, 0, 0, 0, 0, 1],
+        &names::counter_name(account.as_bytes()),
+        &1_u64.to_be_bytes(),
     );
 
     assert_eq!(send(database, &account, "new"), Err(malformed()));
@@ -261,51 +290,6 @@ fn a_counter_that_is_not_eight_bytes_is_malformed_for_a_write_and_a_read() {
         stored(database, &names::message_name(&account, 0)),
         None,
         "no row after the refusal"
-    );
-}
-
-#[test]
-fn a_counter_at_the_largest_value_refuses_the_write_before_any_row_is_made() {
-    let fixture = fixture();
-    let (database, account) = (&fixture.database, id_of(&account_a()));
-    plant(
-        database,
-        &names::counter_name(&account),
-        &u64::MAX.to_be_bytes(),
-    );
-
-    assert_eq!(
-        send(database, &account, "last"),
-        Err(HistoryError::HistoryCounterOverflow.into())
-    );
-
-    assert_eq!(
-        stored(database, &names::message_name(&account, u64::MAX)),
-        None
-    );
-    assert_eq!(
-        stored(database, &names::counter_name(&account)),
-        Some(u64::MAX.to_be_bytes().to_vec())
-    );
-}
-
-#[test]
-fn the_last_index_a_counter_can_count_is_still_written() {
-    let fixture = fixture();
-    let (database, account) = (&fixture.database, id_of(&account_a()));
-    let before = u64::MAX - 1;
-    plant(
-        database,
-        &names::counter_name(&account),
-        &before.to_be_bytes(),
-    );
-
-    send(database, &account, "last").unwrap();
-
-    assert!(stored(database, &names::message_name(&account, before)).is_some());
-    assert_eq!(
-        stored(database, &names::counter_name(&account)),
-        Some(u64::MAX.to_be_bytes().to_vec())
     );
 }
 
@@ -319,8 +303,8 @@ fn a_text_the_writer_refuses_leaves_the_conversation_as_it_was() {
     for refused in ["", too_long.as_str()] {
         assert_eq!(send(database, &account, refused), Err(malformed()));
     }
-    let not_utf8 =
-        database.transaction(|transaction| record_sent(transaction, &account, 1, &[0xff]));
+    let not_utf8 = database
+        .transaction(|transaction| record_sent(transaction, &defaults(), &account, 1, &[0xff]));
     assert_eq!(not_utf8, Err(malformed()));
 
     assert_eq!(
@@ -412,8 +396,8 @@ fn a_counter_above_the_rows_there_are_is_damage() {
     send(database, &account, "only").unwrap();
     plant(
         database,
-        &names::counter_name(&account),
-        &5_u64.to_be_bytes(),
+        &names::counter_name(account.as_bytes()),
+        &tally(5, 55),
     );
 
     assert_eq!(page(database, &account, None, 5).err(), Some(damaged()));
@@ -442,10 +426,15 @@ fn a_delete_removes_what_exists_of_a_conversation_with_a_gap_and_a_stray_row_at_
         .unwrap();
 
     let names = database.names_with_prefix("history.").unwrap();
-    let account_prefix = names::conversation_prefix(&account);
+    let account_hex = pigeon_crypto::hex::encode(account.as_bytes());
     assert!(
-        names.iter().all(|name| !name.starts_with(&account_prefix)),
+        names.iter().all(|name| !name.contains(&account_hex)),
         "no row and no counter of the account is left: {names:?}"
+    );
+    assert_eq!(
+        stored(database, names::TOTAL_NAME),
+        Some(tally(1, 14)),
+        "the total counts the other conversation only"
     );
     assert_eq!(
         texts(&page(database, &other, None, 5).unwrap()),
@@ -465,11 +454,15 @@ fn a_delete_removes_what_exists_of_a_conversation_with_a_gap_and_a_stray_row_at_
 }
 
 #[test]
-fn a_counter_that_is_not_eight_bytes_is_not_repaired_by_a_delete() {
+fn a_counter_the_writer_would_not_write_is_not_repaired_by_a_delete() {
     let fixture = fixture();
     let (database, account) = (&fixture.database, id_of(&account_a()));
     send(database, &account, "a").unwrap();
-    plant(database, &names::counter_name(&account), &[1, 2, 3]);
+    plant(
+        database,
+        &names::counter_name(account.as_bytes()),
+        &[1, 2, 3],
+    );
     let rows_before = database.names_with_prefix("history.").unwrap();
 
     let result = database.transaction(|transaction| delete(transaction, &account));
@@ -490,6 +483,286 @@ fn a_delete_of_a_conversation_with_no_message_changes_nothing() {
         .unwrap();
 
     assert_eq!(database.names_with_prefix("history.").unwrap(), rows_before);
+}
+
+/// Every name of the history with its value, in name order.
+fn snapshot(database: &Database) -> Vec<(String, Option<Vec<u8>>)> {
+    database
+        .names_with_prefix("history.")
+        .unwrap()
+        .into_iter()
+        .map(|name| {
+            let value = stored(database, &name);
+            (name, value)
+        })
+        .collect()
+}
+
+/// The bounds of the tests that plant a counter next to its bound: 4 MiB for the profile and
+/// 1 MiB for one conversation.
+fn small_bounds() -> HistorySettings {
+    HistorySettings::new(HistoryValues {
+        profile_bytes: 4 * 1024 * 1024,
+        conversation_bytes: 1024 * 1024,
+    })
+    .unwrap()
+}
+
+/// The error of a row that would pass the bound of `scope`.
+fn full(scope: Scope) -> StoreError {
+    HistoryError::HistoryFull(scope).into()
+}
+
+/// Sends `text` in a transaction that commits whatever the write left, so a write that came
+/// before the refusal would stay.
+fn send_and_keep_whatever_was_written(
+    database: &Database,
+    settings: &HistorySettings,
+    account: &AccountId,
+    text: &str,
+) -> Result<u64, StoreError> {
+    database
+        .transaction(|transaction| {
+            Ok::<_, StoreError>(record_sent(
+                transaction,
+                settings,
+                account,
+                1,
+                text.as_bytes(),
+            ))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_refused_append_writes_nothing_before_the_verdict_for_either_scope() {
+    let (conversation_bound, profile_bound) = (1024 * 1024_u64, 4 * 1024 * 1024_u64);
+    // A conversation 10 charged bytes below its bound, and a profile 10 below its bound.
+    let nearly_full_conversation = tally(5, conversation_bound - 5 * 1024 - 10);
+    let nearly_full_profile = tally(20, profile_bound - 20 * 1024 - 10);
+    for (scope, counter, total) in [
+        (
+            Scope::Conversation,
+            &nearly_full_conversation,
+            &nearly_full_conversation,
+        ),
+        (Scope::Profile, &tally(1, 11), &nearly_full_profile),
+    ] {
+        let fixture = fixture();
+        let (database, account) = (&fixture.database, id_of(&account_a()));
+        plant(database, &names::counter_name(account.as_bytes()), counter);
+        plant(database, names::TOTAL_NAME, total);
+        let before = snapshot(database);
+
+        let outcome =
+            send_and_keep_whatever_was_written(database, &small_bounds(), &account, "hello");
+
+        assert_eq!(outcome, Err(full(scope)));
+        assert_eq!(snapshot(database), before, "{scope:?}");
+    }
+}
+
+#[test]
+fn a_refused_append_does_not_write_a_total_that_was_missing() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    let counter = tally(5, 1024 * 1024 - 5 * 1024 - 10);
+    plant(database, &names::counter_name(account.as_bytes()), &counter);
+    let before = snapshot(database);
+
+    let outcome = send_and_keep_whatever_was_written(database, &small_bounds(), &account, "hello");
+
+    assert_eq!(outcome, Err(full(Scope::Conversation)));
+    assert_eq!(snapshot(database), before);
+    assert_eq!(stored(database, names::TOTAL_NAME), None);
+}
+
+#[test]
+fn a_missing_total_is_rebuilt_from_every_counter_in_the_append_that_finds_it() {
+    let fixture = fixture();
+    let (database, other) = (&fixture.database, id_of(&account_b()));
+    plant(
+        database,
+        &names::counter_name(other.as_bytes()),
+        &tally(2, 31),
+    );
+
+    send(database, &id_of(&account_a()), "hello").unwrap();
+
+    assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(3, 31 + 15)));
+}
+
+#[test]
+fn a_total_below_the_counter_being_written_is_rebuilt_in_the_append() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    plant(
+        database,
+        &names::counter_name(account.as_bytes()),
+        &tally(2, 31),
+    );
+    plant(database, names::TOTAL_NAME, &tally(1, 15));
+
+    send(database, &account, "third").unwrap();
+
+    assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(3, 31 + 15)));
+}
+
+#[test]
+fn a_total_below_the_counter_in_value_bytes_alone_is_rebuilt_too() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    plant(
+        database,
+        &names::counter_name(account.as_bytes()),
+        &tally(2, 31),
+    );
+    plant(database, names::TOTAL_NAME, &tally(2, 30));
+
+    send(database, &account, "third").unwrap();
+
+    assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(3, 31 + 15)));
+}
+
+#[test]
+fn a_consistent_total_is_trusted_and_not_rebuilt() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    plant(
+        database,
+        &names::counter_name(account.as_bytes()),
+        &tally(2, 31),
+    );
+    plant(database, names::TOTAL_NAME, &tally(9, 500));
+
+    send(database, &account, "third").unwrap();
+
+    assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(10, 515)));
+}
+
+#[test]
+fn a_malformed_total_refuses_a_write_a_pre_check_and_a_usage_and_writes_nothing() {
+    for bad in [vec![0x01; 16], tally(0, 0), tally(1, 10), tally(1, 258_002)] {
+        let fixture = fixture();
+        let (database, account) = (&fixture.database, id_of(&account_a()));
+        plant(database, names::TOTAL_NAME, &bad);
+        let before = snapshot(database);
+
+        assert_eq!(send(database, &account, "hello"), Err(malformed()));
+        assert_eq!(
+            room(database, &defaults(), account.as_bytes(), 5),
+            Err(malformed())
+        );
+        assert_eq!(usage(database, &account), Err(malformed()));
+        assert_eq!(snapshot(database), before);
+    }
+}
+
+#[test]
+fn a_delete_repairs_a_malformed_or_drifted_total_from_the_counters() {
+    for planted in [Some(vec![0x01; 3]), Some(tally(40, 400)), None] {
+        let fixture = fixture();
+        let (database, account) = (&fixture.database, id_of(&account_a()));
+        let other = id_of(&account_b());
+        send(database, &account, "gone").unwrap();
+        send(database, &other, "kept").unwrap();
+        match &planted {
+            Some(value) => plant(database, names::TOTAL_NAME, value),
+            None => RawRecords::delete(database, names::TOTAL_NAME)
+                .map(drop)
+                .unwrap(),
+        }
+
+        database
+            .transaction(|transaction| delete(transaction, &account))
+            .unwrap();
+
+        assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(1, 14)));
+    }
+}
+
+#[test]
+fn deleting_the_last_conversation_leaves_no_history_name() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    send(database, &account, "one").unwrap();
+    send(database, &account, "two").unwrap();
+
+    database
+        .transaction(|transaction| delete(transaction, &account))
+        .unwrap();
+
+    assert_eq!(
+        database.names_with_prefix("history.").unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_delete_fails_closed_on_a_malformed_counter_of_another_conversation() {
+    let fixture = fixture();
+    let (database, account, other) = (&fixture.database, id_of(&account_a()), id_of(&account_b()));
+    send(database, &account, "mine").unwrap();
+    plant(
+        database,
+        &names::counter_name(other.as_bytes()),
+        &[0x01, 0x02],
+    );
+    let before = snapshot(database);
+
+    let result = database.transaction(|transaction| delete(transaction, &account));
+
+    assert_eq!(result, Err(malformed()));
+    assert_eq!(snapshot(database), before);
+}
+
+#[test]
+fn the_pre_check_and_the_usage_read_and_write_nothing_even_when_the_total_is_missing() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    plant(
+        database,
+        &names::counter_name(account.as_bytes()),
+        &tally(2, 31),
+    );
+    let before = snapshot(database);
+
+    assert_eq!(
+        room(database, &defaults(), account.as_bytes(), 5),
+        Ok(Room::Fits)
+    );
+    assert_eq!(
+        usage(database, &account),
+        Ok(HistoryUsage {
+            conversation: Usage::new(2, 31),
+            profile: Usage::new(2, 31),
+        })
+    );
+    assert_eq!(snapshot(database), before);
+}
+
+#[test]
+fn the_pre_check_gives_the_verdict_of_the_write_for_the_text_it_is_asked_about() {
+    let fixture = fixture();
+    let (database, account) = (&fixture.database, id_of(&account_a()));
+    // The conversation is charged 1 039 bytes below its bound: a 5-byte text (a 15-byte value,
+    // 1 039 charged) brings it to the bound and a 6-byte text one above it.
+    let value_bytes = 1024 * 1024 - 9 * 1024 - 1_039;
+    plant(
+        database,
+        &names::counter_name(account.as_bytes()),
+        &tally(9, value_bytes),
+    );
+    let bounds = small_bounds();
+
+    assert_eq!(
+        room(database, &bounds, account.as_bytes(), 5),
+        Ok(Room::Fits)
+    );
+    assert_eq!(
+        room(database, &bounds, account.as_bytes(), 6),
+        Ok(Room::Full(Scope::Conversation))
+    );
 }
 
 #[test]

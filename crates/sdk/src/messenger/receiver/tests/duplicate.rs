@@ -47,12 +47,40 @@ async fn a_duplicate_is_confirmed_and_deleted_and_never_opened_again() {
     }
 }
 
+#[tokio::test]
+async fn a_copy_refused_by_its_sender_time_is_confirmed_and_deleted_and_never_opened_again() {
+    for refusal in [
+        || ReceiveError::SenderTimeAhead,
+        || ReceiveError::AtOrBelowWatermark,
+    ] {
+        let fixture = Fixture::new();
+        let node = Node::default();
+        let blob = vec![9_u8; 120];
+        node.put(BlobSource::Mailbox, blob.clone());
+        let opens = ScriptedOpens::default();
+        opens.script(&blob, &[Step::Refuses(refusal)]);
+        let mut receiver = fixture.receiver_opening(&node, Box::new(opens.clone()));
+
+        assert!(receiver.poll().await.unwrap().is_none(), "nothing is shown");
+        assert!(receiver.poll().await.unwrap().is_none());
+
+        let confirms = node.confirms();
+        assert_eq!(confirms.len(), 1, "one confirm for the refusal");
+        assert_eq!(confirms[0].digests, vec![digest_of(&blob)]);
+        assert!(
+            node.held(BlobSource::Mailbox).is_empty(),
+            "the node deleted the blob"
+        );
+        assert_eq!(opens.times_given(&blob), 1, "opened once");
+    }
+}
+
 /// The profile of `fixture` holds an expired entry of `sender()` under `id(number)`.
 fn plant_expired(fixture: &Fixture, number: u8) {
     fixture
         .scene
         .profile
-        .plant_shown_id_for_a_test(&sender(), &id(number), 0);
+        .plant_shown_id_for_a_test(&sender(), &id(number), (0, 0));
 }
 
 fn holds(fixture: &Fixture, number: u8) -> bool {
@@ -91,6 +119,32 @@ async fn no_sweep_runs_while_a_blob_is_still_waiting_in_the_mailbox() {
     );
     receiver.poll().await.unwrap();
     assert!(!holds(&fixture, 1), "the next round read the mailbox dry");
+}
+
+/// The sender time the entry that expires in the next test carries.
+const EXPIRED_SENDER_TIME_MS: u64 = 1_700_000_000_000;
+
+#[tokio::test]
+async fn a_waiting_blob_is_opened_before_the_expiry_of_an_entry_moves_the_floor() {
+    let fixture = Fixture::new();
+    fixture
+        .scene
+        .profile
+        .plant_shown_id_for_a_test(&sender(), &id(1), (0, EXPIRED_SENDER_TIME_MS));
+    let node = Node::default();
+    node.put(BlobSource::Mailbox, vec![5_u8; 40]);
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+    let floor = || fixture.scene.profile.marks_for_a_test(&sender()).floor();
+
+    assert!(receiver.poll().await.unwrap().is_some(), "the blob opened");
+    assert_eq!(
+        floor(),
+        None,
+        "the waiting blob was read against the old floor"
+    );
+
+    receiver.poll().await.unwrap();
+    assert_eq!(floor(), Some(EXPIRED_SENDER_TIME_MS), "the sweep raised it");
 }
 
 #[tokio::test]

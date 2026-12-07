@@ -7,7 +7,8 @@
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::CapKind;
 use pigeon_core::outbox::state::{
-    CopyKind, DeliveryState, FailureReason, Round, TransitionRefused, Trigger, Unconfirmed,
+    Admission, CopyKind, DeliveryState, FailureReason, Round, TransitionRefused, Trigger,
+    Unconfirmed,
 };
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
@@ -242,16 +243,16 @@ fn a_re_sealed_copy_is_never_written_by_a_plain_enqueue() {
     let all = settings(|_| {});
 
     let result = profile.database.transaction(|transaction| {
-        enqueue_in(transaction, &all, &device, &reseal_copy(id(1, 0), NOW, 7))
+        enqueue_in(
+            transaction,
+            &all,
+            &device,
+            &reseal_copy(id(1, 0), NOW, 7),
+            Admission::Message,
+        )
     });
 
-    assert_eq!(
-        result,
-        Err(refused(
-            None,
-            Trigger::Sealed(CopyKind::Message(Round::Reseal))
-        ))
-    );
+    assert_eq!(result, Err(OutboxError::CopyInvalid.into()));
     assert_eq!(queued_rows(&profile.database), 0);
 }
 

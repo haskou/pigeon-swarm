@@ -17,7 +17,11 @@ use pigeon_store::{
 use zeroize::Zeroizing;
 
 use super::{Handle, HandleError, HistoryPageSize, command::Command, wire::Slot};
-use crate::{error::SdkError, identifiers::AccountId, profile::HistoryWriteError};
+use crate::{
+    error::SdkError,
+    identifiers::AccountId,
+    profile::{HistoryUsage, HistoryWriteError},
+};
 
 /// Where a page of a conversation starts: the position the page before it ended at. Public data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +176,23 @@ impl Handle {
             account: Slot::new(*account),
             cursor: Slot::new(cursor),
             size: Slot::new(size),
+            reply,
+        })
+    }
+
+    /// What the conversation with `account` and the whole history hold, in charged bytes, and
+    /// the two bounds they are held to (ADR 0028 section 2.10). A conversation with no row holds
+    /// 0 bytes. The answer names no account.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryDamaged`] for a counter or total that is not in the
+    /// shape the store writes and [`HandleError::Sdk`] for a store failure.
+    pub fn history_usage(
+        &self,
+        account: &AccountId,
+    ) -> impl Future<Output = Result<HistoryUsage, HandleError>> + Send + use<> {
+        self.call(|reply| Command::HistoryUsage {
+            account: Slot::new(*account),
             reply,
         })
     }

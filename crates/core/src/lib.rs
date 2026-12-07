@@ -43,6 +43,7 @@ pub mod frame;
 pub mod grants;
 pub mod handle_publication;
 pub mod held_record;
+pub mod history;
 pub mod inbox;
 pub mod linking;
 pub mod outbound;

@@ -5,6 +5,7 @@
 //! message is given. The cursor and size
 //! rules are cases of the pure unit tests in `history/window.rs`.
 
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_store::history::{self, Direction, MAX_PAGE_ROWS};
 
 use super::support::{account_a, account_b, read, send_all, texts};
@@ -111,7 +112,13 @@ fn a_sent_message_is_given_the_index_of_its_row_in_its_own_conversation() {
     let record = |account, text: &str| {
         database
             .transaction(|transaction| {
-                history::record_sent(transaction, account, 0, text.as_bytes())
+                history::record_sent(
+                    transaction,
+                    &HistorySettings::default(),
+                    account,
+                    0,
+                    text.as_bytes(),
+                )
             })
             .unwrap()
     };

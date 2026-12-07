@@ -22,39 +22,47 @@ pub(super) fn read_terminal(
     address: &SessionRecordAddress,
     id: &MessageId,
 ) -> Result<Option<TerminalRecord>, StoreError> {
-    read_terminal_value(reader, &terminal_name(address, id), id)
+    read_record(
+        reader,
+        &terminal_name(address, id),
+        id,
+        TerminalRecord::decode,
+        TerminalRecord::id,
+    )
 }
 
-/// The finished record stored under `name`, which must be the canonical one of
-/// copy `id`: `None` for no row, an error for a row that is not that record.
-pub(super) fn read_terminal_value(
+/// The record stored under `name`, which must be the canonical one of copy `id`:
+/// `decode` reads the value and `id_of` names the copy the record is of. `None` for
+/// no row, an error for a row that is not that record.
+pub(super) fn read_record<T>(
     reader: &impl RawRecords,
     name: &str,
     id: &MessageId,
-) -> Result<Option<TerminalRecord>, StoreError> {
+    decode: fn(&[u8]) -> Option<T>,
+    id_of: fn(&T) -> &MessageId,
+) -> Result<Option<T>, StoreError> {
     let Some(value) = reader.get(name)? else {
         return Ok(None);
     };
-    TerminalRecord::decode(&value)
-        .filter(|record| record.id() == id)
+    decode(&value)
+        .filter(|record| id_of(record) == id)
         .map(Some)
         .ok_or_else(|| OutboxError::RecordMalformed.into())
 }
 
-/// The awaiting record stored under `name`, which must be the canonical one of
-/// copy `id`: `None` for no row, an error for a row that is not that record.
-pub(super) fn read_awaiting_value(
+/// The awaiting record of copy `id` of `address` as `reader` sees it.
+fn read_awaiting(
     reader: &impl RawRecords,
-    name: &str,
+    address: &SessionRecordAddress,
     id: &MessageId,
 ) -> Result<Option<AwaitingRecord>, StoreError> {
-    let Some(value) = reader.get(name)? else {
-        return Ok(None);
-    };
-    AwaitingRecord::decode(&value)
-        .filter(|record| record.id() == id)
-        .map(Some)
-        .ok_or_else(|| OutboxError::RecordMalformed.into())
+    read_record(
+        reader,
+        &awaiting_name(address, id),
+        id,
+        AwaitingRecord::decode,
+        AwaitingRecord::id,
+    )
 }
 
 /// The queued copy stored under the canonical queued name `name`, which must
@@ -113,7 +121,7 @@ pub(super) fn held_copy(
             copy,
         }));
     }
-    if let Some(record) = read_awaiting_value(reader, &awaiting_name(address, id), id)? {
+    if let Some(record) = read_awaiting(reader, address, id)? {
         return Ok(Some(Held::Awaiting(record)));
     }
     Ok(read_terminal(reader, address, id)?.map(Held::Finished))
@@ -154,7 +162,7 @@ pub fn awaiting_record(
     address: &SessionRecordAddress,
     id: &MessageId,
 ) -> Result<Option<AwaitingRecord>, StoreError> {
-    read_awaiting_value(database, &awaiting_name(address, id), id)
+    read_awaiting(database, address, id)
 }
 
 /// The state of copy `id` of `address` as the database holds it now: queued,

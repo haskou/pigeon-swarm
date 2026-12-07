@@ -1602,7 +1602,8 @@ checked in that order; an acknowledgement goes alone or beside a text with its i
 grant batch (`AckBesideControl`); a grant-only answer carries no id and no time. The sender checks the same rule on the plan of its
 envelope (`OutgoingPayload::envelope_length`), so a payload the reader would refuse is never built. The time is the one `time_ms`
 of the history row of the send: every copy of the send carries it (each device copy, the new seal of a copy, the copy of the next
-route), and the receiver does not display or store it. An acknowledgement-only payload is padded as every payload of its size
+route). The receiver never displays it and keeps it only in its seen message ids, for the eviction watermark ("Seen message ids
+(receiver)" below). An acknowledgement-only payload is padded as every payload of its size
 class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 991.
 
 - The receiver queues one acknowledgement-only copy for each text of an accepted correspondent's device it opens, after the
@@ -1639,36 +1640,92 @@ original the receiver already opened, or a message request read and not yet acce
   and never enters the set.
 - **Records.** The prefix `seen-message.` is reserved: the generic writers of the store refuse it and only this module writes it.
   Names are computed from values in fixed-width lower-case hex (`seen-message.v1.s.<account 64 hex>.<id 32 hex>` and `.o.` for the
-  two forms, `seen-message.v1.n.<account 64 hex>` and `seen-message.v1.total`); a name is read back only through a parse that
+  two forms, `seen-message.v1.n.<account 64 hex>` and `seen-message.v1.total`, and for the eviction watermark
+  `seen-message.v1.w.<account 64 hex>`, `seen-message.v1.g` and `seen-message.v1.wn`); a name is read back only through a parse that
   recomputes the name from the account and id it carries and compares it with the stored one, so one record has one name. Values
-  are exactly the sizes below, format byte `0x01`; any other length, format byte or count is `SeenMessageMalformed`.
+  are exactly the sizes below; any other length, format byte or count is `SeenMessageMalformed`. The entries `s` and `o` have
+  format byte `0x02` and carry the sender time of the copy; an entry of format `0x01` (9 or 42 bytes) is malformed: nothing reads
+  it and nothing migrates it. The counts and the watermark records have format byte `0x01`.
 
   | Record | Value | Bytes |
   |---|---|---|
-  | `s`, shown | format, first-seen unix seconds `u64` big endian (the injected wall clock) | 9 |
-  | `o`, acknowledgement owed | format, first-seen `u64`, key hash of the sender device (32), device id (1, 1 to 127) | 42 |
+  | `s`, shown | format `0x02`, first-seen unix seconds `u64` big endian (the injected wall clock), sender time `u64` in unix milliseconds | 17 |
+  | `o`, acknowledgement owed | format `0x02`, first-seen `u64`, sender time `u64`, key hash of the sender device (32), device id (1, 1 to 127) | 50 |
   | `n`, entries of one account | format, count `u16` big endian, 1 to 4 096 (0 is no record) | 3 |
   | `total`, entries of the set | format, count `u32` big endian, 1 to 65 536 (0 is no record) | 5 |
+  | `w`, eviction watermark of one sender account | format, `M` `u64` in unix milliseconds, never 0 | 9 |
+  | `g`, floor of the set | format, `G` `u64` in unix milliseconds, never 0 | 9 |
+  | `wn`, watermarks held | format, count `u32` big endian, 1 to 65 536 (0 is no record) | 5 |
 
   An id has one record, in one form: an id found in both forms is `SeenMessageMalformed`. A reader never reads damage as "not
   seen": the transaction rolls back and the blob is kept and opens again once the row is repaired (a local cause, Retryable in the
-  table of `refusal.rs`). A range read of the set deletes a record that is not exactly what the module writes, and a count that
-  is missing, damaged or inconsistent is rebuilt from the rows in the same transaction. The two forms exist so that settling
-  owed acknowledgements reads only owed names and never the values of the whole set; the counts exist so that an insert reads
-  two records and never counts a range.
-- **Check order.** After the payload opened and before any write that shows it, in the transaction of the ratchet step: two point
-  reads (`s` and `o`), always both. For a first message the read is in the transaction that stores the contact, the spent
-  one-time prekey, the seen base key and the session. A **miss** goes on as a normal receive; the entry is added put-if-absent in the
+  table of `refusal.rs`). A range read of the set deletes an entry that is not exactly what the module writes, and in the
+  same transaction raises `G` to the repaired mark (the clock plus one hour), because the id that entry held may have been shown. A
+  mark is never deleted or lowered for being damaged: the first transaction of a sweep rewrites a `g` or a `w` that does not read
+  back as the repaired mark, before the expiry, so a damaged mark cannot stop it; a range read outside the sweep skips a damaged
+  `w` and counts it in `wn`, and a row whose name is none that the module writes is deleted. What the lost record could have
+  covered stays covered, at the cost of refusing the copies up to the repaired mark, visible at their senders; nothing is shown
+  twice. A count that is missing or damaged is rebuilt from the rows in the same transaction; an insert trusts a count that reads
+  back and the sweep checks it against the rows.
+  The two forms exist so that settling owed acknowledgements reads only owed names and never the values of the whole set; the
+  counts exist so that an insert reads two records and never counts a range.
+- **Check order.** After the payload opened and before any write that shows it, in the transaction of the ratchet step (for a
+  first message, the transaction that stores the contact, the spent one-time prekey, the seen base key and the session), in this
+  order: (1) a sender time above the clock of the profile plus one hour is refused as `SenderTimeAhead`, reading nothing from the
+  store; (2) two point reads (`s` and `o`), always both: a **hit** is a duplicate (below); (3) on a **miss**, two point reads (`w`
+  of the sender account and `g`): a sender time at or below the larger of the two is refused as `AtOrBelowWatermark`; an absent
+  record is no mark, so a sender time of 0 is admitted when no mark is held. The clock is the wall clock of the profile
+  (`unix_millis`, the clock that stamps the history time); a clock before 1970 at the verdict is a local cause, so the
+  transaction rolls back and the blob is kept. A damaged `w` or `g` is `SeenMessageMalformed` like a damaged entry. A **miss**
+  that passes both checks goes on as a normal receive; the entry is added put-if-absent in the
   transaction of the history row, or in a transaction of its own for a payload that has no row (a message of a sender that is not
-  confirmed, a failed history write), so every text that is shown has its id in the set. The entry is `o` (owed)
-  when the sender is an accepted correspondent, and the queueing of its acknowledgement settles it into `s`; for any other sender
-  it is `s`. A **hit** is not shown: the
+  confirmed, a failed history write), so every text that is shown has its id in the set. That insert reads `w` and `g` again with
+  the entry: a copy that a cap eviction of another receiver of the profile covered between the two transactions is a duplicate
+  there, not shown and not acknowledged. **Every text that passes every receive check is first stored in the owed form `o`**, from
+  the mailbox or from the intro queue, whether its sender is an accepted correspondent or not, and also when the accepted state of
+  the sender cannot be read: acceptance, not the carrier, decides whether an acknowledgement is ever sent, and `s` would lose it.
+  The entry turns into `s` only when its acknowledgement was queued (by the receive or by a settle) or when a settle found that
+  the device that sent it was revoked or replaced. A **hit** is not shown: the
   transaction commits what the open itself wrote (the session row, and for a first message the contact records the message
   carried, the seen base key and the spent one-time prekey) and nothing else; no history row, grant or seen record is written. The
   commit is the point: left uncommitted, the used message key would stay derivable (forward secrecy), a one-time prekey would stay
   unspent, and the new state of a re-seal that the sender continues on would be lost; committed, a replay of the same blob is
   refused by the session. The blob is then confirmed as a PERMANENT refusal (`ReceiveError::AlreadyShown`), like any blob that can
   never open.
+- **The sender-time refusals.** Both refusals are handled like a hit as far as the store goes: the transaction commits what the
+  open itself wrote (the session row, and for a first message the contact records the message carried, the seen base key and the
+  spent one-time prekey) and nothing else (no history row, grant or seen record), and the blob is confirmed as a PERMANENT
+  refusal (`ReceiveError::SenderTimeAhead`, `ReceiveError::AtOrBelowWatermark`), so it leaves the mailbox and never wedges the
+  read window of the intro queue (section 2.7.1). **They are never acknowledged**, unlike a hit: an acknowledgement says "shown on
+  this device", and a refusal by the watermark cannot tell a replay of a copy that was shown from a late copy that never was;
+  acknowledging the second would turn a visible failure into a silent loss. Unacknowledged, the sender seals the copy again
+  once after its wait, the new seal carries the same id and the same time and is refused again, and the copy ends as
+  `Failed(Unacknowledged)` at its sender, who sees it and sends the text again by hand (the new history time is above the
+  watermark). A real replay needs no acknowledgement: its id was acknowledged when it was shown, or its entry left long ago.
+  The reason of a refusal is the only thing reported: no account, id, time or text goes to a log or an error.
+- **The eviction watermark.** A copy whose id left the set shows a second time unless the receiver remembers how new the entries
+  it gave up were. Every copy of one message carries one sender time (the history time of the send), so the receiver keeps, for
+  each sender account, the watermark `M`: the largest sender time of an entry that a cap gave up; and for the set the floor `G`:
+  the largest sender time of an entry that expired or of a watermark that was folded. The threshold of an account is the larger
+  of its `M` and `G`; a copy at or below it is refused (check order above). **Advance.** The eviction of a cap (the sender cap
+  or the fair share of the total, an `s` or an `o`) raises `M` of the account to the sender time of the entry it gave up, when
+  that is above the threshold, in the transaction of the eviction, so a miss always sees the raised mark. The expiry of an entry
+  raises `G` in the transaction of its sweep chunk. Neither goes down and neither is ever 0. **Fold.** The sweep folds every `w`
+  with `M` plus 90 days at or below `now` into `G` and deletes every `w` at or below `G`, in transactions of at most 100; the insert of
+  watermark number 65 537 folds the 4 096 smallest (ties by name) into `G` in its own transaction, so at most 65 536 are held. No
+  history delete, no removal of a contact and no revocation touches `w`, `g` or `wn`. **The ahead limit.** Nothing above the
+  clock plus one hour enters the set, so a mark is at most the largest first-seen time of an entry plus one hour: a sender, or a
+  stolen device of its account, cannot raise a mark beyond that, and can make only its own later texts at most an hour newer
+  than its evicted ones refused, visible at the sender. One hour derives from the clocks: two honest devices that each write
+  through the mailbox node of the receiver meet its write window of 300 seconds, so they differ by at most 600 seconds plus the skew
+  of the node; one hour is the largest clock skew any rule of Pigeon accepts (the skew range of the directory), six times that sum.
+  **The bound of the watermarks.** At most 65 536 watermarks are held, so a flood of message requests from more than 65 536 distinct
+  sender accounts that each lose an entry to a cap within 90 days fills the set; each fold then raises `G` to the 4 096th smallest
+  watermark, at most the clock plus one hour, and this receiver refuses every sender's texts up to that value and every delayed copy
+  older than it, visible at the senders; nothing is shown twice. The bound is that cap and the one-hour limit; one account alone
+  cannot affect another. A receiver clock set back refuses texts until it is fixed, and one that jumps forward expires entries and refuses the copies in
+  flight, both visible at their senders; neither shows a text twice. What is not covered is the rollback of the whole profile to
+  an older file (ADR 0002 R7).
 - **Caps.** At most 4 096 entries for one sender account and 65 536 in all. The total is 2^16, at least the 64 839 rows that a full
   history of one-byte texts holds at its profile bound (ADR 0028 section 2.10), so a full history keeps every id it shows; the
   sender cap is the default `awaiting_per_account` of the outbox and a sixteenth of the total, and it covers a miss that would
@@ -1680,37 +1737,57 @@ original the receiver already opened, or a message request read and not yet acce
   account that holds fewer. The
   cost of a range of at most 4 096 values is paid by the sender's own authenticated traffic. The set adds at most 65 536 entry
   rows to the record-set check of every open (ADR 0002 section 2.12), plus one count record for each sender that holds an entry and
-  the total record.
+  the total record. With the eviction watermark the set holds at most 65 536 entries, one `n` for each sender that holds an entry,
+  at most 65 536 `w`, and `total`, `g` and `wn`. The watermarks are bounded by the same total, because a `w` stands for at least
+  one entry that a cap gave up.
 - **Expiry and sweep.** An entry expires 90 days after its first-seen time (a first-seen time after `now` is kept until a cap
   removes it). 90 days is at least the 67 days that a copy can stay on the way: the last `Put` of a copy comes at most 30 days
   (the age limit) plus 7 days (the longest re-seal wait) after its history time, and an unreplicated intro blob lives 30 days
   more; a test computes it from the maxima of the outbox settings. A sweep runs in the receive path once every receiver of the
   open profile has read its mailbox and its intro queue with nothing new left (a blob already waiting is read first), then once every 24 hours of
-  an open profile; the state is in memory, so an open starts without a sweep. It lists the expired names in one transaction
+  an open profile; the state is in memory, so an open starts without a sweep, and a blob that waited while the receiver was
+  closed is read before the sweep moves the floor. It lists the expired names in one transaction
   (reading at most as many values as the set may hold, about 0.23 s at the cap) and deletes them in transactions of at most
-  100 entries that read each value again, so an entry that changed after the listing is never deleted by a stale verdict. A sweep
-  that fails is logged without ids and runs again later.
+  100 entries that read each value again, so an entry that changed after the listing is never deleted by a stale verdict; each
+  chunk raises `G` to the largest sender time it deleted, and the watermarks are folded and pruned after the entries ("The
+  eviction watermark" above). A sweep that fails is logged without ids and runs again later.
 - **Apart from the history.** The set is pruned on its own: no history delete (by the user, with the removal of a contact, or by
-  the retention of the history) removes a seen id, and the sweep never removes a history row (section 2.10 of ADR 0028).
-- **Owed acknowledgements.** A text of an accepted correspondent whose acknowledgement cannot be queued at once (no grant of that
-  device's mailbox held, the share of the queue full, no usable stored session, a seal or store error) is owed: its id is stored in
-  the owed form `o` and nothing is dropped. The entry settles in the transaction that queues its acknowledgement
-  (`o` becomes `s` with the same first-seen time), so the mark leaves exactly when the copy is queued. Settling runs when the
-  acknowledgement is queued by the receive itself, (b) after the commit that stores a grant of that sender's device, and (c) at the
-  first drain after an open and at each drain that ended a copy ((a), the acceptance of a message request, is not built), per
-  accepted account, in name order (a random id, so the order says nothing
-  of the order in which texts were read). For each entry the stored contact's active holder of the device id must still hold the
+  the retention of the history) removes a seen id, a watermark or the floor, and the sweep never removes a history row (section
+  2.10 of ADR 0028).
+- **Owed acknowledgements.** Every text is first owed ("Check order"): its id is stored in the owed form `o` and nothing is
+  dropped. A text of an accepted correspondent is acknowledged by the receive itself when the acknowledgement can be queued at once;
+  one that cannot (no grant of that device's mailbox held, the share of the queue full, no usable stored session, a seal or
+  store error), and every text of an account that was not accepted when it was read (a message request), stays owed. The entry
+  settles in the transaction that queues its acknowledgement
+  (`o` becomes `s` with the same first-seen time, sender time included), so the mark leaves exactly when the copy is queued.
+  Settling runs (a) in `Messenger::deliver` after the correspondent is added (an idempotent add), so on every send and accept to that
+  contact, for the entries of that account; there is no hook in a contact add or in the public `add_correspondent`, which queue
+  nothing by themselves and are settled by (b) or (c); (b) after the commit that stores a grant of that sender's device, and (c) at
+  the first drain after an open and at each drain that ended a copy; the receive itself queues the acknowledgement of a text of an
+  accepted correspondent when it can. A trigger reads the owed range of the one account it names, or of each accepted correspondent that
+  holds a contact (the one listing of the correspondent records that the grants use, one contact row each): one listing and one
+  owed range per accepted account, and neither the entries nor the contacts of strangers are read; an account whose state cannot be
+  read is skipped and its entries stay owed. Per accepted account, in name order (a random id, so the order says
+  nothing of the order in which texts were read). Under the route of the intro answer the sender's grant is not held at the
+  acceptance, so (a) mostly finds the entries still owed and the send comes from (b), when the answer of the sender brings its
+  grant; a grant of the sender stored while its account is not accepted sends nothing, and accepting one requester settles only
+  its own entries. For each entry the stored contact's active holder of the device id must still hold the
   key hash the entry names, else the entry is settled with nothing sent (a revoked holder, or a new holder of a reused id, is never
   sent to); a grant of that device must be held and the queue must have room, else the entry stays owed; the first try waits the
-  jittered first delay as every acknowledgement does. An entry of an account that is not an accepted correspondent is never sent
-  and ends with its expiry. A message request that was read and not accepted is stored in the shown form and acknowledged
-  by nothing, so its re-sealed copy is not shown a second time and is not acknowledged either; the acknowledgement at the
-  acceptance of a request is not built yet ("What stays open" item 1).
+  jittered first delay as every acknowledgement does; a settle seals only up to the room of the acknowledgements (a copy only while
+  the queued total is below half the total cap, and within the per-device and per-account caps), the rest stays owed and a later
+  drain sends it. An entry of an account that is not an accepted correspondent is never sent and ends with its expiry. A message
+  request that was read and not accepted is therefore stored owed and acknowledged by nothing, so its re-sealed copy is a hit on
+  `o`: not shown a second time, not acknowledged either, no entry added. Once the request is accepted and the grant of its
+  sender is held, the settle sends one acknowledgement for each id, and a later copy that decrypts finds the entry in the shown
+  form and gets the single re-acknowledgement of a duplicate, so at most two acknowledgements for an id. An acceptance made on
+  another device of the account settles nothing on this one (section 4).
 
-Pins: the store module in `crates/store/tests/it/seen_messages.rs` and its unit tests; the receive path in
+Pins: the store module in `crates/store/tests/it/seen_messages.rs` (`seen_messages/watermark.rs` for the marks) and its unit
+tests; the verdict rules in `crates/core/src/seen_messages/watermark/tests.rs`; the receive path in
 `crates/sdk/src/profile/sessions/first_message/tests/sessions/seen_messages.rs` (a hit commits the session step and writes nothing
 else, the malformed row rolls the step back, the same id from two senders is shown for each, an owed entry settles once and not
-again after a restart); the sweep gate in `crates/sdk/src/messenger/receiver/tests/duplicate.rs`; and the real node in
+again after a restart) and `.../sessions/watermark.rs` (both refusals on real profiles, the cap and the expiry, the clock); the sweep gate in `crates/sdk/src/messenger/receiver/tests/duplicate.rs`; and the real node in
 `crates/libp2p-client/tests/it/send/seen_message.rs`.
 
 **Re-seal** (`crates/core/src/outbox/reseal.rs` for the verdict, `crates/sdk/src/messenger/send/reseal.rs` for the pass,
@@ -1755,16 +1832,18 @@ once the text is older than its age limit plus the re-seal wait (`OutboxSettings
 The history row of a text is written in the commit transaction of the first copy of the send, with the session row and the q row, and
 every later copy of the send (another device, the next route) carries its index. A write error there fails the whole send with
 `SdkError::HistoryWrite` before any other device is routed: no copy of that send is queued for any device, no ratchet moves and no
-history row exists, so the caller keeps the text and retries. A re-seal reads the row by the index of its awaiting record.
+history row exists, so the caller keeps the text and retries. A later copy of the send finds the row by its index and commits only
+while that row still holds the text and the time of the send: a conversation delete (`Profile::delete_history`) that replaced the row
+in between refuses the commit of that copy the same way (`HistoryWriteError::Damaged`), the send fails with `SdkError::HistoryWrite`
+and no further device is routed, while an earlier copy of the send may already be committed (the delete ends it as `HistoryGone`).
+A re-seal reads the row by the index of its awaiting record.
 
 **What stays open.**
 1. A text a node took is recovered only when the receiver lost it or never answered: the re-seal above seals it again once and,
    when nothing answers that either, the copy fails and the user sends it by hand. The receiver shows a text once, by its
    message id, and owes an acknowledgement it could not queue ("Seen message ids (receiver)" above), so a re-sealed copy of a
-   text of an accepted correspondent is acknowledged and ends as acknowledged. One thing is not built yet and closes in milestone
-   M2.0a: the acknowledgements at the acceptance of a message request (an accepted request is not acknowledged after the
-   fact, so its copy is sealed again once, shown no second time, and ends as failed; the receiver still reads the request only
-   once). The move of an acknowledgement is its own transaction after
+   text of an accepted correspondent is acknowledged and ends as acknowledged. A message request is acknowledged once the user
+   accepts it and the grant of its sender arrives, so its copy ends as acknowledged and not as failed. The move of an acknowledgement is its own transaction after
    the ratchet commit of the blob that carried it: a store fault or a crash between the two loses the move, the blob is not
    opened again, and the copy stays awaiting until its wait passes. The re-seal then recovers it (the receiver acknowledges the
    new seal under the same id), and the failed move is logged without an id or an address. Pin:
@@ -1885,11 +1964,13 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   queue sits at the node that already holds the device's one-time prekeys and already learns, from each bundle fetch, who is about
   to contact that device (ADR 0014 section 2.11). It adds no new link. It is never replicated, like the pool, so that a ticket, which exists
   only at the node that issued it, can be checked.
-- **No acknowledgement of a message request.** A text that arrives in the intro queue from a sender that is not an accepted
-  correspondent is acknowledged by nothing while the user has not accepted the request (section 2.6.2, "Acknowledgement"): an
-  automatic acknowledgement would tell an unknown sender that the address is live and when its device was online. A declined or
-  unanswered request gets nothing back. The acknowledgements at the acceptance of a request are not built yet (section 2.6.2,
-  "What stays open").
+- **No acknowledgement of a message request before it is accepted.** A text that arrives in the intro queue from a sender that is
+  not an accepted correspondent is acknowledged by nothing while the user has not accepted the request (section 2.6.2,
+  "Acknowledgement"): an automatic acknowledgement would tell an unknown sender that the address is live and when its device was
+  online. A declined, unanswered or blocked request gets nothing back. The text is stored owed, and at the acceptance, once the
+  grant of the sender arrives through the intro answer, the settle sends one acknowledgement for each id (section 2.6.2, "Owed
+  acknowledgements"; built, pinned by the tests of `request_ack.rs` in `crates/sdk/src/profile/sessions/first_message/tests/sessions/`
+  and `crates/libp2p-client/tests/it/send/`).
 - **A budget of its own.** Intro blobs are counted against an intro storage budget per network, never drawn from the mailbox
   quota, so a flood of intro writes can fill only the intro budget and never refuses a contact's `Put` for lack of space.
 - **The 1 MiB floor of a queue** is four largest blobs: below a 64 MiB budget `budget / 64` would be smaller, and the per-prefix
@@ -3307,16 +3388,28 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_put_after_the_horizon_of_a_confirmed_digest_is_stored_again` (`crates/node/src/store/sqlite/confirm/tests.rs`,
   `crates/node/src/mailbox_v1/tests/write.rs`). The replication that brings a late blob belongs to the replication work and the swarm
   work (2.11), which carry the test of the replicated case. **Closed in milestone M2.5b** (replica semantics and the replicated intake bound), before Gate M2. Accepted 2026-11-22.
-- **A second display after the id left the set (a stated residual R; stated 2026-12-07).** The receiver shows a text once while
-  its id is in the seen set (2.6.2, "Seen message ids (receiver)"). A node that withholds one ciphertext of a message, or its
-  acknowledgement so that the sender seals again, and releases the other after the entry left the set (90 days, or the eviction of
-  a cap), makes the text show once more. **Bound:** at most one extra display for each extra ciphertext of the id (at most two
-  for an id), only while the session still holds the message key of that ciphertext (the pinned libsignal keeps 2 000 keys a
-  chain, 5 receiver chains and 41 states a record), and the text, its sender and its content stay authentic: it is a repeat, not a
-  forgery. An eviction costs nothing else: no message is lost, and an owed acknowledgement that left with its entry shows at the
-  sender as `Unacknowledged` or `Unanswered`. **Closing work:** a per-sender eviction watermark over the time of the sender that
-  every copy of a text carries in its payload (built), in the pattern of section 2.8.1, so that a copy at or below the watermark is
-  shown marked as possibly repeated; planned for milestone M2.0a, not built yet.
+- **A copy released after its id left the set (closed).** A node that withholds one ciphertext of a message, or its
+  acknowledgement so that the sender seals again, and releases the other after the entry left the seen set (90 days, or the
+  eviction of a cap), cannot make the text show a second time: the copy carries the sender time of the message, and a sender
+  time at or below the eviction watermark of its sender or the floor is refused (2.6.2, "Seen message ids (receiver)"): not
+  shown, confirmed as a permanent refusal, never acknowledged. A late copy that was never shown is refused the same way and ends
+  as `Failed(Unacknowledged)` at its sender, who sees it. Pinned by
+  `a_copy_re_delivered_after_the_cap_gave_its_entry_up_is_refused` and
+  `a_copy_re_delivered_after_the_ninety_day_expiry_is_refused_and_a_newer_one_is_shown`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/watermark.rs`). The residual is the rollback of the whole profile
+  to an older file, which loses the marks with the rest (ADR 0002 R7, accepted).
+- **A contact or its stolen device sets a future or past sender time (closed).** A sender time above the clock of the receiver
+  plus one hour is refused before any store read, so no mark rises beyond the largest first-seen time of an entry plus one hour
+  and a stolen device can make only its own account's next texts, at most an hour newer than its evicted ones, refused at this
+  receiver, visible at the sender. A past time (a sender clock at 1970) refuses only the texts of its own account once a mark
+  is set. Pinned by `a_sender_time_of_now_plus_one_hour_is_shown_and_one_millisecond_more_is_refused_as_ahead`,
+  `a_sender_time_ahead_is_refused_before_the_seen_ids_are_read` and
+  `a_future_dated_copy_leaves_no_mark_and_the_floor_never_passes_now_plus_one_hour` (same file).
+- **A request accepted on another device of the account (stated residual).** The acknowledgement of a message request is sent by
+  the device that read it, after that device accepted the sender and holds its grant. An acceptance made on another device of
+  the account settles nothing on this one until the accepted correspondents are synchronised between the devices, so the
+  sender may show `Failed(Unanswered)` after two waits, which hides no loss and offers a resend by hand. **Closing work:** the
+  sync of accepted correspondents between the devices of an account, **closed in milestone M2.10**, before Gate M2.
 - **A reader clock behind by about `H` (low).** The set's retention is keyed on the signed `confirm_ts`, so a reader whose
   clock is behind by about `H` confirms entries that are already expired: the blobs are deleted and the floor still rises,
   but no entry is kept, and that reader loses its own late-duplicate protection. The harm is duplicates to that reader only,

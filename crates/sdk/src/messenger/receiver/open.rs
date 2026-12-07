@@ -10,7 +10,6 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::{account::Account, payload::BlobSource};
-use pigeon_crypto::account::AccountId;
 use pigeon_platform::error_chain::chain_text;
 
 use super::{
@@ -23,8 +22,8 @@ use crate::{
     linking::{InboxOutcome, answer_is_full},
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
     profile::{
-        AckDue, InboxError, ProfileInbox, ReceiveError,
-        devices::grants::gate::{Held, HeldOwnGrant, IntroAnswer},
+        InboxError, ProfileInbox, ReceiveError, Replies,
+        devices::grants::gate::{Held, HeldOwnGrant},
     },
 };
 
@@ -32,14 +31,6 @@ use crate::{
 struct Served {
     blob: Vec<u8>,
     digest: Digest,
-}
-
-/// What the normal handler handed the receiver while it opened one blob.
-struct Handed {
-    held: Option<Held>,
-    answer: Option<IntroAnswer>,
-    ack: Option<AckDue>,
-    granted: Option<AccountId>,
 }
 
 /// What one read of a source returned.
@@ -199,11 +190,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         source: BlobSource,
         take: Take,
     ) -> Result<bool, SdkError> {
-        // `handed` is `Some` only when the normal handler ran.
-        let (routed, handed) = match take {
+        // `replies` is `Some` only when the normal handler ran.
+        let (routed, replies) = match take {
             Take::Everything => {
-                let (routed, handed) = self.route_through_handler(entry, source).await;
-                (routed.map(Some), Some(handed))
+                let (routed, replies) = self.route_through_handler(entry, source).await;
+                (routed.map(Some), Some(replies))
             }
             Take::LinkingOnly => (
                 ProfileInbox::route_to_linking(&self.linking, &entry.blob).await,
@@ -218,8 +209,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                     source,
                     digest: entry.digest,
                 });
-                if let Some(handed) = handed {
-                    self.finish_open(handed, source).await;
+                if let Some(replies) = replies {
+                    self.finish_open(replies, source).await;
                 }
                 Ok(true)
             }
@@ -233,8 +224,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                         tracing::debug!(?source, "dropped a copy of a message shown before");
                         // The sender sealed this copy again because no acknowledgement
                         // reached it: one more, for an accepted correspondent.
-                        if let Some(due) = handed.and_then(|handed| handed.ack) {
-                            Box::pin(self.queue_ack(due)).await;
+                        if let Some(replies) = replies {
+                            self.finish_open(replies, source).await;
                         }
                         Ok(false)
                     }
@@ -256,49 +247,48 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         &mut self,
         entry: &Served,
         source: BlobSource,
-    ) -> (Result<InboxOutcome, InboxError>, Handed) {
+    ) -> (Result<InboxOutcome, InboxError>, Replies) {
         let mut routed = self.route_once(entry, source).await;
         // Taken whatever the result, so no open leaves a grant or an answer
         // token for the next one.
-        let mut handed = self.take_handed();
+        let mut replies = self.opens.take_replies();
         let unkept = matches!(
             &routed,
             Err(InboxError::Receive(ReceiveError::OwnHolderNotKept))
         );
         if unkept && self.learn_own_list().await {
             routed = self.route_once(entry, source).await;
-            handed = self.take_handed();
+            replies = self.opens.take_replies();
         }
-        (routed, handed)
+        (routed, replies)
     }
 
-    /// What the last open of the normal handler handed the receiver.
-    fn take_handed(&mut self) -> Handed {
-        Handed {
-            held: self.opens.take_held(),
-            answer: self.opens.take_intro_answer(),
-            ack: self.opens.take_ack_due(),
-            granted: self.opens.take_granted(),
-        }
-    }
-
-    /// After an open that succeeded: the receive-side R3 first (it may confirm
-    /// the record the answer and the acknowledgement are sealed on), then the
-    /// answer: only for a blob of the intro queue, never for one a send read
-    /// from the own mailbox; then the acknowledgement of a text.
-    async fn finish_open(&mut self, handed: Handed, source: BlobSource) {
-        self.confirm_held(handed.held).await;
-        if let (BlobSource::IntroQueue, Some(answer)) = (source, handed.answer) {
+    /// After an open that succeeded, or that refused a copy shown before (which
+    /// hands only its acknowledgement): the receive-side R3 first (it may
+    /// confirm the record the answer and the acknowledgement are sealed on),
+    /// then the answer: only for a blob of the intro queue, never for one a send
+    /// read from the own mailbox; then the acknowledgement of a text.
+    async fn finish_open(&mut self, replies: Replies, source: BlobSource) {
+        // Every reply is named, so a reply added to `Replies` does not compile
+        // until it is handled here.
+        let Replies {
+            held,
+            answer,
+            ack,
+            granted,
+        } = replies;
+        self.confirm_held(held).await;
+        if let (BlobSource::IntroQueue, Some(answer)) = (source, answer) {
             // Boxed: the answer holds a seal of the send path, which would grow
             // the future of every poll and every send.
             Box::pin(self.answer_intro(answer)).await;
         }
-        if let Some(due) = handed.ack {
+        if let Some(due) = ack {
             // Boxed for the same reason as the answer.
             Box::pin(self.queue_ack(due)).await;
         }
         // The grant the open carried is kept now (or dropped): what is owed its sender goes.
-        if let Some(account) = handed.granted {
+        if let Some(account) = granted {
             Box::pin(self.settle_owed_acks(Some(&account))).await;
         }
     }

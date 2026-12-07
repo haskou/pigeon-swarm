@@ -25,9 +25,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
-use super::{
-    CardNodes, Content, Delivery, Origin, Target, outbox::ResendReport, routes::CopyTrail,
-};
+use super::{CardNodes, Content, Delivery, Target, report::ResendReport, routes::CopyTrail};
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
@@ -227,8 +225,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 peer,
                 device_id: device.device_id(),
                 network,
-                content: Content::Text(text.as_slice()),
-                origin: Origin::Reseal {
+                content: Content::Reseal {
+                    text: text.as_slice(),
                     id: copy.id,
                     history_index: copy.history_index,
                     sent_ms,

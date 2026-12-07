@@ -11,8 +11,10 @@
 //!
 //! The text is written once to the local chat history, in the transaction that stores the first
 //! copy of the send, whichever device it is for; every later copy carries the index of that row.
-//! A failed write fails the whole send ([`SdkError::HistoryWrite`]) before any other device is
-//! routed: no copy exists, no ratchet moved, and the caller keeps the text.
+//! A failed write of the first copy fails the whole send ([`SdkError::HistoryWrite`]) before any
+//! other device is routed: no copy exists, no ratchet moved, and the caller keeps the text. A later
+//! copy is refused the same way when a delete of the conversation replaced the row the send holds
+//! meanwhile: the copies of the devices routed before it may already be committed or taken.
 //!
 //! Every copy is stored with its session row; one no node took stays queued and is sent again
 //! ([`Messenger::resend_queued`]). A copy a node took awaits its acknowledgement, and one that
@@ -20,6 +22,7 @@
 //! carries a message, blob, grant or address.
 
 mod answers;
+mod behind;
 mod copies;
 mod fanout;
 mod outbox;
@@ -40,9 +43,7 @@ pub use self::copies::{
     DeliveryState, DroppedReason, FailedReason, MessageId, OutboxCap, QueuedCopyRef,
 };
 pub use self::fanout::FanoutReport;
-pub(crate) use self::outbox::OutboxPacing;
-pub use self::outbox::ResendReport;
-pub use self::report::{Delivery, DeviceUnreachable, SendReport};
+pub use self::report::{Delivery, DeviceUnreachable, ResendReport, SendReport};
 use super::{Messenger, Receiver};
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
@@ -56,40 +57,47 @@ use crate::{
     profile::{ContentKind, CopyRoute, QueueCopy, SentRow},
 };
 
-/// What a send carries to each device.
-#[derive(Clone, Copy)]
-enum Content<'a> {
-    /// A text message; a grant of this device's mailbox goes with it when the
-    /// send gate lets one go.
-    Text(&'a [u8]),
-    /// A grant-only message: the answer to a message request (ADR 0021 section
-    /// 2.5).
-    GrantOnly,
-}
-
-impl Content<'_> {
-    /// What this content is, for the caps of the copy a seal of it queues.
-    const fn kind(self) -> ContentKind {
-        match self {
-            Self::Text(_) => ContentKind::Text,
-            Self::GrantOnly => ContentKind::GrantOnly,
-        }
-    }
-}
-
-/// Where the copies a route queues come from.
+/// What a send carries to each device, with where its copies come from: a variant holds exactly
+/// what its copies need, so a text with no send row, or a grant-only message with a row or a
+/// re-seal, cannot be built.
 #[derive(Clone)]
-enum Origin {
-    /// A new send: the copies of a text share the history row of the send, which the first one
-    /// that commits writes; a grant-only message has none.
-    Send(Option<Arc<SentRow>>),
+enum Content<'a> {
+    /// A new text; a grant of this device's mailbox goes with it when the send gate lets one go.
+    /// The copies of a text share the history row of the send, which the first one that commits
+    /// writes.
+    Text { text: &'a [u8], row: Arc<SentRow> },
+    /// A grant-only message: the answer to a message request (ADR 0021 section 2.5). It has no
+    /// text and no history row.
+    GrantOnly,
     /// The one new seal of a copy a node took and nothing acknowledged: it keeps the id, takes
     /// the text from the history row `history_index` and the time `sent_ms` of that row.
     Reseal {
+        text: &'a [u8],
         id: CoreMessageId,
         history_index: u64,
         sent_ms: u64,
     },
+}
+
+impl Content<'_> {
+    /// What this content is, for the caps of the copy a seal of it queues.
+    const fn kind(&self) -> ContentKind {
+        match self {
+            Self::Text { .. } | Self::Reseal { .. } => ContentKind::Text,
+            Self::GrantOnly => ContentKind::GrantOnly,
+        }
+    }
+
+    /// The text of this content and the time every copy of it carries in its payload, in
+    /// milliseconds since 1970 (the time of the history row of the send); `None` for a message
+    /// with no text.
+    fn text_sent(&self) -> Option<(&[u8], u64)> {
+        match self {
+            Self::Text { text, row } => Some((text, row.time_ms())),
+            Self::Reseal { text, sent_ms, .. } => Some((text, *sent_ms)),
+            Self::GrantOnly => None,
+        }
+    }
 }
 
 /// One device of the recipient and what is sent to it.
@@ -98,39 +106,31 @@ struct Target<'a> {
     device_id: DeviceId,
     network: &'a NetworkId,
     content: Content<'a>,
-    origin: Origin,
 }
 
 impl Target<'_> {
     /// The caps a copy of this target is queued under: the new seal of a text that already holds
     /// its place takes the queued caps only.
-    const fn admission(&self) -> Admission {
-        match self.origin {
-            Origin::Send(_) => self.content.kind().admission(),
-            Origin::Reseal { .. } => Admission::Continuation,
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn admission(&self) -> Admission {
+        match &self.content {
+            Content::Text { .. } | Content::GrantOnly => self.content.kind().admission(),
+            Content::Reseal { .. } => Admission::Continuation,
         }
     }
 
     /// A new copy of this target for `route`: with a fresh id for a send, with the id of the copy
     /// it seals again for a re-seal.
     fn copy(&self, route: CopyRoute) -> QueueCopy {
-        match &self.origin {
-            Origin::Send(Some(row)) => QueueCopy::of_text(route, Arc::clone(row)),
-            Origin::Send(None) => QueueCopy::fresh(route),
-            Origin::Reseal {
+        match &self.content {
+            Content::Text { row, .. } => QueueCopy::of_text(route, Arc::clone(row)),
+            Content::GrantOnly => QueueCopy::fresh(route),
+            Content::Reseal {
                 id,
                 history_index,
                 sent_ms,
+                ..
             } => QueueCopy::resealed(*id, route, *history_index, *sent_ms),
-        }
-    }
-
-    /// The time every copy of this target's text carries in its payload, in milliseconds since
-    /// 1970: the time of the history row of the send. `None` for a target with no text.
-    fn sent_ms(&self) -> Option<u64> {
-        match &self.origin {
-            Origin::Send(row) => row.as_ref().map(|row| row.time_ms()),
-            Origin::Reseal { sent_ms, .. } => Some(*sent_ms),
         }
     }
 }
@@ -155,7 +155,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::OwnListAsContactList`] for a card of this account;
     /// [`SdkError::VerifiedIdentityChanged`] for a verified contact whose
     /// identity is marked changed, also when the records a node served just
-    /// showed the change (see the module documentation). A failure for one
+    /// showed the change (see the module documentation);
+    /// [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull` for a text that would
+    /// pass a bound of the local history (nothing is sent, sealed or deleted). A failure for one
     /// device is in its [`Delivery`], not here.
     pub async fn send(
         &self,
@@ -164,7 +166,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &SdkNetworkId,
         text: &[u8],
     ) -> Result<SendReport, SdkError> {
-        self.deliver(inbox, card, network.as_proto(), Content::Text(text))
+        self.deliver(inbox, card, network.as_proto(), Some(text))
             .await
     }
 
@@ -182,8 +184,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         card: &ContactCard,
         network: &SdkNetworkId,
     ) -> Result<SendReport, SdkError> {
-        self.deliver(inbox, card, network.as_proto(), Content::GrantOnly)
-            .await
+        self.deliver(inbox, card, network.as_proto(), None).await
     }
 
     /// The account `card` names, as the lower type: the body of
@@ -225,12 +226,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .map(SdkAccountId::from_crypto)
     }
 
+    /// The send of `text`, or of the grant-only answer when it is `None`, to every active device.
     async fn deliver(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         card: &ContactCard,
         network: &NetworkId,
-        content: Content<'_>,
+        text: Option<&[u8]>,
     ) -> Result<SendReport, SdkError> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
@@ -238,6 +240,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // A removed device seals and connects nothing; each put and intro takes
         // its own permit right before it is sent.
         let _ = self.profile.refuse_when_removed()?;
+        // A text that cannot be stored is refused before any node is asked or anything is sealed;
+        // the claim is the account the send proves (resolution refuses another one).
+        if let Some(text) = text {
+            self.profile
+                .check_history_room(card.account_bytes(), text.len())?;
+        }
         let addresses: Vec<&str> = card.node_addresses().collect();
         let nodes = CardNodes::of(&addresses)?;
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, &nodes).await?;
@@ -247,9 +255,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         let gate = self.profile.send_gate(&peer)?;
         self.profile.add_correspondent_crypto(&peer)?;
-        let row = match content {
-            Content::Text(_) => Some(self.profile.sent_row_now()),
-            Content::GrantOnly => None,
+        // The acceptance is committed: what its sender owes this account may go now. No grant of
+        // the sender's device is held yet when a request is answered, so this mostly finds the
+        // entries still owed; the grant that arrives with the answer settles them.
+        inbox.settle_owed_acks(Some(&peer)).await;
+        let content = match text {
+            Some(text) => Content::Text {
+                text,
+                row: self.profile.sent_row_now(),
+            },
+            None => Content::GrantOnly,
         };
         let mut devices = Vec::new();
         let mut copies = Vec::new();
@@ -258,12 +273,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 peer: &peer,
                 device_id,
                 network,
-                content,
-                origin: Origin::Send(row.clone()),
+                content: content.clone(),
             };
             let routed = self.route(inbox, &mut directory, &nodes, &target).await;
             // The row is written with the first copy that commits: its failure leaves nothing of
-            // the send anywhere, and no other device is routed after it.
+            // the send anywhere. A later copy refused for a replaced row leaves the copies of the
+            // devices routed before it. No other device is routed after either.
             if let Delivery::Failed(SdkError::HistoryWrite(error)) = &routed.delivery {
                 return Err(SdkError::HistoryWrite(*error));
             }
@@ -394,3 +409,6 @@ pub(super) async fn resolve_claimed_account<N: DirectoryNode>(
     }
     Ok((account, document))
 }
+
+#[cfg(test)]
+mod tests;

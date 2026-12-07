@@ -4,7 +4,7 @@
 //! a failed transaction.
 
 use pigeon_core::outbox::state::CopyKind;
-use pigeon_core::outbox::state::{DeliveryState, DropReason, Trigger};
+use pigeon_core::outbox::state::{Admission, DeliveryState, DropReason, Trigger};
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
     delivery_state, drop_address_in, drop_key_in, drop_queued_for_account, enqueue_in, finish_in,
@@ -256,7 +256,13 @@ fn a_drop_at_the_terminal_cap_keeps_exactly_the_cap_with_the_newest_and_leaves_n
         .transaction(|transaction| {
             for number in 0..256_u16 {
                 let [high, low] = number.to_be_bytes();
-                enqueue_in(transaction, &capped, &device, &copy(id(high, low), NOW))?;
+                enqueue_in(
+                    transaction,
+                    &capped,
+                    &device,
+                    &copy(id(high, low), NOW),
+                    Admission::Control,
+                )?;
                 finish_in(
                     transaction,
                     &capped,

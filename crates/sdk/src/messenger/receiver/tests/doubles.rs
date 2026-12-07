@@ -31,7 +31,7 @@ use crate::{
     messenger::{Opens, ProfileOpens, Receiver, receiver::cursor::Digest},
     port::{IntroNode, IntroSigner, OwnIntroQueue, OwnMailboxNode, SendPermit},
     profile::{
-        ReceiveError, Received,
+        ReceiveError, Received, Replies,
         devices::{grants::gate::Held, own_observation::tests::Scene},
     },
 };
@@ -335,8 +335,11 @@ impl Opens for ScriptedOpens {
         opened
     }
 
-    fn take_held(&mut self) -> Option<Held> {
-        self.0.lock().unwrap().taken.take()
+    fn take_replies(&mut self) -> Replies {
+        Replies {
+            held: self.0.lock().unwrap().taken.take(),
+            ..Replies::default()
+        }
     }
 }
 

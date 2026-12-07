@@ -20,14 +20,9 @@ fn candidate(form: SeenForm, first_seen: u64, name: u8) -> Candidate<u8> {
 }
 
 #[test]
-fn the_total_cap_is_two_to_the_sixteenth_and_covers_a_full_history() {
-    // The history keeps at most 64 MiB per profile; its smallest row (a one-byte text) is 1 035
-    // bytes with its name and tag, so a full history shows 64 839 messages.
-    const HISTORY_PROFILE_BYTES: usize = 64 * 1024 * 1024;
-    const SMALLEST_ROW_BYTES: usize = 1_035;
+fn the_total_cap_is_two_to_the_sixteenth() {
+    // `history::tests` binds it to the rows a full history shows.
     assert_eq!(TOTAL_CAP, 1 << 16);
-    assert_eq!(HISTORY_PROFILE_BYTES / SMALLEST_ROW_BYTES, 64_839);
-    const { assert!(TOTAL_CAP >= HISTORY_PROFILE_BYTES / SMALLEST_ROW_BYTES) };
 }
 
 #[test]

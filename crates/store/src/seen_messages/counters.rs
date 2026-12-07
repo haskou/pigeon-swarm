@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use pigeon_core::seen_messages::{PER_SENDER_CAP, TOTAL_CAP};
 
 use super::names::{self, AccountBytes, Form};
-use super::{counted, record, scan_forms_in};
+use super::{counted, record, scan_forms_in, watermark};
 use crate::database::{RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
 
@@ -87,6 +87,7 @@ fn stored_pair(
 pub(super) fn read_in(
     transaction: &Transaction<'_>,
     account: &AccountBytes,
+    now_ms: u64,
 ) -> Result<Counts, StoreError> {
     match stored_pair(transaction, account)? {
         (Stored::Count(sender), Stored::Count(total)) if sender <= total => {
@@ -96,7 +97,7 @@ pub(super) fn read_in(
             Ok(Counts { sender: 0, total })
         }
         _ => {
-            rebuild_in(transaction)?;
+            rebuild_in(transaction, now_ms)?;
             rebuilt_counts(transaction, account)
         }
     }
@@ -173,6 +174,7 @@ fn write_total(transaction: &Transaction<'_>, total: usize) -> Result<(), StoreE
 pub(super) fn forget_in(
     transaction: &Transaction<'_>,
     removed: &[(AccountBytes, usize)],
+    now_ms: u64,
 ) -> Result<(), StoreError> {
     let removed: Vec<&(AccountBytes, usize)> =
         removed.iter().filter(|(_, count)| *count > 0).collect();
@@ -188,25 +190,27 @@ pub(super) fn forget_in(
                 taken_off += count;
             }
             Stored::Count(_) | Stored::Damaged | Stored::Missing => {
-                return rebuild_in(transaction);
+                return rebuild_in(transaction, now_ms);
             }
         }
     }
     match stored(transaction, names::TOTAL_NAME, record::decode_total)? {
         Stored::Count(total) if total >= taken_off => write_total(transaction, total - taken_off),
-        Stored::Count(_) | Stored::Damaged | Stored::Missing => rebuild_in(transaction),
+        Stored::Count(_) | Stored::Damaged | Stored::Missing => rebuild_in(transaction, now_ms),
     }
 }
 
 /// Rebuilds every count from the rows: the counts are deleted, every row is read (a row that is
 /// not exactly what this module writes is deleted) and the counts are written again from what is
-/// left.
-pub(super) fn rebuild_in(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+/// left. A row that was deleted as malformed raises the floor to the repaired mark of `now_ms`:
+/// the id it held may have been shown.
+pub(super) fn rebuild_in(transaction: &Transaction<'_>, now_ms: u64) -> Result<(), StoreError> {
     let (first, end) = range_of_prefix(names::COUNTER_PREFIX);
     transaction.delete_name_range(&first, &end)?;
     RawRecords::delete(transaction, names::TOTAL_NAME)?;
     let mut per_account: BTreeMap<AccountBytes, usize> = BTreeMap::new();
     let scanned = scan_forms_in(transaction, |form| range_of_prefix(names::prefix_of(form)))?;
+    watermark::lost_in(transaction, scanned.lost, now_ms)?;
     for (account, count) in counted(&scanned.rows) {
         *per_account.entry(account).or_insert(0) += count;
     }

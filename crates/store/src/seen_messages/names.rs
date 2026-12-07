@@ -4,8 +4,10 @@
 //!
 //! `seen-message.v1.s.<account hex>.<id hex>` is a shown entry, `…o.…` an owed one,
 //! `seen-message.v1.n.<account hex>` the count of one account and `seen-message.v1.total` the
-//! count of the set. A name is computed from the account and the id; a name that a range read
-//! returns is read back only through [`parse_entry`], which accepts exactly the computed name.
+//! count of the set; `seen-message.v1.w.<account hex>` is the watermark of one account,
+//! `seen-message.v1.g` the floor and `seen-message.v1.wn` the count of the watermarks. A name is
+//! computed from the account and the id; a name that a range read returns is read back only
+//! through [`parse_entry`] and [`parse_watermark`], which accept exactly the computed name.
 //! Every name starts with `seen-message.`, the reserved prefix of [`super`].
 
 use pigeon_core::outbox::{MESSAGE_ID_LEN, MessageId};
@@ -19,6 +21,15 @@ pub(super) type AccountBytes = [u8; ACCOUNT_ID_LEN];
 
 /// The name of the count of the whole set.
 pub(super) const TOTAL_NAME: &str = "seen-message.v1.total";
+
+/// The name of the floor of the set.
+pub(super) const FLOOR_NAME: &str = "seen-message.v1.g";
+
+/// The name of the count of the watermarks.
+pub(super) const MARK_COUNT_NAME: &str = "seen-message.v1.wn";
+
+/// The start of the name of every watermark.
+pub(super) const WATERMARK_PREFIX: &str = "seen-message.v1.w.";
 
 /// The start of the name of every shown entry.
 pub(super) const SHOWN_PREFIX: &str = "seen-message.v1.s.";
@@ -54,6 +65,20 @@ pub(super) fn entry_name(form: Form, account: &AccountBytes, id: &MessageId) -> 
 /// The name of the count of `account`.
 pub(super) fn counter_name(account: &AccountBytes) -> String {
     format!("{COUNTER_PREFIX}{}", hex::encode(account))
+}
+
+/// The name of the watermark of `account`.
+pub(super) fn watermark_name(account: &AccountBytes) -> String {
+    format!("{WATERMARK_PREFIX}{}", hex::encode(account))
+}
+
+/// The account a watermark name stands for, or `None` for a name that is not exactly the one
+/// computed from an account.
+pub(super) fn parse_watermark(name: &str) -> Option<AccountBytes> {
+    let account: AccountBytes = unhex(name.strip_prefix(WATERMARK_PREFIX)?)?
+        .try_into()
+        .ok()?;
+    (watermark_name(&account) == name).then_some(account)
 }
 
 /// The account and the id a name of `form` stands for, or `None` for a name that is not exactly

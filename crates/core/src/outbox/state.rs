@@ -53,6 +53,25 @@ pub enum Admission {
     Continuation,
 }
 
+impl Admission {
+    /// Whether a new copy of `kind` may be queued under this admission: a text
+    /// in its first round as [`Admission::Message`], a control copy as
+    /// [`Admission::Control`], and an acknowledgement, which is a control copy,
+    /// as [`Admission::Acknowledgement`]. A continuation never makes a new
+    /// copy: it writes the copy that replaces one already in the outbox.
+    #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub const fn admits_new_copy(self, kind: CopyKind) -> bool {
+        match (self, kind) {
+            (Self::Message, CopyKind::Message(Round::First))
+            | (Self::Control | Self::Acknowledgement, CopyKind::Control) => true,
+            (Self::Message, CopyKind::Control | CopyKind::Message(Round::Reseal))
+            | (Self::Control | Self::Acknowledgement, CopyKind::Message(_))
+            | (Self::Continuation, CopyKind::Control | CopyKind::Message(_)) => false,
+        }
+    }
+}
+
 /// Why a copy ended as [`DeliveryState::Failed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureReason {

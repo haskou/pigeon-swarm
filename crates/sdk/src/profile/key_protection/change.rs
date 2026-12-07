@@ -30,7 +30,7 @@ use pigeon_store::{
 
 use super::{
     super::{Environment, ProfileError, held_lock::HeldLock},
-    plan::temporary,
+    tier::temporary,
     unlock::t1_locator,
 };
 

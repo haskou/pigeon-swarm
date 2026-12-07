@@ -23,6 +23,7 @@ pub(in crate::profile) mod device_send;
 pub(in crate::profile) mod first_message;
 pub(in crate::profile) mod intro_answer;
 pub(in crate::profile) mod owed_acks;
+pub(in crate::profile) mod seen_verdict;
 
 /// The store error a failed commit of a session record is reported as, inside
 /// a transaction that also holds other writes: a record that moved is

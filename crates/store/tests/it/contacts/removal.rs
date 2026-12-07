@@ -5,10 +5,11 @@
 //! planted through the module that writes it, except the grant, the notices and the trust record,
 //! which are planted by their documented names because the delete removes them without reading.
 
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{CopyKind, DeliveryState, DropReason, Round, Trigger};
+use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, DropReason, Round, Trigger};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::hex;
 use pigeon_crypto::mothers::device_auth_public_key;
@@ -100,8 +101,15 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
                     &settings,
                     &address,
                     &copy(control, Attempt::Control),
+                    Admission::Control,
                 )?;
-                enqueue_in(transaction, &settings, &address, &copy(text, first))?;
+                enqueue_in(
+                    transaction,
+                    &settings,
+                    &address,
+                    &copy(text, first),
+                    Admission::Message,
+                )?;
                 finish_in(
                     transaction,
                     &settings,
@@ -130,8 +138,20 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
         .unwrap();
     database
         .transaction(|transaction| {
-            history::record_sent(transaction, &account, 1, b"hello")?;
-            history::record_sent(transaction, &account, 2, b"again")
+            history::record_sent(
+                transaction,
+                &HistorySettings::default(),
+                &account,
+                1,
+                b"hello",
+            )?;
+            history::record_sent(
+                transaction,
+                &HistorySettings::default(),
+                &account,
+                2,
+                b"again",
+            )
         })
         .unwrap();
     Planted {
@@ -267,7 +287,15 @@ fn an_account_that_is_no_contact_is_refused_with_a_typed_error_and_nothing_is_wr
     // Records of other families under the account of a stranger stay: only a contact is deleted.
     correspondents::add(database, &stranger).unwrap();
     database
-        .transaction(|transaction| history::record_sent(transaction, &stranger, 1, b"kept"))
+        .transaction(|transaction| {
+            history::record_sent(
+                transaction,
+                &HistorySettings::default(),
+                &stranger,
+                1,
+                b"kept",
+            )
+        })
         .unwrap();
     let before = rows_of(database, &stranger);
 
@@ -296,6 +324,7 @@ fn the_drop_counts_every_queued_copy_and_every_waiting_copy_of_the_account_and_n
                 &settings,
                 address,
                 &copy(message_id(0xA1, 40), Attempt::Control),
+                Admission::Control,
             )
         })
         .unwrap();

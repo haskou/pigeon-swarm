@@ -38,6 +38,7 @@ impl Profile {
             timer: _,
             rotation_delay: _,
             outbox_settings: _,
+            history_settings: _,
             database,
             events,
             lists_fetched: _,

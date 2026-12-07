@@ -23,16 +23,18 @@ fn a_big_set_is_deleted_in_chunks_of_the_chunk_size() {
                     &account_b(),
                     &super::support::id(number),
                     0,
+                    0,
                 )?;
             }
             Ok::<_, pigeon_store::error::StoreError>(())
         })
         .unwrap();
-    let report = sweep(&profile.database, NOW).unwrap();
+    let report = sweep(&profile.database, NOW * 1_000).unwrap();
     assert_eq!(
         report,
         SweepReport {
             deleted: usize::from(many),
+            marks_deleted: 0,
             chunks: 3,
             largest_chunk: SWEEP_CHUNK
         }
@@ -48,7 +50,7 @@ fn a_sweep_leaves_every_other_record_of_the_profile() {
         .database
         .put("contact.like.record", &[1, 2, 3])
         .unwrap();
-    sweep(&profile.database, NOW).unwrap();
+    sweep(&profile.database, NOW * 1_000).unwrap();
     assert_eq!(
         profile
             .database
@@ -63,7 +65,7 @@ fn a_sweep_leaves_every_other_record_of_the_profile() {
 fn a_counted_entry_deleted_by_the_sweep_leaves_room_for_the_next_insert_of_its_sender() {
     let profile = Profile::new();
     assert!(show(&profile.database, &account_a(), 1, 0));
-    sweep(&profile.database, NOW).unwrap();
+    sweep(&profile.database, NOW * 1_000).unwrap();
     assert!(
         show(&profile.database, &account_a(), 1, NOW),
         "the id is new again"

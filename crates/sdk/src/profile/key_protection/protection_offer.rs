@@ -10,11 +10,12 @@
 //! profile weaker than the selection of that moment.
 
 use pigeon_crypto::local_protection::PasswordRule;
-use pigeon_platform::keystore::FirstRunTier as SelectedTier;
+use pigeon_platform::keystore::FirstRunTier;
 
 use super::{
     FirstRunChoice, ProtectionLevel,
-    plan::{FirstRunTier, selection, tier_of},
+    plan::selection,
+    tier::{ResolvedTier, tier_of},
 };
 use crate::profile::{Profile, ProfileError, environment::ProfileEnvironment};
 
@@ -91,11 +92,11 @@ impl Profile {
 /// ([`tier_of`] under `FollowSelection`): the tier it gives is the default, a
 /// store that cannot answer is the retry, and a hardware key is the refusal
 /// that the creation gives.
-fn offered_tiers(selected: SelectedTier) -> Result<TierOffer, ProfileError> {
+fn offered_tiers(selected: FirstRunTier) -> Result<TierOffer, ProfileError> {
     match tier_of(selected, FirstRunChoice::FollowSelection) {
-        Ok(FirstRunTier::OsKeychain) => Ok(TierOffer::Selected(ProtectionLevel::SystemLogin)),
-        Ok(FirstRunTier::PasswordOnly) => Ok(TierOffer::Selected(ProtectionLevel::PasswordOnly)),
-        Err(_) if matches!(selected, SelectedTier::Retry(_)) => Ok(TierOffer::Retry),
+        Ok(ResolvedTier::OsKeychain) => Ok(TierOffer::Selected(ProtectionLevel::SystemLogin)),
+        Ok(ResolvedTier::PasswordOnly) => Ok(TierOffer::Selected(ProtectionLevel::PasswordOnly)),
+        Err(_) if matches!(selected, FirstRunTier::Retry(_)) => Ok(TierOffer::Retry),
         Err(error) => Err(error),
     }
 }
@@ -105,7 +106,7 @@ mod tests {
     use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
     use pigeon_platform::keystore::TemporaryReason;
 
-    use super::{ProfileError, ProtectionLevel, SelectedTier, TierOffer, offered_tiers};
+    use super::{FirstRunTier, ProfileError, ProtectionLevel, TierOffer, offered_tiers};
     use crate::error::ProtectionCause;
 
     const REASONS: [TemporaryReason; 3] = [
@@ -117,11 +118,11 @@ mod tests {
     #[test]
     fn a_tier_the_first_run_gives_is_the_default_and_nothing_else_is() {
         assert_eq!(
-            offered_tiers(SelectedTier::OsKeychain).unwrap(),
+            offered_tiers(FirstRunTier::OsKeychain).unwrap(),
             TierOffer::Selected(ProtectionLevel::SystemLogin)
         );
         assert_eq!(
-            offered_tiers(SelectedTier::PasswordOnly).unwrap(),
+            offered_tiers(FirstRunTier::PasswordOnly).unwrap(),
             TierOffer::Selected(ProtectionLevel::PasswordOnly)
         );
     }
@@ -130,7 +131,7 @@ mod tests {
     fn a_store_that_cannot_answer_is_the_retry_never_a_default() {
         for reason in REASONS {
             assert_eq!(
-                offered_tiers(SelectedTier::Retry(reason)).unwrap(),
+                offered_tiers(FirstRunTier::Retry(reason)).unwrap(),
                 TierOffer::Retry,
                 "{reason:?}"
             );
@@ -139,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_hardware_key_is_the_refusal_of_the_first_run() {
-        let refused = offered_tiers(SelectedTier::Hardware).unwrap_err();
+        let refused = offered_tiers(FirstRunTier::Hardware).unwrap_err();
 
         assert!(matches!(
             refused,

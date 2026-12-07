@@ -29,13 +29,20 @@ fn deleting_a_conversation_of_several_chunks_removes_every_row_and_its_counter()
     send_all(database, &account_a(), &borrowed);
     send_all(database, &account_b(), &["b0", "b1", "b2"]);
     let of_b = rows(database).len() - (long.len() + 1);
-    assert_eq!(of_b, 4, "three messages and a counter of account B");
+    assert_eq!(
+        of_b, 5,
+        "three messages and a counter of account B, and the total"
+    );
 
     database
         .transaction(|transaction| delete_conversation(transaction, &account_a()))
         .unwrap();
 
-    assert_eq!(rows(database).len(), 4, "only account B's rows are left");
+    assert_eq!(
+        rows(database).len(),
+        5,
+        "only account B's rows and the total are left"
+    );
     assert!(
         read(database, &account_a(), None, 50)
             .unwrap()
@@ -137,9 +144,10 @@ fn every_generic_delete_refuses_a_history_name_and_leaves_the_conversation_whole
     send_all(database, &account, &["one", "two"]);
     let hex = pigeon_crypto::hex::encode(account.as_bytes());
     let message = format!("history.v1.{hex}.m.{:016x}", 0);
-    let counter = format!("history.v1.{hex}.n");
+    let counter = format!("history.v1.n.{hex}");
+    let total = "history.v1.total".to_owned();
 
-    for name in [&message, &counter] {
+    for name in [&message, &counter, &total] {
         assert_eq!(
             database.delete(name),
             Err(StoreError::ReservedRecordName),
@@ -169,7 +177,7 @@ fn a_refused_write_to_the_counter_leaves_the_conversation_readable() {
     let account = account_a();
     send_all(&profile.database, &account, &["real"]);
     let counter = format!(
-        "history.v1.{}.n",
+        "history.v1.n.{}",
         pigeon_crypto::hex::encode(account.as_bytes())
     );
 

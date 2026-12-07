@@ -3,14 +3,22 @@
 //! 2.6.2, "Seen message ids (receiver)"). The rules are `pigeon_core::seen_messages`, the records
 //! and their transactions are `pigeon_store::seen_messages`; this module joins them to the profile.
 //!
-//! - A text that is about to be shown adds its id for its sender account: in the transaction of
-//!   its history row, or in a transaction of its own when it has no row. The entry is in the owed
-//!   form when the sender is an accepted correspondent (the acknowledgement is not queued yet) and
-//!   in the shown form otherwise. An id found present is a duplicate.
+//! - A text that is about to be shown adds its id and its sender time for its sender account: in
+//!   the transaction of its history row, or in a transaction of its own when it has no row. The
+//!   entry is always in the owed form, whoever the sender is: no acknowledgement of it was queued
+//!   yet, and acceptance, not the carrier, decides whether one is ever sent. It turns into the
+//!   shown form when its acknowledgement is queued or when a settle finds its device revoked or
+//!   replaced. An id found present is a duplicate, and so is an id the set does not hold whose
+//!   sender time the marks of its account cover (an eviction of another handle landed since the
+//!   verdict, `seen_verdict.rs`).
 //! - An owed entry settles when the acknowledgement is queued (`delivery_ack.rs`), at the commit
 //!   that stores a grant of its sender and at a drain: [`Profile::owed_acks`] lists the ones that
-//!   can be sent now, in name order. An entry whose sender device no longer holds the key it was
-//!   written for is settled with nothing sent.
+//!   can be sent now, in name order: only the entries of an accepted correspondent with a stored
+//!   contact. The accounts are the one listing of the accepted correspondents that the grants use
+//!   ([`Profile::grantees`]), or the one account that is named, and each has one owed range read:
+//!   neither the entries nor the contacts of strangers are read. An entry of any other account
+//!   stays owed until it expires or the account is accepted. An entry whose sender device no
+//!   longer holds the key it was written for is settled with nothing sent.
 //! - The expiry sweep runs from a receiver once every receiver of this open has read its mailbox
 //!   and its intro queue with nothing new left, then once per [`SWEEP_PERIOD`]: [`SeenSweep`] is
 //!   the state of the profile and a [`SweepSeat`] is one receiver's place in it.
@@ -20,34 +28,59 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use pigeon_core::{outbox::MessageId, seen_messages::SWEEP_PERIOD};
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
 use pigeon_store::{
-    contacts::held_account_of_claim,
     database::Transaction,
     error::StoreError,
     seen_messages::{
-        OwedAck, Seen, insert_owed_in, insert_shown_in, lookup_in, owe_in, owed_accounts_in,
-        owed_in, settle_in, sweep,
+        Insert, OwedAck, Seen, insert_owed_in, lookup_in, owe_in, owed_in, settle_in, sweep,
     },
 };
 
 use super::delivery_ack::AckDue;
-use crate::profile::{Profile, wall_clock::unix_seconds};
+use crate::profile::{
+    Profile,
+    wall_clock::{unix_millis, unix_seconds},
+};
 
-/// The id of a text about to be shown, with the sender device the copy came from.
+/// The id of a text about to be shown, with the sender time of the copy and the sender device it
+/// came from.
 pub(in crate::profile) struct ShownId<'a> {
     sender: &'a RemoteDevice,
     id: MessageId,
-    owed: bool,
+    sender_time_ms: u64,
 }
 
 impl<'a> ShownId<'a> {
-    /// The id `id` of a text of `sender`, written owed when `owed` (an acknowledgement of the
-    /// copy is still to be queued).
+    /// The id `id` of a text of `sender` that carried the sender time `sender_time_ms` (unix
+    /// milliseconds). It is written owed: its acknowledgement is queued later, if at all.
     pub(in crate::profile) const fn new(
         sender: &'a RemoteDevice,
         id: MessageId,
-        owed: bool,
+        sender_time_ms: u64,
     ) -> Self {
-        Self { sender, id, owed }
+        Self {
+            sender,
+            id,
+            sender_time_ms,
+        }
+    }
+}
+
+/// What held the id of a text that was about to be added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::profile) enum Found {
+    /// The set holds the id, in this form.
+    Entry(Seen),
+    /// The set does not hold the id, and the marks of its sender cover its sender time.
+    BelowWatermark,
+}
+
+impl Found {
+    /// The entry that holds the id, `None` for a copy the marks refuse.
+    pub(in crate::profile) const fn entry(&self) -> Option<&Seen> {
+        match self {
+            Self::Entry(seen) => Some(seen),
+            Self::BelowWatermark => None,
+        }
     }
 }
 
@@ -58,8 +91,9 @@ pub(in crate::profile) enum IdState {
     Unnamed,
     /// The id was added.
     Recorded,
-    /// The id was in the set already, as this entry: the text is a duplicate.
-    Present(Seen),
+    /// The id was in the set already, or the marks of its sender cover its sender time: the text
+    /// is a duplicate.
+    Present(Found),
     /// The id could not be added: the text is shown all the same and nothing is acknowledged.
     Unrecorded,
 }
@@ -70,32 +104,30 @@ impl Profile {
         unix_seconds(self.wall_clock.as_ref()).ok()
     }
 
-    /// Adds `entry` in `transaction` at `first_seen`: `None` when it was new, the entry that held
-    /// the id when it was not.
+    /// Adds `entry` in `transaction` at `first_seen`: `None` when it was new, what held the id
+    /// when it was not.
     ///
     /// # Errors
-    /// [`StoreError::SeenMessage`] with `SeenMessageMalformed` for a stored entry that does not
+    /// [`StoreError::SeenMessage`] with `SeenMessageMalformed` for a stored record that does not
     /// read back, and the store errors of a write.
     pub(in crate::profile) fn add_shown_id_in(
         transaction: &Transaction<'_>,
         entry: &ShownId<'_>,
         first_seen: u64,
-    ) -> Result<Option<Seen>, StoreError> {
+    ) -> Result<Option<Found>, StoreError> {
         let account = entry.sender.account_id();
-        let added = if entry.owed {
-            let owed = OwedAck::new(
-                first_seen,
-                entry.sender.key().device_address_hash(),
-                entry.sender.device_id(),
-            );
-            insert_owed_in(transaction, account, &entry.id, &owed)?
-        } else {
-            insert_shown_in(transaction, account, &entry.id, first_seen)?
-        };
-        if added {
-            return Ok(None);
+        let owed = OwedAck::new(
+            first_seen,
+            entry.sender_time_ms,
+            entry.sender.key().device_address_hash(),
+            entry.sender.device_id(),
+        );
+        let inserted = insert_owed_in(transaction, account, &entry.id, &owed)?;
+        match inserted {
+            Insert::Added => Ok(None),
+            Insert::AtOrBelowWatermark => Ok(Some(Found::BelowWatermark)),
+            Insert::Present => Ok(lookup_in(transaction, account, &entry.id)?.map(Found::Entry)),
         }
-        lookup_in(transaction, account, &entry.id)
     }
 
     /// Adds `entry` in a transaction of its own, for a text that has no history row. A store
@@ -144,55 +176,73 @@ impl Profile {
     }
 
     /// The acknowledgements that are owed and can be sent now, in the order of the names of their
-    /// accounts and ids: of `only` when given, else of every account that holds an owed entry.
-    /// Only an accepted correspondent with a stored contact is listed. An entry whose sender
-    /// device is no longer the holder of the key it was written for is settled here, with nothing
-    /// sent. A store that fails ends the listing with what it has: nothing is lost, the entries
-    /// stay owed.
+    /// accounts and ids: of `only` when given, else of every accepted correspondent that holds a
+    /// contact ([`Profile::grantees`]). One listing of the correspondent records and one owed range
+    /// per account are read; neither the entries nor the contacts of strangers are. An entry whose
+    /// sender device is no longer the holder of the key it was written for is settled here, with
+    /// nothing sent. An account whose state cannot be read is skipped and its entries stay owed;
+    /// the others go on.
     pub(crate) fn owed_acks(&self, only: Option<&AccountId>) -> Vec<AckDue> {
-        let listed = self.try_owed_acks(only);
-        listed.unwrap_or_else(|error| {
-            tracing::warn!(
-                error = %pigeon_platform::error_chain::chain_text(&error),
-                "the owed acknowledgements could not be listed"
-            );
-            Vec::new()
-        })
+        let accounts = match only {
+            Some(only) => vec![*only],
+            None => self.accepted_accounts_for_acks(),
+        };
+        let mut due = Vec::new();
+        for account in &accounts {
+            match self.owed_acks_of(account) {
+                Ok(owed) => due.extend(owed),
+                Err(error) => tracing::warn!(
+                    error = %pigeon_platform::error_chain::chain_text(&error),
+                    "the owed acknowledgements of one account could not be listed"
+                ),
+            }
+        }
+        due
     }
 
-    /// [`Profile::owed_acks`] that stops at the first store error.
-    fn try_owed_acks(
-        &self,
-        only: Option<&AccountId>,
-    ) -> Result<Vec<AckDue>, crate::error::SdkError> {
+    /// The accepted correspondents that hold a contact, in the order of the one listing the grants
+    /// use; a store that fails leaves the list empty and the entries stay owed.
+    fn accepted_accounts_for_acks(&self) -> Vec<AccountId> {
+        match self.grantees() {
+            Ok(grantees) => grantees.accounts,
+            Err(error) => {
+                tracing::warn!(
+                    error = %pigeon_platform::error_chain::chain_text(&error),
+                    "the accepted correspondents could not be listed for the owed acknowledgements"
+                );
+                Vec::new()
+            }
+        }
+    }
+
+    /// The owed acknowledgements of `account`: none for an account that is not an accepted
+    /// correspondent with a stored contact.
+    ///
+    /// # Errors
+    /// The store errors of a record that cannot be read, and a clock before 1970.
+    fn owed_acks_of(&self, account: &AccountId) -> Result<Vec<AckDue>, crate::error::SdkError> {
+        if !self.is_accepted_correspondent(account)? {
+            return Ok(Vec::new());
+        }
+        let Some(read) = self.read_contact(account)? else {
+            return Ok(Vec::new());
+        };
+        let now_ms =
+            unix_millis(self.wall_clock.as_ref()).map_err(pigeon_core::error::CoreError::from)?;
         let mut due = Vec::new();
-        for bytes in self.database.transaction(owed_accounts_in)? {
-            if only.is_some_and(|only| only.as_bytes() != &bytes) {
-                continue;
-            }
-            let Some(account) = held_account_of_claim(&self.database, &bytes)? else {
-                continue;
-            };
-            if !self.is_accepted_correspondent(&account)? {
-                continue;
-            }
-            let Some(read) = self.read_contact(&account)? else {
-                continue;
-            };
-            for (id, owed) in self
-                .database
-                .transaction(|transaction| owed_in(transaction, &account))?
-            {
-                let holder = read
-                    .contact
-                    .holder_of(owed.device_id())
-                    .filter(|holder| holder.key().device_address_hash() == *owed.device_key_hash());
-                match holder {
-                    Some(holder) => due.push(AckDue::owed(holder, id)),
-                    None => {
-                        self.database
-                            .transaction(|transaction| settle_in(transaction, &account, &id))?;
-                    }
+        for (id, owed) in self
+            .database
+            .transaction(|transaction| owed_in(transaction, account, now_ms))?
+        {
+            let holder = read
+                .contact
+                .holder_of(owed.device_id())
+                .filter(|holder| holder.key().device_address_hash() == *owed.device_key_hash());
+            match holder {
+                Some(holder) => due.push(AckDue::owed(holder, id)),
+                None => {
+                    self.database
+                        .transaction(|transaction| settle_in(transaction, account, &id))?;
                 }
             }
         }
@@ -280,17 +330,19 @@ impl Profile {
     /// Sweeps the expired seen ids when the state of this open says one is due. Never fails the
     /// caller: a store that fails leaves the sweep due.
     pub(crate) fn sweep_seen_ids(&self) {
-        let Some(now) = self.first_seen_now() else {
+        let Ok(now_ms) = unix_millis(self.wall_clock.as_ref()) else {
             return;
         };
+        let now = now_ms / 1_000;
         if !self.seen_sweep.due(now) {
             return;
         }
-        match sweep(&self.database, now) {
+        match sweep(&self.database, now_ms) {
             Ok(report) => {
                 self.seen_sweep.swept(now);
                 tracing::debug!(
                     deleted = report.deleted,
+                    marks_deleted = report.marks_deleted,
                     chunks = report.chunks,
                     "the expired seen message ids were swept"
                 );
@@ -305,17 +357,63 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
-    /// Adds the shown entry (`account`, `id`) first seen at `first_seen`, bypassing the receive
-    /// path, to give a sweep something to find.
+    /// Adds the shown entry (`account`, `id`) first seen at `first_seen` (unix seconds) whose
+    /// copy carried the sender time `sender_time_ms`, bypassing the receive path, to give a sweep
+    /// something to find.
     pub(crate) fn plant_shown_id_for_a_test(
         &self,
         account: &AccountId,
         id: &MessageId,
-        first_seen: u64,
+        (first_seen, sender_time_ms): (u64, u64),
     ) {
         self.database
-            .transaction(|transaction| insert_shown_in(transaction, account, id, first_seen))
+            .transaction(|transaction| {
+                pigeon_store::seen_messages::insert_shown_in(
+                    transaction,
+                    account,
+                    id,
+                    first_seen,
+                    sender_time_ms,
+                )
+            })
             .unwrap();
+    }
+
+    /// Adds `count` shown entries of `account`, ids numbered from 1 000 000, all first seen at
+    /// `first_seen` and carrying the sender time `sender_time_ms`, in one transaction, so a set
+    /// reaches a cap without a receive for each entry.
+    pub(crate) fn plant_shown_ids_for_a_test(
+        &self,
+        account: &AccountId,
+        count: u32,
+        (first_seen, sender_time_ms): (u64, u64),
+    ) {
+        self.database
+            .transaction(|transaction| {
+                for number in 0..count {
+                    let mut bytes = [0xA5; 16];
+                    bytes[..4].copy_from_slice(&(1_000_000 + number).to_be_bytes());
+                    pigeon_store::seen_messages::insert_shown_in(
+                        transaction,
+                        account,
+                        &MessageId::from_bytes(bytes),
+                        first_seen,
+                        sender_time_ms,
+                    )?;
+                }
+                Ok::<_, StoreError>(())
+            })
+            .unwrap();
+    }
+
+    /// The watermark of `account` and the floor, as the verdict reads them.
+    pub(crate) fn marks_for_a_test(
+        &self,
+        account: &AccountId,
+    ) -> pigeon_store::seen_messages::Marks {
+        self.database
+            .transaction(|transaction| pigeon_store::seen_messages::marks_in(transaction, account))
+            .unwrap()
     }
 
     /// Adds the owed entry (`account`, `id`) for the device `device_id` of a stored contact,
@@ -330,6 +428,7 @@ impl Profile {
         let holder = read.contact.holder_of(device_id).unwrap();
         let owed = OwedAck::new(
             self.first_seen_now().unwrap(),
+            unix_millis(self.wall_clock.as_ref()).unwrap(),
             holder.key().device_address_hash(),
             device_id,
         );
@@ -346,7 +445,7 @@ impl Profile {
         id: MessageId,
         queued_at: u64,
     ) {
-        use pigeon_core::outbox::attempt::Attempt;
+        use pigeon_core::outbox::{attempt::Attempt, state::Admission};
         use pigeon_crypto::session::record::SessionRecordAddress;
         use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in};
 
@@ -361,7 +460,9 @@ impl Profile {
         )
         .unwrap();
         self.database
-            .transaction(|transaction| enqueue_in(transaction, &settings, &address, &copy))
+            .transaction(|transaction| {
+                enqueue_in(transaction, &settings, &address, &copy, Admission::Message)
+            })
             .unwrap();
     }
 

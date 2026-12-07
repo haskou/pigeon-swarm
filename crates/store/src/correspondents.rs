@@ -6,9 +6,9 @@
 //! no write key.
 //!
 //! Only a user action adds an account; no receive path writes here, so a message that merely
-//! arrived never makes its sender a correspondent. Nothing removes an account (blocking is not
-//! this record, ADR 0021 section 2.7). Record `correspondent.v1.<account id>`, one format byte
-//! `1`; anything else is refused whole ([`ContactError::CorrespondentMalformed`]), never read as
+//! arrived never makes its sender a correspondent. Only the deletion of its contact removes an
+//! account ([`delete_in`]); blocking is not this record, ADR 0021 section 2.7. Record
+//! `correspondent.v1.<account id>`, one format byte `1`; anything else is refused whole ([`ContactError::CorrespondentMalformed`]), never read as
 //! "not a correspondent", so damage fails closed. The trust state is a record of its own
 //! ([`trust`]). A linked device starts with the carried set (ADR 0025 section 2.8.2), written by
 //! [`add_carried_in`] because an [`AccountId`] has no constructor from bytes. The record names an
@@ -20,6 +20,7 @@ pub mod trust;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 
+use crate::contacts;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
@@ -88,6 +89,51 @@ pub fn contains(database: &Database, account_id: &AccountId) -> Result<bool, Sto
         .map(|stored| check_record(&stored))
         .transpose()
         .map(|accepted| accepted.is_some())
+}
+
+/// The accepted correspondents that this profile holds a contact of, and how many records could
+/// not be read. It names the user's contacts, so it has no `Debug`, `Clone`, `Display` or
+/// `Serialize`.
+pub struct AcceptedAccounts {
+    /// The accounts, in the order of their record names.
+    pub accounts: Vec<AccountId>,
+    /// The correspondents whose correspondent record or contact record is damaged.
+    pub skipped: usize,
+}
+
+/// The one listing of the accepted correspondents that hold a stored contact: one range of the
+/// correspondent records, then one contact row for each of them. A contact that no correspondent
+/// record names (every stranger whose first message was read) is never read, so the cost is the
+/// number of accepted correspondents. A correspondent without a stored contact is not listed; a
+/// damaged correspondent record or contact row is skipped and counted, never an error: it must
+/// not hold a rotation of the mailbox, the linking of a device or a settle of acknowledgements.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn accepted_account_ids(database: &Database) -> Result<AcceptedAccounts, StoreError> {
+    let mut accounts = Vec::new();
+    let mut skipped = 0;
+    for name in database.names_with_prefix(NAME_PREFIX)? {
+        let Some(digits) = name.strip_prefix(NAME_PREFIX) else {
+            continue;
+        };
+        match database.get(&name)? {
+            Some(stored) if check_record(&stored).is_ok() => {}
+            Some(_) => {
+                skipped += 1;
+                continue;
+            }
+            None => continue,
+        }
+        match contacts::account_of_contact_named(database, digits) {
+            Ok(Some(account)) => accounts.push(account),
+            Ok(None) => {}
+            Err(StoreError::Contact(ContactError::ContactMalformed)) => skipped += 1,
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(AcceptedAccounts { accounts, skipped })
 }
 
 /// Removes `account_id` from the accepted correspondents, inside `transaction`: a deleted contact

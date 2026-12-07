@@ -19,7 +19,7 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 
 use super::grants::{received_grant, with_mailbox};
 use super::*;
-use pigeon_store::error::StoreError;
+use pigeon_store::{error::StoreError, seen_messages::Seen};
 
 use crate::profile::{
     AckDue, CopyRoute, QueueCopy,
@@ -80,12 +80,11 @@ async fn sent_text(
 
 /// `party` opens `blob` from its mailbox: what it came to and the replies due.
 fn open_with_replies(party: &Party, blob: &[u8]) -> (Received, Replies) {
-    let (received, _held, replies) = party
+    party
         .profile
         .inbox(clock())
         .open_handing(&party.account, blob, BlobSource::Mailbox)
-        .unwrap();
-    (received, replies)
+        .unwrap()
 }
 
 /// `owner` holds a grant of `sender`'s mailbox in `public`.
@@ -238,6 +237,14 @@ async fn a_message_request_that_is_not_accepted_gets_no_acknowledgement() {
         let (received, replies) = open_with_replies(&bob, &sealed);
         assert_eq!(received.as_slice(), text);
         assert!(replies.ack.is_none(), "a request is not acknowledged");
+        assert!(
+            matches!(
+                super::seen_messages::entry(&bob, &alice, &id),
+                Some(Seen::Owed(_))
+            ),
+            "it is stored owed, and nothing is sent for it"
+        );
+        assert!(bob.profile.owed_acks(None).is_empty());
         assert!(bob.profile.queue_head(&alices).unwrap().is_none());
         assert_eq!(
             alice.profile.copy_state(&id).unwrap(),
@@ -247,14 +254,19 @@ async fn a_message_request_that_is_not_accepted_gets_no_acknowledgement() {
 }
 
 #[tokio::test]
-async fn accepting_a_message_request_acknowledges_none_of_its_texts() {
-    let alice = party("alice", 3).await;
+async fn adding_the_sender_as_a_correspondent_queues_nothing_and_the_next_settle_with_the_grant_held_queues_one()
+ {
+    let mut alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     with_mailbox(&bob, b"public");
     holds_grant_of(&bob, &alice);
     let (sealed, id) = sent_text(&alice, &mut bob, b"hello bob").await;
     let (_, replies) = open_with_replies(&bob, &sealed);
     assert!(replies.ack.is_none());
+    assert!(matches!(
+        super::seen_messages::entry(&bob, &alice, &id),
+        Some(Seen::Owed(_))
+    ));
 
     bob.profile
         .add_correspondent_crypto(&alice.account_id())
@@ -263,11 +275,28 @@ async fn accepting_a_message_request_acknowledges_none_of_its_texts() {
     let alices = SessionRecordAddress::of(&alice.remote()).unwrap();
     assert!(
         bob.profile.queue_head(&alices).unwrap().is_none(),
-        "the acceptance queues no acknowledgement of a text read before it"
+        "the add queues no acknowledgement"
     );
     assert_eq!(
         alice.profile.copy_state(&id).unwrap(),
         Some(DeliveryState::AwaitingAck(Round::First))
+    );
+
+    // The next drain, with the grant held, lists the one owed entry and queues one copy.
+    let mut due = bob.profile.owed_acks(None);
+    assert_eq!(due.len(), 1);
+    let address = queue_ack(&bob, &mut alice.served, due.remove(0))
+        .await
+        .expect("queued");
+    let copy = bob.profile.queue_head(&address).unwrap().unwrap();
+    open_with_replies(&alice, copy.blob());
+    assert_eq!(
+        alice.profile.copy_state(&id).unwrap(),
+        Some(DeliveryState::Acknowledged)
+    );
+    assert!(
+        bob.profile.owed_acks(None).is_empty(),
+        "the entry was settled by the one queueing"
     );
 }
 
@@ -334,6 +363,12 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
 /// Sets a total cap of 32 on `bob`, so acknowledgements may take 16 of it,
 /// and queues 16 acknowledgement copies for `carol`: the share is full.
 pub(super) async fn fill_the_acknowledgement_share(bob: &Party) {
+    fill_the_rest_of_the_acknowledgement_share(bob, 0).await;
+}
+
+/// As [`fill_the_acknowledgement_share`], for a `bob` whose queue holds `held` acknowledgement
+/// copies already: it queues the other `16 - held` for `carol`.
+pub(super) async fn fill_the_rest_of_the_acknowledgement_share(bob: &Party, held: usize) {
     let carol = party("carol", 3).await;
     bob.profile.set_outbox_settings(
         OutboxSettings::new(OutboxValues {
@@ -347,7 +382,7 @@ pub(super) async fn fill_the_acknowledgement_share(bob: &Party) {
         .unwrap(),
     );
     let now = bob.profile.outbox_now().unwrap();
-    for _ in 0..16 {
+    for _ in held..16 {
         let queue = QueueCopy::fresh(CopyRoute::Mailbox {
             network: b"public".to_vec(),
         });

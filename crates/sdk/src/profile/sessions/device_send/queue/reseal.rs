@@ -11,10 +11,7 @@ use pigeon_store::{
     received_grants::{self, SenderAccountId},
 };
 
-use crate::{
-    error::SdkError,
-    profile::{Profile, wall_clock::unix_seconds},
-};
+use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
     /// The copies awaiting their acknowledgement under exactly `address`, in name order. A row
@@ -36,7 +33,7 @@ impl Profile {
         kept: &[SessionRecordAddress],
     ) -> Result<usize, SdkError> {
         let settings = self.outbox_settings();
-        let now = unix_seconds(self.wall_clock.as_ref()).unwrap_or(0);
+        let now = self.stamp_seconds();
         Ok(self.database.transaction(|transaction| {
             outbox::drop_awaiting_outside_in(
                 transaction,

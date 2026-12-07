@@ -29,6 +29,7 @@ pub mod chat;
 mod connector;
 mod mapping;
 pub mod sdk_first_run;
+pub mod settings;
 mod worker;
 
 use std::path::PathBuf;

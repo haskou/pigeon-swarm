@@ -23,6 +23,11 @@ pigeon-platform = { workspace = true }
 pigeon-sdk = { workspace = true }
 # The runtime of the account worker thread and the one-shot replies it sends.
 tokio = { workspace = true }
+# The parser of the settings file of a profile, named in `src/model/settings.rs`
+# only. Already in the lock and in `deny.toml` (a dev-dependency of
+# pigeon-crypto); `serde` is the feature that holds its table type, and no
+# `display`: the client writes no TOML with it.
+toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
 # `SecretText`: a typed password or seed group is wiped when dropped.
 zeroize = { workspace = true }
 # The UI runtime, exact pins and a closed feature list (ADR 0004 section 6 item 5).

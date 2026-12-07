@@ -2,8 +2,9 @@
 //! The tick of the chat runtime: every `ROTATION_TICK` of the library, the
 //! rotation rounds that are due (rule 35), a new confirm of every contact
 //! whose senders could not be confirmed yet, the copies of the sends that
-//! wait sent again, and the state of every send of this run that is not
-//! final read again.
+//! wait and of the contacts written to since the last tick sent again (a
+//! send asks for no resend itself), and the state of every send of this run
+//! that is not final read again.
 //!
 //! Each call queues behind a running read of the inbox, at most one receive
 //! window. The quit stops the tick by aborting its task.

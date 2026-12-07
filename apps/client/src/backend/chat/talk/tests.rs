@@ -5,15 +5,18 @@
 use std::collections::HashMap;
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use tokio::sync::Mutex;
 use tokio::task::{LocalSet, spawn_local};
 
-use super::{card_for_send, one_send, places, stored_row, unsent};
+use super::{card_for_send, end_of_slice, one_send, places, resend_keys, stored_row, unsent};
+use crate::backend::chat::session::SendTrack;
 use crate::port::chat::{
-    AccountKey, Direction, HistoryPosition, HistorySlice, Line, MessageText, SendFault,
+    AccountKey, Delivery, Direction, HistoryPosition, HistorySlice, Line, MessageText,
+    NotDeliveredWhy, SendFault, SendRef,
 };
 
 #[test]
@@ -141,6 +144,54 @@ fn no_read_of_the_inbox_runs_between_a_send_and_the_page_reads_after_it() {
             assert_eq!(log.get(place + 1), Some(&"receive"), "{log:?}");
         }
     }
+}
+
+/// A send of this run to `byte`, now `folded`.
+fn track(byte: u8, folded: Delivery) -> SendTrack {
+    SendTrack {
+        account: AccountKey::new([byte; 32]),
+        copies: Vec::new(),
+        folded,
+    }
+}
+
+#[test]
+fn the_tick_resends_every_contact_with_a_copy_no_node_took() {
+    let ada = AccountKey::new([1; 32]);
+    let bo = AccountKey::new([2; 32]);
+    let cy = AccountKey::new([3; 32]);
+    let sends = std::collections::HashMap::from([
+        // A send of this run whose copy no node took yet: it goes again.
+        (SendRef::new(0), track(1, Delivery::Waiting)),
+        (SendRef::new(1), track(1, Delivery::Waiting)),
+        // Final sends need nothing.
+        (SendRef::new(2), track(2, Delivery::Sent)),
+        (
+            SendRef::new(3),
+            track(3, Delivery::NotDelivered(NotDeliveredWhy::Expired)),
+        ),
+    ]);
+    assert_eq!(resend_keys(&sends, &HashSet::new()), [ada]);
+    // A contact written to in this run may hold copies an earlier run
+    // queued, which the outbox of the library keeps and no send of this run
+    // follows: the next tick sends them again, as the send did before.
+    let due = HashSet::from([cy, bo]);
+    assert_eq!(resend_keys(&sends, &due), [ada, bo, cy]);
+    assert_eq!(
+        resend_keys(&std::collections::HashMap::new(), &HashSet::new()),
+        []
+    );
+}
+
+#[test]
+fn the_end_of_a_newest_page_is_the_place_after_its_newest_row() {
+    let page = HistorySlice {
+        lines: vec![line(4, Direction::Received), line(5, Direction::Sent)],
+        reset: false,
+    };
+    assert_eq!(end_of_slice(&page), 6);
+    // An empty history ends at 0.
+    assert_eq!(end_of_slice(&HistorySlice::default()), 0);
 }
 
 /// A line at `place` written by `direction`.

@@ -92,6 +92,13 @@ pub(super) struct ChatSession {
     /// Held by each send: one send at a time, so the row a send stored is
     /// the one after the newest row read before it.
     pub(super) send_lock: Rc<Mutex<()>>,
+    /// The place after the newest row of the newest page read of each
+    /// contact: where the row of the next send to it starts. A page read
+    /// meanwhile may set it lower, never past a row it did not read.
+    pub(super) ends: HashMap<AccountKey, u64>,
+    /// The contacts written to in this run since the last tick: copies an
+    /// earlier run queued for them go out again on the next tick.
+    pub(super) resend_due: HashSet<AccountKey>,
     /// The number of the next send.
     pub(super) next_send: u64,
     /// The sends of this run whose copies the tick follows.
@@ -126,6 +133,8 @@ impl ChatSession {
             usernames: HashMap::new(),
             cards: HashMap::new(),
             send_lock: Rc::new(Mutex::new(())),
+            ends: HashMap::new(),
+            resend_due: HashSet::new(),
             next_send: 0,
             sends: HashMap::new(),
         }

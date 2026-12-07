@@ -701,7 +701,11 @@ fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_
         "{opened}"
     );
     assert!(!opened.contains(strings::NODE_REACH_CHECK.what), "{opened}");
-    assert!(opened.contains(strings::NODE_SAVED.what), "{opened}");
+    // Back drops the node it was given, so the opened account's marker
+    // promises nothing about keeping it until the quit.
+    let saved = format!("title=\"{}\"", strings::NODE_SAVED_OPENED.what);
+    assert!(opened.contains(&saved), "{opened}");
+    assert!(!opened.contains(strings::NODE_SAVED.what), "{opened}");
 }
 
 #[test]

@@ -52,9 +52,13 @@ pub(crate) fn AddressField(
 #[component]
 pub fn NodeView(state: NodeStep) -> Element {
     let flow = use_context::<Flow>();
-    let (body, reach) = match state.purpose {
-        NodeFor::NewAccount => (text::BODY, strings::NODE_REACH_CHECK),
-        NodeFor::OpenedAccount => (text::OPENED_BODY, strings::NODE_REACH_CHECK_OPENED),
+    let (body, reach, saved) = match state.purpose {
+        NodeFor::NewAccount => (text::BODY, strings::NODE_REACH_CHECK, strings::NODE_SAVED),
+        NodeFor::OpenedAccount => (
+            text::OPENED_BODY,
+            strings::NODE_REACH_CHECK_OPENED,
+            strings::NODE_SAVED_OPENED,
+        ),
     };
     rsx! {
         GateCard { width: GateWidth::Regular,
@@ -72,9 +76,10 @@ pub fn NodeView(state: NodeStep) -> Element {
                     // TODO(PS-1821): check that the node answers (and, for a
                     // new account, takes new accounts) before it is used.
                     Unbuilt { part: reach }
-                    // TODO(PS-1813): save the node address; it is kept for this
-                    // run of the program only.
-                    Unbuilt { part: strings::NODE_SAVED }
+                    // TODO(PS-1813): save the node address. A new account keeps
+                    // it for this run of the program only; an opened account
+                    // loses it on Back.
+                    Unbuilt { part: saved }
                 }
                 // TODO(PS-1837): the part "Found on your network" of the
                 // design, a node found on the local network. No card yet.

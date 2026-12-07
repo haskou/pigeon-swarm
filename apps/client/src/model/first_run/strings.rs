@@ -118,6 +118,13 @@ pub const NODE_SAVED: NotBuilt = NotBuilt {
     what: "Saving the node address. It is kept until you quit",
 };
 
+/// Saving the node address, for the account the unlock opened. Back drops the
+/// node it was given, so this says nothing about keeping it until the quit.
+pub const NODE_SAVED_OPENED: NotBuilt = NotBuilt {
+    card: todo_card!("PS-1813"),
+    what: "Saving the node address",
+};
+
 /// The part "Found on your network" of the design: a node found on the local
 /// network, offered under the address field. No card builds it yet; it is
 /// listed on the gate card of the milestone until one is made.

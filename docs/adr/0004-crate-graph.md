@@ -662,8 +662,9 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 ### 13.5 Decision rows about the crate graph
 
-The decision rows about the crate graph. The web sentence of the `Platforms` decision is in ADR 0005 section 2.6. The desktop UI of the `Platforms` row is not built yet; the native targets that exist are the
-Linux CLI and the node, and every other native target refuses to start (the last row).
+The decision rows about the crate graph. The web sentence of the `Platforms` decision is in ADR 0005 section 2.6. The desktop UI of the `Platforms` row is built (`pigeon-client`, section 6 item 5) but runs on
+macOS only after the MMAC lift of the target gate; the native targets that start today are the Linux CLI and the node,
+and every other native target refuses to start (the last row).
 
 | Topic | Decision |
 |---|---|

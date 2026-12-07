@@ -8,7 +8,9 @@
 //! published by the real first-run backend, handed to the chat runtime by
 //! "Open Pigeon Swarm", and opened there; the shell reads its own name back.
 //! Two and three accounts add each other by card and by name, and compare
-//! their safety numbers through the account library.
+//! their safety numbers through the account library. An account that wrote a
+//! message is closed, opened again by its password, given its node after the
+//! unlock, and reads the message back.
 //! The address of the node comes from the file named by
 //! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
 //! The tests that open a profile fail with the `TargetRefused` state on a
@@ -29,7 +31,7 @@ use pigeon_client::port::chat::{
 };
 use pigeon_client::port::first_run::{
     DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, OpenAppFault,
-    ProfileStart, ProtectRefusal, UsernameText,
+    ProfileStart, ProtectRefusal, UnlockPolicy, UsernameText,
 };
 use pigeon_client::secret::SecretText;
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
@@ -642,4 +644,94 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
         ]
     );
     assert_eq!(history(&ada, bruno_key), came);
+}
+
+/// The lock of the profile in `dir` is free: the library opens it, and the
+/// open is closed again at once.
+fn assert_lock_free(dir: &Path) {
+    let database = dir.join(PROFILE_DATABASE_FILE);
+    let again = Profile::open_existing_in(
+        &database,
+        PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+    );
+    assert!(
+        !matches!(again, Err(ProfileError::AlreadyOpen)),
+        "the lock of the profile is still held"
+    );
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history() {
+    let node = node_address();
+    let (dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let bruno_card = card_of(&bruno);
+    let _ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
+    let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
+    let planted = "written before the quit";
+    let sent = block_on(
+        ada.chat
+            .send(bruno_key, MessageText::new(planted.to_owned())),
+    );
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(
+        history(&ada, bruno_key),
+        [(Direction::Sent, planted.to_owned())]
+    );
+
+    // The quit: the account is closed and its lock is free.
+    drop(ada);
+    assert_lock_free(dir_a.path());
+
+    // The launch finds the account and asks for its password.
+    let again = start(dir_a.path());
+    assert_eq!(
+        block_on(again.first_run.profile_start()),
+        ProfileStart::ProfileExists { tier: None }
+    );
+    // A wrong password opens nothing, and nothing goes to the app.
+    let wrong = format!("{PASSWORD} but not quite");
+    let refused = block_on(
+        again
+            .first_run
+            .unlock(SecretText::from_field(wrong), UnlockPolicy::Checked),
+    );
+    assert!(refused.is_err(), "a wrong password opened the account");
+    let checked = match again.first_run.check_node_address(&node) {
+        Ok(checked) => checked,
+        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
+    };
+    assert_eq!(
+        block_on(again.first_run.open_unlocked(&checked)),
+        Err(OpenAppFault::NotOpen)
+    );
+    assert_eq!(block_on(again.chat.start()), Err(StartFault::NotOpen));
+
+    // The right password opens it; the node step names the node; the app
+    // takes the account and opens it on that node.
+    let unlocked = block_on(again.first_run.unlock(
+        SecretText::from_field(PASSWORD.to_owned()),
+        UnlockPolicy::Checked,
+    ));
+    assert!(unlocked.is_ok(), "{unlocked:?}");
+    assert_eq!(block_on(again.first_run.open_unlocked(&checked)), Ok(()));
+    let report = match block_on(again.chat.start()) {
+        Ok(report) => report,
+        Err(fault) => panic!("the chat runtime did not open the account: {fault:?}"),
+    };
+    let name = report.me.name.as_ref().map(|name| name.text().to_owned());
+    assert_eq!(name.as_deref(), Some("Ada Lovelace"));
+    // The library has no read of the stored list yet (PS-1815): the contact
+    // is added again by its card, and the history the profile kept is read.
+    assert_eq!(report.contacts.rows.len(), 0);
+    let bruno_again = add_by_card(&again, &bruno_card).contact.account;
+    assert_eq!(bruno_again, bruno_key);
+    assert_eq!(
+        history(&again, bruno_key),
+        [(Direction::Sent, planted.to_owned())]
+    );
+    drop(again);
+    assert_lock_free(dir_a.path());
 }

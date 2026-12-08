@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# What a killed run leaves on the shared Docker daemon (a cancelled group run, a
+# What a killed run leaves on the shared Docker daemon (a cancelled gate run, a
 # SIGKILL: no trap ran) and turns the next run red: the compose project and its
 # network, the flows' fixed-prefix containers and volumes. One function, sourced
 # by harness/run.sh. The caller defines `log`. POSIX sh only.

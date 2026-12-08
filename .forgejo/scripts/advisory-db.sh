@@ -25,7 +25,7 @@
 #   advisory-db.sh refresh <pin>         the scheduled job: checks the tip of the milestone branch out into the
 #                                        worktree ci-advisory, then `check`. Reads CI_TOKEN, CI_SERVER, CI_REPO,
 #                                        CI_WT_ROOT and CI_MAIN_REPO (the runner's), and ADVISORY_BRANCH
-#                                        (default: git config studio.ciBaseBranch of the main checkout).
+#                                        (required; the gate job passes the base branch of its pull request).
 #   advisory-db.sh due <pin> <hours>     exit 0 when the pin is missing, damaged or verified at least <hours> ago.
 #
 # The pin is a folder: the one `advisory-db-<hash>` folder of cargo-deny, and `pin.txt` with the lines
@@ -189,7 +189,7 @@ ensure() {
 
 refresh() {
     local pin=$1 main=$CI_MAIN_REPO tree=$CI_WT_ROOT/ci-advisory branch=${ADVISORY_BRANCH:-}
-    [[ -n $branch ]] || branch=$(git -C "$main" config studio.ciBaseBranch) || refuse "no ADVISORY_BRANCH and no studio.ciBaseBranch"
+    [[ -n $branch ]] || refuse "ADVISORY_BRANCH is not set: name the milestone branch to check"
     [[ $branch =~ ^[A-Za-z0-9._/-]+$ ]] || refuse "the branch name $branch has a character outside A-Z a-z 0-9 . _ / -"
     exec 8>"$pin.refresh.lock"
     flock 8

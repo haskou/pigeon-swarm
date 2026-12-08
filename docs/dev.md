@@ -1571,8 +1571,8 @@ The repository runs a scheduled workflow only from its default branch, which is 
 and never blocks the run. The 7-day bound stays. A pin that is still missing after a failed first refresh is refused by `use` as before.
 
 The scheduled job `.forgejo/workflows/advisory-refresh.yml` (every six hours, and by hand with `workflow_dispatch`) runs
-`advisory-db.sh refresh <pin>` on the host. It fetches the tip of the milestone branch (`ADVISORY_BRANCH`, default the base-branch key of the git
-config of the main checkout, the one `ci-submit.sh` reads) into the worktree `ci-advisory`, fetches the newest database into a candidate folder, runs `cargo deny --offline check advisories` of the four
+`advisory-db.sh refresh <pin>` on the host. It fetches the tip of the milestone branch (`ADVISORY_BRANCH`, required: the gate job passes the base branch of its pull request, the scheduled
+workflow the repository variable `ADVISORY_BRANCH`) into the worktree `ci-advisory`, fetches the newest database into a candidate folder, runs `cargo deny --offline check advisories` of the four
 cargo-deny workspaces (product, `tools/guards`, `tools/guards/keylint`, `fuzz`) in the toolchain container (volume `pigeon-target-advisory`, which deny leaves empty),
 and replaces the pin only when all four are green. A new advisory against the lock of the branch, or a failed fetch, ends that job red and leaves the pin as it was: the
 job is the signal to make the fix card, and the card runs go on with the old pin for at most 7 days. A red refresh writes `<pin>.red` (`since=` the first red time in UTC, kept while it stays red;

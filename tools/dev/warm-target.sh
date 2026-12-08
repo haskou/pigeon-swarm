@@ -4,52 +4,44 @@
 # Rebuilds the warm build volume `pigeon-target` from empty.
 #
 # Why: `pigeon-target` is cloned for every group tree (`docs/dev.md`, "Warm volume"). Cargo never
-# removes the artifacts of an older build, so the volume only grows: after a few milestones
-# 30 percent of it was stale (measured once: 17.9 GB, of which about 6 GB were not
-# produced by a build of the current tree). A clone of a clean volume is 13 GB, and two
-# clones then fit beside the warm volume and the free-disk guard.
+# removes the artifacts of an older build, so the volume only grows (30 percent stale once), and a
+# volume built before a lock change leaves the first run of a group to compile its dependencies.
 #
-# What it does, in this order, and stops at the first failure:
-#   1. refuses while any container of this project runs (a container named `pigeon-*` or one that
-#      mounts a volume named `pigeon-*`, which every `./dev` container does), so no build reads
-#      the volume while it is replaced; containers of other projects are not looked at;
+# What it does, in this order, and stops at the first failure (`--plan` prints the commands):
+#   1. refuses while any container of this project runs (named `pigeon-*` or mounting a volume
+#      named `pigeon-*`, which every `./dev` container does); other projects' containers are ignored;
 #   2. refuses when the free Docker disk is below what the rebuild needs;
 #   3. builds the card tier of `pigeon-sdk` and `pigeon-node` into the new, empty volume
 #      `pigeon-target-next` with `./dev` (the measured clean content: debug, tests/trybuild,
-#      keylint-ws, release; sccache makes the dependencies cheap, the run takes 20 to 30 min);
+#      keylint-ws, release; sccache makes the dependencies cheap), then `just guards` in
+#      `/target/guards-lane`, the folder of the guards lane of a gate run, which no card tier
+#      writes (the run takes 30 to 45 min);
 #   3b. sweeps the new volume of the output of the workspace and of orphans, in one
-#      `./dev` container on `pigeon-target-next`: `just ci-crate-clean-only` (`cargo clean -p` of
-#      every package whose source is null, the fingerprint sweep over debug, release,
-#      tests/trybuild and keylint-ws, its post-check; the justfile recipe of the review mode,
-#      reused, not copied) and then the orphan predicate below, which is NEW code. A cloned volume never
-#      reuses workspace output (review deletes it first, a fresh worktree has new mtimes), so
-#      it is dead weight in every clone (docs/dev.md, "Warm volume");
-#   4. checks again that no container runs, then empties `pigeon-target` and copies the new
-#      volume into it in one container (the copy takes about 30 s: `pigeon-target` is half
-#      filled in that window, which is why step 4 repeats the check) and removes
-#      `pigeon-target-next`.
+#      `./dev` container on `pigeon-target-next`: `just ci-crate-clean-only` on `/target` and on
+#      the guards lane (`cargo clean -p` of every package whose source is null, the fingerprint
+#      sweep, its post-check; the justfile recipe of the review mode, reused, not copied) and then
+#      the orphan predicate below, which is NEW code. A cloned volume never reuses workspace
+#      output (review deletes it first, a fresh worktree has new mtimes), so it is dead weight in
+#      every clone (docs/dev.md, "Warm volume");
+#   4. checks again that no container runs, then empties `pigeon-target`, copies the new volume
+#      into it in one container (about 30 s, half filled meanwhile: why the check repeats) and
+#      removes `pigeon-target-next`.
 # A signal (INT or TERM) during the wipe or the copy prints one line saying that `pigeon-target`
-# is incomplete and how to resume, and exits non-zero. After the build succeeds a completion
-# marker is written into `pigeon-target-next`; `--swap-only` refuses a volume without it.
-# The marker is written only after the build and step 3b, with their post-checks, exited 0. A
-# failed build or sweep removes `pigeon-target-next` and leaves `pigeon-target` as it was. A refusal or
-# failure after the build keeps `pigeon-target-next`; `--swap-only` repeats step 4 from it when
-# the marker is there.
-#
-# The orphan predicate (warm_target_orphans) is a postcondition of this script, like the
-# fingerprint post-check, not a guard: it deletes only regular, executable files of
-# `<target>/debug/deps` named `<name>-<16 lowercase hex>` (no dot) whose hash has no
-# `<target>/debug/.fingerprint/*-<hash>` folder, and the `.d` beside each, never through a link.
+# is incomplete and how to resume, and exits non-zero. The completion marker is written into
+# `pigeon-target-next` only after the build and step 3b, with their post-checks, exited 0;
+# `--swap-only` refuses a volume without it. A failed build or sweep removes `pigeon-target-next`
+# and leaves `pigeon-target` as it was; a refusal or failure after the build keeps it, and
+# `--swap-only` repeats step 4 from it.
 #
 # Only these two volumes and the container `pigeon-warm-target-swap` are created or removed.
 #
 # Use:   bash tools/dev/warm-target.sh [--status | --plan | --swap-only]
 #        (no argument)  the rebuild above, run from the repository root of this script
-#        --status       prints the size of pigeon-target and whether a rebuild is due (> 16 GB)
+#        --status       prints the size of pigeon-target and whether a rebuild is due (> 19 GB)
 #        --plan         prints the steps, runs nothing
 #        --swap-only    step 4 alone, from a pigeon-target-next that holds the completion marker
 # Env:   DEV_MIN_FREE_GB     the free-disk guard (default 10); this script never lowers it
-#        WARM_TARGET_BUILD_GB  size reserved for the new volume (default 16)
+#        WARM_TARGET_BUILD_GB  size reserved for the new volume (default 19)
 # Exit codes: 0 done, 1 refused or failed, 2 usage error.
 # Self-test, through `./dev` (it needs `just` and `python3`): `./dev bash tools/dev/warm-target-selftest.sh` (also run by
 # `tools/dev/disk-guard-selftest.sh`, which `just ci-selftest` runs).
@@ -64,15 +56,13 @@ WARM_TARGET_NEXT=pigeon-target-next
 WARM_TARGET_SWAP_CONTAINER=pigeon-warm-target-swap
 # Every container of this script runs as the host user, never as root.
 WARM_TARGET_USER=$(id -u):$(id -g)
-# A warm volume above this many GB (decimal, as `docker system df`) is due for a rebuild.
-# The swept size (step 3b) holds only until the first `./dev` run in the main tree, whose
-# default volume is `pigeon-target`: that run rebuilds the workspace output into it, so this
-# threshold stays above the regrown size.
-WARM_TARGET_DUE_GB=16
-# The reserve covers the PEAK of the build, which is the volume before step 3b sweeps it: 13.3 GB
-# measured in two rebuilds. Lowering it to the swept size would let the build push the free
-# disk under the free-disk guard. The rebuild also needs the guard on top.
-WARM_TARGET_DEFAULT_BUILD_GB=16
+# A warm volume above this many GB (decimal, as `docker system df`) is due for a rebuild: above
+# the 17.5 GB a swept volume regrows to in the first `./dev` run of the main tree (14.4 GB + 3.1 GB).
+WARM_TARGET_DUE_GB=19
+# The reserve covers the PEAK of the build, the volume before step 3b sweeps it (the guard
+# comes on top): lowering it to the swept size would let the build push the disk under the guard.
+# Measured: 13.3 GB for the card tier plus 3.1 GB for the guards lane.
+WARM_TARGET_DEFAULT_BUILD_GB=19
 # A new volume smaller than this is not a warm volume (an empty or aborted build): refuse to
 # replace the old one with it.
 WARM_TARGET_MIN_COMPLETE_GIB=4
@@ -82,6 +72,8 @@ WARM_TARGET_MARKER=.warm-target-complete
 # The packages whose card tier fills the volume; the closure covers sdk, node, cli and what
 # depends on them.
 WARM_TARGET_PACKAGES=(pigeon-sdk pigeon-node)
+# The guards lane of a gate run (justfile, `guards_target`), a folder of the target volume.
+WARM_TARGET_LANE=guards-lane
 
 warm_target_say() { echo "warm-target: $*" >&2; }
 
@@ -185,10 +177,14 @@ warm_target_volume_exists() {
     docker volume inspect "$1" >/dev/null 2>&1
 }
 
-# warm_target_build: the card tier of the packages, in the new volume (a long run: its output is
-# the output of this script).
+# warm_target_build: the card tier of the packages, then the gate guards in the folder of the guards
+# lane, in the new volume (a long run: its output is the output of this script). Without the second
+# command the first gate run on every clone compiles the guard tool, the lint oracle passes and
+# the key-type lint cold. A `bash -c` string, so `./dev` gets no `just` word to read: DEV_KEYLINT=1
+# selects the lint image.
 warm_target_build() {
-    DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 warm_target_dev just ci-crate "${WARM_TARGET_PACKAGES[@]}"
+    DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 warm_target_dev just ci-crate "${WARM_TARGET_PACKAGES[@]}" || return 1
+    DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_KEYLINT=1 warm_target_dev bash -c "CARGO_TARGET_DIR=/target/$WARM_TARGET_LANE just guards"
 }
 
 # warm_target_discard_next <what failed>: says so, removes the failed new
@@ -254,12 +250,14 @@ PY
 
 # warm_target_sweep_inside: step 3b, run INSIDE the ./dev container (warm_target_sweep). The
 # review sweep (`just ci-crate-clean-only`: it reads the metadata of this tree with
-# `cargo metadata --locked` and refuses unless the target directory is the one the metadata names),
-# then the orphan predicate and its post-check. Stops at the first failure: a volume that is half
-# swept is never marked complete.
+# `cargo metadata --locked` and refuses unless the target directory is the one the metadata names)
+# on the target and on its guards lane, then the orphan predicate and its post-check. Stops at the
+# first failure: a volume that is half swept is never marked complete.
 warm_target_sweep_inside() {
-    local target=${CARGO_TARGET_DIR:?CARGO_TARGET_DIR must name the target directory}
-    just --justfile "$warm_target_here/../../justfile" ci-crate-clean-only "$target" || return 1
+    local target=${CARGO_TARGET_DIR:?CARGO_TARGET_DIR must name the target directory} folder
+    for folder in "$target" "$target/$WARM_TARGET_LANE"; do
+        CARGO_TARGET_DIR=$folder just --justfile "$warm_target_here/../../justfile" ci-crate-clean-only "$folder" || return 1
+    done
     warm_target_orphans sweep "$target" || return 1
     warm_target_orphans check "$target"
 }
@@ -392,8 +390,8 @@ warm_target_plan() {
     cat <<EOF
 1. refuse while a container named pigeon-* or mounting a pigeon-* volume runs
 2. refuse when the free Docker disk is below ${WARM_TARGET_BUILD_GB-$WARM_TARGET_DEFAULT_BUILD_GB} GB plus the DEV_MIN_FREE_GB guard
-3. docker volume create $WARM_TARGET_NEXT; DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 ./dev just ci-crate ${WARM_TARGET_PACKAGES[*]}
-3b. in the same volume, in a ./dev container: just ci-crate-clean-only (cargo clean -p of every package whose source is null, fingerprint sweep and post-check), then the orphan sweep of debug/deps and its post-check; only then the completion marker is written
+3. docker volume create $WARM_TARGET_NEXT; DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 ./dev just ci-crate ${WARM_TARGET_PACKAGES[*]}, then in /target/$WARM_TARGET_LANE: just guards
+3b. in the same volume, in a ./dev container: just ci-crate-clean-only on /target and on /target/$WARM_TARGET_LANE (cargo clean -p of every package whose source is null, fingerprint sweep and post-check), then the orphan sweep of debug/deps and its post-check; only then the completion marker is written
 4. check again that nothing runs; require the completion marker in $WARM_TARGET_NEXT; empty $WARM_TARGET_VOLUME, copy $WARM_TARGET_NEXT into it, remove $WARM_TARGET_NEXT
 EOF
 }

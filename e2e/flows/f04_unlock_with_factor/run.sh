@@ -41,6 +41,8 @@ export E2E_F01_PREFIX
 . e2e/flows/f01_create_identity/flow.sh
 # shellcheck source=flow.sh
 . e2e/flows/f04_unlock_with_factor/flow.sh
+# shellcheck source=../../harness/stale.sh
+. e2e/harness/stale.sh
 
 MODE=real
 FAILS=0
@@ -68,11 +70,13 @@ teardown() {
   rc=$(trap_exit_status "$rc")
   f04_cleanup || log "F04 cleanup left resources (reason above)"
   f01_cleanup || log "F01 cleanup left resources (reason above)"
+  stale_sweep - "$F01_PREFIX" || log "F04: the sweep left resources (reason above)"
   exit "$rc"
 }
 trap teardown EXIT
 trap 'exit 130' INT TERM
 
+stale_sweep - "$F01_PREFIX" || die "F04: could not remove what an earlier run left (reason above)"
 f01_preflight
 f04_preflight
 f01_images_prepare

@@ -12,23 +12,8 @@
 #   3. ./dev refuses to run when the current directory is in another tree of
 #      the same repository (main or another card worktree), before docker. The
 #      comparison is by tree identity, never by path spelling: the adversarial
-#      path forms below are permanent fixtures:
-#        A  other-case spelling of cwd or of the ./dev path (APFS)
-#        B  <main>-wt is a symlink
-#        C  a worktree of main outside <main>-wt
-#        R  a worktree whose .git file holds a relative gitdir
-#        U  a .git file ./dev cannot classify: refused, never a default volume
-#        N  repositories nested in a tree (a clone, a submodule-style .git file):
-#           the nearest .git is not the tree, so every enclosing tree is walked
-#        K  a tree in the worktrees folder without a gitdir file, or with a .git
-#           symlink or .git directory: refused, never the main volume
-#        Z  a directory the walk cannot resolve (a name that ends in a newline, a
-#           folder it cannot enter): refused, never read as "no enclosing tree"
-#           The tree of ./dev itself and the folder around a tree are resolved the same
-#           way: a root or a parent that cannot be read back exactly is refused (Z7, Z8)
-#        X  a tree slot in <main>-wt that cannot be classified (no .git, a .git
-#           symlink, an unreadable .git) and the -wt folder itself: refused for
-#           every other ./dev
+#      path forms (classes A, B, C, R, U, N, K, Z and X, each described where its
+#      fixture is built) are permanent fixtures;
 #   4. a card worktree mounts every linked tooling path read-only at its host
 #      path, so the absolute links resolve in the container;
 #   5. planted-bug controls: with a refusal or a resolution step broken, the

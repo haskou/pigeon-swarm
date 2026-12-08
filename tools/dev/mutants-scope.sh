@@ -176,9 +176,9 @@ PY
 }
 
 # ms_signal_deaths <mutants.out folder>: prints the log of every Unviable mutant whose build a signal ended (rustc, its linker or cargo killed, as by the out-of-memory
-# killer): cargo turns that death into its own exit 101, so cargo-mutants reads it as a mutant that does not compile and `ms_join` drops it as no row. The signal text
-# is cargo's `(signal: 9, SIGKILL: kill)` or `(signal: 25)`, rustc's `failed: signal: 9 (SIGKILL)`, the C driver's `ld terminated with signal 9` and `Killed signal
-# terminated program cc1`, and nextest's `command ... exited` with no `with code`. Only the sections after `*** mutation diff:` of a cargo-mutants 27.1.0 log are
+# killer) or crashed rustc (`internal compiler error`, `thread 'rustc' panicked`, `unstable fingerprint`, `query stack during panic`: the incremental cache can cause them): cargo turns either into
+# its own exit 101, so cargo-mutants reads it as a mutant that does not compile and `ms_join` drops it as no row. The signal text is cargo's `(signal: 9, SIGKILL: kill)` or `(signal: 25)`,
+# rustc's `failed: signal: 9 (SIGKILL)`, the C driver's `ld terminated with signal 9` and `Killed signal terminated program cc1`, and nextest's `command ... exited` with no `with code`. Only the sections after `*** mutation diff:` of a cargo-mutants 27.1.0 log are
 # searched (the diff and the mutant name quote source text); a log with no diff section is searched whole. Status 0 none, 1 at least one (run again), 2 unreadable.
 ms_signal_deaths() {
     local here
@@ -192,7 +192,7 @@ import sys
 spec = importlib.util.spec_from_file_location("mutants_evidence", sys.argv[1])
 evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
-SIGNAL_DEATH = re.compile(r"\(signal: \d+[,)]|failed: signal: \d+|terminated with signal \d+|signal terminated program|` exited$", re.M)
+SIGNAL_DEATH = re.compile(r"\(signal: \d+[,)]|failed: signal: \d+|terminated with signal \d+|signal terminated program|` exited$|internal compiler error|thread 'rustc' panicked|unstable fingerprint|query stack during panic", re.M)
 try:
     outcomes, texts = evidence.outcome_logs(sys.argv[2])
 except (OSError, KeyError, ValueError, TypeError) as error:

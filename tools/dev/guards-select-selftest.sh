@@ -949,11 +949,11 @@ case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
 # clippy row starts only behind a green oracle (ADR 0029 row 7). The texts are the contract (the guard tool is one
 # package, no nested build).
 guard_recipes_clean_first() { # guard_recipes_clean_first <justfile text> <script text>: prints each problem, returns 1 on any
-    python3 -I - "$1" "$2" <<'PY'
+    printf '%s' "$1" >"$work/guard-justfile.txt"; printf '%s' "$2" >"$work/guard-script.txt"; python3 -I - "$work/guard-justfile.txt" "$work/guard-script.txt" <<'PY' # files: the justfile is over the 128 KiB limit of one argument
 import sys
 
-lines = sys.argv[1].splitlines()
-script = [line.strip() for line in sys.argv[2].splitlines() if line.strip() and not line.strip().startswith("#")]
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+script = [line.strip() for line in open(sys.argv[2], encoding="utf-8").read().splitlines() if line.strip() and not line.strip().startswith("#")]
 problems = []
 
 
@@ -1493,12 +1493,12 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     run_fake_recipe "$tree" card-always-on
     expect_rows_listed_then_run "n7 control: card-always-on" "$tree" "$always_rows" "--workspace" "$always_on"
     run_fake_recipe "$tree" card-test package pigeon-sdk
-    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 16 --workspace"
     # The thread count is the one default of the table (8), whatever the crates and the kind.
     run_fake_recipe "$tree" card-test package pigeon-sdk pigeon-cli
-    expect_rows_listed_then_run "n7: card-test with two crates" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n7: card-test with two crates" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 16 --workspace"
     run_fake_recipe "$tree" card-test rdeps pigeon-sdk
-    expect_rows_listed_then_run "n7: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n7: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-sdk) | $always_on" "--test-threads 16 --workspace"
     IFS=';' read -r -a list <<<"$always_rows"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-always-on
@@ -1576,11 +1576,11 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     [[ $ui_row == "(package(pigeon-crypto) & binary(secret_types_ui))" ]] || fail "n10: card_crypto_ui is '$ui_row'"
     run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core
     expect_rows_listed_then_run "n10: card-test rdeps-crypto-ui" "$tree" "$always_rows;$ui_row" "--workspace" \
-        "rdeps(pigeon-core) | $always_on | $ui_row" "--test-threads 8 --workspace"
+        "rdeps(pigeon-core) | $always_on | $ui_row" "--test-threads 16 --workspace"
     runs=$(grep "^nextest"$'\x1f'"run"$'\x1f' "$tree/cargo.log" || true)
     [[ $runs == *$'\x1f'--no-fail-fast$'\x1f'--no-tests=fail$'\x1f'* ]] || fail "n10: rdeps-crypto-ui lacks the review flags: ${runs//$'\x1f'/ }"
     run_fake_recipe "$tree" card-test rdeps pigeon-core
-    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on" "--test-threads 16 --workspace"
     grep -q secret_types_ui "$tree/cargo.log" && fail "n10: card-test rdeps pigeon-core names secret_types_ui"
     # A renamed binary lists no test: the added row is listed first, so the stage is red before the run.
     FAKE_CARGO_EMPTY_ROW=$ui_row run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core

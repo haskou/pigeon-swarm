@@ -189,10 +189,10 @@ its default volume is `pigeon-target`, so that run rebuilds the workspace output
 into it (measured on 2026-11-11: the first main-tree
 `./dev just ci-crate pigeon-crypto` after the rebuild compiled the 66 workspace
 units again; the tier took 562 s, and its cargo builds took at most 247 s, the
-sum of every Finished line with sccache), and `WARM_TARGET_DUE_GB` (16) stays
-above the regrown size: 14.4 GB by `--status` after that run (`du -sk` 13.41
-GiB). `WARM_TARGET_BUILD_GB` (16) stays as well: it reserves the peak of the
-build before step 3b, about 13.3 GB.
+sum of every Finished line with sccache), and `WARM_TARGET_DUE_GB` (19) stays
+above the regrown size: 17.5 GB (14.4 GB by `--status` after that run, `du -sk` 13.41
+GiB, plus the 3.1 GB of the guards lane that the rebuild builds beside the card tier). `WARM_TARGET_BUILD_GB` (19) stays as well: it reserves the peak of the
+build before step 3b, about 16.4 GB (13.3 GB for the card tier, 3.1 GB for the guards lane).
 
 Options measured and not applied in the same measurement: `debug = "line-tables-only"` in
 `[profile.dev]` (`./dev` already passes it, 0 bytes), a clone
@@ -202,9 +202,9 @@ every `incremental` folder is 4 KB) and `debug = false` (loses file and line in
 backtraces).
 
 ```sh
-bash tools/dev/warm-target.sh --status       # size of pigeon-target, rebuild due above 16 GB
+bash tools/dev/warm-target.sh --status       # size of pigeon-target, rebuild due above 19 GB
 bash tools/dev/warm-target.sh --plan         # the steps, runs nothing
-bash tools/dev/warm-target.sh                # the rebuild (20 to 30 min, run it in the background)
+bash tools/dev/warm-target.sh                # the rebuild (30 to 45 min, run it in the background)
 bash tools/dev/warm-target.sh --swap-only    # step 4 again from a pigeon-target-next whose build finished
 ```
 
@@ -216,12 +216,14 @@ The rebuild is a maintainer step, taken at each stage gate and whenever
    of other projects are not looked at, and an unreadable container list
    refuses too;
 2. refuses when the free Docker disk is below `WARM_TARGET_BUILD_GB` (default
-   16) plus the `DEV_MIN_FREE_GB` guard; it never lowers that guard;
+   19) plus the `DEV_MIN_FREE_GB` guard; it never lowers that guard;
 3. builds `./dev just ci-crate pigeon-sdk pigeon-node` into the new, empty
-   volume `pigeon-target-next` (sccache makes the dependencies cheap); a failed
-   build removes `pigeon-target-next` and leaves `pigeon-target` as it was;
+   volume `pigeon-target-next` (sccache makes the dependencies cheap), then the
+   guards lane in the same volume: `CARGO_TARGET_DIR=/target/guards-lane just guards`
+   with `DEV_KEYLINT=1`; a failed build removes `pigeon-target-next` and leaves
+   `pigeon-target` as it was;
 3b. sweeps `pigeon-target-next` in one `./dev` container: `just ci-crate-clean-only`
-   (`cargo metadata --locked`), the review sweep of the justfile, reused and not
+   on `/target` and on `/target/guards-lane` (`cargo metadata --locked`), the review sweep of the justfile, reused and not
    copied (`cargo clean -p` of every package whose source is null,
    the fingerprint sweep over `debug`, `release`, `tests/trybuild` and
    `keylint-ws`, and its post-check), then the orphan predicate and its
@@ -276,7 +278,7 @@ stage alone while iterating:
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
 | `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
-| `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
+| `just deny offline` | The same three `cargo deny` runs with `--offline`, over the pinned advisory database that the host copied before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run <name>...` | The maintainer's gate run over a set of changes, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each change, one run directory with a log per stage and the seconds per stage |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
 | `./dev just notices` | Rewrites `notices/pigeon-node.txt` and `notices/pigeon-cli.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every `Cargo.lock` change and commit the files. |
@@ -1523,21 +1525,20 @@ on the host, so the recipe runs through `./dev`, in one container with one set o
 
 ```sh
 SCRATCH=$(cd ../scratch && pwd)
-mkdir -p "$SCRATCH/advisory-db-<name>" "$SCRATCH/group-runs" "$SCRATCH/mutants"
-# Host step 1: the advisory database (the only call with a network; it writes that folder and nothing else), then the stamp.
+mkdir -p "$SCRATCH/group-runs" "$SCRATCH/mutants"
+# Host step 1: the run's own copy of the pinned advisory database ("Advisory database pin" below; no network), with the stamp.
 # Host step 2: the gate run, the one fixed call. The steps are ONE shell line (joined by &&) in every run: the database of the
-# run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
-DEV_VOL_TARGET=pigeon-target-<name> DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db-<name>:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
-&& date -u +%s > "$SCRATCH/advisory-db-<name>/fetched-at" \
+# run is the one this line just copied, the stamp is the time of that copy, and the recipe refuses a stamp older than 1 h.
+bash .forgejo/scripts/advisory-db.sh use "$SCRATCH/advisory-db-pinned" "$SCRATCH/advisory-db-<name>" \
 && MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-<name> DEV_SCRATCH="$SCRATCH/mutants" \
 DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db-<name>:/advisory-db:ro" \
   ./dev just group-run PS-<number>
 ```
 
 Why each part. `--network none`: the mutant stages must have no network, and one container serves every
-stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 fetches it
-before (chained in the same line, so a run never reuses an old database; the folder is the run's own, `advisory-db-<name>`, so two gate runs never share a fetch) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
-copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
+stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 puts it there
+before (chained in the same line; the folder is the run's own, `advisory-db-<name>`, so two gate runs never share a copy) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
+copies only the `advisory-db-*` folders, prints the commit with its age, the age of the copy stamp and the time since the pin was verified (and the refresh-red line when there is one), and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
 `MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` ("Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
@@ -1545,7 +1546,7 @@ keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job 
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the input of each change ("Per-card input"), read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
 container with a network, a compiler wrapper, no whole-number `DEV_MIN_FREE_GB`, no `/runs`, no advisory database, no wasm image, a
-`CARGO_TARGET_DIR` other than `/target`, a change name that is not `PS-<number>`, a run directory that exists, and a stale database: no `fetched-at` stamp, a stamp that is not a number of seconds, a stamp older than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s (7 days), or no `advisory-db-*` folder. The stamp proves the fetch just ran; the commit age bounds a fetch that returned an old database.
+`CARGO_TARGET_DIR` other than `/target`, a change name that is not `PS-<number>`, a run directory that exists, and a stale database: no `fetched-at` stamp or no `pin-verified-at` time, a stamp that is not a number of seconds, a stamp older than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s (7 days), or no `advisory-db-*` folder. The stamp proves that the copy of the pin just ran; the commit age bounds a pin that holds an old database.
 
 The host steps are exactly these (the container has no docker socket and `/runs` is the only folder it can write besides
 the volume): step 1 above; step 2 above; after a `docker kill` in the middle of a run, `python3 -I tools/dev/tree-hash.py <worktree>
@@ -1554,6 +1555,32 @@ the volume): step 1 above; step 2 above; after a `docker kill` in the middle of 
 `HOST-STEP-PENDING` (below), whose last line goes into the gate report. Run `tree-hash.py` on the host just before that step: it must
 print the `tree hash at start` value that `HOST-STEP-PENDING` names, or the step tested another tree. Remove `pigeon-target-<name>` when
 the change has landed.
+
+**Advisory database pin.** A gate run never fetches the RustSec database: a new advisory would turn every run red at once, and a
+failed fetch would stop every run. It copies the pin, the folder `<worktree root>/scratch/advisory-db-pinned/`: the one `advisory-db-<hash>`
+folder of cargo-deny and `pin.txt` with two lines, `commit=<40 hex>` and `verified=<seconds>` (when a check last passed over that commit).
+`bash .forgejo/scripts/advisory-db.sh use <pin> <dest>` (host step 1 above) copies the database into the run's folder, writes the `fetched-at` stamp (the time of the copy)
+and `pin-verified-at` (the `verified` time of the pin, which the summary prints as the age of the pin), and refuses, exit 2 (the job ends `CI-VERDICT REFUSED`), when the pin is missing, when its database is not the commit of
+`pin.txt`, when the copy is not exactly that commit (a changed, deleted, added or ignored file: the copy is compared by content against a fresh index of its `HEAD`, so a file edited with its time kept is found too), or when `verified` is
+more than 7 days old. The 7 days are the bound that keeps a pin from rotting: an unfixed advisory or a dead refresh job reddens every run after a week,
+not at once. The recipe's own refusal of a database whose newest commit is older than 7 days stays as the second bound.
+A red refresh is not silent while the old pin is in use: the file `<pin>.red` (below) makes `use` print `ADVISORY-REFRESH RED since <time>: <advisory ids>` on stderr and write that line into `<dest>/refresh-red`;
+the summary of the run prints it as `advisory refresh: RED since ...`, and the gate job (`ci-job.sh`) appends it to its `CI-VERDICT` line (the verdict itself does not turn red).
+The repository runs a scheduled workflow only from its default branch, which is not the milestone branch, so the cron alone cannot be relied on: before `use`, the gate job calls `advisory-db.sh ensure <pin>`, which runs `refresh`
+(with `ADVISORY_BRANCH` the base branch of the pull request) when the pin is missing or was verified more than 24 h ago, bounded at 30 minutes and best effort: a red or failed refresh leaves the old pin, writes `<pin>.red`
+and never blocks the run. The 7-day bound stays. A pin that is still missing after a failed first refresh is refused by `use` as before.
+
+The scheduled job `.forgejo/workflows/advisory-refresh.yml` (every six hours, and by hand with `workflow_dispatch`) runs
+`advisory-db.sh refresh <pin>` on the host. It fetches the tip of the milestone branch (`ADVISORY_BRANCH`, default the base-branch key of the git
+config of the main checkout, the one `ci-submit.sh` reads) into the worktree `ci-advisory`, fetches the newest database into a candidate folder, runs `cargo deny --offline check advisories` of the four
+cargo-deny workspaces (product, `tools/guards`, `tools/guards/keylint`, `fuzz`) in the toolchain container (volume `pigeon-target-advisory`, which deny leaves empty),
+and replaces the pin only when all four are green. A new advisory against the lock of the branch, or a failed fetch, ends that job red and leaves the pin as it was: the
+job is the signal to make the fix card, and the card runs go on with the old pin for at most 7 days. A red refresh writes `<pin>.red` (`since=` the first red time in UTC, kept while it stays red;
+`candidate=` the candidate commit; `detail=` the `RUSTSEC` ids of the output, or its last lines when it names none), a green one removes it, and the file only makes `use` print its line: it decides nothing. A candidate whose commit
+time is older than the pinned database is refused (exit 2, also written to `<pin>.red`): the pin does not roll back (the fetch is shallow, so "descends from the pinned commit" cannot be asked). When the fix lands, the next refresh is green and moves the pin. Like
+`group-run.yml`, the script is read from the commit that started the run (the default branch of the Forgejo repository, so the workflow and the script must be on it), never from the branch under test. The first
+pin comes from one `workflow_dispatch` run; until then `use` refuses. `just deny` outside a gate run, and the milestone mode (`just ci`), still fetch the live database.
+The self-test is `.forgejo/scripts/advisory-db-selftest.sh` (docker-free; planted pins for every refusal, a planted edit of the pinned database, and a fake `./dev` for the replacement of the pin, the red marker and the refresh that `ensure` starts); it is a step of `just ci-selftest`.
 
 **The e2e host step.** A gate run whose diff selects the Docker flows prints
 `e2e=1 (<first path>)` on its `select` line, then `select: the e2e host step is required: start it now, beside this run`, and ends
@@ -1594,6 +1621,14 @@ the tree needs a new gate run. When the gate run ends red, the job stops the run
 ends with its own teardown) and waits for that runner, bounded at 15 minutes. Afterwards remove the images `pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`,
 `pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volumes `pigeon-target-<name>` and `pigeon-<name>-e2e-other`. The gate runs the same command;
 `just e2e` and each `run.sh` alone take no selector and run what they run.
+
+A cancelled or killed step (no trap ran) never turns the next one red: the harness runner (`e2e/harness/run.sh`, `stale_sweep` in `e2e/harness/stale.sh`) first
+removes the containers, volumes and networks that carry the compose label of its fixed project `pigeon-e2e` or that are named by the prefixes of the harness (`pigeon-e2e-`,
+the F01 and F08a prefixes, `pigeon-skeleton-`, `pigeon-pcapread-`), and does the same in its exit trap (not with `E2E_KEEP=1`). Every list carries one of those
+filters; nothing else on the daemon is touched. Its cases and planted-bug control are the group `stale_sweep` of `e2e/harness/selftest.sh`. The sweep assumes one
+e2e run at a time on the daemon, as the step's lock already guarantees: a second harness run started by hand beside a running step removes the stack of the step.
+The runners of the single flows (`e2e/flows/f01_create_identity`, `f04_unlock_with_factor`, `f05_change_password`, `f06_link_device` (through its `flow.sh`, which `f07_revoke_device` shares), `f08a_recover_identity`,
+`f09_verify_fingerprint`) call `stale_sweep - <their prefix>` before their preflight and in their exit trap, so a flow run by hand after a killed run starts clean.
 
 ### Per-card input
 
@@ -1661,17 +1696,19 @@ and answers for a mode (the justfile holds no thread number). The table has two 
 
 | Row | Value | Stages |
 | --- | --- | --- |
-| `default` | 8 | every stage that is not a daemon pass: the crate-tier test pass (`card-test`), the acceptance rows (`_group-accept`), every default mutant pass |
+| `default` | 16 | every stage that is not a daemon pass: the crate-tier test pass (`card-test`), the acceptance rows (`_group-accept`), every default mutant pass |
 | `daemon` | 1 | every daemon pass |
 
-8 is the `test-threads` of `.config/nextest.toml` and the value at which every crate was probed (the thread probe: the sets of
-caught, missed, timeout and unviable mutants were identical at 8 and at 16 for five crates, and a test that flakes only at a high thread count could log a FAIL on
-a live mutant). One value for every crate, so no scope waits on the
+16 is the thread count of the host. The thread probe ran five crates at 8 and at 16 and the sets of caught, missed, timeout and unviable mutants
+were identical, so the value changes no verdict for a scope that runs alone. A test with a time bound that fails only under load would print a `FAIL` line on a live mutant and count as a kill,
+so the load stays the probed one: scopes that run beside each other ("Scopes beside each other" in "Group-run mutants") each get the value divided by the number of scopes in their batch, never below 1 (16 for one scope, 8 for two,
+5 for three); a serial pass keeps the table value. The `test-threads = 8` of `.config/nextest.toml` is the default of a bare `cargo nextest run` only: a gate stage always passes the value of this table, and
+the memory-heavy tests stay capped by the test groups of that file. One value for every crate, so no scope waits on the
 lowest value of its crates and a change of the value is one line.
 The table grammar is closed: `default <n>` (a number from 1 to 99 without a leading zero) and `daemon 1`, each key once; any other row, a repeated key or a missing row is a refusal, and `just group-run` refuses to start on an invalid table.
 Where the value goes: the crate-tier test stage (`card-test`) and the acceptance rows (`_group-accept`) pass `--test-threads` and print
 it, so the flag wins over `.config/nextest.toml`; each mutant scope runs with `NEXTEST_TEST_THREADS=<value>` in its stage
-environment, and `summary.txt` has one `threads <package>: <n> (mode ...)` line for each scope. The `env -i` kept lists stay
+environment, and `summary.txt` has one `threads <package>: <n> (mode ...)` line for each scope (the value after the division for a scope beside others). The `env -i` kept lists stay
 without `NEXTEST_TEST_THREADS`, so a value set outside the container is stripped and never used. The stages `card-always-on` and
 `card-doc-readers` name no crate and keep the `test-threads = 8` of `.config/nextest.toml`.
 Self-test: `tools/dev/nextest-threads-selftest.sh` (a case per class, a planted
@@ -1747,7 +1784,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    `fast-guards-self-tests` (`just guards-self-tests`) when `just guards` runs in the run. **Stop rule:** the first red step ends the
    run: it prints `group-run: STOPPED at <step> after <n> s: no later stage starts` and every later stage of the chain, the fast steps after it
    included, is `SKIP` with the reason `the fast stage is red: <step>` and a `SKIPPED` ledger line; the lanes (reuse, flows, shellcheck, guards) are not
-   started and have no line at all, the e2e host step is not started either, and `mutants: skipped (red)` is printed. The run stays red because the red step has its own non-zero line. A red `deny` (a new advisory, a licence) ends the run
+   started and have no line at all, the e2e host step is not started either, and `mutants: skipped (red)` is printed. The run stays red because the red step has its own non-zero line. A red `deny` (an advisory that the pin already holds, a licence) ends the run
    after seconds; it is fixed by a dependency change or by a reviewed `deny.toml` change, never by moving `deny` back to a lane. The closing sweep, the tree hash at the end and the summary still run, and the
    summary ends `group-run: RED: <step> <the skipped stages>`. After the first sweep this is the only stop before the mutants (the stop of the mutant scopes is item 5 below): the heavy gates keep going
    after a red one, so one run still shows every heavy red. A green fast stage changes nothing after it: the later stages keep their order,
@@ -1776,7 +1813,8 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    selected, and after a red gate too. A red scope check is a red gate: it blocks every mutant stage (`mutants: skipped (red): a gate is red`, every `diff-`,
    `mutants-` and `tar-` stage `SKIPPED`), and a green one changes nothing. The cost that this order accepts: a scope that selects no test is found after the gates, not before them, and does not halt them; no mutant runs on it, and the sweep before each scope stays.
 5. The mutants, only when every gate is green and the free disk of `/target` holds `DEV_MIN_FREE_GB` plus 2 GB per scope (each generated
-   scope counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff,
+   scope counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff (the scopes with no daemon pass run beside each other in their own
+   build directories, "Scopes beside each other" in "Group-run mutants"),
    each with a sweep before it (`sweep-<package>`, `sweep-<package>-daemon`) and a proof that the
    environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. Each pass of a package is the stage `pass-<package>` (`pass-<package>-daemon`): green when
    `cargo-mutants` finished (exit 0, 2 or 3), red for any other status (4 baseline failed, 28 test files kept, a mutant build ended by a signal of rustc, its linker or cargo, or an `oom_kill` counter that cannot be read or that rose (run again), 65, 66, 67). A refusal of the recipe with exit 2 (its arguments, the environment, the configuration, the daemon settings, the test mount; every one before cargo-mutants) is read as a finished pass by `pass_script`, so its `pass-<package>` row is green; the outputs of the package are removed before its passes, so the `mutants.out` that the refusal leaves missing turns the `evidence` row red (exit 1). The refusals with 66 and 28 above stay red on the `pass-<package>` row. A mutant stage that ends red with no verdict stops every later scope (`no_verdict_stop` in the recipe). The triggers are a sweep, diff or tar stage whose exit is not 0, an environment proof that fails (the row `<package>:environment`, reason `the mutant environment of <package> is not clean`), a pass whose status is not 0, 2 or 3, a kill-rule read that exits with anything but 0 (the row `<package>:evidence`, exit 1 for an unreadable folder, or `<package>:disk-full`, exit 28 for a disk-full mark), and a join that exits with anything but 0 or 1. Each later mutant stage, the join of the same package included, is then a SKIPPED row (red) with the first reason printed (`<stage> ended with no verdict (exit <n>)`), and no `tar-<package>` stage runs for that package or a later one (a tar needs a join that ended 0 or 1); the closing sweep, the tree hash and the summary still run. A finished pass with survivors is no such stage: its join `mutants-<package>` exits 1 and is red with the verdict, and the later scopes still run, so one run shows every survivor. After each pass the recipe prints the
@@ -1885,8 +1923,8 @@ Measured on that tree, every run green in every stage (the e2e host step is pend
 | loaded, the diff above and a comment in `tools/flows` (`guards`, `ci-selftest` as lanes of their own, no mutant scope) | chain and lanes | 17 to 13 | 788 |
 
 The chain-and-lanes order takes 41 to 48 percent of the serial time on this tree (594 against 1240 and 1449, 827 against 1920 at the same high load), and
-three changes in one run cost 1.11 times one change at the same load, but the two extra changes were comment-only with no mutant scope: the mutant stages are not a shared cost, so a batch of changes with scopes costs the sum of their scopes on top of the shared stages. The test threads of `pigeon-cli` at 16 (a probe of the thread table, not adopted) took
-345 s for `card-review` under a load average of 16 to 27, against 300 s at 8 threads under 19 to 25: no win was shown, so `pigeon-cli` stays at 8.
+three changes in one run cost 1.11 times one change at the same load, but the two extra changes were comment-only with no mutant scope: the mutant stages are not a shared cost, so a batch of changes with scopes costs the sum of their scopes on top of the shared stages. The test threads of `pigeon-cli` at 16 (a probe of the thread table) took
+345 s for `card-review` under a load average of 16 to 27, against 300 s at 8 threads under 19 to 25: no win was shown on that CPU-bound pass, and the table gives one value to every stage (16, "Test threads of a gate run").
 
 ## Group-run mutants
 
@@ -1939,13 +1977,13 @@ base and the sha256 of the file.
   flags (exit 1 is a diff; any other non-zero exit fails the recipe).
 - An empty diff is exit 65 `NO-MUTANTS`, never a pass. 65 is no cargo-mutants outcome code.
 
-`mutants <package> <mode> [list|iterate|incremental]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument is empty, `list`, `iterate` or `incremental` (below); `list` lists the
+`mutants <package> <mode> [list|iterate]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument is empty, `list` or `iterate` (below); `list` lists the
 mutants of the scope into `/target/mut/<package>.list`, prints their count and the sha256 of that file and stops: no baseline, no build, and no test-set environment (the
 list reads no test set, so a daemon list needs no `MUTANTS_RUN_IGNORED`); the `fast-list-<package>` stage of
 the gate run uses it, and a count of 0 is a plain line there (the gate run gives that package no mutant stage):
 
 ```sh
-TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
+TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
   /opt/cargo-mutants/bin/cargo-mutants mutants \
   --config tools/dev/mutants.toml --in-diff /target/mut/<package>.diff --package <package> \
   --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false --output /target/mut/<package>/<mode> \
@@ -1957,9 +1995,20 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   else: cargo-mutants reads the earlier `/target/mut/<package>/<mode>/mutants.out` and skips the mutants that it caught or found unviable, so the owner's second round, after the tests for the survivors of the
   first, reruns the survivors and every mutant that the first round did not test (the list and the count the recipe prints stay the full scope). cargo-mutants counts any non-zero test exit as caught and
   a build that a signal ended as unviable, so before the call the recipe reads that folder with the kill rule (`tools/dev/mutants-evidence.py`, `ms_signal_deaths`): a missing or unreadable folder, a
-  disk-full mark, a log with no `Compiling` line, a caught row with no `FAIL` line or with a `TIMEOUT` line, or an unviable row whose build a signal ended is exit 2 and no cargo-mutants call: run the full scope. Without `iterate` and
-  `incremental` the call line is the one shown, byte for byte.
-- `incremental` is for the owner pre-check only and is never evidence. `mutants <package> <mode> incremental` runs the full scope with `CARGO_INCREMENTAL=1` instead of the `CARGO_INCREMENTAL=0` of the call line above, prints `incremental: on (owner pre-check only, never evidence)` and writes that line to `/target/mut/<package>/<mode>/incremental` (the mark) before cargo-mutants starts. The argument is the only switch: the recipe never reads `CARGO_INCREMENTAL` from the environment (the image sets 1), so nothing else turns it on. `iterate` refuses (exit 2, run the full scope) a previous folder that holds the mark. A full run (no third argument) that finds the mark removes the previous `mutants.out` first and only then the mark, after the prebuilt-node step and before cargo-mutants; `list` stops before that step and leaves both. If the folder cannot be removed, the recipe exits 2 and the mark stays. So a mark never goes away while its folder stays, even when the run ends early. `just group-run` never passes `iterate` or `incremental`, and its verdicts are the only ones that count: part 3 of `tools/dev/mutants-scope-selftest.sh` refuses a live line outside the recipe `mutants` that names either one, with the planted group-run lines.
+  disk-full mark, a log with no `Compiling` line, a caught row with no `FAIL` line or with a `TIMEOUT` line, or an unviable row whose build a signal ended or that crashed the compiler is exit 2 and no cargo-mutants call: run the full scope. Without `iterate` the call line is the one shown, byte for byte.
+- Incremental builds. Every pass builds with `CARGO_INCREMENTAL=1`, which the recipe sets itself (the environment never decides; the cache of compiled crates, which cannot hold an incremental build, is off: `DEV_SCCACHE=0`, and the
+  recipe refuses a compiler wrapper). rustc then keeps its incremental cache in `<target directory of the pass>/debug/incremental` and reuses, from one mutant to the next, everything that the mutation did not change; before this,
+  each mutant recompiled the whole mutated crate (about 80 percent of the time of a `pigeon-sdk` mutant was its build). Why the verdicts stay sound: a verdict is the exit status of the tests that ran on the mutant build and the kill
+  rule (`tools/dev/mutants-evidence.py`: a `FAIL` line and no `TIMEOUT` line), never a property of the build; the cache is keyed on the content of the sources and of the dependency metadata, so a changed source invalidates exactly the
+  queries that read it and a cache that cannot be validated is dropped and the crate is compiled in full; it is the default of every dev-profile build, so the baseline, the card tier and every developer build already run on it;
+  cargo-mutants 27.1.0 sets nothing against it. A cache that went wrong could produce a binary that does not match the mutated source: if the tests then pass the row is MISSED (red), and a failure that no test printed is refused by
+  the kill rule. Or it could crash the compiler (`internal compiler error`, `unstable fingerprint`): cargo reports exit 101 and cargo-mutants lists the mutant as unviable, which the join drops as no row, so the recipe reads the
+  log of every unviable mutant after the pass for `internal compiler error`, `thread 'rustc' panicked`, `unstable fingerprint` and `query stack during panic` (`ms_signal_deaths`, beside the signal texts) and any hit is exit 28
+  `SIGNAL-DEATH`, no verdict: run again (the sweep drops the cache). The one residual is a rustc miscompile that fails a test which the mutation would not fail; it is the compiler path of every other stage of the gate too. The cache never crosses a scope: it lives in the target directory of its
+  scope, and the sweep before each pass (`cargo clean -p` of every workspace package) removes the folders of the workspace packages (47 entries, 2.2 GB after a `pigeon-sdk` pass; three `build_script_build-*` folders of 2.7 MB each stay). Measured
+  on one diff (`pigeon-sdk`, 37 mutants, a loaded machine, load average 13 to 21 in both runs): the pass took 1413 s with `CARGO_INCREMENTAL=0` and 8 test threads and 754 s with `CARGO_INCREMENTAL=1` and 16; both found 22 caught and 15
+  unviable. The build of a mutant took a median of 27.6 s in a gate run of the same diff (`CARGO_INCREMENTAL=0`) and 10.8 s with the cache (the sum of build seconds fell from 748 to 395, of test seconds from 186 to 153; the baseline took
+  41 s of build and 126 s of tests, then 49 s and 141 s). `just group-run` never passes `iterate`, and its verdicts are the only ones that count.
 - No nextest filter in the default mode: every non-ignored test of the mutated package may kill. The recipe passes one `--package` and no `--test-package`: the cargo-mutants
   default test set is the mutated package. `--in-diff` keeps every mutant inside the diff.
 - The exclusions are the file `tools/dev/mutants.toml`, which the recipe passes with `--config tools/dev/mutants.toml` (the clippy-cfg guard refuses every entry of a `.cargo` folder, so the file does not live there; the recipe never passes `--no-config`; it passes no `--exclude`,
@@ -1980,7 +2029,20 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   prints the free bytes of `/tmp-tests` and the bytes of the regular files of that directory before and after cargo-mutants (file bytes, not `du -sb`: tmpfs counts 20 bytes per directory entry,
   and tests keep empty lock files by design, `pigeon-cli-argon2-slot-<n>.lock`). More file bytes after than before, with a cargo-mutants status of 0, is exit 28 `DISK-FULL-RISK`: tests keep
   files, and a full tmpfs reads as a kill when the error is not printed; run again after a cleanup, never a kill. With a non-zero cargo-mutants status that status stays and the growth is
-  printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A test mount that cannot be emptied is exit 2, never a run on the container disk. The exit trap empties the contents again; `/tmp-tests` itself stays.
+  printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A test mount that cannot be emptied is exit 2, never a run on the container disk. The exit trap empties the contents again; `/tmp-tests` itself stays. With `MUTANTS_TMP_SHARED=1` (empty or 1, else exit 2; set by `group-run` for scopes that run beside each other, "Scopes beside each other" below) the call keeps the mount check and `TMPDIR=/tmp-tests` but neither empties nor counts: the stages around the scopes do.
+- Scopes beside each other. In a gate run the scopes with no daemon pass run at the same time, in groups of at most `scopes_parallel` (3, a literal of `_group-body`), instead of one after another. Each runs
+  in a target directory of its own, `/target/mut-<package>`: its first stage `seed-<package>` is `cp -a --reflink=always /target/debug` into it (a copy-on-write clone on btrfs, so it costs no space until a file is
+  written), and the sweep, the node build, cargo-mutants and the incremental cache of that scope all work there (`CARGO_TARGET_DIR` is in the environment of its stages) and it is removed at the end of the scope, so a scope
+  beside others writes nothing of a mutant build into `/target`. What a scope writes of its verdict stays per package in `/target/mut/<package>*`, so the evidence, the join and the tar are the stages of a serial run, with the same names
+  in the same ledger (their order in it follows the clock). Each scope keeps one job (`MUTANTS_JOBS` 1) and the thread value of its mode divided by the number of scopes of its batch (at least 1; "Test threads of a gate run"), so the three together run as many test threads as one alone. They share `/tmp-tests`: the stage `tmp-tests-before` empties it (and removes the `/target/mut-*` folders that a killed run left), each pass runs with
+  `MUTANTS_TMP_SHARED=1`, and the stage `tmp-tests-after` lists the regular files with bytes that stayed, empties it, and is exit 28 `DISK-FULL-RISK` when there were any (the same rule as the one per call, for the group). A scope
+  with a daemon pass runs after them, alone, in `/target`: the daemon tests of the Secret Service run one at a time in a container. Every scope runs alone, one after another in `/target` as before, when fewer than two scopes qualify,
+  when a gate is red (the stages are then `SKIPPED` rows) or when the reflink copy fails (it is probed once, on the `CACHEDIR.TAG` of `/target`, so a filesystem without reflinks never copies 10 GB). A stage that ends red with no verdict
+  stops the later stages of its own scope only; the other scopes of the group go on, so one run shows every scope. A scope that dies (a `die` in its shell) is a red `<package>:process` row. The `oom_kill` counter is the one of the container:
+  a kill while the scopes run is exit 28 for each pass that was running; run again. Measured on the three scopes of one diff (`pigeon-core` 24 mutants, `pigeon-sdk` 37, `pigeon-store` 86; a machine with a load average of 12 to
+  35 from other jobs): the mutant phase took 886 s (core 251 s, store 598 s, sdk 878 s), against about 1850 s for the same scopes one after another with `CARGO_INCREMENTAL=0` and 8 threads (135, 589 and 1114 s plus the sweeps); caught and
+  unviable counts were identical (23 and 1, 63 and 23, 22 and 15). The container peaked at 4.3 GB of memory (`memory.peak`, page cache included) and the volume lost 4.3 GB at most; the three seeds took 1 s each once the volume was warm.
+  The pass of the longest scope is slower beside the others (878 s against 754 s alone), so a long scope sets the wall time of the phase.
 - OOM kills. The container is one cgroup. The recipe reads the `oom_kill` line of `/sys/fs/cgroup/memory.events` (`ms_oom_kills`: anchored, exactly one such line) before a pass (not for `list`, which stops earlier and reads no counter) and again after cargo-mutants, the node check and the test-file check above. A counter that cannot be read is exit 28, before the pass (no cargo-mutants call is made) as after it (fail closed, never skipped). Any change of the counter over the pass is exit 28 `OOM-KILL` whatever the cargo-mutants status: a test process that the OOM killer ended fails like a killer and no mutant caused it, so the pass has no verdict; run again. Without a cgroup namespace of its own (or without cgroup v2) the file cannot be read, so every pass is exit 28 by design.
 - Order of the tests of a mutant pass. The tests of the modules of the mutated files run first, then the rest of the mutated package; the tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test.
   `ms_mutated_modules <diff> <package dir>` reads the changed `.rs` files of `/target/mut/<package>.diff` under `<package dir>/src/` and prints
@@ -2013,8 +2075,8 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   Cost of that setup: each job builds the dependency graph once, cold (about 55 s for `pigeon-net` with 6 jobs at once; more
   for crates with more dependencies), and holds one `target` of its own in `/tmp` (up to 6 at once). Size of one such target, measured
   with a cold `cargo nextest run --no-run` on an empty volume: 0.6 GB for `pigeon-net`, 1.6 GB for `pigeon-node` (the largest dependency
-  set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the scopes run one after the other,
-  so the copies of one scope only). Measured, same tree, same counts at every job count (the sets of caught,
+  set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the copies of one scope only: a scope that
+  runs beside others uses one job, so it has no copies). Measured, same tree, same counts at every job count (the sets of caught,
   missed and unviable mutants are identical, 0 timeouts), on a machine that other jobs loaded (load average 30 to 47 during the
   `-j 6` runs):
 
@@ -2076,7 +2138,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   mutated code that does not drive the node. A scope that keeps the node runs every test, and a generated scope outside the closure runs its node-driving killers in the generated row, and a
   survivor there is a missing test. The set was found by running the workspace tests with no prebuilt node (412 tests fail with `PIGEON_NODE_BIN is not set`) plus the 2 daemon tests that drive the node; a new node-driving test is added to the file in the change that adds it.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline of cargo-mutants
-  failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants, or a mutant build was ended by a signal (rustc, its linker or cargo killed: cargo-mutants lists it Unviable, `ms_signal_deaths` finds it; run again), or the `oom_kill` counter of the cgroup cannot be read or rose over the pass (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
+  failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants, or a mutant build was ended by a signal (rustc, its linker or cargo killed) or crashed the compiler (an internal compiler error): cargo-mutants lists it Unviable, `ms_signal_deaths` finds it; run again), or the `oom_kill` counter of the cgroup cannot be read or rose over the pass (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
   `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The maintainer copies them out with
   `./dev tar -C /target/mut -cf - <package> <package>.list > <scratch>/<package>-mutants.tar` (the mutant list goes with them; the verdicts of a pass are under `<package>/<mode>/mutants.out`), and they go with the volume when it is removed. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
@@ -2152,8 +2214,8 @@ order safe is that the clean of `ci-crate-clean-only` (the sweep before each sco
 package whose source is null and then sweeps its fingerprints and checks that none is left (the justfile, "Review mode").
 
 The guards lane builds in its own folder of the same volume, `/target/guards-lane` (it is swept like `/target`, so the guard tool's `cargo clean -p pigeon-guards`, which deletes
-by target name in `deps/`, cannot reach a test binary of the chain). The first run on a volume compiles the guard tool, the key-type lint's stable rows and their dependencies there from
-scratch (the first run measured 844 s for the lane against 345 to 400 s when the folder is warm). The folder keeps that build between runs, like `/target/keylint*`, and
+by target name in `deps/`, cannot reach a test binary of the chain). The warm volume holds that build (the rebuild of "Warm volume" builds the guard tool, the key-type lint's stable rows and their dependencies there), so the first run on a clone takes the 345 to 400 s of a warm folder,
+not the 844 s that a cold one measured. The folder keeps the build between runs, like `/target/keylint*`, and
 holds 3.8 GB on a warm volume, on top of the rest of `/target`.
 
 A stopped stage is run again whole: there is no resume, defer or skip, and no per-row disk check (`./dev` keeps its own `DEV_MIN_FREE_GB`).

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The refresh of the pinned advisory database (docs/dev.md, "Advisory database pin"). Every six hours, and on
+# demand, it fetches the newest RustSec database, runs `cargo deny check advisories` over the tip of the
+# milestone branch and replaces the pin that the gate runs copy only when every check is green. A red job is the
+# signal of a new advisory (make the fix card) or of a failed fetch; the card runs keep using the old pin until it
+# is 7 days old. Like group-run.yml, the script comes from the commit that started the run, never from the branch
+# under test.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  advisory-refresh:
+    runs-on: pigeon-host
+    timeout-minutes: 60
+    steps:
+      - name: fetch, check and pin the advisory database
+        env:
+          CI_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_SERVER: ${{ github.server_url }}
+          CI_REPO: ${{ github.repository }}
+          CI_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d)
+          trap 'rm -rf "$base"' EXIT
+          git -C "$base" init -q
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: token $CI_TOKEN" \
+              git -C "$base" fetch -q --depth=1 "$CI_SERVER/$CI_REPO" "$CI_SHA"
+          git -C "$base" show "$CI_SHA:.forgejo/scripts/advisory-db.sh" > "$base/advisory-db.sh"
+          bash "$base/advisory-db.sh" refresh "$CI_WT_ROOT/scratch/advisory-db-pinned"

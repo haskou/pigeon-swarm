@@ -27,13 +27,10 @@
 # Env: DEV_SCCACHE=0 switches the cache off for one run: mutation and negative
 # controls that go through `./dev` use it (docs/dev.md, "Compiler cache").
 
-# Cap in sccache's own syntax (a whole number plus K, M, G or T). Why 6G: the Docker
-# VM disk is shared (about 80 GiB, free-disk guard at 10 GiB) and the cache is the
-# one volume no run removes. A cold workspace fills roughly the
-# dependency set of one build; 6G keeps several toolchain/profile variants and
-# is a hard ceiling on what this volume can take from the disk. Several
-# containers run one sccache server each on the same directory, so the cap is
-# enforced per server and the volume can overshoot it a little.
+# Cap in sccache's own syntax (a whole number plus K, M, G or T). Why 6G: the disk is shared and
+# this is the one volume no run removes; 6G keeps several toolchain/profile variants of the
+# dependency set. Every container runs its own sccache server on the same directory, so the cap
+# is enforced per server and the volume can overshoot it a little.
 SCCACHE_DEFAULT_CACHE_SIZE=6G
 
 sccache_mode() {

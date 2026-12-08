@@ -60,6 +60,7 @@ ci-selftest:
     bash tools/dev/mutants-evidence-selftest.sh
     bash tools/dev/prebuilt-node-selftest.sh
     bash tools/dev/ci-submit-selftest.sh
+    bash .forgejo/scripts/advisory-db-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
 # Card tier: what a card is checked with, in place of the full `ci`.
@@ -562,7 +563,8 @@ mutants-diff package:
 # (tools/dev/prebuilt-node.sh, docs/dev.md "Group-run mutants").
 # `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner are environment
 # (docs/dev.md, "Group-run mutants"). The output folder is one per package and pass: copy `mutants.out` out after each pass.
-# The third argument is empty, `list`, `iterate` or `incremental` (else exit 2).
+# `MUTANTS_TMP_SHARED=1` (empty or 1, else exit 2) is set by the gate run for scopes that run beside each other: they share /tmp-tests, so this call neither empties it nor counts its bytes.
+# The third argument is empty, `list` or `iterate` (else exit 2).
 # `iterate` adds `--iterate` to the one cargo-mutants call: it skips the
 # mutants that the earlier mutants.out of this package and pass (the output
 # folder below) caught or found unviable. Before that call the recipe reads
@@ -574,10 +576,8 @@ mutants-diff package:
 # the pre-check after the tests for the survivors, and never evidence:
 # `group-run` never passes it (the recipe self-test refuses a group-run line
 # that does). The list and the count stay the full scope.
-# `incremental` builds with CARGO_INCREMENTAL=1 instead of the default 0, for the owner's pre-check only: it prints and writes
-# `incremental: on (owner pre-check only, never evidence)` into the output folder (`/target/mut/<package>/<mode>/incremental`),
-# and `iterate` refuses a previous folder that holds that mark. The argument is the only switch: the environment never decides
-# (the image sets CARGO_INCREMENTAL=1 and the gate run keeps it), and `group-run` never passes the argument.
+# Every pass builds with CARGO_INCREMENTAL=1: rustc keeps its incremental cache in the target directory of the pass and reuses it from one mutant to the next.
+# The recipe sets it itself, the environment never decides (docs/dev.md, "Group-run mutants", says why the verdicts stay sound).
 # `list` as the third argument lists the mutants of the scope and stops: no baseline, no build, no
 # test-set environment (the list reads no test set, in either mode), `/target/mut/<package>.list` written, the count and its sha256 printed. A count of 0 is a plain line there (the `fast-list-<package>`
 # stage of the gate run drops such a package: its diff has no mutable code); a run with 0 mutants is exit 65.
@@ -589,22 +589,20 @@ mutants package mode option='':
     source tools/dev/mutants-scope.sh
     [[ $package =~ ^pigeon-[a-z0-9-]+$ ]] || fail "the package must be pigeon-<dir>"
     [[ $mode == default || $mode == daemon ]] || fail "the mode is default or daemon"
-    [[ -z $option || $option == list || $option == iterate || $option == incremental ]] || fail "the third argument is empty, 'list', 'iterate' or 'incremental'"
+    [[ -z $option || $option == list || $option == iterate ]] || fail "the third argument is empty, 'list' or 'iterate'"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
     [[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
     [[ -s /target/mut/$package.diff ]] || fail "/target/mut/$package.diff is missing or empty: run mutants-diff first"
     [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || fail "MUTANTS_JOBS is empty or an integer from 1 to 6"
+    [[ -z ${MUTANTS_TMP_SHARED:-} || $MUTANTS_TMP_SHARED == 1 ]] || fail "MUTANTS_TMP_SHARED is empty or 1"
     ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
-    mark=/target/mut/$package/$mode/incremental
     if [[ $option == iterate ]]; then
         previous=/target/mut/$package/$mode/mutants.out
-        [[ ! -e $mark ]] || fail "$previous comes from an incremental run (owner pre-check only): run the full scope"
         evidence=$(python3 -I -B tools/dev/mutants-evidence.py "$previous") || fail "cannot read $previous or it holds a disk-full mark: run the full scope"
         [[ $evidence == "logs without a Compiling line: "$'\ncaught logs with no FAIL line, then logs with a TIMEOUT line:\n  no FAIL: []\n  TIMEOUT: []\n'* ]] || fail "$previous holds a row that no kill rule counts: run the full scope"
         dead=$(ms_signal_deaths "$previous") || fail "$previous holds an unviable row that a signal ended, or cannot be read: run the full scope (${dead//$'\n'/ })"
     fi
-    export CARGO_INCREMENTAL=0
-    [[ $option != incremental ]] || export CARGO_INCREMENTAL=1
+    export CARGO_INCREMENTAL=1
     cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
     # Each mutant, and the baseline of cargo-mutants in its copy, runs the tests of the mutated package only (the cargo-mutants default: no `--test-package`).
     packages=(--package "$package")
@@ -654,8 +652,6 @@ mutants package mode option='':
     package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") || fail "cannot find the directory of $package"
     mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") || fail "cannot read the modules of the changed files of /target/mut/$package.diff"
     mkdir -p "/target/mut/$package/$mode"
-    # The mark goes only after its folder is gone, before cargo-mutants runs: a full run that ends early, or cannot remove the folder, never leaves an incremental folder without its mark.
-    if [[ $option == incremental ]]; then echo "incremental: on (owner pre-check only, never evidence)" | tee "$mark"; elif [[ -e $mark ]]; then rm -rf "/target/mut/$package/$mode/mutants.out" || fail "cannot remove the folder of an incremental run"; rm -f "$mark"; fi
     priority_file=/target/mut/$package/$mode/priority.toml
     ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" || fail "cannot write the node-test priority of tools/dev/mutants-node-tests.txt"
     order_args=(--tool-config-file "pigeon-mutants:$priority_file")
@@ -671,9 +667,14 @@ mutants package mode option='':
     if [[ -d /tmp-tests ]]; then
         [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused while the copy of cargo-mutants sits on /tmp-tests"
         ms_tmp_mount_check /tmp-tests || fail "/tmp-tests is not the tmpfs mount of ./dev (tmpfs, owned by root, mode 1777)"
-        find /tmp-tests -mindepth 1 -delete || fail "cannot empty /tmp-tests"
-        tmpdir=/tmp-tests
-        export TMPDIR=$tmpdir
+        if [[ ${MUTANTS_TMP_SHARED:-} == 1 ]]; then
+            # Scopes that run beside each other share the mount: `group-run` empties it before them and checks it after them, this call neither empties nor counts.
+            export TMPDIR=/tmp-tests
+        else
+            find /tmp-tests -mindepth 1 -delete || fail "cannot empty /tmp-tests"
+            tmpdir=/tmp-tests
+            export TMPDIR=$tmpdir
+        fi
     fi
     tmp_report() { [[ -z $tmpdir ]] || { tmp_used=$(find "$tmpdir" -type f -printf '%s\n' | awk '{ n += $1 } END { print n + 0 }'); echo "mutants: $1: $(df -B1 --output=avail /tmp-tests | tail -n 1) bytes free in /tmp-tests, $tmp_used bytes in the files of $tmpdir"; }; }
     if [[ -n $node_set ]]; then
@@ -704,14 +705,14 @@ mutants package mode option='':
     fi
     oom_after=$(ms_oom_kills /sys/fs/cgroup/memory.events) || exit 28
     [[ $oom_after -eq $oom_before ]] || { echo "mutants: OOM-KILL: oom_kill rose from $oom_before to $oom_after during the pass: no verdict; run again" >&2; exit 28; }
-    # A mutant build that a signal ended (rustc, its linker or cargo killed: out of memory, signal 9) is exit 101 for cargo, so cargo-mutants lists the mutant as Unviable and the join
-    # drops it as no row: the pass has no verdict, the same exit 28 as a disk-full mark (mutants-evidence.py: run again after a cleanup, never a kill or an unviable mutant).
+    # A mutant build that a signal ended (rustc, its linker or cargo killed: out of memory, signal 9) or that crashed rustc (an internal compiler error) is exit 101 for cargo, so cargo-mutants
+    # lists the mutant as Unviable and the join drops it as no row: the pass has no verdict, the same exit 28 as a disk-full mark (mutants-evidence.py: run again after a cleanup, never a kill or an unviable mutant).
     if [[ $mutants_status -eq 0 || $mutants_status -eq 2 || $mutants_status -eq 3 ]]; then
         signal_status=0
         signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
         case $signal_status in
             0) ;;
-            1) echo "mutants: SIGNAL-DEATH: the build of a mutant ended by a signal (out of memory?): no verdict; run again. Logs of mutants.out:" >&2; sed 's/^/  /' <<<"$signal_logs" >&2; exit 28 ;;
+            1) echo "mutants: SIGNAL-DEATH: the build of a mutant ended by a signal (out of memory?) or crashed the compiler (internal compiler error): no verdict; run again. Logs of mutants.out:" >&2; sed 's/^/  /' <<<"$signal_logs" >&2; exit 28 ;;
             *) echo "mutants: cannot read the outcomes of /target/mut/$package/$mode/mutants.out" >&2; exit 1 ;;
         esac
     fi
@@ -762,7 +763,8 @@ _group-accept pkgs filter mode: node-prebuild
 # also runs `just clippy` (the nine rows). Every stage runs as a fresh
 # process under `env -i` with only the names of the list below (the same list as `ci`, without the compiler-cache names), so
 # no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair), `JUST_*` or wrapper variable reaches a stage. Mutant stages never
-# run beside another stage: they share `/target` with the build of `/w`, and the sweep before each purges the last one.
+# run beside another stage: they share `/target` with the build of `/w`, and the sweep before each purges the last one. The generated scopes of
+# a diff that have no daemon pass run beside each other, each in its own copy of `/target/debug` (`/target/mut-<package>`, docs/dev.md "Group-run mutants").
 group-run +cards: (_group-body cards)
 
 _group-body +cards:
@@ -813,24 +815,28 @@ _group-body +cards:
         if [[ -v $name ]]; then kept+=("$name=${!name}"); fi
     done
     clean() { "$env_bin" -i "${kept[@]}" "$@"; }
-    # --- the advisory database: the stamp that the host call writes right after its fetch (docs/dev.md "Group run"), and the age of
-    # the newest commit. Refused: no stamp, a stamp that is not a number, a stamp older
+    # --- the advisory database: the stamp that the host step writes when it copies the pinned database (docs/dev.md "Advisory database pin"), the time that the pin
+    # was last verified, and the age of the newest commit. Refused: no stamp, a stamp that is not a number, a stamp older
     # than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s. Only advisory-db-* is copied.
     [[ -d $advisory_source ]] || refuse "no advisory database at $advisory_source: run the host fetch step of docs/dev.md first"
-    now=$(date -u +%s) stamp="" databases=() db_lines=()
-    [[ -f $advisory_source/fetched-at ]] || refuse "no fetch stamp $advisory_source/fetched-at: the host call of docs/dev.md writes it right after the fetch"
+    now=$(date -u +%s) stamp="" pin_verified="" databases=() db_lines=()
+    [[ -f $advisory_source/fetched-at ]] || refuse "no copy stamp $advisory_source/fetched-at: the host step of docs/dev.md writes it when it copies the pin"
     read -r stamp <"$advisory_source/fetched-at" || true
-    [[ $stamp =~ ^[0-9]{1,12}$ ]] || refuse "the fetch stamp is not a number of seconds"
+    read -r pin_verified <"$advisory_source/pin-verified-at" || true
+    [[ $pin_verified =~ ^[0-9]{1,12}$ ]] || refuse "no verification time of the pin in $advisory_source/pin-verified-at: the host step of docs/dev.md writes it"
+    pin_verified=$((10#$pin_verified))
+    [[ $stamp =~ ^[0-9]{1,12}$ ]] || refuse "the copy stamp is not a number of seconds"
     stamp=$((10#$stamp)) # decimal, a leading zero is not octal
-    [[ $((now - stamp)) -le 3600 ]] || refuse "the fetch stamp is $((now - stamp)) s old, more than 3600 s: fetch again"
-    [[ $((stamp - now)) -le 300 ]] || refuse "the fetch stamp is $((stamp - now)) s in the future, more than 300 s"
+    [[ $((now - stamp)) -le 3600 ]] || refuse "the copy stamp is $((now - stamp)) s old, more than 3600 s: copy the pin again"
+    [[ $((stamp - now)) -le 300 ]] || refuse "the copy stamp is $((stamp - now)) s in the future, more than 300 s"
     for database in "$advisory_source"/advisory-db-*; do [[ -d $database ]] && databases+=("$database"); done
     [[ ${#databases[@]} -gt 0 ]] || refuse "$advisory_source holds no advisory-db-* folder: run the host fetch step of docs/dev.md"
     for database in "${databases[@]}"; do
         committed=$(clean git -C "$database" log -1 --format=%ct 2>/dev/null) && [[ $committed =~ ^[0-9]{1,12}$ ]] || refuse "cannot read the newest commit of $database"
         [[ $((now - committed)) -le 604800 ]] || refuse "the newest commit of $database is $(((now - committed) / 3600)) h old, more than 604800 s: the database is stale"
-        db_lines+=("advisory database: $(clean git -C "$database" log -1 --format='%H committed %cI' 2>&1); commit age $(((now - committed) / 3600)) h $(((now - committed) % 3600 / 60)) min; fetch stamp age $((now - stamp)) s")
+        db_lines+=("advisory database: $(clean git -C "$database" log -1 --format='%H committed %cI' 2>&1); commit age $(((now - committed) / 3600)) h $(((now - committed) % 3600 / 60)) min; pin copied $((now - stamp)) s ago; pin verified $(((now - pin_verified) / 3600)) h $(((now - pin_verified) % 3600 / 60)) min ago")
     done
+    if [[ -f $advisory_source/refresh-red ]]; then db_lines+=("advisory refresh: $(tr -cd '[:print:]' <"$advisory_source/refresh-red" | cut -c1-400)"); fi
     joined=$(IFS=_; echo "${cards[*]}")
     # The run directory is new and never reused: a second run in the same second, or a stray folder, is refused.
     started_total=$SECONDS
@@ -1240,20 +1246,31 @@ _group-body +cards:
         [[ $# -eq $expected ]] || { echo "mutants: $# of $expected passes finished: no verdict" >&2; exit 1; }
         join_status=0; ms_join "$list" "$@" >"$survivors" || join_status=$?
         cat "$survivors"; exit "$join_status"'
-    # Generated scopes of the diff (a sweep before each pass: a mutant build never reaches the next one).
-    for scope in "${plan_scopes[@]}"; do
-        read -r package testpkgs <<<"$scope"
+    # Generated scopes of the diff (a sweep before each pass: a mutant build never reaches the next one). `run_scope` is the whole sequence of one scope:
+    # the seed of its build directory (only a scope that runs beside others), the sweep, the diff, the passes, the join and the tar.
+    # <package> <test packages> <target directory of the scope> <number of scopes that run beside each other in its batch, itself included; 0 when it runs alone>
+    run_scope() {
+        local package=$1 testpkgs=$2 scope_target=$3 beside=$4 modes mut_files finished mode tag threads scope_env
         modes=(default); [[ -z ${has_daemon[$package]:-} ]] || modes+=(daemon)
         # Nothing of an earlier scope or run stays to be read: the outputs of this package are removed before and after its passes.
         mut_files=("/target/mut/$package" "/target/mut/$package.list" "/target/mut/$package-list" "/target/mut/$package.diff")
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
+        # A scope beside others builds in its own directory: a reflink copy of the debug folder of /target (the third-party output, no space until it is written), never a file shared with another scope.
+        if [[ $beside -gt 0 ]]; then
+            # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
+            run_stage mutant "seed-$package" -- bash -c 'rm -rf "$2" && mkdir "$2" && cp -a --reflink=always "$1/debug" "$2/debug"' _ "$target" "$scope_target"
+            no_verdict_stop "seed-$package" "$last_code"
+        fi
         finished=()
         for mode in "${modes[@]}"; do
             tag=$package; [[ $mode == default ]] || tag=$package-$mode
             threads=$(threads_of "$mode") || die "the test threads of $tag: tools/dev/nextest-threads.sh refused"
+            # Scopes beside each other share the table value between them, so the load of the host stays the one that the table was probed at (a test with a time bound must not fail from starvation).
+            if [[ $beside -gt 0 ]]; then threads=$((threads / beside > 0 ? threads / beside : 1)); fi
             say "threads $tag: $threads (mode $mode, test packages $testpkgs; tools/dev/nextest-threads.conf)"
             scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
-            run_stage mutant "sweep-$tag" -- "${just_cmd[@]}" ci-crate-clean-only "$target"
+            scope_env+=("CARGO_TARGET_DIR=$scope_target"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
+            run_stage mutant "sweep-$tag" "CARGO_TARGET_DIR=$scope_target" -- "${just_cmd[@]}" ci-crate-clean-only "$scope_target"
             no_verdict_stop "sweep-$tag" "$last_code"
             [[ -n $mutants_blocked ]] || prove_mutant_environment "$tag" "${scope_env[@]}"
             run_stage mutant "diff-$tag" -- "${just_cmd[@]}" mutants-diff "$package"
@@ -1271,6 +1288,46 @@ _group-body +cards:
             no_verdict_stop "tar-$package" "$last_code"
         fi
         if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
+        if [[ $beside -gt 0 ]]; then rm -rf "$scope_target"; fi
+    }
+    # The scopes with no daemon pass run beside each other, at most `scopes_parallel` at a time (the daemon tests of the Secret Service run one at a time per
+    # container, so a daemon scope runs alone, after them). They share /tmp-tests, which the stages around them empty and check once. With fewer than two such
+    # scopes, a red gate or a filesystem with no reflink copy, every scope runs alone, one after another, in /target as before (docs/dev.md, "Group-run mutants").
+    scopes_parallel=3 together=() alone=()
+    for scope in "${plan_scopes[@]}"; do
+        read -r package testpkgs <<<"$scope"
+        if [[ -z ${has_daemon[$package]:-} ]]; then together+=("$scope"); else alone+=("$scope"); fi
+    done
+    # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
+    tmp_after='kept=$(find /tmp-tests -type f -size +0c -printf "%s %P\n" | LC_ALL=C sort -k2); find /tmp-tests -mindepth 1 -delete || exit 1
+        [[ -z $kept ]] || { echo "mutants: DISK-FULL-RISK: file bytes stay in /tmp-tests after the scopes that ran beside each other: run again after a cleanup" >&2; sed -n 1,20p <<<"$kept" >&2; exit 28; }'
+    if [[ ${#together[@]} -lt 2 || -n $mutants_blocked ]]; then
+        alone=("${plan_scopes[@]}") together=()
+    elif ! clean cp --reflink=always "$target/CACHEDIR.TAG" "$target/.reflink-probe" 2>/dev/null; then
+        say "scope: $target takes no reflink copy: the scopes run one after another"
+        alone=("${plan_scopes[@]}") together=()
+    fi
+    rm -f "$target/.reflink-probe"
+    if [[ ${#together[@]} -gt 0 ]]; then
+        say "scope: ${#together[@]} scopes run beside each other, at most $scopes_parallel at a time, each in $target/mut-<package>"
+        # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
+        run_stage mutant tmp-tests-before -- bash -c 'find /tmp-tests -mindepth 1 -delete && rm -rf "$1"/mut-*' _ "$target"
+        no_verdict_stop tmp-tests-before "$last_code"
+        for ((first = 0; first < ${#together[@]}; first += scopes_parallel)); do
+            pids=() names=() batch=("${together[@]:first:scopes_parallel}")
+            for scope in "${batch[@]}"; do
+                read -r package testpkgs <<<"$scope"
+                run_scope "$package" "$testpkgs" "$target/mut-$package" "${#batch[@]}" &
+                pids+=("$!") names+=("$package")
+            done
+            for index in "${!pids[@]}"; do wait "${pids[$index]}" || record mutant "${names[$index]}:process" 1 0; done
+        done
+        run_stage mutant tmp-tests-after -- bash -c "$tmp_after"
+        no_verdict_stop tmp-tests-after "$last_code"
+    fi
+    for scope in "${alone[@]+"${alone[@]}"}"; do
+        read -r package testpkgs <<<"$scope"
+        run_scope "$package" "$testpkgs" "$target" 0
     done
     # --- the end: the sweep that purges every mutant artifact, the tree hash, the summary ---
     halted=""

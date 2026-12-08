@@ -22,6 +22,8 @@
 . e2e/flows/f01_create_identity/parse.sh
 # shellcheck source=../f01_create_identity/flow.sh
 . e2e/flows/f01_create_identity/flow.sh
+# shellcheck source=../../harness/stale.sh
+. e2e/harness/stale.sh
 
 
 MODE=real
@@ -368,6 +370,7 @@ f06_teardown() {
   td6_rc=$(trap_exit_status "$td6_rc")
   f06_cleanup_extra || log "$F06_FLOW cleanup left resources (reason above)"
   f01_cleanup || log "F01 cleanup left resources (reason above)"
+  stale_sweep - "$F01_PREFIX" || log "$F06_FLOW: the sweep left resources (reason above)"
   exit "$td6_rc"
 }
 
@@ -386,6 +389,7 @@ f06_begin() {
   mkdir "$ART" || die "cannot create $ART (does a run of that id exist? set E2E_RUN_ID)"
   trap f06_teardown EXIT
   trap 'exit 130' INT TERM
+  stale_sweep - "$F01_PREFIX" || die "$F06_FLOW: could not remove what an earlier run left (reason above)"
   f01_preflight
   f06_preflight
   f01_images_prepare

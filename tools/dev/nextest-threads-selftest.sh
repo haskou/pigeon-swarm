@@ -7,7 +7,7 @@
 # Part 1, the classes (one case each; the table is the real one or a fixture):
 #   th1  `default` gives the default row, `daemon` the daemon row, `check` prints nothing
 #   th2  no environment variable changes the value (NEXTEST_TEST_THREADS=4 outside)
-#   th3  the real table holds exactly the default 8 and the daemon 1
+#   th3  the real table holds exactly the default 16 and the daemon 1
 #   th4  every fault of the table or of the call is refused with exit 2 and a message (a dropped value, a repeated row, a value outside
 #        the grammar, an unknown word such as the old `other` and `crate` rows, a bad mode, an old package argument)
 # Part 2, the negative controls: each rule is broken in a copy of the script (a planted bug) and the case that holds it must turn red.
@@ -73,7 +73,7 @@ cases() {
     # th2: the outside variable is not read.
     run env_ignored "$script"
     # th3: the real table.
-    run want "$script" "$real_table" 8 default
+    run want "$script" "$real_table" 16 default
     run want "$script" "$real_table" 1 daemon
     run want "$script" "$real_table" "" check
     run real_table_is_default_and_daemon
@@ -115,7 +115,7 @@ env_ignored() { # th2
 real_table_is_default_and_daemon() { # th3: the real table has these two rows and no other
     local got
     got=$(grep -vE '^(#.*)?$' "$real_table" | LC_ALL=C sort | tr '\n' ';')
-    [[ $got == "daemon 1;default 8;" ]] || { echo "th3: the table holds '$got', want 'daemon 1;default 8;'"; return 1; }
+    [[ $got == "daemon 1;default 16;" ]] || { echo "th3: the table holds '$got', want 'daemon 1;default 16;'"; return 1; }
 }
 
 # --- part 1: the real script ---

@@ -9,7 +9,7 @@
 #
 # What it does, in this order, and stops at the first failure (`--plan` prints the commands):
 #   1. refuses while any container of this project runs (named `pigeon-*` or mounting a volume
-#      named `pigeon-*`, which every `./dev` container does); other projects' containers are ignored;
+#      named `pigeon-*`, as every `./dev` container does), except the Forgejo server and its own volumes;
 #   2. refuses when the free Docker disk is below what the rebuild needs;
 #   3. builds the card tier of `pigeon-sdk` and `pigeon-node` into the new, empty volume
 #      `pigeon-target-next` with `./dev` (the measured clean content: debug, tests/trybuild,
@@ -93,9 +93,8 @@ warm_target_gb() {
     awk -v kib="$1" 'BEGIN { printf "%.1f", kib * 1024 / 1e9 }'
 }
 
-# warm_target_busy_containers: prints one line per running container that belongs to this project
-# (name `pigeon-*`, or a mounted volume named `pigeon-*`). Returns 2 when docker fails: an
-# unreadable container list must never read as "nothing runs".
+# warm_target_busy_containers: one line per running project container (a `pigeon-*` name or volume other
+# than the Forgejo server's). Returns 2 when docker fails: an unreadable list never reads as "nothing runs".
 warm_target_busy_containers() {
     local ids id info word
     ids=$(docker ps -q) || { warm_target_say "docker ps failed"; return 2; }
@@ -104,6 +103,7 @@ warm_target_busy_containers() {
             || { warm_target_say "docker inspect $id failed"; return 2; }
         for word in $info; do
             case "$word" in
+                /pigeon-forgejo | pigeon-forgejo-conf | pigeon-forgejo-data) ;;
                 /pigeon-* | pigeon-*) echo "$info"; break ;;
             esac
         done
@@ -388,7 +388,7 @@ warm_target_status() {
 
 warm_target_plan() {
     cat <<EOF
-1. refuse while a container named pigeon-* or mounting a pigeon-* volume runs
+1. refuse while a container named pigeon-* or mounting a pigeon-* volume runs (the Forgejo server excepted)
 2. refuse when the free Docker disk is below ${WARM_TARGET_BUILD_GB-$WARM_TARGET_DEFAULT_BUILD_GB} GB plus the DEV_MIN_FREE_GB guard
 3. docker volume create $WARM_TARGET_NEXT; DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 ./dev just ci-crate ${WARM_TARGET_PACKAGES[*]}, then in /target/$WARM_TARGET_LANE: just guards
 3b. in the same volume, in a ./dev container: just ci-crate-clean-only on /target and on /target/$WARM_TARGET_LANE (cargo clean -p of every package whose source is null, fingerprint sweep and post-check), then the orphan sweep of debug/deps and its post-check; only then the completion marker is written

@@ -126,7 +126,7 @@ fail() { echo "FAIL $1"; failed=1; }
 check_flows() {
     local failed=0 ids line script ps bad
     # A ./dev container (random name, pigeon-* volume) and a pigeon-* name.
-    for ps in "c1|/x pigeon-target-ps1" "c1|/pigeon-ps5-clone"; do
+    for ps in "c1|/x pigeon-target-ps1" "c1|/pigeon-ps5-clone" "c1|/pigeon-forgejo pigeon-forgejo-data pigeon-target"; do
         reset; echo "$ps" >"$work/ps"
         run_main
         { [ "$rc" -eq 1 ] && grep -qF "project container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
@@ -138,9 +138,9 @@ check_flows() {
     { [ "$rc" -eq 1 ] && grep -qF "refused: the rebuild needs" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
         || fail "too little free disk must stop the rebuild before anything is created (rc $rc)"
 
-    reset; echo $((28 * GIB_KIB)) >"$work/free_kib"
+    reset; echo $((28 * GIB_KIB)) >"$work/free_kib"; echo "c1|/pigeon-forgejo pigeon-forgejo-conf pigeon-forgejo-data" >"$work/ps"
     run_main
-    [ "$rc" -eq 0 ] || fail "free disk equal to the reserve plus the guard must pass (rc $rc)"
+    [ "$rc" -eq 0 ] || fail "the Forgejo server alone, with free disk equal to the reserve plus the guard, must pass (rc $rc)"
 
     reset; echo $((10 * GIB_KIB)) >"$work/free_kib"
     DEV_MIN_FREE_GB=0 run_main

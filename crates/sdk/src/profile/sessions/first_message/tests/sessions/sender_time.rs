@@ -15,7 +15,11 @@ use crate::{
 };
 
 /// `party` opens `sealed` as one of its own mailbox or intro queue; the sender times the open saw.
-fn open_and_read_times(party: &Party, sealed: &[u8], source: BlobSource) -> Vec<Option<u64>> {
+pub(super) fn open_and_read_times(
+    party: &Party,
+    sealed: &[u8],
+    source: BlobSource,
+) -> Vec<Option<u64>> {
     let (_armed, seen) = seen_times::collect();
     party
         .profile

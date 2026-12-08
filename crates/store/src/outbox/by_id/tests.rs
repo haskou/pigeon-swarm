@@ -11,10 +11,11 @@ use pigeon_crypto::mothers;
 
 use super::*;
 use crate::error::OutboxError;
-use crate::outbox::names::{awaiting_name, queued_name, terminal_name};
+use crate::outbox::names::{awaiting_name, pending_name, queued_name, terminal_name};
 use crate::outbox::test_support::{Profile, address_of, id};
 use crate::outbox::{
-    QueuedCopy, Route, acknowledge_in, awaiting_record, delivery_state, enqueue_in, finish_in,
+    PendingCopy, QueuedCopy, Route, acknowledge_in, awaiting_record, delivery_state, enqueue_in,
+    finish_in, keep_pending_in,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -208,6 +209,45 @@ fn a_queued_value_that_is_not_the_copy_of_its_name_is_an_error() {
     for (what, value) in [
         ("a sequence that differs from the name", other_sequence),
         ("the id of another copy", other_id),
+    ] {
+        RawRecords::put(&profile.database, &name, &value).unwrap();
+        assert!(
+            malformed(&state_of_copy(&profile.database, &id(6))),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_pending_value_that_is_not_the_text_of_its_name_is_an_error() {
+    let address = address_of(1, mothers::device_auth_public_key());
+    let settings = pigeon_core::outbox::settings::OutboxSettings::default();
+    let text = PendingCopy::new(id(6), NOW, 0, vec![1]).unwrap();
+    let profile = Profile::new();
+    profile
+        .database
+        .transaction(|transaction| {
+            keep_pending_in(transaction, &settings, &[(address.clone(), text)])
+        })
+        .unwrap();
+    let name = pending_name(&address, 0, &id(6));
+    let good = RawRecords::get(&profile.database, &name)
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    assert_eq!(
+        state_of_copy(&profile.database, &id(6)).unwrap(),
+        Some(pigeon_core::outbox::state::DeliveryState::Pending),
+        "the control: the text of its name reads"
+    );
+    let mut other_sequence = good.clone();
+    other_sequence[1 + 16 + 7] = 9;
+    let mut other_id = good;
+    other_id[1] ^= 0xFF;
+
+    for (what, value) in [
+        ("a sequence that differs from the name", other_sequence),
+        ("the id of another text", other_id),
     ] {
         RawRecords::put(&profile.database, &name, &value).unwrap();
         assert!(

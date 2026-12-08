@@ -31,6 +31,7 @@ use crate::support::{
 mod delivery_ack;
 mod identity_change;
 pub(crate) mod nodes;
+mod pending;
 mod request_ack;
 mod reseal;
 mod seen_message;

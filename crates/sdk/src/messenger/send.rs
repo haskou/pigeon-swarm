@@ -16,6 +16,10 @@
 //! copy is refused the same way when a delete of the conversation replaced the row the send holds
 //! meanwhile: the copies of the devices routed before it may already be committed or taken.
 //!
+//! A text for a stored contact that cannot be sealed yet, because no node gave the list or the
+//! bundle or a session cannot be confirmed, is kept as one pending row per device and reported
+//! as [`Delivery::Queued`]; the drain seals it once the keys arrive (the `pending` module).
+//!
 //! Every copy is stored with its session row; one no node took stays queued and is sent again
 //! ([`Messenger::resend_queued`]). A copy a node took awaits its acknowledgement, and one that
 //! nothing answers is sealed again once from its history row, then fails. No log line or error
@@ -26,6 +30,7 @@ mod behind;
 mod copies;
 mod fanout;
 mod outbox;
+mod pending;
 mod report;
 mod reseal;
 mod routes;
@@ -77,13 +82,23 @@ enum Content<'a> {
         history_index: u64,
         sent_ms: u64,
     },
+    /// The one seal of a text kept until its keys arrived: it keeps the id of the kept text and
+    /// takes the text from its history row `history_index`, written at `sent_ms`; the queued
+    /// copy carries the enqueue time `enqueued_at` of the kept text (unix seconds).
+    Kept {
+        text: &'a [u8],
+        id: CoreMessageId,
+        history_index: u64,
+        enqueued_at: u64,
+        sent_ms: u64,
+    },
 }
 
 impl Content<'_> {
     /// What this content is, for the caps of the copy a seal of it queues.
     const fn kind(&self) -> ContentKind {
         match self {
-            Self::Text { .. } | Self::Reseal { .. } => ContentKind::Text,
+            Self::Text { .. } | Self::Reseal { .. } | Self::Kept { .. } => ContentKind::Text,
             Self::GrantOnly => ContentKind::GrantOnly,
         }
     }
@@ -94,7 +109,9 @@ impl Content<'_> {
     fn text_sent(&self) -> Option<(&[u8], u64)> {
         match self {
             Self::Text { text, row } => Some((text, row.time_ms())),
-            Self::Reseal { text, sent_ms, .. } => Some((text, *sent_ms)),
+            Self::Reseal { text, sent_ms, .. } | Self::Kept { text, sent_ms, .. } => {
+                Some((text, *sent_ms))
+            }
             Self::GrantOnly => None,
         }
     }
@@ -116,6 +133,7 @@ impl Target<'_> {
         match &self.content {
             Content::Text { .. } | Content::GrantOnly => self.content.kind().admission(),
             Content::Reseal { .. } => Admission::Continuation,
+            Content::Kept { .. } => Admission::Kept,
         }
     }
 
@@ -131,6 +149,12 @@ impl Target<'_> {
                 sent_ms,
                 ..
             } => QueueCopy::resealed(*id, route, *history_index, *sent_ms),
+            Content::Kept {
+                id,
+                history_index,
+                enqueued_at,
+                ..
+            } => QueueCopy::kept(*id, route, *history_index, *enqueued_at),
         }
     }
 }
@@ -237,28 +261,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
-        // A removed device seals and connects nothing; each put and intro takes
-        // its own permit right before it is sent.
-        let _ = self.profile.refuse_when_removed()?;
+        // A removed device seals and connects nothing, and its copies are dropped; each put and
+        // intro takes its own permit right before it is sent.
+        self.refuse_when_removed_dropping()?;
         // A text that cannot be stored is refused before any node is asked or anything is sealed;
         // the claim is the account the send proves (resolution refuses another one).
         if let Some(text) = text {
             self.profile
                 .check_history_room(card.account_bytes(), text.len())?;
         }
-        let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
-        let (mut directory, peer, document) = self.resolve_at_answering_node(card, &nodes).await?;
-        let contact = match self.store_fetched(&mut directory, &peer, &document).await {
-            Ok(contact) => contact,
-            Err(refused) => return Err(self.block_or(&peer, refused)),
-        };
-        let gate = self.profile.send_gate(&peer)?;
-        self.profile.add_correspondent_crypto(&peer)?;
-        // The acceptance is committed: what its sender owes this account may go now. No grant of
-        // the sender's device is held yet when a request is answered, so this mostly finds the
-        // entries still owed; the grant that arrives with the answer settles them.
-        inbox.settle_owed_acks(Some(&peer)).await;
         let content = match text {
             Some(text) => Content::Text {
                 text,
@@ -266,6 +277,27 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             },
             None => Content::GrantOnly,
         };
+        let addresses: Vec<&str> = card.node_addresses().collect();
+        let nodes = CardNodes::of(&addresses)?;
+        // A text whose account or list no node served is kept, when the failure is the wire's.
+        let (mut directory, peer, document) =
+            match self.resolve_at_answering_node(card, &nodes).await {
+                Ok(resolved) => resolved,
+                Err(error) => return self.keep_after_step_one(card, network, &content, error),
+            };
+        let contact = match self.store_fetched(&mut directory, &peer, &document).await {
+            Ok(contact) => contact,
+            Err(refused) => {
+                let error = self.block_or(&peer, refused);
+                return self.keep_after_step_one(card, network, &content, error);
+            }
+        };
+        let gate = self.profile.send_gate(&peer)?;
+        self.profile.add_correspondent_crypto(&peer)?;
+        // The acceptance is committed: what its sender owes this account may go now. No grant of
+        // the sender's device is held yet when a request is answered, so this mostly finds the
+        // entries still owed; the grant that arrives with the answer settles them.
+        inbox.settle_owed_acks(Some(&peer)).await;
         let mut devices = Vec::new();
         let mut copies = Vec::new();
         for (device_id, _key) in contact.device_list_crypto().devices().active() {
@@ -275,7 +307,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 network,
                 content: content.clone(),
             };
-            let routed = self.route(inbox, &mut directory, &nodes, &target).await;
+            let routed = self
+                .route_in_order(inbox, &mut directory, &nodes, &target)
+                .await;
             // The row is written with the first copy that commits: its failure leaves nothing of
             // the send anywhere. A later copy refused for a replaced row leaves the copies of the
             // devices routed before it. No other device is routed after either.

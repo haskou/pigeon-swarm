@@ -90,7 +90,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     Delivery::Intro
                 }
             }
-            Some(CoreState::Queued(_)) | None => Delivery::Queued,
+            Some(CoreState::Pending | CoreState::Queued(_)) | None => Delivery::Queued,
             // The copy ended in the flush above, by its real reason.
             Some(CoreState::Failed(FailureReason::Unreachable)) => {
                 trail.queued = false;

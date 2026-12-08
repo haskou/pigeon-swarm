@@ -97,6 +97,14 @@ pub(crate) enum CopyLine {
         /// The time of that row, in milliseconds since 1970.
         sent_ms: u64,
     },
+    /// The one seal of a text kept as a pending row until its keys arrived: the copy takes the id,
+    /// the history index and the enqueue time of that row, in the transaction that deletes it.
+    Kept {
+        /// The index of the history row that holds the text.
+        history_index: u64,
+        /// The enqueue time of the pending row, in unix seconds.
+        enqueued_at: u64,
+    },
 }
 
 /// The copy a seal leaves in the queue: its identity, where it goes and how it relates to its
@@ -162,6 +170,25 @@ impl QueueCopy {
         }
     }
 
+    /// The copy of the text kept as the pending row `id`, whose text is row `history_index` of the
+    /// history, written at `enqueued_at` (unix seconds).
+    pub(crate) const fn kept(
+        id: MessageId,
+        route: CopyRoute,
+        history_index: u64,
+        enqueued_at: u64,
+    ) -> Self {
+        Self {
+            id,
+            route,
+            line: CopyLine::Kept {
+                history_index,
+                enqueued_at,
+            },
+            settles: None,
+        }
+    }
+
     /// This copy settles the owed entry (`sender`, `id`) of the seen message ids in
     /// the transaction that queues it.
     pub(crate) const fn settling(mut self, sender: AccountId, id: MessageId) -> Self {
@@ -177,11 +204,17 @@ impl QueueCopy {
         }
     }
 
+    /// Whether the copy is the seal of a text kept as a pending row.
+    pub(in crate::profile::sessions::device_send) const fn is_kept(&self) -> bool {
+        matches!(self.line, CopyLine::Kept { .. })
+    }
+
     /// The time the copy is queued at, in unix seconds, when `now` is the time of the seal.
     pub(super) fn queued_at(&self, now: u64) -> u64 {
         match &self.line {
             CopyLine::Fresh(Some(row)) => row.enqueued_at(),
             CopyLine::Reseal { sent_ms, .. } => *sent_ms / 1000,
+            CopyLine::Kept { enqueued_at, .. } => *enqueued_at,
             CopyLine::Fresh(None) | CopyLine::Reroute => now,
         }
     }

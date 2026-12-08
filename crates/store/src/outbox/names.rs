@@ -3,10 +3,10 @@
 //! never parsed into a send target.
 //!
 //! A queued copy is `outbox.q.v1.<session address>.<sequence>.<message id>`, a
+//! pending text `outbox.p.v1.<session address>.<sequence>.<message id>`, a
 //! copy awaiting its acknowledgement `outbox.s.v1.<session address>.<message
 //! id>` and a finished record `outbox.t.v1.<session address>.<message id>`: the
-//! address
-//! exactly as `SessionRecordAddress::as_str` writes it, the sequence as 16
+//! address exactly as `SessionRecordAddress::as_str` writes it, the sequence as 16
 //! lower-case hex digits (so name order is number order) and the id as 32
 //! lower-case hex digits. The `.` after the address is part of every range:
 //! the address of device id 1 is a text prefix of the address of id 12. A range
@@ -23,6 +23,7 @@ use pigeon_proto::identity_records::MAX_DEVICE_ID;
 
 use super::awaiting::AwaitingRecord;
 use super::copy::QueuedCopy;
+use super::pending::PendingCopy;
 use crate::database::range_of_prefix;
 use crate::record_hex::unhex;
 
@@ -37,6 +38,9 @@ pub(crate) const RESERVED_PREFIX: &str = "outbox.";
 
 /// The prefix of the name of a queued copy.
 pub(super) const QUEUED_PREFIX: &str = "outbox.q.v1.";
+
+/// The prefix of the name of a pending text.
+pub(super) const PENDING_PREFIX: &str = "outbox.p.v1.";
 
 /// The prefix of the name of a finished record.
 pub(super) const TERMINAL_PREFIX: &str = "outbox.t.v1.";
@@ -53,6 +57,19 @@ fn id_text(id: &MessageId) -> String {
 pub(super) fn queued_name(address: &SessionRecordAddress, sequence: u64, id: &MessageId) -> String {
     format!(
         "{QUEUED_PREFIX}{}.{sequence:016x}.{}",
+        address.as_str(),
+        id_text(id)
+    )
+}
+
+/// The name of the pending text `id` of `address` at `sequence`.
+pub(super) fn pending_name(
+    address: &SessionRecordAddress,
+    sequence: u64,
+    id: &MessageId,
+) -> String {
+    format!(
+        "{PENDING_PREFIX}{}.{sequence:016x}.{}",
         address.as_str(),
         id_text(id)
     )
@@ -94,9 +111,19 @@ impl NameRange {
         Self::of_prefix(QUEUED_PREFIX)
     }
 
+    /// Every pending text.
+    pub(super) fn all_pending() -> Self {
+        Self::of_prefix(PENDING_PREFIX)
+    }
+
     /// Every finished record.
     pub(super) fn all_terminal() -> Self {
         Self::of_prefix(TERMINAL_PREFIX)
+    }
+
+    /// Every copy that awaits its acknowledgement.
+    pub(super) fn all_awaiting() -> Self {
+        Self::of_prefix(AWAITING_PREFIX)
     }
 
     /// The copies of every device of one account that await their
@@ -140,12 +167,36 @@ impl NameRange {
             StoredAddressKey::account_part_of(account)
         ))
     }
+
+    /// The pending texts of exactly one device address.
+    pub(super) fn pending_address(address: &SessionRecordAddress) -> Self {
+        Self::of_prefix(&format!("{PENDING_PREFIX}{}.", address.as_str()))
+    }
+
+    /// The pending texts of one device key, under any device id.
+    pub(super) fn pending_key(prefix: &SessionRecordKeyPrefix) -> Self {
+        Self::of_prefix(&format!("{PENDING_PREFIX}{}", prefix.as_str()))
+    }
+
+    /// The pending texts of every device of one account.
+    pub(super) fn pending_account(account: &AccountId) -> Self {
+        Self::of_prefix(&format!(
+            "{PENDING_PREFIX}{}.",
+            StoredAddressKey::account_part_of(account)
+        ))
+    }
 }
 
 /// The account part of the address inside a queued name, when the name has the
 /// canonical start: two 64-digit lower-case hex parts and their separators.
 pub(super) fn queued_account_part(name: &str) -> Option<&str> {
     let address = name.strip_prefix(QUEUED_PREFIX)?;
+    StoredAddressKey::parse(address).map(|key| key.account_part())
+}
+
+/// The account part of the address inside a pending name, as for a queued one.
+pub(super) fn pending_account_part(name: &str) -> Option<&str> {
+    let address = name.strip_prefix(PENDING_PREFIX)?;
     StoredAddressKey::parse(address).map(|key| key.account_part())
 }
 
@@ -156,9 +207,10 @@ pub(super) fn awaiting_account_part(name: &str) -> Option<&str> {
     StoredAddressKey::parse(address).map(|key| key.account_part())
 }
 
-/// What a canonical queued name says about its copy: its sequence, its
+/// What a canonical queued or pending name says about its copy: its sequence, its
 /// message id and the name of the finished record of the same identity.
-pub(super) struct QueuedIdentity {
+pub(super) struct SequencedIdentity {
+    pub(super) address: String,
     pub(super) terminal_name: String,
     pub(super) id: MessageId,
     pub(super) sequence: u64,
@@ -167,13 +219,26 @@ pub(super) struct QueuedIdentity {
 /// The identity of the queued name `name`, or `None` when it is not exactly
 /// `outbox.q.v1.<canonical address>.<16 lower-case hex digits>.<32 lower-case
 /// hex digits>`.
-pub(super) fn queued_identity(name: &str) -> Option<QueuedIdentity> {
-    let rest = name.strip_prefix(QUEUED_PREFIX)?;
+pub(super) fn queued_identity(name: &str) -> Option<SequencedIdentity> {
+    sequenced_identity(name, QUEUED_PREFIX)
+}
+
+/// The identity of the pending name `name`, or `None` when it is not exactly
+/// `outbox.p.v1.<canonical address>.<16 lower-case hex digits>.<32 lower-case
+/// hex digits>`.
+pub(super) fn pending_identity(name: &str) -> Option<SequencedIdentity> {
+    sequenced_identity(name, PENDING_PREFIX)
+}
+
+/// The identity of a name `<prefix><canonical address>.<sequence>.<id>`.
+fn sequenced_identity(name: &str, prefix: &str) -> Option<SequencedIdentity> {
+    let rest = name.strip_prefix(prefix)?;
     let (before_id, id_hex) = rest.rsplit_once('.')?;
     let (address, sequence_hex) = before_id.rsplit_once('.')?;
     let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
     let sequence_bytes: [u8; 8] = unhex(sequence_hex)?.try_into().ok()?;
-    is_canonical_address(address).then(|| QueuedIdentity {
+    is_canonical_address(address).then(|| SequencedIdentity {
+        address: address.to_owned(),
         terminal_name: format!("{TERMINAL_PREFIX}{address}.{id_hex}"),
         id,
         sequence: u64::from_be_bytes(sequence_bytes),
@@ -193,9 +258,25 @@ pub(super) struct AwaitingIdentity {
 /// The queued copy a row holds, when the row is canonical: the name is exactly a queued name and
 /// the value is a copy that says the id and the sequence of its name. The one test of every
 /// reader that acts on the value of a queued row.
-pub(super) fn canonical_queued(name: &str, value: &[u8]) -> Option<(QueuedIdentity, QueuedCopy)> {
+pub(super) fn canonical_queued(
+    name: &str,
+    value: &[u8],
+) -> Option<(SequencedIdentity, QueuedCopy)> {
     let identity = queued_identity(name)?;
     let copy = QueuedCopy::decode(value)
+        .filter(|copy| copy.id() == &identity.id && copy.sequence() == identity.sequence)?;
+    Some((identity, copy))
+}
+
+/// The pending text a row holds, when the row is canonical: the name is exactly a pending name and
+/// the value is a text that says the id and the sequence of its name, and the address of its
+/// name is the one the name is recomputed from.
+pub(super) fn canonical_pending(
+    name: &str,
+    value: &[u8],
+) -> Option<(SequencedIdentity, PendingCopy)> {
+    let identity = pending_identity(name)?;
+    let copy = PendingCopy::decode(value)
         .filter(|copy| copy.id() == &identity.id && copy.sequence() == identity.sequence)?;
     Some((identity, copy))
 }

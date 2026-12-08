@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the store holds for one copy: the canonical queued row, the awaiting record or the
-//! finished record, each read back only when its value is exactly the record its name says.
+//! What the store holds for one copy: the canonical pending row, the canonical queued row, the
+//! awaiting record or the finished record, each read back only when its value is exactly the
+//! record its name says.
 //!
-//! A copy is in at most one of the three families, so [`held_copy`] is the one read every move
+//! A copy is in at most one of the four families, so [`held_copy`] is the one read every move
 //! starts from and [`Held::state`] is the state of the table the row stands for.
 
 use pigeon_core::outbox::{MessageId, state::DeliveryState};
@@ -11,7 +12,8 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use super::address_rows::{AddressRows, read_address_rows};
 use super::awaiting::AwaitingRecord;
 use super::copy::QueuedCopy;
-use super::names::{awaiting_name, queued_name, terminal_name};
+use super::names::{awaiting_name, pending_name, queued_name, terminal_name};
+use super::pending::PendingCopy;
 use super::terminal::TerminalRecord;
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
@@ -79,8 +81,24 @@ pub(super) fn read_queued_value(
         .ok_or_else(|| OutboxError::RecordMalformed.into())
 }
 
-/// What the store holds for one copy of one address: at most one of the three.
+/// The pending text stored under the canonical pending name `name`, which must say what the name
+/// says; an error for a value that does not.
+pub(super) fn read_pending_value(
+    reader: &impl RawRecords,
+    address: &SessionRecordAddress,
+    name: &str,
+) -> Result<PendingCopy, StoreError> {
+    reader
+        .get(name)?
+        .and_then(|value| PendingCopy::decode(&value))
+        .filter(|copy| pending_name(address, copy.sequence(), copy.id()) == name)
+        .ok_or_else(|| OutboxError::RecordMalformed.into())
+}
+
+/// What the store holds for one copy of one address: at most one of the four.
 pub(super) enum Held {
+    /// The canonical pending row: its name and its text.
+    Pending { name: String, copy: PendingCopy },
     /// The canonical queued row: its name and its copy.
     Queued { name: String, copy: QueuedCopy },
     /// The record of a message copy a node took, awaiting its acknowledgement.
@@ -93,6 +111,7 @@ impl Held {
     /// The state of the table this row stands for.
     pub(super) fn state(&self) -> DeliveryState {
         match self {
+            Self::Pending { .. } => DeliveryState::Pending,
             Self::Queued { copy, .. } => DeliveryState::Queued(copy.attempt().kind()),
             Self::Awaiting(record) => DeliveryState::AwaitingAck(record.round()),
             Self::Finished(record) => record.state(),
@@ -102,7 +121,8 @@ impl Held {
 
 /// What `reader` holds for copy `id` of `address`: the queued row while a row
 /// of `rows` (the queued names of `address`) has its id, at any sequence, else
-/// its awaiting record, else its finished record, else `None`.
+/// the pending row likewise, else its awaiting record, else its finished record,
+/// else `None`.
 ///
 /// # Errors
 /// [`OutboxError::RecordMalformed`] for a row of the copy that is not its
@@ -117,6 +137,13 @@ pub(super) fn held_copy(
     if let Some(name) = rows.name_of(id) {
         let copy = read_queued_value(reader, address, name)?;
         return Ok(Some(Held::Queued {
+            name: name.to_owned(),
+            copy,
+        }));
+    }
+    if let Some(name) = rows.pending_name_of(id) {
+        let copy = read_pending_value(reader, address, name)?;
+        return Ok(Some(Held::Pending {
             name: name.to_owned(),
             copy,
         }));
@@ -165,12 +192,12 @@ pub fn awaiting_record(
     read_awaiting(database, address, id)
 }
 
-/// The state of copy `id` of `address` as the database holds it now: queued,
-/// awaiting its acknowledgement, the state of its finished record, or `None`
-/// for no copy.
+/// The state of copy `id` of `address` as the database holds it now: pending,
+/// queued, awaiting its acknowledgement, the state of its finished record, or
+/// `None` for no copy.
 ///
 /// # Errors
-/// [`OutboxError::RecordMalformed`] for a queued value that is not the copy of
+/// [`OutboxError::RecordMalformed`] for a queued or pending value that is not the copy of
 /// its name, and for an awaiting or a finished record of that id that is not
 /// canonical; [`StoreError::BackendFault`] and the authentication errors of
 /// the store.

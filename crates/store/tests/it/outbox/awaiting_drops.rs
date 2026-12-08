@@ -5,7 +5,7 @@
 use pigeon_core::outbox::state::{DeliveryState, DropReason, Round};
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
-    delivery_state, drop_address_in, drop_awaiting_outside_in, drop_key_in, drop_queued_for_account,
+    delivery_state, drop_address_in, drop_key_in, drop_outside_in, drop_queued_for_account,
 };
 
 use super::support::{
@@ -159,7 +159,7 @@ fn the_copies_awaiting_under_an_address_the_contact_no_longer_holds_are_dropped(
     let removed = profile
         .database
         .transaction(|transaction| {
-            drop_awaiting_outside_in(
+            drop_outside_in(
                 transaction,
                 &all,
                 &account(SEED_A),
@@ -202,7 +202,7 @@ fn a_drop_that_fails_leaves_the_awaiting_copy_awaiting() {
     awaiting_first(&profile.database, &all, &device, id(1, 0), NOW, 1);
 
     let result = profile.database.transaction(|transaction| {
-        drop_awaiting_outside_in(
+        drop_outside_in(
             transaction,
             &all,
             &account(SEED_A),

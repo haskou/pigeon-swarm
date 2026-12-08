@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rules of the durable outbox of sealed copies, as pure values: the
 //! validated settings ([`settings`]), the delivery state table ([`state`]),
-//! the attempt a copy is ([`attempt`]), the time rules ([`timing`]) and the
-//! verdict on a copy that no acknowledgement answered ([`reseal`]). No store,
+//! the attempt a copy is ([`attempt`]), the time rules ([`timing`]), the
+//! verdict on a text kept until its keys arrive ([`pending`]) and the verdict
+//! on a copy that no acknowledgement answered ([`reseal`]). No store,
 //! clock, network or randomness of its own: the caller injects the time and
 //! the draw, and the rows live in `pigeon-store`.
 //!
@@ -16,6 +17,7 @@ use pigeon_crypto::random::message_id::message_id_bytes;
 use pigeon_proto::{challenge::MAX_NODE_PEER_ID_BYTES, mailbox_v1::limits::MAX_BLOB_BYTES};
 
 pub mod attempt;
+pub mod pending;
 pub mod reseal;
 pub mod settings;
 pub mod state;

@@ -4,10 +4,11 @@
 //! receiver, and a copy no acknowledgement answered.
 //!
 //! Every move is one the table of `pigeon_core::outbox::state` allows:
-//! [`finish_in`] deletes the queued or awaiting row and writes the finished
+//! [`finish_in`] deletes the pending, queued or awaiting row and writes the finished
 //! record (or, for a message copy a node took, the awaiting record) in the
 //! caller's transaction. Nothing writes a queued row from a finished or an
-//! awaiting one but the re-seal of `continuation`. The range drops are in
+//! awaiting one but the re-seal of `continuation`, and none from a pending one
+//! but `enqueue_in` with its kept admission. The range drops are in
 //! `drops`, the prune is in `pruning`.
 
 use pigeon_core::outbox::{
@@ -65,8 +66,9 @@ pub fn finish_in(
         return Err(OutboxError::NotAnEnding.into());
     };
     match next {
-        // A retry keeps the copy queued, a re-seal is its own move: nothing to write.
-        DeliveryState::Queued(_) => Err(OutboxError::NotAnEnding.into()),
+        // A retry keeps the copy where it is, a re-seal and the move of a pending text are their
+        // own moves: nothing to write.
+        DeliveryState::Pending | DeliveryState::Queued(_) => Err(OutboxError::NotAnEnding.into()),
         DeliveryState::AwaitingAck(_) => match held {
             Held::Queued { name, copy } => {
                 let record = AwaitingRecord::new(*id, copy.attempt(), copy.route().byte(), now)
@@ -75,14 +77,16 @@ pub fn finish_in(
                 RawRecords::put(transaction, &awaiting_name(address, id), &record.encode())
             }
             // Only a queued message copy moves to await its acknowledgement.
-            Held::Awaiting(_) | Held::Finished(_) => Err(OutboxError::NotAnEnding.into()),
+            Held::Pending { .. } | Held::Awaiting(_) | Held::Finished(_) => {
+                Err(OutboxError::NotAnEnding.into())
+            }
         },
         DeliveryState::Sent
         | DeliveryState::Acknowledged
         | DeliveryState::Failed(_)
         | DeliveryState::Dropped(_) => {
             let held_row = match held {
-                Held::Queued { name, .. } => name,
+                Held::Pending { name, .. } | Held::Queued { name, .. } => name,
                 Held::Awaiting(_) => awaiting_name(address, id),
                 // The table never moves a finished record but by a prune.
                 Held::Finished(_) => return Err(OutboxError::NotAnEnding.into()),

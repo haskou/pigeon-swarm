@@ -430,7 +430,7 @@ fn small_bounds() -> HistorySettings {
 
 /// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: four of
 /// the longest texts (259 025 bytes charged each) and one text of 11 442 bytes (12 476 charged).
-fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
+pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
     owner.profile.set_history_settings(small_bounds());
     let longest = "x".repeat(MAX_TEXT_BYTES);
     for _ in 0..4 {

@@ -3,6 +3,7 @@
 
 use super::*;
 
+const PENDING: DeliveryState = DeliveryState::Pending;
 const QUEUED_CONTROL: DeliveryState = DeliveryState::Queued(CopyKind::Control);
 const QUEUED_FIRST: DeliveryState = DeliveryState::Queued(CopyKind::Message(Round::First));
 const QUEUED_RESEAL: DeliveryState = DeliveryState::Queued(CopyKind::Message(Round::Reseal));
@@ -74,6 +75,7 @@ const ENDING_TRIGGERS: [(Trigger, DeliveryState); 6] = [
 /// Every trigger, the prune last.
 fn all_triggers() -> Vec<Trigger> {
     let mut triggers = vec![
+        Trigger::Kept,
         Trigger::Sealed(CopyKind::Control),
         Trigger::Sealed(CopyKind::Message(Round::First)),
         Trigger::Sealed(CopyKind::Message(Round::Reseal)),
@@ -114,7 +116,25 @@ fn assert_refused_on(states: &[DeliveryState], trigger: Trigger) {
 
 /// The rows of the table: state, trigger, state after. Every other pair is refused.
 fn rows() -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
+    let mut rows: Vec<Row> = vec![(None, Trigger::Kept, Some(PENDING))];
+    rows.push((
+        Some(PENDING),
+        Trigger::Sealed(CopyKind::Message(Round::First)),
+        Some(QUEUED_FIRST),
+    ));
+    rows.push((Some(PENDING), Trigger::RetryableOutcome, Some(PENDING)));
+    rows.push((
+        Some(PENDING),
+        Trigger::AgeLimit,
+        Some(DeliveryState::Failed(FailureReason::Expired)),
+    ));
+    for reason in DROPS {
+        rows.push((
+            Some(PENDING),
+            Trigger::Dropped(reason),
+            Some(DeliveryState::Dropped(reason)),
+        ));
+    }
     for kind in SEALED_KINDS {
         rows.push((
             None,
@@ -191,7 +211,7 @@ fn rows() -> Vec<Row> {
 #[test]
 fn every_pair_of_state_and_trigger_is_a_row_of_the_table_or_refused() {
     let rows = rows();
-    let mut states: Vec<Option<DeliveryState>> = vec![None];
+    let mut states: Vec<Option<DeliveryState>> = vec![None, Some(PENDING)];
     states.extend(QUEUED.map(Some));
     states.extend(AWAITING.map(Some));
     states.extend(TERMINALS.map(Some));
@@ -293,6 +313,7 @@ fn a_drop_for_a_missing_text_ends_a_text_copy_and_never_a_control_copy() {
 #[test]
 fn a_trigger_whose_move_depends_on_the_kind_ends_no_queued_copy_by_itself() {
     for trigger in [
+        Trigger::Kept,
         Trigger::Sealed(CopyKind::Control),
         Trigger::Sealed(CopyKind::Message(Round::First)),
         Trigger::RetryableOutcome,
@@ -464,10 +485,10 @@ fn a_queued_copy_is_never_pruned() {
 }
 
 #[test]
-fn every_trigger_but_a_seal_is_refused_when_there_is_no_copy() {
+fn every_trigger_but_a_seal_and_a_keep_is_refused_when_there_is_no_copy() {
     for trigger in all_triggers()
         .into_iter()
-        .filter(|trigger| !matches!(trigger, Trigger::Sealed(_)))
+        .filter(|trigger| !matches!(trigger, Trigger::Sealed(_) | Trigger::Kept))
     {
         assert_eq!(
             transition(None, trigger),
@@ -478,8 +499,8 @@ fn every_trigger_but_a_seal_is_refused_when_there_is_no_copy() {
 }
 
 #[test]
-fn only_a_queued_copy_and_one_awaiting_its_acknowledgement_are_not_terminal() {
-    for held in QUEUED.into_iter().chain(AWAITING) {
+fn only_a_pending_a_queued_and_an_awaiting_copy_are_not_terminal() {
+    for held in [PENDING].into_iter().chain(QUEUED).chain(AWAITING) {
         assert!(!held.is_terminal(), "{held:?}");
     }
     for terminal in TERMINALS {
@@ -498,15 +519,16 @@ fn the_reason_of_a_failure_follows_the_grant_the_sender_holds() {
     assert_eq!(Unconfirmed::Unanswered.reason(), FailureReason::Unanswered);
 }
 
-const ADMISSIONS: [Admission; 4] = [
+const ADMISSIONS: [Admission; 5] = [
     Admission::Message,
     Admission::Control,
     Admission::Acknowledgement,
     Admission::Continuation,
+    Admission::Kept,
 ];
 
 #[test]
-fn an_admission_admits_exactly_three_of_the_twelve_pairs_of_a_new_copy() {
+fn an_admission_admits_exactly_four_of_the_fifteen_pairs_of_a_new_copy() {
     let admitted: Vec<(Admission, CopyKind)> = ADMISSIONS
         .into_iter()
         .flat_map(|admission| KINDS.into_iter().map(move |kind| (admission, kind)))
@@ -519,7 +541,60 @@ fn an_admission_admits_exactly_three_of_the_twelve_pairs_of_a_new_copy() {
             (Admission::Message, CopyKind::Message(Round::First)),
             (Admission::Control, CopyKind::Control),
             (Admission::Acknowledgement, CopyKind::Control),
+            (Admission::Kept, CopyKind::Message(Round::First)),
         ]
     );
-    assert_eq!(ADMISSIONS.len() * KINDS.len(), 12);
+    assert_eq!(ADMISSIONS.len() * KINDS.len(), 15);
+}
+
+#[test]
+fn a_pending_text_moves_only_to_the_first_round_of_its_message_and_never_reaches_a_node() {
+    assert_eq!(
+        transition(
+            Some(PENDING),
+            Trigger::Sealed(CopyKind::Message(Round::First))
+        ),
+        Ok(Some(QUEUED_FIRST))
+    );
+    for trigger in [
+        Trigger::Sealed(CopyKind::Control),
+        Trigger::Sealed(CopyKind::Message(Round::Reseal)),
+        Trigger::NodeAccepted,
+        Trigger::Acknowledged,
+        Trigger::CustodianRefused,
+        Trigger::ResealDue,
+        Trigger::Unconfirmed(Unconfirmed::Unacknowledged),
+        Trigger::Rerouted,
+        Trigger::Pruned,
+        Trigger::Kept,
+    ] {
+        assert_refused_on(&[PENDING], trigger);
+    }
+}
+
+#[test]
+fn a_pending_text_ends_by_its_age_limit_or_by_a_drop_of_any_reason_and_a_retry_changes_nothing() {
+    assert_eq!(
+        transition(Some(PENDING), Trigger::AgeLimit),
+        Ok(Some(DeliveryState::Failed(FailureReason::Expired)))
+    );
+    for reason in DROPS {
+        assert_eq!(
+            transition(Some(PENDING), Trigger::Dropped(reason)),
+            Ok(Some(DeliveryState::Dropped(reason)))
+        );
+    }
+    assert_eq!(
+        transition(Some(PENDING), Trigger::RetryableOutcome),
+        Ok(Some(PENDING))
+    );
+}
+
+#[test]
+fn only_a_keep_makes_a_pending_text_and_nothing_makes_one_over_an_existing_copy() {
+    assert_eq!(transition(None, Trigger::Kept), Ok(Some(PENDING)));
+    let states = QUEUED.into_iter().chain(AWAITING).chain(TERMINALS);
+    for state in states {
+        assert_refused_on(&[state], Trigger::Kept);
+    }
 }

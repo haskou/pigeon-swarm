@@ -8,7 +8,9 @@
 //! compare-and-swap alone would pass. [`pin_holder`] keeps the holder the same in every round: a
 //! list that gives the id to another key is not followed, the caller decides what a new holder
 //! gets. The same transaction reads the trust record again (spec section 3.2, `trust.rs`): an
-//! identity change marked while the message was sealed blocks a verified contact. A failed commit
+//! identity change marked while the message was sealed blocks a verified contact, and a text kept as
+//! a pending row (ADR 0021 section 2.6.2, "Pending") whether the contact is verified or not. A
+//! failed commit
 //! drops the blob with nothing written and the caller reads again (`SWAP_ROUNDS` rounds).
 //!
 //! A kept send (`queue.rs`) writes its copy in the same transaction: the blob is the only copy
@@ -95,10 +97,19 @@ impl Profile {
         let mut written = None;
         let mut history_failed = None;
         let committed = self.commit_on_unchanged_contact(basis, |transaction| {
-            if let Err(block) = send_gate_in(transaction, basis.contact.account_id_crypto())? {
-                // Nothing of the send is stored: the session step stays out.
-                blocked = Some(block);
-                return Ok(());
+            match send_gate_in(transaction, basis.contact.account_id_crypto())? {
+                Err(block) => {
+                    // Nothing of the send is stored: the session step stays out.
+                    blocked = Some(block);
+                    return Ok(());
+                }
+                // A kept text is sealed with no report to show a warning in: a mark that is
+                // stored after the drain read the gate holds it back, verified or not.
+                Ok(gate) if gate.warns() && queue.is_some_and(QueueCopy::is_kept) => {
+                    blocked = Some(SdkError::VerifiedIdentityChanged);
+                    return Ok(());
+                }
+                Ok(_) => {}
             }
             conversation
                 .commit(&mut SessionRows::new(transaction))

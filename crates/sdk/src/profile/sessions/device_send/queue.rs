@@ -24,6 +24,7 @@ use std::num::NonZeroU64;
 use self::copy::CopyLine;
 pub(crate) use self::copy::{CopyRoute, QueueCopy, SentRow};
 pub(in crate::profile) use self::copy::{EnqueueError, Entry};
+pub(crate) use self::pending::{Keep, KeptCopy, Recipients};
 use crate::{
     error::{SdkError, StoreCause},
     profile::{
@@ -57,6 +58,7 @@ use pigeon_store::{
 #[cfg(test)]
 pub(crate) mod ack_fault;
 mod copy;
+mod pending;
 mod reseal;
 
 /// What a deletion of session rows needs to drop the queued copies of the
@@ -201,8 +203,9 @@ impl Profile {
     ///
     /// By its line the copy is a new one (a text carries the index of its history row, which
     /// this transaction writes when no earlier copy of the send did, from `text`), the copy of
-    /// the next route that replaces the queued copy of its id, or the one new seal of a copy that
-    /// awaits its acknowledgement. Returns the index of the history row this transaction wrote.
+    /// the next route that replaces the queued copy of its id, the one new seal of a copy that
+    /// awaits its acknowledgement, or the one seal of a pending text, which deletes the pending row
+    /// of its id. Returns the index of the history row this transaction wrote.
     #[deny(clippy::wildcard_enum_match_arm)]
     pub(in crate::profile) fn enqueue_in(
         &self,
@@ -240,6 +243,19 @@ impl Profile {
                     blob.to_vec(),
                 )?;
                 outbox::reseal_in(transaction, &settings, &address, &copy)?;
+                Ok(None)
+            }
+            CopyLine::Kept { history_index, .. } => {
+                let copy = QueuedCopy::new(
+                    queue.id,
+                    enqueued_at,
+                    queue.route.to_store(),
+                    Attempt::First {
+                        history_index: *history_index,
+                    },
+                    blob.to_vec(),
+                )?;
+                outbox::enqueue_in(transaction, &settings, &address, &copy, Admission::Kept)?;
                 Ok(None)
             }
             CopyLine::Fresh(row) => {
@@ -418,7 +434,7 @@ impl Profile {
     }
 
     /// Whether any copy of the account `account` is queued, that is, no node took it: only those
-    /// need a node to be sent.
+    /// need a node to be sent. A pending text needs one only when the local rules let it move.
     pub(crate) fn holds_unsent_copy(&self, account: &AccountId) -> Result<bool, SdkError> {
         Ok(outbox::queued_accounts(&self.database)?.holds_queued(account))
     }

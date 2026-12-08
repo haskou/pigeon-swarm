@@ -54,6 +54,16 @@ pub(super) struct Routed {
     pub(super) copy: Option<MessageId>,
 }
 
+impl Routed {
+    /// A route that failed with `error` before it queued anything.
+    pub(super) const fn failed(error: SdkError) -> Self {
+        Self {
+            delivery: Delivery::Failed(error),
+            copy: None,
+        }
+    }
+}
+
 /// The copy the route of one device has queued so far, through every route it tried: a route that
 /// is left for the next one ends its copy first, so at most one is live.
 #[derive(Default)]
@@ -355,11 +365,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .filter(|trail| trail.queued)
             .and_then(|trail| trail.id);
         // A new seal of a copy that an earlier node refused for good ended it: no other node
-        // gets a seal of it.
-        if matches!(target.content, Content::Reseal { .. })
-            && trail
-                .as_deref()
-                .is_some_and(|trail| trail.id.is_some() && !trail.queued)
+        // gets a seal of it. A kept text is the same: its id is a finished record then.
+        if matches!(
+            target.content,
+            Content::Reseal { .. } | Content::Kept { .. }
+        ) && trail
+            .as_deref()
+            .is_some_and(|trail| trail.id.is_some() && !trail.queued)
         {
             return Ok(IntroSent::Refused);
         }

@@ -23,11 +23,11 @@ impl Profile {
         Ok(outbox::awaiting_of_address(&self.database, address)?.records)
     }
 
-    /// Drops, as `DeviceNotActive`, the copies of `account` that await their acknowledgement
-    /// under an address not in `kept` (the active holders the stored contact lists today), in a
-    /// transaction of its own: a copy is never sent to a new holder of its device id. Returns how
-    /// many were dropped.
-    pub(crate) fn drop_awaiting_outside(
+    /// Drops, as `DeviceNotActive`, the pending texts and the copies of `account` that await
+    /// their acknowledgement under an address not in `kept` (the active holders the stored contact
+    /// lists today), in a transaction of its own: a copy is never sent to a new holder of its
+    /// device id. Returns how many were dropped.
+    pub(crate) fn drop_outside(
         &self,
         account: &AccountId,
         kept: &[SessionRecordAddress],
@@ -35,7 +35,7 @@ impl Profile {
         let settings = self.outbox_settings();
         let now = self.stamp_seconds();
         Ok(self.database.transaction(|transaction| {
-            outbox::drop_awaiting_outside_in(
+            outbox::drop_outside_in(
                 transaction,
                 &settings,
                 account,

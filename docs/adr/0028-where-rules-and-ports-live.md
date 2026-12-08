@@ -1395,9 +1395,11 @@ a clear header, the identity key alone or a device id.
 every caller reaches, after the ratchet commit) only when the outcome is a `Received::Message` of a confirmed sender: a refused
 blob, a control message, a linking message, a message of an own device (a sibling) and an unconfirmed message
 (`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) are never stored. One row per send, written in the commit transaction of the
-first copy of the send (the transaction that stores its session row and its q row, `Profile::enqueue_in`), only for a text: a send
-that queued nothing writes nothing, and a grant-only `accept` writes nothing. Every later copy of the send (another device, the copy of
-the next route) carries the index of that row, and a re-seal reads the text by it (ADR 0021 section 2.6.2, "Re-seal"). A write that
+first copy of the send (the transaction that stores its session row and its q row, `Profile::enqueue_in`, or the transaction of the
+keep that stores its p rows, `Profile::keep_pending`), only for a text: a send
+that queued or kept nothing writes nothing, and a grant-only `accept` writes nothing. Every later copy of the send (another device, the copy of
+the next route) carries the index of that row, and a re-seal or the seal of a pending row reads the text by it (ADR 0021 section 2.6.2, "Re-seal" and "Pending"): a pending row
+holds that index and never the text. A write that
 fails fails the whole send with `SdkError::HistoryWrite` (`HistoryWriteError`: `Damaged`, `Unavailable`, `ConversationFull` or `ProfileFull`) before any other device is
 routed: the transaction rolls back, so no ratchet moves, no copy is queued for any device and no row exists, and the caller keeps the
 text and retries. A later copy of the send commits only while the row its index names still holds the text and the time of the send: a

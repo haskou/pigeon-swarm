@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The text kept as a pending row (ADR 0021 section 2.6.2, "Pending"): the keep of a send that
+//! sealed nothing, the reads the drain makes of those rows, and the wipe of a removed device.
+//!
+//! A keep is one transaction on the contact it was decided on ([`Profile::keep_pending`]): the
+//! send gate is read again in it, the history row of the text is written by it (or the row an
+//! earlier copy of the send wrote is checked), and one pending row per device is stored under the
+//! caps of the outbox, or none. The text stays in the history row alone: a pending row holds the
+//! index of that row and no text. A pending row becomes a queued copy in the transaction of its
+//! device's session commit ([`CopyLine::Kept`](super::copy::CopyLine::Kept)).
+
+use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::outbox::{MessageId, state::DropReason};
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, identity_records::device_list::RemoteDevice,
+    session::record::SessionRecordAddress,
+};
+use pigeon_store::{
+    database::Transaction,
+    error::{ContactError, StoreError},
+    outbox::{self, PendingCopy},
+};
+
+use super::{EnqueueError, SentRow, refusal_of};
+use crate::{
+    error::{SdkError, StoreCause},
+    profile::{
+        HistoryWriteError, Profile,
+        directory::{stored_contacts::ReadContact, trust::send_gate_in},
+        transaction::SWAP_ROUNDS,
+    },
+};
+
+/// The devices a keep is for.
+pub(crate) enum Recipients<'a> {
+    /// Every active device of the stored contact: the send failed before any device was routed.
+    Every,
+    /// One device whose route failed before its seal.
+    One(&'a RemoteDevice),
+}
+
+/// What a keep stores: the text of the send, its history row and the network it goes in.
+pub(crate) struct Keep<'a> {
+    /// The text, which the history row holds.
+    pub(crate) text: &'a [u8],
+    /// The history row of the send, shared by every copy of it.
+    pub(crate) row: &'a SentRow,
+    /// The network id bytes the send goes in.
+    pub(crate) network: &'a [u8],
+}
+
+/// The pending text a keep stored for one device.
+pub(crate) struct KeptCopy {
+    /// The device the text is kept for.
+    pub(crate) device: DeviceId,
+    /// The identity of the copy it becomes.
+    pub(crate) id: MessageId,
+}
+
+impl Profile {
+    /// Keeps the text of `keep` as one pending row for each device of `recipients` of the stored
+    /// contact `peer`, in one transaction. `None` when nothing is kept and the send fails as it
+    /// would without a keep: no stored contact, no device to keep it for, or a send gate that is
+    /// not open (a text kept now is sealed later with no report, so it must not carry a warning
+    /// the user never saw).
+    ///
+    /// # Errors
+    /// [`SdkError::OutboxFull`] for a keep that passes a cap (nothing is written);
+    /// [`SdkError::HistoryWrite`] for a row that cannot be written; [`SdkError::Store`] for the
+    /// rest, and the contact that kept changing for [`SWAP_ROUNDS`] rounds.
+    pub(crate) fn keep_pending(
+        &self,
+        peer: &AccountId,
+        recipients: &Recipients<'_>,
+        keep: &Keep<'_>,
+    ) -> Result<Option<Vec<KeptCopy>>, SdkError> {
+        for _ in 0..SWAP_ROUNDS {
+            let Some(basis) = self.read_contact(peer)? else {
+                return Ok(None);
+            };
+            let devices = match recipients {
+                Recipients::Every => basis.contact.active_holders(),
+                Recipients::One(device) => {
+                    basis.contact.ensure_holder(device).into_iter().collect()
+                }
+            };
+            if devices.is_empty() {
+                return Ok(None);
+            }
+            match self.keep_on(&basis, &devices, keep) {
+                Err(SdkError::Store(StoreCause(StoreError::Contact(
+                    ContactError::ContactChanged,
+                )))) => {}
+                done => return done,
+            }
+        }
+        Err(StoreError::Contact(ContactError::ContactChanged).into())
+    }
+
+    /// One round of [`Profile::keep_pending`] on the contact `basis` was read from.
+    fn keep_on(
+        &self,
+        basis: &ReadContact,
+        devices: &[RemoteDevice],
+        keep: &Keep<'_>,
+    ) -> Result<Option<Vec<KeptCopy>>, SdkError> {
+        let settings = self.outbox_settings();
+        let history = self.history_settings();
+        let peer = basis.contact.account_id_crypto();
+        let copies = devices
+            .iter()
+            .map(|device| {
+                Ok((
+                    SessionRecordAddress::of(device)?,
+                    MessageId::fresh(),
+                    device.device_id(),
+                ))
+            })
+            .collect::<Result<Vec<_>, SdkError>>()?;
+        let mut closed = false;
+        let mut written = None;
+        let mut history_failed = None;
+        let committed = self.commit_on_unchanged_contact(basis, |transaction| {
+            // Nothing is kept for a contact whose identity is marked changed, verified or not.
+            if !matches!(send_gate_in(transaction, peer)?, Ok(gate) if !gate.warns()) {
+                closed = true;
+                return Ok(());
+            }
+            let (index, wrote) = match Self::row_of_keep(transaction, &history, &devices[0], keep) {
+                Ok(row) => row,
+                Err(EnqueueError::HistoryRow(error)) => {
+                    history_failed = Some(HistoryWriteError::from(error));
+                    return Err(error);
+                }
+                Err(EnqueueError::Store(error)) => return Err(error),
+            };
+            if wrote {
+                written = Some(index);
+            }
+            let pending = copies
+                .iter()
+                .map(|(address, id, _)| {
+                    PendingCopy::new(*id, keep.row.enqueued_at(), index, keep.network.to_vec())
+                        .map(|copy| (address.clone(), copy))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            outbox::keep_pending_in(transaction, &settings, &pending)
+        });
+        // The write of the row is final only now: a row of a transaction that rolled back is not.
+        if let Some(error) = history_failed {
+            return Err(SdkError::HistoryWrite(error));
+        }
+        committed.map_err(refusal_of)?;
+        if let Some(index) = written {
+            keep.row.written(index);
+        }
+        if closed {
+            return Ok(None);
+        }
+        Ok(Some(
+            copies
+                .into_iter()
+                .map(|(_, id, device)| KeptCopy { device, id })
+                .collect(),
+        ))
+    }
+
+    /// The history row of the text of `keep`: the row an earlier copy of the send wrote, checked
+    /// to still be the text, or a new one written here. Returns its index and whether this call
+    /// wrote it.
+    fn row_of_keep(
+        transaction: &Transaction<'_>,
+        settings: &HistorySettings,
+        device: &RemoteDevice,
+        keep: &Keep<'_>,
+    ) -> Result<(u64, bool), EnqueueError> {
+        if let Some(index) = keep.row.index() {
+            Self::ensure_row_is_still_the_text(transaction, device, keep.row, keep.text, index)?;
+            return Ok((index, false));
+        }
+        let index = Self::write_sent_row(
+            transaction,
+            settings,
+            device.account_id(),
+            keep.row.time_ms(),
+            keep.text,
+        )
+        .map_err(EnqueueError::HistoryRow)?;
+        Ok((index, true))
+    }
+
+    /// The pending texts of exactly `address`, lowest sequence first. A row that is not canonical
+    /// is deleted by the read.
+    pub(crate) fn pending_copies(
+        &self,
+        address: &SessionRecordAddress,
+    ) -> Result<Vec<PendingCopy>, SdkError> {
+        Ok(outbox::pending_of_address(&self.database, address)?.copies)
+    }
+
+    /// Drops every pending text, queued copy and copy awaiting its acknowledgement of the profile
+    /// as `Revoked`, in one transaction: this device was removed from its account, so none of
+    /// them can ever be sent. The history rows stay. Returns how many rows it removed.
+    pub(crate) fn drop_every_copy_of_removed_device(&self) -> Result<usize, SdkError> {
+        let settings = self.outbox_settings();
+        let now = self.stamp_seconds();
+        Ok(self.database.transaction(|transaction| {
+            outbox::drop_every_copy_in(transaction, &settings, DropReason::Revoked, now)
+        })?)
+    }
+}

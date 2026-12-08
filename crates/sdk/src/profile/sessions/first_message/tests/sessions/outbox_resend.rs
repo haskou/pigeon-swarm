@@ -55,7 +55,7 @@ pub(super) fn card_at(bob: &Party, index: u8) -> ContactCard {
 }
 
 /// The conversation `owner` holds with `peer`, newest first.
-fn texts_of(owner: &Party, peer: &Party) -> Vec<(String, Direction)> {
+pub(super) fn texts_of(owner: &Party, peer: &Party) -> Vec<(String, Direction)> {
     owner
         .profile
         .history_page(&peer.account_id(), None, 100)

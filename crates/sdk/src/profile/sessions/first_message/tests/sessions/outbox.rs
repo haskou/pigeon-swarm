@@ -434,8 +434,11 @@ async fn a_queued_copy_survives_a_restart_and_is_the_head_after_it() {
     assert!(alice.profile.queues_account(&bob.account_id()).unwrap());
 }
 
+// The profile seals nothing for a record whose confirmation fails. The messenger keeps the text
+// of such a send as a pending row and seals it once the keys arrive (`keepable` in
+// `messenger/send/pending.rs`; the keep and the seal are pinned in `pending.rs` of this folder).
 #[tokio::test]
-async fn an_unconfirmed_record_whose_confirmation_fails_queues_nothing_and_stays_unconfirmed() {
+async fn an_unconfirmed_record_whose_confirmation_fails_seals_nothing_and_stays_unconfirmed() {
     let (alice, bob) = bob_bound_alices_first_message().await;
     let before = bob.row_for(&alice).unwrap();
     let (peer, device_id) = (alice.account_id(), alice.account.device_id());

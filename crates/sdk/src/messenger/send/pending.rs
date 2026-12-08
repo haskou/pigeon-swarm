@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The text kept until its keys arrive (ADR 0021 section 2.6.2, "Pending"): which send failures
+//! keep it, the order of a device's texts, and the pass of [`Messenger::resend_queued`] that seals
+//! a kept text once a node serves its keys.
+//!
+//! A send keeps a text when it could seal nothing for a device and the cause is the wire
+//! ([`keepable`]); it never keeps a text whose failure says the text could never go (a record that
+//! does not verify, a device that is not active, a full outbox). The pass applies
+//! `pigeon_core::outbox::pending::verdict` to each kept text before any node is asked, then seals
+//! each text that may move by the route of a fresh send of its device: the copy is queued under
+//! the id of the kept text, in the transaction of its session row, which deletes the kept text.
+//! A text that cannot be sealed now stays kept, and no later text of its device moves before it.
+//!
+//! The text of a kept message is read for one message at a time and dropped with it.
+
+use std::slice;
+
+use pigeon_core::outbox::{
+    MessageId as CoreMessageId,
+    pending::{Gate, Holder, PendingFacts, PendingVerdict, Text, verdict},
+    state::{Admission, DeliveryState as CoreState, DropReason, Trigger},
+};
+use pigeon_crypto::{
+    account::AccountId, identity_records::device_list::RemoteDevice,
+    session::record::SessionRecordAddress,
+};
+
+use super::{
+    CardNodes, Content, Delivery, QueuedCopyRef, SendReport, Target,
+    copies::MessageId,
+    report::ResendReport,
+    reseal::ResealPass,
+    routes::{CopyTrail, Routed},
+};
+use crate::{
+    contact_card::ContactCard,
+    directory::DirectoryClient,
+    error::SdkError,
+    identifiers::DeviceId as SdkDeviceId,
+    mailbox_vault::MailboxVault as _,
+    messenger::{Messenger, Receiver, timestamp_ms},
+    port::{DirectoryConnector, DirectoryNode, NodeConnector},
+    profile::{Keep, KeptCopy, Recipients},
+};
+
+/// Whether a send that failed with `error` before it committed anything for a device may keep its
+/// text for later: only a failure of the wire (no node answered, a fetch failed) or a record of
+/// the session that no fetched list confirmed yet. A failure that says the text can never go to
+/// this device, or that the profile cannot take it, is the error of the send.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(super) fn keepable(error: &SdkError) -> bool {
+    match error {
+        SdkError::Transport(_) | SdkError::SessionNotConfirmed => true,
+        SdkError::Core(_)
+        | SdkError::Contact(_)
+        | SdkError::Crypto(_)
+        | SdkError::Registration(_)
+        | SdkError::RegistrationRefused
+        | SdkError::NoNodeAddress
+        | SdkError::EveryReachableNodeIsACardNode
+        | SdkError::IntroNodeLacksKeys
+        | SdkError::ReceiverOfAnotherProfile
+        | SdkError::CopyExpired
+        | SdkError::ClockUnusable
+        | SdkError::PeerRecord(_)
+        | SdkError::OwnRecordInvalid(_)
+        | SdkError::PeerEquivocation { .. }
+        | SdkError::PeerBundle(_)
+        | SdkError::Store(_)
+        | SdkError::OwnRecordsNotPublished
+        | SdkError::OutboxFull(_)
+        | SdkError::HistoryWrite(_)
+        | SdkError::SeedAlreadyDisplayed(_)
+        | SdkError::SeedConfirmation(_)
+        | SdkError::OwnKeyStandby
+        | SdkError::SeedUnreadable
+        | SdkError::OwnDeviceRemoved
+        | SdkError::ServedListOfAnotherAccount
+        | SdkError::OwnListAsContactList
+        | SdkError::ObservationOfAnotherAccount
+        | SdkError::NotServedBack
+        | SdkError::PollIntervalBelowFloor { .. }
+        | SdkError::NothingReceived
+        | SdkError::OwnMailboxPageFull
+        | SdkError::Linking(_)
+        | SdkError::GrantNotSent(_)
+        | SdkError::VerifiedIdentityChanged
+        | SdkError::CustodyLedgerMalformed
+        | SdkError::ProfileRefused(_)
+        | SdkError::ProfileStale
+        | SdkError::ProfileAccountUnknown
+        | SdkError::ProfileNotAContact
+        | SdkError::UnknownContact => false,
+    }
+}
+
+/// A kept text the local rules let move now.
+pub(super) struct DuePending {
+    address: SessionRecordAddress,
+    id: CoreMessageId,
+    history_index: u64,
+    enqueued_at: u64,
+}
+
+impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
+    /// Refuses the send or the drain of a removed device and, in the same call, drops every kept
+    /// text, queued copy and copy awaiting its acknowledgement of the profile as `Revoked`, in one
+    /// transaction: a removed device can never send them. The history rows stay. A wipe that
+    /// fails leaves the rows for the next call, and the refusal stands.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`], and the errors of reading the observed set.
+    pub(super) fn refuse_when_removed_dropping(&self) -> Result<(), SdkError> {
+        match self.profile.refuse_when_removed() {
+            Ok(_) => Ok(()),
+            Err(SdkError::OwnDeviceRemoved) => {
+                if let Err(error) = self.profile.drop_every_copy_of_removed_device() {
+                    tracing::warn!(%error, "the copies of a removed device were not dropped");
+                }
+                Err(SdkError::OwnDeviceRemoved)
+            }
+            Err(other) => Err(other),
+        }
+    }
+
+    /// The end of a send of a text that failed with `error` before any device was routed (the
+    /// account could not be resolved, or its list not fetched): keeps the text for every active
+    /// device of the stored contact of the card and reports each as [`Delivery::Queued`], or
+    /// returns `error` when nothing may be kept ([`keepable`], a text only, a stored contact
+    /// of the card, an open send gate).
+    ///
+    /// # Errors
+    /// `error`; [`SdkError::OutboxFull`] and [`SdkError::HistoryWrite`] for a keep a cap
+    /// refuses; [`SdkError::Store`].
+    pub(super) fn keep_after_step_one(
+        &self,
+        card: &ContactCard,
+        network: &pigeon_proto::identity_records::NetworkId,
+        content: &Content<'_>,
+        error: SdkError,
+    ) -> Result<SendReport, SdkError> {
+        let Content::Text { text, row } = content else {
+            return Err(error);
+        };
+        if !keepable(&error) {
+            return Err(error);
+        }
+        let Some(peer) = self.profile.held_contact_account_crypto(card)? else {
+            return Err(error);
+        };
+        let keep = Keep {
+            text,
+            row,
+            network: network.as_bytes(),
+        };
+        let Some(kept) = self
+            .profile
+            .keep_pending(&peer, &Recipients::Every, &keep)?
+        else {
+            return Err(error);
+        };
+        Ok(Self::report_of_kept(kept))
+    }
+
+    /// The report of a send that kept its text for every device in `kept`.
+    fn report_of_kept(kept: Vec<KeptCopy>) -> SendReport {
+        let copies = kept
+            .iter()
+            .map(|copy| QueuedCopyRef {
+                device: SdkDeviceId::from_crypto(copy.device),
+                id: MessageId::from_core(copy.id),
+            })
+            .collect();
+        let devices = kept
+            .into_iter()
+            .map(|copy| (copy.device, Delivery::Queued))
+            .collect();
+        SendReport::new(devices, copies, false)
+    }
+
+    /// The route of one device of a send of a text, in the order of the device's texts: a text
+    /// kept for the device goes first (the pass below moves it on the answer this send already
+    /// has), and a text that finds one still kept is kept behind it. A route that fails before
+    /// anything is committed keeps the text for this device when the failure is [`keepable`].
+    pub(super) async fn route_in_order<N: DirectoryNode>(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        directory: &mut DirectoryClient<N>,
+        nodes: &CardNodes<'_>,
+        target: &Target<'_>,
+    ) -> Routed {
+        if !matches!(target.content, Content::Text { .. }) {
+            return self.route(inbox, directory, nodes, target).await;
+        }
+        let device = match self.active_holder(target) {
+            Ok(device) => device,
+            Err(error) => return Routed::failed(error),
+        };
+        match self
+            .move_kept_ahead(inbox, directory, nodes, target, &device)
+            .await
+        {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Some(kept) = self.keep_for_device(target, &device) {
+                    return kept;
+                }
+            }
+            Err(error) => return Routed::failed(error),
+        }
+        let routed = self.route(inbox, directory, nodes, target).await;
+        let failed = match (&routed.delivery, routed.copy) {
+            (Delivery::Failed(error), None) => keepable(error),
+            _ => false,
+        };
+        if failed && let Some(kept) = self.keep_for_device(target, &device) {
+            return kept;
+        }
+        routed
+    }
+
+    /// The text of `target` kept for `device`, reported as a queued copy; `None` when nothing may
+    /// be kept (the send gate is not open), and the failed result of a keep a cap refuses.
+    fn keep_for_device(&self, target: &Target<'_>, device: &RemoteDevice) -> Option<Routed> {
+        let Content::Text { text, row } = &target.content else {
+            return None;
+        };
+        let keep = Keep {
+            text,
+            row,
+            network: target.network.as_bytes(),
+        };
+        match self
+            .profile
+            .keep_pending(target.peer, &Recipients::One(device), &keep)
+        {
+            Ok(Some(kept)) => kept.first().map(|copy| Routed {
+                delivery: Delivery::Queued,
+                copy: Some(MessageId::from_core(copy.id)),
+            }),
+            Ok(None) => None,
+            Err(error) => Some(Routed::failed(error)),
+        }
+    }
+
+    /// Moves the texts kept for `device` that may move now, then says whether any is still kept:
+    /// a text of the same device must not be sealed before them.
+    async fn move_kept_ahead<N: DirectoryNode>(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        directory: &mut DirectoryClient<N>,
+        nodes: &CardNodes<'_>,
+        target: &Target<'_>,
+        device: &RemoteDevice,
+    ) -> Result<bool, SdkError> {
+        let address = SessionRecordAddress::of(device)?;
+        if self.profile.pending_copies(&address)?.is_empty() {
+            return Ok(false);
+        }
+        let mut report = ResendReport::default();
+        let due = self.settle_pending(target.peer, slice::from_ref(device), &mut report)?;
+        let mut pass = ResealPass {
+            directory,
+            nodes,
+            network: target.network,
+        };
+        self.move_pending(inbox, &mut pass, device, &due, &mut report)
+            .await?;
+        Ok(!self.profile.pending_copies(&address)?.is_empty())
+    }
+
+    /// Applies the local rules of a kept text to every one kept under the address of one of
+    /// `holders` (active holders of the stored contact `peer`) and ends the ones they end: a text
+    /// that is gone, a text past its age limit. Reads the profile only. Returns the texts that
+    /// may move; a text the send gate holds back stays kept and counts as still queued.
+    pub(super) fn settle_pending(
+        &self,
+        peer: &AccountId,
+        holders: &[RemoteDevice],
+        report: &mut ResendReport,
+    ) -> Result<Vec<DuePending>, SdkError> {
+        let settings = self.profile.outbox_settings();
+        let now = self.profile.outbox_now()?;
+        let gate = match self.profile.send_gate(peer) {
+            Ok(gate) if !gate.warns() => Gate::Open,
+            Ok(_) | Err(SdkError::VerifiedIdentityChanged) => Gate::Closed,
+            Err(other) => return Err(other),
+        };
+        let mut due = Vec::new();
+        for device in holders {
+            let address = SessionRecordAddress::of(device)?;
+            for copy in self.profile.pending_copies(&address)? {
+                let text = match self.profile.sent_message(peer, copy.history_index())? {
+                    Some(_) => Text::Present,
+                    None => Text::Gone,
+                };
+                let facts = PendingFacts {
+                    enqueued_at: copy.enqueued_at(),
+                    now,
+                    holder: Holder::Active,
+                    text,
+                    gate,
+                };
+                match verdict(&settings, &facts) {
+                    PendingVerdict::Move => due.push(DuePending {
+                        address: address.clone(),
+                        id: *copy.id(),
+                        history_index: copy.history_index(),
+                        enqueued_at: copy.enqueued_at(),
+                    }),
+                    PendingVerdict::Expire => {
+                        self.profile
+                            .end_queued_copy(device, copy.id(), Trigger::AgeLimit)?;
+                        report.failed += 1;
+                    }
+                    PendingVerdict::Drop(reason) => {
+                        self.drop_copy(device, copy.id(), reason, report)?;
+                    }
+                    PendingVerdict::Stay => report.still_queued += 1,
+                }
+            }
+        }
+        Ok(due)
+    }
+
+    /// Seals, once each and in order, the texts of `due` kept under the address of `device`, over
+    /// the route of a fresh send, queuing each as a copy in the transaction of its session row.
+    /// The caller sends the copies the seal queued behind older ones with the rest of the queue
+    /// of the device.
+    ///
+    /// A text that cannot be sealed now (no node answered, a record not confirmed, a cap of the
+    /// queue is full) stays kept, the address waits, and the texts behind it stay kept too.
+    /// Returns whether that happened: the flush of the address that follows would clear the
+    /// wait, so the caller skips it.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`] and the errors of the store the profile cannot read.
+    pub(super) async fn move_pending<N: DirectoryNode>(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        pass: &mut ResealPass<'_, N>,
+        device: &RemoteDevice,
+        due: &[DuePending],
+        report: &mut ResendReport,
+    ) -> Result<bool, SdkError> {
+        let ResealPass {
+            directory,
+            nodes,
+            network,
+        } = pass;
+        let address = SessionRecordAddress::of(device)?;
+        let peer = device.account_id();
+        let mine: Vec<&DuePending> = due.iter().filter(|copy| copy.address == address).collect();
+        for (done, copy) in mine.iter().enumerate() {
+            if self.profile.queue_state(&address, &copy.id)? != Some(CoreState::Pending) {
+                continue;
+            }
+            // Before any fetch or seal: the awaiting caps are names only.
+            let room = self.profile.check_outbox_room(device, Admission::Kept);
+            let stays = match room {
+                Ok(()) => {
+                    let Some(message) = self.profile.sent_message(peer, copy.history_index)? else {
+                        self.drop_copy(device, &copy.id, DropReason::HistoryGone, report)?;
+                        continue;
+                    };
+                    let sent_ms = message.time_ms();
+                    let text = message.into_text();
+                    let target = Target {
+                        peer,
+                        device_id: device.device_id(),
+                        network,
+                        content: Content::Kept {
+                            text: text.as_slice(),
+                            id: copy.id,
+                            history_index: copy.history_index,
+                            enqueued_at: copy.enqueued_at,
+                            sent_ms,
+                        },
+                    };
+                    let mut trail = CopyTrail::default();
+                    let moved = self
+                        .route_device(inbox, directory, nodes, &target, &mut trail)
+                        .await;
+                    self.count_moved(&address, copy, &moved, report)?
+                }
+                Err(SdkError::OutboxFull(_)) => true,
+                Err(other) => return Err(other),
+            };
+            if stays {
+                report.still_queued += mine.iter().skip(done).count();
+                self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// What one move of a kept text came to, in the counts of the report. Returns whether the
+    /// text is still kept: nothing was committed for it, whatever the route said. A text the
+    /// seal queued is the flush's, which sends it and counts the address when it stays.
+    fn count_moved(
+        &self,
+        address: &SessionRecordAddress,
+        copy: &DuePending,
+        moved: &Result<Delivery, SdkError>,
+        report: &mut ResendReport,
+    ) -> Result<bool, SdkError> {
+        match moved {
+            Ok(Delivery::Put | Delivery::Intro) => {
+                report.sent += 1;
+                return Ok(false);
+            }
+            Ok(Delivery::Unreachable(_)) => {
+                report.failed += 1;
+                return Ok(false);
+            }
+            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+            Ok(Delivery::Queued | Delivery::Failed(_)) | Err(_) => {}
+        }
+        Ok(self.profile.queue_state(address, &copy.id)? == Some(CoreState::Pending))
+    }
+}
+
+#[cfg(test)]
+mod tests;

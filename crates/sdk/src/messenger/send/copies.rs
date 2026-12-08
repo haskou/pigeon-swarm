@@ -104,9 +104,14 @@ pub enum DroppedReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the five states of a copy (queued, sent, acknowledged, failed, dropped), which a chat screen words one by one"
+    reason = "the six states of a copy (pending, queued, sent, acknowledged, failed, dropped), which a chat screen words one by one"
 )]
 pub enum DeliveryState {
+    /// Kept for a device whose keys have not arrived: nothing is sealed yet, and the text waits in
+    /// the local history. It is sealed and queued once a node serves the keys, and ends as
+    /// `Failed(Expired)` at the age limit, or as `Dropped` when the device, the contact or the
+    /// text is gone.
+    Pending,
     /// Sealed and stored, not yet taken by a node: it is sent again, also after
     /// a restart.
     Queued,
@@ -124,6 +129,7 @@ pub enum DeliveryState {
 impl DeliveryState {
     pub(crate) const fn from_core(state: CoreState) -> Self {
         match state {
+            CoreState::Pending => Self::Pending,
             CoreState::Queued(_) => Self::Queued,
             CoreState::Sent | CoreState::AwaitingAck(_) => Self::Sent,
             CoreState::Acknowledged => Self::Acknowledged,

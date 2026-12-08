@@ -94,7 +94,7 @@ impl TerminalRecord {
 #[deny(clippy::wildcard_enum_match_arm)]
 const fn state_bytes(state: DeliveryState) -> Option<(u8, u8)> {
     match state {
-        DeliveryState::Queued(_) | DeliveryState::AwaitingAck(_) => None,
+        DeliveryState::Pending | DeliveryState::Queued(_) | DeliveryState::AwaitingAck(_) => None,
         DeliveryState::Sent => Some((STATE_SENT, 0)),
         DeliveryState::Acknowledged => Some((STATE_ACKNOWLEDGED, 0)),
         DeliveryState::Failed(FailureReason::Expired) => Some((STATE_FAILED, 1)),

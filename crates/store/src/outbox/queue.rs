@@ -5,6 +5,8 @@
 //! ratchet step and the copy commit together or not at all; it checks the caps
 //! of its admission again there, and a refusal rolls the transaction back. An
 //! acknowledgement copy takes only the acknowledgement share of the total cap.
+//! A text sealed from its pending row ([`Admission::Kept`]) takes the place of that row: it
+//! adds no count, and its caps are the awaiting caps and the byte cap.
 //! [`check_room`] is the cheap check before the seal: names only, and for a
 //! message copy the awaiting caps too. Each copy gets the next sequence of its
 //! address, and [`head_of_line`] reads the one with the lowest sequence, never
@@ -15,8 +17,9 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::outbox::{
+    attempt::Attempt,
     settings::OutboxSettings,
-    state::{Admission, Trigger, transition},
+    state::{Admission, DeliveryState, TransitionRefused, Trigger, transition},
 };
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::SessionRecordAddress;
@@ -24,10 +27,10 @@ use pigeon_crypto::session::record::StoredAddressKey;
 
 use super::address_rows::{AddressRows, read_address_rows};
 use super::copy::QueuedCopy;
-use super::held::state_of;
+use super::held::{Held, held_copy};
 use super::names::{
-    AWAITING_PREFIX, NameRange, QUEUED_PREFIX, awaiting_account_part, queued_account_part,
-    queued_name,
+    AWAITING_PREFIX, NameRange, PENDING_PREFIX, QUEUED_PREFIX, awaiting_account_part,
+    pending_account_part, queued_account_part, queued_name,
 };
 use super::room::{check_acknowledgement_share, check_awaiting, check_bytes, check_counts};
 use crate::database::{Database, RawRecords, Transaction};
@@ -49,12 +52,20 @@ pub fn check_room(
     address: &SessionRecordAddress,
     admission: Admission,
 ) -> Result<(), StoreError> {
-    let names = RawRecords::names_with_prefix(database, QUEUED_PREFIX)?;
+    let names = counted_names(database)?;
     check_admission(database, &names, settings, address, admission)
 }
 
+/// Every name that holds a place in the queue: the queued range and the pending range.
+pub(super) fn counted_names(reader: &impl RawRecords) -> Result<Vec<String>, StoreError> {
+    let mut names = reader.names_with_prefix(QUEUED_PREFIX)?;
+    names.extend(reader.names_with_prefix(PENDING_PREFIX)?);
+    Ok(names)
+}
+
 /// The count caps of a copy admitted as `admission`, on `names`, every name of
-/// the queued range read by `reader`.
+/// the queued range and of the pending range read by `reader`. A kept copy replaces the pending
+/// text that already holds its place, so it meets no count cap.
 #[deny(clippy::wildcard_enum_match_arm)]
 fn check_admission(
     reader: &impl RawRecords,
@@ -63,11 +74,17 @@ fn check_admission(
     address: &SessionRecordAddress,
     admission: Admission,
 ) -> Result<(), StoreError> {
-    check_counts(names, address, settings)?;
+    match admission {
+        Admission::Kept => {}
+        Admission::Message
+        | Admission::Control
+        | Admission::Acknowledgement
+        | Admission::Continuation => check_counts(names, address, settings)?,
+    }
     match admission {
         Admission::Control | Admission::Continuation => Ok(()),
         Admission::Acknowledgement => check_acknowledgement_share(names, settings),
-        Admission::Message => {
+        Admission::Message | Admission::Kept => {
             let awaiting = reader.names_with_prefix(AWAITING_PREFIX)?;
             check_awaiting(&awaiting, address, settings)
         }
@@ -87,10 +104,17 @@ fn check_admission(
 /// refusal returns an error the caller propagates, which rolls the transaction
 /// back (no copy, no moved ratchet).
 ///
+/// [`Admission::Kept`] is the one move of a pending text to a queued copy: the copy carries
+/// the id, the history index and the enqueue time of a pending row of `address`, which is deleted
+/// in the same transaction, and takes the next sequence. A fresh copy never takes the id of a
+/// pending text.
+///
 /// # Errors
-/// [`OutboxError::CopyInvalid`] for a pair `admission` does not admit;
-/// [`OutboxError::Transition`] when a queued copy, an awaiting record or a
-/// finished record has the id; [`OutboxError::OutboxFull`];
+/// [`OutboxError::CopyInvalid`] for a pair `admission` does not admit, and for a kept copy whose
+/// id is not pending under `address` or whose history index or enqueue time is not the pending
+/// row's;
+/// [`OutboxError::Transition`] when a queued copy, a pending text, an awaiting record or a
+/// finished record has the id of a copy that is not kept; [`OutboxError::OutboxFull`];
 /// [`OutboxError::SequenceExhausted`] when the address already holds a copy at
 /// `u64::MAX`; [`OutboxError::RecordMalformed`] for a queued value, an awaiting
 /// record or a finished record of that id that does not read;
@@ -106,8 +130,39 @@ pub fn enqueue_in(
         return Err(OutboxError::CopyInvalid.into());
     }
     let rows = read_address_rows(transaction, address)?;
-    let existing = state_of(transaction, &rows, address, copy.id())?;
-    transition(existing, Trigger::Sealed(copy.attempt().kind())).map_err(OutboxError::from)?;
+    let held = held_copy(transaction, &rows, address, copy.id())?;
+    let sealed = Trigger::Sealed(copy.attempt().kind());
+    match (admission, held) {
+        (
+            Admission::Kept,
+            Some(Held::Pending {
+                name,
+                copy: pending,
+            }),
+        ) => {
+            transition(Some(DeliveryState::Pending), sealed).map_err(OutboxError::from)?;
+            let carried = Attempt::First {
+                history_index: pending.history_index(),
+            };
+            if copy.attempt() != carried || copy.enqueued_at() != pending.enqueued_at() {
+                return Err(OutboxError::CopyInvalid.into());
+            }
+            RawRecords::delete(transaction, &name)?;
+        }
+        (Admission::Kept, _) => return Err(OutboxError::CopyInvalid.into()),
+        (_, Some(Held::Pending { .. })) => {
+            let from = Some(DeliveryState::Pending);
+            return Err(OutboxError::from(TransitionRefused {
+                from,
+                trigger: sealed,
+            })
+            .into());
+        }
+        (_, held) => {
+            let existing = held.as_ref().map(Held::state);
+            transition(existing, sealed).map_err(OutboxError::from)?;
+        }
+    }
     put_queued(transaction, settings, address, &rows, copy, admission)
 }
 
@@ -123,17 +178,26 @@ pub(super) fn put_queued(
     copy: &QueuedCopy,
     admission: Admission,
 ) -> Result<(), StoreError> {
-    let names = RawRecords::names_with_prefix(transaction, QUEUED_PREFIX)?;
+    let names = counted_names(transaction)?;
     check_admission(transaction, &names, settings, address, admission)?;
     let sequence = rows.next_sequence()?;
     let value = copy.encode_at(sequence);
-    let range = NameRange::all_queued();
-    let queued_bytes = RawRecords::sum_value_lengths(transaction, &range.first, &range.end)?;
-    check_bytes(queued_bytes, value.len(), settings)?;
+    check_bytes(counted_bytes(transaction)?, value.len(), settings)?;
     RawRecords::put(
         transaction,
         &queued_name(address, sequence, copy.id()),
         &value,
+    )
+}
+
+/// The stored value lengths of every queued copy and pending text: what the byte cap counts.
+pub(super) fn counted_bytes(reader: &impl RawRecords) -> Result<u64, StoreError> {
+    let queued = NameRange::all_queued();
+    let pending = NameRange::all_pending();
+    Ok(
+        RawRecords::sum_value_lengths(reader, &queued.first, &queued.end)?.saturating_add(
+            RawRecords::sum_value_lengths(reader, &pending.first, &pending.end)?,
+        ),
     )
 }
 
@@ -182,11 +246,12 @@ pub fn head_of_line(
     })
 }
 
-/// The accounts that have at least one queued row or copy awaiting its acknowledgement, from
-/// the names alone, so
+/// The accounts that have at least one queued row, pending text or copy awaiting its
+/// acknowledgement, from the names alone, so
 /// the drain starts from the contacts and no target is read from a name.
 pub struct QueuedAccounts {
     queued: BTreeSet<String>,
+    pending: BTreeSet<String>,
     awaiting: BTreeSet<String>,
     /// The rows deleted because their name does not start with a canonical
     /// account.
@@ -194,11 +259,11 @@ pub struct QueuedAccounts {
 }
 
 impl QueuedAccounts {
-    /// Whether any queued row or awaiting copy belongs to `account`.
+    /// Whether any queued row, pending text or awaiting copy belongs to `account`.
     #[must_use]
     pub fn holds_account(&self, account: &AccountId) -> bool {
         let part = StoredAddressKey::account_part_of(account);
-        self.queued.contains(&part) || self.awaiting.contains(&part)
+        self.queued.contains(&part) || self.pending.contains(&part) || self.awaiting.contains(&part)
     }
 
     /// Whether any queued row, a copy that a node has not taken, belongs to `account`.
@@ -208,27 +273,33 @@ impl QueuedAccounts {
             .contains(&StoredAddressKey::account_part_of(account))
     }
 
-    /// How many accounts hold a queued row or an awaiting copy.
+    /// How many accounts hold a queued row, a pending text or an awaiting copy.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.queued.union(&self.awaiting).count()
+        self.queued
+            .iter()
+            .chain(&self.pending)
+            .chain(&self.awaiting)
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
-    /// Whether no account holds a queued row or an awaiting copy.
+    /// Whether no account holds a queued row, a pending text or an awaiting copy.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.queued.is_empty() && self.awaiting.is_empty()
+        self.queued.is_empty() && self.pending.is_empty() && self.awaiting.is_empty()
     }
 }
 
-/// Reads which accounts have queued rows or copies awaiting their acknowledgement, and deletes
-/// the rows whose name cannot belong to any account: a drain starts from the contacts and must
-/// look at an account whose copies all wait for an acknowledgement.
+/// Reads which accounts have queued rows, pending texts or copies awaiting their acknowledgement,
+/// and deletes the rows whose name cannot belong to any account: a drain starts from the contacts
+/// and must look at an account whose copies all wait for an acknowledgement.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
 pub fn queued_accounts(database: &Database) -> Result<QueuedAccounts, StoreError> {
     let mut queued = BTreeSet::new();
+    let mut pending = BTreeSet::new();
     let mut awaiting = BTreeSet::new();
     let mut malformed = Vec::new();
     for (prefix, account_part, accounts) in [
@@ -237,6 +308,7 @@ pub fn queued_accounts(database: &Database) -> Result<QueuedAccounts, StoreError
             queued_account_part as fn(&str) -> Option<&str>,
             &mut queued,
         ),
+        (PENDING_PREFIX, pending_account_part, &mut pending),
         (AWAITING_PREFIX, awaiting_account_part, &mut awaiting),
     ] {
         for name in RawRecords::names_with_prefix(database, prefix)? {
@@ -251,6 +323,7 @@ pub fn queued_accounts(database: &Database) -> Result<QueuedAccounts, StoreError
     delete_names(database, &malformed)?;
     Ok(QueuedAccounts {
         queued,
+        pending,
         awaiting,
         malformed_deleted: malformed.len(),
     })

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The range drops of the outbox: a revocation, a holder that changed, a contact that is gone, a
-//! sealed account, the age limit and a history that was deleted.
+//! sealed account, a device of this profile that was removed, the age limit and a history that was
+//! deleted.
 //!
-//! A drop covers both families that hold a copy that is not finished: the queued rows and the
-//! copies awaiting their acknowledgement. It lists the names of its range, deletes the range and
-//! writes one finished record per canonical name; a name that is not canonical is deleted with
-//! no record. A drop removes the blob in the same transaction, so the ciphertext of a revoked
+//! A drop covers the three families that hold a copy that is not finished: the pending texts, the
+//! queued rows and the copies awaiting their acknowledgement. It lists the names of its range,
+//! deletes the range and writes one finished record per canonical name; a name that is not
+//! canonical is deleted with no record. A drop removes the blob in the same transaction, so the ciphertext of a revoked
 //! device is not kept at rest, and a full outbox never blocks a drop. A history that was deleted
 //! drops the copies that carry a text of it and keeps the control copies, which hold none.
 
@@ -19,14 +20,16 @@ use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefi
 
 use super::ending::{ending_of, write_terminal};
 use super::names::{
-    NameRange, awaiting_identity, canonical_awaiting, canonical_queued, queued_identity,
+    NameRange, awaiting_identity, canonical_awaiting, canonical_pending, canonical_queued,
+    pending_identity, queued_identity,
 };
 use super::pruning::prune_over_cap;
 use crate::database::{RawRecords, Transaction};
 use crate::error::StoreError;
 
-/// The two ranges a drop covers for one address, key or account.
+/// The three ranges a drop covers for one address, key or account, or for the whole profile.
 struct DropRanges {
+    pending: NameRange,
     queued: NameRange,
     awaiting: NameRange,
 }
@@ -34,6 +37,7 @@ struct DropRanges {
 impl DropRanges {
     fn of_address(address: &SessionRecordAddress) -> Self {
         Self {
+            pending: NameRange::pending_address(address),
             queued: NameRange::queued_address(address),
             awaiting: NameRange::awaiting_address(address),
         }
@@ -41,6 +45,7 @@ impl DropRanges {
 
     fn of_key(prefix: &SessionRecordKeyPrefix) -> Self {
         Self {
+            pending: NameRange::pending_key(prefix),
             queued: NameRange::queued_key(prefix),
             awaiting: NameRange::awaiting_key(prefix),
         }
@@ -48,14 +53,23 @@ impl DropRanges {
 
     fn of_account(account: &AccountId) -> Self {
         Self {
+            pending: NameRange::pending_account(account),
             queued: NameRange::queued_account(account),
             awaiting: NameRange::awaiting_of_account(account),
         }
     }
+
+    fn of_profile() -> Self {
+        Self {
+            pending: NameRange::all_pending(),
+            queued: NameRange::all_queued(),
+            awaiting: NameRange::all_awaiting(),
+        }
+    }
 }
 
-/// Drops every queued copy and every copy awaiting its acknowledgement of exactly `address`, for
-/// `reason`, in the caller's transaction. Returns how many rows were removed.
+/// Drops every pending text, queued copy and copy awaiting its acknowledgement of exactly
+/// `address`, for `reason`, in the caller's transaction. Returns how many rows were removed.
 ///
 /// # Errors
 /// As [`super::finish_in`], for the trigger of `reason`.
@@ -75,9 +89,9 @@ pub fn drop_address_in(
     )
 }
 
-/// Drops every queued copy and every copy awaiting its acknowledgement of one device key under
-/// any device id (one key can hold rows under two ids), for `reason`: the revocation of a key.
-/// Returns how many rows were removed.
+/// Drops every pending text, queued copy and copy awaiting its acknowledgement of one device key
+/// under any device id (one key can hold rows under two ids), for `reason`: the revocation of a
+/// key. Returns how many rows were removed.
 ///
 /// # Errors
 /// As [`drop_address_in`].
@@ -97,7 +111,7 @@ pub fn drop_key_in(
     )
 }
 
-/// Drops every queued copy and every copy awaiting its acknowledgement of every device of
+/// Drops every pending text, queued copy and copy awaiting its acknowledgement of every device of
 /// `account`, for `reason`, in the caller's transaction, which it never opens: the store side of
 /// a seal and of a contact that is gone. Returns how many rows were removed.
 ///
@@ -119,15 +133,16 @@ pub fn drop_queued_for_account(
     )
 }
 
-/// Drops, for `reason`, every copy of `account` that awaits its acknowledgement under an address
-/// that is not in `kept`: the device ids the stored contact holds today, each with its active
-/// key. A copy under another address was sent to a key that no longer holds its id, and a copy
-/// awaiting its acknowledgement is never sent to a new holder. Names are compared with the text
-/// of the kept addresses, never turned into a send target. Returns how many were removed.
+/// Drops, for `reason`, every pending text and every copy of `account` that awaits its
+/// acknowledgement under an address that is not in `kept`: the device ids the stored contact
+/// holds today, each with its active key. A copy under another address was kept or sent for a key
+/// that no longer holds its id, and neither is ever sent to a new holder. Names are compared with
+/// the text of the kept addresses, never turned into a send target. Returns how many were
+/// removed.
 ///
 /// # Errors
 /// As [`drop_address_in`].
-pub fn drop_awaiting_outside_in(
+pub fn drop_outside_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     account: &AccountId,
@@ -136,24 +151,58 @@ pub fn drop_awaiting_outside_in(
     now: u64,
 ) -> Result<usize, StoreError> {
     let ending = ending_of(Trigger::Dropped(reason))?;
-    let range = NameRange::awaiting_of_account(account);
     let mut removed = 0;
-    for name in RawRecords::names_with_prefix(transaction, &range.first)? {
-        let finished = match awaiting_identity(&name) {
-            Some(identity) if kept.iter().any(|keep| keep.as_str() == identity.address) => {
-                continue;
+    for (range, identity_of) in [
+        (
+            NameRange::pending_account(account),
+            (|name| {
+                pending_identity(name)
+                    .map(|identity| (identity.address, identity.terminal_name, identity.id))
+            }) as fn(&str) -> Option<(String, String, MessageId)>,
+        ),
+        (NameRange::awaiting_of_account(account), |name| {
+            awaiting_identity(name)
+                .map(|identity| (identity.address, identity.terminal_name, identity.id))
+        }),
+    ] {
+        for name in RawRecords::names_with_prefix(transaction, &range.first)? {
+            let finished = match identity_of(&name) {
+                Some((address, _, _)) if kept.iter().any(|keep| keep.as_str() == address) => {
+                    continue;
+                }
+                Some((_, terminal_name, id)) => Some((terminal_name, id)),
+                None => None,
+            };
+            RawRecords::delete(transaction, &name)?;
+            removed += 1;
+            if let Some((terminal_name, id)) = finished {
+                write_terminal(transaction, &terminal_name, &id, ending, now)?;
             }
-            Some(identity) => Some((identity.terminal_name, identity.id)),
-            None => None,
-        };
-        RawRecords::delete(transaction, &name)?;
-        removed += 1;
-        if let Some((terminal_name, id)) = finished {
-            write_terminal(transaction, &terminal_name, &id, ending, now)?;
         }
     }
     prune_over_cap(transaction, settings, now)?;
     Ok(removed)
+}
+
+/// Drops every pending text, queued copy and copy awaiting its acknowledgement of the profile,
+/// for `reason`, in the caller's transaction: the device of this profile was removed from its
+/// account, so none of them can ever be sent. Returns how many rows were removed.
+///
+/// # Errors
+/// As [`drop_address_in`].
+pub fn drop_every_copy_in(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    reason: DropReason,
+    now: u64,
+) -> Result<usize, StoreError> {
+    drop_ranges(
+        transaction,
+        settings,
+        &DropRanges::of_profile(),
+        reason,
+        now,
+    )
 }
 
 /// Ends as `Failed(Expired)` every queued copy of every device of `account`
@@ -197,10 +246,10 @@ pub fn expire_account_in(
 }
 
 /// Drops every copy of `account` that carries a text of its history, at `now`, as
-/// `Dropped(HistoryGone)`: a queued text copy (first seal or re-seal) and every copy awaiting its
-/// acknowledgement. A control copy holds no text and stays. Run by the deletion of the
-/// conversation in its own transaction, so a history index that restarts at 0 is never read
-/// under a live copy of another message.
+/// `Dropped(HistoryGone)`: a pending text, a queued text copy (first seal or re-seal) and every
+/// copy awaiting its acknowledgement. A control copy holds no text and stays. Run by the
+/// deletion of the conversation in its own transaction, so a history index that restarts at 0 is
+/// never read under a live copy of another message.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
@@ -211,6 +260,21 @@ pub fn drop_history_gone_in(
     now: u64,
 ) -> Result<(), StoreError> {
     let trigger = Trigger::Dropped(DropReason::HistoryGone);
+    let pending = NameRange::pending_account(account);
+    for (name, value) in RawRecords::read_name_range(transaction, &pending.first, &pending.end)? {
+        RawRecords::delete(transaction, &name)?;
+        if let Some((identity, _)) = canonical_pending(&name, &value)
+            && let Ok(Some(state)) = transition(Some(DeliveryState::Pending), trigger)
+        {
+            write_terminal(
+                transaction,
+                &identity.terminal_name,
+                &identity.id,
+                state,
+                now,
+            )?;
+        }
+    }
     let queued = NameRange::queued_account(account);
     for (name, value) in RawRecords::read_name_range(transaction, &queued.first, &queued.end)? {
         // A row that is not canonical holds no copy any reader trusts: it goes with no record.
@@ -252,7 +316,7 @@ pub fn drop_history_gone_in(
     Ok(())
 }
 
-/// The drop of every queued name and every awaiting name in `ranges`: the trigger is checked
+/// The drop of every pending, queued and awaiting name in `ranges`: the trigger is checked
 /// first, so a reason the table does not know for a range writes nothing.
 fn drop_ranges(
     transaction: &Transaction<'_>,
@@ -262,6 +326,9 @@ fn drop_ranges(
     now: u64,
 ) -> Result<usize, StoreError> {
     let ending = ending_of(Trigger::Dropped(reason))?;
+    let pending = drop_range(transaction, &ranges.pending, now, ending, |name| {
+        pending_identity(name).map(|identity| (identity.terminal_name, identity.id))
+    })?;
     let queued = drop_range(transaction, &ranges.queued, now, ending, |name| {
         queued_identity(name).map(|identity| (identity.terminal_name, identity.id))
     })?;
@@ -269,7 +336,7 @@ fn drop_ranges(
         awaiting_identity(name).map(|identity| (identity.terminal_name, identity.id))
     })?;
     prune_over_cap(transaction, settings, now)?;
-    Ok(queued + awaiting)
+    Ok(pending + queued + awaiting)
 }
 
 /// Deletes the range and writes `ending` as the finished record of each name that `identity`

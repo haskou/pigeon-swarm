@@ -67,7 +67,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .iter()
             .map(SessionRecordAddress::of)
             .collect::<Result<Vec<_>, _>>()?;
-        report.dropped += self.profile.drop_awaiting_outside(peer, &addresses)?;
+        report.dropped += self.profile.drop_outside(peer, &addresses)?;
         let gate = match self.profile.send_gate(peer) {
             Ok(_) => Gate::Open,
             Err(SdkError::VerifiedIdentityChanged) => Gate::Closed,
@@ -125,7 +125,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// Ends the copy `id` of `device` as `Dropped` for `reason` and counts it in `report`.
-    fn drop_copy(
+    pub(super) fn drop_copy(
         &self,
         device: &RemoteDevice,
         id: &CoreMessageId,

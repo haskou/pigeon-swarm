@@ -16,6 +16,7 @@ mod drops;
 mod expiry;
 mod forward_only;
 mod history_gone;
+mod pending;
 mod pruning;
 mod queue;
 mod reseal;

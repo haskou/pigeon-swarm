@@ -13,7 +13,9 @@ use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in, finish_in};
+use pigeon_store::outbox::{
+    PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in,
+};
 
 pub(crate) const SEED_A: &[u8] =
     b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -201,4 +203,26 @@ pub(crate) fn awaiting_first(
 /// How many awaiting records the database holds.
 pub(crate) fn awaiting_rows(database: &Database) -> usize {
     database.names_with_prefix("outbox.s.v1.").unwrap().len()
+}
+
+/// How many pending rows the database holds.
+pub(crate) fn pending_rows(database: &Database) -> usize {
+    database.names_with_prefix("outbox.p.v1.").unwrap().len()
+}
+
+/// A pending text `id` written at `at` as history row `index`, sent in network `[1]`.
+pub(crate) fn pending_copy(id: MessageId, at: u64, index: u64) -> PendingCopy {
+    PendingCopy::new(id, at, index, vec![1]).unwrap()
+}
+
+/// Keeps the text `copy` for `address` in a transaction of its own.
+pub(crate) fn keep(
+    database: &Database,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    copy: PendingCopy,
+) -> Result<(), StoreError> {
+    database.transaction(|transaction| {
+        keep_pending_in(transaction, settings, &[(address.clone(), copy)])
+    })
 }

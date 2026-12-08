@@ -32,10 +32,13 @@ pub enum Delivery {
     Put,
     /// Left in the intro queue of the device.
     Intro,
-    /// Sealed and stored in the outbox, and not taken by a node yet: its `Put` failed on the
-    /// wire, no intro node answered, or an earlier copy of the device is queued ahead of it. The
-    /// outbox sends it again ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also
-    /// after a restart, and [`SendReport::copies`] names it.
+    /// Stored in the outbox, and not taken by a node yet. Either it is sealed and its `Put`
+    /// failed on the wire, no intro node answered, or an earlier copy of the device is queued
+    /// ahead of it; or it is pending until its keys arrive: the list or the bundle of the contact
+    /// could not be fetched, so the text waits under local protection and is sealed later
+    /// ([`DeliveryState::Pending`](crate::DeliveryState::Pending)). The outbox sends it again
+    /// ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also after a restart, and
+    /// [`SendReport::copies`] names it.
     Queued,
     /// No card node took the intro blob, and at least one refused it.
     Unreachable(DeviceUnreachable),

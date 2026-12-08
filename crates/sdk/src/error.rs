@@ -204,9 +204,10 @@ pub enum SdkError {
     /// message and **not confirmed** by a `DeviceList` fetch (ADR 0011 section
     /// 2.6, rules R2 to R4), and the fetch of rule R3 gave nothing that may
     /// confirm it (a list older than the one held, which teaches no
-    /// revocation). Nothing was sealed and the record is still `0x01`; the
-    /// caller keeps the message queued and sends it after a later answer.
-    /// Every kind of message, a grant-only one included, is held the same way.
+    /// revocation). Nothing was sealed and the record is still `0x01`. The
+    /// messenger keeps a text of a stored contact as a pending message and seals it after a
+    /// later answer (ADR 0021 section 2.6.2, "Pending"); any other message, a grant-only one
+    /// included, fails with this error and the caller keeps it.
     #[error("the session with this device is not confirmed yet")]
     SessionNotConfirmed,
     /// The profile holds no published `IdentityDoc` and `DeviceList` of its
@@ -304,7 +305,9 @@ pub enum SdkError {
     /// (spec section 3.2, "Verification"): a record signed by its identity key
     /// carries another post-quantum key. Nothing was sealed or sent; the send
     /// stays blocked until the user reconfirms the safety number. It carries no
-    /// digit, key or account.
+    /// digit, key or account. The same error holds back a text kept until its keys
+    /// arrive when the identity of its contact, verified or not, is marked changed
+    /// at the moment it would be sealed.
     #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
     VerifiedIdentityChanged,
     /// The custody ledger of the one-time prekeys is damaged: the stored bytes

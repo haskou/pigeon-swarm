@@ -356,7 +356,8 @@ sequenceDiagram
     S->>N: Next message: Put into the recipient's mailbox
 ```
 
-Not built yet: a resend from the CLI, a lookup other than a card file (the CLI has no username
+The CLI sends the copies that no node took again with `resend --to <card>`, and `send` does it first
+([section 5.1](#51-what-works-today-in-one-paragraph)). Not built yet: a lookup other than a card file (the CLI has no username
 command), and a conversation view in the CLI. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)); the
 SDK keeps the text of each 1:1 chat ([section 5.7](#57-local-chat-history)).
 
@@ -1152,12 +1153,15 @@ within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
 acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
 again by hand. A message request is acknowledged by nothing before the user accepts it.
-The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A message
-that could not be sealed is not queued. The
+The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
+for a stored contact that could not be sealed yet, because no node gave the keys of the contact,
+is kept in the same outbox with no text of its own (the text stays in the local history), shows as
+queued, and is sealed by the next resend that reaches a node; it is dropped when its contact, its
+device or its conversation is gone and fails as expired after 7 days. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
-`messenger::send::outbox`, `messenger::send::reseal`, `messenger::receiver`, `profile::sessions::delivery_ack`; `pigeon-store` `outbox`;
+`messenger::send::outbox`, `messenger::send::pending`, `messenger::send::reseal`, `messenger::receiver`, `profile::sessions::delivery_ack`; `pigeon-store` `outbox`;
 `e2e/flows/skeleton_two_cli_roundtrip`; [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1, 2.6.2
 and 2.7.1.
 

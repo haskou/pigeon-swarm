@@ -62,7 +62,7 @@ pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
 pub(in crate::profile) use queue::QueueDrop;
 #[cfg(test)]
 pub(crate) use queue::ack_fault;
-pub(crate) use queue::{CopyRoute, QueueCopy, SentRow};
+pub(crate) use queue::{CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow};
 #[cfg(test)]
 pub(in crate::profile) use queue::{EnqueueError, Entry};
 pub(in crate::profile) use rounds::Sealed;

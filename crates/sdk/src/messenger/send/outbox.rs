@@ -3,7 +3,9 @@
 //! 2.6.2. The rules are `pigeon_core::outbox`, the rows are `pigeon_store::outbox`, and
 //! `profile/sessions/device_send/queue.rs` joins them to the profile. A copy is stored with the
 //! session row that moved (`commit.rs`); [`Messenger::resend_queued`] sends the queued ones again,
-//! also after a restart.
+//! also after a restart. A text kept as a pending row (ADR 0021 section 2.6.2, "Pending") is
+//! settled first, by the verdict of `pending.rs` for each row, and sealed per device before the
+//! queued copies of that device are sent.
 
 use pigeon_core::outbox::state::{DropReason, Trigger};
 use pigeon_crypto::{
@@ -90,7 +92,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
-        let _ = self.profile.refuse_when_removed()?;
+        self.refuse_when_removed_dropping()?;
         self.profile.prune_finished_copies()?;
         let network = network.as_proto();
         let claimed = *account.as_crypto();
@@ -115,8 +117,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // The copies a node took and nothing acknowledged: the local rules end the ones they end
         // before any node is asked, and the rest wait for the list of the contact below.
         let due_reseals = self.settle_awaiting(&claimed, &before, &mut report)?;
-        // Nothing to send and nothing to seal again: no node is asked.
-        if due_reseals.is_empty() && !self.profile.holds_unsent_copy(&claimed)? {
+        // The kept texts the local rules end or let move, before any node is asked.
+        let due_pending = self.settle_pending(&claimed, &before, &mut report)?;
+        // Nothing to send and nothing to seal: no node is asked.
+        if due_reseals.is_empty()
+            && due_pending.is_empty()
+            && !self.profile.holds_unsent_copy(&claimed)?
+        {
             return Ok(report);
         }
         let now_ms = timestamp_ms(self.clock.as_ref())?;
@@ -159,10 +166,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             if !due(device)? {
                 continue;
             }
-            let waits = self
+            let resealing = self
                 .reseal_due(inbox, &mut pass, device, &due_reseals, &mut report)
                 .await?;
-            if waits {
+            // The kept texts of the device go before the copies queued after them, in order.
+            let moving = self
+                .move_pending(inbox, &mut pass, device, &due_pending, &mut report)
+                .await?;
+            if resealing || moving {
                 continue;
             }
             let flushed = self

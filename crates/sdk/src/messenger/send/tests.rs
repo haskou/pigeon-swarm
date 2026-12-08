@@ -3,12 +3,19 @@
 //! need, so the pairs the old shape allowed (a text with no send row, a
 //! grant-only message with a row or a re-seal) are not values of the type.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use pigeon_core::outbox::{MessageId as CoreMessageId, state::Admission};
 use pigeon_crypto::{device::DeviceId, mothers};
+use pigeon_platform::clock::FixedClock;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{Content, Target};
-use crate::profile::{ContentKind, SentRow};
+use crate::{
+    error::SdkError,
+    messenger::timestamp_ms,
+    profile::{ContentKind, SentRow},
+};
 
 const TEXT: &[u8] = b"hello";
 const ROW_TIME_MS: u64 = 1_800_000_123_456;
@@ -81,4 +88,31 @@ fn each_content_is_queued_under_its_own_admission() {
     assert_eq!(admission_of(text), Admission::Message);
     assert_eq!(admission_of(Content::GrantOnly), Admission::Control);
     assert_eq!(admission_of(reseal()), Admission::Continuation);
+}
+
+/// The first whole second whose millisecond count is above `u64::MAX`. The system time holds it on
+/// Linux and macOS; Windows ends sooner.
+const SECONDS_BEYOND_U64_MILLISECONDS: u64 = u64::MAX / 1_000 + 1;
+
+#[test]
+fn the_time_of_a_write_proof_is_the_clock_in_milliseconds() {
+    let clock = FixedClock::at(UNIX_EPOCH + Duration::from_millis(1_800_000_000_999));
+    assert_eq!(timestamp_ms(&clock).unwrap(), 1_800_000_000_999);
+}
+
+#[test]
+fn a_clock_far_beyond_u64_milliseconds_reads_as_the_largest_time() {
+    let instant = UNIX_EPOCH
+        .checked_add(Duration::from_secs(SECONDS_BEYOND_U64_MILLISECONDS))
+        .expect("the system time holds the instant");
+    assert_eq!(timestamp_ms(&FixedClock::at(instant)).unwrap(), u64::MAX);
+}
+
+#[test]
+fn a_clock_before_1970_gives_no_time_for_a_write_proof() {
+    let before = FixedClock::at(UNIX_EPOCH - Duration::from_secs(1));
+    assert!(matches!(
+        timestamp_ms(&before),
+        Err(SdkError::ClockUnusable)
+    ));
 }

@@ -66,8 +66,9 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // A copy of a message shown already: the sender resealed it, and no later
         // read opens it to anything else.
         | ReceiveError::AlreadyShown
-        // The sender time of the copy is a byte of the blob; the verdict on it only moves forward
-        // (the watermark and the floor never go down, the clock of this device moves on).
+        // The sender time refusals are final for the blob, not for the copy: the blob must leave
+        // the mailbox and never wedge the read window of the intro queue (ADR 0021 section 2.6.2,
+        // "The sender-time refusals"); the sender seals the text again under a new blob.
         | ReceiveError::SenderTimeAhead
         | ReceiveError::AtOrBelowWatermark => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),

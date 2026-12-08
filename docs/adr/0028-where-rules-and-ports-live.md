@@ -926,7 +926,12 @@ state tables to its function). A module of a domain imports its own domain and t
 `directory` imports neither `devices` nor `sessions`, and `devices` does not import `sessions`. What two domains share
 lives in the lowest domain that needs it (the sender address of a grant in `directory/address.rs`), and a rule that
 reads a higher domain is in that domain (the own half of the deletion of revoked rows, `devices/own_revoked_rows.rs`;
-the answer to an intro message, `sessions/intro_answer.rs`). Test support that more than one domain needs is at the
+the answer to an intro message, `sessions/intro_answer.rs`). The order is held by review: no guard or test checks it. The files that carry what the domains share
+upward are `directory/address.rs`, `directory/queue_drop.rs` (the drop of the queued copies that rides on the deletion of
+session rows) and `devices/grants/receive.rs` (the duties of the receiving connection that the grants own), and the files
+that sit in `sessions` because they call the domain below are `sessions/first_message/received.rs` (the choke of the receive
+path, `Profile::received_holding`) and `sessions/device_send/grant_only.rs` (the grant-only message, sealed through the one
+send path). A search of the product files of `directory` and `devices` for `profile::sessions`, `super::sessions` and every item that the `use self::sessions::` lines of `profile.rs` re-export at the profile root (such as `AckDue`, `Replies`, `Received` and `QueueCopy`) finds nothing. Test support that more than one domain needs is at the
 profile level (`test_mailboxes.rs`). `key_protection`, `pending_publication` and `prekeys` stand outside that order: they import no
 domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) and no domain imports them (a search of the `super::` and `crate::profile::` imports of the product files finds none).
 

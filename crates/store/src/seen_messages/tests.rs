@@ -111,10 +111,10 @@ fn an_entry_in_both_forms_is_malformed_even_when_each_value_is_valid() {
 }
 
 /// The rows of one entry that a range read of both forms of the account meets.
-fn scan_account(database: &Database) -> Scanned {
+fn scan_account(database: &Database) -> scan::Scanned {
     database
         .transaction(|transaction| {
-            scan_forms_in(transaction, |form| {
+            scan::scan_forms_in(transaction, |form| {
                 range_of_prefix(&names::account_prefix(form, &ACCOUNT))
             })
         })

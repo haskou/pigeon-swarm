@@ -6,19 +6,20 @@
 //!
 //! 1. the wait before a re-seal has not passed: [`ResealVerdict::NotDue`] (only the awaiting
 //!    record is read);
-//! 2. the contact is gone, or the device id has no active holder: [`ResealVerdict::Drop`] (a
-//!    copy never goes to a new holder of the id);
-//! 3. the history row of the text is gone: [`ResealVerdict::Drop`] with `HistoryGone`;
-//! 4. the first round only: the message is past its age limit: [`ResealVerdict::Expire`], before
+//! 2. the history row of the text is gone: [`ResealVerdict::Drop`] with `HistoryGone`;
+//! 3. the first round only: the message is past its age limit: [`ResealVerdict::Expire`], before
 //!    the send gate and before any node is asked, so a gate that never opens cannot stall it;
-//! 5. the send gate is closed: [`ResealVerdict::WaitForGate`], the copy stays and is looked at at
-//!    the next drain, step 4 ends it later.
+//! 4. the send gate is closed: [`ResealVerdict::WaitForGate`], the copy stays and is looked at at
+//!    the next drain, step 3 ends it later.
 //!
-//! A copy of the re-sealed round has no later move than its failure: after step 3 it is
-//! [`ResealVerdict::GiveUp`]. What follows a [`ResealVerdict::Reseal`] needs the store or a node
-//! and stays with the caller in the `sdk`: the list fetch of the first send after an open (a
-//! revoked key drops the copy), the queued caps (a full queue ends the copy as failed), the route
-//! and the seal; any of them that fails rolls the seal back and leaves the awaiting record.
+//! Steps 2 to 4 are `tail_verdict`, which the verdict on a pending row runs too. A copy of the
+//! re-sealed round has no later move than its failure: after step 2 it is
+//! [`ResealVerdict::GiveUp`]. The contact being gone and the device having no active holder end
+//! the copy before this verdict is asked (the caller drops the copies outside the active
+//! holders). What follows a [`ResealVerdict::Reseal`] needs the store or a node and stays with
+//! the caller in the `sdk`: the list fetch of the first send after an open (a revoked key drops
+//! the copy), the queued caps (a full queue ends the copy as failed), the route and the seal; any
+//! of them that fails rolls the seal back and leaves the awaiting record.
 //! Every `match` here lists its variants (`wildcard_enum_match_arm` is denied on each).
 
 use super::{
@@ -26,19 +27,7 @@ use super::{
     state::{DropReason, Round},
 };
 
-/// What the stored contact says about the device of the copy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Holder {
-    /// The account of the copy is no contact any more.
-    ContactGone,
-    /// The device id has no active holder in the list of the contact, or another key holds it
-    /// than the one whose address the copy was sent to.
-    NotActive,
-    /// The key the copy was sent to is the active holder of the device id.
-    Active,
-}
-
-/// Whether the history row that holds the text of the copy is there.
+/// Whether the history row that holds the text of a copy or a pending row is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryRow {
     /// No row, or a row that is not a sent message.
@@ -69,8 +58,6 @@ pub struct ResealFacts {
     pub sent_at: u64,
     /// The injected time now, in unix seconds.
     pub now: u64,
-    /// What the stored contact says about the device.
-    pub holder: Holder,
     /// The history row of the text.
     pub history: HistoryRow,
     /// The send gate of the contact.
@@ -103,26 +90,52 @@ pub fn verdict(settings: &OutboxSettings, facts: &ResealFacts) -> ResealVerdict 
     if !settings.is_reseal_due(facts.sent_at, facts.now) {
         return ResealVerdict::NotDue;
     }
-    match facts.holder {
-        Holder::ContactGone => return ResealVerdict::Drop(DropReason::ContactGone),
-        Holder::NotActive => return ResealVerdict::Drop(DropReason::DeviceNotActive),
-        Holder::Active => {}
+    match (
+        facts.round,
+        tail_verdict(settings, facts.history, facts.gate, facts.now),
+    ) {
+        (Round::First | Round::Reseal, TailVerdict::Drop(reason)) => ResealVerdict::Drop(reason),
+        (Round::Reseal, TailVerdict::Expire | TailVerdict::WaitForGate | TailVerdict::Clear) => {
+            ResealVerdict::GiveUp
+        }
+        (Round::First, TailVerdict::Expire) => ResealVerdict::Expire,
+        (Round::First, TailVerdict::WaitForGate) => ResealVerdict::WaitForGate,
+        (Round::First, TailVerdict::Clear) => ResealVerdict::Reseal,
     }
-    let written_at = match facts.history {
-        HistoryRow::Gone => return ResealVerdict::Drop(DropReason::HistoryGone),
+}
+
+/// What the checks that a copy and a pending row share conclude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TailVerdict {
+    /// The history row is gone: the copy or row is removed for this reason.
+    Drop(DropReason),
+    /// The message is past its age limit.
+    Expire,
+    /// The send gate is closed.
+    WaitForGate,
+    /// Every one of these checks passed.
+    Clear,
+}
+
+/// The checks after the wait, in order: the history row, the age limit, then the send gate. The
+/// age is measured from the time the history row was written, `now` being in unix seconds.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(super) fn tail_verdict(
+    settings: &OutboxSettings,
+    history: HistoryRow,
+    gate: Gate,
+    now: u64,
+) -> TailVerdict {
+    let written_at = match history {
+        HistoryRow::Gone => return TailVerdict::Drop(DropReason::HistoryGone),
         HistoryRow::Written { written_at } => written_at,
     };
-    match facts.round {
-        Round::Reseal => ResealVerdict::GiveUp,
-        Round::First => {
-            if settings.is_expired(written_at, facts.now) {
-                return ResealVerdict::Expire;
-            }
-            match facts.gate {
-                Gate::Closed => ResealVerdict::WaitForGate,
-                Gate::Open => ResealVerdict::Reseal,
-            }
-        }
+    if settings.is_expired(written_at, now) {
+        return TailVerdict::Expire;
+    }
+    match gate {
+        Gate::Closed => TailVerdict::WaitForGate,
+        Gate::Open => TailVerdict::Clear,
     }
 }
 

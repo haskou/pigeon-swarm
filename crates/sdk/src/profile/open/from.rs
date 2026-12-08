@@ -30,14 +30,13 @@ use crate::profile::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
         rotation_schedule::CoreRotationDelay,
     },
-    directory::{contact_device_notices::ContactEventHub, revoked_rows},
+    directory::{contact_device_notices::ContactEventHub, queue_drop::QueueDrop, revoked_rows},
     environment::Environment,
     held_lock::HeldLock,
     key_protection,
     key_unlock::{remove_other_locators, unlock},
     open::staging::CreatedBy,
     prekeys::mark_held_ids_used,
-    sessions::device_send::QueueDrop,
     stored_seed::{self, SeedSource},
 };
 

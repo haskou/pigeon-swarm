@@ -17,10 +17,7 @@ use super::{
     Failure, ProfileInbox, ReceiveError,
     store::{CommitScope, before_commit},
 };
-use crate::profile::{
-    SpentListFetch,
-    devices::grants::{gate::Held, receive::Received},
-};
+use crate::profile::{Received, SpentListFetch, devices::grants::gate::Held};
 use pigeon_core::{
     account::Account,
     error::CoreError,

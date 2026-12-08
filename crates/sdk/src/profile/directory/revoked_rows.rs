@@ -27,8 +27,7 @@ use pigeon_store::{
     received_grants, sessions,
 };
 
-use super::{address::sender_address, stored_contacts::ReadContact};
-use crate::profile::sessions::device_send::QueueDrop;
+use super::{address::sender_address, queue_drop::QueueDrop, stored_contacts::ReadContact};
 
 /// The revoked entries that `new` holds and `held` does not (`None`: no contact
 /// was stored, so every revoked entry is new). Compared by key alone: the id a

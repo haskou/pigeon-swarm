@@ -32,7 +32,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use pigeon_core::{
     outbox::{MessageId, state::Admission},
     payload::SizeClass,
-    seen_messages::{DuplicateAction, duplicate_action},
+    seen_messages::{DuplicateAction, SeenForm, duplicate_action},
 };
 use pigeon_crypto::{
     clock::Clock, identity_records::device_list::RemoteDevice,
@@ -55,44 +55,28 @@ use crate::{
 pub(crate) struct AckDue {
     sender: RemoteDevice,
     id: MessageId,
-    entry: Entry,
-}
-
-/// What the seen message ids hold for the copy a token acknowledges.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Entry {
-    /// The owed form: the commit that queues the acknowledgement settles it.
-    Owed,
-    /// The shown form, of a copy shown before: when the acknowledgement cannot
-    /// be queued the entry becomes owed.
-    Shown,
+    /// The form of the entry of the copy in the seen message ids: owed, and the commit that
+    /// queues the acknowledgement settles it, or shown (a copy shown before), and an
+    /// acknowledgement that cannot be queued makes it owed.
+    entry: SeenForm,
 }
 
 impl AckDue {
     /// The acknowledgement of the copy `id` that `sender` sent, `Some` only
     /// for a text (`id` is the id entry every text carries) of an accepted
-    /// correspondent's device, whose seen id is written in the owed form. One
-    /// of the two constructors of the token.
+    /// correspondent's device, whose seen id is written in the owed form.
     pub(in crate::profile) fn minted(
         profile: &Profile,
         sender: &RemoteDevice,
         id: Option<&MessageId>,
     ) -> Option<Self> {
         let id = *id?;
-        matches!(
-            profile.is_accepted_correspondent(sender.account_id()),
-            Ok(true)
-        )
-        .then_some(Self {
-            sender: *sender,
-            id,
-            entry: Entry::Owed,
-        })
+        accepted(profile, sender).then_some(Self::owed(*sender, id))
     }
 
     /// The acknowledgement of a copy of the text `id` that `sender` sent again,
     /// when the set of seen ids holds `seen` for it: the rule is
-    /// `pigeon_core::seen_messages::duplicate_action`. The other constructor.
+    /// `pigeon_core::seen_messages::duplicate_action`.
     pub(in crate::profile) fn again(
         profile: &Profile,
         sender: &RemoteDevice,
@@ -100,17 +84,12 @@ impl AckDue {
         seen: &Seen,
     ) -> Option<Self> {
         let id = *id?;
-        let accepted = matches!(
-            profile.is_accepted_correspondent(sender.account_id()),
-            Ok(true)
-        );
-        (duplicate_action(seen.form(), accepted) == DuplicateAction::ReAcknowledge).then_some(
-            Self {
+        (duplicate_action(seen.form(), accepted(profile, sender)) == DuplicateAction::ReAcknowledge)
+            .then_some(Self {
                 sender: *sender,
                 id,
-                entry: Entry::Shown,
-            },
-        )
+                entry: SeenForm::Shown,
+            })
     }
 
     /// The device the acknowledgement goes to, for the tests that list the owed ones.
@@ -119,14 +98,24 @@ impl AckDue {
         &self.sender
     }
 
-    /// The acknowledgement an owed entry of `sender` stands for.
+    /// The acknowledgement an owed entry of `sender` stands for, and what [`AckDue::minted`]
+    /// builds.
     pub(in crate::profile) const fn owed(sender: RemoteDevice, id: MessageId) -> Self {
         Self {
             sender,
             id,
-            entry: Entry::Owed,
+            entry: SeenForm::Owed,
         }
     }
+}
+
+/// Whether the account of `sender` is an accepted correspondent: a failed read is "no", so a
+/// store that fails never acknowledges a stranger.
+fn accepted(profile: &Profile, sender: &RemoteDevice) -> bool {
+    matches!(
+        profile.is_accepted_correspondent(sender.account_id()),
+        Ok(true)
+    )
 }
 
 /// The duty of the class N directory connection of a receiver that seals and
@@ -181,7 +170,7 @@ impl Profile {
         let queued = self
             .queue_ack_copy(directory, account, clock, &due, network)
             .await;
-        if queued.is_none() && due.entry == Entry::Shown {
+        if queued.is_none() && due.entry == SeenForm::Shown {
             self.owe_ack(&due.sender, &due.id);
         }
         queued
@@ -206,8 +195,8 @@ impl Profile {
             network: network.as_bytes().to_vec(),
         };
         let queue = match entry {
-            Entry::Owed => QueueCopy::fresh(route).settling(*sender.account_id(), *id),
-            Entry::Shown => QueueCopy::fresh(route),
+            SeenForm::Owed => QueueCopy::fresh(route).settling(*sender.account_id(), *id),
+            SeenForm::Shown => QueueCopy::fresh(route),
         };
         let content = SendContent::ack(*id, network, SizeClass::MailboxPut);
         let sealed = self

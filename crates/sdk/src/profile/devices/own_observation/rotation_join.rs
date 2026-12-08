@@ -39,8 +39,8 @@ use crate::{
         devices::rotation_schedule::{
             CoreRotationDelay, DelayDraw, HedgedDelayDraw, round_refusal,
         },
-        directory::revoked_rows,
-        sessions::device_send::QueueDrop,
+        directory::{queue_drop::QueueDrop, revoked_rows},
+        read_setting,
         wall_clock::{seconds_or_zero, unix_seconds},
     },
 };
@@ -176,7 +176,7 @@ impl Profile {
             database: &self.database,
             clock: self.wall_clock.as_ref(),
             delay: self.stored_rotation_delay(),
-            outbox: self.outbox_settings(),
+            outbox: read_setting(&self.outbox_settings),
         };
         let draw = HedgedDelayDraw::new(&self.vault, self.wall_clock.as_ref());
         commit_transition(transaction, transition, &schedule, &draw)

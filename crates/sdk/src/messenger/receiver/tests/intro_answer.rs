@@ -1094,7 +1094,7 @@ impl crate::own_recheck::OwnListLearner for CountedAcks {
     }
 }
 
-impl crate::profile::devices::grants::receive::ReceiverDirectory for CountedAcks {
+impl crate::profile::ReceiverDirectory for CountedAcks {
     fn acks(&mut self) -> Option<&mut dyn crate::profile::AckQueuer> {
         Some(self)
     }
@@ -1125,7 +1125,7 @@ fn bobs_receiver<'p>(
     profile: &'p Profile,
     sent: &Arc<Mutex<Sent>>,
     node: &Node,
-    directory: Box<dyn crate::profile::devices::grants::receive::ReceiverDirectory + 'p>,
+    directory: Box<dyn crate::profile::ReceiverDirectory + 'p>,
 ) -> Receiver<'p, OwnConnection, Outbound> {
     let mailbox = profile
         .load(&SdkNetworkId::from_proto(public()))

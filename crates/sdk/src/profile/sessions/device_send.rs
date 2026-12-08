@@ -51,6 +51,7 @@ mod commit;
 mod confirmation;
 mod first_send;
 mod grant_confirm;
+mod grant_only;
 mod own_account;
 mod queue;
 mod resolve;
@@ -59,7 +60,6 @@ pub use confirmation::FetchedDeviceList;
 pub(crate) use first_send::SpentListFetch;
 pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
-pub(in crate::profile) use queue::QueueDrop;
 #[cfg(test)]
 pub(crate) use queue::ack_fault;
 pub(crate) use queue::{CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow};

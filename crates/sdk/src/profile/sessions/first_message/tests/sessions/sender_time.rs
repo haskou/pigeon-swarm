@@ -10,7 +10,7 @@ use pigeon_core::payload::BlobSource;
 
 use super::{history::node_of, *};
 use crate::{
-    ContactCard, Messenger, NodeRoles, profile::devices::grants::receive::seen_times,
+    ContactCard, Messenger, NodeRoles, profile::sessions::first_message::received::seen_times,
     test_network::SENT_MS,
 };
 

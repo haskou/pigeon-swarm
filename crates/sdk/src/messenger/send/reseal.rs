@@ -14,10 +14,13 @@
 //!
 //! The text of a copy is read for one copy at a time and dropped with it.
 
-use pigeon_core::outbox::{
-    MessageId as CoreMessageId,
-    reseal::{Gate, HistoryRow, Holder, ResealFacts, ResealVerdict, verdict},
-    state::{Admission, DeliveryState as CoreState, DropReason, Round, Trigger, Unconfirmed},
+use pigeon_core::{
+    outbox::{
+        MessageId as CoreMessageId,
+        reseal::{Gate, HistoryRow, ResealFacts, ResealVerdict, verdict},
+        state::{Admission, DeliveryState as CoreState, DropReason, Round, Trigger, Unconfirmed},
+    },
+    time::seconds_of,
 };
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
@@ -82,7 +85,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 let history_index = record.attempt().history_index();
                 let history = match self.profile.sent_message(peer, history_index)? {
                     Some(message) => HistoryRow::Written {
-                        written_at: message.time_ms() / 1000,
+                        written_at: seconds_of(message.time_ms()),
                     },
                     None => HistoryRow::Gone,
                 };
@@ -90,7 +93,6 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     round: record.round(),
                     sent_at: record.sent_at(),
                     now,
-                    holder: Holder::Active,
                     history,
                     gate,
                 };

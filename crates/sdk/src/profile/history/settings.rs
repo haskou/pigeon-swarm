@@ -4,25 +4,20 @@
 
 use pigeon_core::history::settings::HistorySettings;
 
-use crate::profile::Profile;
+#[cfg(test)]
+use crate::profile::write_setting;
+use crate::profile::{Profile, read_setting};
 
 impl Profile {
     /// The history bounds of this profile.
     pub(crate) fn history_settings(&self) -> HistorySettings {
-        // A `Copy` value written in one assignment: a poisoned lock holds a whole value.
-        *self
-            .history_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        read_setting(&self.history_settings)
     }
 
     /// Sets the history bounds for the writes that follow. Held in memory, the default at every
     /// open.
     #[cfg(test)]
     pub(crate) fn set_history_settings(&self, settings: HistorySettings) {
-        *self
-            .history_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
+        write_setting(&self.history_settings, settings);
     }
 }

@@ -13,25 +13,16 @@
 //! impossible to link. Only a database failure stops the read.
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::correspondents;
+use pigeon_store::correspondents::{self, AcceptedAccounts};
 
 use crate::{error::SdkError, profile::Profile};
 
-/// The accounts a grant may go to, and how many records could not be read. It
-/// holds the user's contact graph, so it has no `Debug`, `Clone`, `Display` or
-/// `Serialize`.
-pub(crate) struct Grantees {
-    /// The accounts, strictly ascending by their bytes.
-    pub(crate) accounts: Vec<AccountId>,
-    /// The accepted correspondents whose contact record or correspondent record is damaged.
-    pub(crate) skipped: usize,
-}
-
 impl Profile {
     /// The accepted correspondents this profile holds a contact of, never its
-    /// own account (see the module documentation). Errors: [`SdkError::Store`]
+    /// own account (see the module documentation), strictly ascending by their
+    /// bytes, with how many records could not be read. Errors: [`SdkError::Store`]
     /// for a failure of the database.
-    pub(crate) fn grantees(&self) -> Result<Grantees, SdkError> {
+    pub(crate) fn grantees(&self) -> Result<AcceptedAccounts, SdkError> {
         let listed = correspondents::accepted_account_ids(&self.database)?;
         let mut accounts: Vec<AccountId> = listed
             .accounts
@@ -39,7 +30,7 @@ impl Profile {
             .filter(|account| account != self.account_id())
             .collect();
         accounts.sort_unstable_by_key(|account| *account.as_bytes());
-        Ok(Grantees {
+        Ok(AcceptedAccounts {
             accounts,
             skipped: listed.skipped,
         })

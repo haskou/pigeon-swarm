@@ -47,15 +47,6 @@ fn the_largest_time_is_ahead_of_any_clock_that_leaves_room_for_the_limit() {
 }
 
 #[test]
-fn the_threshold_is_the_larger_of_the_watermark_and_the_floor() {
-    assert_eq!(threshold(Some(5), Some(9)), Some(9));
-    assert_eq!(threshold(Some(9), Some(5)), Some(9));
-    assert_eq!(threshold(Some(5), None), Some(5));
-    assert_eq!(threshold(None, Some(5)), Some(5));
-    assert_eq!(threshold(None, None), None);
-}
-
-#[test]
 fn a_sender_time_at_the_threshold_is_refused_and_one_millisecond_above_it_is_admitted() {
     assert_eq!(
         check_above_threshold(100, Some(100), None),

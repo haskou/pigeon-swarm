@@ -38,7 +38,6 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
-pub(crate) use self::devices::grants::receive::Received;
 pub(crate) use self::devices::grants::send::ContentKind;
 pub use self::devices::removal_preview::RemovalPreview;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
@@ -65,11 +64,11 @@ pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
-pub(crate) use self::sessions::first_message::Replies;
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
-pub(crate) use self::sessions::owed_acks::{SeenSweep, SweepSeat};
+pub(crate) use self::sessions::first_message::{Received, ReceiverDirectory, Replies};
+pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
-pub(crate) use self::wall_clock::duration_ms;
+pub(crate) use self::wall_clock::{duration_ms, unix_millis};
 use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
@@ -83,6 +82,22 @@ use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinki
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
+
+/// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
+/// a whole value, so it is read through.
+fn read_setting<T: Copy>(cell: &Mutex<T>) -> T {
+    *cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Replaces the value in `cell` with `value`, as [`read_setting`] reads it.
+#[cfg(test)]
+fn write_setting<T: Copy>(cell: &Mutex<T>, value: T) {
+    *cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+}
 
 /// A device's profile, open: what the device keeps between runs.
 ///

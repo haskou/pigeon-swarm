@@ -8,7 +8,7 @@ use pigeon_crypto::error::RecordError;
 
 use super::*;
 use crate::error::{CoreCause, RecordCause};
-use crate::profile::devices::grants::receive::Received;
+use crate::profile::Received;
 use crate::test_broken_records::{BOTH_PARTS, device_list_with_broken, identity_doc_with_broken};
 
 /// Signs with the account keys of `alice`.

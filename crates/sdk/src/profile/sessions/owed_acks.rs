@@ -1,45 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The seen message ids on the receive path and the acknowledgements they owe (ADR 0021 section
 //! 2.6.2, "Seen message ids (receiver)"). The rules are `pigeon_core::seen_messages`, the records
-//! and their transactions are `pigeon_store::seen_messages`; this module joins them to the profile.
-//!
-//! - A text that is about to be shown adds its id and its sender time for its sender account: in
-//!   the transaction of its history row, or in a transaction of its own when it has no row. The
-//!   entry is always in the owed form, whoever the sender is: no acknowledgement of it was queued
-//!   yet, and acceptance, not the carrier, decides whether one is ever sent. It turns into the
-//!   shown form when its acknowledgement is queued or when a settle finds its device revoked or
-//!   replaced. An id found present is a duplicate, and so is an id the set does not hold whose
-//!   sender time the marks of its account cover (an eviction of another handle landed since the
-//!   verdict, `seen_verdict.rs`).
+//! are `pigeon_store::seen_messages`; this module joins them to the profile (the sweep is
+//! `seen_sweep.rs`).
+//! - A text about to be shown adds its id and sender time for its sender account, in the
+//!   transaction of its history row or one of its own. The entry is always owed, whoever the sender
+//!   is: acceptance, not the carrier, decides whether an acknowledgement is ever sent. It turns
+//!   shown when its acknowledgement is queued or a settle finds its device revoked or replaced.
+//!   An id found present, or whose sender time the marks of its account cover, is a duplicate
+//!   (`seen_verdict.rs`).
 //! - An owed entry settles when the acknowledgement is queued (`delivery_ack.rs`), at the commit
-//!   that stores a grant of its sender and at a drain: [`Profile::owed_acks`] lists the ones that
-//!   can be sent now, in name order: only the entries of an accepted correspondent with a stored
-//!   contact. The accounts are the one listing of the accepted correspondents that the grants use
-//!   ([`Profile::grantees`]), or the one account that is named, and each has one owed range read:
-//!   neither the entries nor the contacts of strangers are read. An entry of any other account
-//!   stays owed until it expires or the account is accepted. An entry whose sender device no
-//!   longer holds the key it was written for is settled with nothing sent.
-//! - The expiry sweep runs from a receiver once every receiver of this open has read its mailbox
-//!   and its intro queue with nothing new left, then once per [`SWEEP_PERIOD`]: [`SeenSweep`] is
-//!   the state of the profile and a [`SweepSeat`] is one receiver's place in it.
+//!   that stores a grant of its sender and at a drain: [`Profile::owed_acks`] lists, in name order,
+//!   the entries of an accepted correspondent with a stored contact, one owed range read per
+//!   account ([`Profile::grantees`] or the one named); strangers are never read. Any other entry
+//!   stays owed until it expires or its account is accepted.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
-use pigeon_core::{outbox::MessageId, schedule::period_elapsed, seen_messages::SWEEP_PERIOD};
+use pigeon_core::outbox::MessageId;
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
 use pigeon_store::{
     database::Transaction,
     error::StoreError,
-    seen_messages::{
-        Insert, OwedAck, Seen, insert_owed_in, lookup_in, owe_in, owed_in, settle_in, sweep,
-    },
+    seen_messages::{Insert, OwedAck, Seen, insert_owed_in, lookup_in, owe_in, owed_in, settle_in},
 };
 
 use super::delivery_ack::AckDue;
-use crate::profile::{
-    Profile,
-    wall_clock::{unix_millis, unix_seconds},
-};
+use crate::profile::{Profile, wall_clock::unix_seconds};
 
 /// The id of a text about to be shown, with the sender time of the copy and the sender device it
 /// came from.
@@ -227,8 +212,7 @@ impl Profile {
         let Some(read) = self.read_contact(account)? else {
             return Ok(Vec::new());
         };
-        let now_ms =
-            unix_millis(self.wall_clock.as_ref()).map_err(pigeon_core::error::CoreError::from)?;
+        let now_ms = self.clock_millis()?;
         let mut due = Vec::new();
         for (id, owed) in self
             .database
@@ -247,108 +231,6 @@ impl Profile {
             }
         }
         Ok(due)
-    }
-}
-
-/// The sweep state of one open profile: how many receivers run, how many of them have caught up,
-/// and when the last sweep ran. In memory, so every open starts again from "no sweep yet".
-#[derive(Default)]
-pub(crate) struct SeenSweep {
-    state: Mutex<SweepState>,
-}
-
-#[derive(Default)]
-struct SweepState {
-    running: usize,
-    caught_up: usize,
-    last: Option<u64>,
-}
-
-impl SeenSweep {
-    /// The place of a receiver that starts running; it leaves the state when dropped.
-    pub(crate) fn seat(&self) -> SweepSeat<'_> {
-        self.state().running += 1;
-        SweepSeat {
-            sweep: self,
-            caught_up: false,
-        }
-    }
-
-    /// Whether a sweep is due at `now` (unix seconds): every running receiver has caught up and
-    /// no sweep ran in the last [`SWEEP_PERIOD`]; a clock set back counts as due.
-    fn due(&self, now: u64) -> bool {
-        let state = self.state();
-        state.running == state.caught_up && period_elapsed(state.last, now, SWEEP_PERIOD)
-    }
-
-    /// A sweep ran at `now`.
-    fn swept(&self, now: u64) {
-        self.state().last = Some(now);
-    }
-
-    fn state(&self) -> MutexGuard<'_, SweepState> {
-        // Every write is a whole value, so a poisoned lock holds a whole value.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// One receiver's place in the [`SeenSweep`] of its profile.
-pub(crate) struct SweepSeat<'profile> {
-    sweep: &'profile SeenSweep,
-    caught_up: bool,
-}
-
-impl SweepSeat<'_> {
-    /// The receiver has read its mailbox and its intro queue once with nothing new left.
-    pub(crate) fn caught_up(&mut self) {
-        if !self.caught_up {
-            self.caught_up = true;
-            self.sweep.state().caught_up += 1;
-        }
-    }
-}
-
-impl Drop for SweepSeat<'_> {
-    fn drop(&mut self) {
-        let mut state = self.sweep.state();
-        state.running = state.running.saturating_sub(1);
-        if self.caught_up {
-            state.caught_up = state.caught_up.saturating_sub(1);
-        }
-    }
-}
-
-impl Profile {
-    /// The sweep state of this open.
-    pub(crate) const fn seen_sweep(&self) -> &SeenSweep {
-        &self.seen_sweep
-    }
-
-    /// Sweeps the expired seen ids when the state of this open says one is due. Never fails the
-    /// caller: a store that fails leaves the sweep due.
-    pub(crate) fn sweep_seen_ids(&self) {
-        let Ok(now_ms) = unix_millis(self.wall_clock.as_ref()) else {
-            return;
-        };
-        let now = now_ms / 1_000;
-        if !self.seen_sweep.due(now) {
-            return;
-        }
-        match sweep(&self.database, now_ms) {
-            Ok(report) => {
-                self.seen_sweep.swept(now);
-                tracing::debug!(
-                    deleted = report.deleted,
-                    marks_deleted = report.marks_deleted,
-                    chunks = report.chunks,
-                    "the expired seen message ids were swept"
-                );
-            }
-            Err(error) => tracing::warn!(
-                error = %pigeon_platform::error_chain::chain_text(&error),
-                "the expired seen message ids could not be swept"
-            ),
-        }
     }
 }
 
@@ -425,41 +307,12 @@ impl Profile {
         let holder = read.contact.holder_of(device_id).unwrap();
         let owed = OwedAck::new(
             self.first_seen_now().unwrap(),
-            unix_millis(self.wall_clock.as_ref()).unwrap(),
+            self.clock_millis().unwrap(),
             holder.key().device_address_hash(),
             device_id,
         );
         self.database
             .transaction(|transaction| insert_owed_in(transaction, account, id, &owed))
-            .unwrap();
-    }
-
-    /// Queues one unsent copy `id` for `device` as of `queued_at` (unix seconds), bypassing the
-    /// send path, to give the age limit something to end.
-    pub(crate) fn plant_queued_copy_for_a_test(
-        &self,
-        device: &RemoteDevice,
-        id: MessageId,
-        queued_at: u64,
-    ) {
-        use pigeon_core::outbox::{attempt::Attempt, state::Admission};
-        use pigeon_crypto::session::record::SessionRecordAddress;
-        use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in};
-
-        let address = SessionRecordAddress::of(device).unwrap();
-        let settings = self.outbox_settings();
-        let copy = QueuedCopy::new(
-            id,
-            queued_at,
-            Route::Mailbox { network: vec![1] },
-            Attempt::First { history_index: 1 },
-            vec![1, 2, 3],
-        )
-        .unwrap();
-        self.database
-            .transaction(|transaction| {
-                enqueue_in(transaction, &settings, &address, &copy, Admission::Message)
-            })
             .unwrap();
     }
 
@@ -471,6 +324,3 @@ impl Profile {
             .is_some()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -15,7 +15,11 @@ use pigeon_core::seen_messages::{Candidate, Holding, eviction_pick, fair_share_v
 
 use super::counters::{self, Counts};
 use super::names::{self, AccountBytes};
-use super::{Row, record, scan_forms_in, watermark};
+use super::{
+    record,
+    scan::{Row, scan_forms_in},
+    watermark,
+};
 use crate::database::{RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
 

@@ -12,6 +12,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use pigeon_core::error::CoreError;
 use pigeon_crypto::error::CryptoError;
 use pigeon_platform::clock::Clock;
 
@@ -40,7 +41,7 @@ pub(in crate::profile) fn seconds_or_zero(clock: &dyn Clock) -> u64 {
 /// [`unix_seconds`]: [`CryptoError::ClockBeforeEpoch`] before 1970, never 0. A
 /// clock so far in the future that the count does not fit a `u64` reads as the
 /// largest one.
-pub(in crate::profile) fn unix_millis(clock: &dyn Clock) -> Result<u64, CryptoError> {
+pub(crate) fn unix_millis(clock: &dyn Clock) -> Result<u64, CryptoError> {
     clock
         .now()
         .duration_since(UNIX_EPOCH)
@@ -59,6 +60,15 @@ impl Profile {
     /// the stamp of a status, queue, custody or notice time.
     pub(in crate::profile) fn stamp_seconds(&self) -> u64 {
         seconds_or_zero(self.wall_clock.as_ref())
+    }
+
+    /// The wall clock of this profile in whole milliseconds, as [`unix_millis`], for the
+    /// callers that report a clock before 1970 as an error of the core.
+    ///
+    /// # Errors
+    /// [`CoreError`] for a clock before 1970: never the time 0.
+    pub(in crate::profile) fn clock_millis(&self) -> Result<u64, CoreError> {
+        Ok(unix_millis(self.wall_clock.as_ref())?)
     }
 }
 

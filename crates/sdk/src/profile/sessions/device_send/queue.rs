@@ -13,9 +13,10 @@
 //!   takes it.
 //! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an age limit, a
 //!   custodian that refused for good, a holder that changed; the copy of the next route takes
-//!   its place under the same id and ends nothing; and [`QueueDrop`] for the revocation of its key and the seal of its account,
-//!   inside the transaction that deletes the session rows. A copy of a text a node took awaits
-//!   its acknowledgement, which [`Profile::acknowledge_copy`] reads.
+//!   its place under the same id and ends nothing; and `QueueDrop` (`directory/queue_drop.rs`)
+//!   for the revocation of its key and the seal of its account, inside the transaction that
+//!   deletes the session rows. A copy of a text a node took awaits its acknowledgement, which
+//!   [`Profile::acknowledge_copy`] reads.
 //! - Every address is computed from the active holder of a device id in the stored contact, never
 //!   read from a row (`SessionRecordAddress::of`).
 
@@ -25,12 +26,11 @@ use self::copy::CopyLine;
 pub(crate) use self::copy::{CopyRoute, QueueCopy, SentRow};
 pub(in crate::profile) use self::copy::{EnqueueError, Entry};
 pub(crate) use self::pending::{Keep, KeptCopy, Recipients};
+#[cfg(test)]
+use crate::profile::write_setting;
 use crate::{
     error::{SdkError, StoreCause},
-    profile::{
-        Profile, duration_ms,
-        wall_clock::{seconds_or_zero, unix_seconds},
-    },
+    profile::{Profile, duration_ms, read_setting, wall_clock::unix_seconds},
 };
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::{
@@ -40,14 +40,10 @@ use pigeon_core::outbox::{
     state::{Admission, DeliveryState, DropReason, Trigger},
 };
 use pigeon_crypto::{
-    account::AccountId,
-    clock::Clock,
-    identity_records::device_list::RemoteDevice,
-    random::uniform::UniformUse,
-    session::record::{SessionRecordAddress, SessionRecordKeyPrefix},
+    account::AccountId, clock::Clock, identity_records::device_list::RemoteDevice,
+    random::uniform::UniformUse, session::record::SessionRecordAddress,
 };
 use pigeon_store::{
-    contact_removal,
     database::Transaction,
     error::{HistoryError, OutboxError, SeenMessageError, StoreError},
     history,
@@ -61,80 +57,17 @@ mod copy;
 mod pending;
 mod reseal;
 
-/// What a deletion of session rows needs to drop the queued copies of the
-/// keys it deletes: the settings of the outbox and the time of the drop, which
-/// is only the `finished_at` of a status record.
-#[derive(Clone, Copy)]
-pub(in crate::profile) struct QueueDrop {
-    settings: OutboxSettings,
-    now: u64,
-}
-
-impl QueueDrop {
-    /// The drop of a profile at `clock`, stamped as [`seconds_or_zero`]: a drop
-    /// is never refused for a clock before 1970.
-    pub(in crate::profile) fn at(settings: OutboxSettings, clock: &dyn Clock) -> Self {
-        Self {
-            settings,
-            now: seconds_or_zero(clock),
-        }
-    }
-
-    /// Deletes the contact `account` with every record of it and writes its tombstone, in the
-    /// caller's transaction; the queued copies and the copies awaiting their acknowledgement end
-    /// as `ContactGone` at the time of this drop (ADR 0011 section 2.6.7, "The tombstone").
-    pub(in crate::profile) fn deleted_contact(
-        &self,
-        transaction: &Transaction<'_>,
-        account: &AccountId,
-    ) -> Result<(), StoreError> {
-        contact_removal::delete_contact_in(transaction, &self.settings, account, self.now)
-    }
-
-    /// Drops every queued copy of each of `keys` of `account`, under any
-    /// device id, as `Revoked`, in the transaction that deletes their session
-    /// rows (ADR 0011 section 2.6 point 6.5). A full outbox never blocks it.
-    pub(in crate::profile) fn revoked(
-        &self,
-        transaction: &Transaction<'_>,
-        prefix: &SessionRecordKeyPrefix,
-    ) -> Result<(), StoreError> {
-        outbox::drop_key_in(
-            transaction,
-            &self.settings,
-            prefix,
-            DropReason::Revoked,
-            self.now,
-        )
-        .map(drop)
-    }
-}
-
 impl Profile {
     /// The outbox settings of this profile.
     pub(crate) fn outbox_settings(&self) -> OutboxSettings {
-        // A `Copy` value written in one assignment: a poisoned lock holds a
-        // whole value.
-        *self
-            .outbox_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        read_setting(&self.outbox_settings)
     }
 
     /// Sets the outbox settings for the sends and drains that follow. Held in
     /// memory, the default at every open.
     #[cfg(test)]
     pub(crate) fn set_outbox_settings(&self, settings: OutboxSettings) {
-        *self
-            .outbox_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
-    }
-
-    /// The drop of the queued copies of a deleted session row, with the
-    /// settings and the time of this profile.
-    pub(in crate::profile) fn queue_drop(&self) -> QueueDrop {
-        QueueDrop::at(self.outbox_settings(), self.wall_clock.as_ref())
+        write_setting(&self.outbox_settings, settings);
     }
 
     /// The time of the wall clock in unix seconds, for the time a copy was
@@ -174,8 +107,8 @@ impl Profile {
         account: &AccountId,
         reason: DropReason,
     ) -> Result<usize, StoreError> {
-        let drop = self.queue_drop();
-        outbox::drop_queued_for_account(transaction, &drop.settings, account, reason, drop.now)
+        self.queue_drop()
+            .dropped_account(transaction, account, reason)
     }
 
     /// Refuses a send of a copy admitted as `admission` to `device` while one
@@ -502,6 +435,36 @@ impl Profile {
                 .map(drop)
                 .map_err(EnqueueError::into_store)
         })?)
+    }
+
+    /// Queues one unsent copy `id` for `device` as of `queued_at` (unix seconds), bypassing the
+    /// send path, to give the age limit something to end.
+    #[cfg(test)]
+    pub(crate) fn plant_queued_copy_for_a_test(
+        &self,
+        device: &RemoteDevice,
+        id: MessageId,
+        queued_at: u64,
+    ) {
+        use pigeon_core::outbox::{attempt::Attempt, state::Admission};
+        use pigeon_crypto::session::record::SessionRecordAddress;
+        use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in};
+
+        let address = SessionRecordAddress::of(device).unwrap();
+        let settings = self.outbox_settings();
+        let copy = QueuedCopy::new(
+            id,
+            queued_at,
+            Route::Mailbox { network: vec![1] },
+            Attempt::First { history_index: 1 },
+            vec![1, 2, 3],
+        )
+        .unwrap();
+        self.database
+            .transaction(|transaction| {
+                enqueue_in(transaction, &settings, &address, &copy, Admission::Message)
+            })
+            .unwrap();
     }
 
     /// Prunes the finished records past their retention, in a transaction of

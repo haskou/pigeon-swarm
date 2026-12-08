@@ -25,7 +25,7 @@ mod send;
 #[cfg(test)]
 mod tests;
 
-use std::{sync::Arc, time::UNIX_EPOCH};
+use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -57,7 +57,7 @@ use crate::{
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::{Profile, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, ReceiverDirectory, unix_millis},
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
@@ -273,10 +273,5 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
 /// The clock's time in milliseconds since the Unix epoch, for a write proof.
 fn timestamp_ms(clock: &dyn Clock) -> Result<u64, SdkError> {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since_epoch| u64::try_from(since_epoch.as_millis()).ok())
-        .ok_or(SdkError::ClockUnusable)
+    unix_millis(clock).map_err(|_| SdkError::ClockUnusable)
 }

@@ -43,11 +43,22 @@ pub(super) fn read_record<T>(
     decode: fn(&[u8]) -> Option<T>,
     id_of: fn(&T) -> &MessageId,
 ) -> Result<Option<T>, StoreError> {
+    read_canonical(reader, name, decode, |record| id_of(record) == id)
+}
+
+/// The record stored under `name` when `canonical` accepts the decoded value: `None` for no row,
+/// an error for a row that does not decode or that `canonical` refuses.
+fn read_canonical<T>(
+    reader: &impl RawRecords,
+    name: &str,
+    decode: fn(&[u8]) -> Option<T>,
+    canonical: impl FnOnce(&T) -> bool,
+) -> Result<Option<T>, StoreError> {
     let Some(value) = reader.get(name)? else {
         return Ok(None);
     };
     decode(&value)
-        .filter(|record| id_of(record) == id)
+        .filter(canonical)
         .map(Some)
         .ok_or_else(|| OutboxError::RecordMalformed.into())
 }
@@ -67,32 +78,30 @@ fn read_awaiting(
     )
 }
 
-/// The queued copy stored under the canonical queued name `name`, which must
-/// say what the name says; an error for a value that does not.
-pub(super) fn read_queued_value(
+/// The queued copy stored under the canonical queued name `name`, which must say what the name
+/// says; an error for a value that does not, and for no row.
+fn read_queued_value(
     reader: &impl RawRecords,
     address: &SessionRecordAddress,
     name: &str,
 ) -> Result<QueuedCopy, StoreError> {
-    reader
-        .get(name)?
-        .and_then(|value| QueuedCopy::decode(&value))
-        .filter(|copy| queued_name(address, copy.sequence(), copy.id()) == name)
-        .ok_or_else(|| OutboxError::RecordMalformed.into())
+    read_canonical(reader, name, QueuedCopy::decode, |copy| {
+        queued_name(address, copy.sequence(), copy.id()) == name
+    })?
+    .ok_or_else(|| OutboxError::RecordMalformed.into())
 }
 
 /// The pending text stored under the canonical pending name `name`, which must say what the name
-/// says; an error for a value that does not.
-pub(super) fn read_pending_value(
+/// says; an error for a value that does not, and for no row.
+fn read_pending_value(
     reader: &impl RawRecords,
     address: &SessionRecordAddress,
     name: &str,
 ) -> Result<PendingCopy, StoreError> {
-    reader
-        .get(name)?
-        .and_then(|value| PendingCopy::decode(&value))
-        .filter(|copy| pending_name(address, copy.sequence(), copy.id()) == name)
-        .ok_or_else(|| OutboxError::RecordMalformed.into())
+    read_canonical(reader, name, PendingCopy::decode, |copy| {
+        pending_name(address, copy.sequence(), copy.id()) == name
+    })?
+    .ok_or_else(|| OutboxError::RecordMalformed.into())
 }
 
 /// What the store holds for one copy of one address: at most one of the four.

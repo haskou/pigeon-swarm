@@ -19,10 +19,11 @@
 
 use pigeon_core::outbox::MessageId;
 use pigeon_core::seen_messages::{SWEEP_CHUNK, TOTAL_CAP, is_expired};
+use pigeon_core::time::seconds_of;
 
 use super::counters;
 use super::names::{self, AccountBytes, Form};
-use super::{record, scan_forms_in, watermark};
+use super::{record, scan::scan_forms_in, watermark};
 use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
 
@@ -82,7 +83,7 @@ pub fn sweep(database: &Database, now_ms: u64) -> Result<SweepReport, StoreError
 /// The expired entries among the first [`TOTAL_CAP`] rows, shown rows before owed ones. A
 /// malformed row met on the way is deleted, and the counts are rebuilt when one was.
 fn list_expired_in(transaction: &Transaction<'_>, now_ms: u64) -> Result<Vec<Expired>, StoreError> {
-    let now = now_ms / 1_000;
+    let now = seconds_of(now_ms);
     let mut expired = Vec::new();
     let scanned = scan_forms_in(transaction, |form| range_of_prefix(names::prefix_of(form)))?;
     watermark::lost_in(transaction, scanned.lost, now_ms)?;
@@ -109,7 +110,7 @@ fn delete_chunk_in(
     chunk: &[Expired],
     now_ms: u64,
 ) -> Result<usize, StoreError> {
-    let now = now_ms / 1_000;
+    let now = seconds_of(now_ms);
     let mut removed: Vec<(AccountBytes, usize)> = Vec::new();
     let mut latest_sender_time = None;
     let mut lost = 0;
@@ -120,10 +121,7 @@ fn delete_chunk_in(
         };
         let times = match entry.form {
             Form::Shown => record::decode_shown(&value),
-            Form::Owed => record::decode_owed(&value).map(|owed| record::Times {
-                first_seen: owed.first_seen(),
-                sender_time_ms: owed.sender_time_ms(),
-            }),
+            Form::Owed => record::decode_owed(&value).map(|owed| owed.times()),
         };
         // A value that is no longer a valid entry is deleted with the rest: it is no entry, and
         // the id it held may have been shown.

@@ -24,7 +24,7 @@ use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
     error::{PeerBundleCause, SdkError},
-    profile::devices::grants::receive::Received,
+    profile::Received,
     scripted::MemoryDirectory,
     test_signing,
 };

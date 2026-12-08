@@ -83,30 +83,25 @@ async fn established_on(clock: &ManualClock) -> (Party, Party) {
 }
 
 #[tokio::test]
-async fn a_copy_at_the_watermark_is_refused_and_one_millisecond_above_it_is_shown() {
+async fn a_copy_at_the_watermark_of_its_sender_is_refused_and_not_recorded() {
     let (alice, mut bob) = established().await;
     plant_watermark(&bob, &alice, SENT + 5_000);
     let at = send_id_at(&alice, &mut bob, b"at", id(7), SENT + 5_000).await;
-    let above = send_id_at(&alice, &mut bob, b"above", id(8), SENT + 5_001).await;
 
     let refused = refusal(open(&bob, &at));
-    let shown = open(&bob, &above);
 
     assert!(
         matches!(refused, ReceiveError::AtOrBelowWatermark),
         "{refused:?}"
     );
-    assert_eq!(shown.unwrap().as_slice(), b"above");
     assert!(entry(&bob, &alice, &id(7)).is_none());
-    assert!(entry(&bob, &alice, &id(8)).is_some());
 }
 
 #[tokio::test]
-async fn a_copy_at_the_floor_is_refused_and_one_millisecond_above_it_is_shown() {
+async fn a_copy_at_the_floor_is_refused_and_not_recorded() {
     let (alice, mut bob) = established().await;
     plant_floor(&bob, SENT + 5_000);
     let at = send_id_at(&alice, &mut bob, b"at", id(7), SENT + 5_000).await;
-    let above = send_id_at(&alice, &mut bob, b"above", id(8), SENT + 5_001).await;
 
     let refused = refusal(open(&bob, &at));
 
@@ -114,29 +109,7 @@ async fn a_copy_at_the_floor_is_refused_and_one_millisecond_above_it_is_shown() 
         matches!(refused, ReceiveError::AtOrBelowWatermark),
         "{refused:?}"
     );
-    assert_eq!(open(&bob, &above).unwrap().as_slice(), b"above");
-}
-
-#[tokio::test]
-async fn the_larger_of_the_watermark_and_the_floor_decides() {
-    for (watermark, floor) in [(SENT + 9_000, SENT + 3_000), (SENT + 1_000, SENT + 9_000)] {
-        let (alice, mut bob) = established().await;
-        plant_watermark(&bob, &alice, watermark);
-        plant_floor(&bob, floor);
-        let between = send_id_at(&alice, &mut bob, b"between", id(7), SENT + 6_000).await;
-        let at_the_larger = send_id_at(&alice, &mut bob, b"top", id(8), SENT + 9_000).await;
-        let above = send_id_at(&alice, &mut bob, b"above", id(9), SENT + 9_001).await;
-
-        assert!(matches!(
-            refusal(open(&bob, &between)),
-            ReceiveError::AtOrBelowWatermark
-        ));
-        assert!(matches!(
-            refusal(open(&bob, &at_the_larger)),
-            ReceiveError::AtOrBelowWatermark
-        ));
-        assert_eq!(open(&bob, &above).unwrap().as_slice(), b"above");
-    }
+    assert!(entry(&bob, &alice, &id(7)).is_none());
 }
 
 #[tokio::test]
@@ -232,11 +205,9 @@ async fn a_session_starting_copy_at_or_below_the_watermark_is_refused_and_its_se
 }
 
 #[tokio::test]
-async fn a_sender_time_of_now_plus_one_hour_is_shown_and_one_millisecond_more_is_refused_as_ahead()
-{
+async fn a_sender_time_ahead_of_the_clock_is_refused_and_writes_nothing() {
     let (clock, now_ms) = clock_after_the_send();
     let (alice, mut bob) = established_on(&clock).await;
-    let limit = send_id_at(&alice, &mut bob, b"limit", id(7), now_ms + HOUR_MS).await;
     let over = send_id_at(&alice, &mut bob, b"over", id(8), now_ms + HOUR_MS + 1).await;
     let before = kept_rows(&bob);
 
@@ -244,11 +215,6 @@ async fn a_sender_time_of_now_plus_one_hour_is_shown_and_one_millisecond_more_is
 
     assert!(matches!(error, ReceiveError::SenderTimeAhead), "{error:?}");
     assert_eq!(kept_rows(&bob), before, "nothing was written");
-    assert_eq!(open(&bob, &limit).unwrap().as_slice(), b"limit");
-    assert_eq!(
-        entry(&bob, &alice, &id(7)).map(|seen| seen.sender_time_ms()),
-        Some(now_ms + HOUR_MS)
-    );
     assert!(entry(&bob, &alice, &id(8)).is_none());
 }
 

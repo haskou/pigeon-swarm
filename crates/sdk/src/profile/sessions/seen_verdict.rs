@@ -14,7 +14,6 @@
 //! and the blob stays retryable. A refusal is never acknowledged.
 
 use pigeon_core::{
-    error::CoreError,
     outbox::MessageId,
     seen_messages::{
         SenderTimeRefusal,
@@ -29,7 +28,7 @@ use pigeon_store::{
 };
 
 use super::first_message::ReceiveError;
-use crate::profile::{Profile, wall_clock::unix_millis};
+use crate::profile::Profile;
 
 /// What the set says of a text whose id and sender time were read.
 pub(in crate::profile) enum SeenVerdict {
@@ -61,7 +60,7 @@ impl Profile {
     /// # Errors
     /// [`ReceiveError::Core`] for a clock before 1970: the blob is kept and nothing is written.
     pub(in crate::profile) fn verdict_clock_ms(&self) -> Result<u64, ReceiveError> {
-        Ok(unix_millis(self.wall_clock.as_ref()).map_err(CoreError::from)?)
+        Ok(self.clock_millis()?)
     }
 }
 

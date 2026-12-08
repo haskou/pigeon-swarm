@@ -5,7 +5,7 @@
 use pigeon_core::payload::BlobSource;
 
 use super::*;
-use crate::profile::devices::grants::receive::seen_times;
+use crate::profile::sessions::first_message::received::seen_times;
 
 /// The time the scene's clock shows at the first send (`start`), in milliseconds since 1970.
 const FIRST_SEND_MS: u64 = 500_000 * 3_600_000;

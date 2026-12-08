@@ -15,8 +15,6 @@
 //! [`SdkError::GrantNotSent`], with nothing sealed. No record of a sent grant
 //! exists, so a later grant is never skipped.
 
-use std::sync::Arc;
-
 use pigeon_core::{
     grants::gate::GrantRefusal as CoreGrantRefusal,
     outbound::OutboundConversation,
@@ -24,23 +22,17 @@ use pigeon_core::{
     payload::{OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, device::DeviceId,
-    identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
+    account::AccountId, device::DeviceId, identity_records::device_list::RemoteDevice,
+    write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::profile::{
     Profile, devices::own_records::PublishedRecords, directory::stored_contacts::ReadContact,
-    sessions::device_send::QueueCopy,
 };
 use crate::{
-    device_account::DeviceAccount,
-    directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
-    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::{OwnMailboxGrant as _, load_own_mailbox_or_fault},
-    port::DirectoryNode,
-    size_class::SizeClass as SdkSizeClass,
 };
 
 /// What one send puts in its payload envelope, as the caller asked: a text
@@ -178,43 +170,6 @@ pub(in crate::profile) struct DeviceAndBasis<'a> {
 }
 
 impl Profile {
-    /// Seals a grant-only control message for device `device_id` of `peer` (ADR
-    /// 0021 section 2.5, way 2) through the one send path, so rule R4 and the
-    /// send gate apply; the session does not move when no grant may go.
-    ///
-    /// # Errors
-    /// `GrantNotSent` (nothing sealed), those of the seal.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the send path's arguments and the grant's network and class"
-    )]
-    pub(crate) async fn seal_grant_only_for_device<N: DirectoryNode>(
-        &self,
-        account: &DeviceAccount,
-        directory: &mut DirectoryClient<N>,
-        peer: &AccountId,
-        device_id: SdkDeviceId,
-        network: &SdkNetworkId,
-        class: SdkSizeClass,
-        clock: Arc<dyn Clock>,
-        queue: Option<&QueueCopy>,
-    ) -> Result<Vec<u8>, SdkError> {
-        let (device_id, network, class) =
-            (device_id.to_crypto(), network.as_proto(), class.to_core());
-        if let Err(refusal) = self.held_contact_grant_refusal(peer, network)? {
-            return Err(SdkError::GrantNotSent(GrantRefusal::from_core(refusal)));
-        }
-        self.seal_content_for_device(
-            account,
-            directory,
-            PeerDevice { peer, device_id },
-            &SendContent::grant_only(network, class),
-            clock,
-            queue,
-        )
-        .await
-    }
-
     /// Seals `content` on `conversation` for the device of `target`; its
     /// holder rule was asked first by `seal_and_commit`, the only caller. The
     /// payload of a text or a grant-only message carries a grant of the own

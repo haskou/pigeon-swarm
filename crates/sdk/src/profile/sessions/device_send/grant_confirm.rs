@@ -29,10 +29,10 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     port::DirectoryNode,
     profile::{
-        AckQueuer, Profile,
+        AckQueuer, Profile, ReceiverDirectory,
         devices::grants::{
             gate::{AnswerNode, HeldGrant, IntroAnswer},
-            receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep, ReceiverDirectory},
+            receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep},
         },
         pending_publication::Attempt,
     },

@@ -17,10 +17,7 @@
 
 use std::sync::Arc;
 
-use crate::profile::devices::grants::{
-    gate::{Held, IntroAnswer},
-    receive::Received,
-};
+use crate::profile::devices::grants::gate::{Held, IntroAnswer};
 use crate::profile::transaction::SWAP_ROUNDS;
 use crate::profile::{AckDue, Profile};
 use pigeon_core::{
@@ -40,10 +37,12 @@ mod contact;
 mod error;
 mod established;
 mod own_account;
+mod received;
 mod store;
 
 pub use error::ReceiveError;
 use error::contention;
+pub(crate) use received::{Received, ReceiverDirectory};
 
 /// What an open hands out: the text or control message, and what the receiver
 /// does for it ([`Replies`]).

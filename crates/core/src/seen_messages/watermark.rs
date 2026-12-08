@@ -20,6 +20,7 @@
 use std::time::Duration;
 
 use super::{EXPIRY, TOTAL_CAP};
+use crate::time::ms_of;
 
 /// How far ahead of the receiver's clock a sender time may be: one hour. Two honest clocks that
 /// both use the mailbox node of the receiver meet its write window of 300 seconds each, so they
@@ -102,7 +103,7 @@ pub fn raised(current: Option<u64>, sender_time_ms: u64) -> Option<u64> {
 #[must_use]
 pub fn is_foldable(watermark_ms: u64, now_ms: u64) -> bool {
     watermark_ms
-        .checked_add(EXPIRY.as_secs().saturating_mul(1_000))
+        .checked_add(ms_of(EXPIRY.as_secs()))
         .is_some_and(|folds_at| folds_at <= now_ms)
 }
 
@@ -128,7 +129,7 @@ pub fn repaired_mark(now_ms: u64) -> u64 {
 
 /// [`AHEAD_LIMIT`] in milliseconds.
 fn ahead_limit_ms() -> u64 {
-    AHEAD_LIMIT.as_secs().saturating_mul(1_000)
+    ms_of(AHEAD_LIMIT.as_secs())
 }
 
 #[cfg(test)]

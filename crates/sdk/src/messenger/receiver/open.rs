@@ -47,7 +47,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// that count what the receiver asks of it.
     pub(crate) fn with_directory(
         mut self,
-        directory: Box<dyn crate::profile::devices::grants::receive::ReceiverDirectory + 'profile>,
+        directory: Box<dyn crate::profile::ReceiverDirectory + 'profile>,
     ) -> Self {
         self.directory = Some(directory);
         self

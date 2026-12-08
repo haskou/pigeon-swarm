@@ -4,7 +4,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use pigeon_core::outbox::{MessageId, state::Admission};
+use pigeon_core::{
+    outbox::{MessageId, state::Admission},
+    time::seconds_of,
+};
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{error::StoreError, outbox::Route};
 
@@ -66,7 +69,7 @@ impl SentRow {
 
     /// The time every copy of the send is queued at, in unix seconds.
     pub(super) const fn enqueued_at(&self) -> u64 {
-        self.time_ms / 1000
+        seconds_of(self.time_ms)
     }
 
     /// The index of the row once a committed copy wrote it.
@@ -213,7 +216,7 @@ impl QueueCopy {
     pub(super) fn queued_at(&self, now: u64) -> u64 {
         match &self.line {
             CopyLine::Fresh(Some(row)) => row.enqueued_at(),
-            CopyLine::Reseal { sent_ms, .. } => *sent_ms / 1000,
+            CopyLine::Reseal { sent_ms, .. } => seconds_of(*sent_ms),
             CopyLine::Kept { enqueued_at, .. } => *enqueued_at,
             CopyLine::Fresh(None) | CopyLine::Reroute => now,
         }

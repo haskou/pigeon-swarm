@@ -1641,7 +1641,7 @@ class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 
   that carries one is refused whole.
 
 **Seen message ids (receiver)** (`crates/store/src/seen_messages.rs` and `seen_messages/`, the rules in
-`crates/core/src/seen_messages.rs`, the receive path in `crates/sdk/src/profile/sessions/owed_acks.rs`). A text is shown once, by
+`crates/core/src/seen_messages.rs`, the receive path in `crates/sdk/src/profile/sessions/owed_acks.rs`, the expiry sweep state in `seen_sweep.rs`). A text is shown once, by
 its message id (the `0x0E` entry above), whichever copy of it arrives first: the original after its re-seal, a re-seal after an
 original the receiver already opened, or a message request read and not yet accepted that is sealed again.
 
@@ -1898,9 +1898,10 @@ keep gets no copy of the text.
    contact record is found missing at the resend.
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/attempt.rs`, `outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
-`outbox/reseal.rs` (the verdict of the re-seal), `crates/store/src/outbox.rs` (`awaiting.rs`, `awaiting_rows.rs`, `by_id.rs`, `contact_gone.rs`, `continuation.rs`, `copy.rs`, `drops.rs`, `ending.rs`, `held.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
+`outbox/reseal.rs` (the verdict of the re-seal and the checks it shares with the pending verdict), `outbox/pending.rs` (the verdict on a kept text), `crates/core/src/time.rs` (seconds and milliseconds),
+`crates/store/src/outbox.rs` (`address_rows.rs`, `awaiting.rs`, `awaiting_rows.rs`, `by_id.rs`, `contact_gone.rs`, `continuation.rs`, `copy.rs`, `drops.rs`, `ending.rs`, `held.rs`, `keep.rs`, `pending.rs`, `pruning.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
 `crates/store/src/received_grants/records.rs` (`holds_any_of_account`),
-`crates/sdk/src/profile/sessions/device_send/queue.rs` (`queue/copy.rs`, `queue/reseal.rs`), `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `copies.rs`, `reseal.rs`, `routes.rs`),
+`crates/sdk/src/profile/sessions/device_send/queue.rs` (`queue/copy.rs`, `queue/reseal.rs`), `crates/sdk/src/profile/sessions/device_send/grant_only.rs`, `crates/sdk/src/profile/directory/queue_drop.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `behind.rs`, `copies.rs`, `fanout.rs`, `pending.rs`, `report.rs`, `reseal.rs`, `routes.rs`), `crates/sdk/src/messenger/pacing.rs`,
 `crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`awaiting.rs`, `caps.rs`, `drops.rs`, `expiry.rs`,
 `forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `reseal.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`, `.../sessions/reseal.rs`, `crates/libp2p-client/tests/it/send/reseal.rs`
 (`an_over_age_copy_ends_as_expired_though_no_node_answers_the_list`,
@@ -3442,9 +3443,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   plus one hour is refused before any store read, so no mark rises beyond the largest first-seen time of an entry plus one hour
   and a stolen device can make only its own account's next texts, at most an hour newer than its evicted ones, refused at this
   receiver, visible at the sender. A past time (a sender clock at 1970) refuses only the texts of its own account once a mark
-  is set. Pinned by `a_sender_time_of_now_plus_one_hour_is_shown_and_one_millisecond_more_is_refused_as_ahead`,
-  `a_sender_time_ahead_is_refused_before_the_seen_ids_are_read` and
-  `a_future_dated_copy_leaves_no_mark_and_the_floor_never_passes_now_plus_one_hour` (same file).
+  is set. Pinned by `a_sender_time_of_now_plus_one_hour_is_admitted_and_one_millisecond_more_is_ahead`
+  (`crates/core/src/seen_messages/watermark/tests.rs`), `a_sender_time_ahead_is_refused_before_the_seen_ids_are_read` and
+  `a_future_dated_copy_leaves_no_mark_and_the_floor_never_passes_now_plus_one_hour` (`crates/sdk/src/profile/sessions/first_message/tests/sessions/watermark.rs`).
 - **A request accepted on another device of the account (stated residual).** The acknowledgement of a message request is sent by
   the device that read it, after that device accepted the sender and holds its grant. An acceptance made on another device of
   the account settles nothing on this one until the accepted correspondents are synchronised between the devices, so the

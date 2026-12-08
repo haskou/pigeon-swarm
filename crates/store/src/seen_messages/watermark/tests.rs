@@ -156,17 +156,6 @@ fn the_floor_is_raised_and_never_lowered() {
 }
 
 #[test]
-fn the_threshold_of_an_account_is_the_larger_of_its_watermark_and_the_floor() {
-    let (_directory, database) = database();
-    raise(&database, &ACCOUNT, 5_000);
-    raise_the_floor(&database, 3_000);
-    assert_eq!(marks(&database, &ACCOUNT).unwrap().threshold(), Some(5_000));
-    raise_the_floor(&database, 7_000);
-    assert_eq!(marks(&database, &ACCOUNT).unwrap().threshold(), Some(7_000));
-    assert_eq!(marks(&database, &OTHER).unwrap().threshold(), Some(7_000));
-}
-
-#[test]
 fn a_watermark_or_a_floor_that_is_not_what_the_writer_writes_is_malformed_never_no_mark() {
     let (_directory, database) = database();
     let name = names::watermark_name(&ACCOUNT);

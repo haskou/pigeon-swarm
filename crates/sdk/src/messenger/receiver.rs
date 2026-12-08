@@ -30,7 +30,7 @@ use crate::{
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OutboundNode, OwnMailboxNode},
-    profile::{Profile, SweepSeat, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, ReceiverDirectory, SweepSeat},
 };
 
 mod ack;
@@ -170,36 +170,11 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     where
         I: OutboundNode,
     {
-        let ReceiverParts {
-            profile,
-            account,
-            clock,
-            mailbox_node,
-            intro_node,
-            mailbox,
-            directory,
-            pacing,
-        } = parts;
-        Self {
-            mailbox_node,
-            intro_node,
-            put: Some(put_on::<I>),
-            account,
-            clock: Arc::clone(&clock),
-            profile,
-            opens: Box::new(ProfileOpens::new(profile.inbox(clock))),
-            directory,
-            mailbox,
-            linking: profile.linking().clone(),
-            mailbox_cursor: SourceCursor::default(),
-            intro_cursor: SourceCursor::default(),
-            opened_early: VecDeque::new(),
-            last_errors: LastErrors::default(),
-            prekeys_kept: false,
-            owed_settled: false,
-            seat: profile.seen_sweep().seat(),
-            pacing,
-        }
+        let opens = Box::new(ProfileOpens::new(
+            parts.profile.inbox(Arc::clone(&parts.clock)),
+        ));
+        let linking = parts.profile.linking().clone();
+        Self::assemble(parts, Some(put_on::<I>), opens, linking)
     }
 
     /// A receiver over the given parts, for the tests that play the two sources
@@ -215,15 +190,46 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         mailbox: OwnMailbox,
         linking: OwnLinking,
     ) -> Self {
+        let parts = ReceiverParts {
+            profile,
+            account,
+            clock: Arc::new(pigeon_platform::clock::SystemClock),
+            mailbox_node,
+            intro_node,
+            mailbox,
+            directory: None,
+            pacing: Arc::new(OutboxPacing::new()),
+        };
+        Self::assemble(parts, None, opens, linking)
+    }
+
+    /// The receiver of `parts` with its writer, its handler and its linking
+    /// state given: every cursor and flag starts empty.
+    fn assemble(
+        parts: ReceiverParts<'profile, N, I>,
+        put: Option<PutOn<I>>,
+        opens: Box<dyn Opens + 'profile>,
+        linking: OwnLinking,
+    ) -> Self {
+        let ReceiverParts {
+            profile,
+            account,
+            clock,
+            mailbox_node,
+            intro_node,
+            mailbox,
+            directory,
+            pacing,
+        } = parts;
         Self {
             mailbox_node,
             intro_node,
-            put: None,
+            put,
             account,
-            clock: Arc::new(pigeon_platform::clock::SystemClock),
+            clock,
             profile,
             opens,
-            directory: None,
+            directory,
             mailbox,
             linking,
             mailbox_cursor: SourceCursor::default(),
@@ -233,7 +239,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             prekeys_kept: false,
             owed_settled: false,
             seat: profile.seen_sweep().seat(),
-            pacing: Arc::new(OutboxPacing::new()),
+            pacing,
         }
     }
 

@@ -14,7 +14,11 @@ use std::collections::BTreeMap;
 use pigeon_core::seen_messages::{PER_SENDER_CAP, TOTAL_CAP};
 
 use super::names::{self, AccountBytes, Form};
-use super::{counted, record, scan_forms_in, watermark};
+use super::{
+    record,
+    scan::{counted, scan_forms_in},
+    watermark,
+};
 use crate::database::{RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
 

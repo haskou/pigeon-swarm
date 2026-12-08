@@ -79,7 +79,7 @@ fn a_cap_eviction_raises_the_watermark_to_the_largest_sender_time_it_gave_up_and
 }
 
 #[test]
-fn an_id_that_the_cap_gave_up_is_refused_at_its_sender_time_and_shown_one_millisecond_above() {
+fn an_insert_at_the_watermark_of_a_given_up_entry_writes_and_counts_nothing() {
     let profile = Profile::new();
     let database = &profile.database;
     fill_shown(database, &account_a(), 100, |number| 1_000_000 + number);
@@ -91,16 +91,13 @@ fn an_id_that_the_cap_gave_up_is_refused_at_its_sender_time_and_shown_one_millis
         show_at(database, &account_a(), 0, (10_000, 1_000_000)),
         Insert::AtOrBelowWatermark
     );
+
     assert_eq!(
         database.names_with_prefix("seen-message.").unwrap(),
         names_before,
         "a refused insert writes nothing and counts nothing"
     );
     assert_eq!(seen(database, &account_a(), 0), None);
-    assert_eq!(
-        show_at(database, &account_a(), 0, (10_000, 1_000_001)),
-        Insert::Added
-    );
 }
 
 #[test]

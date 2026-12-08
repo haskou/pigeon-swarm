@@ -14,7 +14,6 @@ fn facts() -> ResealFacts {
         round: Round::First,
         sent_at: SENT_AT,
         now: AFTER_THE_WAIT,
-        holder: Holder::Active,
         history: HistoryRow::Written {
             written_at: SENT_AT - 10,
         },
@@ -65,7 +64,6 @@ fn the_wait_is_checked_before_every_other_fact() {
             verdict_of(|facts| {
                 facts.round = round;
                 facts.now = AFTER_THE_WAIT - 1;
-                facts.holder = Holder::ContactGone;
                 facts.history = HistoryRow::Gone;
                 facts.gate = Gate::Closed;
             }),
@@ -73,22 +71,6 @@ fn the_wait_is_checked_before_every_other_fact() {
             "{round:?}"
         );
     }
-}
-
-#[test]
-fn a_contact_that_is_gone_drops_the_copy() {
-    assert_eq!(
-        verdict_of(|facts| facts.holder = Holder::ContactGone),
-        ResealVerdict::Drop(DropReason::ContactGone)
-    );
-}
-
-#[test]
-fn a_device_with_no_active_holder_or_a_new_one_drops_the_copy_and_never_gets_it() {
-    assert_eq!(
-        verdict_of(|facts| facts.holder = Holder::NotActive),
-        ResealVerdict::Drop(DropReason::DeviceNotActive)
-    );
 }
 
 #[test]
@@ -100,31 +82,13 @@ fn a_history_row_that_is_gone_drops_the_copy() {
 }
 
 #[test]
-fn a_drop_wins_over_the_age_limit_and_over_a_closed_gate() {
-    for holder in [Holder::ContactGone, Holder::NotActive] {
-        assert!(matches!(
-            verdict_of(|facts| {
-                facts.holder = holder;
-                facts.history = HistoryRow::Written { written_at: 0 };
-                facts.gate = Gate::Closed;
-            }),
-            ResealVerdict::Drop(_)
-        ));
-    }
+fn a_gone_history_row_wins_over_a_closed_gate() {
     assert_eq!(
         verdict_of(|facts| {
             facts.history = HistoryRow::Gone;
             facts.gate = Gate::Closed;
         }),
         ResealVerdict::Drop(DropReason::HistoryGone)
-    );
-    assert_eq!(
-        verdict_of(|facts| {
-            facts.holder = Holder::ContactGone;
-            facts.history = HistoryRow::Gone;
-        }),
-        ResealVerdict::Drop(DropReason::ContactGone),
-        "the contact is looked at before the history row"
     );
 }
 
@@ -198,14 +162,7 @@ fn the_re_sealed_round_gives_up_whatever_the_age_and_the_gate_say() {
 }
 
 #[test]
-fn the_re_sealed_round_is_dropped_when_its_target_or_its_text_is_gone() {
-    assert_eq!(
-        verdict_of(|facts| {
-            facts.round = Round::Reseal;
-            facts.holder = Holder::NotActive;
-        }),
-        ResealVerdict::Drop(DropReason::DeviceNotActive)
-    );
+fn the_re_sealed_round_is_dropped_when_its_text_is_gone() {
     assert_eq!(
         verdict_of(|facts| {
             facts.round = Round::Reseal;

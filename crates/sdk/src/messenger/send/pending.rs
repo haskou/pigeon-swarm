@@ -17,7 +17,7 @@ use std::slice;
 
 use pigeon_core::outbox::{
     MessageId as CoreMessageId,
-    pending::{Gate, Holder, PendingFacts, PendingVerdict, Text, verdict},
+    pending::{Gate, HistoryRow, PendingFacts, PendingVerdict, verdict},
     state::{Admission, DeliveryState as CoreState, DropReason, Trigger},
 };
 use pigeon_crypto::{
@@ -47,51 +47,11 @@ use crate::{
 /// text for later: only a failure of the wire (no node answered, a fetch failed) or a record of
 /// the session that no fetched list confirmed yet. A failure that says the text can never go to
 /// this device, or that the profile cannot take it, is the error of the send.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub(super) fn keepable(error: &SdkError) -> bool {
-    match error {
-        SdkError::Transport(_) | SdkError::SessionNotConfirmed => true,
-        SdkError::Core(_)
-        | SdkError::Contact(_)
-        | SdkError::Crypto(_)
-        | SdkError::Registration(_)
-        | SdkError::RegistrationRefused
-        | SdkError::NoNodeAddress
-        | SdkError::EveryReachableNodeIsACardNode
-        | SdkError::IntroNodeLacksKeys
-        | SdkError::ReceiverOfAnotherProfile
-        | SdkError::CopyExpired
-        | SdkError::ClockUnusable
-        | SdkError::PeerRecord(_)
-        | SdkError::OwnRecordInvalid(_)
-        | SdkError::PeerEquivocation { .. }
-        | SdkError::PeerBundle(_)
-        | SdkError::Store(_)
-        | SdkError::OwnRecordsNotPublished
-        | SdkError::OutboxFull(_)
-        | SdkError::HistoryWrite(_)
-        | SdkError::SeedAlreadyDisplayed(_)
-        | SdkError::SeedConfirmation(_)
-        | SdkError::OwnKeyStandby
-        | SdkError::SeedUnreadable
-        | SdkError::OwnDeviceRemoved
-        | SdkError::ServedListOfAnotherAccount
-        | SdkError::OwnListAsContactList
-        | SdkError::ObservationOfAnotherAccount
-        | SdkError::NotServedBack
-        | SdkError::PollIntervalBelowFloor { .. }
-        | SdkError::NothingReceived
-        | SdkError::OwnMailboxPageFull
-        | SdkError::Linking(_)
-        | SdkError::GrantNotSent(_)
-        | SdkError::VerifiedIdentityChanged
-        | SdkError::CustodyLedgerMalformed
-        | SdkError::ProfileRefused(_)
-        | SdkError::ProfileStale
-        | SdkError::ProfileAccountUnknown
-        | SdkError::ProfileNotAContact
-        | SdkError::UnknownContact => false,
-    }
+    matches!(
+        error,
+        SdkError::Transport(_) | SdkError::SessionNotConfirmed
+    )
 }
 
 /// A kept text the local rules let move now.
@@ -290,17 +250,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         for device in holders {
             let address = SessionRecordAddress::of(device)?;
             for copy in self.profile.pending_copies(&address)? {
-                let text = match self.profile.sent_message(peer, copy.history_index())? {
-                    Some(_) => Text::Present,
-                    None => Text::Gone,
+                let history = match self.profile.sent_message(peer, copy.history_index())? {
+                    Some(_) => HistoryRow::Written {
+                        written_at: copy.enqueued_at(),
+                    },
+                    None => HistoryRow::Gone,
                 };
-                let facts = PendingFacts {
-                    enqueued_at: copy.enqueued_at(),
-                    now,
-                    holder: Holder::Active,
-                    text,
-                    gate,
-                };
+                let facts = PendingFacts { now, history, gate };
                 match verdict(&settings, &facts) {
                     PendingVerdict::Move => due.push(DuePending {
                         address: address.clone(),

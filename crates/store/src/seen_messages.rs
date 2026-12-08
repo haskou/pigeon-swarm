@@ -1,44 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The ids of the messages this device showed, per sender account (ADR 0021 section 2.6.2, "Seen
-//! message ids (receiver)"): one record family in the profile store, so a payload that arrives
-//! twice (a late replica, a re-sealed copy) is shown once. Every entry is the pair (sender
-//! account, message id); the same id from another account is another entry.
+//! message ids (receiver)"): one record family under the prefix `seen-message.` that the generic
+//! writers and deleters refuse (`RESERVED_PREFIX`), so a payload that arrives twice is shown once.
+//! An entry is the pair (sender account, message id), in one of two forms: shown, or owed an
+//! acknowledgement to the sender device. Records: `record.rs`, `names.rs`, and the ADR.
 //!
-//! Records, under the prefix `seen-message.` that the generic writers and deleters refuse
-//! (`RESERVED_PREFIX`), in the formats of `record.rs` (names in `names.rs`):
-//!
-//! - `seen-message.v1.s.<account>.<id>`, 17 bytes: shown, first-seen and sender time;
-//! - `seen-message.v1.o.<account>.<id>`, 50 bytes: shown, and an acknowledgement of the copy is
-//!   owed to the sender device the copy came from;
-//! - `seen-message.v1.n.<account>`, 3 bytes: how many entries the account holds;
-//! - `seen-message.v1.total`, 5 bytes: how many entries the set holds;
-//! - `seen-message.v1.w.<account>`, 9 bytes: the eviction watermark of the account;
-//! - `seen-message.v1.g`, 9 bytes: the floor of the set;
-//! - `seen-message.v1.wn`, 5 bytes: how many watermarks the set holds (`watermark.rs`).
-//!
-//! One (account, id) is in one form. [`lookup_in`] reads both and a value that is not exactly what
-//! this module writes, or an entry in both forms, is [`crate::error::SeenMessageError::SeenMessageMalformed`]:
-//! never "not seen". A range read that meets a malformed entry deletes it and raises the floor to
-//! the repaired mark in the same transaction: the id it held may have been shown (`watermark.rs`).
-//! The counts are derived:
-//! a missing, malformed or inconsistent count is rebuilt from the rows in the same transaction
-//! (`counters.rs`), never an error. The caps and the order in which a full set gives entries up are
-//! the rules of `pigeon_core::seen_messages`; their transactions are `evict.rs`, the expiry sweep
-//! is `sweep.rs`. An entry that a cap or the expiry gives up raises a watermark or the floor in the
-//! same transaction (`watermark.rs`), and an insert whose sender time those marks cover is not
-//! made. The store knows no "accepted correspondent": the caller decides the form.
+//! [`lookup_in`] reads both forms, and a value that is not exactly what this module writes, or an
+//! entry in both forms, is [`crate::error::SeenMessageError::SeenMessageMalformed`], never "not
+//! seen". A range read (`scan.rs`) that meets a malformed entry deletes it and raises the floor to
+//! the repaired mark in the same transaction, because the id it held may have been shown. The
+//! counts are derived: a missing or inconsistent one is rebuilt from the rows (`counters.rs`).
+//! The caps are the rules of `pigeon_core::seen_messages`; their transactions are `evict.rs` and
+//! the expiry is `sweep.rs`. An entry a cap or the expiry gives up raises a watermark or the floor
+//! in the same transaction (`watermark.rs`), and an insert those marks cover is not made. The
+//! store knows no "accepted correspondent": the caller decides the form.
 
 mod counters;
 mod evict;
 mod names;
 mod record;
+mod scan;
 mod sweep;
 mod watermark;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use pigeon_core::outbox::MessageId;
 use pigeon_core::seen_messages::{SeenForm, watermark::check_above_threshold};
+use pigeon_core::time::end_of_second_ms;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
@@ -48,6 +35,7 @@ pub use self::watermark::Marks;
 use self::{
     names::{AccountBytes, Form},
     record::malformed,
+    scan::scan_in,
 };
 use crate::database::{RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
@@ -91,6 +79,14 @@ impl OwedAck {
     #[must_use]
     pub const fn first_seen(&self) -> u64 {
         self.first_seen
+    }
+
+    /// The two times of the entry, as the shown form keeps them.
+    const fn times(&self) -> record::Times {
+        record::Times {
+            first_seen: self.first_seen,
+            sender_time_ms: self.sender_time_ms,
+        }
     }
 
     /// The sender time of the copy, in unix milliseconds.
@@ -283,7 +279,7 @@ pub fn insert_shown_in(
         id,
         Form::Shown,
         (&value, sender_time_ms),
-        watermark::end_of_second_ms(first_seen),
+        end_of_second_ms(first_seen),
     )
 }
 
@@ -305,7 +301,7 @@ pub fn insert_owed_in(
         id,
         Form::Owed,
         (&value, owed.sender_time_ms()),
-        watermark::end_of_second_ms(owed.first_seen()),
+        end_of_second_ms(owed.first_seen()),
     )
 }
 
@@ -354,16 +350,12 @@ pub fn settle_in(
     let Some(Seen::Owed(owed)) = lookup_bytes(transaction, account, id)? else {
         return Ok(false);
     };
-    let times = record::Times {
-        first_seen: owed.first_seen(),
-        sender_time_ms: owed.sender_time_ms(),
-    };
     swap_form(
         transaction,
         account,
         id,
         (Form::Owed, Form::Shown),
-        &record::encode_shown(times),
+        &record::encode_shown(owed.times()),
     )?;
     Ok(true)
 }
@@ -437,122 +429,6 @@ pub fn owed_in(
         .into_iter()
         .filter_map(|row| row.owed.map(|owed| (row.id, owed)))
         .collect())
-}
-
-/// One row of a range read that passed both checks: its name is the one computed from its account
-/// and id, and its value is what the writer writes.
-struct Row {
-    form: Form,
-    account: AccountBytes,
-    id: MessageId,
-    times: record::Times,
-    /// The owed entry, for a row of the owed form.
-    owed: Option<OwedAck>,
-}
-
-/// The rows of a range read, how many rows it deleted, and how many of those were malformed: a
-/// malformed row may have been an entry of an id that was shown, the others (the shown row of an
-/// entry that is in both forms) lose nothing.
-struct Scanned {
-    rows: Vec<Row>,
-    removed: usize,
-    lost: usize,
-}
-
-/// Reads the rows of `form` with `first <= name < end` and deletes the ones that are not exactly
-/// what this module writes (a name or a value), in the caller's transaction. The caller bounds the
-/// range by an account prefix or by the caps of the set.
-fn scan_in(
-    transaction: &Transaction<'_>,
-    form: Form,
-    first: &str,
-    end: &str,
-) -> Result<Scanned, StoreError> {
-    let mut rows = Vec::new();
-    let mut removed = 0;
-    for (name, value) in RawRecords::read_name_range(transaction, first, end)? {
-        if let Some(row) = read_row(form, &name, &value) {
-            rows.push(row);
-        } else {
-            RawRecords::delete(transaction, &name)?;
-            removed += 1;
-        }
-    }
-    Ok(Scanned {
-        rows,
-        removed,
-        lost: removed,
-    })
-}
-
-/// The rows of both forms inside the range that `bounds` gives for each form, shown rows first, and
-/// how many rows it deleted: the malformed ones as in [`scan_in`], and the shown row of an entry
-/// that is in both forms (the owed row stays: it can still send its acknowledgement).
-fn scan_forms_in(
-    transaction: &Transaction<'_>,
-    bounds: impl Fn(Form) -> (String, String),
-) -> Result<Scanned, StoreError> {
-    let mut removed = 0;
-    let mut shown = Vec::new();
-    let mut owed = Vec::new();
-    for (form, rows) in [(Form::Shown, &mut shown), (Form::Owed, &mut owed)] {
-        let (first, end) = bounds(form);
-        let scanned = scan_in(transaction, form, &first, &end)?;
-        removed += scanned.removed;
-        rows.extend(scanned.rows);
-    }
-    let lost = removed;
-    let owed_entries: BTreeSet<(AccountBytes, MessageId)> =
-        owed.iter().map(|row| (row.account, row.id)).collect();
-    let (twins, mut rows): (Vec<Row>, Vec<Row>) = shown
-        .into_iter()
-        .partition(|row| owed_entries.contains(&(row.account, row.id)));
-    for twin in &twins {
-        RawRecords::delete(
-            transaction,
-            &names::entry_name(Form::Shown, &twin.account, &twin.id),
-        )?;
-    }
-    removed += twins.len();
-    rows.extend(owed);
-    Ok(Scanned {
-        rows,
-        removed,
-        lost,
-    })
-}
-
-/// The row a name and a value are, or `None` when either is not what this module writes.
-fn read_row(form: Form, name: &str, value: &[u8]) -> Option<Row> {
-    let (account, id) = names::parse_entry(form, name)?;
-    match form {
-        Form::Shown => record::decode_shown(value).ok().map(|times| Row {
-            form,
-            account,
-            id,
-            times,
-            owed: None,
-        }),
-        Form::Owed => record::decode_owed(value).ok().map(|owed| Row {
-            form,
-            account,
-            id,
-            times: record::Times {
-                first_seen: owed.first_seen(),
-                sender_time_ms: owed.sender_time_ms(),
-            },
-            owed: Some(owed),
-        }),
-    }
-}
-
-/// How many entries each account of `rows` holds, in account order.
-fn counted(rows: &[Row]) -> BTreeMap<AccountBytes, usize> {
-    let mut counts = BTreeMap::new();
-    for row in rows {
-        *counts.entry(row.account).or_insert(0) += 1;
-    }
-    counts
 }
 
 #[cfg(test)]

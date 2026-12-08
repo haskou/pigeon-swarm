@@ -55,8 +55,8 @@ use crate::{
     messenger::{Opens, ProfileOpens, Receiver, pacing::OutboxPacing, receiver::ReceiverParts},
     port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
-        Profile, ReceiveError, Received, Replies,
-        devices::grants::{gate::IntroAnswer, receive::ReceiverDirectory},
+        Profile, ReceiveError, Received, ReceiverDirectory, Replies,
+        devices::grants::gate::IntroAnswer,
     },
     scripted::MemoryDirectory,
     test_signing,

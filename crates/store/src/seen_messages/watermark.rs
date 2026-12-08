@@ -250,12 +250,6 @@ fn forget_in(transaction: &Transaction<'_>, removed: usize) -> Result<(), StoreE
     }
 }
 
-/// The end of the second `seconds` (unix seconds): the latest millisecond the clock that read
-/// `seconds` can have stood at, so a mark repaired from it is not below the true bound.
-pub(super) const fn end_of_second_ms(seconds: u64) -> u64 {
-    seconds.saturating_mul(1_000).saturating_add(999)
-}
-
 /// Raises the floor to the repaired mark of `now_ms` when `lost` is not 0: a range read deleted
 /// that many malformed entries, each of which may have held the id of a text that was shown, and
 /// nothing can say which copies it would have covered.

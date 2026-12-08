@@ -8,12 +8,12 @@
 //! Only a user action adds an account; no receive path writes here, so a message that merely
 //! arrived never makes its sender a correspondent. Only the deletion of its contact removes an
 //! account ([`delete_in`]); blocking is not this record, ADR 0021 section 2.7. Record
-//! `correspondent.v1.<account id>`, one format byte `1`; anything else is refused whole ([`ContactError::CorrespondentMalformed`]), never read as
-//! "not a correspondent", so damage fails closed. The trust state is a record of its own
-//! ([`trust`]). A linked device starts with the carried set (ADR 0025 section 2.8.2), written by
-//! [`add_carried_in`] because an [`AccountId`] has no constructor from bytes. The record names an
-//! account, so it is not logged; it holds no secret. Notes: ADR 0021 section 2.5.3,
-//! `correspondents.rs`.
+//! `correspondent.v1.<account id>`, one format byte `1`; anything else is refused whole
+//! ([`ContactError::CorrespondentMalformed`]), never read as "not a correspondent", so damage
+//! fails closed. The trust state is a record of its own ([`trust`]). A linked device starts with
+//! the carried set (ADR 0025 section 2.8.2), written by [`add_carried_in`] because an
+//! [`AccountId`] has no constructor from bytes. The record names an account, so it is not logged;
+//! it holds no secret. Notes: ADR 0021 section 2.5.3, `correspondents.rs`.
 
 pub mod trust;
 

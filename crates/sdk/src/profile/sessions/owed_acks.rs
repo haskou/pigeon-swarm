@@ -25,7 +25,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use pigeon_core::{outbox::MessageId, seen_messages::SWEEP_PERIOD};
+use pigeon_core::{outbox::MessageId, schedule::period_elapsed, seen_messages::SWEEP_PERIOD};
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
 use pigeon_store::{
     database::Transaction,
@@ -278,10 +278,7 @@ impl SeenSweep {
     /// no sweep ran in the last [`SWEEP_PERIOD`]; a clock set back counts as due.
     fn due(&self, now: u64) -> bool {
         let state = self.state();
-        state.running == state.caught_up
-            && state
-                .last
-                .is_none_or(|last| now < last || now - last >= SWEEP_PERIOD.as_secs())
+        state.running == state.caught_up && period_elapsed(state.last, now, SWEEP_PERIOD)
     }
 
     /// A sweep ran at `now`.

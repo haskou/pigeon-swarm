@@ -221,6 +221,10 @@ where
                 self.delete_conversation(account, reply);
             }
             Command::HistoryUsage { account, reply } => self.history_usage(account, reply),
+            Command::SetHistoryRetention { retention, reply } => {
+                self.set_history_retention(retention, reply);
+            }
+            Command::HistoryRetention { reply } => self.history_retention(reply),
             Command::OutboxState { id, reply } => self.outbox_state(id, reply),
             Command::ResendQueued {
                 receiver,

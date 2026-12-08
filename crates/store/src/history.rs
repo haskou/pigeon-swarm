@@ -4,19 +4,20 @@
 //! like every other record, and nowhere else.
 //!
 //! `history.v1.<account hex>.m.<index hex>` is one message, written once; the counter
-//! `history.v1.n.<account hex>` holds the rows of the conversation and their value bytes (the row
-//! count is the index the next message takes) and `history.v1.total` the same for the profile
-//! (`counter.rs`, `total.rs`). A missing counter is a conversation with no message yet and is
-//! created by the first write (ADR 0028 section 2.5.9); a counter that is missing while row 0
+//! `history.v1.n.<account hex>` holds the lowest live index, the index the next message takes
+//! and the value bytes of the rows, and `history.v1.total` the rows and value bytes of the
+//! profile (`counter.rs`, `total.rs`). A missing counter is a conversation with no message yet and
+//! is created by the first write (ADR 0028 section 2.5.9); a counter that is missing while row 0
 //! exists makes the write fail, never overwrite. Only this module reads or writes an index: a
-//! caller passes an account, a text and a time. The rows are contiguous `0..count`, so a read
+//! caller passes an account, a text and a time. The rows are contiguous `low..next`, so a read
 //! that finds another set of names is [`HistoryError::HistoryDamaged`]. A delete removes whatever
 //! exists and so is the way out of such a conversation.
 //!
 //! The history is bounded in charged bytes (`pigeon_core::history`): the one write path checks
 //! the verdict of the core rule inside its transaction, before any write, so a row that would
 //! pass a bound is [`HistoryError::HistoryFull`] and nothing changes; [`room`] is the same
-//! check without a write. Nothing is ever deleted to make room.
+//! check without a write. A bound never deletes to make room; the only automatic deleter is the
+//! retention prune the user turns on (`retention.rs`), which moves `low` and never `next`.
 //! The generic writers and deleters refuse the prefix `history.`
 //! (`RESERVED_PREFIX`).
 //! Layout: ADR 0028 section 2.10, `history.rs`.
@@ -24,6 +25,7 @@
 mod counter;
 mod names;
 mod record;
+mod retention;
 mod total;
 mod window;
 
@@ -34,6 +36,7 @@ use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use zeroize::Zeroizing;
 
+pub use self::retention::{PruneStep, prune_chunk_in, retention, set_retention};
 use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
@@ -226,7 +229,7 @@ pub fn room(
     account: &[u8; ACCOUNT_ID_LEN],
     text_len: usize,
 ) -> Result<Room, StoreError> {
-    let conversation = counter::read(database, account)?;
+    let conversation = counter::read(database, account)?.usage();
     let profile = total::read(database, conversation)?;
     Ok(admit(
         settings,
@@ -252,7 +255,7 @@ pub struct HistoryUsage {
 ///
 /// As [`room`].
 pub fn usage(database: &Database, account: &AccountId) -> Result<HistoryUsage, StoreError> {
-    let conversation = counter::read(database, account.as_bytes())?;
+    let conversation = counter::read(database, account.as_bytes())?.usage();
     let profile = total::read(database, conversation)?;
     Ok(HistoryUsage {
         conversation,
@@ -318,21 +321,22 @@ fn append(
 ) -> Result<u64, StoreError> {
     let value = record::encode(direction, time_ms, text)?;
     let value_len = value.len() as u64;
-    let conversation = counter::read(transaction, account.as_bytes())?;
+    let held = counter::read(transaction, account.as_bytes())?;
+    let conversation = held.usage();
     let profile = total::read(transaction, conversation)?;
     if let Room::Full(scope) = admit(settings, conversation, profile, value_len) {
         return Err(HistoryError::HistoryFull(scope).into());
     }
     let overflow = || StoreError::from(HistoryError::HistoryCounterOverflow);
-    let conversation_after = conversation.with_row(value_len).ok_or_else(overflow)?;
+    let conversation_after = held.with_row(value_len).ok_or_else(overflow)?;
     let profile_after = profile.with_row(value_len).ok_or_else(overflow)?;
-    let index = conversation.rows();
+    let index = held.next();
     let inserted =
         RawRecords::put_if_absent(transaction, &names::message_name(account, index), &value)?;
     if !inserted {
         return Err(HistoryError::HistoryDamaged.into());
     }
-    counter::write(transaction, account.as_bytes(), conversation_after)?;
+    counter::write(transaction, account.as_bytes(), &conversation_after)?;
     total::write(transaction, profile_after)?;
     Ok(index)
 }
@@ -355,29 +359,33 @@ pub fn page(
     cursor: Option<Cursor>,
     rows: usize,
 ) -> Result<Page, StoreError> {
-    let window = Window::of_page(
-        counter::read(database, account.as_bytes())?.rows(),
-        cursor,
-        rows,
-    )?;
-    let messages = read_window(database, account, &window)?;
+    let held = counter::read(database, account.as_bytes())?;
+    let window = Window::of_page(held.low(), held.next(), cursor, rows)?;
+    let messages = read_window(database, account, &window)?
+        .into_iter()
+        .rev()
+        .map(|(_, value)| record::decode(value))
+        .collect::<Result<_, _>>()?;
     Ok(Page {
         messages,
-        next: window.next(),
+        next: window.next(held.low()),
     })
 }
 
-/// The messages of `window`, newest first. The names the range returns must be
+/// The names and the stored values of the rows of a window.
+type WindowRows = Vec<(String, Zeroizing<Vec<u8>>)>;
+
+/// The rows of `window`, oldest first, with their names. The names the range returns must be
 /// exactly the names of the window's indexes, in order.
 fn read_window(
-    database: &Database,
+    reader: &impl RawRecords,
     account: &AccountId,
     window: &Window,
-) -> Result<Vec<StoredMessage>, StoreError> {
+) -> Result<WindowRows, StoreError> {
     if window.width() == 0 {
         return Ok(Vec::new());
     }
-    let found = database.read_name_range(
+    let found = reader.read_name_range(
         &names::message_name(account, window.first),
         &names::message_name(account, window.end),
     )?;
@@ -388,11 +396,7 @@ fn read_window(
     if !found_names.eq(expected.iter().map(String::as_str)) {
         return Err(HistoryError::HistoryDamaged.into());
     }
-    found
-        .into_iter()
-        .rev()
-        .map(|(_, value)| record::decode(value))
-        .collect()
+    Ok(found)
 }
 
 /// Removes every message and the counter of the conversation with `account`, in
@@ -400,8 +404,9 @@ fn read_window(
 /// damaged conversation, so a missing row does not stop it (reads and writes
 /// find the damage, a delete repairs it). Rows go in chunks of
 /// [`MAX_PAGE_ROWS`], so no step loads a whole conversation: the chunks of
-/// `0..count`, then the one chunk past the counter, where a stray row that
-/// blocks the next write would sit. A conversation with no row at all (not even
+/// `low..next`, then the one chunk past the counter, where a stray row that
+/// blocks the next write would sit. The retention setting is not part of a
+/// conversation and stays. A conversation with no row at all (not even
 /// the counter) is left as it is.
 ///
 /// The copies of the outbox that carry a text of this conversation, queued or awaiting their
@@ -430,9 +435,10 @@ pub fn delete_conversation(
     settings: &OutboxSettings,
     now: u64,
 ) -> Result<(), StoreError> {
-    let count = counter::read(transaction, account.as_bytes())?.rows();
+    let held = counter::read(transaction, account.as_bytes())?;
     outbox::drop_history_gone_in(transaction, settings, account, now)?;
-    for chunk in window::delete_chunks(count).chain([window::stray_chunk(count)]) {
+    let chunks = window::delete_chunks(held.low(), held.next());
+    for chunk in chunks.chain([window::stray_chunk(held.next())]) {
         if chunk.width() == 0 {
             continue;
         }

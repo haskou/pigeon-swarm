@@ -14,7 +14,9 @@
 //! transaction; a received text that does not fit is handed out and not stored. The error
 //! carries no text, account or index. The time of a row is the wall clock of the profile in
 //! milliseconds and is for display only; a clock before 1970 reads 0 and never fails the write.
+//! The optional retention that deletes the oldest rows of a conversation is in `retention.rs`.
 
+mod retention;
 mod settings;
 mod usage;
 
@@ -28,6 +30,7 @@ use pigeon_store::{
     history::{self, Cursor, Page, StoredMessage},
 };
 
+pub(crate) use self::retention::RetentionSchedule;
 pub use self::usage::HistoryUsage;
 
 use super::{
@@ -57,7 +60,9 @@ pub enum HistoryWriteError {
     #[error("the chat history could not be written")]
     Unavailable,
     /// The row would pass the size bound of this conversation; nothing is deleted to make room.
-    /// Deleting the conversation, or part of the history once the user can, makes room.
+    /// Deleting the conversation makes room; so does the retention rule, but only when the
+    /// conversation holds more rows than its count (a count above the rows a full conversation
+    /// can hold never does).
     #[error("the chat history of the conversation is full")]
     ConversationFull,
     /// The row would pass the size bound of the whole history; nothing is deleted to make room.

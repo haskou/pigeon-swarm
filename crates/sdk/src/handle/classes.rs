@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use pigeon_core::handle_publication::Published as WantedUsername;
+use pigeon_core::history::retention::RetentionSetting;
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
 use super::{
@@ -48,6 +49,7 @@ wire_public!(ContactCard);
 wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
 wire_public!(Duration);
+wire_public!(RetentionSetting);
 wire_public!(HandleError);
 wire_public!(HandleLookup);
 wire_public!(HandleName);

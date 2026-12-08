@@ -79,14 +79,6 @@ fn after_a_sweep_the_next_is_due_one_period_later_and_not_before() {
 }
 
 #[test]
-fn a_clock_set_back_before_the_last_sweep_counts_as_due() {
-    let sweep = SeenSweep::default();
-    sweep.swept(1_000_000);
-
-    assert!(sweep.due(999_999));
-}
-
-#[test]
 fn the_period_is_one_day() {
     assert_eq!(SWEEP_PERIOD.as_secs(), DAY);
 }

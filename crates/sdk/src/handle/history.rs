@@ -10,6 +10,7 @@
 
 use std::future::Future;
 
+use pigeon_core::history::retention::RetentionSetting;
 use pigeon_store::{
     error::{HistoryError, StoreError},
     history::{Cursor, Direction, Page, StoredMessage},
@@ -195,6 +196,36 @@ impl Handle {
             account: Slot::new(*account),
             reply,
         })
+    }
+
+    /// Turns the retention of the history on or off: `Some` keeps the newest rows of each
+    /// conversation, `None` (the default) keeps every row (ADR 0028 section 2.10). Setting it on, or
+    /// to a lower count, prunes at once, in transactions of at most 100 rows; the rule then runs
+    /// after the first receive round of each open and every 24 hours. A conversation with a
+    /// queued or pending copy is not pruned, and no seen message id is removed.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] for a store failure; nothing changes then.
+    pub fn set_history_retention(
+        &self,
+        retention: Option<RetentionSetting>,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::SetHistoryRetention {
+            retention: Slot::new(retention),
+            reply,
+        })
+    }
+
+    /// The retention setting: `None` when retention is off, which is the default.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryDamaged`] for a stored setting that is not in the
+    /// shape the store writes (the prune treats it as off; setting a new one replaces it) and
+    /// [`HandleError::Sdk`] for a store failure.
+    pub fn history_retention(
+        &self,
+    ) -> impl Future<Output = Result<Option<RetentionSetting>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::HistoryRetention { reply })
     }
 
     /// Deletes the whole conversation with `account` from the history, in one transaction; a

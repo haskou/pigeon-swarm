@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The schedule and the decision of the retention at the profile. The rows it prunes, with real
+//! contacts and copies, are in `sessions/first_message/tests/sessions/retention.rs`.
+
+use pigeon_core::history::retention::RetentionSetting;
+use pigeon_crypto::mothers;
+
+use super::needs_run_now;
+use crate::profile::{Profile, environment::ProfileEnvironment};
+
+fn setting(rows: u32) -> RetentionSetting {
+    RetentionSetting::new(rows).unwrap()
+}
+
+fn profile_in(folder: &tempfile::TempDir) -> Profile {
+    Profile::open_or_create_in(
+        &folder.path().join("profile.db"),
+        b"retention test password",
+        mothers::provisioning_a(),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn turning_retention_on_or_lowering_the_count_runs_the_prune_and_nothing_else_does() {
+    let (low, high) = (setting(100), setting(500));
+    assert!(needs_run_now(None, Some(high)), "turned on");
+    assert!(needs_run_now(Some(high), Some(low)), "lowered");
+    assert!(!needs_run_now(Some(low), Some(high)), "raised");
+    assert!(!needs_run_now(Some(low), Some(low)), "the same");
+    assert!(!needs_run_now(Some(high), None), "turned off");
+    assert!(!needs_run_now(None, None), "off stays off");
+}
+
+#[test]
+fn a_run_with_no_contact_and_a_run_with_retention_off_change_nothing_and_do_not_fail() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = profile_in(&folder);
+    let account = *mothers::account_keys_b().unwrap().account_id();
+    for number in 0..150 {
+        assert_eq!(
+            profile.record_sent_text(&account, format!("m{number}").as_bytes()),
+            None
+        );
+    }
+
+    profile.prune_history_when_due();
+    profile.set_history_retention(Some(setting(100))).unwrap();
+    profile.prune_history_when_due();
+
+    let value_bytes: u64 = (0..150).map(|n| 10 + format!("m{n}").len() as u64).sum();
+    assert_eq!(
+        profile
+            .history_usage(&account)
+            .unwrap()
+            .conversation_charged(),
+        150 * 1_024 + value_bytes,
+        "a conversation of no stored contact is not walked: every row is still there"
+    );
+}

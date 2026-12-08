@@ -352,6 +352,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             if matches!((&mailbox, &intro), (Read::Nothing, Read::Nothing)) {
                 self.seat.caught_up();
                 self.profile.sweep_seen_ids();
+                self.profile.prune_history_when_due();
             }
         }
         match (mailbox, intro) {

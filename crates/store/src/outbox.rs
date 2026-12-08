@@ -12,7 +12,8 @@
 //! (`pending`, written and read by `keep`), a message copy a node took that awaits its
 //! acknowledgement
 //! `outbox.s.v1.<session address>.<message id>` (`awaiting`, read for the
-//! re-seal pass by `awaiting_rows`) and a finished record `outbox.t.v1.…`
+//! re-seal pass by `awaiting_rows`, and for the history retention by `history_hold`) and a
+//! finished record `outbox.t.v1.…`
 //! (`terminal`), the last two with no blob; the names are in `names`, the
 //! queued and pending names of one address in `address_rows`. A copy moves by the table of
 //! `pigeon_core::outbox::state`, which this module enforces; nothing writes a
@@ -36,6 +37,7 @@ mod copy;
 mod drops;
 mod ending;
 mod held;
+mod history_hold;
 mod keep;
 mod names;
 mod pending;
@@ -68,4 +70,5 @@ pub use queue::{
 };
 pub use terminal::TerminalRecord;
 
+pub(crate) use history_hold::history_hold_in;
 pub(crate) use names::RESERVED_PREFIX;

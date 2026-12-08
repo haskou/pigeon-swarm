@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use pigeon_core::history::retention::RetentionSetting;
 use tokio::sync::oneshot;
 
 use super::{
@@ -146,6 +147,8 @@ commands! {
         } -> HistoryPage,
         DeleteConversation { account: AccountId } -> (),
         HistoryUsage { account: AccountId } -> HistoryUsage,
+        SetHistoryRetention { retention: Option<RetentionSetting> } -> (),
+        HistoryRetention {} -> Option<RetentionSetting>,
         OutboxState { id: MessageId } -> Option<DeliveryState>,
         ResendQueued {
             receiver: ReceiverId,
@@ -208,6 +211,8 @@ impl Command {
             | Self::HistoryPage { .. }
             | Self::DeleteConversation { .. }
             | Self::HistoryUsage { .. }
+            | Self::SetHistoryRetention { .. }
+            | Self::HistoryRetention { .. }
             | Self::OutboxState { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }

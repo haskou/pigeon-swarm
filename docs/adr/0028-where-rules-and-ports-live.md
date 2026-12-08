@@ -1119,6 +1119,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT` |
 | `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
 | `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
+| `set_history_retention`, `history_retention` | `Profile::set_history_retention` and `Profile::history_retention` (section 2.10, "Retention"): one store transaction that writes or removes the setting record, or one point read; the first runs the prune at once when it turns retention on or lowers the count, in transactions of its own, with no node. The value is a core `RetentionSetting` (`wire_public`: a count, no account), refused outside 100 to 100 000 when it is made, so a bad count never reaches the thread. The getter answers `HandleError::HistoryDamaged` for a record that is not in the shape the store writes |
 | `history_usage` | `Profile::history_usage` (section 2.10): the charged bytes of one conversation and of the profile with the two bounds, from two point reads (the counter of the conversation and the total; the counter range only when the total is missing or below the counter), no node; the answer is an sdk-owned `HistoryUsage`, public data that names no account |
 | `delete_contact` | `Profile::delete_contact`: one store transaction (`pigeon_store::contact_removal::delete_contact_in`) that removes every record of the contact, ends its queued copies, deletes its history and writes its tombstone (ADR 0011 section 2.6.7), then, after the commit, forgets the lists fetched and the answers sent for the account in this open; no node, and the write grant the contact holds at a node is not touched. An account with no contact is `SdkError::UnknownContact` |
 | `outbox_state` | `Messenger::outbox_state`: the state of one queued copy of the durable outbox (ADR 0021 section 2.6.2), read from the profile with no node; the answer is an sdk-owned `DeliveryState`, public data |
@@ -1228,7 +1229,7 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `history_usage`, `delete_contact`, `outbox_state` and `resend_queued`: 33, as the
+`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `outbox_state` and `resend_queued`: 35, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1357,13 +1358,16 @@ construction: the `HistoryKey` of ADR 0019 is for swarm objects and is not used.
 | Record | Value |
 |---|---|
 | `history.v1.<account hex>.m.<index 16 hex>` | one message, written once (`put_if_absent`; a row already there is `HistoryDamaged`): format `0x01`, direction (`0x01` sent, `0x02` received), the local time in milliseconds as `u64` big endian, then the text (1 to `MAX_TEXT_BYTES` = 257 991 bytes of strict UTF-8, the text rule of `pigeon_proto::payload_envelope`; 11 to 258 001 bytes in all) |
-| `history.v1.n.<account hex>` | the counter of the conversation (`history/counter.rs`): format `0x01`, the number of rows as `u64` big endian (which is also the index the next message takes: the rows are `0..n`), then the sum of the stored value lengths of its rows as `u64` big endian; 17 bytes |
-| `history.v1.total` | the total of the profile (`history/total.rs`): the same 17 bytes, summed over every conversation |
+| `history.v1.n.<account hex>` | the counter of the conversation (`history/counter.rs`): format `0x02`, `low` (the lowest live index), `next` (the index the next message takes) and the sum of the stored value lengths of its rows, each a `u64` big endian; 25 bytes. The rows are `low..next`, so their number is `next - low`; `low` is 0 until a retention prune moves it, and a prune never moves `next`, so an index is never used twice |
+| `history.v1.total` | the total of the profile (`history/total.rs`): format `0x01`, the number of rows as `u64` big endian (the sum of `next - low` over every conversation), then the sum of the stored value lengths as `u64` big endian; 17 bytes |
+| `history.v1.retention` | the retention setting (`history/retention.rs`): format `0x01`, then the number of rows to keep as `u32` big endian; 5 bytes; no record is retention off |
 
 A counter or a total is never stored with 0 rows: absence is the one encoding of an empty conversation and of an empty
-history. The reader refuses (`HistoryMalformed`) every other length and format byte, a row count of 0 and a value sum outside
-`rows x 11` to `rows x 258 001` (one message is 11 to 258 001 bytes), so a value the writer would not write is never believed.
-The names `history.v1.n.` and `history.v1.total` cannot meet a message name: `n` and `t` are not hex digits.
+history. The reader refuses (`HistoryMalformed`) every other length and format byte (a counter does not read the form of a
+total, nor the other way round), a counter with `low >= next`, a total with a row count of 0, and a value sum outside
+`rows x 11` to `rows x 258 001` (one message is 11 to 258 001 bytes, `rows` being `next - low` for a counter), so a value the
+writer would not write is never believed. The names `history.v1.n.`, `history.v1.total` and `history.v1.retention` cannot meet a message name:
+`n`, `t` and `r` are not hex digits, and none starts with `history.v1.n.` but the counters.
 
 The names use lower-case hex of a fixed width and are computed, never parsed back, so one message has one name. The prefix
 `history.` is reserved: the generic writers and deleters of `Database` and `Transaction` refuse it
@@ -1373,11 +1377,11 @@ ciphertext, blob, session or ratchet state, grant, prekey, key or sender device 
 
 **Absence rule** (section 2.5.9). A missing counter is a conversation with no message yet: the first write creates it with
 0. A missing counter while row 0 exists is not read as "empty": the write-once insert of row 0 fails and the write is
-`HistoryDamaged`. The rows of a conversation are contiguous `0..n`, so a page read that does not find exactly the names it
+`HistoryDamaged`. The rows of a conversation are contiguous `low..next`, so a page read that does not find exactly the names it
 expects, in order, is `HistoryDamaged` too. A stored row or counter that is not exactly what the writer writes is
 `HistoryMalformed` and fails the whole page read. A delete is the way out of a damaged conversation: it removes whatever
-exists in the chunks of `0..n` and the one bounded chunk `[n, n + 100)` past the counter (where a stray row that blocks the
-next write would sit), then the counter, and returns `Ok`. A gap cannot be planted from outside (row tag and keyed set sum, checked at
+exists in the chunks of `low..next` and the one bounded chunk `[next, next + 100)` past the counter (where a stray row that blocks the
+next write would sit), then the counter, and returns `Ok`. A row below `low` cannot exist: each prune chunk is one transaction, and a row planted from outside fails its tag and the set sum. A gap cannot be planted from outside (row tag and keyed set sum, checked at
 every open), so a damaged conversation comes only from a defect of the module. A counter that the writer would not write stays
 `HistoryMalformed` for a delete too, and only removing the profile clears it (a delete rebuilds the total from every counter and
 fails closed on a malformed one, writing nothing). The total is derived: a total that is missing while a counter exists, or that is below the
@@ -1424,7 +1428,7 @@ the open of the profile costs about 3 ms per MiB of value and about 3 us per row
 The profile bound caps the unlock cost; the conversation bound, at most half of it, lets no one contact fill the profile or
 block the history of another. The worst shape at the default is 64 839 rows of one byte, so `seen_messages::TOTAL_CAP` (65 536)
 is above the rows a full history shows (a const assert in the core tests). The bounds are held in memory by the profile
-(`Profile::history_settings`, the defaults at every open), like the outbox settings; lowering one deletes nothing.
+(`Profile::history_settings`, the defaults at every open), like the outbox settings; lowering one deletes nothing. The one history setting that is persisted is the retention count (below).
 
 The rule is one pure function, `pigeon_core::history::charge::admit`: it takes the usage of the conversation and of the profile
 (rows and value bytes, from the two records above) and the value length of the new row, checks the conversation first and gives
@@ -1432,8 +1436,9 @@ The rule is one pure function, `pigeon_core::history::charge::admit`: it takes t
 full, never a wrap. The store runs it in the one append behind `record_sent` and `record_received`, inside the transaction,
 after its two reads and before any write, so a refusal leaves every name and value as it was. The sdk asks the same rule
 read-only before it does anything else for a send (`Profile::check_history_room`, two point reads before the contact is
-resolved, a bundle fetched or a text sealed) and again in the transaction of the first copy. Nothing is deleted to make room,
-whether the history reaches a bound or a bound is lowered; the user deletes a conversation.
+resolved, a bundle fetched or a text sealed) and again in the transaction of the first copy. A bound never deletes to make room,
+whether the history reaches a bound or a bound is lowered; the user deletes a conversation, or turns on the retention below, which is a
+setting of the user and not a reaction to a bound.
 
 At a bound: a send is refused with `SdkError::HistoryWrite(HistoryWriteError::ConversationFull)` or `ProfileFull`, nothing is
 sent, sealed or kept and the caller keeps the text; a refusal in the transaction of the first copy rolls the whole send back like
@@ -1446,17 +1451,17 @@ account in the reply). The seen-set rows of ADR 0021 section 2.6.2 (their entrie
 watermark records) are a second family that the open also checks; the threshold below is the history family alone, with every
 other family empty.
 
-**Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `n`, write row
-`n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries the same time as a sender time entry, kind `0x10`, that the history neither
+**Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `next`, write row
+`next`, write `next + 1`), so the order is the order of local commits; the time is for display only (the wire carries the same time as a sender time entry, kind `0x10`, that the history neither
 stores nor displays; only the eviction watermark of the seen ids reads it, and keeps it in its seen ids (ADR 0021 section 2.6.2), and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes
-`[max(0, c - k), c)` newest first, where `c` is the cursor or `n` for the first page, read with one `read_name_range` over at most
-`k` names. The next cursor is the lowest index returned if it is above 0, else none. A cursor above `n` is
-`CursorOutOfRange` before any row is read, and cursor 0 is an empty page. The cursor is a `u64` newtype that the sdk never
+`[max(low, c - k), c)` newest first, where `c` is the cursor or `next` for the first page, read with one `read_name_range` over at most
+`k` names. The next cursor is the lowest index returned if it is above `low`, else none. A cursor above `next` is
+`CursorOutOfRange` before any row is read, and a cursor at or below `low` is an empty page. The cursor is a `u64` newtype that the sdk never
 computes with. The counters are incremented with `checked_add` (`HistoryCounterOverflow`).
 
 **Values.** Page size: 50 by default, 1 to 100 (`HistoryPageSize`, refused at the call before it is queued); the worst page is 100 x
 258 001 bytes, about 25.8 MB. Delete chunk: 100 rows (`MAX_PAGE_ROWS`). A conversation is deleted in one transaction, walking the
-indexes in chunks of 100 with `delete_name_range` and then removing the counter, never one range over the whole conversation
+indexes from `low` in chunks of 100 with `delete_name_range` and then removing the counter, never one range over the whole conversation
 (`delete_name_range` loads and tags every value it removes). Removing the profile removes the database file and so the
 history. The history is read by the owner thread through `history_page` and `delete_conversation` (section 2.9); `HistoryPage` is a
 secret-class wire type: no `Debug`, `Display`, `Clone` or `Serialize`, and the text is in `Zeroizing` buffers from the row to the
@@ -1477,10 +1482,40 @@ maximum of the profile bound (64, then 48, then 32 MiB).
 | Texts of 4 KiB | 13 088 | 60.9 MB | 148 ms | 0.8 ms |
 | Texts of 257 991 bytes (the longest) | 528 | 68.9 MB | 135 ms | 0.8 ms |
 
-All three are below the threshold. The retention rule that deletes old rows by itself is not part of this bound: a full history
-refuses new texts and the user deletes a conversation to make room.
+All three are below the threshold. A bound never deletes old rows by itself: a full history
+refuses new texts, and the user deletes a conversation to make room. The retention below makes room only when the conversation
+holds more rows than its count N; a count above the rows a full conversation can hold never does.
 
-**Not here.** A retention cap, the history of
+**Retention** (`pigeon_core::history::retention`, `crates/store/src/history/retention.rs`,
+`crates/sdk/src/profile/history/retention.rs`). Retention is a choice of the user to delete the oldest rows of every 1:1
+conversation, and it is off unless set. When on it keeps the newest `N` rows of each conversation, `N` from 100 to 100 000
+(`RetentionSetting::new`, which refuses a value outside the range and never clamps it). The value is persisted in the record
+`history.v1.retention` (above), because a setting that is reset to off at every open would silently stop a rule the user chose,
+and because a value under the record tag and the set sum cannot be planted by an attacker with the disk, which a file outside
+the store could (a planted small `N` would delete history). Off is the absence of the record; `N = 0` is never stored. The reader
+refuses another length, another format byte and a count outside the range with `HistoryMalformed`: the getter reports it to the
+user, the prune treats it as off and never deletes on a damaged record, and a new setting replaces it. `delete_conversation`
+and the removal of a contact never remove the record; removing the profile does, with the database file.
+
+The prune is a sequence of chunks, each one transaction of at most 100 rows (`MAX_PAGE_ROWS`, the width of a page). A chunk
+reads the setting, the counter, the outbox rows of the account and the lowest history index of the account's awaiting rows,
+asks the pure verdict `prune_verdict(low, next, N, floor, unfinished copy)`, and only then deletes the rows `[low, end)` and
+writes the counter (a new `low`) and the total in the same transaction. No fact is carried from one chunk to the next, so a
+send or a keep between two chunks makes the next one skip, and the store writer is free between chunks. The verdict, in this
+order: skip when the account has a queued (`q`) or a pending (`p`) outbox row, or an awaiting row that is not a record the
+writer writes; skip when `next - low <= N`; otherwise delete `[low, min(low + 100, next - N, floor))`, where `floor` is the lowest history
+index of the account's awaiting (`s`) rows (none: no limit), and skip when that range is empty. A conversation with a copy that is
+not yet taken or not yet acknowledged therefore keeps every row it may still read for a new seal (section 2.6.2 of ADR 0021).
+A chunk whose range is not exactly the rows the counter says is `HistoryDamaged` and changes nothing. A prune moves `low`
+only: `next` and every index stay, so no index is used twice, a page and a delete work from `low`, and a text that was pruned
+cannot come back from a replay, because no seen message id and no eviction watermark is ever removed by a prune.
+
+The sdk runs the prune over every stored contact, chunk by chunk until a chunk deletes nothing: after the first receive round of
+each open (the round that reads the mailbox and the intro queue with nothing new left, `Receiver::poll`), then once every 24 hours
+(`pigeon_core::schedule::period_elapsed`, the one due rule that the sweep of the seen ids shares), and at once when `set_history_retention` turns retention on or lowers the count, in the owner thread, so
+a large first prune delays the next command by the time of its chunks. A run never fails its caller; when a store fails it logs the error chain of that error, and nothing else (no count, no account, no text).
+
+**Not here.** The history of
 the own account, attachments, search and a second index.
 
 ## 3. Consequences

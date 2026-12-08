@@ -6,6 +6,7 @@
 
 use std::fmt::{Debug, Display};
 
+use pigeon_core::history::retention::RetentionSetting;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -152,6 +153,12 @@ fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
 fn the_history_usage_is_public_data_with_debug_and_no_serde() {
     assert!(implements!(HistoryUsage: Debug));
     assert!(!implements!(HistoryUsage: Serialize));
+}
+
+#[test]
+fn the_retention_setting_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(RetentionSetting: Debug));
+    assert!(!implements!(RetentionSetting: Serialize));
 }
 
 #[test]

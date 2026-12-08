@@ -1401,6 +1401,15 @@ conversation or the whole history, and a received text is shown once and not sav
 room by deleting a conversation. `history_usage` reports what a conversation and the whole history
 hold against the bounds.
 
+The user may also turn on a retention rule (`set_history_retention`; off by default): each
+conversation then keeps its newest rows, 100 to 100 000 as chosen, and the older ones are deleted, a
+hundred rows at a time. The setting is stored in the profile, so it holds across opens. The rule
+runs after the first receive round of each open, every 24 hours, and at once when it is turned on
+or lowered. A conversation with a text that is still queued or kept for a node is not touched; for a text
+not yet acknowledged, that row and every newer one stay, and only the rows below it are deleted.
+The ids of the messages already shown stay, so a deleted text cannot come back.
+`history_retention` reads the setting.
+
 A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
 and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in
 one transaction. There is no search and no sync to another device. Storing and layout: [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section

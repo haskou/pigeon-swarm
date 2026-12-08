@@ -84,6 +84,9 @@ use crate::{
     profile::{Profile, ProfileError},
 };
 pub use pigeon_core::handle_publication::PublicationState;
+pub use pigeon_core::history::retention::{
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
+};
 pub use pigeon_crypto::handle::index_key::HandleSuffix;
 
 /// The name of the owner thread: fixed, so no profile detail shows in a process listing.

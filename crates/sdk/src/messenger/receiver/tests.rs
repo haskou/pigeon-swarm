@@ -20,4 +20,5 @@ mod own_list_fetch;
 mod prekeys;
 mod refusal;
 mod restart;
+mod retention;
 mod window;

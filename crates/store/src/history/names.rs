@@ -4,9 +4,11 @@
 //!
 //! `history.v1.<account hex>.m.<index hex>` is one message,
 //! `history.v1.n.<account hex>` is the counter of its conversation and
-//! `history.v1.total` is the total of the profile. The counters sit under one
-//! prefix that no message name can share (`n` is not a hex digit), so the total
-//! is rebuilt from one range read. The names are computed from the account and
+//! `history.v1.total` is the total of the profile and `history.v1.retention` the
+//! retention setting. The counters sit under one prefix that no message name can
+//! share (`n` is not a hex digit), so the total is rebuilt from one range read;
+//! the total and the setting are outside it and outside every conversation prefix
+//! (`t` and `r` are not hex digits and not `n`). The names are computed from the account and
 //! the index and compared with what a read returns, never parsed back, so a row
 //! under another spelling is not a message of the conversation.
 
@@ -40,6 +42,9 @@ pub(super) fn counter_name(account: &[u8; ACCOUNT_ID_LEN]) -> String {
 /// The name of the total of the profile: the rows and value bytes of every
 /// conversation.
 pub(super) const TOTAL_NAME: &str = "history.v1.total";
+
+/// The name of the retention setting (`retention.rs`): one record for the profile.
+pub(super) const RETENTION_NAME: &str = "history.v1.retention";
 
 #[cfg(test)]
 mod tests {
@@ -77,6 +82,19 @@ mod tests {
         assert!(counter_name(account.as_bytes()).starts_with(COUNTER_PREFIX));
         assert!(!TOTAL_NAME.starts_with(COUNTER_PREFIX));
         assert_eq!(TOTAL_NAME, "history.v1.total");
+    }
+
+    #[test]
+    fn the_retention_name_is_outside_the_counters_and_every_conversation() {
+        assert_eq!(RETENTION_NAME, "history.v1.retention");
+        assert!(!RETENTION_NAME.starts_with(COUNTER_PREFIX));
+        assert!(!RETENTION_NAME.starts_with(&conversation_prefix(&account_a())));
+        assert_ne!(RETENTION_NAME, TOTAL_NAME);
+        assert!(
+            !RETENTION_NAME
+                .strip_prefix(NAME_PREFIX)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit() || c == 'n'))
+        );
     }
 
     #[test]

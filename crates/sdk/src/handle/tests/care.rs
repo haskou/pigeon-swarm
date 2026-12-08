@@ -345,6 +345,21 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
             },
             Care::Whole,
         ),
+        (
+            "SetHistoryRetention",
+            Command::SetHistoryRetention {
+                retention: Slot::new(None),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "HistoryRetention",
+            Command::HistoryRetention {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
     ]
 }
 
@@ -554,7 +569,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 47, "one row per command");
+    assert_eq!(table.len(), 49, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

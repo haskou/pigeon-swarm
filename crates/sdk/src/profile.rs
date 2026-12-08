@@ -49,6 +49,7 @@ pub use self::devices::{
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
+pub(crate) use self::history::RetentionSchedule;
 pub use self::history::{HistoryUsage, HistoryWriteError};
 pub use self::key_protection::{
     ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
@@ -134,6 +135,9 @@ pub struct Profile {
     /// When the expired seen message ids are swept (`sessions/owed_acks.rs`): in memory, one
     /// state for every receiver of this open.
     seen_sweep: SeenSweep,
+    /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
+    /// open runs it once after its first receive round.
+    history_retention_schedule: RetentionSchedule,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
     /// The events of the notice of a removed contact device (ADR 0011 section

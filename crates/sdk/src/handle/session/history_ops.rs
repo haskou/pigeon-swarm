@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands that read, measure or delete the local chat history: each is one call of the profile in the
-//! owner thread, with no await, so it is never cut short half way.
+//! The commands that read, measure, retain or delete the local chat history: each is one call of
+//! the profile in the owner thread, with no await, so it is never cut short half way.
+
+use pigeon_core::history::retention::RetentionSetting;
 
 use super::Session;
 use crate::{
@@ -48,6 +50,25 @@ where
                 .history_usage(account.as_crypto())
                 .map_err(read_error),
         );
+    }
+
+    /// Stores the retention setting (`None`: off); a setting that turns retention on or lowers
+    /// the count prunes at once.
+    pub(super) fn set_history_retention(
+        &mut self,
+        retention: Slot<Option<RetentionSetting>>,
+        reply: Reply<()>,
+    ) {
+        reply.send(
+            self.profile
+                .set_history_retention(retention.into_inner())
+                .map_err(read_error),
+        );
+    }
+
+    /// Reads the retention setting.
+    pub(super) fn history_retention(&mut self, reply: Reply<Option<RetentionSetting>>) {
+        reply.send(self.profile.history_retention().map_err(read_error));
     }
 
     /// Deletes the conversation with `account`.

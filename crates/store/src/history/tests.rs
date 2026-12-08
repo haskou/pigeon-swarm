@@ -15,6 +15,7 @@ use pigeon_crypto::mothers::{self, Account};
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 
+use super::counter::Counter;
 use super::*;
 use crate::database::Transaction;
 use crate::test_fixture::real_keys;
@@ -99,9 +100,17 @@ fn send_under(
         .map(drop)
 }
 
-/// The value of a counter or total of `rows` rows and `value_bytes` value bytes.
+/// The value of a total of `rows` rows and `value_bytes` value bytes.
 fn tally(rows: u64, value_bytes: u64) -> Vec<u8> {
-    counter::encode(Usage::new(rows, value_bytes)).to_vec()
+    total::encode(Usage::new(rows, value_bytes)).to_vec()
+}
+
+/// The value of a counter of the rows `low..next` and `value_bytes` value bytes.
+fn counter_of(low: u64, next: u64, value_bytes: u64) -> Vec<u8> {
+    Counter::checked(low, next, value_bytes)
+        .unwrap()
+        .encode()
+        .to_vec()
 }
 
 fn delete(transaction: &Transaction<'_>, account: &AccountId) -> Result<(), StoreError> {
@@ -160,7 +169,7 @@ fn a_message_is_one_row_at_the_next_index_and_the_counter_moves_up() {
     );
     assert_eq!(
         stored(database, &names::counter_name(account.as_bytes())),
-        Some(tally(2, 15 + 16))
+        Some(counter_of(0, 2, 15 + 16))
     );
     assert_eq!(stored(database, names::TOTAL_NAME), Some(tally(2, 15 + 16)));
     assert_eq!(
@@ -397,7 +406,7 @@ fn a_counter_above_the_rows_there_are_is_damage() {
     plant(
         database,
         &names::counter_name(account.as_bytes()),
-        &tally(5, 55),
+        &counter_of(0, 5, 55),
     );
 
     assert_eq!(page(database, &account, None, 5).err(), Some(damaged()));
@@ -538,15 +547,15 @@ fn send_and_keep_whatever_was_written(
 fn a_refused_append_writes_nothing_before_the_verdict_for_either_scope() {
     let (conversation_bound, profile_bound) = (1024 * 1024_u64, 4 * 1024 * 1024_u64);
     // A conversation 10 charged bytes below its bound, and a profile 10 below its bound.
-    let nearly_full_conversation = tally(5, conversation_bound - 5 * 1024 - 10);
+    let nearly_full_bytes = conversation_bound - 5 * 1024 - 10;
     let nearly_full_profile = tally(20, profile_bound - 20 * 1024 - 10);
     for (scope, counter, total) in [
         (
             Scope::Conversation,
-            &nearly_full_conversation,
-            &nearly_full_conversation,
+            &counter_of(0, 5, nearly_full_bytes),
+            &tally(5, nearly_full_bytes),
         ),
-        (Scope::Profile, &tally(1, 11), &nearly_full_profile),
+        (Scope::Profile, &counter_of(0, 1, 11), &nearly_full_profile),
     ] {
         let fixture = fixture();
         let (database, account) = (&fixture.database, id_of(&account_a()));
@@ -566,7 +575,7 @@ fn a_refused_append_writes_nothing_before_the_verdict_for_either_scope() {
 fn a_refused_append_does_not_write_a_total_that_was_missing() {
     let fixture = fixture();
     let (database, account) = (&fixture.database, id_of(&account_a()));
-    let counter = tally(5, 1024 * 1024 - 5 * 1024 - 10);
+    let counter = counter_of(0, 5, 1024 * 1024 - 5 * 1024 - 10);
     plant(database, &names::counter_name(account.as_bytes()), &counter);
     let before = snapshot(database);
 
@@ -584,7 +593,7 @@ fn a_missing_total_is_rebuilt_from_every_counter_in_the_append_that_finds_it() {
     plant(
         database,
         &names::counter_name(other.as_bytes()),
-        &tally(2, 31),
+        &counter_of(0, 2, 31),
     );
 
     send(database, &id_of(&account_a()), "hello").unwrap();
@@ -599,7 +608,7 @@ fn a_total_below_the_counter_being_written_is_rebuilt_in_the_append() {
     plant(
         database,
         &names::counter_name(account.as_bytes()),
-        &tally(2, 31),
+        &counter_of(0, 2, 31),
     );
     plant(database, names::TOTAL_NAME, &tally(1, 15));
 
@@ -615,7 +624,7 @@ fn a_total_below_the_counter_in_value_bytes_alone_is_rebuilt_too() {
     plant(
         database,
         &names::counter_name(account.as_bytes()),
-        &tally(2, 31),
+        &counter_of(0, 2, 31),
     );
     plant(database, names::TOTAL_NAME, &tally(2, 30));
 
@@ -631,7 +640,7 @@ fn a_consistent_total_is_trusted_and_not_rebuilt() {
     plant(
         database,
         &names::counter_name(account.as_bytes()),
-        &tally(2, 31),
+        &counter_of(0, 2, 31),
     );
     plant(database, names::TOTAL_NAME, &tally(9, 500));
 
@@ -723,7 +732,7 @@ fn the_pre_check_and_the_usage_read_and_write_nothing_even_when_the_total_is_mis
     plant(
         database,
         &names::counter_name(account.as_bytes()),
-        &tally(2, 31),
+        &counter_of(0, 2, 31),
     );
     let before = snapshot(database);
 
@@ -751,7 +760,7 @@ fn the_pre_check_gives_the_verdict_of_the_write_for_the_text_it_is_asked_about()
     plant(
         database,
         &names::counter_name(account.as_bytes()),
-        &tally(9, value_bytes),
+        &counter_of(0, 9, value_bytes),
     );
     let bounds = small_bounds();
 

@@ -11,5 +11,6 @@
 mod bound;
 mod deletion;
 mod paging;
+mod retention;
 mod support;
 mod unlock;

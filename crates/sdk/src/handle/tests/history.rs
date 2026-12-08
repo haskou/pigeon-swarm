@@ -14,7 +14,7 @@ use super::{
 use crate::{
     handle::{
         Handle, HandleError, HistoryCursor, HistoryDirection, HistoryPage, HistoryPageSize,
-        history::read_error,
+        RetentionSetting, history::read_error,
     },
     identifiers::AccountId,
 };
@@ -327,6 +327,34 @@ async fn a_page_and_its_messages_give_their_text_and_cursor_out_by_value() {
             .map(|message| message.into_text().to_vec())
             .collect();
         assert_eq!(taken, [b"message 2".to_vec(), b"message 1".to_vec()]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn retention_is_off_by_default_and_the_setting_is_kept_across_a_reopen() {
+    within(async {
+        let home = Home::new();
+        let handle = running(&home).await;
+        assert_eq!(handle.history_retention().await.unwrap(), None);
+
+        handle
+            .set_history_retention(Some(RetentionSetting::new(250).unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(
+            handle.history_retention().await.unwrap(),
+            Some(RetentionSetting::new(250).unwrap())
+        );
+        handle.close().await.unwrap();
+
+        let reopened = running(&home).await;
+        assert_eq!(
+            reopened.history_retention().await.unwrap(),
+            Some(RetentionSetting::new(250).unwrap())
+        );
+        reopened.set_history_retention(None).await.unwrap();
+        assert_eq!(reopened.history_retention().await.unwrap(), None);
     })
     .await;
 }

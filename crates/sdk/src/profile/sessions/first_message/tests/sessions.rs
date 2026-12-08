@@ -55,6 +55,7 @@ mod pending_order;
 mod pending_scene;
 mod request_ack;
 mod reseal;
+mod retention;
 mod revoked_receive;
 mod revoked_rows;
 mod revoked_sends;

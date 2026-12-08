@@ -863,18 +863,91 @@ The value is exactly one format byte. A stored value that is anything else
 is refused whole (`SessionError::SeenBaseKeyMalformed`): it is never read as
 "not seen" (that would let the replay open again) and never written over.
 
-The set has no cap: it grows by one row of about 110 bytes per accepted
-first message that starts a state, so it is bounded by the number of
-accepted first messages of the held prekey pairs. The rows of a retired
-pair go with its private keys (`delete_pair_in`, called only by the wipe
-of `crate::private_prekeys::drop_retired`, section 2.6.1), never at the
-rotation or the stamp: until the wipe a replay to that pair must still be
-refused. A repeated first message from a known
-device replaces its session row and keeps its contact, so these rows are its
-only growth; a first message from a new account already stores a contact of
-kilobytes, so the set adds no new growth class. Base keys are public (they
-travel in clear in the message); a row names nothing secret and is not
-logged.
+**The per-account list** (`crates/store/src/seen_base_keys/list.rs`). Every row that a first-message
+commit stores is listed under its sender account, for a message request, an accepted correspondent
+and the own account (a sibling device) alike, in one record per account:
+
+```text
+seen-base-key.list.v1.<account id, 64 hex>
+  format (1) = 1 | count k (1) in 1..=254 | k entries, strictly ascending as bytes:
+  signed prekey id (4 BE) | Kyber prekey id (4 BE) | base key (33, type byte 0x05)
+                                                       exactly 2 + 41 k bytes
+```
+
+Any other form (a count of 0 or 255, a length that is not `2 + 41 k`, entries out of order or
+repeated, another format byte, a base key without the type byte) is refused whole
+(`SessionError::BaseKeyListMalformed`, permanent): it is never read as "no list". A missing list is
+an empty one (ADR 0028 section 2.5.9). The prefix `seen-base-key.` is reserved: the generic
+writers and deleters of `Database` and `Transaction` refuse it, so a row is removed only by the
+wipe of its pair, by `delete_listed_in` of an eviction or not at all, and a list is written only
+by the one public writer of a row, `insert_listed_in`.
+
+The room is a rule of core (`crates/core/src/base_key_list.rs`). The store reads, in the
+transaction of the commit, the owner state of the account (the own account when it is the bound
+account of the profile, else an accepted correspondent when a correspondent record exists, else a
+request), the exact list bytes and the live count, and `base_key_room` decides. The cap is
+`REQUEST_BASE_KEY_CAP` = 64 for a request (one per device and session an honest stranger starts,
+with room) and `ACCOUNT_BASE_KEY_CAP` = 254 = 2 x 127 for an accepted correspondent and the own
+account: two fresh states for each of the 127 device ids of an account in one prekey pair window
+(the first session, and one restart or reinstall: libsignal repeats the pending base key until an
+answer, and a stale start comes only after 30 days without one). 254 fits the count byte, so the
+codec is the same for both. A fresh state of an account whose live count is at its cap is refused
+as permanent (`ReceiveError::BaseKeysFull`): nothing is stored, the message is never retried and
+nothing is evicted. The decision is a token, `BaseKeyRoom` (ADR 0028 section 2.6), that carries
+the owner, the exact list bytes it was decided from, the live count and the dead pairs of the
+probe; the store applies it as a compare-and-swap on the list bytes and on the owner state (a
+lost swap is `BaseKeyListChanged` or `BaseKeyOwnerChanged`, retryable, nothing written), and
+`seen_base_keys::insert_in`, the bare writer of a row, is crate-private.
+
+**Why a refusal and not an eviction for an accepted account.** An evicted row would let a node that
+holds the blob replay the last-resort first message: libsignal would start the old state again
+and make it current for that device, and the conversation, which sends on the state, would desync
+(the text stays a seen hit, but the next send runs on a state the contact left); the replay
+re-adds its row and evicts the next one, a loop the node can repeat. So until the wipe a replay to
+that pair stays refused, and the cost of the cap falls on new sessions of that account only: its
+held sessions (a repeated first message with the same base key, the established path) and every
+other account are unaffected. The room frees by itself: the entries of a retired pair leave with
+its wipe, at most `2G` plus gaps after the rotation, so at most about 90 days after the entry was
+made. No user action is needed or added.
+
+**The liveness probe.** An entry is live while its prekey pair still has a seen-base-key row.
+Only when the stored count is at the cap does the decision probe: one point read of the row of the
+first listed entry of each distinct pair of the list (at most one name per pair, about three).
+This is sound because the rows of a pair leave together (the wipe) or with their own list (the
+eviction); a pair whose probe finds no row has all its entries dropped in the write of the same
+transaction that adds the new key. A reused (signed, Kyber) id tuple after a wipe (about 2^-48 per
+rotation) only over-counts, never under-counts. Below the cap nothing is probed and the decision
+reads the list once; the write reads the list once more (its compare-and-swap) and probes
+nothing.
+
+**Owner states.** Accepting a request (`correspondents::add`, `add_in`, `add_carried_in`)
+removes its head and keeps the list byte for byte. The delete of a contact removes the list
+without reading it (a malformed list never blocks the delete) and keeps the rows: at most 254
+orphan rows per user delete until the wipe, grown only by the user's own deletes. The eviction of a
+request removes the list and the rows it names. The profile holds at most `REQUEST_CAP` requests;
+at the cap the commit of a new one evicts the request first seen longest ago and never refuses the
+new one. An evicted request keeps the seen message ids (they expire by themselves), so a replay of
+its last-resort first message opens again as a new request and its text is a seen hit, never
+shown twice; a replay of a one-time-prekey first message fails on the spent prekey. The rows of an
+evicted request may go because no send rests on a request state: a request holds no grant and no
+acknowledgement that a replay could not rebuild from the message itself. A user-deleted accepted
+contact leaves no list and every row, so a replay of one of its first messages is refused at the
+open, and its next first message makes a request whose list holds one entry. A contact with
+neither a correspondent record nor a head record is not counted and gets its head at its next
+first message, with that commit's clock (no migration). The rows of a retired pair go with its
+private keys (`delete_pair_in`, called only by the wipe of `crate::private_prekeys::drop_retired`,
+section 2.6.1), never at the rotation or the stamp: until the wipe a replay to that pair must
+still be refused.
+
+**Cost.** A row is about 110 bytes (name 101, value 1, tag); at the cap of 254 an account holds
+about 28 KB of rows and a list of 10 416 bytes, about 38.6 KB. The share of the open is about 3 us
+per row and about 3 ms per MiB (ADR 0028 section 2.10): 255 rows and 0.037 MiB give about 0.9 ms
+per account at the cap, an estimate from those per-row figures until the whole-open measurement
+includes it. A first message pays one list read and rewrite (at most 10 418 bytes) after its
+decapsulation and decrypt. A repeated first message from a known device replaces its session row
+and keeps its contact, so these rows are its only growth; a first message from a new account
+already stores a contact of kilobytes. Base keys are public (they travel in clear in the
+message); a row names nothing secret and is not logged.
 
 #### 2.6.3 Module notes: the prekeys, the device bundle, the device join and the directory forms of `crates/crypto` and `crates/proto`
 

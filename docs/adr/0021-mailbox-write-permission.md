@@ -2075,7 +2075,11 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   section 2.7.1.
 - **Every message through an intro queue is padded to at least the 16 KiB bucket**, so the custodian cannot tell a stranger's first
   message from a known correspondent's fallback by its size.
-- **After the first message** the recipient decrypts, verifies the records and shows a message request. The node cannot enforce a
+- **After the first message** the recipient decrypts, verifies the records and shows a message request. The profile holds at
+  most `REQUEST_CAP` requests (a contact written by a first message of an account that is no correspondent): at the cap
+  the commit of a new request evicts the one first seen longest ago, with the state kept for it, and never refuses the new
+  one, so a flood of strangers costs unread requests and never locks a new stranger out. One request holds at most
+  262 144 bytes of session rows and 64 live base keys, each refused for good above (ADR 0014 section 2.6.2). The node cannot enforce a
   block on the intro path without learning the sender, which sealed sender will hide; the client drops what it does not want
   (residual: section 4). A recipient with no send-ready session with the sender opens the first message on a `0x01` record,
   so it strips the sender's grant and stores nothing (section 2.5.1 accepts a grant only from a `0x02` record); its reply goes
@@ -2318,7 +2322,11 @@ KiB bucket too, so the custodian cannot tell a stranger's first message from a k
 size.
 
 **After the first message.** The recipient decrypts, verifies the records (decrypt-then-bind, §3.11.3) and
-shows a message request. If the user accepts, the device sends a grant-only message to every active device of the
+shows a message request. The request is a contact with a head record (when it was first seen) and a list of
+its base keys; the profile keeps at most `REQUEST_CAP` of them and evicts the oldest at the cap, in the transaction that
+stores the new one, so what a stranger can make the profile hold is bounded and the oldest unread request is the
+one that goes (a request survives at least `REQUEST_CAP` minus one strangers who arrive after it). An evicted account that writes again is a new
+request. If the user accepts, the device sends a grant-only message to every active device of the
 sender (section 2.5.1) and the sender becomes a correspondent who writes to the contact mailbox; a reply on the bound session
 carries the grant as well. The sender's own first message carries the sender's grant, since the sender chose the
 recipient. A recipient that holds no send-ready session with the sender opens that message on a `0x01` record. From a

@@ -12,24 +12,34 @@
 //! guard that opens the transaction, a [`CommitScope`]: a contact swaps the
 //! contact the records make, a sibling asks for its holder again.
 //!
-//! A contact's message also gets the verdict of the seen ids of its account on
-//! its id and sender time, inside that transaction (`seen_verdict.rs`; ADR 0021
-//! section 2.6.2, "Seen message ids (receiver)"). A hit or a refusal commits
-//! the transaction whole (the contact, the spent prekey, the base key and the
-//! session are stored) and is reported in [`Committed`]; nothing is shown or
-//! recorded for it. A stored record that does not read back rolls the
-//! transaction back. A message of a sibling records no id.
+//! Every fresh state of either scope is listed under its sender account in that transaction,
+//! by the room rule of the list of seen base keys (`store/base_keys.rs`). The commit of a contact
+//! that is no correspondent also keeps the message-request bounds of its account there
+//! (`store/requests.rs`). A contact's message also gets the
+//! verdict of the seen ids of its account on its id and sender time, inside that transaction
+//! (`seen_verdict.rs`; ADR 0021 section 2.6.2, "Seen message ids (receiver)"). A hit or a
+//! refusal commits the transaction whole (the contact, the spent prekey, the base key and the
+//! session are stored) and is reported in [`Committed`]; nothing is shown or recorded for it.
+//! A stored record that does not read back rolls the transaction back. A message of a sibling
+//! records no id.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
+use pigeon_core::time::seconds_of;
 use pigeon_crypto::session::seen_base_key::SeenBaseKey;
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
-use pigeon_store::{
-    database::Transaction,
-    error::{SessionError, StoreError},
-    seen_base_keys,
-    sessions::SessionRows,
-};
+use pigeon_store::{database::Transaction, error::StoreError, sessions::SessionRows};
 
+mod base_keys;
+mod requests;
+
+#[cfg(test)]
+pub(super) use self::base_keys::base_key_cap;
+use self::base_keys::list_fresh_state_in;
+
+pub(super) use self::requests::check_established_request_in;
+#[cfg(test)]
+pub(super) use self::requests::request_cap;
+use self::requests::{RequestCommit, StepError};
 use super::{Failure, ProfileInbox, ReceiveError, before_contact_store, before_swap, contention};
 use crate::{
     contacts::StoredContact,
@@ -65,6 +75,15 @@ pub(super) enum CommitScope<'a> {
 }
 
 impl CommitScope<'_> {
+    /// The account whose list of seen base keys the fresh state of the message joins: the sender
+    /// of a contact's message, the own account for a sibling's.
+    fn list_account(&self) -> &AccountId {
+        match self {
+            Self::Contact { account_id, .. } => account_id,
+            Self::Own { holder } => holder.account_id(),
+        }
+    }
+
     /// The account whose seen ids the message is looked up in: the sender of a
     /// contact's message, none for a sibling's.
     const fn sender_account(&self) -> Option<&AccountId> {
@@ -104,25 +123,6 @@ pub(super) fn before_commit(fresh_state: Option<&SeenBaseKey>) {
 /// Nothing happens between the bind and the commit outside tests.
 #[cfg(not(test))]
 pub(super) const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
-
-/// Stores the base key of the state the bound message started, in the
-/// transaction of step 6, so a replay is refused at its open from then on (ADR
-/// 0011 section 2.6, "Replay and delivery order"). A message that continued a
-/// held state stores nothing. `SeenBaseKeyStored`: the key is stored already,
-/// another handle accepted the message; the transaction rolls back.
-fn store_fresh_state(
-    writes: &Transaction<'_>,
-    fresh_state: Option<&SeenBaseKey>,
-) -> Result<(), StoreError> {
-    let Some(base_key) = fresh_state else {
-        return Ok(());
-    };
-    if seen_base_keys::insert_in(writes, base_key)? {
-        Ok(())
-    } else {
-        Err(StoreError::Session(SessionError::SeenBaseKeyStored))
-    }
-}
 
 impl ProfileInbox<'_> {
     /// Step 6: in one database transaction, runs the guard of `scope`, writes
@@ -200,17 +200,28 @@ impl ProfileInbox<'_> {
     ) -> Result<Committed, ReceiveError> {
         let fresh_state = bound.fresh_state();
         // The clock is read before the transaction: a clock before 1970 keeps the blob and
-        // writes nothing.
-        let now_ms = match (scope.sender_account(), bound.message_id()) {
-            (Some(_), Some(_)) => Some(self.profile.verdict_clock_ms()?),
-            _ => None,
-        };
+        // writes nothing. A contact's message reads it always: the first-seen time of a
+        // message request and the verdict of its text both come from it.
+        let now_ms = scope
+            .sender_account()
+            .map(|_| self.profile.verdict_clock_ms())
+            .transpose()?;
         let mut committed = None;
-        self.transact_in_scope(scope, |writes| {
-            store_fresh_state(writes, fresh_state.as_ref())?;
+        self.transact_in_scope(scope, |writes, tombstone_removed| {
+            list_fresh_state_in(writes, scope.list_account(), fresh_state.as_ref())?;
             let outcome = bound
                 .commit(&mut SessionRows::new(writes))
                 .map_err(session_commit_error)?;
+            if let (Some(account), Some(now_ms)) = (scope.sender_account(), now_ms) {
+                self.keep_request_in(
+                    writes,
+                    &RequestCommit {
+                        account,
+                        tombstone_removed,
+                        now: seconds_of(now_ms),
+                    },
+                )?;
+            }
             let verdict = match (
                 scope.sender_account(),
                 outcome.message_id(),
@@ -229,16 +240,17 @@ impl ProfileInbox<'_> {
                 _ => SeenVerdict::Unseen,
             };
             committed = Some(Committed { outcome, verdict });
-            also(writes)
+            Ok(also(writes)?)
         })?;
         committed.ok_or(ReceiveError::Contended)
     }
 
-    /// Runs `writes` in one transaction behind the guard of `scope`.
+    /// Runs `writes` in one transaction behind the guard of `scope`; it is given whether the
+    /// write of the contact removed a tombstone (never for a sibling, which stores no contact).
     fn transact_in_scope(
         &self,
         scope: &CommitScope<'_>,
-        writes: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+        writes: impl FnOnce(&Transaction<'_>, bool) -> Result<(), StepError>,
     ) -> Result<(), ReceiveError> {
         match scope {
             CommitScope::Contact {
@@ -247,15 +259,16 @@ impl ProfileInbox<'_> {
                 contact,
             } => self
                 .profile
-                .store_contact_with(account_id, *read, contact, writes)
+                .store_contact_flagged(account_id, *read, contact, writes)
                 .map(drop)
-                .map_err(contention),
+                .map_err(StepError::of_contact_commit),
             CommitScope::Own { holder } => self
                 .profile
-                .transact_with::<_, ReceiveError>(|transaction| {
+                .transact_with::<_, StepError>(|transaction| {
                     self.ensure_own_holder(holder)?;
-                    Ok(writes(transaction)?)
+                    writes(transaction, false)
                 })
+                .map_err(StepError::of_own_commit)
                 .map_err(contention),
         }
     }

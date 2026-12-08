@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The generic writers and deleters of `Database` and `Transaction` refuse the
 //! namespaces that only the module of a table writes and removes: the chat
-//! history, the outbox and the contact tombstones (ADR 0028 section 2.1 rule 1
-//! and section 2.10, ADR 0021 section 2.6.2, ADR 0011 section 2.6.7). One table
+//! history, the outbox, the contact tombstones, the seen message ids and the message requests
+//! (ADR 0028 section 2.1 rule 1 and section 2.10, ADR 0021 section 2.6.2, ADR 0011 section
+//! 2.6.7, ADR 0014 section 2.6.2). One table
 //! of the reserved names drives every case; a name that only looks like a
 //! namespace is written and deleted. The sessions
 //! namespace is in `transaction/sessions_table/reserved_names.rs`. Real
@@ -24,7 +25,7 @@ struct Namespace {
     neighbours: &'static [&'static str],
 }
 
-const NAMESPACES: [Namespace; 4] = [
+const NAMESPACES: [Namespace; 5] = [
     Namespace {
         label: "history",
         reserved: &[
@@ -81,6 +82,21 @@ const NAMESPACES: [Namespace; 4] = [
             "Seen-message.v1.total",
             "seen_message.v1.total",
             "xseen-message.v1.total",
+        ],
+    },
+    Namespace {
+        label: "message request",
+        reserved: &[
+            "message-request.v1.a.0000000000000000000000000000000000000000000000000000000000000000",
+            "message-request.v1.k.0000000000000000000000000000000000000000000000000000000000000000",
+            "message-request.",
+            "message-request.future.v9.x",
+        ],
+        neighbours: &[
+            "message-request",
+            "Message-request.v1.a.x",
+            "message_request.v1.a.x",
+            "xmessage-request.v1.a.x",
         ],
     },
 ];

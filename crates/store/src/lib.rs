@@ -53,6 +53,7 @@ pub mod grant_fanout;
 pub mod history;
 pub mod key_files;
 mod mailbox_names;
+pub mod message_requests;
 pub mod offered_keys;
 pub mod outbox;
 pub mod own_device_notices;

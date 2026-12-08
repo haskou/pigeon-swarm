@@ -4,7 +4,8 @@
 //! [`Transaction`](super::Transaction) refuses a name that only the module of
 //! its table writes (ADR 0028 section 2.1 rule 1). The namespaces are in ADR
 //! 0011 section 2.6 (sessions) and section 2.6.7 (contact tombstones), ADR 0028 section 2.10
-//! (history) and ADR 0021 section 2.6.2 (outbox and seen message ids).
+//! (history), ADR 0021 section 2.6.2 (outbox and seen message ids) and ADR 0014 section 2.6.2
+//! (message requests and seen base keys).
 //!
 //! A namespace is a prefix; the comparison is byte-exact. The crate-private
 //! `RawRecords` does not call [`refuse`], so the module of a table still writes
@@ -12,7 +13,7 @@
 
 use super::profile_format;
 use crate::error::StoreError;
-use crate::{contacts, history, outbox, seen_messages, sessions};
+use crate::{contacts, history, message_requests, outbox, seen_base_keys, seen_messages, sessions};
 
 /// What a generic caller asks to do with a record name.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,9 +35,10 @@ struct Namespace {
 /// the public delete. The history goes only with its conversation, the
 /// outbox only through its own module (ADR 0028 section 2.10, ADR 0021 section
 /// 2.6.2), a contact tombstone is written and removed only by `contacts`
-/// (ADR 0011 section 2.6.7) and a seen message id only by `seen_messages`
-/// (ADR 0021 section 2.6.2).
-const NAMESPACES: [Namespace; 5] = [
+/// (ADR 0011 section 2.6.7), a seen message id only by `seen_messages` (ADR 0021 section 2.6.2),
+/// the head of a message request only by `message_requests` and a seen base key and its list only
+/// by `seen_base_keys` (ADR 0014 section 2.6.2).
+const NAMESPACES: [Namespace; 7] = [
     Namespace {
         prefix: sessions::NAME_PREFIX,
         deletable: true,
@@ -55,6 +57,14 @@ const NAMESPACES: [Namespace; 5] = [
     },
     Namespace {
         prefix: seen_messages::RESERVED_PREFIX,
+        deletable: false,
+    },
+    Namespace {
+        prefix: message_requests::RESERVED_PREFIX,
+        deletable: false,
+    },
+    Namespace {
+        prefix: seen_base_keys::RESERVED_PREFIX,
         deletable: false,
     },
 ];

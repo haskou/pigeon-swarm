@@ -263,7 +263,7 @@ fn the_write_in_a_transaction_obeys_the_same_rule_and_removes_the_tombstone_with
     });
 
     assert_eq!(refused, Err(NOT_NEWER));
-    assert_eq!(accepted, Ok(()));
+    assert_eq!(accepted, Ok(true));
     assert!(load(database, &gone.account).unwrap().is_some());
     assert!(load_tombstone(database, &gone.account).unwrap().is_none());
 }

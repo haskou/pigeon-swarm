@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The message requests: their records and their eviction.
+//!
+//! A family of [`StoreError`](super::StoreError): its variants are data-free and carry no
+//! account, record name or time.
+
+use thiserror::Error;
+
+/// The records of a message request and the compare-and-swap of its eviction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum MessageRequestError {
+    /// The head of a request is not exactly what this store writes. It is
+    /// never read as "no request" and never rewritten.
+    #[error("a message request record is malformed")]
+    RequestMalformed,
+    /// The head of the request to evict no longer holds the bytes the decision was made from, or
+    /// the profile no longer holds the count of requests it was decided at. Nothing was removed.
+    #[error("the message request changed since its eviction was decided")]
+    RequestChanged,
+    /// The account to evict has a correspondent record: an accepted account is never evicted.
+    /// Nothing was removed.
+    #[error("the account of the message request is an accepted correspondent")]
+    RequestAccepted,
+    /// A record that the removal of the request reads (its contact, its history counter, its
+    /// head or its list) does not read back. Nothing was removed, so the caller may take another
+    /// victim.
+    #[error("the message request to evict does not read back")]
+    RequestUnreadable,
+}

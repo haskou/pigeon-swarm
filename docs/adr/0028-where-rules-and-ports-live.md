@@ -1541,11 +1541,9 @@ The fill of the awaiting records reaches one row fewer than that count (20 478 a
 maximum, as the table shows), because the queue of the fill keeps one slot free for the timed send; one row costs about
 0.6 microseconds, so the medians stand.
 
-*Families with no cap* (measured empty, so the threshold does not bound them): the seen base key rows (ADR 0014 section
-2.6.2, "The set has no cap"), the contact, session and contact notice rows that a first message from a new account
-creates, and the rows the user's own actions create (correspondents, received grants, own records). They grow with the
-number of first messages and accounts and no cap bounds them yet, so the open time is not bounded against a sender who
-creates many accounts; a cap on the local state of never-accepted accounts (milestone M2.0a, before Gate M2) closes it.
+*Covered by a cap, not yet filled in the measurement:* the seen base key rows, each listed under its sender account in one list (ADR 0014 section 2.6.2, "The per-account list"): at most `L` = 64 live entries with each message request and `C` = 254 (two fresh states for each of the 127 device ids) for each accepted or own account, a fresh state past the cap refused for good and no kept row evicted. An account at `C` holds 255 rows and a list of 0.037 MiB, about 0.9 ms of open (255 rows at about 3 us and 0.037 MiB at about 3 ms a MiB), an estimate from these per-row figures until the whole-open measurement includes it; the ceiling the measurement must show for one accepted account at `C` is 10 ms (1 % of the threshold), and `C` is never lowered silently, because it carries the property that an honest device always opens its sessions. The contact, session and notice rows that a first message from a new account creates are held to the message requests: at most `REQUEST_CAP` requests, each with at most `SESSION_BYTES_BOUND` bytes of session rows (ADR 0014 section 2.6.2, ADR 0021 section 2.7). The whole-open measurement with `REQUEST_CAP` worst requests and one accepted account at `C` fills these rows (milestone M2.0a, before Gate M2).
+
+*Families grown only by the user's own actions* (not in the measurement, no sender can add to them): the rows the user's own actions create (correspondents, received grants, own records), and the seen base keys and list of each account the user accepted, so the open time of the base keys grows with the number of accepted accounts times the cost of one at `C`; the user decides that number.
 
 *Lowered maximum.* The queued-bytes maximum of the outbox is 64 MiB, its default (range `16 x MAX_QUEUED_VALUE_BYTES` to
 64 MiB). At the former maximum of 512 MiB the open of a full profile took 1.93 s: the open reads and authenticates every

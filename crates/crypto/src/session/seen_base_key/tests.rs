@@ -415,3 +415,30 @@ fn open_provisioning<'a>(
         clock(),
     )
 }
+
+#[test]
+fn the_test_key_of_a_number_is_reproducible_and_keeps_the_two_ids() {
+    let first = SeenBaseKey::for_tests(7, 9, 5).unwrap();
+    assert_eq!(first, SeenBaseKey::for_tests(7, 9, 5).unwrap());
+    assert_eq!((first.signed_prekey_id(), first.kyber_prekey_id()), (7, 9));
+    let other_pair = SeenBaseKey::for_tests(8, 10, 5).unwrap();
+    assert_eq!(first.base_key(), other_pair.base_key());
+    assert_eq!(
+        (other_pair.signed_prekey_id(), other_pair.kyber_prekey_id()),
+        (8, 10)
+    );
+}
+
+#[test]
+fn the_test_keys_of_the_numbers_0_to_1023_are_distinct_and_canonical() {
+    let mut seen = std::collections::HashSet::new();
+    for number in 0..1_024 {
+        let key = SeenBaseKey::for_tests(1, 2, number).unwrap();
+        assert!(
+            CurvePublicKey::from_serialized(key.base_key()).is_ok(),
+            "number {number} is canonical"
+        );
+        assert!(seen.insert(*key.base_key()), "number {number} is new");
+    }
+    assert_eq!(seen.len(), 1_024);
+}

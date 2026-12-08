@@ -56,6 +56,10 @@ fn a_family_variant_converts_into_the_store_error_that_wraps_it() {
         StoreError::from(SeenMessageError::SeenMessageMalformed),
         StoreError::SeenMessage(SeenMessageError::SeenMessageMalformed)
     );
+    assert_eq!(
+        StoreError::from(MessageRequestError::RequestChanged),
+        StoreError::MessageRequest(MessageRequestError::RequestChanged)
+    );
 }
 
 #[test]
@@ -83,6 +87,22 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
     assert_eq!(
         StoreError::SeenMessage(SeenMessageError::SeenMessageNotOwed).to_string(),
         "the seen message is not owed an acknowledgement"
+    );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::RequestMalformed).to_string(),
+        "a message request record is malformed"
+    );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::RequestChanged).to_string(),
+        "the message request changed since its eviction was decided"
+    );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::RequestAccepted).to_string(),
+        "the account of the message request is an accepted correspondent"
+    );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::RequestUnreadable).to_string(),
+        "the message request to evict does not read back"
     );
 }
 

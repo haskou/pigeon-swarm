@@ -127,6 +127,23 @@ impl Profile {
         contact: &StoredContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<ReadContact, SdkError> {
+        self.store_contact_flagged(account_id, read, contact, |writes, _| {
+            also(writes).map_err(SdkError::from)
+        })
+    }
+
+    /// As [`Profile::store_contact_with`], for writes that fail with an error of their own and
+    /// need to know whether this write of the contact removed the tombstone of a deleted account
+    /// (the head of a message request keeps that flag, ADR 0011 section 2.6.7). `E` is the error
+    /// of the closure and of the transaction; the errors of the store and of the contact rules
+    /// convert into it.
+    pub(in crate::profile) fn store_contact_flagged<E: From<StoreError> + From<SdkError>>(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+        contact: &StoredContact,
+        also: impl FnOnce(&Transaction<'_>, bool) -> Result<(), E>,
+    ) -> Result<ReadContact, E> {
         let stored = ReadContact {
             record: contact.to_record()?,
             contact: contact.clone(),
@@ -158,8 +175,9 @@ impl Profile {
             Some(&basis.record),
             &basis.record,
             &newly_revoked,
-            also,
+            |writes, _| also(writes),
         )
+        .map_err(SdkError::from)
     }
 
     /// The transaction behind both: the swap of the contact, `also`, the
@@ -167,28 +185,34 @@ impl Profile {
     /// contact was stored before, one notice for each of those keys (those
     /// `record` does not hold as revoked are counted in the aggregate); the
     /// event goes out after the commit.
-    fn store_record_with(
+    fn store_record_with<E: From<StoreError>>(
         &self,
         account_id: &AccountId,
         expected: Option<&ContactRecord>,
         record: &ContactRecord,
         newly_revoked: &[RevokedKey],
-        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<(), SdkError> {
+        also: impl FnOnce(&Transaction<'_>, bool) -> Result<(), E>,
+    ) -> Result<(), E> {
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let queue = self.queue_drop();
-        let removed = self.database.transaction(|writes| {
+        let removed = self.database.transaction::<_, E>(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
             // the one read. Another handle may have stored a revocation in the
             // gap, and what `also` commits was decided against the older read.
-            contacts::replace_in(writes, account_id, expected, record)?;
-            also(writes)?;
+            let tombstone_removed = contacts::replace_in(writes, account_id, expected, record)?;
+            also(writes, tombstone_removed)?;
             revoked_rows::delete_rows(writes, account_id, &keys, &queue)?;
             // The notices come from the same diff, in the same transaction:
             // the revocation and its notice are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).
-            contact_device_notices::raise(writes, account_id, expected, record, newly_revoked)
+            Ok(contact_device_notices::raise(
+                writes,
+                account_id,
+                expected,
+                record,
+                newly_revoked,
+            )?)
         })?;
         // After the commit only: a rolled-back transaction announces nothing.
         self.contact_events.removed(removed);

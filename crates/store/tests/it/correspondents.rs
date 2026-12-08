@@ -14,7 +14,9 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::contacts::{ContactRecord, SignedRecord, replace};
-use pigeon_store::correspondents::{accepted_account_ids, add, add_carried_in, add_in, contains};
+use pigeon_store::correspondents::{
+    accepted_account_ids, add, add_carried_in, add_in, contains, contains_in,
+};
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -326,4 +328,50 @@ fn an_empty_profile_lists_no_correspondent() {
 
     assert_eq!(listed.accounts, Vec::<AccountId>::new());
     assert_eq!(listed.skipped, 0);
+}
+
+#[test]
+fn contains_in_reads_the_record_inside_the_transaction_that_decides() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (accepted, other) = (account_of(SEED_ONE), account_of(SEED_TWO));
+
+    let before = database.transaction(|transaction| contains_in(transaction, &accepted));
+    let inside = database.transaction(|transaction| {
+        add_in(transaction, &accepted)?;
+        Ok::<_, StoreError>((
+            contains_in(transaction, &accepted)?,
+            contains_in(transaction, &other)?,
+        ))
+    });
+
+    assert!(!before.unwrap(), "an account never added");
+    assert_eq!(
+        inside.unwrap(),
+        (true, false),
+        "the write of the same transaction is seen"
+    );
+    assert!(
+        database
+            .transaction(|transaction| contains_in(transaction, &accepted))
+            .unwrap()
+    );
+}
+
+#[test]
+fn contains_in_refuses_a_record_that_does_not_read_back() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let accepted = account_of(SEED_ONE);
+    add(&database, &accepted).unwrap();
+    database.put(&record_name(&accepted), &[1, 0]).unwrap();
+
+    let read = database.transaction(|transaction| contains_in(transaction, &accepted));
+
+    assert_eq!(
+        read,
+        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
+    );
 }

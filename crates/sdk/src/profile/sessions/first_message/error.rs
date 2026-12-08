@@ -6,7 +6,10 @@
 //! blob can never open or is kept for the next read, is decided in
 //! `messenger/receiver/refusal.rs`, which matches every variant.
 
-use pigeon_core::{error::CoreError, seen_messages::SenderTimeRefusal};
+use pigeon_core::{
+    base_key_list::BaseKeysFull, error::CoreError, message_requests::RequestRefusal,
+    seen_messages::SenderTimeRefusal,
+};
 use pigeon_crypto::session::record::SessionRecordError;
 use pigeon_store::error::{ContactError, PrekeyError, SessionError, StoreError};
 
@@ -78,6 +81,35 @@ pub enum ReceiveError {
     /// on it would be a forgeable alarm.
     #[error("the envelope has the own identity key and the claim of another account")]
     OwnKeyForeignClaim,
+    /// The profile holds the most message requests and none of them can be evicted (each one
+    /// failed to read back). The message is refused for good, never kept for a retry, so it
+    /// cannot pin the read window; nothing of it was stored.
+    #[error("the profile holds the most message requests and none can be evicted")]
+    RequestCapFull,
+    /// The session rows of the request that sent the message would hold more bytes than a request
+    /// may keep (ADR 0014 section 2.6.2). Nothing of the message was stored.
+    #[error("the session rows of the message request are over their byte bound")]
+    RequestSessionTooLarge,
+    /// The sender account lists as many live base keys as its cap (ADR 0014 section 2.6.2): the
+    /// fresh state of the message is refused for good and nothing of it was stored; the held
+    /// states of the account still open.
+    #[error("the sender account lists as many live base keys as its cap")]
+    BaseKeysFull,
+}
+
+impl From<RequestRefusal> for ReceiveError {
+    fn from(refusal: RequestRefusal) -> Self {
+        match refusal {
+            RequestRefusal::CapFull => Self::RequestCapFull,
+            RequestRefusal::SessionTooLarge => Self::RequestSessionTooLarge,
+        }
+    }
+}
+
+impl From<BaseKeysFull> for ReceiveError {
+    fn from(_: BaseKeysFull) -> Self {
+        Self::BaseKeysFull
+    }
 }
 
 impl From<SenderTimeRefusal> for ReceiveError {

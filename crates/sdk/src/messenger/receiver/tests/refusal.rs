@@ -28,8 +28,8 @@ use pigeon_crypto::{
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
-    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SeenMessageError,
-    SessionError, StoreError,
+    MessageRequestError, OutboxError, OwnDeviceError, OwnRecordError, PrekeyError,
+    ProfileFormatError, SeenMessageError, SessionError, StoreError,
 };
 
 use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
@@ -60,6 +60,9 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::AtOrBelowWatermark, PERMANENT);
     receive_row(&ReceiveError::NoActiveHolder, PERMANENT);
     receive_row(&ReceiveError::OwnHolderNotKept, PERMANENT);
+    receive_row(&ReceiveError::RequestCapFull, PERMANENT);
+    receive_row(&ReceiveError::RequestSessionTooLarge, PERMANENT);
+    receive_row(&ReceiveError::BaseKeysFull, PERMANENT);
 }
 
 #[test]
@@ -255,6 +258,11 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::ReservedRecordName,
     StoreError::SeenMessage(SeenMessageError::SeenMessageMalformed),
     StoreError::SeenMessage(SeenMessageError::SeenMessageNotOwed),
+    StoreError::MessageRequest(MessageRequestError::RequestChanged),
+    StoreError::MessageRequest(MessageRequestError::RequestAccepted),
+    StoreError::Session(SessionError::BaseKeyListChanged),
+    StoreError::Session(SessionError::BaseKeyOwnerChanged),
+    StoreError::MessageRequest(MessageRequestError::RequestUnreadable),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),
@@ -373,6 +381,8 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::Contact(ContactError::ContactUnknown),
         StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange),
         StoreError::Session(SessionError::SessionRecordNotWritten),
+        StoreError::MessageRequest(MessageRequestError::RequestMalformed),
+        StoreError::Session(SessionError::BaseKeyListMalformed),
     ];
     for error in permanent {
         receive_row(&ReceiveError::Store(StoreCause(error)), PERMANENT);

@@ -140,7 +140,7 @@ fn a_malformed_seen_record_is_refused() {
     let damaged: [&[u8]; 4] = [&[], &[2], &[FORMAT_SEEN, 0], &[0]];
     for (index, value) in damaged.into_iter().enumerate() {
         let fill = u8::try_from(index).unwrap() + 1;
-        database.put(&name(fill), value).unwrap();
+        RawRecords::put(&database, &name(fill), value).unwrap();
 
         assert_eq!(
             contains_named(&database, &name(fill)),
@@ -221,4 +221,50 @@ fn a_pair_deletion_rolled_back_with_its_transaction_keeps_the_rows() {
     for name in &rows {
         assert_eq!(contains_named(&database, name), Ok(true), "{name}");
     }
+}
+
+fn entry_of(fill: u8) -> BaseKeyEntry {
+    BaseKeyEntry::new_for_a_test(7, 9, base_key(fill))
+}
+
+#[test]
+fn an_entry_names_the_row_of_the_same_prekey_pair_and_base_key() {
+    let entry = entry_of(3);
+    assert_eq!(record_name_of_entry(&entry), name(3));
+    let directory = tempfile::tempdir().unwrap();
+    let database = real_database(&directory);
+    assert_eq!(insert(&database, &name(3)), Ok(true));
+    let seen = |entry: &BaseKeyEntry| database.transaction(|tx| contains_in(tx, entry));
+    assert_eq!(seen(&entry), Ok(true));
+    assert_eq!(seen(&entry_of(4)), Ok(false));
+}
+
+#[test]
+fn deleting_listed_entries_removes_only_those_rows_and_counts_the_rows_that_were_there() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = real_database(&directory);
+    for fill in [1, 2, 3] {
+        assert_eq!(insert(&database, &name(fill)), Ok(true));
+    }
+
+    let removed =
+        database.transaction(|tx| delete_listed_in(tx, &[entry_of(1), entry_of(2), entry_of(9)]));
+
+    assert_eq!(removed, Ok(2), "a row already gone is nothing to delete");
+    assert_eq!(contains_named(&database, &name(1)), Ok(false));
+    assert_eq!(contains_named(&database, &name(2)), Ok(false));
+    assert_eq!(contains_named(&database, &name(3)), Ok(true));
+    assert_eq!(database.transaction(|tx| delete_listed_in(tx, &[])), Ok(0));
+}
+
+#[test]
+fn deleting_listed_entries_leaves_the_rows_of_another_prekey_pair() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = real_database(&directory);
+    let other_pair = record_name_of(8, 9, &base_key(1));
+    assert_eq!(insert(&database, &name(1)), Ok(true));
+    assert_eq!(insert(&database, &other_pair), Ok(true));
+    let removed = database.transaction(|tx| delete_listed_in(tx, &[entry_of(1)]));
+    assert_eq!(removed, Ok(1));
+    assert_eq!(contains_named(&database, &other_pair), Ok(true));
 }

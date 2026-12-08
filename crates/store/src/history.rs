@@ -451,5 +451,19 @@ pub fn delete_conversation(
     total::write(transaction, total::rebuild(transaction)?)
 }
 
+/// Whether the counter of the conversation with `account` reads back, so a removal of the
+/// conversation that starts after it does not fail on it: nothing is written.
+///
+/// # Errors
+///
+/// [`HistoryError::HistoryMalformed`] for a counter the writer would not write;
+/// [`StoreError::BackendFault`].
+pub(crate) fn conversation_reads_back_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+) -> Result<(), StoreError> {
+    counter::read(transaction, account.as_bytes()).map(drop)
+}
+
 #[cfg(test)]
 mod tests;

@@ -39,7 +39,7 @@ pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
 pub(crate) use self::tombstone::NAME_PREFIX as TOMBSTONE_PREFIX;
 pub use self::tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, delete_in, load_tombstone};
 use self::tombstone::{admit_first_write, read_tombstone, remove_tombstone};
-use crate::database::{Database, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
 /// The prefix of a record name; the account id in hex follows.
@@ -310,13 +310,16 @@ pub fn replace(
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
 ) -> Result<(), StoreError> {
-    database.transaction(|transaction| replace_with(transaction, account_id, expected, new))
+    database
+        .transaction(|transaction| replace_with(transaction, account_id, expected, new))
+        .map(drop)
 }
 
 /// As [`replace`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
 /// [`ContactError::ContactChanged`], which the caller returns from its closure to
-/// roll the transaction back.
+/// roll the transaction back. Returns whether this write removed the tombstone of a deleted
+/// account (only a first write can): a message request keeps that flag in its head.
 ///
 /// # Errors
 ///
@@ -326,7 +329,7 @@ pub fn replace_in(
     account_id: &AccountId,
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     replace_with(transaction, account_id, expected, new)
 }
 
@@ -335,10 +338,10 @@ fn replace_with(
     account_id: &AccountId,
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let name = record_name(account_id);
     let encoded = new.encode()?;
-    let written = match expected {
+    let (written, tombstone_removed) = match expected {
         None => {
             let tombstone = admit_first_write(writer, account_id, new)?;
             let written = writer.put_if_absent(&name, &encoded)?;
@@ -347,17 +350,54 @@ fn replace_with(
             if tombstone {
                 remove_tombstone(writer, account_id)?;
             }
-            written
+            (written, tombstone)
         }
         Some(expected) => {
             expected.is_followed_by(new)?;
-            writer.replace_if(&name, &expected.encode()?, &encoded)?
+            (
+                writer.replace_if(&name, &expected.encode()?, &encoded)?,
+                false,
+            )
         }
     };
     if written {
-        Ok(())
+        Ok(tombstone_removed)
     } else {
         Err(StoreError::Contact(ContactError::ContactChanged))
+    }
+}
+
+/// The account of the stored contact whose record name is the one of `claim`, read in
+/// `transaction`, or `None` when no contact is stored under that name; as
+/// `held_account_of_claim` for a profile that is inside a transaction.
+///
+/// # Errors
+///
+/// [`ContactError::ContactMalformed`] for a record that is not the one of the account its name
+/// says; [`StoreError::BackendFault`].
+pub(crate) fn account_of_claim_in(
+    transaction: &Transaction<'_>,
+    claim: &[u8; ACCOUNT_ID_LEN],
+) -> Result<Option<AccountId>, StoreError> {
+    listing::account_of_row(transaction, &name_of_account_bytes(claim))
+}
+
+/// Removes the contact record of `account_id` without leaving a tombstone, inside `transaction`:
+/// the account returns to the state of an account never seen. Only the eviction of a message
+/// request whose contact write removed no tombstone calls it; a delete uses [`delete_in`].
+///
+/// # Errors
+///
+/// [`ContactError::ContactUnknown`] when the account has no contact record;
+/// [`StoreError::BackendFault`]. Nothing is removed then.
+pub(crate) fn delete_without_tombstone_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<(), StoreError> {
+    if RawRecords::delete(transaction, &record_name(account_id))? {
+        Ok(())
+    } else {
+        Err(StoreError::Contact(ContactError::ContactUnknown))
     }
 }
 

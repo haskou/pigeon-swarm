@@ -70,7 +70,14 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // the mailbox and never wedge the read window of the intro queue (ADR 0021 section 2.6.2,
         // "The sender-time refusals"); the sender seals the text again under a new blob.
         | ReceiveError::SenderTimeAhead
-        | ReceiveError::AtOrBelowWatermark => Refusal::Permanent,
+        | ReceiveError::AtOrBelowWatermark
+        // The limits of a message request and of the list of base keys of an account are decided
+        // by what the blob stores and by the requests of other strangers, never by a local
+        // fault: a blob kept for a retry would pin the read window while the limit stays (ADR
+        // 0014 section 2.6.2).
+        | ReceiveError::RequestCapFull
+        | ReceiveError::RequestSessionTooLarge
+        | ReceiveError::BaseKeysFull => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
         ReceiveError::Core(CoreCause(error)) => of_core_error(*error),

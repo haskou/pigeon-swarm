@@ -43,6 +43,7 @@ mod profile_records;
 mod public_profiles;
 mod received_grants;
 mod reserved_names;
+mod seen_base_keys;
 mod seen_messages;
 mod transaction;
 mod trust;

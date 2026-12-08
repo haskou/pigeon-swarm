@@ -12,6 +12,10 @@ fn every_closed_prefix_is_refused_to_a_writer() {
         "history.v1.n.a",
         "outbox.q.v1.x",
         "contact.tombstone.v1.x",
+        "seen-message.v1.s.x",
+        "message-request.",
+        "message-request.v1.a.x",
+        "message-request.v1.k.x",
     ] {
         assert_eq!(
             refuse(name, Access::Write),
@@ -22,13 +26,17 @@ fn every_closed_prefix_is_refused_to_a_writer() {
 }
 
 #[test]
-fn the_history_the_outbox_and_the_tombstones_are_refused_to_a_deleter_and_the_sessions_are_not() {
+fn the_closed_namespaces_are_refused_to_a_deleter_and_the_sessions_are_not() {
     for name in [
         "history.",
         "history.v1.n.a",
         "outbox.",
         "outbox.t.v1.x",
         "contact.tombstone.v1.x",
+        "seen-message.v1.s.x",
+        "message-request.",
+        "message-request.v1.a.x",
+        "message-request.v1.k.x",
     ] {
         assert_eq!(
             refuse(name, Access::Delete),
@@ -50,6 +58,9 @@ fn a_name_that_only_looks_like_a_prefix_is_not_refused() {
         "contact.tombstone.v10.x",
         "contact.v1.x",
         "contact.tombstone.v1",
+        "message-request",
+        "Message-request.v1.a.x",
+        "xmessage-request.v1.a.x",
     ] {
         assert_eq!(refuse(name, Access::Write), Ok(()), "{name}");
         assert_eq!(refuse(name, Access::Delete), Ok(()), "{name}");

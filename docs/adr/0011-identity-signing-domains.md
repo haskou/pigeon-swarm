@@ -528,8 +528,10 @@ exists without a device key.
   replay cannot look new. A message 2 sent before the first reply continues the state of message 1: it starts no
   state, the set is not asked, and it opens. Cost: the refusal comes after the PQXDH decapsulation and the decrypt on
   copies, the cost of any first message that fails its MAC today; storage is one row of about 110 bytes per accepted
-  first message that starts a state, with no cap, bounded by the number of accepted first messages until the wipe of a retired prekey pair
-  prunes its rows (the rows are keyed by the pair; ADR 0014 section 2.6). A repeated
+  first message that starts a state, listed under its sender account in one list per account and bounded per account: at most 64
+  live entries for a message request and 254 (two fresh states for each of the 127 device ids) for an accepted correspondent or the own
+  account, a fresh state of an account at its cap is refused for good and no kept row is evicted, so a replay stays refused until the
+  wipe of a retired prekey pair prunes its rows (the rows are keyed by the pair; ADR 0014 section 2.6.2). A repeated
   first message from a known device replaces its session row and keeps its contact, so these rows are its only
   growth; a first message from a new account already stores a contact of kilobytes, so the set adds no new growth
   class. The linking provisioning of a temporary identity keeps its own set in memory for its one provisioning (ADR
@@ -1152,7 +1154,9 @@ the record. The name does not start with `contact.v1.`, so no listing or lookup 
 and the prefix `contact.tombstone.v1.` is closed to the generic writers and deleters of
 `Database` and `Transaction`: only `contacts` writes it. An account holds the contact record or the
 tombstone, never both; a profile that holds both is damaged. Only the delete of a contact
-writes a tombstone, so no network input can create one. Big endian:
+writes a tombstone, so no network input can create one: the one other writer is
+the eviction of a message request whose first message had removed a tombstone, which writes it back
+(below). Big endian:
 
 ```text
 format (1)                        = 0x01
@@ -1204,6 +1208,22 @@ record, every queued copy and every copy awaiting its acknowledgement (ended as
 by the module that owns its names, and a row of a family that is not canonical is removed too: a
 delete repairs, it does not read. What stays is replay protection that expires by itself: seen base
 keys, used prekey ids and seen message ids.
+
+**The eviction of a message request** (`message_requests/evict.rs`) uses the same body
+(`remove_account_in`) as the delete, for an account that never became a correspondent. The
+head of a request (`message-request.v1.a.<account>`: format `0x01`, the unix seconds it was first
+seen, a flag) and the list of base keys of the account (`seen-base-key.list.v1.<account>`, ADR 0014 section
+2.6.2) are removed by both; the list goes by name, without being read. The
+differences: the eviction takes a token that `pigeon_core::message_requests::admit` decided (the
+victim, the exact bytes of its head and the count of requests, applied as a compare-and-swap on all
+three, ADR 0028 section 2.6); it refuses an account that has a correspondent record (a record that
+does not read back counts as one) and a victim whose head, list, contact or history counter does not
+read back, removing nothing; it removes the seen-base-key rows the list names, which a delete keeps;
+and it writes a tombstone only where the head flag says the contact write of that request removed
+one (`contacts::replace_in` returns it), so an account that was never deleted gets no tombstone and
+a deleted one gets back exactly the one its return replaced. The delete and the eviction remove the head and the list; the add of a
+correspondent removes the head and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
+eviction remove the account. An account holds the correspondent record or the head, never both.
 
 **Module notes: `crates/store/src/contacts/reload_pairs.rs`.**
 
@@ -1935,8 +1955,9 @@ is not authenticated); read the prekey record again with its exact sealed bytes 
 means another handle spent it: no plaintext); then in one database transaction replace the contact (compare-and-swap of
 the record read at the start), replace the prekey record (compare-and-swap of the sealed bytes read just before), write
 the session record with its provenance byte (compare-and-swap against the record the message was opened on,
-`Session::commit_record`; CB1 rules R1 and R2, section 2.6.5) and store the base key of the state the message started
-(`seen_base_keys::insert_in`, refused when already stored). A lost swap in any of them rolls back the others: the contact
+`Session::commit_record`; CB1 rules R1 and R2, section 2.6.5) and store the base key of the state the message started, listed under its sender account
+(`seen_base_keys::insert_listed_in` with the room that `pigeon_core::base_key_list::base_key_room` decided; refused when
+the row is already stored or when the account lists as many live base keys as its cap). A lost swap in any of them rolls back the others: the contact
 is not stored when the prekey was not spent, the prekey is not spent when the session was not stored, no session is stored
 for a contact that was not, and none without its base key. Then the prekey leaves the inbox's held set and only then is the
 plaintext handed out. A crash before this transaction leaves the prekey held and nothing delivered: the blob was never

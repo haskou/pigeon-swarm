@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `BaseKeyRoom` in the current scope
+ --> tests/base_key_room_ui/fail/base_key_room_has_no_default.rs:6:18
+  |
+6 |     BaseKeyRoom::default()
+  |                  ^^^^^^^ associated function or constant not found in `BaseKeyRoom`

@@ -410,6 +410,7 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
     let _: fn(&SeenBaseKey) -> u32 = SeenBaseKey::signed_prekey_id;
     let _: fn(&SeenBaseKey) -> u32 = SeenBaseKey::kyber_prekey_id;
     let _: for<'a> fn(&'a SeenBaseKey) -> &'a [u8; BASE_KEY_BYTES] = SeenBaseKey::base_key;
+    let _: fn(u32, u32, u32) -> Result<SeenBaseKey, CryptoError> = SeenBaseKey::for_tests;
     let _: usize = BASE_KEY_BYTES;
     let _: for<'a> fn(&'a Vec<Session>, &SessionPeer) -> Result<Option<&'a Session>, CryptoError> =
         <Vec<Session> as HeldSessions>::held_session;

@@ -150,6 +150,7 @@ commands! {
         SetHistoryRetention { retention: Option<RetentionSetting> } -> (),
         HistoryRetention {} -> Option<RetentionSetting>,
         OutboxState { id: MessageId } -> Option<DeliveryState>,
+        OutboxStates { ids: Vec<MessageId> } -> Vec<Result<Option<DeliveryState>, HandleError>>,
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
@@ -214,6 +215,7 @@ impl Command {
             | Self::SetHistoryRetention { .. }
             | Self::HistoryRetention { .. }
             | Self::OutboxState { .. }
+            | Self::OutboxStates { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }
     }

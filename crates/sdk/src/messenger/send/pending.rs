@@ -13,7 +13,7 @@
 //!
 //! The text of a kept message is read for one message at a time and dropped with it.
 
-use std::slice;
+use std::{collections::HashSet, slice};
 
 use pigeon_core::outbox::{
     MessageId as CoreMessageId,
@@ -24,6 +24,7 @@ use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
 };
+use pigeon_store::outbox::PendingCopy;
 
 use super::{
     CardNodes, Content, Delivery, QueuedCopyRef, SendReport, Target,
@@ -52,6 +53,33 @@ pub(super) fn keepable(error: &SdkError) -> bool {
         error,
         SdkError::Transport(_) | SdkError::SessionNotConfirmed
     )
+}
+
+/// What the history says of a kept text: its row exists when its index is in `written`, and an
+/// index that is not there is a text that is gone, never one that is present.
+fn history_row_of(written: &HashSet<u64>, copy: &PendingCopy) -> HistoryRow {
+    if written.contains(&copy.history_index()) {
+        HistoryRow::Written {
+            written_at: copy.enqueued_at(),
+        }
+    } else {
+        HistoryRow::Gone
+    }
+}
+
+/// The indexes of `indexes` for which `is_written` says yes, asking once for each distinct index.
+fn written_among(
+    indexes: impl Iterator<Item = u64>,
+    mut is_written: impl FnMut(u64) -> Result<bool, SdkError>,
+) -> Result<HashSet<u64>, SdkError> {
+    let mut asked = HashSet::new();
+    let mut written = HashSet::new();
+    for index in indexes {
+        if asked.insert(index) && is_written(index)? {
+            written.insert(index);
+        }
+    }
+    Ok(written)
 }
 
 /// A kept text the local rules let move now.
@@ -246,16 +274,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Ok(_) | Err(SdkError::VerifiedIdentityChanged) => Gate::Closed,
             Err(other) => return Err(other),
         };
-        let mut due = Vec::new();
+        let mut kept = Vec::with_capacity(holders.len());
         for device in holders {
             let address = SessionRecordAddress::of(device)?;
-            for copy in self.profile.pending_copies(&address)? {
-                let history = match self.profile.sent_message(peer, copy.history_index())? {
-                    Some(_) => HistoryRow::Written {
-                        written_at: copy.enqueued_at(),
-                    },
-                    None => HistoryRow::Gone,
-                };
+            let copies = self.profile.pending_copies(&address)?;
+            kept.push((device, address, copies));
+        }
+        let written = self.written_indexes(peer, kept.iter().flat_map(|(_, _, copies)| copies))?;
+        let mut due = Vec::new();
+        for (device, address, copies) in kept {
+            for copy in copies {
+                let history = history_row_of(&written, &copy);
                 let facts = PendingFacts { now, history, gate };
                 match verdict(&settings, &facts) {
                     PendingVerdict::Move => due.push(DuePending {
@@ -277,6 +306,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
         }
         Ok(due)
+    }
+
+    /// The history indexes of `kept` whose row is a sent text of `peer`, each read once however
+    /// many devices keep the text: a contact with many devices keeps one row for each of them,
+    /// and a long text is read in full.
+    fn written_indexes<'copy>(
+        &self,
+        peer: &AccountId,
+        kept: impl Iterator<Item = &'copy PendingCopy>,
+    ) -> Result<HashSet<u64>, SdkError> {
+        written_among(kept.map(PendingCopy::history_index), |index| {
+            Ok(self.profile.sent_message(peer, index)?.is_some())
+        })
     }
 
     /// Seals, once each and in order, the texts of `due` kept under the address of `device`, over

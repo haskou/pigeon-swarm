@@ -226,6 +226,7 @@ where
             }
             Command::HistoryRetention { reply } => self.history_retention(reply),
             Command::OutboxState { id, reply } => self.outbox_state(id, reply),
+            Command::OutboxStates { ids, reply } => self.outbox_states(ids, reply),
             Command::ResendQueued {
                 receiver,
                 account,

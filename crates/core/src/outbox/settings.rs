@@ -133,8 +133,9 @@ pub struct OutboxValues {
     /// to 16384.
     pub total: u32,
     /// Queued bytes in total, counted as stored value lengths of the queued
-    /// copies. Default 64 MiB, allowed sixteen of the largest stored copies
-    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 512 MiB.
+    /// and pending copies. Default 64 MiB, allowed sixteen of the largest stored copies
+    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 64 MiB, so the open of a full profile
+    /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub bytes: u64,
     /// Terminal records in total. Default 4096, allowed 256 to 16384.
     pub terminal_total: u32,
@@ -148,7 +149,8 @@ pub struct OutboxValues {
     /// 4096, allowed the queued cap per account to half the awaiting total.
     pub awaiting_per_account: u32,
     /// Message copies awaiting their acknowledgement in total. Default 16384,
-    /// allowed twice the awaiting cap per account to 65536.
+    /// allowed twice the awaiting cap per account to 32768, so that the open of a full profile
+    /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub awaiting_total: u32,
     /// How long a copy a node took waits for its acknowledgement before it is
     /// sealed again (and, after that, before it fails). Default 72 hours,
@@ -334,7 +336,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     .check(&values.total, OutboxValue::Total)?;
     Bounds {
         min: 16 * MAX_QUEUED_VALUE_BYTES as u64,
-        max: 512 * MIB,
+        max: 64 * MIB,
     }
     .check(&values.bytes, OutboxValue::Bytes)?;
     Bounds {
@@ -352,7 +354,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     // the range here is the widest those relations allow.
     Bounds {
         min: 16,
-        max: 32_768,
+        max: 16_384,
     }
     .check(
         &values.awaiting_per_account,
@@ -360,7 +362,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     )?;
     Bounds {
         min: 32,
-        max: 65_536,
+        max: 32_768,
     }
     .check(&values.awaiting_total, OutboxValue::AwaitingTotal)?;
     Bounds {

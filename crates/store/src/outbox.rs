@@ -43,6 +43,8 @@ mod names;
 mod pending;
 mod pruning;
 mod queue;
+#[cfg(test)]
+mod read_cost_tests;
 mod room;
 mod terminal;
 #[cfg(test)]
@@ -52,7 +54,7 @@ mod tests;
 
 pub use awaiting::AwaitingRecord;
 pub use awaiting_rows::{AwaitingOfAddress, awaiting_of_address};
-pub use by_id::state_of_copy;
+pub use by_id::{state_of_copy, states_of_copies};
 pub use contact_gone::drop_for_deleted_contact_in;
 pub use continuation::{reroute_in, reseal_in};
 pub use copy::{QueuedCopy, Route};

@@ -235,7 +235,7 @@ fn sequenced_identity(name: &str, prefix: &str) -> Option<SequencedIdentity> {
     let rest = name.strip_prefix(prefix)?;
     let (before_id, id_hex) = rest.rsplit_once('.')?;
     let (address, sequence_hex) = before_id.rsplit_once('.')?;
-    let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
+    let id = id_of_hex(id_hex)?;
     let sequence_bytes: [u8; 8] = unhex(sequence_hex)?.try_into().ok()?;
     is_canonical_address(address).then(|| SequencedIdentity {
         address: address.to_owned(),
@@ -314,8 +314,19 @@ pub(super) fn awaiting_identity(name: &str) -> Option<AwaitingIdentity> {
 fn address_and_id<'name>(name: &'name str, prefix: &str) -> Option<(&'name str, MessageId)> {
     let rest = name.strip_prefix(prefix)?;
     let (address, id_hex) = rest.rsplit_once('.')?;
-    let id = MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?);
+    let id = id_of_hex(id_hex)?;
     is_canonical_address(address).then_some((address, id))
+}
+
+/// The message id of 32 lower-case hex digits: the one parse of the id part of every name.
+fn id_of_hex(id_hex: &str) -> Option<MessageId> {
+    Some(MessageId::from_bytes(unhex(id_hex)?.try_into().ok()?))
+}
+
+/// The message id a name ends with: the text after its last `.`, when it is 32 lower-case hex
+/// digits. Whether the rest of the name is canonical is for the parser of its family.
+pub(super) fn trailing_id(name: &str) -> Option<MessageId> {
+    id_of_hex(name.rsplit_once('.')?.1)
 }
 
 /// Whether `address` is a session address as `SessionRecordAddress::as_str`

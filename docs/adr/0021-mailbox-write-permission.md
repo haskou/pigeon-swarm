@@ -1475,12 +1475,12 @@ defaults and no other constant holds a value. Tests inject the draw and never us
 | queued copies per peer device address | 256 | 16 to 1024 | a busy day to one offline device; more is stale backlog |
 | queued copies per account | 512 | per-device cap to total / 2 | one contact, or the own account, never holds more than half of the outbox |
 | queued copies in total | 4096 | 2 x per-account cap to 16384 | bounds the open-time read and the name scans |
-| queued bytes in total | 64 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 152 to 512 MiB | the sum of the STORED value lengths (header plus blob) over the queued range only; accepted at queued + incoming = cap, refused at cap + 1 |
+| queued bytes in total | 64 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 152 to 64 MiB | the sum of the STORED value lengths (header plus blob) over the queued and pending ranges; accepted at queued + incoming = cap, refused at cap + 1. The maximum is the default: the open of a full profile reads every page, about 2.6 ms for each MiB, and took 1.93 s with this cap at 512 MiB (ADR 0028 section 2.10, "Cost of the whole open") |
 | terminal records in total | 4096 | 256 to 16384 | status only; the oldest finished is pruned first |
 | terminal record retention | 7 days | 1 h to 30 days | status only; pruning loses no message |
 | maximum age of a queued copy | 7 days | 1 h to 30 days | a message delivered a week late misleads, and a sealed copy should not sit at rest long; 30 days is the libsignal unacknowledged session age and the node's intro expiry |
 | texts awaiting their acknowledgement per account | 4096 | per-account queued cap to awaiting total / 2 | the awaiting records are never pruned, so they need their own bound; one contact never holds more than half of it. The cap refuses a new text copy; a queued text copy that a node takes is never refused, so the records of one account reach at most this cap - 1 + the per-account queued cap (4607 by default) |
-| texts awaiting their acknowledgement in total | 16384 | 2 x awaiting per-account cap to 65536 | bounds the name scans of the awaiting family; four times the queued total, because a text waits there for days while its receiver is offline. As above, the records reach at most this cap - 1 + the queued total (20479 by default) |
+| texts awaiting their acknowledgement in total | 16384 | 2 x awaiting per-account cap to 32768 | bounds the name scans of the awaiting family; four times the queued total, because a text waits there for days while its receiver is offline. As above, the records reach at most this cap - 1 + the queued total (20479 by default, 49151 at the range maximum). The maximum was 65536 until the sum of the open and the calls of a full profile at the range maximum took 1 061 ms (ADR 0028 section 2.10, "Cost of the whole open") |
 | queued copies an acknowledgement may join | total / 2 (2048) | derived, not a setting | an acknowledgement copy is queued only while the queued copies are fewer; a remote party decides when acknowledgements are due, so they never take the half of the outbox that stays for the user's own sends |
 | wait before a re-seal | 72 h | 1 h to 7 days | how long a copy a node took waits for its acknowledgement before it is sealed again, and again before it fails after that seal; an offline receiver comes back inside three days far more often than not, and a wait above a week would outlast the age limit of the text. No relation to another value: the age limit ends the first round only |
 
@@ -1517,9 +1517,31 @@ The sequence is assigned only inside the seal transaction (1 plus the largest of
 parsed into a send target; the one part read back is the account, strict lower hex. A row is read only after its name is
 recomputed from its value, its format, id, route, lengths and states are checked, and a value above the maximum length is refused
 before a field is parsed. A malformed row is never sent: the drain deletes it. The identity of a copy is (address, message id),
-which exists at most once over every q name, the s name and the t name. `state_of_copy` reads the state of a copy by the id alone, over the names of every address, so a copy whose holder changed still reads as what ended it. The byte cap is a sum of stored value lengths read inside the commit
+which exists at most once over every q name, the s name and the t name. `state_of_copy` (one id) and `states_of_copies` (the ids of a history page) read the state of a copy by the id alone, over the names of every address, so a copy whose holder changed still reads as what ended it. The byte cap is a sum of stored value lengths read inside the commit
 transaction (`sum_value_lengths`, ADR 0028 section 2.1), never an in-memory tally. A copy type has no `Debug`, `Display` or
 `Serialize`; errors carry no name, address or blob; nothing is logged.
+
+**How the caps and the delivery states are read.** The counts and the byte sum of a send and the delivery states of a history
+page read the names of the outbox ranges, the stored length of each value and the value of the copy asked for, never the value
+of another queued copy, so their cost grows with the rows of the ranges (bounded by the count caps) and not with the queued
+bytes. They are derived from the rows: no counter and no index is stored. The records table has no rowid, so the b-tree that
+holds a row holds its whole value, and a comparison of a key with a row whose value has overflow pages loads that row with
+them; a range whose end the statement checks against each row (`name < ?2`) therefore loads every large queued copy it
+crosses. A range is read as one walk of the primary key from its lower bound (`SELECT name, length(value) FROM records WHERE
+name >= ?1 ORDER BY name`; `length()` of a blob reads no content), stopped in code at the first name outside the range:
+`names_with_prefix` and `sum_value_lengths` of ADR 0028 section 2.1, still a range on the key with no `LIKE` or `substr`. The
+delivery states of a page are one batched read, `states_of_copies`: one walk of each family (pending, queued, awaiting,
+finished) for every id of the call, then the value of each copy found, with for each id the answer `state_of_copy` gives
+for it alone (a malformed record is the error of that id only). Measured on 250 queued copies of 4 KiB and 250 of 256 KiB
+(release, the ignored test in `crates/store/src/outbox/read_cost_tests.rs`): the names of the queued range took 193 ms
+with the range end checked against each row and 0.37 ms walked, the byte sum 199 ms and 0.61 ms, and 50 delivery states
+read one by one 9.85 s, against 36 ms in one batch (the 50 ids were the 4 KiB copies). The cost of a page, a send and the check of
+a message copy on the full profiles, at the default caps and at the range maxima, is in the table of ADR 0028 section 2.10, "Cost
+of the whole open", whose threshold decides the maxima, in its order. A page of the 50 newest messages whose copies are still
+queued reads the value of each copy found, up to 50 x `MAX_QUEUED_VALUE_BYTES` (12.8 MiB), and that page is the one the table
+measures; one call asks for at most 100 ids, the width of a page. A stored counter and id index was the alternative; it adds state that every writer of the four
+ranges must keep in step and a fail-closed rule for a missing or disagreeing record, for calls the walk already keeps within
+the threshold at the default caps.
 
 **State table** (`pigeon_core::outbox::state`; the store enforces the same moves). Sent means a node took the `Put` or the intro
 blob. A copy is queued as a text copy or as a control copy (its attempt byte); a text copy a node took is Sent and awaits its
@@ -1530,7 +1552,7 @@ both as sent.
 |---|---|---|
 | none | Queued | the seal commits, inside the seal transaction with the session row; fresh message id, put-if-absent |
 | none | Pending | the keep ("Pending" below): one p row per device, with a fresh message id each, in the transaction that writes the history row of the text |
-| Pending | Queued | the seal of the device commits (`Sealed`): in the transaction that stores its session row, the p row is deleted and the q row of the copy is written under the same message id, history index and enqueue time (attempt `0x01`). The move changes no count: the awaiting caps are read by names alone, and the byte cap is checked as one value replaced by another |
+| Pending | Queued | the seal of the device commits (`Sealed`): in the transaction that stores its session row, the p row is deleted and the q row of the copy is written under the same message id, history index and enqueue time (attempt `0x01`). The move changes no count: the awaiting caps are read from the names of their ranges ("How the caps and the delivery states are read" above), and the byte cap is checked as one value replaced by another |
 | Pending | Failed(Expired) | the age limit (7 days by default) counted from the enqueue time, checked before the send gate and before any node is asked, so a gate that never opens cannot keep a row for ever; an enqueue time beyond now plus the max delay ends it the same way |
 | Pending | Dropped(ContactGone, DeviceNotActive, HistoryGone, Revoked, AccountSealed) | the account has no stored contact (also in the transaction that deletes the contact); the device id has no active holder at the address of the row; the history row of the text is gone (a conversation delete, also in its own transaction); the key is revoked or the own device was removed ("Pending" below); the account is sealed |
 | Queued | Queued | a retryable outcome (transport error, no node answered, `QUOTA_EXCEEDED`, a full mailbox, `DENIED` after the recovery of 2.6.1 still failing; on a `Put` copy every error but `DeviceNotActive`); only the in-memory backoff of the address moves |
@@ -1902,7 +1924,7 @@ keep gets no copy of the text.
 `crates/store/src/outbox.rs` (`address_rows.rs`, `awaiting.rs`, `awaiting_rows.rs`, `by_id.rs`, `contact_gone.rs`, `continuation.rs`, `copy.rs`, `drops.rs`, `ending.rs`, `held.rs`, `keep.rs`, `pending.rs`, `pruning.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
 `crates/store/src/received_grants/records.rs` (`holds_any_of_account`),
 `crates/sdk/src/profile/sessions/device_send/queue.rs` (`queue/copy.rs`, `queue/reseal.rs`), `crates/sdk/src/profile/sessions/device_send/grant_only.rs`, `crates/sdk/src/profile/directory/queue_drop.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `behind.rs`, `copies.rs`, `fanout.rs`, `pending.rs`, `report.rs`, `reseal.rs`, `routes.rs`), `crates/sdk/src/messenger/pacing.rs`,
-`crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`awaiting.rs`, `caps.rs`, `drops.rs`, `expiry.rs`,
+`crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`awaiting.rs`, `call_cost.rs`, `caps.rs`, `drops.rs`, `expiry.rs`,
 `forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `reseal.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`, `.../sessions/reseal.rs`, `crates/libp2p-client/tests/it/send/reseal.rs`
 (`an_over_age_copy_ends_as_expired_though_no_node_answers_the_list`,
 `a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits_for_nothing`),

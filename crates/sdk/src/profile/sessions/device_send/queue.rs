@@ -402,6 +402,22 @@ impl Profile {
         Ok(outbox::state_of_copy(&self.database, id)?)
     }
 
+    /// The states of the copies `ids`, as [`Profile::copy_state`] gives each, in the
+    /// order asked and read in one batch: the messages of a history page. A record that is not
+    /// the copy of its name is the error of that id alone.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] when the names of the outbox cannot be read.
+    pub(crate) fn copy_states(
+        &self,
+        ids: &[MessageId],
+    ) -> Result<Vec<Result<Option<DeliveryState>, SdkError>>, SdkError> {
+        Ok(outbox::states_of_copies(&self.database, ids)?
+            .into_iter()
+            .map(|state| state.map_err(SdkError::from))
+            .collect())
+    }
+
     /// Queues `blob` as a control copy for `device` at `queued_at` in a
     /// transaction of its own, as a seal does, so the tests of the layers
     /// above need no seal to have a copy.

@@ -149,6 +149,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | OutboxError::RecordMalformed
             | OutboxError::Transition(_)
             | OutboxError::NotAnEnding
+            | OutboxError::TooManyIds
             | OutboxError::SequenceExhausted,
         )
         // A stored seen id that does not read back is local state, never a blob byte: the blob

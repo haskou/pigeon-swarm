@@ -40,4 +40,8 @@ pub enum OutboxError {
     /// ends it is needed.
     #[error("the trigger does not end a queued copy")]
     NotAnEnding,
+    /// The delivery states of more messages than a history page holds were asked in one call:
+    /// nothing is read.
+    #[error("more delivery states were asked at once than a page holds")]
+    TooManyIds,
 }

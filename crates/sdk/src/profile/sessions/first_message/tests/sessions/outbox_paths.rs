@@ -121,6 +121,55 @@ async fn a_card_of_another_account_sends_nothing_and_leaves_the_copies_queued() 
 }
 
 #[tokio::test]
+async fn the_states_of_a_page_are_read_in_the_order_asked_by_the_messenger() {
+    let (alice, bob, node) = scene(true).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let copy = messenger
+        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
+        .await
+        .unwrap()
+        .copies()[0];
+    let unknown = crate::messenger::MessageId::from_bytes([0xEE; 16]);
+
+    let states = messenger
+        .outbox_states(&[unknown, copy.id, unknown])
+        .unwrap();
+
+    let states: Vec<_> = states.into_iter().map(Result::unwrap).collect();
+    assert_eq!(states, [None, Some(DeliveryState::Queued), None]);
+}
+
+#[tokio::test]
+async fn the_states_of_a_page_are_read_in_the_order_asked_by_the_profile() {
+    let (alice, bob, node) = scene(true).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let copy = messenger
+        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
+        .await
+        .unwrap()
+        .copies()[0];
+    let unknown = pigeon_core::outbox::MessageId::from_bytes([0xEE; 16]);
+
+    let states = alice
+        .profile
+        .copy_states(&[copy.id.to_core(), unknown])
+        .unwrap();
+
+    let states: Vec<_> = states.into_iter().map(Result::unwrap).collect();
+    assert_eq!(
+        states,
+        [
+            Some(CoreState::Queued(CopyKind::Message(Round::First))),
+            None
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_copies_of_an_account_that_is_no_contact_are_dropped_and_counted() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;

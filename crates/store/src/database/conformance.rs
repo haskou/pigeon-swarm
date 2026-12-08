@@ -28,7 +28,7 @@ use crate::error::StoreError;
 pub use self::memory::MemoryStore;
 
 mod memory;
-mod recording;
+pub(crate) mod recording;
 mod suite;
 
 mod tests;

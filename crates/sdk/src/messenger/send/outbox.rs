@@ -393,6 +393,30 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let state = self.profile.copy_state(&id.to_core())?;
         Ok(state.map(super::DeliveryState::from_core))
     }
+
+    /// The states of the copies `ids` (the messages of one history page), each as
+    /// [`Messenger::outbox_state`] gives it, in the order asked. One batched read serves the
+    /// whole page, never one read for each message (ADR 0021 section 2.6.2, "How the caps and
+    /// the delivery states are read"). A record that is not the copy of its message is the error
+    /// of that message alone.
+    ///
+    /// At most 100 ids, the most a history page holds.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] when the profile cannot read the names of its records, and for more
+    /// than 100 ids (nothing is read then).
+    pub fn outbox_states(
+        &self,
+        ids: &[MessageId],
+    ) -> Result<Vec<Result<Option<super::DeliveryState>, SdkError>>, SdkError> {
+        let core_ids: Vec<_> = ids.iter().copied().map(MessageId::to_core).collect();
+        Ok(self
+            .profile
+            .copy_states(&core_ids)?
+            .into_iter()
+            .map(|state| state.map(|state| state.map(super::DeliveryState::from_core)))
+            .collect())
+    }
 }
 
 /// What one `flush_address` did.

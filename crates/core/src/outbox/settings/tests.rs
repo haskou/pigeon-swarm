@@ -157,15 +157,15 @@ fn the_total_runs_from_twice_the_per_account_cap_to_16384() {
 
 /// The floor is sixteen of the largest stored copies, written as a number.
 #[test]
-fn the_byte_cap_is_between_sixteen_largest_copies_and_512_mib() {
+fn the_byte_cap_is_between_sixteen_largest_copies_and_64_mib() {
     assert!(settings(|v| v.bytes = 4_199_152).is_ok());
     assert_eq!(
         settings(|v| v.bytes = 4_199_151),
         out_of_range(OutboxValue::Bytes)
     );
-    assert!(settings(|v| v.bytes = 512 * 1024 * 1024).is_ok());
+    assert!(settings(|v| v.bytes = 64 * 1024 * 1024).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 512 * 1024 * 1024 + 1),
+        settings(|v| v.bytes = 64 * 1024 * 1024 + 1),
         out_of_range(OutboxValue::Bytes)
     );
 }
@@ -273,26 +273,26 @@ fn the_awaiting_per_account_cap_runs_from_the_queued_per_account_cap_to_half_the
     );
     assert_eq!(
         settings(|v| {
-            v.awaiting_per_account = 32_769;
-            v.awaiting_total = 65_536;
+            v.awaiting_per_account = 16_385;
+            v.awaiting_total = 32_768;
         }),
         out_of_range(OutboxValue::AwaitingPerAccount)
     );
     assert!(
         settings(|v| {
-            v.awaiting_per_account = 32_768;
-            v.awaiting_total = 65_536;
+            v.awaiting_per_account = 16_384;
+            v.awaiting_total = 32_768;
         })
         .is_ok()
     );
 }
 
 #[test]
-fn the_awaiting_total_runs_from_twice_the_awaiting_per_account_cap_to_65536() {
+fn the_awaiting_total_runs_from_twice_the_awaiting_per_account_cap_to_32768() {
     assert!(settings(|v| v.awaiting_total = 2 * v.awaiting_per_account).is_ok());
-    assert!(settings(|v| v.awaiting_total = 65_536).is_ok());
+    assert!(settings(|v| v.awaiting_total = 32_768).is_ok());
     assert_eq!(
-        settings(|v| v.awaiting_total = 65_537),
+        settings(|v| v.awaiting_total = 32_769),
         out_of_range(OutboxValue::AwaitingTotal)
     );
     assert_eq!(

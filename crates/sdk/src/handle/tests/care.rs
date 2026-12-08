@@ -363,7 +363,7 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
     ]
 }
 
-/// The commands of the durable outbox: one store read and one resend, which is a `Whole` command
+/// The commands of the durable outbox: two store reads and one resend, which is a `Whole` command
 /// because a copy must not stop between the node taking it and its row saying so.
 fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
     vec![
@@ -371,6 +371,14 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             "OutboxState",
             Command::OutboxState {
                 id: Slot::new(MessageId::from_bytes([7; 16])),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "OutboxStates",
+            Command::OutboxStates {
+                ids: Slot::new(vec![MessageId::from_bytes([7; 16])]),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -569,7 +577,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 49, "one row per command");
+    assert_eq!(table.len(), 50, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -659,11 +667,20 @@ async fn the_outbox_commands_reach_the_messenger_and_answer_what_it_answers() {
         let card = super::fixture::card_of(&scene.account_id());
 
         let state = handle.outbox_state(MessageId::from_bytes([7; 16])).await;
+        let states = handle
+            .outbox_states(vec![MessageId::from_bytes([7; 16])])
+            .await;
         let resent = handle
             .resend_queued(receiver, &account, &card, &network(b"public"))
             .await;
 
         assert_eq!(state.unwrap(), None, "no copy has this id");
+        let states: Vec<_> = states.unwrap().into_iter().map(Result::unwrap).collect();
+        assert_eq!(
+            states,
+            [None],
+            "the page of one id has the answer of the single read"
+        );
         assert_eq!(
             resent.unwrap(),
             crate::ResendReport::default(),

@@ -72,7 +72,7 @@ operations and 3 control steps [A1, A2]); each of them is composed of these 13, 
 |---|---|---|
 | 1 | `read_row(name)` | The row `(seq, tag, value)` or none, the value in a zeroizing buffer. Authenticated by the container (rule 2, layer 1). The backend does not check the tag. |
 | 2 | `rows_in_range(first, end)` | The rows with `first <= name < end`, in byte order, values included; as a range on the key, never a scan of the table. `Database` checks every tag before it removes a range. |
-| 3 | `names_with_prefix(prefix)` | The names that start with `prefix`, in byte order. Names only. |
+| 3 | `names_with_prefix(prefix)` | The names that start with `prefix`, in byte order. Names only. The `SQLCipher` backend walks the primary key from `prefix` and stops at the first name that does not start with it, so a large value that the range crosses is never loaded (ADR 0021 section 2.6.2, "How the caps and the delivery states are read"). |
 | 4 | `scan_set()` | From one snapshot, the head and the `(name, tag)` of every row in byte order of the name, never a value. The open check of ADR 0002 section 2.12 rule 3 uses it. A commit of another handle cannot split the snapshot. |
 | 5 | `read_head()` | The head `(writes, sum)`. |
 | 6 | `write_row(name, row)` | Stores or replaces the row. |
@@ -82,7 +82,7 @@ operations and 3 control steps [A1, A2]); each of them is composed of these 13, 
 | 10 | `begin` | Opens the one write transaction and takes the write lock at once, so a read, a comparison and a write inside it cannot be split by another writer (rule 5). |
 | 11 | `commit` | All or nothing: the rows and the head of the transaction commit together. |
 | 12 | `rollback` | Drops every write of the transaction. |
-| 13 | `sum_value_lengths(first, end)` | The sum of the stored value lengths, in bytes, of the rows with `first <= name < end`, as a range on the key; 0 for an empty range. The outbox byte cap reads it inside the commit transaction, so two handles on one store cannot drift past the cap. |
+| 13 | `sum_value_lengths(first, end)` | The sum of the stored value lengths, in bytes, of the rows with `first <= name < end`, as a range on the key; 0 for an empty range. The `SQLCipher` backend walks the key from `first` and stops at the first name at or above `end`, reading the length of each value and no content. The outbox byte cap reads it inside the commit transaction, so two handles on one store cannot drift past the cap. |
 
 Every operation outside a transaction is one transaction of its own. A read inside a transaction sees its own writes,
 so `delete_if_present` removes a record only while its required record is stored, also when `required` was written
@@ -1128,6 +1128,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `history_usage` | `Profile::history_usage` (section 2.10): the charged bytes of one conversation and of the profile with the two bounds, from two point reads (the counter of the conversation and the total; the counter range only when the total is missing or below the counter), no node; the answer is an sdk-owned `HistoryUsage`, public data that names no account |
 | `delete_contact` | `Profile::delete_contact`: one store transaction (`pigeon_store::contact_removal::delete_contact_in`) that removes every record of the contact, ends its queued copies, deletes its history and writes its tombstone (ADR 0011 section 2.6.7), then, after the commit, forgets the lists fetched and the answers sent for the account in this open; no node, and the write grant the contact holds at a node is not touched. An account with no contact is `SdkError::UnknownContact` |
 | `outbox_state` | `Messenger::outbox_state`: the state of one queued copy of the durable outbox (ADR 0021 section 2.6.2), read from the profile with no node; the answer is an sdk-owned `DeliveryState`, public data |
+| `outbox_states` | `Messenger::outbox_states`: the states of the copies of one history page, each as `outbox_state` gives it and in the order asked, from one batched read of the profile (ADR 0021 section 2.6.2, "How the caps and the delivery states are read"), never one read for each message; the error of one record is the answer of that message alone |
 | `resend_queued` | `Messenger::resend_queued` on the receiver the id names: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
 The two rotation drivers that take a future (`run_rotations_while_unlocked` and `run_with_rotation`) are not commands:
@@ -1234,7 +1235,7 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `outbox_state` and `resend_queued`: 35, as the
+`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `outbox_state`, `outbox_states` and `resend_queued`: 36, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1453,8 +1454,8 @@ in a transaction of its own and the blob is acknowledged and confirmed as for an
 history never stops an acknowledgement, an accept or a control copy, none of which writes a history row. The handle command
 `history_usage` answers with the charged bytes of one conversation and of the profile and the two bounds (public data, no
 account in the reply). The seen-set rows of ADR 0021 section 2.6.2 (their entries, the counters and the total, and the
-watermark records) are a second family that the open also checks; the threshold below is the history family alone, with every
-other family empty.
+watermark records) are a second family that the open also checks; the history threshold below is the history family alone, with every
+other family empty, and "Cost of the whole open" after it is the sum of all of them.
 
 **Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `next`, write row
 `next`, write `next + 1`), so the order is the order of local commits; the time is for display only (the wire carries the same time as a sender time entry, kind `0x10`, that the history neither
@@ -1519,6 +1520,74 @@ The sdk runs the prune over every stored contact, chunk by chunk until a chunk d
 each open (the round that reads the mailbox and the intro queue with nothing new left, `Receiver::poll`), then once every 24 hours
 (`pigeon_core::schedule::period_elapsed`, the one due rule that the sweep of the seen ids shares), and at once when `set_history_retention` turns retention on or lowers the count, in the owner thread, so
 a large first prune delays the next command by the time of its chunks. A run never fails its caller; when a store fails it logs the error chain of that error, and nothing else (no count, no account, no text).
+
+**Cost of the whole open.** The threshold above is the history family alone. `Database::open` reads and checks every row
+of every family (ADR 0002 section 2.12), so the time of an unlock is the sum of all of them, and the threshold of the whole
+is **1 000 ms** for `Database::open` of a profile whose capped families are all full: release profile, median of 5
+reopens, the key derivation (Argon2id) not included, on the reference box above. It is the unlock budget of ADR 0002
+section 2.5.1 (1 000 ms of key derivation time by default), so at the default budget the check of the records at most
+doubles the time of an unlock. A smaller value is not chosen because the history and the seen message ids alone already take about 0.43 s at the
+default caps (measured), and those caps carry security properties (ADR 0021 section 2.6.2, "Seen message ids
+(receiver)"), so a lower threshold would force lowering them. It holds at the default caps and at the range maximum of every outbox cap (ADR 0021 section 2.6.2, "Values"); a
+cap is set only in tests today, but the ranges are the promise for any setter. No seen-id cap and no history bound is
+lowered by it.
+
+*Covered families* (every one filled to its cap through the public writers of `pigeon-store`): the history rows with their
+counters and total; the outbox queued rows (`outbox.q.`) to the count and the byte cap, the pending texts (`p`), the
+awaiting records (`s`), filled to the most the caps let a profile hold (the awaiting cap less one, plus the queued total,
+ADR 0021 section 2.6.2, "Values"), and the finished records (`t`); the seen message ids: 65 536 entries in the owed form
+(50 bytes, the largest form the cap counts), their 65 536 counters, the total, 65 536 eviction watermarks and the floor.
+The fill of the awaiting records reaches one row fewer than that count (20 478 at the default caps, 49 150 at the range
+maximum, as the table shows), because the queue of the fill keeps one slot free for the timed send; one row costs about
+0.6 microseconds, so the medians stand.
+
+*Families with no cap* (measured empty, so the threshold does not bound them): the seen base key rows (ADR 0014 section
+2.6.2, "The set has no cap"), the contact, session and contact notice rows that a first message from a new account
+creates, and the rows the user's own actions create (correspondents, received grants, own records). They grow with the
+number of first messages and accounts and no cap bounds them yet, so the open time is not bounded against a sender who
+creates many accounts; a cap on the local state of never-accepted accounts (milestone M2.0a, before Gate M2) closes it.
+
+*Lowered maximum.* The queued-bytes maximum of the outbox is 64 MiB, its default (range `16 x MAX_QUEUED_VALUE_BYTES` to
+64 MiB). At the former maximum of 512 MiB the open of a full profile took 1.93 s: the open reads and authenticates every
+page, about 2.6 ms for each MiB of queued bytes. The maximum of `awaiting_total` is 32 768, its second step: at 65 536
+(and 81 918 awaiting records) the open took 803 ms and, with the 50 delivery states of the worst page and the larger send, the
+sum took 1 061 ms. The maximum of `awaiting_per_account` follows (at most half of the total, 16 384). The other maxima
+(`terminal_total`, `total`) stay; when a measurement is over the threshold the order is: queued bytes (512, 256, 128,
+64 MiB), then `awaiting_total` (65 536, 32 768, 16 384), `terminal_total` (16 384, 8 192, 4 096), `total` (16 384, 8 192,
+4 096), each never below its default and with the relations of `OutboxSettings::new` following. The two test files that measure it are
+`crates/store/tests/it/open_cost.rs` (two ignored tests, one for each row) and, for the history alone,
+`history/unlock.rs`. A profile of this size takes about 40 minutes to fill (the 65 536 watermarks need 32 rounds of
+2 048 accounts each: a full set gives up one entry per insert and a sweep empties it again), so the run is by hand, with the profile
+files in memory (a commit on disk waits for a sync and is ten times slower) and with `cargo test` (the `slow-timeout` of
+nextest ends a test after 120 s):
+
+```
+DEV_DOCKER_ARGS='--tmpfs /scratch:size=14g,mode=1777 -e TMPDIR=/scratch' ./dev cargo test --release -p pigeon-store \
+  --test it -- --ignored --nocapture --test-threads=1 open_cost::
+```
+
+The figure is the median of hot reopens of a profile in memory; an on-disk profile is read from the page cache the same way
+(the method of the history row). Each row comes from one run on a quiet box (no other build or test, one-minute load
+average below 1.0 at the start; the default row: 0.76), the profile in memory (`tmpfs`). The measurement at the former range
+maximum of every cap (awaiting total 65 536, 81 918 awaiting records) gave an open of 803 ms and a sum of 1 061 ms, over the
+threshold, which lowered the maximum above; the row of the range maximum was measured again with it (load average 0.91 at the start).
+
+| Full profile (every capped family) | Rows (history, queued, pending, awaiting, finished, seen entries, counters, watermarks) | File | Open, release (median of 5, range) | 50 delivery states (one batch, worst page) | One send (check, enqueue) | Check of a message copy | Open + states + larger send |
+|---|---|---|---|---|---|---|---|
+| Default caps | 13 091, 3 135, 960, 20 478, 4 096, 65 536, 65 536, 65 536 | 174 931 968 B | 619 ms (617 to 648 ms) | 148 ms (finished records: 26 ms) | 11.0 ms | 0.76 ms | 779 ms |
+| Range maximum of every outbox cap (queued bytes 64 MiB, awaiting total 32 768) | 13 091, 12 350, 4 033, 49 150, 16 384, 65 536, 65 536, 65 536 | 190 320 640 B | 737 ms (734 to 860 ms) | 192 ms (finished records: 65 ms) | 43.0 ms | 13.2 ms | 971 ms |
+
+*Calls after the open.* The call rows are printed and never asserted. The sum rule: the open, plus the delivery states of one
+default history page (50 messages, read with `states_of_copies` in one call, never 50 single reads), taken as the worst page: the
+50 newest messages whose copies are still queued at the largest stored size, which read about 12.8 MiB of values (a page of finished
+records is printed beside it), plus the more costly of
+one send (`check_room` and `enqueue_in` of a control copy) and the check of a text copy (`check_room`, which reads every
+awaiting name), is at most 1 000 ms on the same terms as the open, with the same maxima lowered in the same order when it is
+over. The calls read the names and the stored value lengths of the outbox ranges and the value of the copies they ask for, never
+the value of another queued copy, so they do not grow with the queued bytes; they grow with the rows of the ranges, which the
+count caps bound (ADR 0021 section 2.6.2, "How the caps and the delivery states are read"). A range read whose end is
+compared with each row would load the overflow pages of every large queued copy: on a loaded box that took about 13 s for 50
+single reads and 0.74 s for one send at the default caps.
 
 **Not here.** The history of
 the own account, attachments, search and a second index.

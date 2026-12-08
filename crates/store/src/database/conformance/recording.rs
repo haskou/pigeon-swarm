@@ -8,9 +8,9 @@ use crate::database::{RawHead, RawRow, RecordBackend, SetScan};
 use crate::error::StoreError;
 
 /// A backend that logs the name of every operation it forwards.
-pub(super) struct Recording {
-    pub(super) inner: Box<dyn RecordBackend>,
-    pub(super) log: Arc<Mutex<Vec<&'static str>>>,
+pub(crate) struct Recording {
+    pub(crate) inner: Box<dyn RecordBackend>,
+    pub(crate) log: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl Recording {

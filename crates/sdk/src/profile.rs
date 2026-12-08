@@ -80,6 +80,9 @@ use self::{
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
 use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinking};
+pub use pigeon_core::history::retention::{
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
+};
 
 /// A device's profile, open: what the device keeps between runs.
 ///

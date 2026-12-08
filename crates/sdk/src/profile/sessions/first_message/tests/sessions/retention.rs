@@ -244,7 +244,10 @@ async fn the_setting_stays_when_a_conversation_is_deleted_and_when_a_contact_is_
         .set_history_retention(Some(setting(100)))
         .unwrap();
 
-    alice.profile.delete_history(&bob.account_id()).unwrap();
+    alice
+        .profile
+        .delete_history_crypto(&bob.account_id())
+        .unwrap();
     assert_eq!(alice.profile.history_retention(), Ok(Some(setting(100))));
 
     fill(&alice, &bob, 5);

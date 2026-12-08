@@ -156,6 +156,12 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             notices.report();
             Ok(commands::answer_change(args, &profile)?)
         }
+        Command::DeleteHistory(args) => local_command(&args.profile, |profile| {
+            commands::delete_history(args, profile, &mut std::io::stdout().lock())
+        }),
+        Command::HistoryRetention(args) => local_command(&args.profile, |profile| {
+            commands::history_retention(args, profile, &mut std::io::stdout().lock())
+        }),
         Command::Devices(args) => {
             let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
             let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
@@ -175,6 +181,19 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }
+}
+
+/// `delete-history` and `history-retention`: the profile opens with the password line alone,
+/// its notices are reported, and `command` runs on it. No node is contacted.
+fn local_command(
+    args: &ProfileArgs,
+    command: impl FnOnce(&pigeon_sdk::Profile) -> Result<(), commands::CommandError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = read_input(args)?;
+    let profile = profile::unlock_profile(args, &mut input)?;
+    let mut notices = profile::notice_reporter(&profile)?;
+    notices.report();
+    Ok(command(&profile)?)
 }
 
 /// `devices` and `revoke-device` (flow F07): the password of the profile is one

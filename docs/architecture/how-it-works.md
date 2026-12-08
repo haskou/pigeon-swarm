@@ -1152,7 +1152,10 @@ until that acknowledgement arrives, then as acknowledged. A copy that no acknowl
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
 acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
-again by hand. A message request is acknowledged by nothing before the user accepts it.
+again by hand. A message request is acknowledged by nothing before the user accepts it. The
+receiver shows a text once, by its message id: the original and its new seal both open and are
+acknowledged under the one id, and the second one is not shown again (the ids it keeps are bounded
+per sender and expire).
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
 for a stored contact that could not be sealed yet, because no node gave the keys of the contact,
 is kept in the same outbox with no text of its own (the text stays in the local history), shows as
@@ -1399,7 +1402,8 @@ at most half of the first). Each message counts its stored size plus 1 024 bytes
 messages count too. At a bound nothing is deleted: a send is refused with an error that names the
 conversation or the whole history, and a received text is shown once and not saved; the user makes
 room by deleting a conversation. `history_usage` reports what a conversation and the whole history
-hold against the bounds.
+hold against the bounds. The CLI has `delete-history --to <card>` and `history-retention --keep <rows>
+| --off` for this, and a send it refuses names them ([the guide](../guide/cli.md#the-local-history)).
 
 The user may also turn on a retention rule (`set_history_retention`; off by default): each
 conversation then keeps its newest rows, 100 to 100 000 as chosen, and the older ones are deleted, a
@@ -1416,7 +1420,7 @@ one transaction. There is no search and no sync to another device. Storing and l
 2.10.
 
 Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::history`,
-`messenger::send`; [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.9 and 2.10.
+`messenger::send`; `pigeon-cli` `commands::history`; [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.9 and 2.10.
 
 ## 6. Nodes
 
@@ -1708,9 +1712,6 @@ Each item is one line; the guides list the details of what the binaries cannot d
 ([client](../guide/cli.md#what-is-not-implemented-yet),
 [node](../guide/node.md#not-implemented-yet)).
 
-- Showing a text once when the original and its new seal both arrive: the receiver opens both and
-  acknowledges both under the one message id, but shows the text twice until its own check on the id
-  is built.
 - Looking up a contact other than by a contact card file in the command line, and usernames there:
   the CLI cannot look up or publish a username; the node and the SDK have them ([section 6.5](#65-usernames),
   [ADR 0030](../adr/0030-usernames.md)).

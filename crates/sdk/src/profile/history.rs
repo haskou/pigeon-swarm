@@ -38,7 +38,7 @@ use super::{
     sessions::owed_acks::{IdState, ShownId},
     wall_clock::unix_millis,
 };
-use crate::error::SdkError;
+use crate::{error::SdkError, identifiers::AccountId as SdkAccountId};
 
 /// Why a message that was sent or received has no row in the local chat history. On a send,
 /// nothing was sent or kept; on a receive, the text was handed out once and not stored. No
@@ -239,11 +239,24 @@ impl Profile {
     }
 
     /// Removes the whole conversation with `account` in one transaction, and every copy of the
-    /// outbox that carries one of its texts.
+    /// outbox that carries one of its texts. The conversation of an account that is no contact,
+    /// or has no row, is already empty: nothing is removed and the call succeeds. Nothing else
+    /// is touched: the contact, its trust state and the other conversations stay, and so does the
+    /// retention setting.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for the errors of [`history::delete_conversation`]; nothing is
+    /// removed then.
+    pub fn delete_history(&self, account: &SdkAccountId) -> Result<(), SdkError> {
+        Ok(self.delete_history_crypto(account.as_crypto())?)
+    }
+
+    /// [`Profile::delete_history`] for the account type of the crypto layer, with the store
+    /// error as it is.
     ///
     /// # Errors
     /// The errors of [`history::delete_conversation`]; nothing is removed then.
-    pub(crate) fn delete_history(&self, account: &AccountId) -> Result<(), StoreError> {
+    pub(crate) fn delete_history_crypto(&self, account: &AccountId) -> Result<(), StoreError> {
         let settings = self.outbox_settings();
         let now = self.stamp_seconds();
         self.transact_with::<_, StoreError>(|transaction| {

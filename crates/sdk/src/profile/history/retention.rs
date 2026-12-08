@@ -23,7 +23,10 @@ use pigeon_store::{
     history::{self, PruneStep},
 };
 
-use crate::profile::{Profile, wall_clock::unix_seconds};
+use crate::{
+    error::SdkError,
+    profile::{Profile, wall_clock::unix_seconds},
+};
 
 /// When the prune last ran in this open. In memory, so every open starts again from "no run yet".
 #[derive(Default)]
@@ -57,26 +60,46 @@ fn needs_run_now(old: Option<RetentionSetting>, new: Option<RetentionSetting>) -
 }
 
 impl Profile {
-    /// The retention setting: `None` when retention is off (the default).
+    /// The retention setting: `None` when retention is off (the default). A conversation keeps
+    /// its newest rows up to the count; the prune deletes the older ones (ADR 0028 section 2.10).
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for a record the store would not write (the prune treats it as off)
+    /// and for a store that cannot be read.
+    pub fn history_retention(&self) -> Result<Option<RetentionSetting>, SdkError> {
+        Ok(self.read_history_retention()?)
+    }
+
+    /// Stores `setting` (`None`: off) and, when it turns retention on or lowers the count, runs
+    /// the prune at once over every stored contact. A malformed record counts as off, so the
+    /// setting that replaces it runs. The run never fails the call: the setting is stored before
+    /// it starts.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for the store errors of the write of the setting; nothing changes
+    /// then.
+    pub fn set_history_retention(&self, setting: Option<RetentionSetting>) -> Result<(), SdkError> {
+        Ok(self.write_history_retention(setting)?)
+    }
+
+    /// [`Profile::history_retention`] with the store error as it is.
     ///
     /// # Errors
     /// [`pigeon_store::error::HistoryError::HistoryMalformed`] for a record the store would not
     /// write; the prune treats it as off.
-    pub(crate) fn history_retention(&self) -> Result<Option<RetentionSetting>, StoreError> {
+    pub(crate) fn read_history_retention(&self) -> Result<Option<RetentionSetting>, StoreError> {
         history::retention(&self.database)
     }
 
-    /// Stores `setting` (`None`: off) and, when it turns retention on or lowers the count, runs
-    /// the prune at once. A malformed record counts as off, so the setting that replaces it runs.
-    /// The run never fails the call: the setting is stored before it starts.
+    /// [`Profile::set_history_retention`] with the store error as it is.
     ///
     /// # Errors
     /// The store errors of the write of the setting; nothing changes then.
-    pub(crate) fn set_history_retention(
+    pub(crate) fn write_history_retention(
         &self,
         setting: Option<RetentionSetting>,
     ) -> Result<(), StoreError> {
-        let old = self.history_retention().unwrap_or(None);
+        let old = self.read_history_retention().unwrap_or(None);
         self.transact_with::<_, StoreError>(|transaction| {
             history::set_retention(transaction, setting)
         })?;
@@ -103,7 +126,7 @@ impl Profile {
         if let Ok(now) = unix_seconds(self.wall_clock.as_ref()) {
             self.history_retention_schedule.ran(now);
         }
-        if !matches!(self.history_retention(), Ok(Some(_))) {
+        if !matches!(self.read_history_retention(), Ok(Some(_))) {
             return;
         }
         let accounts = match contacts::stored_account_ids(&self.database) {

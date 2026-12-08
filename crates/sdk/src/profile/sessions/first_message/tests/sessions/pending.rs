@@ -305,7 +305,10 @@ async fn deleting_the_conversation_drops_a_kept_text_and_nothing_seals_another_t
     run.down();
     let id = run.send(b"first").await.unwrap().copies()[0].id;
 
-    alice.profile.delete_history(&bob.account_id()).unwrap();
+    alice
+        .profile
+        .delete_history_crypto(&bob.account_id())
+        .unwrap();
     run.up();
     // The index of the history restarts: a later text takes row 0 again.
     let second = run.send(b"second").await.unwrap();

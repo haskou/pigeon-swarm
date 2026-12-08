@@ -14,6 +14,7 @@ use pigeon_store::error::{HistoryError, StoreError};
 use crate::{
     Profile,
     error::SdkError,
+    identifiers::AccountId as SdkAccountId,
     profile::{HistoryWriteError, environment::ProfileEnvironment},
 };
 
@@ -116,5 +117,50 @@ fn the_usage_is_the_charged_bytes_of_the_conversation_and_of_the_profile_with_bo
             .unwrap()
             .conversation_charged(),
         0
+    );
+}
+
+#[test]
+fn deleting_a_conversation_empties_it_alone_and_deleting_it_again_succeeds() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = profile_in(&folder);
+    assert_eq!(profile.record_sent_text(&account_a(), b"a"), None);
+    assert_eq!(profile.record_sent_text(&account_a(), b"bb"), None);
+    assert_eq!(profile.record_sent_text(&account_b(), b"c"), None);
+    let deleted = SdkAccountId::from_crypto(account_a());
+
+    assert_eq!(profile.delete_history(&deleted), Ok(()));
+
+    let emptied = profile.history_page(&account_a(), None, 100).unwrap();
+    assert!(emptied.messages().is_empty(), "the conversation is gone");
+    let kept = profile.history_page(&account_b(), None, 100).unwrap();
+    assert_eq!(kept.messages().len(), 1, "another conversation stays");
+    assert_eq!(profile.delete_history(&deleted), Ok(()), "already empty");
+}
+
+#[test]
+fn deleting_a_full_conversation_makes_room_for_a_send_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = profile_in(&folder);
+    let text = "x".repeat(MAX_TEXT_BYTES);
+    for _ in 0..17 {
+        assert_eq!(
+            profile.record_sent_text(&account_a(), text.as_bytes()),
+            None
+        );
+    }
+    profile.set_history_settings(bounds(64 * MIB, 2 * MIB));
+    assert_eq!(
+        profile.check_history_room(account_a().as_bytes(), 1),
+        Err(SdkError::HistoryWrite(HistoryWriteError::ConversationFull))
+    );
+
+    profile
+        .delete_history(&SdkAccountId::from_crypto(account_a()))
+        .unwrap();
+
+    assert_eq!(
+        profile.check_history_room(account_a().as_bytes(), 1),
+        Ok(())
     );
 }

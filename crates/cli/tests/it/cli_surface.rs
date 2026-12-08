@@ -35,9 +35,10 @@ const NODE_ADDRESS: &str =
 /// The commands whose surface the snapshot holds in full: the first six, the
 /// two that read a safety number, which no argument may carry, the three of
 /// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
-/// `publish-device-list` takes only the profile, the node and the password file)
-/// and `forget-key-store-attempts`, which takes only the profile path.
-const COMMANDS: [&str; 12] = [
+/// `publish-device-list` takes only the profile, the node and the password file),
+/// `forget-key-store-attempts`, which takes only the profile path, and the two that bound the
+/// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`).
+const COMMANDS: [&str; 14] = [
     "send",
     "resend",
     "receive",
@@ -50,6 +51,8 @@ const COMMANDS: [&str; 12] = [
     "revoke-device",
     "publish-device-list",
     "forget-key-store-attempts",
+    "delete-history",
+    "history-retention",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -453,6 +456,26 @@ fn forget_key_store_attempts_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `delete-history` and `history-retention`.
+fn history_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["delete-history", "--profile", "p"],
+        vec!["delete-history", "--profile", "p", "--card", "c"],
+        vec!["history-retention", "--profile", "p"],
+        vec!["history-retention", "--profile", "p", "--keep", "99"],
+        vec!["history-retention", "--profile", "p", "--keep", "100001"],
+        vec!["history-retention", "--profile", "p", "--keep", "many"],
+        vec![
+            "history-retention",
+            "--profile",
+            "p",
+            "--keep",
+            "100",
+            "--off",
+        ],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -482,6 +505,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(revoke_device_refusals());
     cases.extend(publish_device_list_refusals());
     cases.extend(forget_key_store_attempts_refusals());
+    cases.extend(history_refusals());
     cases
 }
 

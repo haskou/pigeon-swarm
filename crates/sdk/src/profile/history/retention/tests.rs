@@ -59,3 +59,21 @@ fn a_run_with_no_contact_and_a_run_with_retention_off_change_nothing_and_do_not_
         "a conversation of no stored contact is not walked: every row is still there"
     );
 }
+
+#[test]
+fn the_retention_setting_is_off_by_default_and_is_read_back_as_set_and_as_cleared() {
+    let folder = tempfile::tempdir().unwrap();
+    let profile = profile_in(&folder);
+    assert_eq!(profile.history_retention(), Ok(None), "off by default");
+
+    assert_eq!(profile.set_history_retention(Some(setting(250))), Ok(()));
+    assert_eq!(profile.history_retention(), Ok(Some(setting(250))));
+    assert_eq!(profile.set_history_retention(Some(setting(100))), Ok(()));
+    assert_eq!(
+        profile.history_retention(),
+        Ok(Some(setting(100))),
+        "replaced"
+    );
+    assert_eq!(profile.set_history_retention(None), Ok(()));
+    assert_eq!(profile.history_retention(), Ok(None), "cleared");
+}

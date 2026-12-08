@@ -518,7 +518,10 @@ async fn a_later_copy_of_a_send_whose_row_was_replaced_meanwhile_is_refused() {
     );
 
     // Another handle deletes the conversation and writes new rows, one at the index the send holds.
-    alice.profile.delete_history(&bob.account_id()).unwrap();
+    alice
+        .profile
+        .delete_history_crypto(&bob.account_id())
+        .unwrap();
     assert_eq!(
         alice.profile.record_sent_text(&bob.account_id(), b"other"),
         None
@@ -821,7 +824,10 @@ async fn deleting_the_conversation_drops_the_copy_and_nothing_is_sealed_again() 
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
 
-    alice.profile.delete_history(&bob.account_id()).unwrap();
+    alice
+        .profile
+        .delete_history_crypto(&bob.account_id())
+        .unwrap();
 
     assert_eq!(run.core(), Some(dropped(DropReason::HistoryGone)));
     assert_eq!(
@@ -950,7 +956,12 @@ async fn a_copy_past_its_age_whose_contact_or_history_row_is_gone_is_dropped_and
                 ))
                 .unwrap();
         },
-        |alice: &Party, bob: &Party| alice.profile.delete_history(&bob.account_id()).unwrap(),
+        |alice: &Party, bob: &Party| {
+            alice
+                .profile
+                .delete_history_crypto(&bob.account_id())
+                .unwrap();
+        },
     ] {
         let clock = start();
         let (alice, bob, node) = parties(&clock).await;

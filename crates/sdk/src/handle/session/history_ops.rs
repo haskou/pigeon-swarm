@@ -61,14 +61,14 @@ where
     ) {
         reply.send(
             self.profile
-                .set_history_retention(retention.into_inner())
+                .write_history_retention(retention.into_inner())
                 .map_err(read_error),
         );
     }
 
     /// Reads the retention setting.
     pub(super) fn history_retention(&mut self, reply: Reply<Option<RetentionSetting>>) {
-        reply.send(self.profile.history_retention().map_err(read_error));
+        reply.send(self.profile.read_history_retention().map_err(read_error));
     }
 
     /// Deletes the conversation with `account`.
@@ -76,7 +76,7 @@ where
         let account = account.into_inner();
         reply.send(
             self.profile
-                .delete_history(account.as_crypto())
+                .delete_history_crypto(account.as_crypto())
                 .map_err(read_error),
         );
     }

@@ -27,7 +27,7 @@ use identity::{answer_change, create_identity, recover};
 mod linking;
 use linking::{approve_link, link_device};
 mod messaging;
-use messaging::{receive, resend, send};
+use messaging::{delete_history, history_retention, receive, resend, send};
 
 /// The default of `--one-time-prekeys`, as `clap` takes it: text that lives for
 /// the whole program. One source of truth: the SDK limit of one publish batch.
@@ -59,6 +59,8 @@ pub(super) mod id {
     pub(in super::super) const PASSWORD_ONLY: &str = "password_only";
     pub(in super::super) const NEW_PASSWORD_FILE: &str = "new_password_file";
     pub(in super::super) const DEVICE: &str = "device";
+    pub(in super::super) const KEEP: &str = "keep";
+    pub(in super::super) const OFF: &str = "off";
 }
 
 /// The answer `mine` of `--answer`.
@@ -66,7 +68,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its seventeen commands.
+/// The whole program: `pigeon-cli` and its nineteen commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -95,6 +97,8 @@ pub(super) fn cli() -> Command {
         .subcommand(add_contact())
         .subcommand(verify())
         .subcommand(reconfirm())
+        .subcommand(delete_history())
+        .subcommand(history_retention())
         .subcommand(devices())
         .subcommand(revoke_device())
         .subcommand(publish_device_list())
@@ -167,8 +171,19 @@ fn reconfirm() -> Command {
 
 /// The profile arguments and the `--card` of `verify` and `reconfirm`.
 fn with_card_of_a_held_contact(command: Command) -> Command {
+    with_held_contact_card(command, id::CARD, "card", "CARD")
+}
+
+/// The profile arguments and the card flag of a command that acts on a contact the profile holds:
+/// only the account the card names is read.
+fn with_held_contact_card(
+    command: Command,
+    argument_id: &'static str,
+    long: &'static str,
+    value_name: &'static str,
+) -> Command {
     with_profile(command).arg(
-        path_arg(id::CARD, "card", "CARD")
+        path_arg(argument_id, long, value_name)
             .help(
                 "Contact card of the contact: only the account it names is read, and the \
                  contact must be one the profile holds",

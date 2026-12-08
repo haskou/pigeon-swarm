@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has seventeen
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has nineteen
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -15,6 +15,10 @@ password of a profile (see [`unlock`](#unlock) and
 number to compare with it (see [`add-contact`](#add-contact)); `verify` records
 that you compared it, and `reconfirm` accepts a contact whose identity changed
 (see [`verify`](#verify) and [`reconfirm`](#reconfirm)).
+`delete-history` deletes the local chat history with a contact and
+`history-retention` keeps only its newest rows (see
+[The local history](#the-local-history), [`delete-history`](#delete-history) and
+[`history-retention`](#history-retention)).
 `devices` lists the devices of your account and `revoke-device` revokes one of them
 (see [`devices`](#devices) and [`revoke-device`](#revoke-device)).
 `link-device` links a new device to your account and `approve-link` sends the
@@ -1286,6 +1290,20 @@ that fails, when the profile holds the contact as changed and unverified; if
 the profile cannot read the contact's trust state then, the line says so
 instead, and the send's own error and exit code stay as they are.
 
+A text for a contact the profile holds, whose keys no node of the card could
+give, is kept in the profile and not sent: `send` exits with code 1 and the
+reason `the message was not delivered to every device of the recipient`, the text
+is shown as queued, and a later `resend` or `send` to the same card seals it
+once a node answers.
+
+Every text `send` accepts is also written to the local history of the contact
+(see [The local history](#the-local-history)). When it would pass a bound of the
+history, `send` refuses it before the contact is resolved, a key is fetched or a
+text is sealed: nothing is sent, sealed or kept, the exit code is 1 and the
+reason is `the chat history of the conversation is full` or `the chat history is
+full`, followed by the command that makes room (`delete-history`, and for a full
+history also `history-retention`). Send again after making room.
+
 ```sh
 printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card --card-out alice.card
 ```
@@ -1305,6 +1323,10 @@ and `send` to the same card does it before it sends the new message.
 | `--node <multiaddr>` | yes | none | A reachable node, as for `send`: an address ending in `/p2p/<peer-id>`. Repeat the flag for several. The first keeps this device's own mailbox; the next different one takes the class N requests. |
 | `--network <hex>` | yes | none | The network the copies were sent in, as the hexadecimal of its id (1 to 255 bytes). |
 | `--to <path>` | yes | none | The contact card of the recipient. It names the account whose copies are sent again and the nodes to ask; a card of an account this profile holds no contact of has no copy, and no node is asked. |
+
+A text that `send` kept because no node gave the keys of the contact is sealed by
+this command too, once a node answers. A copy needs no room in the history: its
+text was written when `send` accepted it.
 
 Standard input carries the password line (unless `--password-file` is given)
 and nothing else. The log (standard error) says in counts how many copies a node
@@ -1434,6 +1456,79 @@ contact that is not marked changed is refused.
 
 ```sh
 printf '%s\n%s\n' "$PASSWORD" "$NUMBER" | ./dev cargo run -q -p pigeon-cli -- reconfirm --profile alice.db --card bob.card
+```
+
+## The local history
+
+Every text that `send` accepts and every text that `receive` hands out is also
+written to the local history of the profile: one conversation per contact, kept
+on this device inside the encrypted profile and nowhere else. The command line
+has no command that shows it; it is bounded, and two commands bound it further
+([`delete-history`](#delete-history) and [`history-retention`](#history-retention)).
+
+The history is bounded in charged bytes, not in rows: a row is charged the length
+of its stored value plus 1 024 bytes. One conversation may hold 32 MiB and the
+whole history 64 MiB. A bound never deletes anything to make room. A `send` that
+would pass a bound is refused (see [`send`](#send)); a text that `receive`
+hands out when the history is full is shown once, not stored, and logged without
+its text. A message received twice, or a copy sealed again under a fresh seal, is
+shown once, by its message id.
+
+To make room, `delete-history` deletes the whole conversation with one contact
+and frees all of its room, in the whole history too. `history-retention` deletes
+the oldest rows of every conversation and keeps the newest ones, so it frees room
+only in a conversation that holds more rows than its count: a conversation that
+fills its bound with fewer rows than the count (a few very long texts) gets no
+room from it.
+
+## `delete-history`
+
+Deletes the whole local chat history with one contact: its messages, and the
+queued copies that carry their texts. Nothing is sent and no node is asked. The
+contact, its trust state and the other conversations stay, and so does the
+retention setting. It cannot be undone.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--to <path>` | yes | none | The contact card of the contact whose conversation is deleted. Only the account it names is read, and the contact must be one the profile holds, as for `verify`; a card of an account the profile holds no contact of is refused and nothing is deleted. |
+
+Standard input carries the password line (unless `--password-file` is given)
+and nothing else. On success standard output says `history deleted: account
+<hex>`, with the account as lowercase hexadecimal; a conversation that was empty
+is deleted all the same. The command exits with code 1 for a card that cannot be
+read or whose account is no contact of the profile, and for a profile that cannot
+be opened.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- delete-history --profile alice.db --to bob.card
+```
+
+## `history-retention`
+
+Keeps only the newest rows of every conversation, or keeps all of them again.
+Retention is off until you turn it on. Nothing is sent and no node is asked.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--keep <rows>` | one of `--keep`, `--off` | none | Keep the newest `<rows>` rows of each conversation, from 100 to 100000. A count outside that range is refused with exit code 2; it is never rounded. |
+| `--off` | one of `--keep`, `--off` | none | Keep every row again. Rows that were deleted do not come back. |
+
+Standard input carries the password line (unless `--password-file` is given)
+and nothing else. Standard output says `history retention: the newest <rows>
+rows of each conversation are kept` or `history retention: off, every row is
+kept`. Turning retention on, or lowering the count, deletes the older rows before
+the command returns; a higher count and `--off` delete nothing. Afterwards the
+older rows are deleted again while `receive` runs, after its first round and then
+once a day. A conversation with a copy still queued or kept is left alone until that
+copy is settled, and the rows from the oldest text that no acknowledgement answered
+yet stay too.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- history-retention --profile alice.db --keep 5000
 ```
 
 ## `devices`
@@ -1766,7 +1861,7 @@ A path that held nothing prints `nothing to forget now` and leaves an empty
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded (for `link-device` and `approve-link`: the new device is listed); `--help` and `--version` also exit 0. |
-| `1` | The command failed: a refusal at start (a platform other than Linux, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `resend`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a path without a profile (`send`, `resend`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, a copy still queued after `resend`, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a refusal at start (a platform other than Linux, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `resend`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a path without a profile (`send`, `resend`, `receive`, `unlock`, `change-password`, `delete-history`, `history-retention`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, a copy still queued after `resend`, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of (`verify`, `reconfirm` and `delete-history`), a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a send that would pass a bound of the chat history (`send`); a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 
@@ -1794,10 +1889,12 @@ The generator check runs before the command line is parsed, so the abort holds f
 - `send` writes to the nodes named in the card, and the client has no way to ask
   a node to copy the message elsewhere, and it does not look for the message on
   any node other than the ones in the card.
-- One message per run: `receive` waits for a single message and exits. There is
-  no history, no conversation, no group and no delivery receipt.
-- `unlock`, `send`, `receive`, `add-contact`, `verify`, `reconfirm` and
-  `answer-change` take the password from a pipe or a file, never from a
+- One message per run: `receive` waits for a single message and exits. The local
+  history is written and bounded (see [The local history](#the-local-history)),
+  but no command shows it; there is no conversation view, no group and no
+  delivery receipt.
+- `unlock`, `send`, `receive`, `add-contact`, `verify`, `reconfirm`,
+  `answer-change`, `delete-history` and `history-retention` take the password from a pipe or a file, never from a
   terminal. The other commands that read a password have a prompt.
 - `recover` shows the account on standard error before it makes the profile, but
   does not ask you to confirm it (it is scriptable): stop it with Ctrl-C if the

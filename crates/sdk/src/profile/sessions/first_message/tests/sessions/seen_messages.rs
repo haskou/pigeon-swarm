@@ -749,7 +749,9 @@ async fn no_history_delete_removes_a_seen_id_and_no_sweep_removes_a_history_row(
     open(&bob, &sealed).unwrap();
     assert_eq!(texts(&bob, &alice).len(), 2);
 
-    bob.profile.delete_history(&alice.account_id()).unwrap();
+    bob.profile
+        .delete_history_crypto(&alice.account_id())
+        .unwrap();
 
     assert_eq!(texts(&bob, &alice), Vec::<Vec<u8>>::new());
     assert!(entry(&bob, &alice, &id(7)).is_some(), "the seen id stays");

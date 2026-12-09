@@ -278,7 +278,7 @@ stage alone while iterating:
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
 | `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
-| `just deny offline` | The same three `cargo deny` runs with `--offline`, over the pinned advisory database that the host copied before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
+| `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run <name>...` | The maintainer's gate run over a set of changes, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each change, one run directory with a log per stage and the seconds per stage |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` through `clippy-driver` ("Product builds through clippy-driver") with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
 | `./dev just notices` | Rewrites `notices/pigeon-node.txt` and `notices/pigeon-cli.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every `Cargo.lock` change and commit the files. |
@@ -1556,20 +1556,21 @@ on the host, so the recipe runs through `./dev`, in one container with one set o
 
 ```sh
 SCRATCH=$(cd ../scratch && pwd)
-mkdir -p "$SCRATCH/group-runs" "$SCRATCH/mutants"
-# Host step 1: the run's own copy of the pinned advisory database ("Advisory database pin" below; no network), with the stamp.
+mkdir -p "$SCRATCH/advisory-db-<name>" "$SCRATCH/group-runs" "$SCRATCH/mutants"
+# Host step 1: the advisory database (the only call with a network; it writes that folder and nothing else), then the stamp.
 # Host step 2: the gate run, the one fixed call. The steps are ONE shell line (joined by &&) in every run: the database of the
-# run is the one this line just copied, the stamp is the time of that copy, and the recipe refuses a stamp older than 1 h.
-bash .forgejo/scripts/advisory-db.sh use "$SCRATCH/advisory-db-pinned" "$SCRATCH/advisory-db-<name>" \
+# run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
+DEV_VOL_TARGET=pigeon-target-<name> DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db-<name>:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
+&& date -u +%s > "$SCRATCH/advisory-db-<name>/fetched-at" \
 && MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-<name> DEV_SCRATCH="$SCRATCH/mutants" \
 DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db-<name>:/advisory-db:ro" \
   ./dev just group-run PS-<number>
 ```
 
 Why each part. `--network none`: the mutant stages must have no network, and one container serves every
-stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 puts it there
-before (chained in the same line; the folder is the run's own, `advisory-db-<name>`, so two gate runs never share a copy) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
-copies only the `advisory-db-*` folders, prints the commit with its age, the age of the copy stamp and the time since the pin was verified (and the refresh-red line when there is one), and runs `just deny offline` (the
+stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 fetches it
+before (chained in the same line, so a run never reuses an old database; the folder is the run's own, `advisory-db-<name>`, so two gate runs never share a fetch) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
+copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
 `MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` ("Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
@@ -1577,7 +1578,7 @@ keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job 
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the input of each change ("Per-card input"), read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
 container with a network, a compiler wrapper, no whole-number `DEV_MIN_FREE_GB`, no `/runs`, no advisory database, no wasm image, a
-`CARGO_TARGET_DIR` other than `/target`, a change name that is not `PS-<number>`, a run directory that exists, and a stale database: no `fetched-at` stamp or no `pin-verified-at` time, a stamp that is not a number of seconds, a stamp older than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s (7 days), or no `advisory-db-*` folder. The stamp proves that the copy of the pin just ran; the commit age bounds a pin that holds an old database.
+`CARGO_TARGET_DIR` other than `/target`, a change name that is not `PS-<number>`, a run directory that exists, and a stale database: no `fetched-at` stamp, a stamp that is not a number of seconds, a stamp older than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s (7 days), or no `advisory-db-*` folder. The stamp proves the fetch just ran; the commit age bounds a fetch that returned an old database.
 
 The host steps are exactly these (the container has no docker socket and `/runs` is the only folder it can write besides
 the volume): step 1 above; step 2 above; after a `docker kill` in the middle of a run, `python3 -I tools/dev/tree-hash.py <worktree>
@@ -1586,32 +1587,6 @@ the volume): step 1 above; step 2 above; after a `docker kill` in the middle of 
 `HOST-STEP-PENDING` (below), whose last line goes into the gate report. Run `tree-hash.py` on the host just before that step: it must
 print the `tree hash at start` value that `HOST-STEP-PENDING` names, or the step tested another tree. Remove `pigeon-target-<name>` when
 the change has landed.
-
-**Advisory database pin.** A gate run never fetches the RustSec database: a new advisory would turn every run red at once, and a
-failed fetch would stop every run. It copies the pin, the folder `<worktree root>/scratch/advisory-db-pinned/`: the one `advisory-db-<hash>`
-folder of cargo-deny and `pin.txt` with two lines, `commit=<40 hex>` and `verified=<seconds>` (when a check last passed over that commit).
-`bash .forgejo/scripts/advisory-db.sh use <pin> <dest>` (host step 1 above) copies the database into the run's folder, writes the `fetched-at` stamp (the time of the copy)
-and `pin-verified-at` (the `verified` time of the pin, which the summary prints as the age of the pin), and refuses, exit 2 (the job ends `CI-VERDICT REFUSED`), when the pin is missing, when its database is not the commit of
-`pin.txt`, when the copy is not exactly that commit (a changed, deleted, added or ignored file: the copy is compared by content against a fresh index of its `HEAD`, so a file edited with its time kept is found too), or when `verified` is
-more than 7 days old. The 7 days are the bound that keeps a pin from rotting: an unfixed advisory or a dead refresh job reddens every run after a week,
-not at once. The recipe's own refusal of a database whose newest commit is older than 7 days stays as the second bound.
-A red refresh is not silent while the old pin is in use: the file `<pin>.red` (below) makes `use` print `ADVISORY-REFRESH RED since <time>: <advisory ids>` on stderr and write that line into `<dest>/refresh-red`;
-the summary of the run prints it as `advisory refresh: RED since ...`, and the gate job (`ci-job.sh`) appends it to its `CI-VERDICT` line (the verdict itself does not turn red).
-The repository runs a scheduled workflow only from its default branch, which is not the milestone branch, so the cron alone cannot be relied on: before `use`, the gate job calls `advisory-db.sh ensure <pin>`, which runs `refresh`
-(with `ADVISORY_BRANCH` the base branch of the pull request) when the pin is missing or was verified more than 24 h ago, bounded at 30 minutes and best effort: a red or failed refresh leaves the old pin, writes `<pin>.red`
-and never blocks the run. The 7-day bound stays. A pin that is still missing after a failed first refresh is refused by `use` as before.
-
-The scheduled job `.forgejo/workflows/advisory-refresh.yml` (every six hours, and by hand with `workflow_dispatch`) runs
-`advisory-db.sh refresh <pin>` on the host. It fetches the tip of the milestone branch (`ADVISORY_BRANCH`, required: the gate job passes the base branch of its pull request, the scheduled
-workflow the repository variable `ADVISORY_BRANCH`) into the worktree `ci-advisory`, fetches the newest database into a candidate folder, runs `cargo deny --offline check advisories` of the four
-cargo-deny workspaces (product, `tools/guards`, `tools/guards/keylint`, `fuzz`) in the toolchain container (volume `pigeon-target-advisory`, which deny leaves empty),
-and replaces the pin only when all four are green. A new advisory against the lock of the branch, or a failed fetch, ends that job red and leaves the pin as it was: the
-job is the signal to fix the dependency, and the other runs go on with the old pin for at most 7 days. A red refresh writes `<pin>.red` (`since=` the first red time in UTC, kept while it stays red;
-`candidate=` the candidate commit; `detail=` the `RUSTSEC` ids of the output, or its last lines when it names none), a green one removes it, and the file only makes `use` print its line: it decides nothing. A candidate whose commit
-time is older than the pinned database is refused (exit 2, also written to `<pin>.red`): the pin does not roll back (the fetch is shallow, so "descends from the pinned commit" cannot be asked). When the fix lands, the next refresh is green and moves the pin. Like
-`group-run.yml`, the script is read from the commit that started the run (the default branch of the Forgejo repository, so the workflow and the script must be on it), never from the branch under test. The first
-pin comes from one `workflow_dispatch` run; until then `use` refuses. `just deny` outside a gate run, and the milestone mode (`just ci`), still fetch the live database.
-The self-test is `.forgejo/scripts/advisory-db-selftest.sh` (docker-free; planted pins for every refusal, a planted edit of the pinned database, and a fake `./dev` for the replacement of the pin, the red marker and the refresh that `ensure` starts); it is a step of `just ci-selftest`.
 
 **The e2e host step.** A gate run whose diff selects the Docker flows prints
 `e2e=1 (<first path>)` on its `select` line, then `select: the e2e host step is required: start it now, beside this run`, and ends
@@ -1815,7 +1790,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    `fast-guards-self-tests` (`just guards-self-tests`) when `just guards` runs in the run. **Stop rule:** the first red step ends the
    run: it prints `group-run: STOPPED at <step> after <n> s: no later stage starts` and every later stage of the chain, the fast steps after it
    included, is `SKIP` with the reason `the fast stage is red: <step>` and a `SKIPPED` ledger line; the lanes (reuse, flows, shellcheck, guards) are not
-   started and have no line at all, the e2e host step is not started either, and `mutants: skipped (red)` is printed. The run stays red because the red step has its own non-zero line. A red `deny` (an advisory that the pin already holds, a licence) ends the run
+   started and have no line at all, the e2e host step is not started either, and `mutants: skipped (red)` is printed. The run stays red because the red step has its own non-zero line. A red `deny` (a new advisory, a licence) ends the run
    after seconds; it is fixed by a dependency change or by a reviewed `deny.toml` change, never by moving `deny` back to a lane. The closing sweep, the tree hash at the end and the summary still run, and the
    summary ends `group-run: RED: <step> <the skipped stages>`. After the first sweep this is the only stop before the mutants (the stop of the mutant scopes is item 5 below): the heavy gates keep going
    after a red one, so one run still shows every heavy red. A green fast stage changes nothing after it: the later stages keep their order,

@@ -10,7 +10,7 @@
 #      branch.card/<first card>.pigeonBase set to the merge base of the head and the base;
 #   3. marks the run GATE-CHANGE when the diff from the merge base touches a path of .forgejo/gate-paths.txt
 #      (read from the base);
-#   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (copy of the pinned advisory database, refreshed first when it is due, then
+#   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (advisory fetch, then
 #      `just group-run` in the network-less container);
 #   5. runs the host steps that the summary names (e2e, cross-namespace) on the same tree hash: the e2e step beside
 #      the gate run once the card tier is green, else after it (when the gate run ends red, no further runner starts
@@ -31,9 +31,7 @@
 set -uo pipefail
 
 say() { printf 'ci-job: %s\n' "$*"; }
-# advisory_note: the line of a red advisory refresh ("Advisory database pin" in docs/dev.md), carried into every verdict of a gate run; it never changes the verdict.
-advisory_note=""
-verdict() { say "CI-VERDICT $1${2:+: $2}${advisory_note:+; $advisory_note}"; case $1 in GREEN) exit 0 ;; GATE-CHANGE) exit 0 ;; REFUSED) exit 2 ;; *) exit 1 ;; esac; }
+verdict() { say "CI-VERDICT $1${2:+: $2}"; case $1 in GREEN) exit 0 ;; GATE-CHANGE) exit 0 ;; REFUSED) exit 2 ;; *) exit 1 ;; esac; }
 
 for v in CI_TOKEN CI_SERVER CI_REPO CI_BASE_SHA CI_HEAD_SHA CI_TITLE CI_BASE_REF CI_HEAD_REF CI_HEAD_REPO CI_WT_ROOT CI_MAIN_REPO; do
     [[ -n ${!v:-} ]] || verdict REFUSED "the workflow or the runner did not set $v"
@@ -190,8 +188,6 @@ group_run() {
     local ps=ps${first#PS-}ci
 
     take_lock "$ps"
-    # The refresh of the advisory pin needs the token that the fetch below unsets.
-    local advisory_token=$CI_TOKEN
     fetch_head_and_base "$ps"
     add_ci_worktree "ci/$first"
     local merge_base
@@ -211,23 +207,16 @@ group_run() {
     done < <(git diff --name-only "$merge_base" "$CI_HEAD_SHA")
     [[ -z $gate_change ]] || say "GATE-CHANGE: the diff touches gate paths:$gate_change"
 
-    # Host steps 1 and 2 of docs/dev.md "Group run", the fixed call line. Step 1 copies the pinned advisory database
-    # ("Advisory database pin"); its script is the one of the BASE, like this file.
-    mkdir -p "$scratch/mutants"
-    local advisory_script
-    advisory_script=$(git -C "$main" show "$CI_BASE_SHA:.forgejo/scripts/advisory-db.sh") || verdict REFUSED "the base has no .forgejo/scripts/advisory-db.sh"
-    # The scheduled refresh runs only from the default branch of the repository, so the job refreshes a missing or day-old pin itself, best effort (never a verdict).
-    (cd "$wt_root" && CI_TOKEN=$advisory_token ADVISORY_BRANCH=$CI_BASE_REF timeout 1800 bash -c "$advisory_script" advisory-db ensure "$scratch/advisory-db-pinned") \
-        || say "the advisory refresh did not finish (exit $?): the pin stays as it was"
-    unset advisory_token
-    bash -c "$advisory_script" advisory-db use "$scratch/advisory-db-pinned" "$scratch/advisory-db-$ps" || verdict REFUSED "no usable pinned advisory database"
-    [[ ! -f $scratch/advisory-db-$ps/refresh-red ]] || advisory_note=$(tr -cd '[:print:]' <"$scratch/advisory-db-$ps/refresh-red" | cut -c1-400)
+    # Host steps 1 and 2 of docs/dev.md "Group run", the fixed call line.
+    mkdir -p "$scratch/advisory-db-$ps" "$scratch/mutants"
     local log=$scratch/ci-$ps-group-run.log code run_pid
     local run_dir summary hash
     say "gate run starts, log $log"
     # Emptied here, before the fork: the poll below must never read the log of an earlier run of this group.
     : >"$log" || verdict REFUSED "cannot truncate $log"
-    { MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-$ps DEV_SCRATCH="$scratch/mutants" \
+    { DEV_VOL_TARGET=pigeon-target-$ps DEV_DOCKER_ARGS="-v $scratch/advisory-db-$ps:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
+    && date -u +%s > "$scratch/advisory-db-$ps/fetched-at" \
+    && MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-$ps DEV_SCRATCH="$scratch/mutants" \
     DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $scratch/group-runs:/runs -v $scratch/advisory-db-$ps:/advisory-db:ro" \
       ./dev just group-run "${cards[@]}"; } >"$log" 2>&1 &
     run_pid=$!

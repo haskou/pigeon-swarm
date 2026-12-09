@@ -60,7 +60,6 @@ ci-selftest:
     bash tools/dev/mutants-evidence-selftest.sh
     bash tools/dev/prebuilt-node-selftest.sh
     bash tools/dev/ci-submit-selftest.sh
-    bash .forgejo/scripts/advisory-db-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
 # Card tier: what a card is checked with, in place of the full `ci`.
@@ -815,28 +814,24 @@ _group-body +cards:
         if [[ -v $name ]]; then kept+=("$name=${!name}"); fi
     done
     clean() { "$env_bin" -i "${kept[@]}" "$@"; }
-    # --- the advisory database: the stamp that the host step writes when it copies the pinned database (docs/dev.md "Advisory database pin"), the time that the pin
-    # was last verified, and the age of the newest commit. Refused: no stamp, a stamp that is not a number, a stamp older
+    # --- the advisory database: the stamp that the host call writes right after its fetch (docs/dev.md "Group run"), and the age of
+    # the newest commit. Refused: no stamp, a stamp that is not a number, a stamp older
     # than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s. Only advisory-db-* is copied.
     [[ -d $advisory_source ]] || refuse "no advisory database at $advisory_source: run the host fetch step of docs/dev.md first"
-    now=$(date -u +%s) stamp="" pin_verified="" databases=() db_lines=()
-    [[ -f $advisory_source/fetched-at ]] || refuse "no copy stamp $advisory_source/fetched-at: the host step of docs/dev.md writes it when it copies the pin"
+    now=$(date -u +%s) stamp="" databases=() db_lines=()
+    [[ -f $advisory_source/fetched-at ]] || refuse "no fetch stamp $advisory_source/fetched-at: the host call of docs/dev.md writes it right after the fetch"
     read -r stamp <"$advisory_source/fetched-at" || true
-    read -r pin_verified <"$advisory_source/pin-verified-at" || true
-    [[ $pin_verified =~ ^[0-9]{1,12}$ ]] || refuse "no verification time of the pin in $advisory_source/pin-verified-at: the host step of docs/dev.md writes it"
-    pin_verified=$((10#$pin_verified))
-    [[ $stamp =~ ^[0-9]{1,12}$ ]] || refuse "the copy stamp is not a number of seconds"
+    [[ $stamp =~ ^[0-9]{1,12}$ ]] || refuse "the fetch stamp is not a number of seconds"
     stamp=$((10#$stamp)) # decimal, a leading zero is not octal
-    [[ $((now - stamp)) -le 3600 ]] || refuse "the copy stamp is $((now - stamp)) s old, more than 3600 s: copy the pin again"
-    [[ $((stamp - now)) -le 300 ]] || refuse "the copy stamp is $((stamp - now)) s in the future, more than 300 s"
+    [[ $((now - stamp)) -le 3600 ]] || refuse "the fetch stamp is $((now - stamp)) s old, more than 3600 s: fetch again"
+    [[ $((stamp - now)) -le 300 ]] || refuse "the fetch stamp is $((stamp - now)) s in the future, more than 300 s"
     for database in "$advisory_source"/advisory-db-*; do [[ -d $database ]] && databases+=("$database"); done
     [[ ${#databases[@]} -gt 0 ]] || refuse "$advisory_source holds no advisory-db-* folder: run the host fetch step of docs/dev.md"
     for database in "${databases[@]}"; do
         committed=$(clean git -C "$database" log -1 --format=%ct 2>/dev/null) && [[ $committed =~ ^[0-9]{1,12}$ ]] || refuse "cannot read the newest commit of $database"
         [[ $((now - committed)) -le 604800 ]] || refuse "the newest commit of $database is $(((now - committed) / 3600)) h old, more than 604800 s: the database is stale"
-        db_lines+=("advisory database: $(clean git -C "$database" log -1 --format='%H committed %cI' 2>&1); commit age $(((now - committed) / 3600)) h $(((now - committed) % 3600 / 60)) min; pin copied $((now - stamp)) s ago; pin verified $(((now - pin_verified) / 3600)) h $(((now - pin_verified) % 3600 / 60)) min ago")
+        db_lines+=("advisory database: $(clean git -C "$database" log -1 --format='%H committed %cI' 2>&1); commit age $(((now - committed) / 3600)) h $(((now - committed) % 3600 / 60)) min; fetch stamp age $((now - stamp)) s")
     done
-    if [[ -f $advisory_source/refresh-red ]]; then db_lines+=("advisory refresh: $(tr -cd '[:print:]' <"$advisory_source/refresh-red" | cut -c1-400)"); fi
     joined=$(IFS=_; echo "${cards[*]}")
     # The run directory is new and never reused: a second run in the same second, or a stray folder, is refused.
     started_total=$SECONDS
@@ -1265,11 +1260,12 @@ _group-body +cards:
         for mode in "${modes[@]}"; do
             tag=$package; [[ $mode == default ]] || tag=$package-$mode
             threads=$(threads_of "$mode") || die "the test threads of $tag: tools/dev/nextest-threads.sh refused"
-            # Scopes beside each other share the table value between them, so the load of the host stays the one that the table was probed at (a test with a time bound must not fail from starvation).
+            # Scopes beside each other share the table value and the build jobs (CARGO_BUILD_JOBS, below) between them, so the load of the host stays the one that the table was probed at (a test with a time bound must not fail from starvation).
             if [[ $beside -gt 0 ]]; then threads=$((threads / beside > 0 ? threads / beside : 1)); fi
             say "threads $tag: $threads (mode $mode, test packages $testpkgs; tools/dev/nextest-threads.conf)"
             scope_env=("NEXTEST_TEST_THREADS=$threads"); [[ $mode == daemon ]] && scope_env+=("${daemon_env[@]}")
             scope_env+=("CARGO_TARGET_DIR=$scope_target"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
+            [[ $beside -le 1 ]] || scope_env+=("CARGO_BUILD_JOBS=$(( ${CARGO_BUILD_JOBS:-8} / beside > 0 ? ${CARGO_BUILD_JOBS:-8} / beside : 1 ))")
             run_stage mutant "sweep-$tag" "CARGO_TARGET_DIR=$scope_target" -- "${just_cmd[@]}" ci-crate-clean-only "$scope_target"
             no_verdict_stop "sweep-$tag" "$last_code"
             [[ -n $mutants_blocked ]] || prove_mutant_environment "$tag" "${scope_env[@]}"

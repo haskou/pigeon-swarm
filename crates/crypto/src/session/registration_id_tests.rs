@@ -4,8 +4,6 @@
 //! bundles and sessions; the id is read back from the bytes libsignal built,
 //! not from the values passed in.
 
-use libsignal_protocol::CiphertextMessage;
-
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
@@ -33,10 +31,9 @@ fn registration_id(value: u32) -> RegistrationId {
 /// `sender` started, sends.
 fn announced_registration_id(session: &mut Session, sender: &DevicePeer) -> u32 {
     let first = sender.seal_first(session, b"hello");
-    match framing::unframe(&first).expect("frames") {
-        CiphertextMessage::PreKeySignalMessage(message) => message.registration_id(),
-        _ => panic!("the first message of a session is a session-starting message"),
-    }
+    SignalPreKeyMessage::of(framing::unframe(&first).expect("frames"))
+        .expect("the first message of a session is a session-starting message")
+        .registration_id()
 }
 
 #[test]

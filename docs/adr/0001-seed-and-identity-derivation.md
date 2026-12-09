@@ -752,10 +752,17 @@ a signature input cannot be built from a value that has several encodings.
 The submodules are the adapter files: `curve` (Curve25519 public and
 private keys), `kem` (ML-KEM-1024 keys), `bundle` (libsignal's
 `PreKeyBundle`), `fingerprint` (libsignal's `Fingerprint`, the safety
-number), `message` (keys inside a `PreKeySignalMessage`), `records`
-(prekey records), `store` (the identity store), `kyber_store` (the
-Kyber prekey store of a first-message open) and `test_support` (test
-helpers). The digest of this directory is pinned by
+number), `message` (the session-starting message and the sealed
+ciphertext, libsignal's `PreKeySignalMessage` and `CiphertextMessage`, and
+the keys inside them), `records` (prekey records), `store` (the identity
+store), `kyber_store` (the Kyber prekey store of a first-message open),
+`session_record` (libsignal's `SessionRecord`, read back through its
+canonical round-trip), `session_store` (the device address, the session
+store that writes only what the session module's gate admits, and the
+prekey stores of one session), `session_cipher` (the one-call wrappers of
+libsignal's initiator step and encrypt) and `test_support` (test helpers).
+Outside `session/decrypt.rs` and `session/floor/tests.rs` the session
+module names no libsignal item. The digest of this directory is pinned by
 `tests/it/keys_digest.rs`: an edit here is a reviewed change.
 
 **Module notes: `crates/crypto/src/keys/store.rs`.**

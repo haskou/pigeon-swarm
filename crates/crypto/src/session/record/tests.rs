@@ -84,16 +84,15 @@ fn a_record_of_another_account_under_the_right_address_is_not_confirmed() {
         .expect("binds")
         .session;
     let at_alice_for_carol = alice.initiate(&carol, &carol.publish(), clock());
-    let foreign = run_ready(
-        at_alice_for_carol
-            .sessions
-            .load_session(&at_alice_for_carol.remote),
-    )
-    .expect("ready")
-    .expect("store works")
-    .expect("a record");
-    let other_identity = run_ready(at_bob.sessions.store_session(&at_bob.remote, &foreign));
-    other_identity.expect("ready").expect("stored");
+    let foreign = at_alice_for_carol
+        .sessions
+        .load_record(&at_alice_for_carol.remote)
+        .expect("store works")
+        .expect("a record");
+    at_bob
+        .sessions
+        .store_record(&at_bob.remote, &foreign)
+        .expect("stored");
 
     assert_eq!(
         at_bob.confirm_send_ready(&alice.peer()),
@@ -141,8 +140,9 @@ fn a_stored_record_of_a_device_is_keyed_by_its_address() {
 fn import_refuses_a_record_with_archived_states_and_no_current_state() {
     let (alice, bob) = (Party::of(SEED_A, 1), Party::of(SEED_B, 2));
     let started = alice.initiate(&bob, &bob.publish(), clock());
-    let mut record = run_ready(started.sessions.load_session(&started.remote))
-        .expect("ready")
+    let mut record = started
+        .sessions
+        .load_record(&started.remote)
         .expect("store works")
         .expect("a record");
     record.archive_current_state().expect("archives");
@@ -190,14 +190,11 @@ fn an_imported_record_whose_remote_identity_is_not_the_peers_verified_key_is_ref
     let at_alice_for_bob = alice.initiate(&bob, &bob.publish(), clock());
     let at_alice_for_carol = alice.initiate(&carol, &carol.publish(), clock());
     let row_for_bob = at_alice_for_bob.export_record().expect("exports");
-    let carols = run_ready(
-        at_alice_for_carol
-            .sessions
-            .load_session(&at_alice_for_carol.remote),
-    )
-    .expect("ready")
-    .expect("store works")
-    .expect("a record");
+    let carols = at_alice_for_carol
+        .sessions
+        .load_record(&at_alice_for_carol.remote)
+        .expect("store works")
+        .expect("a record");
     let mut swapped = row_for_bob.bytes[..=ADDRESS_FIELD_BYTES].to_vec();
     swapped.extend_from_slice(&carols.serialize().expect("serializes"));
 

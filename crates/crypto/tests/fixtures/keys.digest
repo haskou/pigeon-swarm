@@ -2,4 +2,4 @@
 # Reviewed SHA-256 digest of every file below crates/crypto/src/keys/.
 # tests/it/keys_digest.rs recomputes it; update the line below only after a
 # reviewer has read the change to the key adapter.
-e8ee89d57bfa1df228177c0d9a55e90b2f4e0b97c00b9a8ec2d8121430d7f0fb
+c191b2c8dc52be24efe13a5b22fa0525b39b0927e1339214f34326660938d613

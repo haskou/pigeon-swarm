@@ -19,7 +19,7 @@ use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::random::AbortingRng;
+use crate::keys::session_store::SignalAddress;
 use crate::registration_id::RegistrationId;
 
 impl Session {
@@ -136,11 +136,15 @@ impl Session {
         one_time_prekey: Option<&OneTimePrekey>,
     ) -> Result<(), CryptoError> {
         let own_account = own_account(own, own_keys)?;
-        if protocol_address(&own_account, own_device_id)? != self.local {
+        if SignalAddress::from(protocol_address(&own_account, own_device_id)?) != self.local {
             return Err(CryptoError::InvalidDeviceId);
         }
         if bundle.device() != remote
-            || device_address(remote.account_id(), remote.key(), remote.device_id())? != self.remote
+            || SignalAddress::from(device_address(
+                remote.account_id(),
+                remote.key(),
+                remote.device_id(),
+            )?) != self.remote
         {
             return Err(CryptoError::InvalidBundle);
         }
@@ -150,8 +154,7 @@ impl Session {
                 DirectoryError::InvalidKey => CryptoError::InvalidBundle,
                 _ => CryptoError::Internal,
             })?;
-        let mut rng = AbortingRng;
-        self.process_bundle(&public_bundle, &mut rng)?;
+        self.process_bundle(&public_bundle)?;
         self.initiation = Some(Initiation {
             responder: remote.into(),
             own_account,

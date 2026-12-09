@@ -7,21 +7,18 @@
 
 use std::sync::Arc;
 
-use libsignal_protocol::{
-    InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore, PreKeyStore, ProtocolAddress,
-    SignedPreKeyStore, process_prekey_bundle,
-};
-
 use super::provenance::Provenance;
 use super::record::StoredSnapshot;
-use super::{GuardedSessions, Session, map_protocol_error};
+use super::{GuardedSessions, Session};
 use crate::clock::Clock;
-use crate::error::{CryptoError, internal};
+use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::keys::session_cipher;
+use crate::keys::session_store::{
+    SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
+};
 use crate::keys::store::LocalIdentityStore;
 use crate::prekeys::{PrivatePrekeys, PublicBundle};
-use crate::random::AbortingRng;
-use crate::ready::run_ready;
 use crate::registration_id::RegistrationId;
 
 impl Session {
@@ -31,12 +28,11 @@ impl Session {
     pub(super) fn initiate_at(
         own: &IdentityPrivateKey,
         registration_id: RegistrationId,
-        local: ProtocolAddress,
-        remote_address: ProtocolAddress,
+        local: impl Into<SignalAddress>,
+        remote_address: impl Into<SignalAddress>,
         remote: &PublicBundle,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        let mut rng = AbortingRng;
         let mut session = Self::empty(
             own,
             registration_id.get(),
@@ -45,28 +41,22 @@ impl Session {
             *remote.identity_key(),
             clock,
         );
-        session.process_bundle(remote, &mut rng)?;
+        session.process_bundle(remote)?;
         Ok(session)
     }
 
     /// Runs libsignal's initiator step on this session's record: a new state,
     /// current from now on, with the old current state archived in the record.
-    pub(super) fn process_bundle(
-        &mut self,
-        remote: &PublicBundle,
-        rng: &mut AbortingRng,
-    ) -> Result<(), CryptoError> {
+    pub(super) fn process_bundle(&mut self, remote: &PublicBundle) -> Result<(), CryptoError> {
         let now = self.clock.now();
-        run_ready(process_prekey_bundle(
+        session_cipher::start_from_bundle(
             &self.remote,
             &self.local,
             &mut self.sessions,
             &mut self.identity,
-            &remote.bundle,
+            remote,
             now,
-            rng,
-        ))?
-        .map_err(|error| map_protocol_error(&error))
+        )
     }
 
     /// The responder steps once both addresses are fixed: the one-time and
@@ -75,8 +65,8 @@ impl Session {
     pub(super) fn accept_at(
         own: &IdentityPrivateKey,
         prekeys: &PrivatePrekeys,
-        local: ProtocolAddress,
-        remote: ProtocolAddress,
+        local: impl Into<SignalAddress>,
+        remote: impl Into<SignalAddress>,
         expected: IdentityPublicKey,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
@@ -97,20 +87,15 @@ impl Session {
         // Every one-time prekey the device holds: the first message names the
         // one it used, or none (ADR 0014 section 2.6, "Without a one-time prekey").
         for secret in one_time {
-            let record = secret.to_record()?;
-            run_ready(session.pre_keys.save_pre_key(secret.id(), &record))?.map_err(internal)?;
+            session.pre_keys.save(secret.id(), &secret.to_record()?)?;
         }
         // The current signed prekey and, during its grace period, the retired
         // one: a first message names the one of the bundle it answers (ADR 0014
         // section 2.6.1).
         for (signed, _) in prekeys.held_static_pairs() {
-            let signed_record = signed.to_record()?;
-            run_ready(
-                session
-                    .signed_pre_keys
-                    .save_signed_pre_key(signed.id(), &signed_record),
-            )?
-            .map_err(internal)?;
+            session
+                .signed_pre_keys
+                .save(signed.id(), &signed.to_record()?)?;
         }
         Ok(session)
     }
@@ -120,13 +105,14 @@ impl Session {
     pub(super) fn empty(
         own: &IdentityPrivateKey,
         registration_id: u32,
-        local: ProtocolAddress,
-        remote: ProtocolAddress,
+        local: impl Into<SignalAddress>,
+        remote: impl Into<SignalAddress>,
         expected: IdentityPublicKey,
         clock: Arc<dyn Clock>,
     ) -> Self {
+        let remote = remote.into();
         Self {
-            local,
+            local: local.into(),
             identity: LocalIdentityStore::new(
                 own.duplicate(),
                 registration_id,
@@ -136,9 +122,9 @@ impl Session {
             remote,
             clock,
             sessions: GuardedSessions::new(),
-            pre_keys: InMemPreKeyStore::new(),
-            signed_pre_keys: InMemSignedPreKeyStore::new(),
-            kyber_pre_keys: InMemKyberPreKeyStore::new(),
+            pre_keys: SessionPreKeys::default(),
+            signed_pre_keys: SessionSignedPreKeys::default(),
+            kyber_pre_keys: SessionKyberPreKeys::default(),
             initiation: None,
             // Fail closed: only a verified start, a confirmation or a stored
             // byte makes a session send-ready (`provenance`).

@@ -4,17 +4,16 @@
 //! encoding, a current state, the identity keys of verified state and the
 //! session floor. A record that fails any of them counts as no record (R2).
 
-use libsignal_protocol::{ProtocolAddress, SessionRecord};
-use zeroize::Zeroizing;
-
 use super::{ADDRESS_FIELD_BYTES, SessionRecordError, address_field};
 use crate::identity::IdentityPublicKey;
+use crate::keys::session_record::SignalSessionRecord;
+use crate::keys::session_store::SignalAddress;
 use crate::session::provenance::Provenance;
 
 /// A record that passed every check of the import.
 pub(super) struct ParsedRecord {
     pub(super) provenance: Provenance,
-    pub(super) state: SessionRecord,
+    pub(super) state: SignalSessionRecord,
 }
 
 /// The identity keys a record must hold: this account's and the peer's, both
@@ -29,7 +28,7 @@ pub(super) struct ExpectedIdentities<'a> {
 /// module).
 pub(super) fn parse(
     bytes: &[u8],
-    remote: &ProtocolAddress,
+    remote: &SignalAddress,
     expected: ExpectedIdentities<'_>,
 ) -> Result<ParsedRecord, SessionRecordError> {
     let (byte, rest) = bytes.split_first().ok_or(SessionRecordError::Refused)?;
@@ -40,30 +39,20 @@ pub(super) fn parse(
     if address_field(remote).is_none_or(|expected| expected != address) {
         return Err(SessionRecordError::Refused);
     }
-    let state = SessionRecord::deserialize(serialized).map_err(|_| SessionRecordError::Refused)?;
-    let again = Zeroizing::new(state.serialize().map_err(|_| SessionRecordError::Refused)?);
-    if again.as_slice() != serialized {
-        return Err(SessionRecordError::Refused);
-    }
+    let state = SignalSessionRecord::from_serialized(serialized)
+        .map_err(|_| SessionRecordError::Refused)?;
     check_identities(&state, expected).and_then(|()| crate::session::floor::require(&state))?;
     Ok(ParsedRecord { provenance, state })
 }
 
 /// The record has a current state, and its two identity keys are exactly the
-/// expected ones (the 33 canonical bytes, so a second encoding never matches).
+/// expected ones (canonical keys, so a second encoding never matches).
 fn check_identities(
-    state: &SessionRecord,
+    state: &SignalSessionRecord,
     expected: ExpectedIdentities<'_>,
 ) -> Result<(), SessionRecordError> {
-    let local_key = state
-        .local_identity_key_bytes()
-        .map_err(|_| SessionRecordError::Refused)?;
-    let remote_key = state
-        .remote_identity_key_bytes()
-        .map_err(|_| SessionRecordError::Refused)?
-        .ok_or(SessionRecordError::Refused)?;
-    let local_matches = local_key.as_slice() == expected.local.serialize().as_slice();
-    let remote_matches = remote_key.as_slice() == expected.remote.serialize().as_slice();
+    let local_matches = state.local_identity_key() == Ok(Some(*expected.local));
+    let remote_matches = state.remote_identity_key() == Ok(Some(*expected.remote));
     if !(local_matches && remote_matches) {
         return Err(SessionRecordError::Refused);
     }

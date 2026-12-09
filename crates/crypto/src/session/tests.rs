@@ -7,7 +7,6 @@
 //! doubles.
 
 use crate::registration_id::RegistrationId;
-use libsignal_protocol::{SessionStore, SignalProtocolError};
 
 use super::peer::SessionPeer;
 use super::*;
@@ -175,31 +174,30 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
     assert_eq!(new_holder.device_id(), old_holder.device_id());
     assert_ne!(new_holder.key(), old_holder.key());
 
-    let new_address = device_address(
-        new_holder.account_id(),
-        new_holder.key(),
-        new_holder.device_id(),
-    )
-    .expect("address");
-    assert_ne!(new_address, session.remote);
-    let found = run_ready(session.sessions.load_session(&new_address))
-        .expect("ready")
+    let new_address = SignalAddress::from(
+        device_address(
+            new_holder.account_id(),
+            new_holder.key(),
+            new_holder.device_id(),
+        )
+        .expect("address"),
+    );
+    assert!(new_address != session.remote);
+    let found = session
+        .sessions
+        .load_record(&new_address)
         .expect("store works");
     assert!(found.is_none(), "the old session must not be found");
-    let refused = run_ready(message_encrypt(
+    let refused = session_cipher::encrypt(
         b"to the new device",
         &new_address,
         &session.local,
         &mut session.sessions,
         &mut session.identity,
         session.clock.now(),
-        &mut AbortingRng,
-    ))
-    .expect("ready");
-    assert!(matches!(
-        refused,
-        Err(SignalProtocolError::SessionNotFound(_))
-    ));
+    );
+    // libsignal's `SessionNotFound`, as the crate maps it.
+    assert!(matches!(refused, Err(CryptoError::DecryptionFailed)));
 }
 
 /// Negative control, kept under its name (ADR 0011 section 2.6 cites it): with
@@ -218,7 +216,8 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
         clock().as_ref(),
     )
     .expect("bundle");
-    let new_holder_address = protocol_address(&bob_account, device(2)).expect("address");
+    let new_holder_address =
+        SignalAddress::from(protocol_address(&bob_account, device(2)).expect("address"));
     // The only way left to name a device by account and device id alone: the
     // crate-private handshake step, which no public constructor reaches.
     let mut session = Session::initiate_at(
@@ -230,21 +229,20 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
         clock(),
     )
     .expect("initiate");
-    assert_eq!(new_holder_address, session.remote);
-    let found = run_ready(session.sessions.load_session(&new_holder_address))
-        .expect("ready")
+    assert!(new_holder_address == session.remote);
+    let found = session
+        .sessions
+        .load_record(&new_holder_address)
         .expect("store works");
     assert!(found.is_some());
-    let used = run_ready(message_encrypt(
+    let used = session_cipher::encrypt(
         b"meant for the new device",
         &new_holder_address,
         &session.local,
         &mut session.sessions,
         &mut session.identity,
         session.clock.now(),
-        &mut AbortingRng,
-    ))
-    .expect("ready");
+    );
     assert!(used.is_ok(), "the account-only form reuses the old ratchet");
 }
 

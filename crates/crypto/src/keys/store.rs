@@ -22,6 +22,7 @@ use libsignal_protocol::{
     SignalProtocolError,
 };
 
+use super::session_store::SignalAddress;
 use super::{CurvePrivateKey, CurvePublicKey};
 use crate::address::same_account;
 use crate::error::CryptoError;
@@ -41,7 +42,7 @@ fn identity_key_pair(
 pub(crate) struct LocalIdentityStore {
     private_key: IdentityPrivateKey,
     registration_id: u32,
-    expected: HashMap<ProtocolAddress, IdentityPublicKey>,
+    expected: HashMap<SignalAddress, IdentityPublicKey>,
 }
 
 impl LocalIdentityStore {
@@ -51,7 +52,7 @@ impl LocalIdentityStore {
     pub(crate) fn new(
         private_key: IdentityPrivateKey,
         registration_id: u32,
-        remote: ProtocolAddress,
+        remote: SignalAddress,
         expected: IdentityPublicKey,
     ) -> Self {
         Self {
@@ -70,8 +71,8 @@ impl LocalIdentityStore {
     pub(crate) fn copy_identity_from(
         &mut self,
         other: &Self,
-        from: &ProtocolAddress,
-        to: &ProtocolAddress,
+        from: &SignalAddress,
+        to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
         match other.expected.get(from) {
             Some(key) => self.carry(*key, from, to),
@@ -86,8 +87,8 @@ impl LocalIdentityStore {
     /// As [`Self::copy_identity_from`].
     pub(crate) fn move_identity(
         &mut self,
-        from: &ProtocolAddress,
-        to: &ProtocolAddress,
+        from: &SignalAddress,
+        to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
         match self.expected.get(from) {
             Some(key) => self.carry(*key, from, to),
@@ -100,8 +101,8 @@ impl LocalIdentityStore {
     fn carry(
         &mut self,
         key: IdentityPublicKey,
-        from: &ProtocolAddress,
-        to: &ProtocolAddress,
+        from: &SignalAddress,
+        to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
         if !same_account(from, to) {
             return Err(CryptoError::UntrustedIdentity);
@@ -114,7 +115,7 @@ impl LocalIdentityStore {
     }
 
     /// The identity key `address` expects, if any.
-    pub(crate) fn expected_key(&self, address: &ProtocolAddress) -> Option<&IdentityPublicKey> {
+    pub(crate) fn expected_key(&self, address: &SignalAddress) -> Option<&IdentityPublicKey> {
         self.expected.get(address)
     }
 
@@ -247,8 +248,10 @@ mod tests {
     }
 
     /// Device 1 of `account`, under the device form.
-    fn address_of(account: &AccountId) -> ProtocolAddress {
-        device_address(account, &device_key(), DeviceId::new(1).expect("valid")).expect("ok")
+    fn address_of(account: &AccountId) -> SignalAddress {
+        device_address(account, &device_key(), DeviceId::new(1).expect("valid"))
+            .map(SignalAddress::from)
+            .expect("ok")
     }
 
     /// A store of account A whose session is with B's device, expecting B's key.
@@ -290,7 +293,9 @@ mod tests {
     /// an address the store expects no key for, which trusts nothing.
     #[test]
     fn the_expected_key_of_an_address_is_the_one_key_trusted_there() {
-        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid")).expect("ok");
+        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid"))
+            .map(SignalAddress::from)
+            .expect("ok");
         let mut store = LocalIdentityStore::new(
             identity_for(&seed_a()),
             7,
@@ -368,7 +373,9 @@ mod tests {
         let mut copy = LocalIdentityStore::new(
             identity_for(&seed_a()),
             7,
-            protocol_address(&account_a(), DeviceId::new(2).expect("valid")).expect("ok"),
+            protocol_address(&account_a(), DeviceId::new(2).expect("valid"))
+                .map(SignalAddress::from)
+                .expect("ok"),
             public_key(&seed_a()),
         );
         assert_eq!(
@@ -381,7 +388,9 @@ mod tests {
     #[test]
     fn moving_an_expected_identity_to_an_address_of_the_same_account_carries_it() {
         let mut store = store_expecting_b();
-        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid")).expect("ok");
+        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid"))
+            .map(SignalAddress::from)
+            .expect("ok");
         let mut account_only = LocalIdentityStore::new(
             identity_for(&seed_a()),
             7,

@@ -10,8 +10,6 @@
 use std::cell::OnceCell;
 use std::sync::Arc;
 
-use libsignal_protocol::ProtocolAddress;
-
 use super::Session;
 use super::first_message::HeldSessions;
 use super::peer::SessionPeer;
@@ -21,12 +19,13 @@ use crate::device::DeviceId;
 use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
+use crate::keys::session_store::SignalAddress;
 use crate::registration_id::RegistrationId;
 
 /// One imported row and the rest of the chain.
 #[derive(Default)]
 struct LoadedRows {
-    row: OnceCell<(ProtocolAddress, Option<Session>)>,
+    row: OnceCell<(SignalAddress, Option<Session>)>,
     rest: OnceCell<Box<Self>>,
 }
 

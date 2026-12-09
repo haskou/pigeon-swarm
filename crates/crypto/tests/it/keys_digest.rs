@@ -27,10 +27,7 @@
 // `clippy.toml` do not reach them: a failed setup is a test failure.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../keys_inputs/mod.rs"]
-mod keys_inputs;
-
-use keys_inputs::{InputError, files_below};
+use crate::keys_inputs::{InputError, files_below};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs;

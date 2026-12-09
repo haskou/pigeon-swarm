@@ -17,7 +17,6 @@
 
 use std::sync::Arc;
 
-use libsignal_protocol::{ProtocolAddress, SessionStore};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -35,12 +34,12 @@ use crate::address::{
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
-use crate::error::{CryptoError, internal};
+use crate::error::CryptoError;
 use crate::hex;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::ready::run_ready;
+use crate::keys::session_store::SignalAddress;
 use crate::registration_id::RegistrationId;
 
 /// Length of the name of a device address: the hex of an `AccountId`, the
@@ -117,7 +116,7 @@ impl SessionRecordAddress {
     /// [`CryptoError::InvalidDeviceId`] for a device id libsignal refuses.
     pub fn of(device: &RemoteDevice) -> Result<Self, CryptoError> {
         let address = device_address(device.account_id(), device.key(), device.device_id())?;
-        Ok(Self::of_protocol_address(&address))
+        Ok(Self::of_signal_address(&address.into()))
     }
 
     /// The text a store keeps as the primary key.
@@ -126,7 +125,7 @@ impl SessionRecordAddress {
         &self.0
     }
 
-    fn of_protocol_address(address: &ProtocolAddress) -> Self {
+    fn of_signal_address(address: &SignalAddress) -> Self {
         Self(format!(
             "{}{NAME_SEPARATOR}{}",
             address.name(),
@@ -269,13 +268,13 @@ impl StoredSnapshot {
 
 /// The address field of a record for `remote`, `None` for an address that is not
 /// a device address (an account-only session).
-fn address_field(remote: &ProtocolAddress) -> Option<[u8; ADDRESS_FIELD_BYTES]> {
+fn address_field(remote: &SignalAddress) -> Option<[u8; ADDRESS_FIELD_BYTES]> {
     let name = remote.name().as_bytes();
     if name.len() != ADDRESS_NAME_BYTES {
         return None;
     }
     let mut field = [0_u8; ADDRESS_FIELD_BYTES];
-    field[0] = u8::from(remote.device_id());
+    field[0] = remote.device_id();
     field[1..].copy_from_slice(name);
     Some(field)
 }
@@ -293,11 +292,11 @@ impl Session {
         // (ADR 0011 section 2.6, "Bypass paths"): its address has no device part,
         // so it stops here, and this is the only check that decides it.
         let address = address_field(&self.remote).ok_or(SessionRecordError::NotExportable)?;
-        let record = run_ready(self.sessions.load_session(&self.remote))
-            .map_err(SessionRecordError::Crypto)?
-            .map_err(internal)?
+        let record = self
+            .sessions
+            .load_record(&self.remote)?
             .ok_or(SessionRecordError::NotExportable)?;
-        let serialized = Zeroizing::new(record.serialize().map_err(internal)?);
+        let serialized = record.serialize()?;
         // Allocated once at its final size, so no unwiped copy is left behind.
         let mut bytes = Zeroizing::new(Vec::with_capacity(
             1 + ADDRESS_FIELD_BYTES + serialized.len(),
@@ -354,13 +353,9 @@ impl Session {
             *remote.identity_key(),
             clock,
         );
-        run_ready(
-            session
-                .sessions
-                .store_session(&session.remote, &parsed.state),
-        )
-        .map_err(SessionRecordError::Crypto)?
-        .map_err(internal)?;
+        session
+            .sessions
+            .store_record(&session.remote, &parsed.state)?;
         if parsed.provenance.current() == SessionProvenance::SendReady {
             session.initiation = Some(Initiation {
                 responder: remote.device().into(),
@@ -395,7 +390,7 @@ impl Session {
         store: &mut dyn SessionRecordStore,
     ) -> Result<(), SessionRecordError> {
         let replacement = self.export_record()?;
-        let address = SessionRecordAddress::of_protocol_address(&self.remote);
+        let address = SessionRecordAddress::of_signal_address(&self.remote);
         let stored = store
             .read_record(&address)
             .map_err(|_| SessionRecordError::StoreFailed)?;

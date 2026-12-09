@@ -9,17 +9,17 @@
 
 use std::sync::Arc;
 
-use libsignal_protocol::{
-    CiphertextMessage, PreKeySignalMessage, PreKeyStore, ProtocolAddress, SessionRecord,
-    SessionStore, SignalProtocolError,
-};
 use zeroize::Zeroizing;
 
 use super::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage};
 use crate::address::{protocol_address, temporary_protocol_address};
 use crate::clock::Clock;
 use crate::error::{CryptoError, internal, map_protocol_error};
+use crate::framing;
 use crate::identity::IdentityPublicKey;
+use crate::keys::message::starts_session;
+use crate::keys::session_record::SignalSessionRecord;
+use crate::keys::session_store::SignalAddress;
 use crate::ready::run_ready;
 use crate::session::Session;
 use crate::session::binding::{BindingError, PartyId};
@@ -37,7 +37,9 @@ pub(super) struct OpenedCopy {
     pub(super) fresh_state: Option<SeenBaseKey>,
 }
 
-/// Opens `message` at `address` on copies: a session built from the borrowed
+/// Opens the framed first message `ciphertext` at `address` on copies (a
+/// message that does not start a session is [`CryptoError::MalformedMessage`]):
+/// a session built from the borrowed
 /// prekeys with a copy of `held`'s state, decrypted once with a Kyber store
 /// that asks the receiver's seen-base-key port. The session trusts only
 /// `expected` at `address` (`keys::store`): libsignal refuses a message whose
@@ -52,12 +54,19 @@ pub(super) struct OpenedCopy {
 /// cannot answer fails the open with its own error.
 pub(super) fn open_on_copies(
     receiver: ReceiverDevice<'_>,
-    address: ProtocolAddress,
+    address: SignalAddress,
     expected: IdentityPublicKey,
     held: Option<&Session>,
-    message: &PreKeySignalMessage,
+    ciphertext: &[u8],
     clock: &Arc<dyn Clock>,
 ) -> Result<OpenedCopy, CryptoError> {
+    // A ciphertext already under `MAX_CIPHERTEXT_BYTES`, parsed once more, and
+    // refused before any work unless it starts a session, so no caller can open
+    // a ratchet message on the copy with the checked Kyber store.
+    let message = framing::unframe(ciphertext)?;
+    if !starts_session(&message) {
+        return Err(CryptoError::MalformedMessage);
+    }
     let mut session = Session::accept_at(
         receiver.identity,
         receiver.prekeys,
@@ -73,10 +82,8 @@ pub(super) fn open_on_copies(
         session.copy_state_from(held)?;
     }
     let mut kyber = checked_kyber_pre_keys(receiver.prekeys, receiver.seen_base_keys)?;
-    // One bounded clone of a ciphertext already under `MAX_CIPHERTEXT_BYTES`.
-    let ciphertext = CiphertextMessage::PreKeySignalMessage(message.clone());
     let plaintext = run_ready(decrypt_wrapped(
-        &ciphertext,
+        &message,
         &mut session,
         KyberPreKeys::Checked(&mut kyber),
     ))?
@@ -100,7 +107,7 @@ impl<'a> UnboundFirstMessage<'a> {
     pub(super) fn opened_for(
         self,
         remote: &SessionPeer,
-        address: ProtocolAddress,
+        address: SignalAddress,
     ) -> Result<OpenedCopy, BindingError> {
         let RecordChoice::ReopenOn(held_for_remote) = self.record_choice(remote)? else {
             return Ok(OpenedCopy {
@@ -114,7 +121,7 @@ impl<'a> UnboundFirstMessage<'a> {
             address,
             *remote.identity_key(),
             held_for_remote,
-            &self.message,
+            &self.ciphertext,
             &self.clock,
         )?;
         // The same bytes under the same keys: the binding that was checked was
@@ -168,22 +175,23 @@ impl<'a> UnboundFirstMessage<'a> {
 
 impl ReceiverDevice<'_> {
     /// The local address of the receiver's sessions.
-    pub(super) fn local_address(&self) -> Result<ProtocolAddress, CryptoError> {
+    pub(super) fn local_address(&self) -> Result<SignalAddress, CryptoError> {
         match &self.party {
             PartyId::Account(account) => protocol_address(account, self.prekeys.device_id),
             PartyId::LinkingTemporary(temporary) => {
                 temporary_protocol_address(temporary, self.prekeys.device_id)
             }
         }
+        .map(SignalAddress::from)
     }
 }
 
 impl ProvisionalSender {
     /// The libsignal address the first open uses.
-    pub(super) fn address(&self) -> Result<ProtocolAddress, CryptoError> {
+    pub(super) fn address(&self) -> Result<SignalAddress, CryptoError> {
         match &self.holder {
             Some(holder) => holder.address(),
-            None => protocol_address(&self.account_id, self.device_id),
+            None => protocol_address(&self.account_id, self.device_id).map(SignalAddress::from),
         }
     }
 
@@ -215,11 +223,7 @@ impl Session {
     /// exactly when the open started a state with it, so this is what the open
     /// really spent. A state the held record already had uses none.
     pub(super) fn has_spent_one_time_prekey(&self, id: u32) -> Result<bool, CryptoError> {
-        match run_ready(self.pre_keys.get_pre_key(id.into()))? {
-            Ok(_) => Ok(false),
-            Err(SignalProtocolError::InvalidPreKeyId) => Ok(true),
-            Err(other) => Err(map_protocol_error(&other)),
-        }
+        Ok(!self.pre_keys.holds(id)?)
     }
 
     /// Copies what `held` knows about the remote device into this fresh session:
@@ -228,12 +232,10 @@ impl Session {
     /// stored record it descends from, which is the snapshot the commit compares
     /// against.
     fn copy_state_from(&mut self, held: &Self) -> Result<(), CryptoError> {
-        if let Some(record) =
-            run_ready(held.sessions.load_session(&held.remote))?.map_err(internal)?
-        {
-            let serialized = Zeroizing::new(record.serialize().map_err(internal)?);
-            let copy = SessionRecord::deserialize(&serialized).map_err(internal)?;
-            run_ready(self.sessions.store_session(&self.remote, &copy))?.map_err(internal)?;
+        if let Some(record) = held.sessions.load_record(&held.remote)? {
+            let copy =
+                SignalSessionRecord::from_serialized(&record.serialize()?).map_err(internal)?;
+            self.sessions.store_record(&self.remote, &copy)?;
         }
         self.identity
             .copy_identity_from(&held.identity, &held.remote, &self.remote)?;
@@ -247,14 +249,15 @@ impl Session {
     /// expected identity are stored under `address`, which becomes the remote.
     /// The identity moves only to an address of the same account
     /// (`keys::store`).
-    pub(super) fn rebind_to(&mut self, address: ProtocolAddress) -> Result<(), CryptoError> {
+    pub(super) fn rebind_to(&mut self, address: SignalAddress) -> Result<(), CryptoError> {
         if address == self.remote {
             return Ok(());
         }
-        let record = run_ready(self.sessions.load_session(&self.remote))?
-            .map_err(internal)?
+        let record = self
+            .sessions
+            .load_record(&self.remote)?
             .ok_or(CryptoError::Internal)?;
-        run_ready(self.sessions.store_session(&address, &record))?.map_err(internal)?;
+        self.sessions.store_record(&address, &record)?;
         self.identity.move_identity(&self.remote, &address)?;
         self.remote = address;
         Ok(())

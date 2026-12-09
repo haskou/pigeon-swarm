@@ -5,7 +5,6 @@
 //! a session that holds no record yet. Real libsignal sessions and real keys; no
 //! doubles.
 
-use libsignal_protocol::SessionStore;
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
@@ -112,8 +111,9 @@ fn accepted_with_no_record(alice: &Party, bob: &Party, published: &Published) ->
 
 /// Whether the store of `session` holds no record for its remote device.
 fn holds_no_record(session: &Session) -> bool {
-    run_ready(session.sessions.load_session(&session.remote))
-        .expect("ready")
+    session
+        .sessions
+        .load_record(&session.remote)
         .expect("store works")
         .is_none()
 }

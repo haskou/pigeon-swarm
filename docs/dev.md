@@ -506,7 +506,7 @@ Owner mode checks the packages you name and everything that depends on them:
    (`KEYLINT_ALL_STAGES` in `tools/guards/keylint/lib.sh`), and two of them read inputs that a
    change rarely touches: `selftest` and `audit`. The selector runs them only for the
    paths of the table below (`gs_keylint_stages_for_path`, one pure function, first row wins; the stage code lives in `tools/dev/guards-select-keylint.sh`, which `tools/dev/guards-select.sh` sources). The
-   selectable set is closed; every other stage (`toolchain`, `cargo-config`, `build`, the four
+   selectable set is closed; every other stage (`toolchain`, `build`, the four
    `workspace` passes, `doctests`) runs on every change that runs the family. That
    always-run set is `KEYLINT_ALL_STAGES` minus the selectable set, computed, never a second list, so
    a stage added to `KEYLINT_ALL_STAGES` runs on every change until a row names it.
@@ -561,7 +561,7 @@ Owner mode checks the packages you name and everything that depends on them:
    an unselected member turns on in a shared dependency would be off, and a type or macro behind it
    could change what the driver sees. The pass therefore adds `-Zfeature-unification --config
    'resolver.feature-unification="workspace"'` to the pinned nightly cargo (command line only; the
-   `cargo-config` stage keeps the configuration files empty), asks cargo for both unit graphs
+   clippy-cfg rule of `tools/guards` keeps the configuration files empty), asks cargo for both unit graphs
    (`cargo check --unit-graph`, the full one and the subset's, the arguments of the pass) and runs
    `pigeon-keylint unit-parity`: every unit of the subset graph (package, target, profile, platform,
    mode, features, compared as text) and every dependency edge of it must be in the full graph. A

@@ -20,9 +20,8 @@ SHELL_PIPES_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # (a writer of 1 MiB finishes at every early return of the function). A text the scan cannot read to its end is a problem.
 
 # The reviewed pipe readers (rule 2), each with its drain proof in tools/dev/shell-pipes-selftest.sh: disk_guard_evaluate reads its input
-# before any return (tools/dev/disk-guard.sh), disk_guard_free_kib starts with `cat`, keylint_config_offenders is one
-# awk program that reads to the end.
-SHELL_PIPE_READERS=(disk_guard_evaluate disk_guard_free_kib keylint_config_offenders)
+# before any return (tools/dev/disk-guard.sh), disk_guard_free_kib starts with `cat`.
+SHELL_PIPE_READERS=(disk_guard_evaluate disk_guard_free_kib)
 # Defined in tools/studio, which is no part of a clean checkout (.gitignore): listed, and allowed to be absent.
 SHELL_PIPE_READERS_OF_STUDIO=(has_path)
 

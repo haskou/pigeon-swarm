@@ -1658,8 +1658,6 @@ keylint-selftest: (_keylint-stage "selftest")
 
 keylint-toolchain: (_keylint-stage "toolchain")
 
-keylint-cargo-config: (_keylint-stage "cargo-config")
-
 keylint-build: (_keylint-stage "build")
 
 keylint-workspace: (_keylint-stage "workspace")

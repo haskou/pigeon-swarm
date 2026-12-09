@@ -1,37 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The planted-root and planted-crate runs of the cargo-config and build stages (the justfile recipes `keylint-cargo-config` and `keylint-build`).
+# The planted-crate runs of the build stage (the justfile recipe `keylint-build`).
 # Sourced by tools/guards/keylint/lib.sh (the planted controls of the holders, split out by responsibility).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the keylint guard define.
-
-# Planted roots in a temporary folder (fixtures/cargo-config/cases.tsv: `name<TAB>root<TAB>environment<TAB>key`),
-# each judged by `check_cargo_config` itself: every one must fail, name its key and print no value; the clean
-# root must pass. The environment is `-` or one `NAME=value` (`@SCRATCH@` is the temporary folder).
-check_cargo_config_controls () 
-{ 
-    # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-    local fixtures=$here/fixtures/cargo-config scratch name config_root hostile key output status;
-    scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-cargo-config.XXXXXX");
-    cp -R "$fixtures/." "$scratch/";
-    while IFS='	' read -r name config_root hostile key; do
-        [ -n "$name" ] || continue;
-        hostile=${hostile//@SCRATCH@/$scratch};
-        status=0;
-        # shellcheck disable=SC2163 # `$hostile` is `-` or one NAME=value field of fixtures/cargo-config/cases.tsv, exported as one assignment
-        output=$([ "$hostile" = - ] || export "$hostile"
-check_cargo_config "$scratch/$config_root" 2>&1) || status=$?;
-        # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-        keylint_config_control_verdict "$name" "$status" "$output" "$key" "$cargo_config_marker" || { 
-            rm -rf "$scratch";
-            exit 1
-        };
-    done < <(grep -v '^#' "$fixtures/cases.tsv");
-    rm -rf "$scratch";
-    echo "keylint: ${judged_config_controls:-0} planted cargo configurations judged, each as its row says";
-    stage_verdict+=" planted-cargo-configurations=${judged_config_controls:-0}"
-}
 
 # Runs every planted crate of fixtures/unstable-features/cases.tsv under `held_cargo`, on a copy in a
 # temporary folder (nothing is written in the repository), and judges the exit code and output of each
@@ -43,6 +16,7 @@ check_cargo_config "$scratch/$config_root" 2>&1) || status=$?;
 # in the planted files); expected is `OK` or the exact text the refusal prints.
 check_unstable_features () 
 { 
+    # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
     local fixtures=$here/fixtures/unstable-features scratch host name crate mode extra hostile expected modes subcommand;
     local output status file content arguments more assignments;
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-unstable.XXXXXX");

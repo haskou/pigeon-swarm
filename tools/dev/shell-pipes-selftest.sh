@@ -9,7 +9,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo_root=$(cd "$here/../.." && pwd -P)
 # shellcheck source=tools/dev/shell-pipes.sh
 source "$here/shell-pipes.sh"
-# The drain proofs run the reviewed reader `keylint_config_offenders` of the keylint library, and `keylint_function_code` extracts
+# The drain proofs run the reviewed readers of `tools/dev/disk-guard.sh`, and `keylint_function_code` of the keylint library extracts
 # `has_path` from the maintainer script.
 # shellcheck source=tools/guards/keylint/lib.sh
 source "$repo_root/tools/guards/keylint/lib.sh"
@@ -284,7 +284,6 @@ drain_proof() { # drain_proof <reviewed function>: the writer status at each ear
   case $1 in
     disk_guard_evaluate) printf '%s %s %s' "$(writer_status disk_guard_evaluate 0 volume)" "$(writer_status disk_guard_evaluate abc volume)" "$(writer_status disk_guard_evaluate 10 volume)" ;;
     disk_guard_free_kib) printf '%s' "$(writer_status disk_guard_free_kib)" ;;
-    keylint_config_offenders) printf '%s' "$(writer_status keylint_config_offenders)" ;;
     has_path) if [ -n "$studio_has_path" ]; then printf '%s' "$(writer_status has_path some/path)"; else printf 'writer-ok'; fi ;;
     *) printf 'no drain proof for %s' "$1" ;;
   esac
@@ -303,13 +302,13 @@ check "a reviewed pipe reader without a drain proof is refused" "no drain proof 
 # shell_pipes_scan over planted trees of the same layout as the repository (tools/studio is no part of a
 # clean checkout: it is gitignored).
 tree=$sandbox/tree
-make_tree() { # make_tree: tools/guards/keylint and tools/dev, one clean script each, and the three reviewed readers
+make_tree() { # make_tree: tools/guards/keylint and tools/dev, one clean script each, and the two reviewed readers
   rm -rf "$tree"
   mkdir -p "$tree/tools/guards/keylint" "$tree/tools/dev"
   printf 'true\n' > "$tree/tools/guards/keylint/a.sh"
   printf 'true\n' > "$tree/tools/dev/b.sh"
-  printf '%s\n' 'disk_guard_evaluate() { cat; }' 'disk_guard_free_kib() { cat; }' 'keylint_config_offenders() { cat; }' \
-    'cat f | disk_guard_evaluate' 'cat f | disk_guard_free_kib' 'cat f | keylint_config_offenders' > "$tree/tools/dev/readers.sh"
+  printf '%s\n' 'disk_guard_evaluate() { cat; }' 'disk_guard_free_kib() { cat; }' \
+    'cat f | disk_guard_evaluate' 'cat f | disk_guard_free_kib' > "$tree/tools/dev/readers.sh"
 }
 make_tree
 check "a clean tree without tools/studio (a clean checkout) is accepted" OK "$(verdict shell_pipes_scan "$tree")"

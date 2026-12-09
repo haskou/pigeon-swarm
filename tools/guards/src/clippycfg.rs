@@ -7,7 +7,9 @@
 //! - Rust source, every tracked `*.rs` of a member and of `tools/` outside the exempt trees: the
 //!   identifier `clippy` inside an attribute or a `cfg!`, `cfg_select!` or `cfg_if!` ([`scan`]);
 //! - every tracked manifest and `.cargo` config file: a `cfg(…)` naming `clippy` ([`manifest`]);
-//! - no `.cargo` entry anywhere outside the exempt trees ([`cargoconfig`]);
+//! - no `.cargo` entry anywhere outside the exempt trees ([`cargoconfig`]), and the stable
+//!   `cargo config get` decodes to `{}` at the repository root ([`decoded_keys`], run by the test
+//!   `the_real_repository_decodes_an_empty_cargo_config`);
 //! - a reviewed SHA-256 row for every build script ([`scripts`]) and tooling `Cargo.lock`, and no
 //!   `paste`, `pastey` or `rustversion` in a lock ([`locks`]).
 //!
@@ -22,6 +24,7 @@ mod scan;
 mod scripts;
 mod tooling;
 
+pub use cargoconfig::decoded_keys;
 pub use locks::{FORBIDDEN_PACKAGES, REVIEWED_TOOLING_LOCKS, ReviewedLock};
 pub use scripts::{REVIEWED_BUILD_SCRIPTS, ReviewedScript};
 pub use tooling::EXEMPT_FIXTURE_TREES;

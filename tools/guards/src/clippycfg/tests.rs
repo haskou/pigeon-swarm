@@ -1049,3 +1049,35 @@ fn a_cargo_directory_or_config_that_is_a_symbolic_link_is_found() {
     );
     assert!(config_problems(&problems).is_empty(), "{problems:#?}");
 }
+
+#[test]
+fn a_decoded_config_lists_dotted_key_paths_and_never_a_value() {
+    use super::cargoconfig::keys_of;
+    assert_eq!(keys_of(b"{}").expect("object"), Vec::<String>::new());
+    let json = br#"{"alias":{"clippy":["run","SECRET"]},"env":{"RUSTC_BOOTSTRAP":{"value":"SECRET","force":true}},"build":{"jobs":4},"target":{}}"#;
+    let keys = keys_of(json).expect("object");
+    assert_eq!(
+        keys,
+        [
+            "alias.clippy",
+            "build.jobs",
+            "env.RUSTC_BOOTSTRAP.force",
+            "env.RUSTC_BOOTSTRAP.value",
+            "target"
+        ]
+    );
+    assert!(!keys.concat().contains("SECRET"));
+}
+
+#[test]
+fn a_decoded_config_that_is_no_object_is_an_error_never_a_pass() {
+    for text in ["", "not json", "[]", "null", "\"{}\"", "{"] {
+        assert!(
+            matches!(
+                super::cargoconfig::keys_of(text.as_bytes()),
+                Err(crate::Error::CargoConfigNotJson(_))
+            ),
+            "{text:?}"
+        );
+    }
+}

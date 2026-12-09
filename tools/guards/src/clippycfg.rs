@@ -50,7 +50,7 @@ pub struct Finding {
 /// (the rule of `scan.rs`).
 #[must_use]
 pub fn source_findings(src: &str) -> Vec<Finding> {
-    scan::findings(&lexer::tokens(src))
+    scan::findings(&lexer::tokens(src), false)
 }
 
 /// Every `cfg(…)` group of a manifest or cargo config file that depends on the atom.
@@ -61,7 +61,8 @@ pub fn manifest_findings(text: &str) -> Vec<Finding> {
 
 /// Reports the findings of one Rust source file of `crate_name`, shown as `relative_path`.
 pub(crate) fn check_source(crate_name: &str, relative_path: &str, src: &str, report: &mut Report) {
-    for finding in source_findings(src) {
+    let release_guard_file = scan::is_release_guard_file(crate_name, relative_path);
+    for finding in scan::findings(&lexer::tokens(src), release_guard_file) {
         report.push(
             Rule::ClippyCfg,
             crate_name,

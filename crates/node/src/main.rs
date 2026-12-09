@@ -9,6 +9,12 @@
 //! same data directory is listening and its store is writable (see
 //! `pigeon_node::health`).
 
+// A release build of this binary is compiled through `clippy-driver`
+// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-node`), so the shipped
+// program is the linted program. A plain release build stops here.
+#[cfg(all(not(clippy), not(debug_assertions)))]
+compile_error!("release build without clippy-driver: use product-artifact-check.sh build");
+
 use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser as _;

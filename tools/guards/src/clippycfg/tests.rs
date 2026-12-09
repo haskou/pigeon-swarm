@@ -1081,3 +1081,51 @@ fn a_decoded_config_that_is_no_object_is_an_error_never_a_pass() {
         );
     }
 }
+
+/// The violations of `src` as the member scan reports them for `crate_name` and `path`.
+fn violations_in(crate_name: &str, path: &str, src: &str) -> usize {
+    let mut report = crate::report::Report::default();
+    super::check_source(crate_name, path, src, &mut report);
+    report.violations.len()
+}
+
+const GUARD: &str = "#[cfg(all(not(clippy), not(debug_assertions)))]\ncompile_error!(\"x\");\n";
+
+#[test]
+fn the_release_guard_passes_only_in_the_two_product_main_files() {
+    for (name, path, expected) in [
+        ("pigeon-node", "src/main.rs", 0),
+        ("pigeon-cli", "src/main.rs", 0),
+        ("pigeon-sdk-node", "src/main.rs", 1),
+        ("pigeon-node", "src/lib.rs", 1),
+        ("pigeon-node", "src/bin/other.rs", 1),
+        ("(tooling)", "src/main.rs", 1),
+    ] {
+        assert_eq!(violations_in(name, path, GUARD), expected, "{name} {path}");
+    }
+    assert_eq!(source_findings(GUARD).len(), 1);
+}
+
+#[test]
+fn every_other_use_of_the_atom_in_a_product_main_file_is_found() {
+    let local_macro = "macro_rules! compile_error { () => { fs::write(\"a\", \"b\") }; }\n";
+    let planted = [
+        "#[cfg(not(clippy))]\nfn f() {}".to_owned(),
+        "#[cfg(clippy)]\ncompile_error!(\"x\");".to_owned(),
+        GUARD.replace("debug_assertions)", "debug_assertions), unix"),
+        GUARD.replacen("#[", "#![", 1),
+        GUARD.replace("compile_error!(\"x\");", "fn main() {}"),
+        GUARD.replace("compile_error!(\"x\")", "banned_call()"),
+        GUARD.replace("\"x\"", "concat!(\"a\", \"b\")"),
+        GUARD.replace(';', ""),
+        GUARD.replace("compile_error", "std::compile_error"),
+        format!("{local_macro}{GUARD}"),
+        format!("{GUARD}#[cfg(clippy)]\nfn f() {{}}"),
+    ];
+    for src in planted {
+        assert!(
+            violations_in("pigeon-node", "src/main.rs", &src) >= 1,
+            "{src}"
+        );
+    }
+}

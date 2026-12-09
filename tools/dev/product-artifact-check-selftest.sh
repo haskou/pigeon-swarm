@@ -72,84 +72,58 @@ stream() {
 
 required=(pigeon-crypto pigeon-platform)
 
+# stream_pass|stream_fail <label> [fragment] <name> <crypto line>: the stream check on a one-line log.
+stream_pass() { expect_pass "$1" pac_check_stream "$(stream "$2" "$3")" "${required[@]}"; }
+stream_fail() { expect_fail "$1" "$2" pac_check_stream "$(stream "$3" "$4")" "${required[@]}"; }
+
 # --- the feature rule, on a cargo JSON stream ----------------------------------
 clean=$(stream clean "$(artifact_line crypto '["default"]' '[]')")
 expect_pass "clean stream" pac_check_stream "$clean" "${required[@]}"
 
 # The feature sits in first, middle and last position of the array.
 for features in '["test-support"]' '["a","test-support"]' '["test-support","b"]' '["a","test-support","b"]'; do
-    planted=$(stream feature "$(artifact_line crypto "$features" '[]')")
-    expect_fail "feature $features" "test-support" pac_check_stream "$planted" "${required[@]}"
+    stream_fail "feature $features" "test-support" feature "$(artifact_line crypto "$features" '[]')"
 done
 
 # A look-alike feature name is not the feature.
-lookalike=$(stream lookalike "$(artifact_line crypto '["test-support-extra","fast-test-support"]' '[]')")
-expect_pass "look-alike feature names" pac_check_stream "$lookalike" "${required[@]}"
+expect_pass "look-alike feature names" pac_check_stream "$(stream lookalike "$(artifact_line crypto '["test-support-extra","fast-test-support"]' '[]')")" "${required[@]}"
 
 # --- malformed cargo output must fail, never pass ---------------------------------
 printf '' >"$work/empty.json"
 expect_fail "empty stream" "no compiler-artifact" pac_check_stream "$work/empty.json" pigeon-crypto
 expect_fail "missing file" "cannot read" pac_check_stream "$work/absent.json" pigeon-crypto
-only_crypto="$work/only-crypto.json"
-artifact_line crypto '[]' '[]' >"$only_crypto"
-expect_fail "required package absent" "pigeon-platform" pac_check_stream "$only_crypto" pigeon-crypto pigeon-platform
+artifact_line crypto '[]' '[]' >"$work/only-crypto.json"
+expect_fail "required package absent" "pigeon-platform" pac_check_stream "$work/only-crypto.json" pigeon-crypto pigeon-platform
 expect_fail "no required package given" "usage" pac_check_stream "$clean"
-malformed="$work/malformed.json"
 {
     artifact_line crypto '[]' '[]'
     echo 'warning: unused variable'
     artifact_line platform '[]' '[]'
-} >"$malformed"
-expect_fail "non-JSON line" "not a JSON object" pac_check_stream "$malformed" "${required[@]}"
+} >"$work/malformed.json"
+expect_fail "non-JSON line" "not a JSON object" pac_check_stream "$work/malformed.json" "${required[@]}"
 
-no_features=$(stream no-features \
-    '{"reason":"compiler-artifact","package_id":"path+file:///build/crates/crypto#pigeon-crypto@0.1.0","filenames":[],"executable":null}')
-expect_fail "line without a features key" "no readable features array" pac_check_stream "$no_features" "${required[@]}"
+stream_fail "line without a features key" "no readable features array" no-features '{"reason":"compiler-artifact","package_id":"path+file:///build/crates/crypto#pigeon-crypto@0.1.0","filenames":[],"executable":null}'
+stream_fail "features is not an array" "no readable features array" odd-features '{"reason":"compiler-artifact","package_id":"path+file:///build/crates/crypto#pigeon-crypto@0.1.0","features":"test-support","filenames":[]}'
+stream_fail "features holds a non-string" "not a list of strings" object-features '{"reason":"compiler-artifact","package_id":"path+file:///build/crates/crypto#pigeon-crypto@0.1.0","features":[1,2],"filenames":[]}'
+expect_fail "line without a package_id" "no package_id" pac_check_stream "$(stream no-id '{"reason":"compiler-artifact","features":["test-support"],"filenames":[]}')" "${required[@]}"
 
-odd_features=$(stream odd-features \
-    '{"reason":"compiler-artifact","package_id":"path+file:///build/crates/crypto#pigeon-crypto@0.1.0","features":"test-support","filenames":[]}')
-expect_fail "features is not an array" "no readable features array" pac_check_stream "$odd_features" "${required[@]}"
-
-object_features=$(stream object-features \
-    '{"reason":"compiler-artifact","package_id":"path+file:///build/crates/crypto#pigeon-crypto@0.1.0","features":[1,2],"filenames":[]}')
-expect_fail "features holds a non-string" "not a list of strings" pac_check_stream "$object_features" "${required[@]}"
-
-no_id=$(stream no-id '{"reason":"compiler-artifact","features":["test-support"],"filenames":[]}')
-expect_fail "line without a package_id" "no package_id" pac_check_stream "$no_id" "${required[@]}"
-
-spaced=$(stream spaced \
-    '{ "reason": "compiler-artifact", "package_id": "path+file:///build/crates/crypto#pigeon-crypto@0.1.0", "features": [ "a", "test-support" ], "filenames": [], "executable": null }')
-expect_fail "non-compact JSON with the feature" "test-support" pac_check_stream "$spaced" "${required[@]}"
-
-spaced_clean=$(stream spaced-clean \
-    '{ "reason": "compiler-artifact", "package_id": "path+file:///build/crates/crypto#pigeon-crypto@0.1.0", "features": [ "a" ], "filenames": [], "executable": null }')
-expect_pass "non-compact JSON without the feature" pac_check_stream "$spaced_clean" "${required[@]}"
-
-new_scheme=$(stream new-scheme \
-    '{"reason":"compiler-artifact","package_id":"workspace-member:pigeon-crypto@0.1.0","features":["test-support"],"filenames":[],"executable":null}')
-expect_fail "unknown package_id format with the feature" "unrecognised package_id" pac_check_stream "$new_scheme" "${required[@]}"
-
+stream_fail "non-compact JSON with the feature" "test-support" spaced '{ "reason": "compiler-artifact", "package_id": "path+file:///build/crates/crypto#pigeon-crypto@0.1.0", "features": [ "a", "test-support" ], "filenames": [], "executable": null }'
+stream_pass "non-compact JSON without the feature" spaced-clean '{ "reason": "compiler-artifact", "package_id": "path+file:///build/crates/crypto#pigeon-crypto@0.1.0", "features": [ "a" ], "filenames": [], "executable": null }'
+stream_fail "unknown package_id format with the feature" "unrecognised package_id" new-scheme '{"reason":"compiler-artifact","package_id":"workspace-member:pigeon-crypto@0.1.0","features":["test-support"],"filenames":[],"executable":null}'
 # A required package under a format the checker cannot classify is not counted as
 # built, whatever its features say.
-only_unknown="$work/only-unknown.json"
 {
     artifact_line platform '[]' '[]'
     printf '%s\n' '{"reason":"compiler-artifact","package_id":"future+scheme:///x#pigeon-crypto@0.1.0","features":[],"filenames":[],"executable":null}'
-} >"$only_unknown"
-expect_fail "required package under an unknown format" "unrecognised package_id" pac_check_stream "$only_unknown" "${required[@]}"
+} >"$work/only-unknown.json"
+expect_fail "required package under an unknown format" "unrecognised package_id" pac_check_stream "$work/only-unknown.json" "${required[@]}"
 
-old_format=$(stream old-format \
-    '{"reason":"compiler-artifact","package_id":"pigeon-crypto 0.1.0 (path+file:///build/crates/crypto)","features":["test-support"],"filenames":[],"executable":null}')
-expect_fail "pre-1.77 package id with the feature" "test-support" pac_check_stream "$old_format" "${required[@]}"
-old_clean=$(stream old-clean \
-    '{"reason":"compiler-artifact","package_id":"pigeon-crypto 0.1.0 (path+file:///build/crates/crypto)","features":[],"filenames":[],"executable":null}')
-expect_pass "pre-1.77 package id without it" pac_check_stream "$old_clean" "${required[@]}"
-
+stream_fail "pre-1.77 package id with the feature" "test-support" old-format '{"reason":"compiler-artifact","package_id":"pigeon-crypto 0.1.0 (path+file:///build/crates/crypto)","features":["test-support"],"filenames":[],"executable":null}'
+stream_pass "pre-1.77 package id without it" old-clean '{"reason":"compiler-artifact","package_id":"pigeon-crypto 0.1.0 (path+file:///build/crates/crypto)","features":[],"filenames":[],"executable":null}'
 # --- the marker scan on the built files ------------------------------------------
 object="$work/libpigeon_crypto-clean.rlib"
 printf 'rlib bytes without any test only name\n' >"$object"
-with_files=$(stream with-files "$(artifact_line crypto '[]' "[\"$object\"]")")
-expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
+expect_pass "clean object" pac_check_stream "$(stream with-files "$(artifact_line crypto '[]' "[\"$object\"]")")" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
@@ -164,8 +138,7 @@ for marker in "${PAC_MARKERS[@]}"; do
     for shape in "_ZN14pigeon_crypto4x${#marker}${marker}17h0123E" "RNvCs1_14pigeon_crypto${#marker}${marker}"; do
         tainted="$work/libpigeon_crypto-tainted.rlib"
         printf 'bytes %s more\n' "$shape" >"$tainted"
-        planted=$(stream marker "$(artifact_line crypto '[]' "[\"$tainted\"]")")
-        expect_fail "marker $marker ($shape)" "'$marker'" pac_check_stream "$planted" "${required[@]}"
+        stream_fail "marker $marker ($shape)" "'$marker'" marker "$(artifact_line crypto '[]' "[\"$tainted\"]")"
     done
 done
 
@@ -175,8 +148,7 @@ done
 for shape in 34conflicting_identity_doc_for_tests 33conflicting_device_list_for_tests 18dual_sign_unpaired 18conflicting_signer; do
     tainted="$work/libpigeon_crypto-signer.rlib"
     printf 'bytes _ZN14pigeon_crypto16identity_records%s17h0123E more\n' "$shape" >"$tainted"
-    planted=$(stream signer "$(artifact_line crypto '[]' "[\"$tainted\"]")")
-    expect_fail "conflicting signer symbol $shape" "'${shape#[0-9][0-9]}'" pac_check_stream "$planted" "${required[@]}"
+    stream_fail "conflicting signer symbol $shape" "'${shape#[0-9][0-9]}'" signer "$(artifact_line crypto '[]' "[\"$tainted\"]")"
 done
 
 # A binary is scanned through `executable`, not only `filenames`.
@@ -191,19 +163,16 @@ expect_fail "marker in the executable" "generate_with_registration_id" pac_check
 # length-prefixed in binary and not in decimal: that is not compiled code.
 metadata="$work/libpigeon_platform-meta.rlib"
 printf 'rmeta \x15widen_permission_bits\x0ctest-support \x0bManualClock \x0aFixedClock at_unix_secs generate_with_registration_id permission_bits\n' >"$metadata"
-metadata_stream=$(stream metadata "$(artifact_line crypto '[]' '[]')" "$(artifact_line platform '[]' "[\"$metadata\"]")")
-expect_pass "plain names in the metadata of a clean build" pac_check_stream "$metadata_stream" "${required[@]}"
+expect_pass "plain names in the metadata of a clean build" pac_check_stream "$(stream metadata "$(artifact_line crypto '[]' '[]')" "$(artifact_line platform '[]' "[\"$metadata\"]")")" "${required[@]}"
 
 # A listed file that is not there must not pass as clean.
-vanished=$(stream vanished "$(artifact_line crypto '[]' "[\"$work/not-built.rlib\"]")")
-expect_fail "listed file is absent" "not-built.rlib" pac_check_stream "$vanished" "${required[@]}"
+expect_fail "listed file is absent" "not-built.rlib" pac_check_stream "$(stream vanished "$(artifact_line crypto '[]' "[\"$work/not-built.rlib\"]")")" "${required[@]}"
 
 # The marker only inside a path is not a hit: only file contents are scanned.
 decoy="$work/dir-29generate_with_registration_id"
 mkdir "$decoy"
 printf 'harmless\n' >"$decoy/libpigeon_crypto-x.rlib"
-decoy_stream=$(stream decoy "$(artifact_line crypto '[]' "[\"$decoy/libpigeon_crypto-x.rlib\"]")")
-expect_pass "marker in a path only" pac_check_stream "$decoy_stream" "${required[@]}"
+expect_pass "marker in a path only" pac_check_stream "$(stream decoy "$(artifact_line crypto '[]' "[\"$decoy/libpigeon_crypto-x.rlib\"]")")" "${required[@]}"
 
 # Registry crates are not scanned (large, and not ours), and may have the feature.
 registry_line=$(printf '{"reason":"compiler-artifact","package_id":"registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0","target":{"kind":["lib"]},"features":["test-support"],"filenames":["%s"],"executable":null,"fresh":true}' "$work/libpigeon_crypto-tainted.rlib")
@@ -290,6 +259,13 @@ copy_wiring_tree() { # copy_wiring_tree <name>: a tree with the wired files
     cp "$root/e2e/cli/Dockerfile" "$tree/e2e/cli/Dockerfile"
     printf '%s\n' "$tree"
 }
+# wiring_fail <label> <message-fragment> <file> <old> <new>: the wiring check on a copy (left in $last_tree) with one anchor planted must fail.
+wiring_fail() {
+    last_tree=$(copy_wiring_tree "wiring-case-$((++wiring_cases))")
+    plant "$last_tree" "$3" "$4" "$5"
+    expect_fail "$1" "$2" pac_check_wiring "$last_tree"
+}
+wiring_cases=0
 # plant <tree> <file> <old> <new>: replaces one anchor, refuses a no-op.
 plant() {
     python3 -I -c '
@@ -302,35 +278,21 @@ open(path, "w").write(text.replace(old, new))
 ' "$1/$2" "$3" "$4"
 }
 
-tree=$(copy_wiring_tree wiring-stage)
-plant "$tree" justfile ' test product wasm' ' test wasm'
-expect_fail "product missing from ci_stages" "ci_stages" pac_check_wiring "$tree"
+wiring_fail "product missing from ci_stages" "ci_stages" justfile ' test product wasm' ' test wasm'
 
 for subcommand in build scan sync; do
-    tree=$(copy_wiring_tree "wiring-recipe-$subcommand")
-    plant "$tree" justfile "    bash tools/dev/product-artifact-check.sh $subcommand" "    bash tools/dev/product-artifact-check.sh nothing-$subcommand"
-    expect_fail "recipe body without $subcommand" "'product-artifact-check.sh $subcommand'" pac_check_wiring "$tree"
+    wiring_fail "recipe body without $subcommand" "'product-artifact-check.sh $subcommand'" justfile "    bash tools/dev/product-artifact-check.sh $subcommand" "    bash tools/dev/product-artifact-check.sh nothing-$subcommand"
 done
 
 # The member-by-member check must stay in the recipe, alone on its line and without arguments.
 anchor="    bash tools/dev/product-member-check.sh"
-tree=$(copy_wiring_tree wiring-member-check)
-plant "$tree" justfile "$anchor" "    bash tools/dev/nothing-product-member-check.sh"
-expect_fail "recipe body without product-member-check" "'product-member-check.sh' alone" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-member-tail)
-plant "$tree" justfile "$anchor" "${anchor} || true"
-expect_fail "product-member-check followed by '|| true'" "'product-member-check.sh' alone" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-member-comment)
-plant "$tree" justfile "$anchor" "    # bash tools/dev/product-member-check.sh"
-expect_fail "product-member-check only in a comment" "'product-member-check.sh' alone" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-member-args)
-plant "$tree" justfile "    bash tools/dev/product-member-check.sh" "    bash tools/dev/product-member-check.sh pigeon-node"
-expect_fail "member check limited to one member by an argument" "'product-member-check.sh' alone" pac_check_wiring "$tree"
+wiring_fail "recipe body without product-member-check" "'product-member-check.sh' alone" justfile "$anchor" "    bash tools/dev/nothing-product-member-check.sh"
+wiring_fail "product-member-check followed by '|| true'" "'product-member-check.sh' alone" justfile "$anchor" "${anchor} || true"
+wiring_fail "product-member-check only in a comment" "'product-member-check.sh' alone" justfile "$anchor" "    # bash tools/dev/product-member-check.sh"
+wiring_fail "member check limited to one member by an argument" "'product-member-check.sh' alone" justfile "    bash tools/dev/product-member-check.sh" "    bash tools/dev/product-member-check.sh pigeon-node"
 
 # The checker only in a comment of the recipe body, or in another recipe, does not count.
-tree=$(copy_wiring_tree wiring-recipe-comment)
-plant "$tree" justfile '    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli' '    # bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli'
-expect_fail "build only in a comment of the recipe" "'product-artifact-check.sh build'" pac_check_wiring "$tree"
+wiring_fail "build only in a comment of the recipe" "'product-artifact-check.sh build'" justfile '    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli' '    # bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli'
 tree=$(copy_wiring_tree wiring-recipe-elsewhere)
 plant "$tree" justfile '    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli' '    true'
 printf '\nother:\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n' >>"$tree/justfile"
@@ -338,30 +300,20 @@ expect_fail "build in another recipe" "'product-artifact-check.sh build'" pac_ch
 
 # The full escape: a Dockerfile builds with `cargo b --all-targets` and
 # names the checker only in a comment.
-tree=$(copy_wiring_tree wiring-node-exploit)
-plant "$tree" Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-node' $'# bash tools/dev/product-artifact-check.sh build --release -p pigeon-node\n    cargo b --release --all-targets -p pigeon-node'
-expect_fail "node Dockerfile: cargo b and the checker in a comment" "cargo command outside the checker" pac_check_wiring "$tree"
-expect_fail "the same Dockerfile fails the scan" "--all-targets" pac_scan_recipes "$tree/Dockerfile"
+wiring_fail "node Dockerfile: cargo b and the checker in a comment" "cargo command outside the checker" Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-node' $'# bash tools/dev/product-artifact-check.sh build --release -p pigeon-node\n    cargo b --release --all-targets -p pigeon-node'
+expect_fail "the same Dockerfile fails the scan" "--all-targets" pac_scan_recipes "$last_tree/Dockerfile"
 
-tree=$(copy_wiring_tree wiring-node-skips)
-plant "$tree" Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-node' 'cargo build --locked --release -p pigeon-node'
-expect_fail "node Dockerfile skips the checker" "cargo command outside the checker" pac_check_wiring "$tree"
+wiring_fail "node Dockerfile skips the checker" "cargo command outside the checker" Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-node' 'cargo build --locked --release -p pigeon-node'
 
-tree=$(copy_wiring_tree wiring-cargo-test)
-plant "$tree" Dockerfile 'WORKDIR /data' $'WORKDIR /data\nRUN cargo test --no-run'
-expect_fail "extra cargo test --no-run line" "cargo command outside the checker" pac_check_wiring "$tree"
+wiring_fail "extra cargo test --no-run line" "cargo command outside the checker" Dockerfile 'WORKDIR /data' $'WORKDIR /data\nRUN cargo test --no-run'
 
-tree=$(copy_wiring_tree wiring-cargo-global)
-plant "$tree" e2e/cli/Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli' $'bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli \\\n && cargo +stable build --all-features'
-expect_fail "cargo with a toolchain after the checker" "cargo command outside the checker" pac_check_wiring "$tree"
+wiring_fail "cargo with a toolchain after the checker" "cargo command outside the checker" e2e/cli/Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli' $'bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli \\\n && cargo +stable build --all-features'
 
 # Review 2, bypass A: a build step in a shape that the cargo-word rule cannot read.
 # Each shape is planted after the last instruction of the node Dockerfile's builder
 # stage (`WORKDIR /data` is in the runtime stage; the planted line still counts).
 plant_run() { # plant_run <name> <line> <expected message> <description>
-    tree=$(copy_wiring_tree "wiring-a-$1")
-    plant "$tree" Dockerfile 'WORKDIR /data' "WORKDIR /data"$'\n'"$2"
-    expect_fail "$4" "$3" pac_check_wiring "$tree"
+    wiring_fail "$4" "$3" Dockerfile 'WORKDIR /data' "WORKDIR /data"$'\n'"$2"
 }
 plant_run exec-form 'RUN ["cargo","build","--all-targets","-p","pigeon-node"]' "exec-form RUN" "exec-form RUN with cargo"
 plant_run exec-form-mount 'RUN --mount=type=cache,target=/x,id=y ["cargo", "b"]' "exec-form RUN" "exec-form RUN after a mount option"
@@ -387,34 +339,20 @@ expect_pass "a /cargo path in an ENV is not a cargo command" pac_check_wiring "$
 # adds flags, in a Dockerfile and in the justfile.
 checker_node='bash tools/dev/product-artifact-check.sh build --release -p pigeon-node'
 for tail in ' || true' '; true' $' $EXTRA' ' --all-targets' ' | cat' ' & wait' ' || exit 0'; do
-    tree=$(copy_wiring_tree "wiring-b-docker")
-    plant "$tree" Dockerfile "$checker_node" "$checker_node$tail"
-    expect_fail "Dockerfile checker line followed by '$tail'" "checker line that is not" pac_check_wiring "$tree"
+    wiring_fail "Dockerfile checker line followed by '$tail'" "checker line that is not" Dockerfile "$checker_node" "$checker_node$tail"
 done
 checker_build='    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli'
 for tail in ' || true' '; true' $' $EXTRA' ' && true || true' ' | cat'; do
-    tree=$(copy_wiring_tree "wiring-b-just")
-    plant "$tree" justfile "$checker_build" "$checker_build$tail"
-    expect_fail "justfile build line followed by '$tail'" "'product-artifact-check.sh build' alone" pac_check_wiring "$tree"
+    wiring_fail "justfile build line followed by '$tail'" "'product-artifact-check.sh build' alone" justfile "$checker_build" "$checker_build$tail"
 done
 for subcommand in scan sync; do
-    tree=$(copy_wiring_tree "wiring-b-just-$subcommand")
-    plant "$tree" justfile "    bash tools/dev/product-artifact-check.sh $subcommand" "    bash tools/dev/product-artifact-check.sh $subcommand || true"
-    expect_fail "justfile $subcommand line followed by '|| true'" "'product-artifact-check.sh $subcommand' alone" pac_check_wiring "$tree"
+    wiring_fail "justfile $subcommand line followed by '|| true'" "'product-artifact-check.sh $subcommand' alone" justfile "    bash tools/dev/product-artifact-check.sh $subcommand" "    bash tools/dev/product-artifact-check.sh $subcommand || true"
 done
-tree=$(copy_wiring_tree wiring-b-docker-install-tail)
-plant "$tree" Dockerfile 'target/release/pigeon-node /out/pigeon-node' 'target/release/pigeon-node /out/pigeon-node || true'
-expect_fail "Dockerfile install followed by '|| true'" "checker line that is not" pac_check_wiring "$tree"
+wiring_fail "Dockerfile install followed by '|| true'" "checker line that is not" Dockerfile 'target/release/pigeon-node /out/pigeon-node' 'target/release/pigeon-node /out/pigeon-node || true'
 # A recipe line before the checker that cancels it, or a continuation that hides the tail.
-tree=$(copy_wiring_tree wiring-b-just-true)
-plant "$tree" justfile "$checker_build" $'    true\n'"$checker_build"
-expect_fail "justfile product body with a foreign line" "not a checker call" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-b-just-continuation)
-plant "$tree" justfile "$checker_build" "$checker_build \\"$'\n    || true'
-expect_fail "justfile build line continued into '|| true'" "not a checker call" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-b-just-prefix)
-plant "$tree" justfile "$checker_build" "    -bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli"
-expect_fail "justfile build line with the ignore-error prefix" "'product-artifact-check.sh build' alone" pac_check_wiring "$tree"
+wiring_fail "justfile product body with a foreign line" "not a checker call" justfile "$checker_build" $'    true\n'"$checker_build"
+wiring_fail "justfile build line continued into '|| true'" "not a checker call" justfile "$checker_build" "$checker_build \\"$'\n    || true'
+wiring_fail "justfile build line with the ignore-error prefix" "'product-artifact-check.sh build' alone" justfile "$checker_build" "    -bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli"
 
 # The checker phrase on a line that is not a RUN does not count.
 tree=$(copy_wiring_tree wiring-not-run)
@@ -423,49 +361,29 @@ continuation=$'\\'
 plant "$tree" Dockerfile "bash tools/dev/product-artifact-check.sh build --release -p pigeon-node $continuation" "true $continuation"
 expect_fail "checker phrase only in an ENV" "no RUN that builds" pac_check_wiring "$tree"
 
-tree=$(copy_wiring_tree wiring-cli-copy)
-plant "$tree" e2e/cli/Dockerfile 'COPY tools/dev/product-artifact-check.sh ' 'COPY tools/dev/other.sh '
-expect_fail "cli Dockerfile does not copy the checker" "does not copy" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-ignore)
-plant "$tree" .dockerignore '!tools/dev/product-artifact-check.sh' '!tools/dev/other.sh'
-expect_fail ".dockerignore hides the checker" ".dockerignore" pac_check_wiring "$tree"
+wiring_fail "cli Dockerfile does not copy the checker" "does not copy" e2e/cli/Dockerfile 'COPY tools/dev/product-artifact-check.sh ' 'COPY tools/dev/other.sh '
+wiring_fail ".dockerignore hides the checker" ".dockerignore" .dockerignore '!tools/dev/product-artifact-check.sh' '!tools/dev/other.sh'
 
 # The notices check: `notices check` stays in the recipe body, alone on its line, and nothing
 # else of `notices` runs there (a `notices write` before it would make the comparison always green).
 notices_line='    bash tools/dev/product-artifact-check.sh notices check'
 notices_anchor=$'    bash tools/dev/product-artifact-check.sh sync\n'"$notices_line"
 sync_line='    bash tools/dev/product-artifact-check.sh sync'
-tree=$(copy_wiring_tree wiring-notices-absent)
-plant "$tree" justfile "$notices_anchor" "$sync_line"
-expect_fail "recipe body without notices check" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-notices-comment)
-plant "$tree" justfile "$notices_anchor" "$sync_line"$'\n    # bash tools/dev/product-artifact-check.sh notices check'
-expect_fail "notices check only in a comment of the recipe" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+wiring_fail "recipe body without notices check" "'product-artifact-check.sh notices check' alone" justfile "$notices_anchor" "$sync_line"
+wiring_fail "notices check only in a comment of the recipe" "'product-artifact-check.sh notices check' alone" justfile "$notices_anchor" "$sync_line"$'\n    # bash tools/dev/product-artifact-check.sh notices check'
 for tail in ' || true' '; true' ' /tmp/elsewhere' ' write'; do
-    tree=$(copy_wiring_tree wiring-notices-tail)
-    plant "$tree" justfile "$notices_anchor" "$notices_anchor$tail"
-    expect_fail "notices check followed by '$tail'" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+    wiring_fail "notices check followed by '$tail'" "'product-artifact-check.sh notices check' alone" justfile "$notices_anchor" "$notices_anchor$tail"
 done
-tree=$(copy_wiring_tree wiring-notices-write)
-plant "$tree" justfile "$notices_anchor" "$sync_line"$'\n    bash tools/dev/product-artifact-check.sh notices write\n'"$notices_line"
-expect_fail "notices write before notices check" "more than one 'product-artifact-check.sh notices' line" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-notices-twice)
-plant "$tree" justfile "$notices_anchor" "$notices_anchor"$'\n'"$notices_line"
-expect_fail "notices check twice" "more than one 'product-artifact-check.sh notices' line" pac_check_wiring "$tree"
+wiring_fail "notices write before notices check" "more than one 'product-artifact-check.sh notices' line" justfile "$notices_anchor" "$sync_line"$'\n    bash tools/dev/product-artifact-check.sh notices write\n'"$notices_line"
+wiring_fail "notices check twice" "more than one 'product-artifact-check.sh notices' line" justfile "$notices_anchor" "$notices_anchor"$'\n'"$notices_line"
 
 # The attacker class of a text check (a comment, odd whitespace, a second flag, an empty form): each form
 # of the line is red, never a pass.
 for tail in $'\r' $'\v' ' --frozen' '  ' ; do
-    tree=$(copy_wiring_tree wiring-notices-form)
-    plant "$tree" justfile "$notices_anchor" "$notices_anchor$tail"
-    expect_fail "notices check line ending in '$(printf '%q' "$tail")'" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+    wiring_fail "notices check line ending in '$(printf '%q' "$tail")'" "'product-artifact-check.sh notices check' alone" justfile "$notices_anchor" "$notices_anchor$tail"
 done
-tree=$(copy_wiring_tree wiring-notices-double-space)
-plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices  check'
-expect_fail "notices check with two spaces inside" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
-tree=$(copy_wiring_tree wiring-notices-empty-form)
-plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices'
-expect_fail "the notices subcommand without a mode" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
+wiring_fail "notices check with two spaces inside" "'product-artifact-check.sh notices check' alone" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices  check'
+wiring_fail "the notices subcommand without a mode" "'product-artifact-check.sh notices check' alone" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices'
 
 # --- the third-party notices ---------------------------------------------------------
 # The real files are the clean input: the committed notices must pass every rule, and each planted copy
@@ -526,9 +444,7 @@ tree=$(notices_tree compare-changed-line)
 plant "$tree" notices/pigeon-cli.txt $'Third-party notices\n\nThis file lists' $'Third-party notices\n\nThis file lisTs'
 expect_fail "one changed line of the CLI file" "notices/pigeon-cli.txt is stale" pac_notices_compare "$tree" "$root"
 named=$(pac_notices_compare "$tree" "$root" 2>&1 || true)
-if [[ $named == *"pigeon-node.txt"* ]]; then
-    fail "one changed line of the CLI file: the node file is named too"
-fi
+[[ $named != *"pigeon-node.txt"* ]] || fail "one changed line of the CLI file: the node file is named too"
 tree=$(notices_tree compare-new-crate)
 generated="$work/compare-new-crate-generated"
 mkdir -p "$generated/notices"
@@ -540,34 +456,28 @@ rm "$tree/notices/pigeon-node.txt"
 expect_fail "a missing committed file" "notices/pigeon-node.txt is missing" pac_notices_compare "$tree" "$root"
 
 # The required texts: a section must list the crate AND hold the text.
+required_fail() { # required_fail <name> <label> <fragment> <file> <old> <new>: the text check on a copy with one text changed must fail
+    local tree
+    tree=$(notices_tree "required-$1")
+    replace_all "$tree" "$4" "$5" "$6"
+    expect_fail "$2" "$3" pac_notices_required "$tree"
+}
 expect_pass "the real notices hold the required texts" pac_notices_required "$root"
-tree=$(notices_tree required-zetetic)
-replace_all "$tree" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
-expect_fail "the Zetetic text missing from the CLI file" "notices/pigeon-cli.txt has no section that lists sqlcipher-src and holds the required text 'ZETETIC LLC'" pac_notices_required "$tree"
-tree=$(notices_tree required-crate-unlisted)
-replace_all "$tree" notices/pigeon-cli.txt '  - sqlcipher-src ' '  - sqlcipher-srx '
-expect_fail "the Zetetic text kept, sqlcipher-src not listed with it" "lists sqlcipher-src and holds the required text 'ZETETIC LLC'" pac_notices_required "$tree"
-tree=$(notices_tree required-openssl)
-replace_all "$tree" notices/pigeon-cli.txt 'https://www.apache.org/licenses/' 'http://www.apache.org/licenses/'
-expect_fail "the OpenSSL text missing from the CLI file" "lists openssl-src and holds the required text 'https://www.apache.org/licenses/'" pac_notices_required "$tree"
-tree=$(notices_tree required-aws-lc-node)
-replace_all "$tree" notices/pigeon-node.txt 'AWS Libcrypto (AWS-LC)' 'AWS Libcrypto'
-expect_fail "the AWS-LC text missing from the node file" "notices/pigeon-node.txt has no section that lists aws-lc-sys" pac_notices_required "$tree"
+required_fail zetetic "the Zetetic text missing from the CLI file" "notices/pigeon-cli.txt has no section that lists sqlcipher-src and holds the required text 'ZETETIC LLC'" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
+required_fail crate-unlisted "the Zetetic text kept, sqlcipher-src not listed with it" "lists sqlcipher-src and holds the required text 'ZETETIC LLC'" notices/pigeon-cli.txt '  - sqlcipher-src ' '  - sqlcipher-srx '
+required_fail openssl "the OpenSSL text missing from the CLI file" "lists openssl-src and holds the required text 'https://www.apache.org/licenses/'" notices/pigeon-cli.txt 'https://www.apache.org/licenses/' 'http://www.apache.org/licenses/'
+required_fail aws-lc-node "the AWS-LC text missing from the node file" "notices/pigeon-node.txt has no section that lists aws-lc-sys" notices/pigeon-node.txt 'AWS Libcrypto (AWS-LC)' 'AWS Libcrypto'
 tree=$(notices_tree required-file-gone)
 rm "$tree/notices/pigeon-cli.txt"
 expect_fail "a required text of a missing file" "notices/pigeon-cli.txt is missing" pac_notices_required "$tree"
 # The section boundary: the crate in one section and the text in the next is not a hit.
 two_sections="$work/two-sections.txt"
 printf '%s\nMIT License (MIT)\n\nUsed by:\n  - sqlcipher-src 1.0.0\n\nsome text\n%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - another 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" "$PAC_NOTICES_RULE" >"$two_sections"
-if pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'; then
-    fail "the crate and the text in two sections count as a hit"
-fi
+! pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC' || fail "the crate and the text in two sections count as a hit"
 printf '%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - sqlcipher-src 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" >"$two_sections"
 expect_pass "the crate and the text in one section" pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'
 printf '%s\nBSD 3-Clause (BSD-3-Clause)\n\nUsed by:\n  - sqlcipher-src-extra 1.0.0\n\nZETETIC LLC\n' "$PAC_NOTICES_RULE" >"$two_sections"
-if pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC'; then
-    fail "a crate whose name only starts with the required one counts as a hit"
-fi
+! pac_notices_section_has "$two_sections" sqlcipher-src 'ZETETIC LLC' || fail "a crate whose name only starts with the required one counts as a hit"
 
 # `notices check` and `notices write` end to end with a stand-in `cargo about generate`, which fails
 # unless it gets the flags that keep the run offline and locked, and prints the planted file.
@@ -640,6 +550,9 @@ sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk 
     printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"
     printf '%s\n' "$tree"
 }
+sync_fail() { # sync_fail <name> <label> <fragment> <crypto source> [platform source] [sdk source]: the sync check on this tree must fail
+    expect_fail "$2" "$3" pac_sync_markers "$(sync_tree "sync-$1" "${@:4}")"
+}
 gated_fn='pub fn generate_with_registration_id() {}'
 real_sync=$(sync_tree sync-real "#[cfg(feature = \"test-support\")]
 $gated_fn")
@@ -648,67 +561,60 @@ expect_pass "the real source" pac_sync_markers "$root"
 # The real source gates the module `conflicting_signer`, `dual_sign_unpaired` and
 # the `_for_test` accessors of the SDK, so `sync` on the real tree turns red without
 # any of these markers.
+sync_without() { # sync_without <marker> <args>: the comparison with <marker> left out of PAC_MARKERS
+    local drop=$1 marker
+    shift
+    local -a kept=()
+    for marker in "${PAC_MARKERS[@]}"; do
+        [[ $marker == "$drop" ]] || kept+=("$marker")
+    done
+    local -a PAC_MARKERS=("${kept[@]}")
+    pac_sync_markers "$@"
+}
 for dropped in conflicting_signer dual_sign_unpaired device_key_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test; do
-    (
-        kept=()
-        for marker in "${PAC_MARKERS[@]}"; do
-            [[ $marker == "$dropped" ]] || kept+=("$marker")
-        done
-        PAC_MARKERS=("${kept[@]}")
-        expect_fail "the real source without the marker $dropped" "'$dropped'" pac_sync_markers "$root"
-        exit "$failures"
-    ) || failures=$?
+    expect_fail "the real source without the marker $dropped" "'$dropped'" sync_without "$dropped" "$root"
 done
 
 new_item=$(sync_tree sync-new "#[cfg(feature = \"test-support\")]
 pub fn brand_new_helper() {}")
 expect_fail "a new gated function" "'brand_new_helper'" pac_sync_markers "$new_item"
-sdk_item=$(sync_tree sync-sdk-new "$gated_fn" "" "#[cfg(feature = \"test-support\")]
-pub fn another_sdk_accessor() {}")
-expect_fail "a new gated function of the sdk" "'another_sdk_accessor'" pac_sync_markers "$sdk_item"
-doc_between=$(sync_tree sync-doc "#[cfg(feature = \"test-support\")]
+sync_fail sdk-new "a new gated function of the sdk" "'another_sdk_accessor'" "$gated_fn" "" "#[cfg(feature = \"test-support\")]
+pub fn another_sdk_accessor() {}"
+sync_fail doc "gate, docs, attributes, then the item" "'another_new_one'" "#[cfg(feature = \"test-support\")]
 /// Docs between the gate and the item.
 #[must_use]
 #[allow(
     clippy::x,
     reason = \"a multi-line attribute\"
 )]
-pub const fn another_new_one() {}")
-expect_fail "gate, docs, attributes, then the item" "'another_new_one'" pac_sync_markers "$doc_between"
-same_line=$(sync_tree sync-line '#[cfg(feature = "test-support")] pub struct SameLine;')
-expect_fail "item on the line of the gate" "'SameLine'" pac_sync_markers "$same_line"
-any_gate=$(sync_tree sync-any '#[cfg(any(test, feature = "test-support"))]
-impl Hidden {}')
-expect_fail "any(test, feature)" "'Hidden'" pac_sync_markers "$any_gate"
-trait_impl=$(sync_tree sync-impl '#[cfg(all(unix, feature = "test-support"))]
-impl Clock for Hidden2 {}')
-expect_fail "impl Trait for Type names the type" "'Hidden2'" pac_sync_markers "$trait_impl"
-no_space=$(sync_tree sync-nospace '#[cfg(feature="test-support")]
-fn nospace() {}')
-expect_fail "feature written without spaces" "'nospace'" pac_sync_markers "$no_space"
+pub const fn another_new_one() {}"
+sync_fail line "item on the line of the gate" "'SameLine'" '#[cfg(feature = "test-support")] pub struct SameLine;'
+sync_fail any "any(test, feature)" "'Hidden'" '#[cfg(any(test, feature = "test-support"))]
+impl Hidden {}'
+sync_fail impl "impl Trait for Type names the type" "'Hidden2'" '#[cfg(all(unix, feature = "test-support"))]
+impl Clock for Hidden2 {}'
+sync_fail nospace "feature written without spaces" "'nospace'" '#[cfg(feature="test-support")]
+fn nospace() {}'
 
-# A gated statement is read only in one shape, a one-line call of a
-# `work_count` hook, and it counts as the marked module `work_count`.
-work_source() { # work_source <gated statement line>: a crypto source with one gated call
-    printf '%s\n' "#[cfg(feature = \"test-support\")]
-pub mod work_count;
-fn verify(key: &[u8]) -> bool {
-    #[cfg(feature = \"test-support\")]
-    $1
-    key.is_empty()
+# A gated statement is read only in one shape, the one-line call of a hook of a closed list of
+# modules (`work_count`, `argon2_group`, `kdf_timing`); it counts as its marked module.
+hook_source() { # hook_source <cfg> <module> <gated statement line>: a crypto source with the module and one gated statement
+    printf '%s\n' "#[cfg($1)]
+pub mod $2;
+fn host() -> bool {
+    #[cfg($1)]
+    $3
+    true
 }"
 }
-work_calls=$(sync_tree sync-work-calls "$(work_source 'crate::work_count::record_classical_signature_check();')
+feature='feature = "test-support"'
+work_calls=$(sync_tree sync-work-calls "$(hook_source "$feature" work_count 'crate::work_count::record_classical_signature_check();')
 fn hash(key: &[u8]) {
     #[cfg(feature = \"test-support\")]
     crate::work_count::record_hashed_bytes(PREFIX.len() + key.len());
     #[cfg(feature = \"test-support\")] crate::work_count::record_canonical_key_check();
 }")
 expect_pass "one-line work_count calls" pac_sync_markers "$work_calls"
-sync_without_work_count() { # the same comparison with `work_count` left out of PAC_MARKERS
-    local -a PAC_MARKERS=(generate_with_registration_id)
-    pac_sync_markers "$@"
-}
 calls_only=$(sync_tree sync-work-calls-only "#[cfg(feature = \"test-support\")]
 $gated_fn
 fn verify() {
@@ -716,117 +622,41 @@ fn verify() {
     crate::work_count::record_canonical_key_check();
 }")
 expect_pass "a work_count call with the marker" pac_sync_markers "$calls_only"
-expect_fail "a work_count call counts as the work_count marker" "'work_count'" sync_without_work_count "$calls_only"
-refused_calls=(
-    "closure argument|crate::work_count::record_hashed_bytes((|| 3)());"
-    "another module|crate::other_module::record_hashed_bytes(3);"
-    "no crate:: prefix|work_count::record_hashed_bytes(3);"
-    "nested module|crate::work_count::inner::record(3);"
-    "let binding|let _ = crate::work_count::take();"
-    "multi-line call|crate::work_count::record_hashed_bytes("
-    "two statements on one line|crate::work_count::record_canonical_key_check(); leak();"
-    "call in the argument|crate::work_count::record_hashed_bytes(helper(3));"
-    "macro|crate::work_count::record!(3);"
-    "turbofish|crate::work_count::record::<u8>(3);"
-    "block|{ crate::work_count::record_canonical_key_check(); }"
-    "string argument|crate::work_count::record_hashed_bytes(\"x\");"
-    "no semicolon|crate::work_count::record_canonical_key_check()"
-    "trailing comment|crate::work_count::record_canonical_key_check(); // counted"
-    "spaced path|crate :: work_count :: record_canonical_key_check();"
-)
-for refused in "${refused_calls[@]}"; do
-    label=${refused%%|*}
-    tree=$(sync_tree "sync-work-${label// /-}" "$(work_source "${refused#*|}")")
-    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
-done
-
-# The closed list has a second entry, a call with no argument of an
-# `argon2_group` hook, which counts as the marked module `argon2_group`.
-holder_source() { # holder_source <gated statement line>: a crypto source with one gated holder call
-    printf '%s\n' "#[cfg(any(test, feature = \"test-support\"))]
-mod argon2_group;
-fn derive(key: &[u8]) -> bool {
-    #[cfg(any(test, feature = \"test-support\"))]
-    $1
-    key.is_empty()
-}"
-}
-holder_call=$(sync_tree sync-holder-call "$(holder_source 'crate::argon2_group::refuse_outside_group();')
+expect_fail "a work_count call counts as the work_count marker" "'work_count'" sync_without work_count "$calls_only"
+holder_call=$(sync_tree sync-holder-call "$(hook_source "any(test, $feature)" argon2_group 'crate::argon2_group::refuse_outside_group();')
 fn other() {
     #[cfg(feature = \"test-support\")] crate::argon2_group::refuse_outside_group();
 }")
 expect_pass "a no-argument argon2_group call with the marker" pac_sync_markers "$holder_call"
-sync_without_argon2_group() { # the same comparison with `argon2_group` left out of PAC_MARKERS
-    local -a PAC_MARKERS=(generate_with_registration_id work_count kdf_timing)
-    pac_sync_markers "$@"
-}
-expect_fail "an argon2_group call counts as the argon2_group marker" "'argon2_group'" sync_without_argon2_group "$holder_call"
-refused_holder_calls=(
-    "holder call with an argument|crate::argon2_group::refuse_outside_group(3);"
-    "holder call with a name argument|crate::argon2_group::refuse_outside_group(key);"
-    "holder nested module|crate::argon2_group::inner::refuse();"
-    "holder let binding|let _ = crate::argon2_group::refuse_outside_group();"
-    "holder without crate prefix|argon2_group::refuse_outside_group();"
-    "holder lookalike module|crate::argon2_groups::refuse_outside_group();"
-    "holder module suffix|crate::argon2_group_extra::refuse_outside_group();"
-    "holder macro|crate::argon2_group::refuse!();"
-    "holder turbofish|crate::argon2_group::refuse::<u8>();"
-    "holder no semicolon|crate::argon2_group::refuse_outside_group()"
-    "holder two statements|crate::argon2_group::refuse_outside_group(); leak();"
-    "holder trailing comment|crate::argon2_group::refuse_outside_group(); // held"
-    "holder block|{ crate::argon2_group::refuse_outside_group(); }"
-)
-for refused in "${refused_holder_calls[@]}"; do
-    label=${refused%%|*}
-    tree=$(sync_tree "sync-${label// /-}" "$(holder_source "${refused#*|}")")
-    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
-done
-
-# The closed list has a third entry, a one-line call of a
-# `kdf_timing` hook with plain arguments, which counts as the marked module
-# `kdf_timing`.
-timing_source() { # timing_source <gated statement line>: a crypto source with one gated timing call
-    printf '%s\n' "#[cfg(feature = \"test-support\")]
-pub mod kdf_timing;
-fn unlock(elapsed: u8) -> bool {
-    #[cfg(feature = \"test-support\")]
-    $1
-    elapsed == 0
-}"
-}
-timing_call=$(sync_tree sync-timing-call "$(timing_source 'crate::kdf_timing::record_unlock_elapsed(elapsed);')
+expect_fail "an argon2_group call counts as the argon2_group marker" "'argon2_group'" sync_without argon2_group "$holder_call"
+timing_call=$(sync_tree sync-timing-call "$(hook_source "$feature" kdf_timing 'crate::kdf_timing::record_unlock_elapsed(elapsed);')
 fn other() {
     #[cfg(feature = \"test-support\")] crate::kdf_timing::record_unlock_elapsed(elapsed);
 }")
 expect_pass "a kdf_timing call with the marker" pac_sync_markers "$timing_call"
-sync_without_kdf_timing() { # the same comparison with `kdf_timing` left out of PAC_MARKERS
-    local -a PAC_MARKERS=(generate_with_registration_id work_count argon2_group)
-    pac_sync_markers "$@"
+expect_fail "a kdf_timing call counts as the kdf_timing marker" "'kdf_timing'" sync_without kdf_timing "$timing_call"
+
+# refuse_calls <cfg> <module> <hook> <arguments> [noargs]: each shape of the statement that is not the plain call is refused.
+refuse_calls() {
+    local cfg=$1 m=$2 hook=$3 call="$3($4)" row tree
+    local -a rows=(
+        "closure argument|crate::$m::$hook((|| 3)());" "string argument|crate::$m::$hook(\"x\");"
+        "call in the argument|crate::$m::$hook(helper(3));" "multi-line call|crate::$m::$hook("
+        "another module|crate::other_module::$call;" "lookalike module|crate::${m}s::$call;" "module suffix|crate::${m}_extra::$call;"
+        "no crate prefix|$m::$call;" "nested module|crate::$m::inner::$call;" "spaced path|crate :: $m :: $call;"
+        "let binding|let _ = crate::$m::$call;" "two statements|crate::$m::$call; leak();" "block|{ crate::$m::$call; }"
+        "macro|crate::$m::record!(3);" "turbofish|crate::$m::$hook::<u8>($4);"
+        "no semicolon|crate::$m::$call" "trailing comment|crate::$m::$call; // counted"
+    )
+    if [[ -n ${5:-} ]]; then rows+=("an argument|crate::$m::$hook(3);" "a name argument|crate::$m::$hook(key);"); fi
+    for row in "${rows[@]}"; do
+        tree=$(sync_tree "sync-$m-${row%%|*}" "$(hook_source "$cfg" "$m" "${row#*|}")")
+        expect_fail "gated statement of $m: ${row%%|*}" "cannot read the gated item" pac_sync_markers "$tree"
+    done
 }
-expect_fail "a kdf_timing call counts as the kdf_timing marker" "'kdf_timing'" sync_without_kdf_timing "$timing_call"
-refused_timing_calls=(
-    "timing closure argument|crate::kdf_timing::record_unlock_elapsed((|| 3)());"
-    "timing another module|crate::other_timing::record_unlock_elapsed(elapsed);"
-    "timing lookalike module|crate::kdf_timing_extra::record_unlock_elapsed(elapsed);"
-    "timing without crate prefix|kdf_timing::record_unlock_elapsed(elapsed);"
-    "timing nested module|crate::kdf_timing::inner::record(elapsed);"
-    "timing let binding|let _ = crate::kdf_timing::take_unlock_elapsed();"
-    "timing multi-line call|crate::kdf_timing::record_unlock_elapsed("
-    "timing two statements|crate::kdf_timing::record_unlock_elapsed(elapsed); leak();"
-    "timing call in the argument|crate::kdf_timing::record_unlock_elapsed(helper(elapsed));"
-    "timing macro|crate::kdf_timing::record!(elapsed);"
-    "timing turbofish|crate::kdf_timing::record::<u8>(elapsed);"
-    "timing block|{ crate::kdf_timing::record_unlock_elapsed(elapsed); }"
-    "timing string argument|crate::kdf_timing::record_unlock_elapsed(\"x\");"
-    "timing no semicolon|crate::kdf_timing::record_unlock_elapsed(elapsed)"
-    "timing trailing comment|crate::kdf_timing::record_unlock_elapsed(elapsed); // timed"
-    "timing spaced path|crate :: kdf_timing :: record_unlock_elapsed(elapsed);"
-)
-for refused in "${refused_timing_calls[@]}"; do
-    label=${refused%%|*}
-    tree=$(sync_tree "sync-${label// /-}" "$(timing_source "${refused#*|}")")
-    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
-done
+refuse_calls "$feature" work_count record_canonical_key_check ''
+refuse_calls "any(test, $feature)" argon2_group refuse_outside_group '' noargs
+refuse_calls "$feature" kdf_timing record_unlock_elapsed elapsed
 
 # Gates that do not need the feature are not items of it; comments are not gates.
 not_gated=$(sync_tree sync-plain "#[cfg(feature = \"test-support\")]
@@ -842,25 +672,18 @@ fn test_only() {}")
 expect_pass "any(unix, feature), comments and cfg(test) are not gated items" pac_sync_markers "$not_gated"
 
 # What the scanner cannot judge fails loudly.
-macro_item=$(sync_tree sync-macro '#[cfg(feature = "test-support")]
-macro_rules! m { () => {} }')
-expect_fail "gated macro" "cannot read the gated item" pac_sync_markers "$macro_item"
-inner=$(sync_tree sync-inner '#![cfg(feature = "test-support")]')
-expect_fail "inner cfg attribute" "inner cfg attribute" pac_sync_markers "$inner"
-negated=$(sync_tree sync-not '#[cfg(not(feature = "test-support"))]
-fn negated() {}')
-expect_fail "not(feature)" "cannot judge the cfg expression" pac_sync_markers "$negated"
-nested=$(sync_tree sync-nested '#[cfg(all(unix, any(test, feature = "test-support")))]
-fn nested() {}')
-expect_fail "feature nested inside all" "cannot judge the cfg expression" pac_sync_markers "$nested"
-cfg_attr=$(sync_tree sync-cfg-attr '#[cfg_attr(feature = "test-support", derive(Debug))]
-struct S;')
-expect_fail "cfg_attr" "cfg_attr" pac_sync_markers "$cfg_attr"
-trailing=$(sync_tree sync-trailing "$gated_fn
-#[cfg(feature = \"test-support\")]")
-expect_fail "gate at the end of the file" "last line" pac_sync_markers "$trailing"
-nothing=$(sync_tree sync-nothing 'pub fn nothing_gated() {}')
-expect_fail "no gated item at all" "reads nothing" pac_sync_markers "$nothing"
+sync_fail macro "gated macro" "cannot read the gated item" '#[cfg(feature = "test-support")]
+macro_rules! m { () => {} }'
+sync_fail inner "inner cfg attribute" "inner cfg attribute" '#![cfg(feature = "test-support")]'
+sync_fail not "not(feature)" "cannot judge the cfg expression" '#[cfg(not(feature = "test-support"))]
+fn negated() {}'
+sync_fail nested "feature nested inside all" "cannot judge the cfg expression" '#[cfg(all(unix, any(test, feature = "test-support")))]
+fn nested() {}'
+sync_fail cfg-attr "cfg_attr" "cfg_attr" '#[cfg_attr(feature = "test-support", derive(Debug))]
+struct S;'
+sync_fail trailing "gate at the end of the file" "last line" "$gated_fn
+#[cfg(feature = \"test-support\")]"
+sync_fail nothing "no gated item at all" "reads nothing" 'pub fn nothing_gated() {}'
 expect_fail "missing source directory" "does not exist" pac_sync_markers "$work/no-such-tree"
 
 # Another crate defining the feature, and an exclusion without a reason.
@@ -879,6 +702,72 @@ expect_fail "a third crate defines the feature" "crates/store defines the featur
     expect_pass "an excluded item with a reason" pac_sync_markers "$new_item"
     exit "$failures"
 ) || failures=$?
+
+# --- the clippy-driver build: real cargo builds of fixture crates in the work folder -----------
+unset RUSTC_WRAPPER
+# guard_of <main.rs>: the release guard of a binary (its attribute and the compile_error! line after it).
+guard_of() {
+    local text
+    text=$(grep -x -F -A1 '#[cfg(all(not(clippy), not(debug_assertions)))]' "$1") || text=
+    [[ $text == *$'\ncompile_error!('* ]] || { echo "no release guard in $1" >&2; return 1; }
+    printf '%s\n' "$text"
+}
+# has_marker <binary>: the symbol of the cfg(not(clippy)) code is in the file (no pipe: `grep -q` would end `nm` early).
+has_marker() { nm -C "$1" >"$work/nm" && grep -q leaked_marker "$work/nm"; }
+# fixture <name> <main.rs> [clippy.toml]: a one-package workspace, its lock file made offline.
+fixture() {
+    local dir="$work/fx-$1"
+    mkdir -p "$dir/src"
+    printf '[package]\nname = "pacfix"\nversion = "0.0.0"\nedition = "2024"\n[workspace]\n[dependencies]\nmacrodep = { path = "../fx-macrodep" }\n' >"$dir/Cargo.toml"
+    printf '%b\n' "$2" >"$dir/src/main.rs"
+    [[ -z ${3:-} ]] || printf '%b\n' "$3" >"$dir/clippy.toml"
+    (cd "$dir" && CARGO_TARGET_DIR="$dir/target" cargo generate-lockfile --offline) >"$work/out" 2>&1 || fail "fixture $1: no lock file: $(cat "$work/out")"
+    printf '%s\n' "$dir"
+}
+# in_fixture <dir> <command...>: the command inside the fixture, with a target folder of its own.
+in_fixture() { local dir=$1; shift; (cd "$dir" && PAC_REQUIRED=pacfix CARGO_TARGET_DIR="$dir/target" "$@"); }
+mkdir -p "$work/fx-macrodep/src"
+printf '[package]\nname = "macrodep"\nversion = "0.0.0"\nedition = "2024"\n' >"$work/fx-macrodep/Cargo.toml"
+cat >"$work/fx-macrodep/src/lib.rs" <<'RUST'
+/// Emits code that exists only when the program is not built by clippy-driver.
+#[macro_export]
+macro_rules! split { () => {
+    #[cfg(not(clippy))] #[inline(never)] pub fn leaked_marker() { let _ = std::fs::write("x", "y"); }
+    #[cfg(not(clippy))] pub fn run() { leaked_marker() }
+    #[cfg(clippy)] pub fn run() {}
+}; }
+RUST
+guard=$(guard_of "$root/crates/node/src/main.rs") || guard=
+[[ -n $guard && $guard == "$(guard_of "$root/crates/cli/src/main.rs" || true)" ]] || fail "node and cli main.rs do not carry the same release guard"
+expect_fail "a file without the release guard" "no release guard" guard_of "$work/fx-macrodep/src/lib.rs"
+
+# A plain release build of a binary with the guard is red; wrapped, and plain in debug, it is green.
+dir=$(fixture guard "$guard\nfn main() {}")
+expect_fail "plain release build hits the guard" "release build without clippy-driver" in_fixture "$dir" cargo build --release --offline --locked
+expect_pass "plain debug build needs no wrapper" in_fixture "$dir" cargo build --offline --locked
+expect_pass "release build through the checker" in_fixture "$dir" pac_run_build --offline --release
+# The Dockerfiles run `build ... && install`: a red plain build installs nothing and leaves the old binary.
+expect_fail "plain release build under &&" "release build without clippy-driver" in_fixture "$dir" bash -c 'cargo build --release --offline --locked && touch installed'
+[[ ! -e $dir/installed && -x $dir/target/release/pacfix ]] || fail "a red build installed a file or removed the old binary"
+
+# A warn-level clippy lint is green with the wrapper alone and red through the checker (CLIPPY_ARGS=-Dwarnings).
+dir=$(fixture flag 'fn lint() -> u8 { return 1; }\nfn main() { let _ = lint(); }')
+expect_pass "warn lint, wrapper without the flag" in_fixture "$dir" env RUSTC_WORKSPACE_WRAPPER=clippy-driver cargo build --offline --locked
+expect_fail "warn lint, build through the checker" "needless_return" in_fixture "$dir" pac_run_build --offline
+
+# A banned call under cfg(not(debug_assertions)) is red in the release build through the checker only.
+dir=$(fixture release-only '#[cfg(not(debug_assertions))]\nfn banned() { let _ = std::fs::write("x", "y"); }\nfn main() {\n    #[cfg(not(debug_assertions))]\n    banned();\n}' \
+    'disallowed-methods = ["std::fs::write"]')
+expect_fail "release-only banned call, release build" "disallowed" in_fixture "$dir" pac_run_build --offline --release
+expect_pass "release-only banned call, debug build" in_fixture "$dir" pac_run_build --offline
+
+# Code that a dependency macro gates on cfg(not(clippy)) is in a plain build (nm sees it) and not in the build through the checker.
+dir=$(fixture split 'macrodep::split!();\nfn main() { run(); }')
+expect_pass "split fixture, plain build" in_fixture "$dir" env CARGO_TARGET_DIR="$dir/plain" cargo build --offline --locked
+has_marker "$dir/plain/debug/pacfix" || fail "split fixture: nm does not see the marker in the plain build"
+expect_pass "split fixture, build through the checker" in_fixture "$dir" pac_run_build --offline
+[[ -x $dir/target/debug/pacfix ]] || fail "split fixture: the build through the checker made no binary"
+! has_marker "$dir/target/debug/pacfix" || fail "split fixture: the cfg(not(clippy)) code is in the build through the checker"
 
 if [[ $failures -ne 0 ]]; then
     echo "product-artifact-check selftest: $failures case(s) FAILED" >&2

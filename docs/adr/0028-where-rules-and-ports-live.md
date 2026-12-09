@@ -1536,28 +1536,51 @@ lowered by it.
 counters and total; the outbox queued rows (`outbox.q.`) to the count and the byte cap, the pending texts (`p`), the
 awaiting records (`s`), filled to the most the caps let a profile hold (the awaiting cap less one, plus the queued total,
 ADR 0021 section 2.6.2, "Values"), and the finished records (`t`); the seen message ids: 65 536 entries in the owed form
-(50 bytes, the largest form the cap counts), their 65 536 counters, the total, 65 536 eviction watermarks and the floor.
-The fill of the awaiting records reaches one row fewer than that count (20 478 at the default caps, 49 150 at the range
-maximum, as the table shows), because the queue of the fill keeps one slot free for the timed send; one row costs about
-0.6 microseconds, so the medians stand.
+(50 bytes, the largest form the cap counts), their 65 536 counters, the total, 65 536 eviction watermarks and the floor;
+the message requests: `N` = `REQUEST_CAP` = 64 worst requests, each from an account of its own, and one accepted account
+at `C` seen base keys. The fill of the awaiting records reaches one row fewer than that count (20 478 at the default caps,
+24 574 at the range maximum, as the table shows), because the queue of the fill keeps one slot free for the timed send; one
+row costs about 0.6 microseconds, so the medians stand.
 
-*Covered by a cap, not yet filled in the measurement:* the seen base key rows, each listed under its sender account in one list (ADR 0014 section 2.6.2, "The per-account list"): at most `L` = 64 live entries with each message request and `C` = 254 (two fresh states for each of the 127 device ids) for each accepted or own account, a fresh state past the cap refused for good and no kept row evicted. An account at `C` holds 255 rows and a list of 0.037 MiB, about 0.9 ms of open (255 rows at about 3 us and 0.037 MiB at about 3 ms a MiB), an estimate from these per-row figures until the whole-open measurement includes it; the ceiling the measurement must show for one accepted account at `C` is 10 ms (1 % of the threshold), and `C` is never lowered silently, because it carries the property that an honest device always opens its sessions. The contact, session and notice rows that a first message from a new account creates are held to the message requests: at most `REQUEST_CAP` requests, each with at most `SESSION_BYTES_BOUND` bytes of session rows (ADR 0014 section 2.6.2, ADR 0021 section 2.7). The whole-open measurement with `REQUEST_CAP` worst requests and one accepted account at `C` fills these rows (milestone M2.0a, before Gate M2).
+*Message requests* (ADR 0014 section 2.6.2, ADR 0021 section 2.7). One worst request stores `W` = 510 555 bytes in names and
+values (measured from the rows of one request, printed by the delta test): its contact record at the codec maximum (176 683
+bytes: both signed records at 65 520 bytes, the pin, 1 024 entries of 42 bytes and a reload guard), the session rows of its 127
+devices, `X` = `SESSION_BYTES_BOUND` = 262 144 bytes in all, its device notices at their maximum (44 048 bytes: 1 024 notices
+and the aggregate), its head (10 bytes) and a list of `L` = 64 seen base keys (2 626 bytes) with their 64 rows. Each request
+adds about 2.0 ms to the open (the median of 5 opens of a profile holding only 64 worst requests, 128.8 ms, minus the empty
+profile, 0.8 ms, over 64). The count `N` is the first of 1 024, 512, 256, 128 and 64 whose open and sum at the default caps
+stay within the threshold: the delta predicted 2 667 ms of open for 1 024, 1 643 ms for 512 and 1 131 ms for 256, and those
+counts were skipped (a prediction wrong by a factor of two cannot make them pass); 128 gave an open of 977 ms and a sum of
+1 172 ms, over the threshold, and 64 gave 746 ms and 910 ms. `N` is never lowered for a maximum of the outbox.
 
-*Families grown only by the user's own actions* (not in the measurement, no sender can add to them): the rows the user's own actions create (correspondents, received grants, own records), and the seen base keys and list of each account the user accepted, so the open time of the base keys grows with the number of accepted accounts times the cost of one at `C`; the user decides that number.
+The accepted account at `C` = 254 seen base keys (its correspondent record, its list of 10 416 bytes and 254 rows) adds
+0.333 ms to the open (the median of 5 opens of a profile holding only it, minus the empty profile), under the ceiling of 10 ms
+(1 % of the threshold); `C` is never lowered silently, because it carries the property that an honest device always opens its
+sessions.
+
+*Covered by a cap, and filled in the measurement:* the seen base key rows, each listed under its sender account in one list (ADR 0014 section 2.6.2, "The per-account list"): at most `L` = 64 live entries with each message request and `C` = 254 (two fresh states for each of the 127 device ids) for each accepted or own account, a fresh state past the cap refused for good and no kept row evicted. The contact, session and notice rows that a first message from a new account creates are held to the message requests: at most `REQUEST_CAP` requests, each with at most `SESSION_BYTES_BOUND` bytes of session rows (ADR 0014 section 2.6.2, ADR 0021 section 2.7).
+
+*Families grown only by the user's own actions* (not in the measurement, no sender can add to them): the rows the user's own actions create (correspondents, received grants, own records), and the seen base keys and list of each account the user accepted, so the open time of the base keys grows with the number of accepted accounts times the cost of one at `C` (0.333 ms); the user decides that number.
 
 *Lowered maximum.* The queued-bytes maximum of the outbox is 64 MiB, its default (range `16 x MAX_QUEUED_VALUE_BYTES` to
 64 MiB). At the former maximum of 512 MiB the open of a full profile took 1.93 s: the open reads and authenticates every
-page, about 2.6 ms for each MiB of queued bytes. The maximum of `awaiting_total` is 32 768, its second step: at 65 536
-(and 81 918 awaiting records) the open took 803 ms and, with the 50 delivery states of the worst page and the larger send, the
-sum took 1 061 ms. The maximum of `awaiting_per_account` follows (at most half of the total, 16 384). The other maxima
-(`terminal_total`, `total`) stay; when a measurement is over the threshold the order is: queued bytes (512, 256, 128,
-64 MiB), then `awaiting_total` (65 536, 32 768, 16 384), `terminal_total` (16 384, 8 192, 4 096), `total` (16 384, 8 192,
-4 096), each never below its default and with the relations of `OutboxSettings::new` following. The two test files that measure it are
-`crates/store/tests/it/open_cost.rs` (two ignored tests, one for each row) and, for the history alone,
-`history/unlock.rs`. A profile of this size takes about 40 minutes to fill (the 65 536 watermarks need 32 rounds of
-2 048 accounts each: a full set gives up one entry per insert and a sweep empties it again), so the run is by hand, with the profile
-files in memory (a commit on disk waits for a sync and is ten times slower) and with `cargo test` (the `slow-timeout` of
-nextest ends a test after 120 s):
+page, about 2.6 ms for each MiB of queued bytes. The maximum of `awaiting_total` is 16 384, its default: at 65 536 (and
+81 918 awaiting records) the open took 803 ms and, with the 50 delivery states of the worst page and the larger send, the
+sum took 1 061 ms; at 32 768 with the 64 worst message requests added the open took 862 ms and the sum 1 095 ms; at 16 384
+(with `awaiting_per_account` at most 8 192, half of it) 828 ms and 1 044 ms. The maximum of `terminal_total` is 4 096, its
+default: 16 384 gave the sum 1 044 ms, 8 192 gave 806 ms and 1 022 ms, and 4 096 gave 806 ms and 1 017 ms. The maxima of
+`total` and `per_account` are 8 192 and 4 096 (the relation `OutboxSettings::new` keeps, twice `per_account` at most `total`):
+the range maximum then holds 6 207 queued, 1 984 pending, 24 574 awaiting and 4 096 finished records and took an open of
+764 ms and a sum of 945 ms. The order, when a measurement is over the threshold: queued bytes (512, 256, 128, 64 MiB), then
+`awaiting_total` (65 536, 32 768, 16 384), `terminal_total` (16 384, 8 192, 4 096), `total` (16 384, 8 192, 4 096), each
+never below its default and with the relations of `OutboxSettings::new` following. The test files that measure it are
+`crates/store/tests/it/open_cost.rs` (three ignored tests: the delta of a request and of an accepted account, and one fill
+for each row) and, for the history alone, `history/unlock.rs`. A profile of this size takes about 40 minutes to fill (the
+65 536 watermarks need 32 rounds of 2 048 accounts each: a full set gives up one entry per insert and a sweep empties it
+again), so the run is by hand, with the profile files in memory (a commit on disk waits for a sync and is ten times slower)
+and with `cargo test` (the `slow-timeout` of nextest ends a test after 120 s); `OPEN_COST_REQUESTS` sets the number of
+requests of a fill (unset: `REQUEST_CAP`; `OPEN_COST_BASELINE_OPEN_MS` and `OPEN_COST_BASELINE_SUM_MS` give the delta test
+the open and the sum of the default fill that it predicts from):
 
 ```
 DEV_DOCKER_ARGS='--tmpfs /scratch:size=14g,mode=1777 -e TMPDIR=/scratch' ./dev cargo test --release -p pigeon-store \
@@ -1566,14 +1589,14 @@ DEV_DOCKER_ARGS='--tmpfs /scratch:size=14g,mode=1777 -e TMPDIR=/scratch' ./dev c
 
 The figure is the median of hot reopens of a profile in memory; an on-disk profile is read from the page cache the same way
 (the method of the history row). Each row comes from one run on a quiet box (no other build or test, one-minute load
-average below 1.0 at the start; the default row: 0.76), the profile in memory (`tmpfs`). The measurement at the former range
-maximum of every cap (awaiting total 65 536, 81 918 awaiting records) gave an open of 803 ms and a sum of 1 061 ms, over the
-threshold, which lowered the maximum above; the row of the range maximum was measured again with it (load average 0.91 at the start).
+average below 1.0 at the start, the last column), the profile in memory (`tmpfs`), with the 64 worst message requests and the
+accepted account at `C` added after the seen message ids. Without them the same fills took an open of 619 ms and a sum of
+779 ms at the default caps. The range maximum was measured again after each lowering above; the row is the last run.
 
-| Full profile (every capped family) | Rows (history, queued, pending, awaiting, finished, seen entries, counters, watermarks) | File | Open, release (median of 5, range) | 50 delivery states (one batch, worst page) | One send (check, enqueue) | Check of a message copy | Open + states + larger send |
-|---|---|---|---|---|---|---|---|
-| Default caps | 13 091, 3 135, 960, 20 478, 4 096, 65 536, 65 536, 65 536 | 174 931 968 B | 619 ms (617 to 648 ms) | 148 ms (finished records: 26 ms) | 11.0 ms | 0.76 ms | 779 ms |
-| Range maximum of every outbox cap (queued bytes 64 MiB, awaiting total 32 768) | 13 091, 12 350, 4 033, 49 150, 16 384, 65 536, 65 536, 65 536 | 190 320 640 B | 737 ms (734 to 860 ms) | 192 ms (finished records: 65 ms) | 43.0 ms | 13.2 ms | 971 ms |
+| Full profile (every capped family, 64 worst message requests and one accepted account) | Rows (history, queued, pending, awaiting, finished, seen entries, counters, watermarks) | Rows of the requests and the accepted account (contacts, session rows, device notices, heads, lists, seen base keys, correspondents) | File | Open, release (median of 5, range) | 50 delivery states (one batch, worst page) | One send (check, enqueue) | Check of a message copy | Open + states + larger send | Load at start |
+|---|---|---|---|---|---|---|---|---|---|
+| Default caps | 13 091, 3 135, 960, 20 478, 4 096, 65 536, 65 536, 65 536 | 64, 8 128, 64, 64, 65, 4 350, 1 | 228 777 984 B | 746 ms (745 to 747 ms) | 152 ms (finished records: 26 ms) | 11.2 ms (3.5, 7.6) | 3.5 ms | 910 ms | 0.90 |
+| Range maximum of every outbox cap (queued bytes 64 MiB, awaiting total 16 384, total 8 192) | 13 091, 6 207, 1 984, 24 574, 4 096, 65 536, 65 536, 65 536 | 64, 8 128, 64, 64, 65, 4 350, 1 | 231 145 472 B | 764 ms (762 to 766 ms) | 156 ms (finished records: 32 ms) | 24.9 ms (7.0, 17.9) | 6.7 ms | 945 ms | 0.85 |
 
 *Calls after the open.* The call rows are printed and never asserted. The sum rule: the open, plus the delivery states of one
 default history page (50 messages, read with `states_of_copies` in one call, never 50 single reads), taken as the worst page: the

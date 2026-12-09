@@ -127,17 +127,18 @@ pub struct OutboxValues {
     /// Queued copies per peer device address. Default 256, allowed 16 to 1024.
     pub per_device: u32,
     /// Queued copies per account. Default 512, allowed the per-device cap to
-    /// half the total.
+    /// half the total, at most 4096, so that the open of a full profile stays within the
+    /// whole-open threshold (ADR 0028 section 2.10).
     pub per_account: u32,
     /// Queued copies in total. Default 4096, allowed twice the per-account cap
-    /// to 16384.
+    /// to 8192 (the same reason).
     pub total: u32,
     /// Queued bytes in total, counted as stored value lengths of the queued
     /// and pending copies. Default 64 MiB, allowed sixteen of the largest stored copies
     /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 64 MiB, so the open of a full profile
     /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub bytes: u64,
-    /// Terminal records in total. Default 4096, allowed 256 to 16384.
+    /// Terminal records in total. Default 4096, allowed 256 to 4096 (the same reason).
     pub terminal_total: u32,
     /// How long a terminal record is kept. Default 7 days, allowed 1 h to 30
     /// days.
@@ -149,8 +150,8 @@ pub struct OutboxValues {
     /// 4096, allowed the queued cap per account to half the awaiting total.
     pub awaiting_per_account: u32,
     /// Message copies awaiting their acknowledgement in total. Default 16384,
-    /// allowed twice the awaiting cap per account to 32768, so that the open of a full profile
-    /// stays within the whole-open threshold (ADR 0028 section 2.10).
+    /// allowed twice the awaiting cap per account to 16384 (the default), so that the open of a
+    /// full profile stays within the whole-open threshold (ADR 0028 section 2.10).
     pub awaiting_total: u32,
     /// How long a copy a node took waits for its acknowledgement before it is
     /// sealed again (and, after that, before it fails). Default 72 hours,
@@ -328,12 +329,8 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     .check(&values.max_delay, OutboxValue::MaxDelay)?;
     Bounds { min: 10, max: 50 }.check(&values.jitter_percent, OutboxValue::JitterPercent)?;
     Bounds { min: 16, max: 1024 }.check(&values.per_device, OutboxValue::PerDevice)?;
-    Bounds { min: 16, max: 8192 }.check(&values.per_account, OutboxValue::PerAccount)?;
-    Bounds {
-        min: 32,
-        max: 16_384,
-    }
-    .check(&values.total, OutboxValue::Total)?;
+    Bounds { min: 16, max: 4096 }.check(&values.per_account, OutboxValue::PerAccount)?;
+    Bounds { min: 32, max: 8192 }.check(&values.total, OutboxValue::Total)?;
     Bounds {
         min: 16 * MAX_QUEUED_VALUE_BYTES as u64,
         max: 64 * MIB,
@@ -341,7 +338,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     .check(&values.bytes, OutboxValue::Bytes)?;
     Bounds {
         min: 256,
-        max: 16_384,
+        max: 4096,
     }
     .check(&values.terminal_total, OutboxValue::TerminalTotal)?;
     let day_range = Bounds {
@@ -352,17 +349,13 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     day_range.check(&values.max_age, OutboxValue::MaxAge)?;
     // The relations below bound the awaiting cap per account from both sides;
     // the range here is the widest those relations allow.
-    Bounds {
-        min: 16,
-        max: 16_384,
-    }
-    .check(
+    Bounds { min: 16, max: 8192 }.check(
         &values.awaiting_per_account,
         OutboxValue::AwaitingPerAccount,
     )?;
     Bounds {
         min: 32,
-        max: 32_768,
+        max: 16_384,
     }
     .check(&values.awaiting_total, OutboxValue::AwaitingTotal)?;
     Bounds {

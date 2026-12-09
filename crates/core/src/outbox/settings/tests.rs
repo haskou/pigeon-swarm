@@ -128,9 +128,8 @@ fn the_per_account_cap_runs_from_the_per_device_cap_to_half_the_total() {
     assert!(settings(|v| v.per_account = v.total / 2).is_ok());
     assert!(
         settings(|v| {
-            v.per_account = 8192;
-            v.total = 16_384;
-            v.awaiting_per_account = 8192;
+            v.per_account = 4096;
+            v.total = 8192;
         })
         .is_ok()
     );
@@ -139,17 +138,17 @@ fn the_per_account_cap_runs_from_the_per_device_cap_to_half_the_total() {
         out_of_range(OutboxValue::PerAccount)
     );
     assert_eq!(
-        settings(|v| v.per_account = 8193),
+        settings(|v| v.per_account = 4097),
         out_of_range(OutboxValue::PerAccount)
     );
 }
 
 #[test]
-fn the_total_runs_from_twice_the_per_account_cap_to_16384() {
+fn the_total_runs_from_twice_the_per_account_cap_to_8192() {
     assert!(settings(|v| v.total = 2 * v.per_account).is_ok());
-    assert!(settings(|v| v.total = 16_384).is_ok());
+    assert!(settings(|v| v.total = 8192).is_ok());
     assert_eq!(
-        settings(|v| v.total = 16_385),
+        settings(|v| v.total = 8193),
         out_of_range(OutboxValue::Total)
     );
     assert_eq!(settings(|v| v.total = 31), out_of_range(OutboxValue::Total));
@@ -171,15 +170,15 @@ fn the_byte_cap_is_between_sixteen_largest_copies_and_64_mib() {
 }
 
 #[test]
-fn the_terminal_total_is_between_256_and_16384() {
+fn the_terminal_total_is_between_256_and_4096() {
     assert!(settings(|v| v.terminal_total = 256).is_ok());
-    assert!(settings(|v| v.terminal_total = 16_384).is_ok());
+    assert!(settings(|v| v.terminal_total = 4096).is_ok());
     assert_eq!(
         settings(|v| v.terminal_total = 255),
         out_of_range(OutboxValue::TerminalTotal)
     );
     assert_eq!(
-        settings(|v| v.terminal_total = 16_385),
+        settings(|v| v.terminal_total = 4097),
         out_of_range(OutboxValue::TerminalTotal)
     );
 }
@@ -262,7 +261,10 @@ fn the_awaiting_per_account_cap_runs_from_the_queued_per_account_cap_to_half_the
         ))
     );
     assert_eq!(
-        settings(|v| v.awaiting_per_account = v.awaiting_total / 2 + 1),
+        settings(|v| {
+            v.awaiting_total = 8000;
+            v.awaiting_per_account = v.awaiting_total / 2 + 1;
+        }),
         Err(OutboxSettingsError::Relation(
             OutboxRelation::AwaitingPerAccountAboveHalfTotal
         ))
@@ -273,26 +275,26 @@ fn the_awaiting_per_account_cap_runs_from_the_queued_per_account_cap_to_half_the
     );
     assert_eq!(
         settings(|v| {
-            v.awaiting_per_account = 16_385;
-            v.awaiting_total = 32_768;
+            v.awaiting_per_account = 8193;
+            v.awaiting_total = 16_384;
         }),
         out_of_range(OutboxValue::AwaitingPerAccount)
     );
     assert!(
         settings(|v| {
-            v.awaiting_per_account = 16_384;
-            v.awaiting_total = 32_768;
+            v.awaiting_per_account = 8192;
+            v.awaiting_total = 16_384;
         })
         .is_ok()
     );
 }
 
 #[test]
-fn the_awaiting_total_runs_from_twice_the_awaiting_per_account_cap_to_32768() {
+fn the_awaiting_total_runs_from_twice_the_awaiting_per_account_cap_to_16384() {
     assert!(settings(|v| v.awaiting_total = 2 * v.awaiting_per_account).is_ok());
-    assert!(settings(|v| v.awaiting_total = 32_768).is_ok());
+    assert!(settings(|v| v.awaiting_total = 16_384).is_ok());
     assert_eq!(
-        settings(|v| v.awaiting_total = 32_769),
+        settings(|v| v.awaiting_total = 16_385),
         out_of_range(OutboxValue::AwaitingTotal)
     );
     assert_eq!(

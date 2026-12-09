@@ -940,14 +940,13 @@ section 2.6.1), never at the rotation or the stamp: until the wipe a replay to t
 still be refused.
 
 **Cost.** A row is about 110 bytes (name 101, value 1, tag); at the cap of 254 an account holds
-about 28 KB of rows and a list of 10 416 bytes, about 38.6 KB. The share of the open is about 3 us
-per row and about 3 ms per MiB (ADR 0028 section 2.10): 255 rows and 0.037 MiB give about 0.9 ms
-per account at the cap, an estimate from those per-row figures until the whole-open measurement
-includes it. A first message pays one list read and rewrite (at most 10 418 bytes) after its
-decapsulation and decrypt. A repeated first message from a known device replaces its session row
-and keeps its contact, so these rows are its only growth; a first message from a new account
-already stores a contact of kilobytes. Base keys are public (they travel in clear in the
-message); a row names nothing secret and is not logged.
+about 28 KB of rows and a list of 10 416 bytes, about 38.6 KB. One accepted account at the cap
+adds 0.333 ms to the open (the median of 5 opens of a profile holding only it, minus the empty
+profile; ADR 0028 section 2.10), under the ceiling of 10 ms. A first message pays one list read
+and rewrite (at most 10 418 bytes) after its decapsulation and decrypt. A repeated first message
+from a known device replaces its session row and keeps its contact, so these rows are its only
+growth; a first message from a new account already stores a contact of kilobytes. Base keys are
+public (they travel in clear in the message); a row names nothing secret and is not logged.
 
 #### 2.6.3 Module notes: the prekeys, the device bundle, the device join and the directory forms of `crates/crypto` and `crates/proto`
 

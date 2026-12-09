@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cost of opening a profile whose capped families are all full (ADR 0028 section 2.10,
 //! "Cost of the whole open"): the chat history, the outbox (queued, pending, awaiting and
-//! finished records) and the seen message ids with their counters, total, watermarks and floor.
-//! `Database::open` reads and checks every row (ADR 0002 section 2.12), so the unlock time is the
-//! sum of the families. Every family is filled through the public writers of `pigeon-store`,
-//! once at the default outbox caps and once at the range maximum of each cap, the file is
-//! reopened five times, and the median of the opens is printed with the time of one batched read
-//! of the delivery states of the worst page of 50 messages (the newest, whose copies are the
-//! largest queued ones), of one send and of the check of a message copy at the
-//! filled caps. Printed, never asserted (a wall
-//! clock is not a test oracle). Each test fills for about 40 minutes, so it runs by hand with the
-//! profile files in memory (`TMPDIR` on a tmpfs, where a commit costs no sync); the command is in
-//! ADR 0028 section 2.10. The asserts are on what the fill built.
+//! finished records), the seen message ids with their counters, total, watermarks and floor,
+//! and the message requests of strangers with the one accepted account that holds the most seen
+//! base keys. `Database::open` reads and checks every row (ADR 0002 section 2.12), so the unlock
+//! time is the sum of the families. Every family is filled through the public writers of
+//! `pigeon-store`, once at the default outbox caps and once at the range maximum of each cap, the
+//! file is reopened five times, and the median of the opens is printed with the time of one
+//! batched read of the delivery states of the worst page of 50 messages (the newest, whose copies
+//! are the largest queued ones), of one send and of the check of a message copy at the filled
+//! caps. Printed, never asserted (a wall clock is not a test oracle). Each test fills for about
+//! 40 minutes, so it runs by hand with the profile files in memory (`TMPDIR` on a tmpfs, where a
+//! commit costs no sync); the command is in ADR 0028 section 2.10. The asserts are on what the
+//! fill built.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::{Duration, Instant};
 
+use pigeon_core::base_key_list::{
+    ACCOUNT_BASE_KEY_CAP, AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room,
+};
 use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::message_requests::{AccountBytes, REQUEST_CAP, SESSION_BYTES_BOUND};
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::{OutboxSettings, OutboxValues};
 use pigeon_core::outbox::state::{Admission, Trigger};
@@ -26,19 +31,34 @@ use pigeon_core::seen_messages::watermark::WATERMARK_CAP;
 use pigeon_core::seen_messages::{EXPIRY, TOTAL_CAP};
 use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::session::record::SessionRecordAddress;
-use pigeon_proto::identity_records::MAX_NETWORK_ID_BYTES;
+use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordStore as _};
+use pigeon_crypto::session::seen_base_key::SeenBaseKey;
+use pigeon_proto::identity_records::{
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, MAX_NETWORK_ID_BYTES,
+};
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+use pigeon_store::contacts::{
+    ContactRecord, KeyAddedAt, MAX_ALLOWED_PAIRS, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES,
+    ReloadPair, SignedRecord,
+};
 use pigeon_store::database::{Database, Transaction};
-use pigeon_store::error::{HistoryError, StoreError};
+use pigeon_store::error::{HistoryError, SessionError, StoreError};
 use pigeon_store::history;
+use pigeon_store::message_requests::{RequestHead, write_head_in};
 use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, check_room, enqueue_in, finish_in, keep_pending_in,
     states_of_copies,
 };
+use pigeon_store::seen_base_keys::{BaseKeyEntry, ENTRY_LEN, insert_listed_in, read_list_in};
 use pigeon_store::seen_messages::{Insert, OwedAck, insert_owed_in, sweep};
+use pigeon_store::sessions::{SessionRows, account_bytes_in};
+use pigeon_store::{contact_device_notices, contacts, correspondents};
 
 use crate::shared::{Profile, remote_device};
 
@@ -120,12 +140,12 @@ fn settings_with(change: impl FnOnce(&mut OutboxValues)) -> OutboxSettings {
 fn range_maxima() -> OutboxSettings {
     settings_with(|values| {
         values.per_device = 1024;
-        values.per_account = 8192;
-        values.total = 16_384;
+        values.per_account = 4096;
+        values.total = 8192;
         values.bytes = 64 * 1024 * 1024;
-        values.terminal_total = 16_384;
-        values.awaiting_per_account = 16_384;
-        values.awaiting_total = 32_768;
+        values.terminal_total = 4096;
+        values.awaiting_per_account = 8192;
+        values.awaiting_total = 16_384;
     })
 }
 
@@ -594,8 +614,12 @@ fn rows_of_families(database: &Database) -> String {
         ("seen entries", "seen-message.v1.o."),
         ("seen counters", "seen-message.v1.n."),
         ("watermarks", "seen-message.v1.w."),
+        ("correspondents", "correspondent.v1."),
     ]
+    .into_iter()
+    .chain(REQUEST_FAMILIES)
     .map(|(family, prefix)| format!("{family} {}", count(database, prefix)))
+    .collect::<Vec<_>>()
     .join(", ")
 }
 
@@ -650,8 +674,343 @@ fn measure(label: &str, profile: &mut Profile, outbox: &mut Outbox) {
     );
 }
 
-/// A profile with the history and the seen message ids full, and the outbox full to `settings`;
-/// prints the open of the first two alone and the open of the whole, then the calls and the send.
+/// The families of one message request, each with the prefix of its record names (ADR 0014
+/// section 2.6.2, ADR 0021 section 2.7): the contact, the session rows of its devices, its
+/// device notices, its head, its list of seen base keys and the rows that list names.
+const REQUEST_FAMILIES: [(&str, &str); 6] = [
+    ("contact", "contact.v1."),
+    ("session rows", "session.v1."),
+    ("device notices", "contact.device_notices.v1."),
+    ("head", "message-request.v1.a."),
+    ("base key list", "seen-base-key.list.v1."),
+    ("seen base keys", "seen-base-key.v1."),
+];
+
+/// The variable that sets how many worst requests a fill holds; unset, the cap of the profile
+/// (`REQUEST_CAP`). The candidates of the count are measured one after the other with it.
+const REQUESTS_VARIABLE: &str = "OPEN_COST_REQUESTS";
+
+/// The open and the sum of the default fill without any request, in milliseconds, from which the
+/// delta test predicts the open and the sum at each candidate count. The values are the
+/// default row of ADR 0028 section 2.10 before the requests; a run of the default fill with
+/// `OPEN_COST_REQUESTS=0` prints new ones, which these variables replace.
+const BASELINE_OPEN_VARIABLE: &str = "OPEN_COST_BASELINE_OPEN_MS";
+const BASELINE_SUM_VARIABLE: &str = "OPEN_COST_BASELINE_SUM_MS";
+const BASELINE_OPEN_MS: f64 = 619.0;
+const BASELINE_SUM_MS: f64 = 779.0;
+
+/// The counts of requests that the profile may hold, the largest first (ADR 0028 section 2.10).
+const CANDIDATES: [u32; 5] = [1024, 512, 256, 128, 64];
+
+/// The requests of the profile that the delta test measures against the empty profile.
+const DELTA_REQUESTS: u32 = 64;
+
+/// The most the open of one accepted account at `ACCOUNT_BASE_KEY_CAP` may add, in milliseconds:
+/// 1 % of the threshold (ADR 0028 section 2.10).
+const ACCEPTED_CEILING_MS: f64 = 10.0;
+
+/// The threshold of the open and of the sum, in milliseconds (ADR 0028 section 2.10).
+const THRESHOLD_MS: f64 = 1000.0;
+
+/// The seed prefixes of the accounts of the requests; the seen message ids use `a` and the
+/// outbox `o`. The accepted account is `ACCEPTED_ACCOUNT_NUMBER` of the seen-message accounts.
+const REQUEST_SEED_PREFIX: u8 = b'r';
+const ACCEPTED_ACCOUNT_NUMBER: u32 = 1 << 30;
+
+/// The first number of the seen base keys of the accepted account, above every key of a request.
+const ACCEPTED_FIRST_KEY: u32 = 1 << 24;
+
+/// The prekey pair every listed base key carries.
+const PREKEY_PAIR: (u32, u32) = (1, 1);
+
+/// A number from the environment variable `name`, `None` when it is unset.
+fn env_number<T: std::str::FromStr>(name: &str) -> Option<T> {
+    let text = std::env::var(name).ok()?;
+    Some(text.parse().map_err(|_| name).expect("a number"))
+}
+
+/// How many worst requests a fill holds.
+fn requests_in_fill() -> usize {
+    env_number(REQUESTS_VARIABLE).unwrap_or(REQUEST_CAP)
+}
+
+/// The device keys that every worst request reuses: two accounts may hold the same key, and one
+/// record or list never holds a key twice. `MAX_DEVICE_ENTRIES + 1` keys make the entries of a
+/// contact record at its cap and one more for the notice that outgrows it.
+struct SharedKeys(Vec<DeviceAuthPublicKey>);
+
+impl SharedKeys {
+    fn new() -> Self {
+        Self(
+            (0..=MAX_DEVICE_ENTRIES)
+                .map(|_| mothers::device_auth_public_key())
+                .collect(),
+        )
+    }
+
+    /// The keys at `range`, each under the id `index % MAX_DEVICE_ID + 1`, so the first
+    /// `MAX_DEVICE_ID` indices hold distinct ids.
+    fn pairs(&self, range: std::ops::Range<usize>) -> Vec<ReloadPair> {
+        range
+            .map(|index| {
+                let id = u8::try_from(index % usize::from(MAX_DEVICE_ID)).unwrap() + 1;
+                (DeviceId::new(id).unwrap(), self.0[index])
+            })
+            .collect()
+    }
+}
+
+/// An account with a real identity, its pin and one device for each device id.
+struct Stranger {
+    id: AccountId,
+    pin: IdentityPqPublicKey,
+    devices: Vec<RemoteDevice>,
+}
+
+impl Stranger {
+    /// The account of seed number `number`, whose device list names the first `MAX_DEVICE_ID`
+    /// keys of `keys`, one for each device id.
+    fn new(number: u32, keys: &SharedKeys) -> Self {
+        let seed = Seed::from_provisioning(&seed_bytes(REQUEST_SEED_PREFIX, number)).unwrap();
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        let mut set = DeviceSet::new();
+        for (device_id, key) in keys.pairs(0..usize::from(MAX_DEVICE_ID)) {
+            set.add(device_id, key).unwrap();
+        }
+        let list = signer.device_list(1, &set, &[]).unwrap();
+        let verified = VerifiedDeviceList::verify(&list, signer.keys(), None).unwrap();
+        Self {
+            id: *signer.keys().account_id(),
+            pin: signer.keys().identity_pq_public_key().clone(),
+            devices: (1..=MAX_DEVICE_ID)
+                .map(|id| verified.active_device(DeviceId::new(id).unwrap()).unwrap())
+                .collect(),
+        }
+    }
+}
+
+/// A signed record of `byte` at the size cap.
+fn signed_at_cap(byte: u8) -> SignedRecord {
+    SignedRecord::new(1, vec![byte; MAX_SIGNED_RECORD_BYTES]).unwrap()
+}
+
+/// The contact record at the codec maximum: both signed records at their cap, the entries of the
+/// record at `MAX_DEVICE_ENTRIES` in all (the reload guard with its allowed pairs at their cap,
+/// the rest revoked keys), each with its `added_at`.
+fn worst_contact(stranger: &Stranger, keys: &SharedKeys) -> ContactRecord {
+    let allowed = keys.pairs(0..MAX_ALLOWED_PAIRS);
+    let revoked = keys.pairs(MAX_ALLOWED_PAIRS..MAX_DEVICE_ENTRIES);
+    let held: Vec<KeyAddedAt> = allowed
+        .iter()
+        .chain(&revoked)
+        .map(|(_, key)| (*key, 1))
+        .collect();
+    ContactRecord::new(stranger.pin.clone(), signed_at_cap(1), signed_at_cap(2))
+        .with_revoked_keys(revoked)
+        .unwrap()
+        .with_reload_guard(allowed, Vec::new())
+        .unwrap()
+        .with_checkpoint(0, 0, held)
+        .unwrap()
+}
+
+/// A contact record that holds `revoked` and nothing else, for the notices raised against it.
+fn contact_revoking(stranger: &Stranger, revoked: Vec<ReloadPair>) -> ContactRecord {
+    let small = || SignedRecord::new(1, vec![1]).unwrap();
+    ContactRecord::new(stranger.pin.clone(), small(), small())
+        .with_revoked_keys(revoked)
+        .unwrap()
+}
+
+/// Raises the notices of a contact at their maximum: one for each of `MAX_REVOKED_KEYS` revoked
+/// keys, then one more revoked key whose arrival folds the oldest into the aggregate, so the
+/// record holds `MAX_REVOKED_KEYS` device notices and the aggregate.
+fn raise_worst_notices(
+    transaction: &Transaction<'_>,
+    stranger: &Stranger,
+    keys: &SharedKeys,
+) -> Result<(), StoreError> {
+    let first = keys.pairs(0..MAX_REVOKED_KEYS);
+    let record = contact_revoking(stranger, first.clone());
+    contact_device_notices::raise_in(transaction, &stranger.id, &record, &first, NOW)?;
+    let last = keys.pairs(MAX_REVOKED_KEYS..MAX_REVOKED_KEYS + 1);
+    let shifted = contact_revoking(stranger, keys.pairs(1..MAX_REVOKED_KEYS + 1));
+    contact_device_notices::raise_in(transaction, &stranger.id, &shifted, &last, NOW)?;
+    Ok(())
+}
+
+/// Writes one session row for each device, `SESSION_BYTES_BOUND` bytes in all.
+fn write_session_rows(
+    transaction: &Transaction<'_>,
+    devices: &[RemoteDevice],
+) -> Result<(), StoreError> {
+    let total = usize::try_from(SESSION_BYTES_BOUND).unwrap();
+    let (each, longer) = (total / devices.len(), total % devices.len());
+    let mut rows = SessionRows::new(transaction);
+    for (index, device) in devices.iter().enumerate() {
+        let address = SessionRecordAddress::of(device).unwrap();
+        rows.write_record(&address, &vec![0x5A; each + usize::from(index < longer)])
+            .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;
+    }
+    Ok(())
+}
+
+/// Lists `count` seen base keys under `account`, numbers `first_number` upwards, each through the
+/// room verdict and the writer of the list, as the commit of a first message does.
+fn list_base_keys(
+    transaction: &Transaction<'_>,
+    account: &AccountBytes,
+    first_number: u32,
+    count: usize,
+) -> Result<(), StoreError> {
+    for number in first_number..first_number + u32::try_from(count).unwrap() {
+        let key = SeenBaseKey::for_tests(PREKEY_PAIR.0, PREKEY_PAIR.1, number).unwrap();
+        let read = read_list_in(transaction, account, AccountBaseKeyCap::FULL)?;
+        let room = base_key_room(AccountBaseKeyCap::FULL, read).expect("room for one more key");
+        insert_listed_in(transaction, room, &BaseKeyEntry::of(&key))?;
+    }
+    Ok(())
+}
+
+/// The worst message request of `stranger`, request number `number`: the contact record at the
+/// codec maximum, session rows of `SESSION_BYTES_BOUND` bytes over every device id, the device
+/// notices at their maximum, the head and a list of `REQUEST_BASE_KEY_CAP` seen base keys with
+/// their rows, all in one transaction through the writers of `pigeon-store`.
+fn write_worst_request(
+    transaction: &Transaction<'_>,
+    stranger: &Stranger,
+    keys: &SharedKeys,
+    number: u32,
+) -> Result<(), StoreError> {
+    let account = *stranger.id.as_bytes();
+    contacts::replace_in(
+        transaction,
+        &stranger.id,
+        None,
+        &worst_contact(stranger, keys),
+    )?;
+    let first_seen = NOW + u64::from(number);
+    write_head_in(transaction, &account, &RequestHead::new(first_seen, false))?;
+    write_session_rows(transaction, &stranger.devices)?;
+    assert_eq!(
+        account_bytes_in(transaction, &stranger.id)?,
+        SESSION_BYTES_BOUND
+    );
+    raise_worst_notices(transaction, stranger, keys)?;
+    let first_key = number * u32::try_from(REQUEST_BASE_KEY_CAP).unwrap();
+    list_base_keys(transaction, &account, first_key, REQUEST_BASE_KEY_CAP)
+}
+
+/// Fills `requests` worst message requests, each from an account of its own.
+fn fill_requests(database: &Database, requests: usize, keys: &SharedKeys) {
+    let started = Instant::now();
+    for number in 0..u32::try_from(requests).unwrap() {
+        let stranger = Stranger::new(number, keys);
+        database
+            .transaction(|transaction| write_worst_request(transaction, &stranger, keys, number))
+            .unwrap();
+        if (number + 1) % 128 == 0 {
+            println!(
+                "requests: {} of {requests} at {:?}",
+                number + 1,
+                started.elapsed()
+            );
+        }
+    }
+    println!("requests: {requests} filled in {:?}", started.elapsed());
+}
+
+/// Fills one accepted account at its cap of seen base keys: its correspondent record and a list
+/// of `ACCOUNT_BASE_KEY_CAP` entries with their rows.
+fn fill_accepted(database: &Database) {
+    let pq_hash = *mothers::account_keys_a().unwrap().pq_key_hash();
+    let account = account_number(ACCEPTED_ACCOUNT_NUMBER, &pq_hash);
+    database
+        .transaction(|transaction| {
+            correspondents::add_in(transaction, &account)?;
+            list_base_keys(
+                transaction,
+                account.as_bytes(),
+                ACCEPTED_FIRST_KEY,
+                ACCOUNT_BASE_KEY_CAP,
+            )
+        })
+        .unwrap();
+}
+
+/// What `requests` requests and one accepted account leave in the profile.
+fn assert_request_rows(database: &Database, requests: usize) {
+    let base_keys = requests * REQUEST_BASE_KEY_CAP + ACCOUNT_BASE_KEY_CAP;
+    for (prefix, rows) in [
+        ("contact.v1.", requests),
+        ("session.v1.", requests * usize::from(MAX_DEVICE_ID)),
+        ("contact.device_notices.v1.", requests),
+        ("message-request.v1.a.", requests),
+        ("seen-base-key.list.v1.", requests + 1),
+        ("seen-base-key.v1.", base_keys),
+        ("correspondent.v1.", 1),
+    ] {
+        assert_eq!(count(database, prefix), rows, "{prefix}");
+    }
+}
+
+/// Prints the bytes one worst request stores (`W`): for each family the rows, the bytes of their
+/// names and the bytes of their values, a profile that holds that one request alone.
+fn print_worst_request(database: &Database) {
+    let mut total = 0;
+    for (family, prefix) in REQUEST_FAMILIES {
+        let names = database.names_with_prefix(prefix).unwrap();
+        let name_bytes: usize = names.iter().map(String::len).sum();
+        let value_bytes: usize = names
+            .iter()
+            .map(|name| database.get(name).unwrap().unwrap().len())
+            .sum();
+        println!(
+            "W: {family}: {} rows, names {name_bytes} bytes, values {value_bytes} bytes, first row {}",
+            names.len(),
+            names[0]
+        );
+        total += name_bytes + value_bytes;
+    }
+    println!("W: one worst request stores {total} bytes in names and values");
+}
+
+fn millis(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1_000.0
+}
+
+/// Prints, for each candidate count, the open and the sum predicted from the default fill plus
+/// that count times `per_request_ms`, and the candidate to measure first: the smallest one
+/// predicted over the threshold (`CANDIDATES[0]` when none is), so a prediction wrong by a factor
+/// 2 never costs a larger count that passes; each larger candidate is skipped.
+fn print_predictions(per_request_ms: f64) {
+    let open = env_number(BASELINE_OPEN_VARIABLE).unwrap_or(BASELINE_OPEN_MS);
+    let sum = env_number(BASELINE_SUM_VARIABLE).unwrap_or(BASELINE_SUM_MS);
+    println!("predictions from the default fill: open {open} ms, sum {sum} ms");
+    let predicted = |candidate: u32| {
+        let added = f64::from(candidate) * per_request_ms;
+        (open + added, sum + added)
+    };
+    for candidate in CANDIDATES {
+        let (open, sum) = predicted(candidate);
+        println!("candidate {candidate}: predicted open {open:.0} ms, predicted sum {sum:.0} ms");
+    }
+    let start = CANDIDATES
+        .iter()
+        .rev()
+        .find(|candidate| {
+            let (open, sum) = predicted(**candidate);
+            open > THRESHOLD_MS || sum > THRESHOLD_MS
+        })
+        .unwrap_or(&CANDIDATES[0]);
+    println!("measure from candidate {start}; every larger candidate is skipped");
+}
+
+/// A profile with the history and the seen message ids full, the message requests
+/// (`requests_in_fill`) and one accepted account at its cap added, and the outbox full to
+/// `settings`; prints the open of the history and the seen ids alone, with the requests, and of
+/// the whole, then the calls and the send.
 fn measure_full_profile(label: &str, settings: OutboxSettings) {
     let total = Instant::now();
     let mut profile = Profile::new();
@@ -663,11 +1022,57 @@ fn measure_full_profile(label: &str, settings: OutboxSettings) {
         "{label}: open of the history and the seen ids alone, median {:?}",
         alone[REOPENS / 2]
     );
+    let requests = requests_in_fill();
+    fill_requests(&profile.database, requests, &SharedKeys::new());
+    fill_accepted(&profile.database);
+    assert_request_rows(&profile.database, requests);
+    let with_requests = timed_opens(&mut profile);
+    println!(
+        "{label}: open with {requests} worst message requests and one accepted account added, \
+         median {:?}",
+        with_requests[REOPENS / 2]
+    );
     let mut outbox = Outbox::new(settings, 0);
     outbox.fill(&profile.database);
     outbox.next_id = 1 << 40;
     measure(label, &mut profile, &mut outbox);
     println!("{label}: total {:?}", total.elapsed());
+}
+
+/// The bytes of the value of record `name`.
+fn value_len(database: &Database, name: &str) -> usize {
+    database.get(name).unwrap().unwrap().len()
+}
+
+#[test]
+fn the_fill_stores_worst_requests_and_an_accepted_account_through_the_writers() {
+    let keys = SharedKeys::new();
+    let profile = Profile::new();
+    fill_requests(&profile.database, 2, &keys);
+    fill_accepted(&profile.database);
+
+    assert_request_rows(&profile.database, 2);
+    let database = &profile.database;
+    for name in database.names_with_prefix("contact.v1.").unwrap() {
+        let entries = MAX_DEVICE_ENTRIES * (1 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 8);
+        assert!(value_len(database, &name) > 2 * MAX_SIGNED_RECORD_BYTES + entries);
+    }
+    let mut lists: Vec<usize> = database
+        .names_with_prefix("seen-base-key.list.v1.")
+        .unwrap()
+        .iter()
+        .map(|name| value_len(database, name))
+        .collect();
+    lists.sort_unstable();
+    let list_len = |entries: usize| 2 + entries * ENTRY_LEN;
+    assert_eq!(
+        lists,
+        [
+            list_len(REQUEST_BASE_KEY_CAP),
+            list_len(REQUEST_BASE_KEY_CAP),
+            list_len(ACCOUNT_BASE_KEY_CAP)
+        ]
+    );
 }
 
 #[test]
@@ -680,4 +1085,41 @@ fn measure_the_open_of_a_full_profile_at_the_default_caps() {
 #[ignore = "measurement of the open time of a full profile, run by hand in the release profile"]
 fn measure_the_open_of_a_full_profile_at_the_range_maximum_of_every_cap() {
     measure_full_profile("range maximum of every outbox cap", range_maxima());
+}
+
+#[test]
+#[ignore = "measurement of the open time per message request, run by hand in the release profile"]
+fn measure_the_open_cost_of_a_message_request_and_of_an_accepted_account() {
+    let keys = SharedKeys::new();
+    let one = Profile::new();
+    fill_requests(&one.database, 1, &keys);
+    print_worst_request(&one.database);
+
+    let empty = timed_opens(&mut Profile::new());
+    let mut with_requests = Profile::new();
+    let requests = usize::try_from(DELTA_REQUESTS).unwrap();
+    fill_requests(&with_requests.database, requests, &keys);
+    let opens = timed_opens(&mut with_requests);
+    let mut with_accepted = Profile::new();
+    fill_accepted(&with_accepted.database);
+    let accepted = timed_opens(&mut with_accepted);
+
+    let median = |opens: &[Duration]| millis(opens[REOPENS / 2]);
+    let per_request_ms = (median(&opens) - median(&empty)) / f64::from(DELTA_REQUESTS);
+    println!(
+        "delta: opens of the empty profile {empty:?}; with {DELTA_REQUESTS} requests {opens:?}; \
+         with one accepted account at {ACCOUNT_BASE_KEY_CAP} base keys {accepted:?}"
+    );
+    println!("delta: per request {per_request_ms:.3} ms");
+    let accepted_ms = median(&accepted) - median(&empty);
+    let verdict = if accepted_ms > ACCEPTED_CEILING_MS {
+        "OVER the ceiling"
+    } else {
+        "within the ceiling"
+    };
+    println!(
+        "delta: one accepted account at {ACCOUNT_BASE_KEY_CAP} base keys {accepted_ms:.3} ms \
+         ({verdict} of {ACCEPTED_CEILING_MS} ms)"
+    );
+    print_predictions(per_request_ms);
 }

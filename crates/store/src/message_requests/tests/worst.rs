@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The most bytes one request can hold (`W`), computed from the constants and the codecs and not
-//! typed: the open of a profile reads them all, so the count of requests is sized with it.
+//! typed: the open of a profile reads them all, so the count of requests is sized with it. The
+//! figure here is the stored values plus the names of the seen base key rows; the whole-open
+//! measurement prints the same request with the names of every row.
 
 use pigeon_core::base_key_list::REQUEST_BASE_KEY_CAP;
 use pigeon_core::message_requests::SESSION_BYTES_BOUND;
-use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
+use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES};
 
 use super::fixtures::{Stranger, entries, plant_request, revoked_key};
 use crate::contacts;
-use crate::contacts::{
-    ContactRecord, MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES,
-    SignedRecord,
-};
+use crate::contacts::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::message_requests::HEAD_LEN;
 use crate::seen_base_keys::ENTRY_LEN;
 use crate::test_fixture::Profile;
@@ -29,9 +28,10 @@ fn contact_with(stranger: &Stranger, doc: usize, list: usize) -> ContactRecord {
     )
 }
 
-/// The bytes of the largest contact record: the header, the pin and both signed records at their
-/// cap, measured from what the codec stores, plus one stored entry for every revoked key and
-/// every pair of the reload guard, the entry measured as the difference of two stored records.
+/// The bytes of the largest contact record: the header, the pin, both signed records at their cap
+/// and a reload guard, measured from what the codec stores, plus one stored entry for each of the
+/// `MAX_DEVICE_ENTRIES` keys a record holds (revoked keys and guard pairs together), the entry
+/// measured as the difference of two stored records.
 fn largest_contact_bytes() -> usize {
     let stranger = Stranger::new(1);
     let name = format!("contact.v1.{}", stranger.digits());
@@ -40,7 +40,11 @@ fn largest_contact_bytes() -> usize {
         contacts::replace(&profile.database, &stranger.account, None, record).unwrap();
         stored_len(&profile, &name)
     };
-    let capped = || contact_with(&stranger, MAX_SIGNED_RECORD_BYTES, MAX_SIGNED_RECORD_BYTES);
+    let capped = || {
+        contact_with(&stranger, MAX_SIGNED_RECORD_BYTES, MAX_SIGNED_RECORD_BYTES)
+            .with_reload_guard(Vec::new(), Vec::new())
+            .unwrap()
+    };
     let bare = stored(&capped());
     let key = revoked_key(1);
     let revoked = capped()
@@ -50,14 +54,15 @@ fn largest_contact_bytes() -> usize {
         .unwrap();
     let entry_len = stored(&revoked) - bare;
     assert!(entry_len > DEVICE_AUTH_PUBLIC_KEY_BYTES, "{entry_len}");
-    bare + entry_len * (MAX_REVOKED_KEYS + MAX_PINNED_PAIRS + MAX_ALLOWED_PAIRS)
+    bare + entry_len * MAX_DEVICE_ENTRIES
 }
 
 #[test]
 fn the_worst_request_is_computed_from_the_constants_and_the_codecs() {
     let largest_contact = largest_contact_bytes();
     let notice_entry = 1 + 1 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 8;
-    let notices = 1 + 2 + (MAX_REVOKED_KEYS + 1) * notice_entry;
+    let aggregate_entry = 1 + 4 + 8;
+    let notices = 1 + 2 + MAX_REVOKED_KEYS * notice_entry + aggregate_entry;
     let head_and_list = HEAD_LEN + 2 + REQUEST_BASE_KEY_CAP * ENTRY_LEN;
 
     let profile = Profile::new();
@@ -76,9 +81,6 @@ fn the_worst_request_is_computed_from_the_constants_and_the_codecs() {
         + notices
         + head_and_list
         + seen;
-    assert!(
-        (480_000..640_000).contains(&worst),
-        "W is about 540 KB: {worst}"
-    );
+    assert_eq!(worst, 492_039, "W without the names of the other rows");
     assert!(largest_contact > 2 * MAX_SIGNED_RECORD_BYTES);
 }

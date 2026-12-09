@@ -11,8 +11,9 @@ use libsignal_protocol::{message_encrypt, process_prekey_bundle};
 
 use super::message::SignalCiphertext;
 use super::session_store::{GuardedSessionStore, RecordGate, SignalAddress};
+use super::signal_error::map_protocol_error;
 use super::store::LocalIdentityStore;
-use crate::error::{CryptoError, map_protocol_error};
+use crate::error::CryptoError;
 use crate::prekeys::PublicBundle;
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
@@ -37,7 +38,7 @@ pub(crate) fn start_from_bundle<G: RecordGate>(
         local,
         sessions,
         identity,
-        &bundle.bundle,
+        &bundle.bundle.0,
         now,
         &mut AbortingRng,
     ))?

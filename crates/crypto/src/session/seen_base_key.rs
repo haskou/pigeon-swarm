@@ -134,11 +134,11 @@ pub(super) fn checked_kyber_pre_keys<'a>(
         marked: None,
         refusal: None,
     };
-    let records = prekeys
-        .held_static_pairs()
-        .map(|(_, kyber)| Ok((kyber.id(), kyber.to_record()?)))
-        .collect::<Result<Vec<_>, CryptoError>>()?;
-    Ok(HeldKyberPreKeys::new(records, check))
+    let mut store = HeldKyberPreKeys::new(check);
+    for (_, kyber) in prekeys.held_static_pairs() {
+        kyber.hold_in(&mut store)?;
+    }
+    Ok(store)
 }
 
 /// The seen-base-key check of one open. After libsignal returns,

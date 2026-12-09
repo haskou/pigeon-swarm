@@ -28,8 +28,8 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-/// The file list of the key adapter digest (`keys_digest`) and of the session
-/// boundary check (`keys_boundary_session`), loaded once for both.
+/// The file list of the key adapter digest (`keys_digest`) and of the adapter
+/// boundary check (`keys_boundary`), loaded once for both.
 #[path = "../keys_inputs/mod.rs"]
 mod keys_inputs;
 
@@ -86,7 +86,7 @@ mod identity_records_merge;
 mod identity_vectors;
 mod intro_queue_key_vectors;
 mod kdf_test_cost;
-mod keys_boundary_session;
+mod keys_boundary;
 mod keys_digest;
 mod linking_bundle;
 mod linking_bundle_vectors;

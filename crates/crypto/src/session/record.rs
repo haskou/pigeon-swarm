@@ -116,7 +116,7 @@ impl SessionRecordAddress {
     /// [`CryptoError::InvalidDeviceId`] for a device id libsignal refuses.
     pub fn of(device: &RemoteDevice) -> Result<Self, CryptoError> {
         let address = device_address(device.account_id(), device.key(), device.device_id())?;
-        Ok(Self::of_signal_address(&address.into()))
+        Ok(Self::of_signal_address(&address))
     }
 
     /// The text a store keeps as the primary key.

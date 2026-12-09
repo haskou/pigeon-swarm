@@ -19,7 +19,6 @@ use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::session_store::SignalAddress;
 use crate::registration_id::RegistrationId;
 
 impl Session {
@@ -136,15 +135,11 @@ impl Session {
         one_time_prekey: Option<&OneTimePrekey>,
     ) -> Result<(), CryptoError> {
         let own_account = own_account(own, own_keys)?;
-        if SignalAddress::from(protocol_address(&own_account, own_device_id)?) != self.local {
+        if protocol_address(&own_account, own_device_id)? != self.local {
             return Err(CryptoError::InvalidDeviceId);
         }
         if bundle.device() != remote
-            || SignalAddress::from(device_address(
-                remote.account_id(),
-                remote.key(),
-                remote.device_id(),
-            )?) != self.remote
+            || device_address(remote.account_id(), remote.key(), remote.device_id())? != self.remote
         {
             return Err(CryptoError::InvalidBundle);
         }

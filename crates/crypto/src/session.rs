@@ -23,15 +23,16 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 use crate::address::device_address;
 use crate::clock::Clock;
-use crate::error::{CryptoError, map_protocol_error};
+use crate::error::CryptoError;
 use crate::framing;
 #[cfg(test)]
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::message::{SignalPreKeyMessage, starts_session as is_session_starting};
+use crate::keys::message::SignalPreKeyMessage;
 use crate::keys::session_cipher;
 use crate::keys::session_store::{
     SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
 };
+use crate::keys::signal_error::map_protocol_error;
 use crate::keys::store::LocalIdentityStore;
 use crate::ready::run_ready;
 #[cfg(test)]
@@ -159,15 +160,15 @@ impl Session {
         }
         self.refuse_unless_sealable()?;
         let now = self.clock.now();
-        session_cipher::encrypt(
+        let sealed = session_cipher::encrypt(
             plaintext,
             &self.remote,
             &self.local,
             &mut self.sessions,
             &mut self.identity,
             now,
-        )?
-        .frame()
+        )?;
+        framing::frame(&sealed)
     }
 
     /// Decrypts a framed ciphertext from the remote device.
@@ -196,7 +197,7 @@ impl Session {
             return Err(CryptoError::MessageTooLarge);
         }
         let message = framing::unframe(ciphertext)?;
-        Self::refuse_unbound_prekey(is_session_starting(&message))?;
+        Self::refuse_unbound_prekey(message.starts_session())?;
         run_ready(decrypt_wrapped(&message, self, KyberPreKeys::Own))?
             .map_err(|error| map_protocol_error(&error))
     }
@@ -219,7 +220,7 @@ pub fn starts_session(ciphertext: &[u8]) -> Result<bool, CryptoError> {
     if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
         return Err(CryptoError::MessageTooLarge);
     }
-    Ok(is_session_starting(&framing::unframe(ciphertext)?))
+    Ok(framing::unframe(ciphertext)?.starts_session())
 }
 
 /// The one-time prekey id a first message names, read without decrypting.

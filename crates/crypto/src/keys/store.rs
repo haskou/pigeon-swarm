@@ -249,9 +249,7 @@ mod tests {
 
     /// Device 1 of `account`, under the device form.
     fn address_of(account: &AccountId) -> SignalAddress {
-        device_address(account, &device_key(), DeviceId::new(1).expect("valid"))
-            .map(SignalAddress::from)
-            .expect("ok")
+        device_address(account, &device_key(), DeviceId::new(1).expect("valid")).expect("ok")
     }
 
     /// A store of account A whose session is with B's device, expecting B's key.
@@ -293,9 +291,7 @@ mod tests {
     /// an address the store expects no key for, which trusts nothing.
     #[test]
     fn the_expected_key_of_an_address_is_the_one_key_trusted_there() {
-        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid"))
-            .map(SignalAddress::from)
-            .expect("ok");
+        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid")).expect("ok");
         let mut store = LocalIdentityStore::new(
             identity_for(&seed_a()),
             7,
@@ -373,9 +369,7 @@ mod tests {
         let mut copy = LocalIdentityStore::new(
             identity_for(&seed_a()),
             7,
-            protocol_address(&account_a(), DeviceId::new(2).expect("valid"))
-                .map(SignalAddress::from)
-                .expect("ok"),
+            protocol_address(&account_a(), DeviceId::new(2).expect("valid")).expect("ok"),
             public_key(&seed_a()),
         );
         assert_eq!(
@@ -388,9 +382,7 @@ mod tests {
     #[test]
     fn moving_an_expected_identity_to_an_address_of_the_same_account_carries_it() {
         let mut store = store_expecting_b();
-        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid"))
-            .map(SignalAddress::from)
-            .expect("ok");
+        let from = protocol_address(&account_b(), DeviceId::new(1).expect("valid")).expect("ok");
         let mut account_only = LocalIdentityStore::new(
             identity_for(&seed_a()),
             7,

@@ -181,7 +181,7 @@ fn of_session_record_error(error: SessionRecordError) -> Refusal {
 
 /// The class of the error of the cryptographic layer. `Internal` is permanent
 /// on purpose: `pigeon-crypto` maps every libsignal variant it does not list to
-/// it (`crates/crypto/src/error/protocol.rs`), so bytes of a peer can reach it.
+/// it (`crates/crypto/src/keys/signal_error.rs`), so bytes of a peer can reach it.
 fn of_crypto_error(error: CryptoError) -> Refusal {
     match error {
         CryptoError::SessionStoreFailed

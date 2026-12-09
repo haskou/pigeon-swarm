@@ -5,7 +5,6 @@
 //! no stand-ins; the first messages to both pairs are in
 //! `tests/it/prekey_rotation.rs`.
 
-use libsignal_protocol::GenericSignedPreKey as _;
 use pigeon_proto::directory::DeviceBundle;
 
 use super::retired::RetiredPrekeys;
@@ -126,11 +125,14 @@ fn the_rotated_bundle_carries_the_new_pair_signed_by_the_identity_key() {
 #[test]
 fn the_new_pair_is_created_at_the_time_of_the_rotation_clock() {
     let prekeys = rotated(0);
-    let expected = Timestamp::from_epoch_millis(ROTATED_AT);
-    let signed = prekeys.signed.to_record().expect("signed record");
-    let kyber = prekeys.kyber.to_record().expect("kyber record");
-    assert_eq!(signed.timestamp().expect("timestamp"), expected);
-    assert_eq!(kyber.timestamp().expect("timestamp"), expected);
+    assert_eq!(
+        test_support::signed_record(&prekeys.signed).created_millis,
+        ROTATED_AT
+    );
+    assert_eq!(
+        test_support::kyber_record(&prekeys.kyber).created_millis,
+        ROTATED_AT
+    );
 }
 
 #[test]

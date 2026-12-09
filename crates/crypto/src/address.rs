@@ -15,7 +15,6 @@
 //! (`keys::store`), and stays out of the message MAC. Notes: ADR 0011 section
 //! 2.6.8, `address.rs`.
 
-use libsignal_protocol::ProtocolAddress;
 use sha2::{Digest, Sha256};
 
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
@@ -24,6 +23,7 @@ use crate::device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey};
 use crate::error::CryptoError;
 use crate::hex;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
+use crate::keys::session_store::SignalAddress;
 
 /// Hash prefix of the device part of a [`device_address`] name: 24 ASCII
 /// bytes, no NUL, no length prefix (ADR 0001 section 2.3 [A4], A13; ADR 0011
@@ -45,7 +45,7 @@ pub(crate) const SHA256_HEX_LEN: usize = 64;
 pub(crate) fn protocol_address(
     account: &AccountId,
     device: DeviceId,
-) -> Result<ProtocolAddress, CryptoError> {
+) -> Result<SignalAddress, CryptoError> {
     account_only_address(account.as_bytes(), device)
 }
 
@@ -55,7 +55,7 @@ pub(crate) fn protocol_address(
 pub(crate) fn temporary_protocol_address(
     temporary: &LinkingTemporaryId,
     device: DeviceId,
-) -> Result<ProtocolAddress, CryptoError> {
+) -> Result<SignalAddress, CryptoError> {
     account_only_address(temporary.as_bytes(), device)
 }
 
@@ -63,11 +63,8 @@ pub(crate) fn temporary_protocol_address(
 fn account_only_address(
     id: &[u8; ACCOUNT_ID_LEN],
     device: DeviceId,
-) -> Result<ProtocolAddress, CryptoError> {
-    Ok(ProtocolAddress::new(
-        hex::encode(id),
-        device.to_libsignal()?,
-    ))
+) -> Result<SignalAddress, CryptoError> {
+    SignalAddress::new(hex::encode(id), device)
 }
 
 /// `SHA-256("pigeon.device-address.v1" || device_key)`, the device part of a
@@ -95,7 +92,7 @@ pub(crate) fn device_address(
     account: &AccountId,
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
-) -> Result<ProtocolAddress, CryptoError> {
+) -> Result<SignalAddress, CryptoError> {
     device_address_of(account.as_bytes(), device_key, device)
 }
 
@@ -107,7 +104,7 @@ pub(crate) fn temporary_device_address(
     temporary: &LinkingTemporaryId,
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
-) -> Result<ProtocolAddress, CryptoError> {
+) -> Result<SignalAddress, CryptoError> {
     device_address_of(temporary.as_bytes(), device_key, device)
 }
 
@@ -116,11 +113,8 @@ fn device_address_of(
     id: &[u8; ACCOUNT_ID_LEN],
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
-) -> Result<ProtocolAddress, CryptoError> {
-    Ok(ProtocolAddress::new(
-        device_address_name(id, device_key),
-        device.to_libsignal()?,
-    ))
+) -> Result<SignalAddress, CryptoError> {
+    SignalAddress::new(device_address_name(id, device_key), device)
 }
 
 /// The name of a device address over the 32 id bytes: `hex(id) "." hex(hash of
@@ -142,7 +136,7 @@ pub(crate) fn device_address_name(
 /// 64-digit lower-case hex device part. Structure only: it says nothing about
 /// which key may be trusted there (`keys::store` decides that from verified
 /// state).
-fn account_part(address: &ProtocolAddress) -> Option<&str> {
+fn account_part(address: &SignalAddress) -> Option<&str> {
     let name = address.name();
     let (account, device_part) = match name.split_once(NAME_SEPARATOR) {
         Some((account, device_part)) => (account, Some(device_part)),
@@ -163,7 +157,7 @@ pub(crate) fn is_sha256_hex(text: &str) -> bool {
 /// Whether `first` and `second` are two well-formed addresses of one account
 /// (or of one linking temporary identity): the account parts of both names are
 /// equal. The identity store moves a verified key only between such addresses.
-pub(crate) fn same_account(first: &ProtocolAddress, second: &ProtocolAddress) -> bool {
+pub(crate) fn same_account(first: &SignalAddress, second: &SignalAddress) -> bool {
     account_part(first).is_some_and(|account| account_part(second) == Some(account))
 }
 
@@ -246,7 +240,7 @@ mod tests {
         assert!(same_account(&address, &local));
         // The account of the same seed is another address.
         let account = device_address(&account_a(), &device_key(), device(1)).expect("ok");
-        assert_ne!(account, address);
+        assert!(account != address);
         assert!(!same_account(&account, &address));
     }
 
@@ -322,11 +316,11 @@ mod tests {
             DeviceAuthPublicKey::from_serialized(&vector_1_key().serialize()).expect("canonical");
         let first = device_address(&account, &device_key(), device(2)).expect("ok");
         let second = device_address(&account, &other_key, device(2)).expect("ok");
-        assert_ne!(first, second);
+        assert!(first != second);
         // Neither collides with the account-only form, which names the id alone.
         let account_only = protocol_address(&account, device(2)).expect("ok");
-        assert_ne!(first, account_only);
-        assert_ne!(second, account_only);
+        assert!(first != account_only);
+        assert!(second != account_only);
         assert!(same_account(&first, &second));
         assert!(same_account(&first, &account_only));
     }
@@ -345,10 +339,8 @@ mod tests {
     #[test]
     fn a_name_with_a_malformed_part_is_of_no_account() {
         let account = hex::encode(account_a().as_bytes());
-        let well_formed = ProtocolAddress::new(
-            format!("{account}.{}", "0".repeat(64)),
-            device(1).to_libsignal().expect("ok"),
-        );
+        let well_formed =
+            SignalAddress::new(format!("{account}.{}", "0".repeat(64)), device(1)).expect("ok");
         assert!(same_account(&well_formed, &well_formed));
         for name in [
             format!("{account}."),
@@ -360,7 +352,7 @@ mod tests {
             account.to_uppercase(),
             account[..63].to_owned(),
         ] {
-            let address = ProtocolAddress::new(name.clone(), device(1).to_libsignal().expect("ok"));
+            let address = SignalAddress::new(name.clone(), device(1)).expect("ok");
             assert!(!same_account(&address, &well_formed), "{name}");
             assert!(!same_account(&well_formed, &address), "{name}");
             assert!(!same_account(&address, &address), "{name}");

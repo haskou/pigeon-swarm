@@ -9,6 +9,7 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::keys::bundle;
 use crate::mothers::{self, Account};
 use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
@@ -48,7 +49,10 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
             clock().as_ref(),
         )
         .expect("prekeys");
-        assert_eq!(public.bundle.registration_id().expect("id"), 4242);
+        assert_eq!(
+            bundle::read(&public.bundle).expect("parts").registration_id,
+            4242
+        );
         assert_eq!(private.registration_id, 4242);
     }
     let (with_one_time, private) = generate_prekeys_with_registration_id(
@@ -58,7 +62,12 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
         clock().as_ref(),
     )
     .expect("prekeys");
-    assert_eq!(with_one_time.bundle.registration_id().expect("id"), 4242);
+    assert_eq!(
+        bundle::read(&with_one_time.bundle)
+            .expect("parts")
+            .registration_id,
+        4242
+    );
     assert_eq!(private.registration_id, 4242);
 }
 

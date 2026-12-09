@@ -2,12 +2,12 @@ error[E0308]: mismatched types
  --> tests/ui/fail/account_id_from_libsignal_key.rs:8:23
   |
 8 |         AccountId::of(key, pq_key_hash)
-  |         ------------- ^^^ expected `&IdentityPublicKey`, found `&PublicKey`
+  |         ------------- ^^^ expected `&IdentityPublicKey`, found `&[u8; 33]`
   |         |
   |         arguments to this function are incorrect
   |
   = note: expected reference `&IdentityPublicKey`
-             found reference `&PublicKey`
+             found reference `&[u8; 33]`
 note: associated function defined here
  --> src/account.rs
   |

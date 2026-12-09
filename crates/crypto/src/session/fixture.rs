@@ -360,9 +360,7 @@ pub(super) fn from_hex(text: &str) -> Vec<u8> {
 /// The account-only libsignal address of the 32 id bytes `id`: the form the
 /// unbound test sessions use, which no product constructor builds.
 fn id_only_address(id: &[u8; 32], device: DeviceId) -> SignalAddress {
-    protocol_address(&AccountId::from_stored_bytes(*id), device)
-        .map(SignalAddress::from)
-        .expect("address")
+    protocol_address(&AccountId::from_stored_bytes(*id), device).expect("address")
 }
 
 /// Sessions of the unit tests that name the remote device by account and device id alone, as
@@ -412,10 +410,9 @@ impl Session {
             clock,
         )
         .expect("accept");
-        let record = prekeys.kyber.to_record().expect("kyber record");
-        session
-            .kyber_pre_keys
-            .save(prekeys.kyber.id(), &record)
+        prekeys
+            .kyber
+            .save_to(&mut session.kyber_pre_keys)
             .expect("saved");
         session
     }
@@ -437,7 +434,7 @@ impl Session {
     /// removed exemption sealed it.
     pub(crate) fn encrypt_unguarded_for_test(&mut self, plaintext: &[u8]) -> Vec<u8> {
         let now = self.clock.now();
-        session_cipher::encrypt(
+        let sealed = session_cipher::encrypt(
             plaintext,
             &self.remote,
             &self.local,
@@ -445,8 +442,7 @@ impl Session {
             &mut self.identity,
             now,
         )
-        .expect("encrypts")
-        .frame()
-        .expect("frames")
+        .expect("encrypts");
+        framing::frame(&sealed).expect("frames")
     }
 }

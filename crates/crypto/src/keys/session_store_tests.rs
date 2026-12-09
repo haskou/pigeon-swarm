@@ -5,20 +5,22 @@
 
 use libsignal_protocol::{
     GenericSignedPreKey as _, KyberPreKeyStore, PreKeyStore, SessionRecord, SessionStore,
-    SignedPreKeyStore, Timestamp,
+    SignedPreKeyStore,
 };
 
+use super::ids::PrekeyTimestamp;
 use super::records::{kyber_pre_key_record, pre_key_record, signed_pre_key_record};
 use super::session_record::{SenderChain, SignalSessionRecord};
 use super::session_store::{
     GuardedSessionStore, RecordGate, SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys,
     SignalAddress,
 };
+use super::signal_error::map_protocol_error;
 use super::test_support::real_curve_public_key;
 use super::{SIGNATURE_LEN, generate_kem_pair, generate_pair};
 use crate::address::protocol_address;
 use crate::device::DeviceId;
-use crate::error::{CryptoError, map_protocol_error};
+use crate::error::CryptoError;
 use crate::hex;
 use crate::mothers;
 use crate::ready::run_ready;
@@ -43,9 +45,7 @@ impl RecordGate for AdmitNone {
 
 fn address(device: u8) -> SignalAddress {
     let account = *mothers::account_keys_a().expect("keys").account_id();
-    protocol_address(&account, DeviceId::new(device).expect("valid id"))
-        .map(SignalAddress::from)
-        .expect("address")
+    protocol_address(&account, DeviceId::new(device).expect("valid id")).expect("address")
 }
 
 fn fresh_record() -> SignalSessionRecord {
@@ -93,7 +93,7 @@ fn a_one_time_prekey_is_held_until_libsignal_removes_it() {
     let record = pre_key_record(7.into(), &public, &private).expect("record");
     let mut store = SessionPreKeys::default();
     assert!(!store.holds(7).expect("answers"));
-    store.save(7.into(), &record).expect("saved");
+    store.save(7.into(), &public, &private).expect("saved");
     assert!(store.holds(7).expect("answers"));
     assert!(!store.holds(8).expect("answers"));
     let held = run_ready(store.get_pre_key(7.into()))
@@ -109,21 +109,18 @@ fn a_one_time_prekey_is_held_until_libsignal_removes_it() {
 #[test]
 fn a_signed_prekey_is_read_back_as_saved() {
     let (public, private) = generate_pair().expect("pair");
-    let record = signed_pre_key_record(
-        5.into(),
-        Timestamp::from_epoch_millis(1),
-        &public,
-        &private,
-        &[0; SIGNATURE_LEN],
-    )
-    .expect("record");
+    let created = PrekeyTimestamp::from_epoch_millis(1);
+    let record = signed_pre_key_record(5.into(), created, &public, &private, &[0; SIGNATURE_LEN])
+        .expect("record");
     let mut store = SessionSignedPreKeys::default();
     assert!(
         run_ready(store.get_signed_pre_key(5.into()))
             .expect("ready")
             .is_err()
     );
-    store.save(5.into(), &record).expect("saved");
+    store
+        .save(5.into(), created, &public, &private, &[0; SIGNATURE_LEN])
+        .expect("saved");
     let held = run_ready(store.get_signed_pre_key(5.into()))
         .expect("ready")
         .expect("held");
@@ -133,16 +130,13 @@ fn a_signed_prekey_is_read_back_as_saved() {
 #[test]
 fn a_kyber_prekey_is_read_back_and_refuses_a_base_key_marked_twice() {
     let (public, secret) = generate_kem_pair().expect("pair");
-    let record = kyber_pre_key_record(
-        9.into(),
-        Timestamp::from_epoch_millis(1),
-        &public,
-        &secret,
-        &[0; SIGNATURE_LEN],
-    )
-    .expect("record");
+    let created = PrekeyTimestamp::from_epoch_millis(1);
+    let record = kyber_pre_key_record(9.into(), created, &public, &secret, &[0; SIGNATURE_LEN])
+        .expect("record");
     let mut store = SessionKyberPreKeys::default();
-    store.save(9.into(), &record).expect("saved");
+    store
+        .save(9.into(), created, &public, &secret, &[0; SIGNATURE_LEN])
+        .expect("saved");
     let held = run_ready(store.get_kyber_pre_key(9.into()))
         .expect("ready")
         .expect("held");

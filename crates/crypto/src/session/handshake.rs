@@ -87,15 +87,13 @@ impl Session {
         // Every one-time prekey the device holds: the first message names the
         // one it used, or none (ADR 0014 section 2.6, "Without a one-time prekey").
         for secret in one_time {
-            session.pre_keys.save(secret.id(), &secret.to_record()?)?;
+            secret.save_to(&mut session.pre_keys)?;
         }
         // The current signed prekey and, during its grace period, the retired
         // one: a first message names the one of the bundle it answers (ADR 0014
         // section 2.6.1).
         for (signed, _) in prekeys.held_static_pairs() {
-            session
-                .signed_pre_keys
-                .save(signed.id(), &signed.to_record()?)?;
+            signed.save_to(&mut session.signed_pre_keys)?;
         }
         Ok(session)
     }

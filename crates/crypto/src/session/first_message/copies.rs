@@ -14,12 +14,12 @@ use zeroize::Zeroizing;
 use super::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage};
 use crate::address::{protocol_address, temporary_protocol_address};
 use crate::clock::Clock;
-use crate::error::{CryptoError, internal, map_protocol_error};
+use crate::error::{CryptoError, internal};
 use crate::framing;
 use crate::identity::IdentityPublicKey;
-use crate::keys::message::starts_session;
 use crate::keys::session_record::SignalSessionRecord;
 use crate::keys::session_store::SignalAddress;
+use crate::keys::signal_error::map_protocol_error;
 use crate::ready::run_ready;
 use crate::session::Session;
 use crate::session::binding::{BindingError, PartyId};
@@ -64,7 +64,7 @@ pub(super) fn open_on_copies(
     // refused before any work unless it starts a session, so no caller can open
     // a ratchet message on the copy with the checked Kyber store.
     let message = framing::unframe(ciphertext)?;
-    if !starts_session(&message) {
+    if !message.starts_session() {
         return Err(CryptoError::MalformedMessage);
     }
     let mut session = Session::accept_at(
@@ -182,7 +182,6 @@ impl ReceiverDevice<'_> {
                 temporary_protocol_address(temporary, self.prekeys.device_id)
             }
         }
-        .map(SignalAddress::from)
     }
 }
 
@@ -191,7 +190,7 @@ impl ProvisionalSender {
     pub(super) fn address(&self) -> Result<SignalAddress, CryptoError> {
         match &self.holder {
             Some(holder) => holder.address(),
-            None => protocol_address(&self.account_id, self.device_id).map(SignalAddress::from),
+            None => protocol_address(&self.account_id, self.device_id),
         }
     }
 

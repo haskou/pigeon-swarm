@@ -174,14 +174,12 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
     assert_eq!(new_holder.device_id(), old_holder.device_id());
     assert_ne!(new_holder.key(), old_holder.key());
 
-    let new_address = SignalAddress::from(
-        device_address(
-            new_holder.account_id(),
-            new_holder.key(),
-            new_holder.device_id(),
-        )
-        .expect("address"),
-    );
+    let new_address = device_address(
+        new_holder.account_id(),
+        new_holder.key(),
+        new_holder.device_id(),
+    )
+    .expect("address");
     assert!(new_address != session.remote);
     let found = session
         .sessions
@@ -216,8 +214,7 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
         clock().as_ref(),
     )
     .expect("bundle");
-    let new_holder_address =
-        SignalAddress::from(protocol_address(&bob_account, device(2)).expect("address"));
+    let new_holder_address = protocol_address(&bob_account, device(2)).expect("address");
     // The only way left to name a device by account and device id alone: the
     // crate-private handshake step, which no public constructor reaches.
     let mut session = Session::initiate_at(

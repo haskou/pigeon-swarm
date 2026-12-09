@@ -20,24 +20,38 @@ use libsignal_protocol::{
     SignedPreKeyRecord, SignedPreKeyStore,
 };
 
+use super::ids::{OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId, libsignal_device_id};
+use super::records::{pre_key_record, signed_pre_key_record};
 use super::session_record::{SenderChain, SignalSessionRecord};
-use crate::error::{CryptoError, internal, map_protocol_error, session_below_floor};
+use super::signal_error::{map_protocol_error, session_below_floor};
+use super::{CurvePrivateKey, CurvePublicKey, SIGNATURE_LEN};
+#[cfg(test)]
+use super::{KemPublicKey, KemSecretKey, ids::KyberPrekeyId, records::kyber_pre_key_record};
+use crate::device::DeviceId;
+use crate::error::{CryptoError, internal};
 use crate::ready::run_ready;
 
 type Signal<T> = Result<T, SignalProtocolError>;
 
 /// The libsignal address of one device: its name and device id. Public data,
-/// but no `Debug`: it names a contact's device.
+/// but no `Debug`: it names a contact's device. Which name a device gets is
+/// the address module's rule (`crate::address`).
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SignalAddress(ProtocolAddress);
 
-impl From<ProtocolAddress> for SignalAddress {
-    fn from(address: ProtocolAddress) -> Self {
-        Self(address)
-    }
-}
-
 impl SignalAddress {
+    /// The address named `name` of device `device`.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::InvalidDeviceId`] if libsignal refuses the device id.
+    pub(crate) fn new(name: String, device: DeviceId) -> Result<Self, CryptoError> {
+        Ok(Self(ProtocolAddress::new(
+            name,
+            libsignal_device_id(device)?,
+        )))
+    }
+
     /// The name part of the address.
     pub(crate) fn name(&self) -> &str {
         self.0.name()
@@ -138,13 +152,21 @@ impl<G: RecordGate> SessionStore for GuardedSessionStore<G> {
 pub(crate) struct SessionPreKeys(InMemPreKeyStore);
 
 impl SessionPreKeys {
-    /// Holds `record` under `id`.
+    /// Holds the one-time prekey `id` with the pair `public`/`private`. The
+    /// record is built here and never leaves the adapter: it keeps the private
+    /// key in a plain `Vec<u8>`.
     ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] if the store fails.
-    pub(crate) fn save(&mut self, id: PreKeyId, record: &PreKeyRecord) -> Result<(), CryptoError> {
-        run_ready(self.save_pre_key(id, record))?.map_err(internal)
+    /// [`CryptoError::Internal`] if libsignal refuses a key or the store fails.
+    pub(crate) fn save(
+        &mut self,
+        id: OneTimePrekeyId,
+        public: &CurvePublicKey,
+        private: &CurvePrivateKey,
+    ) -> Result<(), CryptoError> {
+        let record = pre_key_record(id, public, private)?;
+        run_ready(self.save_pre_key(id.to_libsignal(), &record))?.map_err(internal)
     }
 
     /// Whether the store still holds the one-time prekey `id`: libsignal
@@ -182,17 +204,23 @@ impl PreKeyStore for SessionPreKeys {
 pub(crate) struct SessionSignedPreKeys(InMemSignedPreKeyStore);
 
 impl SessionSignedPreKeys {
-    /// Holds `record` under `id`.
+    /// Holds the signed prekey `id`, created at `created`, with the pair
+    /// `public`/`private` and the identity key's `signature` over `public`. The
+    /// record is built here and never leaves the adapter.
     ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] if the store fails.
+    /// [`CryptoError::Internal`] if libsignal refuses a key or the store fails.
     pub(crate) fn save(
         &mut self,
-        id: SignedPreKeyId,
-        record: &SignedPreKeyRecord,
+        id: SignedPrekeyId,
+        created: PrekeyTimestamp,
+        public: &CurvePublicKey,
+        private: &CurvePrivateKey,
+        signature: &[u8; SIGNATURE_LEN],
     ) -> Result<(), CryptoError> {
-        run_ready(self.save_signed_pre_key(id, record))?.map_err(internal)
+        let record = signed_pre_key_record(id, created, public, private, signature)?;
+        run_ready(self.save_signed_pre_key(id.to_libsignal(), &record))?.map_err(internal)
     }
 }
 
@@ -218,15 +246,19 @@ impl SignedPreKeyStore for SessionSignedPreKeys {
 pub(crate) struct SessionKyberPreKeys(InMemKyberPreKeyStore);
 
 impl SessionKyberPreKeys {
-    /// Holds `record` under `id`, for the test sessions that open a first
-    /// message without the checked store.
+    /// Holds the Kyber prekey `id` with its halves, for the test sessions that
+    /// open a first message without the checked store.
     #[cfg(test)]
     pub(crate) fn save(
         &mut self,
-        id: KyberPreKeyId,
-        record: &KyberPreKeyRecord,
+        id: KyberPrekeyId,
+        created: PrekeyTimestamp,
+        public: &KemPublicKey,
+        secret: &KemSecretKey,
+        signature: &[u8; SIGNATURE_LEN],
     ) -> Result<(), CryptoError> {
-        run_ready(self.save_kyber_pre_key(id, record))?.map_err(internal)
+        let record = kyber_pre_key_record(id, created, public, secret, signature)?;
+        run_ready(self.save_kyber_pre_key(id.to_libsignal(), &record))?.map_err(internal)
     }
 }
 

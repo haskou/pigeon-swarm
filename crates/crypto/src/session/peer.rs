@@ -94,7 +94,6 @@ impl SessionPeer {
             self.device.key(),
             self.device.device_id(),
         )
-        .map(SignalAddress::from)
     }
 }
 

@@ -1,18 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Every entry of the adapter that hands out a key from a session record reads
-//! it through the canonical parser (ADR 0001 section 2.9): a 34-byte key (a
-//! trailing byte libsignal tolerates), a wrong type byte and an alias with bit
-//! 255 set never come out as a key.
+//! Every entry of the adapter that hands out a key from a session record or
+//! from a received first message reads it through the canonical parser (ADR
+//! 0001 section 2.9): a 34-byte key (a trailing byte libsignal tolerates), a
+//! wrong type byte and an alias with bit 255 set never come out as a key.
 //!
 //! Each record is built from one `current_session` field and written back by
 //! libsignal, so the record is in canonical encoding and only the key inside
 //! it is not. Field numbers: libsignal `storage.proto` at the pinned revision.
+//!
+//! Each first message is a real one, sealed by a real session, with one key
+//! field rewritten in the framed bytes: the base key and the identity key are
+//! top-level fields of the message, outside its MAC, so the bytes still parse.
+//! Field numbers: libsignal `wire.proto` at the pinned revision.
+
+use std::sync::Arc;
 
 use libsignal_protocol::SessionRecord;
 
+use super::bundle::{self, BundleParts, SignalPreKeyBundle};
+use super::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use super::kyber_store::HeldKyberPreKeys;
+use super::message::SignalPreKeyMessage;
 use super::session_record::{NonCanonicalRecord, SignalSessionRecord};
+use super::session_store::{SessionPreKeys, SessionSignedPreKeys};
 use super::test_support::real_curve_public_bytes;
-use crate::error::IdentityKeyError;
+use super::{CurvePrivateKey, CurvePublicKey, KemPublicKey, KemSecretKey, SIGNATURE_LEN};
+use crate::clock::tests::clock_at_millis;
+use crate::device::DeviceId;
+use crate::error::{CryptoError, IdentityKeyError};
+use crate::framing;
+use crate::mothers;
+use crate::registration_id::RegistrationId;
+use crate::test_directory::{DevicePeer, offer_holding};
 
 /// `RecordStructure.current_session`.
 const CURRENT_SESSION_FIELD: u8 = 1;
@@ -246,3 +265,168 @@ fn the_remote_identity_key_of_a_record_comes_only_through_the_canonical_parser()
         "bit 255 set"
     );
 }
+
+// ------------------------------------------------------ received first message
+
+/// `PreKeySignalMessage.base_key`.
+const MESSAGE_BASE_KEY_FIELD: u8 = 2;
+/// `PreKeySignalMessage.identity_key`.
+const MESSAGE_IDENTITY_KEY_FIELD: u8 = 3;
+
+/// A framed first message of a real session, as the receiver gets it.
+fn first_message() -> Vec<u8> {
+    let clock = Arc::new(clock_at_millis(1_700_000_000_000));
+    let identity = mothers::seed_b()
+        .expect("seed")
+        .identity()
+        .expect("identity");
+    let (offer, _held) = offer_holding(
+        &identity,
+        DeviceId::new(2).expect("valid"),
+        RegistrationId::new(4243).expect("valid"),
+        &*clock,
+        0,
+    );
+    let sender = DevicePeer::of(mothers::provisioning_a(), 1);
+    let receiver = DevicePeer::of(mothers::provisioning_b(), 2);
+    let mut session = sender.initiate_to(
+        RegistrationId::generate(),
+        &receiver,
+        &offer.public,
+        Some(&offer.one_time),
+        clock,
+    );
+    sender.seal_first(&mut session, b"first")
+}
+
+/// `framed` with the value `old` of the top-level field `number` replaced by
+/// `new`. The field must occur exactly once.
+fn with_field_value(framed: &[u8], number: u8, old: &[u8], new: &[u8]) -> Vec<u8> {
+    let needle = field(number, old);
+    let starts: Vec<usize> = framed
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, window)| *window == needle.as_slice())
+        .map(|(start, _)| start)
+        .collect();
+    assert_eq!(starts.len(), 1, "the field occurs once in the message");
+    let start = starts[0];
+    let mut out = framed[..start].to_vec();
+    out.extend(field(number, new));
+    out.extend_from_slice(&framed[start + needle.len()..]);
+    out
+}
+
+/// The base key and the identity key a first message hands out, each as its
+/// 33 bytes.
+type MessageKeys = (
+    Result<Vec<u8>, IdentityKeyError>,
+    Result<Vec<u8>, IdentityKeyError>,
+);
+
+/// The keys the received bytes `framed` hand out, through the same unframe
+/// and accessors as the receive path; `None` when the bytes are refused as a
+/// first message.
+fn keys_of(framed: &[u8]) -> Option<MessageKeys> {
+    let message = SignalPreKeyMessage::of(framing::unframe(framed).ok()?)?;
+    Some((
+        message.base_key().map(|key| key.serialize().to_vec()),
+        message.identity_key().map(|key| key.serialize().to_vec()),
+    ))
+}
+
+/// The canonical base key and identity key of `framed`.
+fn canonical_keys_of(framed: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let (base, identity) = keys_of(framed).expect("a real first message is read");
+    (
+        base.expect("a canonical base key"),
+        identity.expect("a canonical identity key"),
+    )
+}
+
+/// The rule for each bad encoding of the key `canonical` in field `number` of
+/// `framed`: no second value of the key and no key that is not canonical comes
+/// out. A refusal of the whole message is also safe. `pick` chooses the key.
+fn assert_no_second_encoding(
+    framed: &[u8],
+    number: u8,
+    canonical: &[u8],
+    pick: fn(MessageKeys) -> Result<Vec<u8>, IdentityKeyError>,
+) {
+    let unchanged = with_field_value(framed, number, canonical, canonical);
+    assert_eq!(
+        unchanged, framed,
+        "rewriting the same value changes nothing"
+    );
+    let bad = bad_encodings_of(canonical);
+    let read =
+        |encoding: &[u8]| keys_of(&with_field_value(framed, number, canonical, encoding)).map(pick);
+    // libsignal drops a trailing byte before the adapter sees the key: the
+    // only value that may come out is the 33-byte encoding.
+    if let Some(found) = read(&bad.trailing) {
+        assert!(
+            found.is_err() || found == Ok(canonical.to_vec()),
+            "trailing byte: {found:?}"
+        );
+    }
+    if let Some(found) = read(&bad.wrong_type) {
+        assert!(found.is_err(), "wrong type byte: {found:?}");
+    }
+    if let Some(found) = read(&bad.alias) {
+        assert_eq!(found, Err(IdentityKeyError::NotCanonical), "bit 255 set");
+    }
+}
+
+#[test]
+fn the_base_key_of_a_first_message_comes_only_through_the_canonical_parser() {
+    let framed = first_message();
+    let (base, _) = canonical_keys_of(&framed);
+    assert_no_second_encoding(&framed, MESSAGE_BASE_KEY_FIELD, &base, |(base, _)| base);
+}
+
+#[test]
+fn the_identity_key_of_a_first_message_comes_only_through_the_canonical_parser() {
+    let framed = first_message();
+    let (_, identity) = canonical_keys_of(&framed);
+    assert_no_second_encoding(
+        &framed,
+        MESSAGE_IDENTITY_KEY_FIELD,
+        &identity,
+        |(_, identity)| identity,
+    );
+}
+
+// ------------------------------------------------------ typed entries
+
+/// The other entries that take key material take the key newtypes, each of
+/// which exists only after its canonical parser: no byte slice reaches a
+/// prekey record or a bundle. A change to a byte parameter does not compile.
+type SaveOneTime =
+    fn(&mut SessionPreKeys, OneTimePrekeyId, &CurvePublicKey, &CurvePrivateKey) -> Saved;
+/// The signed prekey entry: newtype halves and a fixed-length signature.
+type SaveSigned = fn(
+    &mut SessionSignedPreKeys,
+    SignedPrekeyId,
+    PrekeyTimestamp,
+    &CurvePublicKey,
+    &CurvePrivateKey,
+    &Signature,
+) -> Saved;
+/// The Kyber prekey entry: newtype halves and a fixed-length signature.
+type HoldKyber = fn(
+    &mut HeldKyberPreKeys<()>,
+    KyberPrekeyId,
+    PrekeyTimestamp,
+    &KemPublicKey,
+    &KemSecretKey,
+    &Signature,
+) -> Saved;
+/// The result of every typed entry.
+type Saved = Result<(), CryptoError>;
+/// The signature every prekey entry takes.
+type Signature = [u8; SIGNATURE_LEN];
+
+const _: SaveOneTime = SessionPreKeys::save;
+const _: SaveSigned = SessionSignedPreKeys::save;
+const _: HoldKyber = HeldKyberPreKeys::<()>::hold;
+const _: fn(&BundleParts) -> Result<SignalPreKeyBundle, CryptoError> = bundle::build;

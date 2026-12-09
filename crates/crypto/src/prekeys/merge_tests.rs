@@ -6,10 +6,9 @@
 
 use std::sync::Arc;
 
-use libsignal_protocol::PreKeyId;
-
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
+use crate::keys::ids::OneTimePrekeyId;
 use crate::mothers;
 use crate::prekey_batch::generate_one_time_prekeys;
 use crate::test_directory::{DevicePeer, Offer, offer_holding};
@@ -51,7 +50,7 @@ fn fresh_batch(held: &PrivatePrekeys, count: usize) -> PrivateOneTimePrekeys {
 fn batch_with_id(id: u32) -> PrivateOneTimePrekeys {
     let (public, private) = crate::keys::generate_pair().expect("pair");
     PrivateOneTimePrekeys(vec![OneTimePrekeySecret::new(
-        PreKeyId::from(id),
+        OneTimePrekeyId::from(id),
         public,
         private,
     )])

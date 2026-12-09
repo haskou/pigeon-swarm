@@ -28,6 +28,7 @@ use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
 use crate::error::{CryptoError, internal};
+use crate::framing;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use crate::keys::session_cipher;
@@ -373,7 +374,7 @@ impl PendingBinding<'_> {
             .load_record(&session.remote)?
             .ok_or(CryptoError::Internal)?;
         session.sessions.store_record(&session.remote, &sealed)?;
-        Ok(message.frame()?)
+        Ok(framing::frame(&message)?)
     }
 }
 

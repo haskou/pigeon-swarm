@@ -9,9 +9,11 @@
 //! other module holds these newtypes, never libsignal's `PublicKey`,
 //! `PrivateKey`, `KeyPair`, `IdentityKey`, `IdentityKeyPair` or `kem::Key`, so
 //! a hash, an identifier or a signature input never comes from a value with
-//! several encodings. Outside `session/decrypt.rs` and `session/floor/tests.rs`
-//! the session module names no libsignal item: it uses [`session_record`],
-//! [`session_store`], [`session_cipher`] and [`message`].
+//! several encodings. Outside this directory only the decrypt call and its
+//! floor tests, the AES-256-GCM sites of history and local protection, and two
+//! integration tests name a libsignal crate (the exact list is pinned by
+//! `tests/it/keys_boundary.rs`): the rest of the crate uses the newtypes and
+//! one-call wrappers of these files.
 //! The digest of this directory is pinned by `tests/it/keys_digest.rs`: an edit
 //! here is a reviewed change. Notes: ADR 0001 section 2.7.4, `keys/mod.rs`.
 
@@ -40,16 +42,19 @@ mod canary_tests;
 #[cfg(test)]
 mod canonical_entry_tests;
 pub(crate) mod curve;
+pub(crate) mod entropy_pool;
 pub(crate) mod fingerprint;
+pub(crate) mod ids;
 pub(crate) mod kem;
 pub(crate) mod kyber_store;
 pub(crate) mod message;
-pub(crate) mod records;
+mod records;
 pub(crate) mod session_cipher;
 pub(crate) mod session_record;
 pub(crate) mod session_store;
 #[cfg(test)]
 mod session_store_tests;
+pub(crate) mod signal_error;
 pub(crate) mod store;
 #[cfg(test)]
 pub(crate) mod test_support;

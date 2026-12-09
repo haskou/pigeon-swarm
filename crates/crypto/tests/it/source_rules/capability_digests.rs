@@ -60,8 +60,8 @@ fn a_body_redirect_in_any_capability_file_fails_the_digest() {
     );
     let generation = replaced(
         include_str!("../../../src/seed/generation.rs"),
-        "let complete = written == SEED_LEN;",
-        "crate::other::keep(&buffer);\n    let complete = written == SEED_LEN;",
+        "let complete = sink.written == SEED_LEN;",
+        "crate::other::keep(&buffer);\n    let complete = sink.written == SEED_LEN;",
     );
     let seed_wrap = replaced(
         include_str!("../../../src/local_protection/seed_wrap.rs"),

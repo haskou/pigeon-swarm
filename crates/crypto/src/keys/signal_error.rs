@@ -1,33 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mapping from libsignal's error to the crate's errors (crate-private).
-//!
-//! The public error types stay in `error.rs` at their `error::` paths; this
-//! file is the one place that names [`SignalProtocolError`], so no libsignal
-//! type reaches a public signature (ADR 0001 section 2.7 rule 1).
+//! The mapping from libsignal's error to the crate's errors, and the error the
+//! guarded session store hands libsignal for a record below the floor. No
+//! libsignal type reaches a public signature (ADR 0001 section 2.7 rule 1).
+
+use std::fmt;
 
 use libsignal_protocol::SignalProtocolError;
 
-use super::CryptoError;
+use crate::error::CryptoError;
 
-/// The cause `GuardedSessions::store_session` hands libsignal for a record below
-/// the floor. A private type of this crate with no data: libsignal returns it
-/// unchanged inside `ApplicationCallbackError`, and [`map_protocol_error`] finds it
-/// again by type, so no string or foreign error can be mistaken for it.
-#[derive(Debug, thiserror::Error)]
-#[error("the session record is below the session floor")]
+/// The cause the guarded session store hands libsignal for a record below the
+/// floor. A private type of this crate with no data: libsignal returns it
+/// unchanged inside `ApplicationCallbackError`, and [`map_protocol_error`]
+/// finds it again by type, so no string or foreign error can be mistaken for
+/// it. `Display` and `Error` are written out: no derive crate expands in the
+/// adapter.
+#[derive(Debug)]
 struct BelowSessionFloor;
 
-/// The error `GuardedSessions::store_session` gives libsignal for a record below
-/// the floor. It carries no record data; the caller's `map_protocol_error` reads it
-/// back as [`CryptoError::SessionBelowFloor`].
-pub(crate) fn session_below_floor() -> SignalProtocolError {
-    SignalProtocolError::for_application_callback("store_session")(BelowSessionFloor)
+impl fmt::Display for BelowSessionFloor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the session record is below the session floor")
+    }
 }
 
-/// Maps any lower-level failure that has no finer meaning to [`CryptoError::Internal`],
-/// for `map_err(internal)`. The cause is dropped on purpose: it may name keys.
-pub(crate) fn internal<E>(_cause: E) -> CryptoError {
-    CryptoError::Internal
+impl std::error::Error for BelowSessionFloor {}
+
+/// The error the guarded session store gives libsignal for a record below the
+/// floor. It carries no record data; [`map_protocol_error`] reads it back as
+/// [`CryptoError::SessionBelowFloor`].
+pub(super) fn session_below_floor() -> SignalProtocolError {
+    SignalProtocolError::for_application_callback("store_session")(BelowSessionFloor)
 }
 
 /// Maps libsignal's error to the crate's coarse [`CryptoError`], dropping its
@@ -97,6 +100,14 @@ mod tests {
         assert_eq!(
             map_protocol_error(&session_below_floor()),
             CryptoError::SessionBelowFloor
+        );
+    }
+
+    #[test]
+    fn the_session_floor_refusal_names_the_floor_and_no_record_data() {
+        assert_eq!(
+            BelowSessionFloor.to_string(),
+            "the session record is below the session floor"
         );
     }
 

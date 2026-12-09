@@ -177,7 +177,7 @@ async fn a_move_the_store_refuses_leaves_the_text_kept_and_the_session_unmoved()
         });
         alice
             .profile
-            .queue_copy_for_test(
+            .queue_copy_for_tests(
                 &unlisted.remote(),
                 &filler,
                 &vec![7; MAX_QUEUED_VALUE_BYTES - MAX_QUEUED_HEADER_BYTES],
@@ -266,14 +266,14 @@ async fn a_removed_device_drops_every_kept_queued_and_awaiting_copy_and_asks_no_
     });
     alice
         .profile
-        .queue_copy_for_test(&bob.remote(), &queued, &[7; 100], now)
+        .queue_copy_for_tests(&bob.remote(), &queued, &[7; 100], now)
         .unwrap();
     let strangers = QueueCopy::fresh(CopyRoute::Mailbox {
         network: b"public".to_vec(),
     });
     alice
         .profile
-        .queue_copy_for_test(&carol.remote(), &strangers, &[7; 100], now)
+        .queue_copy_for_tests(&carol.remote(), &strangers, &[7; 100], now)
         .unwrap();
     let rows = texts_of(&alice, &bob);
     remove_own_device(&alice);

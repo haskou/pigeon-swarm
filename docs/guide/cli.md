@@ -1221,6 +1221,13 @@ the sender was fetched in this run` on standard error. After a restore the
 sending device can be one the contact revoked, so treat such a message as coming
 from an unknown sender. With `--expect-sender` it fails instead.
 
+A stranger's first message is kept as a message request. The profile keeps at
+most 64 requests: at that number the request first seen longest ago is evicted
+with everything stored for it, and an evicted account that writes again is a new
+request. A first message that would pass the byte bound of a request, or its
+live base keys (64 for a request, 254 for an accepted correspondent or the own
+account), is refused for good and nothing of it is stored.
+
 The inbox is a mailbox with a mailbox key and a write key of its own, made on
 the first run for the network you name and kept sealed in the profile. It is not
 registered with the device authentication key, so the node cannot link the

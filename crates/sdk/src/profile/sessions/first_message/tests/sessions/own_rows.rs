@@ -149,7 +149,7 @@ fn plant_copy(owner: &Party, to: &Party) -> QueueCopy {
     let now = owner.profile.outbox_now().unwrap();
     owner
         .profile
-        .queue_copy_for_test(&to.remote(), &queue, &[9; 64], now)
+        .queue_copy_for_tests(&to.remote(), &queue, &[9; 64], now)
         .unwrap();
     queue
 }

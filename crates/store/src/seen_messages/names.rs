@@ -10,14 +10,12 @@
 //! through [`parse_entry`] and [`parse_watermark`], which accept exactly the computed name.
 //! Every name starts with `seen-message.`, the reserved prefix of [`super`].
 
+pub(super) use pigeon_core::message_requests::AccountBytes;
 use pigeon_core::outbox::{MESSAGE_ID_LEN, MessageId};
 pub(super) use pigeon_core::seen_messages::SeenForm as Form;
-use pigeon_crypto::{account::ACCOUNT_ID_LEN, hex};
+use pigeon_crypto::hex;
 
 use crate::record_hex::unhex;
-
-/// The account of an entry as the bytes its name carries.
-pub(super) type AccountBytes = [u8; ACCOUNT_ID_LEN];
 
 /// The name of the count of the whole set.
 pub(super) const TOTAL_NAME: &str = "seen-message.v1.total";

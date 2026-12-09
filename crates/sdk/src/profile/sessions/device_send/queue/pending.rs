@@ -126,14 +126,15 @@ impl Profile {
                 closed = true;
                 return Ok(());
             }
-            let (index, wrote) = match Self::row_of_keep(transaction, &history, &devices[0], keep) {
-                Ok(row) => row,
-                Err(EnqueueError::HistoryRow(error)) => {
-                    history_failed = Some(HistoryWriteError::from(error));
-                    return Err(error);
-                }
-                Err(EnqueueError::Store(error)) => return Err(error),
-            };
+            let (index, wrote) =
+                match Self::row_of_keep(transaction, &history, &devices[0], keep.row, keep.text) {
+                    Ok(row) => row,
+                    Err(EnqueueError::HistoryRow(error)) => {
+                        history_failed = Some(HistoryWriteError::from(error));
+                        return Err(error);
+                    }
+                    Err(EnqueueError::Store(error)) => return Err(error),
+                };
             if wrote {
                 written = Some(index);
             }
@@ -165,25 +166,26 @@ impl Profile {
         ))
     }
 
-    /// The history row of the text of `keep`: the row an earlier copy of the send wrote, checked
+    /// The history row of the text of a send: the row an earlier copy of the send wrote, checked
     /// to still be the text, or a new one written here. Returns its index and whether this call
     /// wrote it.
-    fn row_of_keep(
+    pub(super) fn row_of_keep(
         transaction: &Transaction<'_>,
         settings: &HistorySettings,
         device: &RemoteDevice,
-        keep: &Keep<'_>,
+        row: &SentRow,
+        text: &[u8],
     ) -> Result<(u64, bool), EnqueueError> {
-        if let Some(index) = keep.row.index() {
-            Self::ensure_row_is_still_the_text(transaction, device, keep.row, keep.text, index)?;
+        if let Some(index) = row.index() {
+            Self::ensure_row_is_still_the_text(transaction, device, row, text, index)?;
             return Ok((index, false));
         }
         let index = Self::write_sent_row(
             transaction,
             settings,
             device.account_id(),
-            keep.row.time_ms(),
-            keep.text,
+            row.time_ms(),
+            text,
         )
         .map_err(EnqueueError::HistoryRow)?;
         Ok((index, true))

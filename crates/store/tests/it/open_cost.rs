@@ -958,22 +958,19 @@ fn assert_request_rows(database: &Database, requests: usize) {
 /// Prints the bytes one worst request stores (`W`): for each family the rows, the bytes of their
 /// names and the bytes of their values, a profile that holds that one request alone.
 fn print_worst_request(database: &Database) {
-    let mut total = 0;
     for (family, prefix) in REQUEST_FAMILIES {
         let names = database.names_with_prefix(prefix).unwrap();
-        let name_bytes: usize = names.iter().map(String::len).sum();
-        let value_bytes: usize = names
-            .iter()
-            .map(|name| database.get(name).unwrap().unwrap().len())
-            .sum();
+        let (name_bytes, value_bytes) = name_and_value_bytes(database, &names);
         println!(
             "W: {family}: {} rows, names {name_bytes} bytes, values {value_bytes} bytes, first row {}",
             names.len(),
             names[0]
         );
-        total += name_bytes + value_bytes;
     }
-    println!("W: one worst request stores {total} bytes in names and values");
+    println!(
+        "W: one worst request stores {} bytes in names and values",
+        request_bytes(database)
+    );
 }
 
 fn millis(duration: Duration) -> f64 {
@@ -1073,6 +1070,50 @@ fn the_fill_stores_worst_requests_and_an_accepted_account_through_the_writers() 
             list_len(ACCOUNT_BASE_KEY_CAP)
         ]
     );
+}
+
+/// The bytes one worst message request stores in record names and values (`W`, ADR 0028 section
+/// 2.10, "Values"), and the bytes of the stored list of an account at `ACCOUNT_BASE_KEY_CAP`
+/// (`2 + 254 x 41`). The open cost of the message requests and of the accepted account was
+/// measured at these figures: a red test below means a codec maximum (the contact record, the
+/// signed record, `SESSION_BYTES_BOUND`, the device notices) changed, so measure the open cost
+/// again with the ignored tests and update the ADR before changing the figure here.
+const WORST_REQUEST_BYTES: usize = 510_555;
+const FULL_LIST_BYTES: usize = 10_416;
+
+/// The bytes of the names and the bytes of the values of the rows `names` of `database`.
+fn name_and_value_bytes(database: &Database, names: &[String]) -> (usize, usize) {
+    let name_bytes = names.iter().map(String::len).sum();
+    let value_bytes = names.iter().map(|name| value_len(database, name)).sum();
+    (name_bytes, value_bytes)
+}
+
+/// `W`: the bytes of names and values of every family of the one request a profile holds.
+fn request_bytes(database: &Database) -> usize {
+    REQUEST_FAMILIES
+        .iter()
+        .map(|(_, prefix)| {
+            let names = database.names_with_prefix(prefix).unwrap();
+            let (name_bytes, value_bytes) = name_and_value_bytes(database, &names);
+            name_bytes + value_bytes
+        })
+        .sum()
+}
+
+#[test]
+fn one_worst_request_and_one_full_list_store_the_bytes_the_open_cost_was_measured_at() {
+    let request = Profile::new();
+    fill_requests(&request.database, 1, &SharedKeys::new());
+    assert_eq!(request_bytes(&request.database), WORST_REQUEST_BYTES);
+
+    let accepted = Profile::new();
+    fill_accepted(&accepted.database);
+    let lists = accepted
+        .database
+        .names_with_prefix("seen-base-key.list.v1.")
+        .unwrap();
+    assert_eq!(lists.len(), 1);
+    assert_eq!(value_len(&accepted.database, &lists[0]), FULL_LIST_BYTES);
 }
 
 #[test]

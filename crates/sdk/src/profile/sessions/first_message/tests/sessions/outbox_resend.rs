@@ -279,7 +279,7 @@ async fn a_copy_older_than_the_age_limit_ends_as_failed_and_is_never_sent() {
     let queued_at = alice.profile.outbox_now().unwrap() - 8 * 24 * 3600;
     alice
         .profile
-        .queue_copy_for_test(&bob.remote(), &stale, &[7; 100], queued_at)
+        .queue_copy_for_tests(&bob.remote(), &stale, &[7; 100], queued_at)
         .unwrap();
     let attempts = mesh.intro_attempts();
 

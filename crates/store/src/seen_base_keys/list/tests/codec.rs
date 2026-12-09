@@ -117,7 +117,7 @@ fn a_base_key_without_the_curve_type_byte_is_malformed() {
 fn a_list_with_a_base_key_without_the_curve_type_byte_is_never_written() {
     let mut untyped = [5; BASE_KEY_BYTES];
     untyped[0] = 0x06;
-    let list = list_of(&[entry(PAIR, 1), BaseKeyEntry::new_for_a_test(8, 10, untyped)]);
+    let list = list_of(&[entry(PAIR, 1), BaseKeyEntry::new_for_tests(8, 10, untyped)]);
 
     assert_eq!(encode_list(&list), Err(MALFORMED));
 }
@@ -142,8 +142,8 @@ fn the_entries_of_a_list_are_kept_in_order_and_once() {
 
 #[test]
 fn the_order_of_the_entries_is_the_order_of_their_stored_bytes() {
-    let low_id = BaseKeyEntry::new_for_a_test(1, 0xFFFF_FFFF, [5; 33]);
-    let high_id = BaseKeyEntry::new_for_a_test(2, 0, [5; 33]);
+    let low_id = BaseKeyEntry::new_for_tests(1, 0xFFFF_FFFF, [5; 33]);
+    let high_id = BaseKeyEntry::new_for_tests(2, 0, [5; 33]);
 
     let bytes = encode_list(&list_of(&[high_id, low_id])).unwrap();
 

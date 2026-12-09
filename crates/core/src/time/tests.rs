@@ -29,3 +29,16 @@ fn a_second_ends_at_its_last_millisecond_and_saturates() {
     assert_eq!(end_of_second_ms(u64::MAX / 1_000), u64::MAX);
     assert_eq!(end_of_second_ms(u64::MAX), u64::MAX);
 }
+
+#[test]
+fn a_duration_counts_whole_milliseconds_and_saturates_at_the_largest_u64() {
+    assert_eq!(duration_ms(Duration::ZERO), 0);
+    assert_eq!(duration_ms(Duration::from_micros(1_999)), 1);
+    assert_eq!(duration_ms(Duration::from_secs(3)), 3_000);
+    assert_eq!(duration_ms(Duration::from_millis(u64::MAX)), u64::MAX);
+    assert_eq!(
+        duration_ms(Duration::from_millis(u64::MAX) + Duration::from_millis(1)),
+        u64::MAX
+    );
+    assert_eq!(duration_ms(Duration::MAX), u64::MAX);
+}

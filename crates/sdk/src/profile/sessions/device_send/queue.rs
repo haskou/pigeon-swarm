@@ -235,25 +235,13 @@ impl Profile {
                 Ok((Attempt::Control, None))
             }
             (Admission::Message, Some(row), Some(text)) => {
-                let (index, written) = if let Some(index) = row.index() {
-                    Self::ensure_row_is_still_the_text(transaction, device, row, text, index)?;
-                    (index, None)
-                } else {
-                    let index = Self::write_sent_row(
-                        transaction,
-                        history_settings,
-                        device.account_id(),
-                        row.time_ms(),
-                        text,
-                    )
-                    .map_err(EnqueueError::HistoryRow)?;
-                    (index, Some(index))
-                };
+                let (index, wrote) =
+                    Self::row_of_keep(transaction, history_settings, device, row, text)?;
                 Ok((
                     Attempt::First {
                         history_index: index,
                     },
-                    written,
+                    wrote.then_some(index),
                 ))
             }
             _ => Err(StoreError::from(OutboxError::CopyInvalid).into()),
@@ -422,19 +410,19 @@ impl Profile {
     /// transaction of its own, as a seal does, so the tests of the layers
     /// above need no seal to have a copy.
     #[cfg(test)]
-    pub(crate) fn queue_copy_for_test(
+    pub(crate) fn queue_copy_for_tests(
         &self,
         device: &RemoteDevice,
         queue: &QueueCopy,
         blob: &[u8],
         queued_at: u64,
     ) -> Result<(), SdkError> {
-        self.queue_admitted_for_test(device, queue, Admission::Control, blob, queued_at)
+        self.queue_admitted_for_tests(device, queue, Admission::Control, blob, queued_at)
     }
 
-    /// [`Profile::queue_copy_for_test`] for a copy admitted as `admission`.
+    /// [`Profile::queue_copy_for_tests`] for a copy admitted as `admission`.
     #[cfg(test)]
-    pub(crate) fn queue_admitted_for_test(
+    pub(crate) fn queue_admitted_for_tests(
         &self,
         device: &RemoteDevice,
         queue: &QueueCopy,
@@ -456,29 +444,25 @@ impl Profile {
     /// Queues one unsent copy `id` for `device` as of `queued_at` (unix seconds), bypassing the
     /// send path, to give the age limit something to end.
     #[cfg(test)]
-    pub(crate) fn plant_queued_copy_for_a_test(
+    pub(crate) fn plant_queued_copy_for_tests(
         &self,
         device: &RemoteDevice,
         id: MessageId,
         queued_at: u64,
     ) {
-        use pigeon_core::outbox::{attempt::Attempt, state::Admission};
-        use pigeon_crypto::session::record::SessionRecordAddress;
-        use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in};
-
         let address = SessionRecordAddress::of(device).unwrap();
         let settings = self.outbox_settings();
         let copy = QueuedCopy::new(
             id,
             queued_at,
-            Route::Mailbox { network: vec![1] },
+            outbox::Route::Mailbox { network: vec![1] },
             Attempt::First { history_index: 1 },
             vec![1, 2, 3],
         )
         .unwrap();
         self.database
             .transaction(|transaction| {
-                enqueue_in(transaction, &settings, &address, &copy, Admission::Message)
+                outbox::enqueue_in(transaction, &settings, &address, &copy, Admission::Message)
             })
             .unwrap();
     }

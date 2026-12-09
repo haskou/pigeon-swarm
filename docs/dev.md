@@ -1575,7 +1575,7 @@ The scheduled job `.forgejo/workflows/advisory-refresh.yml` (every six hours, an
 workflow the repository variable `ADVISORY_BRANCH`) into the worktree `ci-advisory`, fetches the newest database into a candidate folder, runs `cargo deny --offline check advisories` of the four
 cargo-deny workspaces (product, `tools/guards`, `tools/guards/keylint`, `fuzz`) in the toolchain container (volume `pigeon-target-advisory`, which deny leaves empty),
 and replaces the pin only when all four are green. A new advisory against the lock of the branch, or a failed fetch, ends that job red and leaves the pin as it was: the
-job is the signal to make the fix card, and the card runs go on with the old pin for at most 7 days. A red refresh writes `<pin>.red` (`since=` the first red time in UTC, kept while it stays red;
+job is the signal to fix the dependency, and the other runs go on with the old pin for at most 7 days. A red refresh writes `<pin>.red` (`since=` the first red time in UTC, kept while it stays red;
 `candidate=` the candidate commit; `detail=` the `RUSTSEC` ids of the output, or its last lines when it names none), a green one removes it, and the file only makes `use` print its line: it decides nothing. A candidate whose commit
 time is older than the pinned database is refused (exit 2, also written to `<pin>.red`): the pin does not roll back (the fetch is shallow, so "descends from the pinned commit" cannot be asked). When the fix lands, the next refresh is green and moves the pin. Like
 `group-run.yml`, the script is read from the commit that started the run (the default branch of the Forgejo repository, so the workflow and the script must be on it), never from the branch under test. The first

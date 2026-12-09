@@ -14,13 +14,16 @@ use pigeon_store::{
 
 use super::requests::StepError;
 
-/// The cap of the base-key lists of the profile: the full cap. A test lowers it (never raises
-/// it) to reach the cap with a few first messages.
+/// The cap of the base-key lists of the profile: the full cap, or the lower one a test sets
+/// (never a higher one), to reach the cap with a few first messages.
+#[cfg(test)]
 pub(in super::super) fn base_key_cap() -> AccountBaseKeyCap {
-    #[cfg(test)]
-    if let Some(lowered) = super::super::tests::base_key_cap_override() {
-        return lowered;
-    }
+    super::super::tests::base_key_cap_override().unwrap_or(AccountBaseKeyCap::FULL)
+}
+
+/// The cap of the base-key lists of the profile: the full cap.
+#[cfg(not(test))]
+pub(in super::super) const fn base_key_cap() -> AccountBaseKeyCap {
     AccountBaseKeyCap::FULL
 }
 

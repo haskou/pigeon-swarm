@@ -2,8 +2,8 @@
 //! The rules of the message requests (ADR 0014 section 2.6.2, ADR 0021 section 2.7), as pure
 //! values. A message request is a contact written by the first message of an account that is no
 //! correspondent. The profile holds at most [`REQUEST_CAP`] of them; at the cap the commit of a
-//! new one evicts the one first seen longest ago and never refuses it, so the cost of a flood
-//! falls on unread requests and never locks a new stranger out.
+//! new one evicts the one first seen longest ago and refuses only when no request can be evicted,
+//! so the cost of a flood falls on unread requests and never locks a new stranger out.
 //!
 //! A request also holds at most [`SESSION_BYTES_BOUND`] bytes of session rows, so one account
 //! cannot grow the profile by itself; the room of its list of seen base keys is the verdict of

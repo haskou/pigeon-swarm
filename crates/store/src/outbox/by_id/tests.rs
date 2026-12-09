@@ -5,7 +5,7 @@
 //! also in every other read and in the acknowledgement), a name that is not
 //! canonical is no copy.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
@@ -15,7 +15,7 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 
 use super::*;
 use crate::database::Tables;
-use crate::database::conformance::recording::Recording;
+use crate::database::conformance::recording::{CallLog, Recording, operations};
 use crate::database::conformance::{MemoryStore, Planting};
 use crate::error::OutboxError;
 use crate::outbox::names::{awaiting_name, pending_name, queued_name, terminal_name};
@@ -488,7 +488,7 @@ fn the_batched_read_gives_the_state_of_copy_of_every_id() {
 fn a_page_of_ids_walks_each_family_once() {
     let (_, key, _) = crate::test_fixture::real_keys("batch walks unit test password");
     let store = MemoryStore::new();
-    let log: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let log = CallLog::default();
     let backend = Recording {
         inner: store.handle(Tables::Create).unwrap(),
         log: Arc::clone(&log),
@@ -514,7 +514,7 @@ fn a_page_of_ids_walks_each_family_once() {
 
     let states = states_of_copies(&database, &ids).unwrap();
 
-    let calls = log.lock().unwrap().clone();
+    let calls = operations(&log.lock().unwrap());
     assert_eq!(
         states
             .iter()

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The seconds of a clock, on fixed instants: whole seconds below the second,
-//! the epoch itself as the time 0, a clock before 1970 as an error or as 0,
-//! and the saturating millisecond count of a duration.
+//! the epoch itself as the time 0, and a clock before 1970 as an error or as 0.
 
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_crypto::error::CryptoError;
 use pigeon_platform::clock::FixedClock;
 
-use super::{duration_ms, seconds_or_zero, unix_seconds};
+use super::{seconds_or_zero, unix_seconds};
 
 #[test]
 fn the_time_is_read_in_whole_seconds_and_a_clock_before_1970_is_refused_never_zero() {
@@ -42,13 +41,4 @@ fn seconds_or_zero_reads_zero_before_1970_and_the_seconds_otherwise() {
         Err(CryptoError::ClockBeforeEpoch)
     );
     assert_eq!(seconds_or_zero(&in_2026), 1_790_000_000);
-}
-
-/// Kills: a saturation that wraps or truncates, and a millisecond count that
-/// reads whole seconds.
-#[test]
-fn duration_ms_counts_milliseconds_and_saturates_at_the_largest_u64() {
-    assert_eq!(duration_ms(Duration::from_micros(1_999)), 1);
-    assert_eq!(duration_ms(Duration::from_secs(3)), 3_000);
-    assert_eq!(duration_ms(Duration::MAX), u64::MAX);
 }

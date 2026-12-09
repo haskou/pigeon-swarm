@@ -101,7 +101,7 @@ impl Stranger {
 pub(super) fn entry(fill: u8) -> BaseKeyEntry {
     let mut base_key = [fill; BASE_KEY_BYTES];
     base_key[0] = 0x05;
-    BaseKeyEntry::new_for_a_test(7, 9, base_key)
+    BaseKeyEntry::new_for_tests(7, 9, base_key)
 }
 
 /// The entries `1..=count`, ascending.

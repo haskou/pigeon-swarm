@@ -67,7 +67,7 @@ impl Holder {
 fn entry(pair: Pair, fill: u8) -> BaseKeyEntry {
     let mut base_key = [fill; BASE_KEY_BYTES];
     base_key[0] = 0x05;
-    BaseKeyEntry::new_for_a_test(pair.0, pair.1, base_key)
+    BaseKeyEntry::new_for_tests(pair.0, pair.1, base_key)
 }
 
 /// The entries of `pair` with the fills `fills`, ascending.

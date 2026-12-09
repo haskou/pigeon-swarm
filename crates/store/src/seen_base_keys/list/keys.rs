@@ -3,6 +3,7 @@
 //! message with the prekey pair it was accepted with, and [`KeyList`], the entries of one list in
 //! strictly ascending order. The stored form of a list is `list.rs`.
 
+use pigeon_core::base_key_list::PrekeyPairIds;
 use pigeon_crypto::session::seen_base_key::{BASE_KEY_BYTES, SeenBaseKey};
 
 /// One base key a list holds: the key of a first message and the prekey pair it was accepted
@@ -29,7 +30,7 @@ impl BaseKeyEntry {
     /// [`SeenBaseKey`] never has. Not compiled outside them; the tests of other crates build
     /// their entries with [`BaseKeyEntry::of`] from `SeenBaseKey::for_tests`.
     #[cfg(test)]
-    pub(crate) const fn new_for_a_test(
+    pub(crate) const fn new_for_tests(
         signed_prekey_id: u32,
         kyber_prekey_id: u32,
         base_key: [u8; BASE_KEY_BYTES],
@@ -73,7 +74,7 @@ impl BaseKeyEntry {
     }
 
     /// The prekey pair of the entry: the signed prekey id, then the Kyber prekey id.
-    pub(super) const fn pair(&self) -> (u32, u32) {
+    pub(super) const fn pair(&self) -> PrekeyPairIds {
         (self.signed_prekey_id, self.kyber_prekey_id)
     }
 }
@@ -118,7 +119,7 @@ impl KeyList {
 
     /// The list without the entries of the prekey pairs `dead`.
     #[must_use]
-    pub(super) fn without_pairs(mut self, dead: &[(u32, u32)]) -> Self {
+    pub(super) fn without_pairs(mut self, dead: &[PrekeyPairIds]) -> Self {
         self.0.retain(|entry| !dead.contains(&entry.pair()));
         self
     }

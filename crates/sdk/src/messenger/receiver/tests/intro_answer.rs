@@ -1399,7 +1399,7 @@ async fn a_resend_that_ended_a_copy_settles_the_owed_acknowledgements_again() {
     scene
         .bob
         .profile
-        .plant_queued_copy_for_a_test(&scene.alice.remote(), id_of(2), 0);
+        .plant_queued_copy_for_tests(&scene.alice.remote(), id_of(2), 0);
 
     let ended = now
         .resend_queued(&mut receiver, &alice, &card, &network)

@@ -1002,7 +1002,7 @@ async fn a_full_queue_at_the_commit_rolls_the_seal_back_and_ends_the_copy_as_fai
             let filler = QueueCopy::fresh(CopyRoute::Intro { custodian: vec![1] });
             let _ = other
                 .profile
-                .queue_copy_for_test(&device, &filler, &[1; 8], 1);
+                .queue_copy_for_tests(&device, &filler, &[1; 8], 1);
         }
     });
     run.pass(WAIT);

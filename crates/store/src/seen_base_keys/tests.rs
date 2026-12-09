@@ -224,7 +224,7 @@ fn a_pair_deletion_rolled_back_with_its_transaction_keeps_the_rows() {
 }
 
 fn entry_of(fill: u8) -> BaseKeyEntry {
-    BaseKeyEntry::new_for_a_test(7, 9, base_key(fill))
+    BaseKeyEntry::new_for_tests(7, 9, base_key(fill))
 }
 
 #[test]

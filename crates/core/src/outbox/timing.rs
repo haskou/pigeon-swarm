@@ -17,6 +17,7 @@
 use std::time::Duration;
 
 use super::settings::OutboxSettings;
+use crate::time::duration_ms;
 
 /// The shortest wait between two attempts on one address, and the lowest first
 /// delay a setting may have: nodes rate-limit per source prefix.
@@ -33,7 +34,7 @@ impl OutboxSettings {
     pub fn next_attempt(&self, attempt: u32, draw_below: impl FnOnce(u64) -> u64) -> Duration {
         let unjittered = self.unjittered_delay(attempt);
         // The delay is at most one hour (validated), so no product overflows.
-        let milliseconds = u64::try_from(unjittered.as_millis()).unwrap_or(u64::MAX);
+        let milliseconds = duration_ms(unjittered);
         let kept = milliseconds.saturating_mul(100 - u64::from(self.jitter_percent())) / 100;
         let width = milliseconds - kept;
         let drawn = draw_below(width + 1).min(width);

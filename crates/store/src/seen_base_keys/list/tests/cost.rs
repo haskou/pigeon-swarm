@@ -5,85 +5,30 @@
 //! compare-and-swap, and re-checks only the dead pairs of the decision, one name each (none when
 //! there is none). A backend that logs every name it is asked for counts the reads.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
 use pigeon_crypto::mothers;
 
 use super::*;
 use crate::correspondents;
+use crate::database::Tables;
+use crate::database::conformance::recording::{CallLog, Recording};
 use crate::database::conformance::{MemoryStore, Planting};
-use crate::database::{RawHead, RawRow, RecordBackend, SetScan, Tables};
 use crate::seen_base_keys::delete_pair_named;
 
-/// The names a backend was asked to read, each with the operation.
-type ReadLog = Arc<Mutex<Vec<(&'static str, String)>>>;
+/// The operations that read a record by name; the cost counts only these.
+const READS: [&str; 4] = [
+    "read_row",
+    "rows_in_range",
+    "names_with_prefix",
+    "sum_value_lengths",
+];
 
-/// A backend that logs the name of every read it forwards.
-struct NamedReads {
-    inner: Box<dyn RecordBackend>,
-    log: ReadLog,
-}
-
-impl NamedReads {
-    fn note(&self, operation: &'static str, name: &str) {
-        self.log
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((operation, name.to_owned()));
-    }
-}
-
-impl RecordBackend for NamedReads {
-    fn read_row(&self, name: &str) -> Result<Option<RawRow>, StoreError> {
-        self.note("read_row", name);
-        self.inner.read_row(name)
-    }
-    fn rows_in_range(&self, first: &str, end: &str) -> Result<Vec<(String, RawRow)>, StoreError> {
-        self.note("rows_in_range", first);
-        self.inner.rows_in_range(first, end)
-    }
-    fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        self.note("names_with_prefix", prefix);
-        self.inner.names_with_prefix(prefix)
-    }
-    fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
-        self.note("sum_value_lengths", first);
-        self.inner.sum_value_lengths(first, end)
-    }
-    fn scan_set(&self) -> Result<SetScan, StoreError> {
-        self.inner.scan_set()
-    }
-    fn read_head(&self) -> Result<RawHead, StoreError> {
-        self.inner.read_head()
-    }
-    fn write_row(&self, name: &str, row: &RawRow) -> Result<(), StoreError> {
-        self.inner.write_row(name, row)
-    }
-    fn remove_row(&self, name: &str) -> Result<bool, StoreError> {
-        self.inner.remove_row(name)
-    }
-    fn remove_range(&self, first: &str, end: &str) -> Result<usize, StoreError> {
-        self.inner.remove_range(first, end)
-    }
-    fn write_head(&self, head: &RawHead) -> Result<(), StoreError> {
-        self.inner.write_head(head)
-    }
-    fn begin(&self) -> Result<(), StoreError> {
-        self.inner.begin()
-    }
-    fn commit(&self) -> Result<(), StoreError> {
-        self.inner.commit()
-    }
-    fn rollback(&self) -> Result<(), StoreError> {
-        self.inner.rollback()
-    }
-}
-
-/// A database in memory over [`NamedReads`], and its log.
-fn logged_database() -> (Database, ReadLog) {
+/// A database in memory over a [`Recording`] backend, and its log.
+fn logged_database() -> (Database, CallLog) {
     let (_, key, _) = crate::test_fixture::real_keys("base key list cost unit test password");
-    let log = ReadLog::default();
-    let backend = NamedReads {
+    let log = CallLog::default();
+    let backend = Recording {
         inner: MemoryStore::new().handle(Tables::Create).unwrap(),
         log: Arc::clone(&log),
     };
@@ -98,14 +43,16 @@ struct Reads {
     probes_by_pair: Vec<(String, usize)>,
 }
 
-fn reads(log: &ReadLog, holder: &Holder, key: &BaseKeyEntry) -> Reads {
+fn reads(log: &CallLog, holder: &Holder, key: &BaseKeyEntry) -> Reads {
     let log = log.lock().unwrap_or_else(PoisonError::into_inner);
-    let list = log
-        .iter()
-        .filter(|(_, name)| *name == list_name(holder))
-        .count();
+    let reads = || {
+        log.iter()
+            .filter(|(operation, _)| READS.contains(operation))
+            .map(|(_, name)| name)
+    };
+    let list = reads().filter(|name| **name == list_name(holder)).count();
     let mut probes_by_pair: Vec<(String, usize)> = Vec::new();
-    for (_, name) in log.iter() {
+    for name in reads() {
         let Some(rest) = name.strip_prefix("seen-base-key.v1.") else {
             continue;
         };
@@ -124,7 +71,7 @@ fn reads(log: &ReadLog, holder: &Holder, key: &BaseKeyEntry) -> Reads {
     }
 }
 
-fn clear(log: &ReadLog) {
+fn clear(log: &CallLog) {
     log.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 

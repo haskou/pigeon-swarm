@@ -10,9 +10,10 @@
 //! through [`seconds_or_zero`], the one place that owns that policy for them.
 //! The display time of a history message keeps its own millisecond fallback.
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use pigeon_core::error::CoreError;
+pub(crate) use pigeon_core::time::duration_ms;
 use pigeon_crypto::error::CryptoError;
 use pigeon_platform::clock::Clock;
 
@@ -47,12 +48,6 @@ pub(crate) fn unix_millis(clock: &dyn Clock) -> Result<u64, CryptoError> {
         .duration_since(UNIX_EPOCH)
         .map(duration_ms)
         .map_err(|_| CryptoError::ClockBeforeEpoch)
-}
-
-/// `duration` in whole milliseconds, saturating at the largest `u64` for a
-/// duration whose count does not fit.
-pub(crate) fn duration_ms(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 impl Profile {

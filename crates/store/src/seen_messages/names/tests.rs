@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use pigeon_crypto::hex;
+use pigeon_crypto::{account::ACCOUNT_ID_LEN, hex};
 
 use super::*;
 

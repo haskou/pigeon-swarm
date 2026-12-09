@@ -101,13 +101,16 @@ pub(in super::super) struct RequestCommit<'a> {
     pub(in super::super) now: u64,
 }
 
-/// The most requests the profile holds: the full cap. A test lowers it (never raises it) to run a
-/// flood of a few strangers.
+/// The most requests the profile holds: the full cap, or the lower one a test sets (never a
+/// higher one), to run a flood of a few strangers.
+#[cfg(test)]
 pub(in super::super) fn request_cap() -> RequestCap {
-    #[cfg(test)]
-    if let Some(lowered) = super::super::tests::request_cap_override() {
-        return lowered;
-    }
+    super::super::tests::request_cap_override().unwrap_or(RequestCap::FULL)
+}
+
+/// The most requests the profile holds: the full cap.
+#[cfg(not(test))]
+pub(in super::super) const fn request_cap() -> RequestCap {
     RequestCap::FULL
 }
 

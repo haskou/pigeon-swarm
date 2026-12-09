@@ -11,8 +11,8 @@
 //! base keys of the account, removed by name without reading it so a damaged list never blocks the
 //! delete. What stays is replay protection that expires on its own: used prekey ids and seen
 //! message ids, and the seen-base-key rows. Those rows go only with the wipe of their prekey pair
-//! or with an eviction, the rows the list names; a delete keeps them. The caller opens the transaction, so a failure in any family rolls back every
-//! other.
+//! or with an eviction, the rows the list names; a delete keeps them. The caller opens the
+//! transaction, so a failure in any family rolls back every other.
 
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
@@ -74,7 +74,8 @@ pub fn delete_contact_in(
 
 /// The body of [`delete_contact_in`] and of the eviction of a message request: every family of
 /// `account_id`, then its request head, its list of seen base keys and the seen-base-key rows
-/// `removal` names. The contact record is read first, so an account that is no contact changes nothing.
+/// `removal` names. The contact record is read first, so an account that is no contact changes
+/// nothing.
 ///
 /// # Errors
 ///

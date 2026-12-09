@@ -1152,7 +1152,13 @@ until that acknowledgement arrives, then as acknowledged. A copy that no acknowl
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
 acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
-again by hand. A message request is acknowledged by nothing before the user accepts it. The
+again by hand. A message request is acknowledged by nothing before the user accepts it. A
+profile keeps at most 64 message requests: when a stranger's first message arrives at that number,
+the request first seen longest ago is evicted with everything stored for it and the new one is
+kept, and an evicted account that writes again is a new request. A first message is refused for
+good, and nothing of it is stored, when its account would list more live base keys than it may (64
+for a request, 254 for an accepted correspondent or the own account), or when it is a request
+whose session data would pass one largest message. The
 receiver shows a text once, by its message id: the original and its new seal both open and are
 acknowledged under the one id, and the second one is not shown again (the ids it keeps are bounded
 per sender and expire).

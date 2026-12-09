@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Step 6 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011 section
-//! 2.6): the one transaction that stores a bound first message, for a contact
-//! and for a sibling device of the own account alike. The module documentation
-//! of [`super`] gives the order and the reasons.
+//! Step 6 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011 section 2.6): the one
+//! transaction that stores a bound first message, for a contact and for a sibling device of the
+//! own account alike. The module documentation of [`super`] gives the order and the reasons.
 //!
-//! [`ProfileInbox::commit_first_message`] is the one place that spends the
-//! one-time prekey of a first message: it reads the prekey record again with
-//! its exact sealed bytes, removes the id from that copy, and replaces the
-//! record in the same transaction as the session record and the base key of
-//! the state the message started. What differs between the two paths is the
-//! guard that opens the transaction, a [`CommitScope`]: a contact swaps the
-//! contact the records make, a sibling asks for its holder again.
+//! [`ProfileInbox::commit_first_message`] is the one place that spends the one-time prekey of a
+//! first message: it reads the prekey record again with its exact sealed bytes, removes the id
+//! from that copy, and replaces the record in the same transaction as the session record and the
+//! base key of the state the message started. What differs between the two paths is the guard
+//! that opens the transaction, a [`CommitScope`]: a contact swaps the contact the records make,
+//! a sibling asks for its holder again.
 //!
-//! Every fresh state of either scope is listed under its sender account in that transaction,
-//! by the room rule of the list of seen base keys (`store/base_keys.rs`). The commit of a contact
+//! Every fresh state of either scope is listed under its sender account in that transaction, by
+//! the room rule of the list of seen base keys (`store/base_keys.rs`). The commit of a contact
 //! that is no correspondent also keeps the message-request bounds of its account there
-//! (`store/requests.rs`). A contact's message also gets the
-//! verdict of the seen ids of its account on its id and sender time, inside that transaction
-//! (`seen_verdict.rs`; ADR 0021 section 2.6.2, "Seen message ids (receiver)"). A hit or a
-//! refusal commits the transaction whole (the contact, the spent prekey, the base key and the
-//! session are stored) and is reported in [`Committed`]; nothing is shown or recorded for it.
-//! A stored record that does not read back rolls the transaction back. A message of a sibling
-//! records no id.
+//! (`store/requests.rs`). A contact's message also gets the verdict of the seen ids of its
+//! account on its id and sender time, inside that transaction (`seen_verdict.rs`; ADR 0021
+//! section 2.6.2, "Seen message ids (receiver)"). A hit or a refusal commits the transaction
+//! whole (the contact, the spent prekey, the base key and the session are stored) and is
+//! reported in [`Committed`]; nothing is shown or recorded for it. A stored record that does not
+//! read back rolls the transaction back. A message of a sibling records no id.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_core::time::seconds_of;

@@ -387,7 +387,7 @@ pub(super) async fn fill_the_rest_of_the_acknowledgement_share(bob: &Party, held
             network: b"public".to_vec(),
         });
         bob.profile
-            .queue_admitted_for_test(
+            .queue_admitted_for_tests(
                 &carol.remote(),
                 &queue,
                 Admission::Acknowledgement,

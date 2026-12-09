@@ -4,6 +4,8 @@
 //! beyond the clock never wraps into the past. The due rules of the schedules are in
 //! [`crate::schedule`].
 
+use std::time::Duration;
+
 /// The whole seconds of the time `milliseconds`: the second the time falls in.
 #[must_use]
 pub const fn seconds_of(milliseconds: u64) -> u64 {
@@ -21,6 +23,13 @@ pub const fn ms_of(seconds: u64) -> u64 {
 #[must_use]
 pub const fn end_of_second_ms(seconds: u64) -> u64 {
     ms_of(seconds).saturating_add(999)
+}
+
+/// The whole milliseconds of `duration`, saturating at the largest `u64` for a duration whose
+/// count does not fit.
+#[must_use]
+pub fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

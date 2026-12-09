@@ -51,7 +51,7 @@ fn plant_copy(owner: &Party, device: &RemoteDevice, route: CopyRoute, queued_at:
     let copy = QueueCopy::fresh(route);
     owner
         .profile
-        .queue_copy_for_test(device, &copy, &[7; 100], queued_at)
+        .queue_copy_for_tests(device, &copy, &[7; 100], queued_at)
         .unwrap();
     copy
 }

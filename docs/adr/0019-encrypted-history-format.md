@@ -7,12 +7,16 @@
   Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
   item and is recorded there. Format version 1 is built in `crates/crypto/src/history` (header,
   seal, open, the padded-plaintext type and the vector tests). No code outside `crates/crypto` calls it, no history
-  object is uploaded, and the synchronisation is not built yet (sections 2.11 and 7). The local chat history of the SDK
-  (ADR 0028 section 2.10) is a different thing: it lives in the profile database and does not use this format.
+  object is uploaded, and the synchronisation is not built yet (section 7, F4). The padding scheme is decided (section
+  2.11); the padding function that applies it is not built yet, so no history object can be made in a product build.
+  The local chat history of the SDK (ADR 0028 section 2.10) is a different thing: it lives in the profile database and
+  does not use this format.
 - Date: 2026-10-24
 - Amended 2026-12-10: sections 2.3 (rules 5 and 6), 2.10, 4 and 8 follow the decision of 2026-11-03 on history access
   after a revoke (threat model section 2.6, "History after a revoke"): no epoch keys, no automatic wipe, and a node that
   serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
+- Amended 2026-12-10: section 2.11 decides the padding scheme, the bucket values and the maximum history object size
+  (O1, O2); sections 1, 2.7, 2.10, 2.12, 4, 5 and 7 follow it.
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -55,8 +59,8 @@ Properties the format must have:
 6. **Canonical bytes.** One plaintext, under one object id, has exactly one encoding; anything else is refused before
    any key derivation or AEAD work (a rule of the project).
 7. **No exact length on the wire.** A swarm node sees the length of what it stores; every history object's plaintext is
-   padded before sealing (section 2.11), so the length a node sees is a padded one. The padding scheme is an open
-   value (section 2.11), and no object leaves the device before it is decided.
+   padded before sealing (section 2.11), so the length a node sees is a padded one: one of five object sizes (section
+   2.11, decided 2026-12-10). No object leaves the device before the padding function is built.
 
 ## 2. Decision
 
@@ -277,8 +281,9 @@ Size limits:
 - **Format ceiling: `2^32 − 1` plaintext bytes** (so at most 65 536 chunks; the `u32` length in the hedged `X` of
   section 2.4 sets it). It is a property of the format, not a product limit.
 - **Product cap: a validated configuration value** passed by the caller on every read and write, at most the format
-  ceiling; there is no default inside `crates/crypto` (a rule of the project: configurable values live in validated files). The
-  value is open (O1); it belongs to the synchronisation work. The object size that a transport
+  ceiling; there is no default inside `crates/crypto` (a rule of the project: configurable values live in validated files). Its
+  value for history objects is decided in section 2.11 (O1, decided 2026-12-10): 1 048 285 bytes of padded plaintext,
+  so `max_object_len` is 1 048 576 bytes (1 MiB). The object size that a transport
   may accept before reading the body follows from it:
   `max_object_len(cap) = 35 + cap + 16 · max(1, ceil(cap / 65536))`, checked by the transport before it downloads or
   allocates (a rule of the project: "everything that arrives from the network is validated with size limits before it is processed"). The cap applies to the **padded** plaintext (section 2.11).
@@ -383,7 +388,7 @@ node stores a history object before that work is built.
 |---|---|
 | `format_version`, `cipher_id`, `key_version` | The same for every account on one release; a key version above 1 says the account has been through a rotation |
 | `object_id` | 32 random bytes; it identifies the stored blob but links it to nothing else |
-| The **padded** object length | `padded_plaintext_len = len − 35 − 16·n`. Every plaintext is padded inside itself before sealing (section 2.11), so the node learns the padded size, not the exact one; how much the padded size hides depends on the padding scheme, which is an open spec value (O2). Until it is decided no object is sent to a node |
+| The **padded** object length | `padded_plaintext_len = len − 35 − 16·n`. Every plaintext is padded inside itself before sealing (section 2.11), so the node learns which of five object sizes (4, 16, 64 or 256 KiB, or 1 MiB) an object has, not the exact payload length; a payload above 1 MiB is split, so the node also learns into how many objects (section 2.11, O2, decided 2026-12-10). No object is sent to a node before the padding function is built |
 | Everything the transport and the storage protocol show | The DHT key (locator) under which the object is stored, when it was written and read, the IP and `PeerId` of the writer and the readers, and the account the object belongs to: the format carries no account byte, but every read, write and delete is authenticated by a device key of the account's `DeviceList` ("Who a node serves" above), so the serving node learns the account. The wire form is decided by the synchronisation work (F4), not here |
 
 **Not visible:** the plaintext, the kind of payload (it is inside the plaintext), any key and the seed. The format
@@ -391,7 +396,7 @@ carries no account-specific byte (two objects of the same account share nothing 
 bytes everyone shares), so a copy of an object alone does not name its account; the node that serves it learns the
 account from the access rule (row above).
 
-### 2.11 Padding (a rule of the format; the scheme is an open decision)
+### 2.11 Padding (a rule of the format and its scheme)
 
 **Rule.** The plaintext of **every** history object is padded **inside the plaintext** before it is sealed, so the node
 sees a padded size and not the exact one (threat model section 2). Padding is part of the plaintext, not of the container: the
@@ -401,27 +406,140 @@ change. This is a rule, not a recommendation:
 1. The writer of section 2.8 accepts only an already padded plaintext. In `crates/crypto` that is a type with no
    constructor from raw bytes outside the padding function, and the type is uninhabited in every build except
    `cfg(test)` (it holds a `core::convert::Infallible` field; section 2.9 test 6), so the compiler proves there is no
-   value and no other way in. The padding function that closes open decision O2 replaces that field by the real gate. The vectors of section 3 seal fixed byte strings and test the container only; their
-   plaintexts are the "padded plaintext" of those tests.
+   value and no other way in. The padding function of the scheme below replaces that field by the real gate; the
+   uninhabited gate stays until the padding function itself is built. The vectors of section 3 seal fixed byte strings
+   and test the container only; their plaintexts are the "padded plaintext" of those tests and are not in the padded
+   form below. No byte of `docs/adr/vectors/0019-history-v1.json` changes.
 2. The padding must be **canonical and removable**: one logical payload has one padded form, the reader checks the
-   padding bytes (for example all zero) and the length field before it hands anything out, and refuses anything else as
-   malformed. The exact encoding (a length prefix, a terminator) is part of the payload schema and is decided together
-   with the scheme.
+   padding bytes and the length field before it hands anything out, and refuses anything else as malformed. The padded
+   form is fixed below; the payload inside it (its kind tag and fields) is the payload schema of the history
+   synchronisation ADR (ADR 0035).
 3. The cap of section 2.7 and `max_object_len` count the padded size.
 4. The hedged object id of section 2.4 is computed over the padded plaintext.
 
-**Open decision (value, not decided here): the padding scheme and its bucket values.** No value exists for history
-objects: the buckets of ADR 0021 section 2.0 (4, 16, 64, 256 KiB) are sizes of the stored mailbox blob and are decided
-for messages only. The decision is planned for milestone M2.0b and is recorded in this section; the history
-synchronisation design (F4) uses it. Options it may weigh, listed without a choice: the mailbox buckets of ADR 0021
-section 2.0 (4, 16, 64, 256 KiB; a
-history object larger than 256 KiB then needs another rule); a geometric bucket list of its own; Padmé (Ristenpart et al.),
-whose overhead is at most about 12 % and falls as the size grows; a fixed object size with the payload split across
-objects. Each trades overhead against how much of the size distribution a node can still observe.
+**Options weighed.** Each option is applied to one write: the payload that the synchronisation hands to the format at
+once (a history segment or an account-state update), split into several objects when it exceeds the largest object.
+Assumptions, tagged as in [ADR 0033](0033-swarm-placement-capacity-and-loss.md) ([S] source, [D] derived, [M] measured
+by a model script, [V] verified):
 
-**No history object may be sent to a node before that decision is recorded.** F1 (the `history` module, built) builds the
-format and does not upload; F4 (synchronisation) and any later work that stores a history object on a node are blocked
-on the padding decision. A sender that cannot pad must not send.
+- Messages enter the history one by one, when every recipient device confirmed them
+  ([ADR 0021 section 2.0](0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)) [S]; one
+  message carries at most 258 048 bytes (`MAX_PLAINTEXT_BYTES`, `crates/crypto/src/session.rs`) [S]. The account state
+  shares the format (section 2.5) [S].
+- No history is written yet (section 2.10), so no size can be measured. The averages use two stated models, not
+  measurements: **model A**, the payload of one write is log-uniform from 256 bytes to 1 MiB (every doubling equally
+  likely); **model B**, the same from 256 bytes to 4 MiB (a backlog or a recovery rewrite).
+- An object costs `35 + P + 16·n` bytes for a padded plaintext of `P` bytes in `n` chunks (sections 2.6, 2.7) [S]; the
+  padded form below adds a 4-byte length field [D].
+- A node in full mode holds every object of a write and learns its account (section 2.10, "Who a node serves"), so what
+  it can tell apart is the **stored form of a write**: the list of object lengths it is stored as, the number of
+  objects included [D]. A node counts each copy it holds against its quota: `k = 8` copies by default, every node of
+  the network in full mode, up to 20 (`N ≤ 1.25 T`, `T = 16`) (ADR 0033 section 1) [S].
+- A control-plane message holds at most 64 KiB, and the mailbox blob exception does not cover history objects
+  ([ADR 0009 section 2.7](0009-data-plane.md#27-the-control-plane-message-cap-and-the-mailbox-blob-exception-built))
+  [S]; the data plane carries history (ADR 0009 section 1) [S] and its block size is not decided yet (ADR 0033, O3) [S].
+
+Worst case: the largest ratio of stored bytes to payload over every write of at least 1 KiB [D]. Average: stored bytes
+over payload bytes, summed over the model, which is also the quota a write uses over its payload [M]. Forms: how many
+stored forms of a write occur over the model [M]. [M] numbers come from a model script over 200 000 log-spaced payload
+sizes per model, each padded by the option's rule; the script is outside the public tree.
+
+| Option | Worst case | Average A / B | Forms A / B | Largest object; quota at `k = 8` | Control plane (64 KiB) or data plane | Chunks and `max_object_len` |
+|---|---|---|---|---|---|---|
+| Mailbox buckets of ADR 0021 section 2.0 as object sizes: 4, 16, 64, 256 KiB; a larger write split into 256 KiB objects | 4.05× | +32 % / +11 % | 17 / 65 | 256 KiB; 2 MiB | 4 and 16 KiB fit; 64 and 256 KiB data plane | 1 to 4 chunks; 262 144 |
+| Geometric list of its own, ratio 2: nine sizes from 4 KiB to 1 MiB | 4.00× | +39 % / +15 % | 10 / 37 | 1 MiB; 8 MiB | 4 to 32 KiB fit; 64 KiB and up data plane | 1 to 16 chunks; 1 048 576 |
+| Geometric, ratio 8: 4, 32, 256 KiB, 2 MiB | 8.11× | +237 % / +83 % | 4 / 9 | 2 MiB; 16 MiB | 4 and 32 KiB fit | up to 32 chunks; 2 097 152 |
+| Padmé (Ristenpart et al.) on the padded plaintext, capped at 1 MiB | 1.11× | +1.2 % / +0.5 % | 263 / 954 | about 1 MiB; 8 MiB | below about 64 KiB fit | 1 to 16 chunks; about 1 MiB |
+| Fixed object size 4 KiB, payload split across objects | 4.00× | +3 % / +2 % | 260 / 1 038 | 4 KiB; 32 KiB, but 256 objects per MiB | all fit | 1 chunk; 4 096 |
+| Fixed object size 64 KiB, payload split across objects | 64× | +38 % / +11 % | 17 / 65 | 64 KiB; 512 KiB | none fit | 1 chunk; 65 536 |
+| **Picked: geometric, ratio 4, five sizes 4, 16, 64, 256 KiB and 1 MiB** (the mailbox buckets plus one) | 4.05× | +85 % / +32 % | 6 / 21 | 1 MiB; 8 MiB (20 MiB in full mode) | 4 and 16 KiB fit; 64 KiB and up data plane | 1 to 16 chunks; 1 048 576 |
+
+What the table shows [D]: Padmé has the smallest overhead and the most forms (its padded size keeps the top bits of
+the length); a fixed object size has one object length, but the number of objects of a write shows its size to the
+object size, so a small fixed size gives the most forms of all and a large one costs 64 times the payload of a 1 KiB
+write. Among bucket lists the ratio sets both sides: ratio 2 halves the worst case above the first bucket (2× against
+4×; below it the 4 KiB floor sets 4× for both) and nearly doubles the forms; ratio 8 has the fewest forms and fails
+the overhead bound below; a first bucket of 16 KiB instead of 4 KiB stores a 1 KiB write at 16 times its size. Splitting at 256 KiB (the mailbox list alone) costs less storage but shows every
+write between 256 KiB and 1 MiB as a count of 256 KiB objects (17 forms on model A against 6).
+
+**Decided 2026-12-10 (O1, O2).**
+
+*Rule of the pick:* the fewest stored forms within the overhead bound, with one canonical padded form and a cap that
+counts the padded size. *Overhead bound:* a write of 1 KiB or more stores at most about 4 times its payload (the ratio
+the mailbox buckets of ADR 0021 already accept for messages), and on both models the stored bytes are at most twice
+the payload bytes. The maximum object size is set first by its own reasons (below), and the rule then picks the scheme
+under it.
+
+*Scheme and bucket values.* Five buckets in steps of 4, given as the length of the stored object (header, chunks and
+tags included), as ADR 0021 section 2.0 counts the stored mailbox blob:
+
+| Bucket (object length) | Padded plaintext `P` | Chunks `n` | Largest payload `P − 4` |
+|---|---|---|---|
+| 4 KiB = 4 096 | 4 045 | 1 | 4 041 |
+| 16 KiB = 16 384 | 16 333 | 1 | 16 329 |
+| 64 KiB = 65 536 | 65 485 | 1 | 65 481 |
+| 256 KiB = 262 144 | 262 045 | 4 | 262 041 |
+| 1 MiB = 1 048 576 | 1 048 285 | 16 | 1 048 281 |
+
+`P = bucket − 35 − 16·n` with `n = max(1, ceil(P / 65536))` (sections 2.6 and 2.7) [D].
+
+*Padded form* (part of format version 1):
+
+```
+padded = u32 BE L ‖ payload (L bytes) ‖ 0x00 × (P − 4 − L)
+P      = the padded plaintext of the smallest bucket with 4 + L ≤ P
+```
+
+1. **One padded form per payload.** The bucket is the smallest one that holds the payload; a payload in a larger
+   bucket than it needs is malformed. The padding bytes are zero.
+2. **Read checks, all before the payload is handed out.** The padding function's read entry checks that the object
+   length is one of the five bucket lengths before it calls the reader of section 2.7, so a wrong length costs no key
+   derivation. After the reader returned the plaintext (whose length is then the `P` of that bucket): `L ≤ P − 4`;
+   `4 + L` is above the `P` of the next smaller bucket (no lower bound for 4 KiB); every padding byte is `0x00`. Any
+   failure is `Malformed`, and the plaintext buffer is wiped as in section 2.7 step 10.
+3. **A payload above 1 048 281 bytes** is split by the payload schema into full 1 MiB objects and one last object in
+   its own bucket; each object is padded on its own. How the parts are joined is the payload schema's.
+4. **Not a configuration value.** The bucket list and the padded form are part of format version 1: every device must
+   read what any device of the account wrote, and a change is a new format version (AG2), so byte 0 tells a reader
+   which padding to check.
+5. **No compression is part of this format.** A payload schema that compresses must state what the bucket of a
+   compressed write reveals, because messages that others chose can share a write with the account's own text.
+
+*Maximum plaintext of one history object (O1):* the product cap of section 2.7 for history objects is **1 048 285 bytes
+of padded plaintext**, so `max_object_len(1 048 285) = 35 + 1 048 285 + 16 · 16 = 1 048 576` bytes (1 MiB) [D]. It stays
+a validated configuration value passed on every read and write (section 2.7); the validation accepts only this value,
+for the reason of item 4. Reasons:
+
+- **Memory of the reads of section 2.7.** A reader holds the object and its whole plaintext until the final tag
+  verified (step 10), about 2 MiB per object at this cap; a writer holds the padded plaintext, the object and the
+  plaintext of the write check (section 2.8), about 3 MiB [D]. That stays small on a phone and in a web tab that reads
+  from several replicas at once.
+- **Cost of a bad answer.** A node can answer a read with any bytes of a valid length; the reader downloads up to
+  `max_object_len` before a failed tag shows it. The cap bounds that waste to 1 MiB per answer [D].
+- **Quota.** One object costs at most 1 MiB per copy: 8 MiB at the default `k = 8`, at most 20 MiB in full mode [D].
+- **Content.** One object holds four messages of the largest size (4 × 258 048 = 1 032 192 bytes) with 16 089 bytes
+  left for their entries; a 256 KiB cap leaves 3 993 bytes beside one such message and splits every larger write [D].
+- **Not larger.** A 4 MiB cap would show fewer split steps of large writes (7 forms on model B against 21) but
+  multiplies each bound above by four. History grows by single messages [S, above]; writes far above 1 MiB are a
+  backlog or a recovery rewrite, where the number and timing of the objects show the volume whatever the cap.
+
+*Quota, control plane and data plane.* A node counts the object length, which is the bucket value, against its quota
+for each copy it holds; a write costs the sum of its buckets times the copies held (ADR 0033, ADR 0021 section 2.0).
+Every valid object has one of the five lengths, so a transport or a node can refuse any other length from the declared
+length, before it reads the body; the synchronisation work builds that check (F4). Objects of the 4 and 16 KiB
+buckets fit one control-plane message of 64 KiB with their framing; objects of 64 KiB and above do not, and travel on
+the data plane (ADR 0009). Which transport carries which bucket is the synchronisation design's (F4).
+
+*What a node still sees* (the sentence for the claim row "Swarm node storing encrypted history" of the threat model,
+section 2.1): "A node learns which of five sizes an object has (4, 16, 64 or 256 KiB, or 1 MiB, ADR 0019 §2.11) and,
+for a payload above 1 MiB, into how many objects it was split, never the exact payload length; the number, sizes and
+times of an account's objects still show how much history it writes."
+
+**Sending stays blocked until the padding function is built.** F1 (the `history` module, built) builds the format and
+does not upload. The padding function belongs in `crates/crypto/src/history/padded.rs`, applies the padded form above
+and is the only code that may build a `PaddedPlaintext`; until it exists the type is uninhabited in every product build
+(rule 1), so no history object can be made, and F4 and any later work that stores a history object on a node send
+nothing. A sender that cannot pad must not send.
 
 ### 2.12 Module notes: the history of `crates/crypto`
 
@@ -494,8 +612,8 @@ instead, which is what lets `for_test_vector` build one. The padding
 function replaces the uninhabited field by the real gate (ADR 0019 section 2.11 rule 1).
 
 **There is no production constructor yet, and that is intended.** The padding
-scheme and its bucket values are an open spec value (ADR 0019 section 2.11,
-O2). The padding function belongs in
+scheme and its bucket values are decided (ADR 0019 section 2.11, O2, decided
+2026-12-10); the padding function that applies them is not built yet. It belongs in
 this module and is the only code that may call a private constructor.
 Until then the writer is unreachable from product code, which is what ADR
 0019 asks: "a sender that cannot pad must not send". The vector tests build
@@ -605,9 +723,12 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
   (34 bytes, hedged derivation).
 - One new random value joins ADR 0013's inventory (row 22, ADR 0013 section 3.3).
-- The synchronisation work inherits four duties: locators, references that carry the object id, padding, and a rollback
-  ratchet for unreferenced root objects (O2, O3, F4). Padding is a blocking one: no history object is sent to a node
-  before the scheme is decided (section 2.11).
+- The synchronisation work inherits three duties: locators, references that carry the object id, and a rollback ratchet
+  for unreferenced root objects (O3, F4). It pads every object by the scheme of section 2.11 (O1 and O2, decided
+  2026-12-10) and checks the five object lengths. Padding stays a blocking rule: no history object is sent to a node
+  before the padding function is built (section 2.11).
+- A node stores one of five object sizes per object; a write costs at most about 4 times its payload when it is at
+  least 1 KiB, and a 4 KiB object when it is smaller, times the copies held (section 2.11).
 - Cipher id 1 has no streaming writer (section 2.4): a writer holds the whole padded plaintext in memory, bounded by the
   product cap.
 - Recovery reads history with nothing but the seed: every value needed is either derived from it or stored in the
@@ -629,8 +750,8 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 5. Check order before any secret work (section 2.7) and one opaque `AuthenticationFailed`.
 6. No release of unverified plaintext; zeroizing buffers; `signal_crypto` decrypts before its tag check (section 2.2).
 7. The hedged object id with `X` = the whole plaintext and a counter in `context`: behaviour under a constant `R`.
-8. Metadata of section 2.10 (padded size only), the padding rule of section 2.11 and the block on sending before the
-   scheme is decided, and that a revoked device keeps access (no rotation can change it).
+8. Metadata of section 2.10 (padded size only), the padding rule of section 2.11 and the block on sending until the
+   padding function of its scheme is built, and that a revoked device keeps access (no rotation can change it).
 9. The decision not to ratchet versions per account (section 2.9, AG6) and to rely on referenced object ids.
 
 **Review record (2026-12-05).** Every item was checked against `crates/crypto/src/history` (format version 1), its
@@ -672,14 +793,15 @@ fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
 
 ## 7. Open points and follow-ups
 
-Open points (not decided here):
+Open points (O1 and O2 are decided in section 2.11; O3 is open):
 
-- **O1. Product cap on the plaintext of one history object.** Open. The format takes it as a required,
-  validated configuration value (section 2.7). The synchronisation work proposes it, and it is recorded with the padding decision (milestone M2.0b). It does not change this format.
-- **O2. Padding scheme and bucket values for history objects. Open value; blocks sending.** Padding itself is a
-  rule (section 2.11): every plaintext is padded inside itself, so the wire format does not change. The scheme and the
-  values are not chosen here; the options are listed in section 2.11. The decision is planned for milestone M2.0b and is
-  recorded in section 2.11. No history object may be sent to a node before that.
+- **O1. Product cap on the plaintext of one history object.** Decided 2026-12-10 (section 2.11): 1 048 285 bytes of
+  padded plaintext, so `max_object_len` is 1 048 576 bytes. The format takes it as a required, validated configuration
+  value (section 2.7). It does not change this format.
+- **O2. Padding scheme and bucket values for history objects.** Decided 2026-12-10 (section 2.11): five object sizes,
+  4, 16, 64 and 256 KiB and 1 MiB, and the padded form `u32 BE length ‖ payload ‖ zero bytes` in the smallest bucket
+  that holds the payload. Padding itself is a rule (section 2.11): every plaintext is padded inside itself, so the wire
+  format does not change. No history object is sent to a node before the padding function is built.
 - **O3. Rollback of unreferenced objects.** An object reached by a reference is pinned by its object id (step 6 of
   section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation work puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
   trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 section 10.1 AG6 does).
@@ -690,7 +812,7 @@ Follow-up work:
 |---|---|---|
 | F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
-| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
+| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
 
 ## 8. What other documents hold of this ADR
 

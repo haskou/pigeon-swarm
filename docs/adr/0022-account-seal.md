@@ -330,7 +330,8 @@ new account belongs to the sealed one; IP and timing still link them (R8).
 
 - **Better.** An owner whose seed is exposed, or who retires an account, ends it for every client and node the seal
   reaches. A thief's seal becomes a detection on the owner's devices. Two-administrator networks are no longer
-  deadlocked by an exposed administrator. A sealed account costs nodes less storage and no signature work.
+  deadlocked by an exposed administrator. A sealed account costs a node no more than the per-account cap and no
+  signature work; a node that holds only the `IdentityDoc` grows from 7 374 to 12 104 bytes at the 4 730-byte seal.
 - **Harder.** Every record path of nodes and clients gains a sealed-state check and a race test; governance gains its
   only no-quorum administrator change, as a side entry; the client gains seal-only first messages, own-seal
   re-publication, a governance delivery path and a closing state; the swarm gains a cross-key invariant and a steady

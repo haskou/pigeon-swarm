@@ -36,7 +36,7 @@ The claim table below says what each actor can learn and what it cannot.
 | Contact, or its stolen device, that sets a future or past sender time; senders from more than 65 536 accounts | The contact: that its next texts at this receiver are refused for as long as the mark stands, visible at the sender | A sender time above the clock of the receiver plus one hour is refused before any store read, so no mark rises beyond the largest first-seen time of an entry plus one hour: only the contact's own later texts, at most an hour newer than its evicted ones, can be refused, never another account's; a past time refuses only the texts of its own account once a mark is set. **Bound:** the receiver holds at most 65 536 watermarks, so a flood of message requests from more than 65 536 distinct accounts that each lose an entry to a cap within 90 days fills them, and each fold then raises the floor to the 4 096th smallest watermark, at most the clock plus one hour: this receiver then refuses every sender's texts up to that value and every delayed copy older than it, visible at the senders as unacknowledged, and shows nothing twice; pinned by `the_insert_of_watermark_number_65537_folds_the_4096_smallest_into_the_floor` (`crates/store/src/seen_messages/watermark/tests.rs`). Pinned by `a_sender_time_of_now_plus_one_hour_is_admitted_and_one_millisecond_more_is_ahead` (`crates/core/src/seen_messages/watermark/tests.rs`) and `a_future_dated_copy_leaves_no_mark_and_the_floor_never_passes_now_plus_one_hour` (`crates/sdk/src/profile/sessions/first_message/tests/sessions/watermark.rs`) |
 | Node that holds a newly linked device's intro queue | When the account holds more grants than the provisioning carries: that the account's existing device writes into that queue, which is named by the account by design, right after it lists a new device, and from the number and size of those messages a coarse count of the grants beyond the provisioning ([ADR 0025 §9.11](../adr/0025-device-linking-bundle.md#911-the-grants-that-did-not-fit-the-overflow-batches)); not protected in v1 | The grants, their senders or any mailbox of the new device (the grants never go through a mailbox, so no mailbox is tied to the account) |
 | Swarm node | That a mailbox exists and its padded volume; its two random public keys, with which it verifies reads and writes ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)); for every stored blob, the sender's account and device id (envelope header), until the sealed sender is built (milestone M2.8, before Gate M2) | Content; the recipient device or account from any key or record (ADR 0021) |
-| Swarm node storing encrypted history (not built yet; [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)) | That an object exists, its padded size (the plaintext is padded before sealing; the scheme is an open decision, [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-the-scheme-is-an-open-decision)), its version bytes, its storage key, when and from where it is read and written, and the account it belongs to: every read, write and delete is authenticated by a device key that the account's `DeviceList` lists as active (section 2.6, "History after a revoke") | The content and its kind, any key, the seed |
+| Swarm node storing encrypted history (not built yet; [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)) | That an object exists, its padded size (the plaintext is padded before sealing; the scheme is an open decision, [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-and-its-scheme)), its version bytes, its storage key, when and from where it is read and written, and the account it belongs to: every read, write and delete is authenticated by a device key that the account's `DeviceList` lists as active (section 2.6, "History after a revoke") | The content and its kind, any key, the seed |
 | Node serving or forwarding a record or bundle fetch ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)) | The raw `account_id` (and device id) asked for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to open a session with that device. It also sees, for a publisher, its IP and when it published | Who the requester is as an account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit was hit (the answer is the same), any key it can use |
 | Bridge node | Your public identity records in both networks | Nothing private |
 | Node host | The accounts that claim and reclaim the node, the old one and the new one (not built yet) | — |
@@ -433,7 +433,9 @@ device that still holds the seed can:
   ([ADR 0019 §2.3, rule 6](../adr/0019-encrypted-history-format.md#23-key-schedule-and-subkey-labels)). Only a new
   account, with a new seed, changes it ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
-Nothing in the design stops this. Revoking the device again does not help: the next list is signed with the same seed.
+Nothing in the design stops this while the account lives. Revoking the device again does not help: the next list is
+signed with the same seed. Only ending the account with a seal stops it, at each verifier the seal reaches (below,
+"What a seal does and does not do").
 
 **History after a revoke (decided on 2026-11-03; not built).** A revoked device keeps the seed, so no key excludes it
 from the history: it can still derive the history key and decrypt every object, old and new
@@ -600,6 +602,103 @@ The node stops serving a bundle signed by that key, and stops accepting its writ
 that revokes the key. Between the newer list and the revoking one, the key is still an active writer there and a new
 session could start through that node
 ([ADR 0014 §2.4, table of both orders of arrival](../adr/0014-identity-record-transport.md#24-who-may-write)).
+
+**What a seal does and does not do (designed; not built).** The account seal of
+[ADR 0022](../adr/0022-account-seal.md) is the one record that stops a seed holder's later use of the account, which no
+revocation above can do; it is a custom construction (section 3). Its record, absorbing rule and propagation are
+Accepted (ADR 0022 sections 2.1 to 2.7 and 2.9). Its governance side
+([ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)), and the rules of its sections
+2.4, 2.6 and 2.7 that rest on the witnesses, stand only with
+[ADR 0024](../adr/0024-witnessed-governance-finality.md), which is **Proposed**. The rules that wait on ADR 0023 Q3(a),
+Q3(b) and Q3(c) ([ADR 0023 §8](../adr/0023-node-reclaim-and-administrator-replacement.md#8-questions)) are provisional;
+until they are decided, only the one-administrator handover is settled. Nothing of the seal is built: no node or client
+holds or checks a seal today, so the bullets at the start of this section describe what a seed holder can do now.
+
+- **What it ends.** A seal is the `account_id` signed with both identity keys and nothing else: no successor, no time,
+  no version, no public keys ([ADR 0022 §2.1](../adr/0022-account-seal.md#21-the-record)). Whoever signs it, owner or
+  seed holder, it means only "this account is over", so two seals are equivalent and a seal redirects no one
+  ([ADR 0022 §2.3](../adr/0022-account-seal.md#23-why-this-is-not-the-rejected-move)). At each verifier that holds it,
+  the account is sealed for good: the seal absorbs every later record and message of the account, in any order of
+  arrival, and the state never goes back ([ADR 0022 §2.2](../adr/0022-account-seal.md#22-the-absorbing-rule)). A node
+  refuses every later write for the account before any signature work and keeps the frozen `IdentityDoc` beside the
+  seal, so any peer can verify it ([ADR 0022 §2.5](../adr/0022-account-seal.md#25-node-side-checks)); a sealed account
+  costs a node no more than the per-account cap and no signature work
+  ([ADR 0022 §4, "Better"](../adr/0022-account-seal.md#4-consequences)). A client stores the seal, deletes the
+  account's sessions, drops its queued copies and blocks it, which rotates the write key away from it, in one
+  transaction, and refuses a later message of the account before it verifies the records inside
+  ([ADR 0022 §2.6](../adr/0022-account-seal.md#26-client-side-rules)). So that a seal reaches contacts whose sessions a
+  revoking seed holder broke, a valid seal found in any decrypted frame is applied whatever happens to the rest of the
+  frame, an exception to ADR 0011 point 6.5 and to the CB1 rules I1, I2 and I4; nothing else of such a frame is
+  admitted
+  ([ADR 0022 §2.6](../adr/0022-account-seal.md#26-client-side-rules)). An owned node is left without a remote owner
+  until the host reclaims it: a denial of remote administration, never control
+  ([ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)). An attacker who forges
+  `XEdDSA` with a quantum computer cannot forge a seal: it is verified only under the keys its `AccountId` commits to,
+  the ML-DSA-87 key included ([ADR 0022 §4, residual risks](../adr/0022-account-seal.md#residual-risks)).
+- **What it does not do.** It names no successor: a new account of the owner is a stranger to every contact, who must
+  verify it in person ([ADR 0022 §2.3](../adr/0022-account-seal.md#23-why-this-is-not-the-rejected-move); R11 of
+  [ADR 0022 §4](../adr/0022-account-seal.md#residual-risks)). It is not retroactive: it carries no trusted time, so what
+  a verifier accepted before the seal reached it stays accepted
+  ([ADR 0022 §2.2](../adr/0022-account-seal.md#22-the-absorbing-rule)). It does nothing at a verifier that never
+  receives it (R1, below). It does not protect the old history: a seed holder still reads it (R10 of
+  [ADR 0022 §4](../adr/0022-account-seal.md#residual-risks); the residual "Reading history with the seed after a revoke",
+  above). And a seed holder can seal first and end the account for good (R3, below).
+- **Detection on the owner's devices.** A device that receives a valid seal of its own account re-publishes it before it
+  stops, so a seed holder cannot deliver the seal to the owner's devices only, silence them and keep the account toward
+  everyone else. The stop shows "if you did not close it, someone else holds the recovery seed": a seed holder's seal
+  becomes a detection. The same transaction deletes the own mailbox keys `MK` and `WK`, the private prekeys and the
+  device authentication key, which the re-publication does not need
+  ([ADR 0022 §2.6](../adr/0022-account-seal.md#26-client-side-rules);
+  [§2.9](../adr/0022-account-seal.md#29-the-old-account-on-this-device-after-ca-03)). It is detection, not prevention:
+  when the notice shows, the account is already ended.
+
+**A verifier that never receives the seal (residual R1 of ADR 0022).**
+
+- *Attacker:* a seed holder that keeps using the account toward a verifier that no propagation path reaches.
+- *Bound today:* none; the seal is not built. As designed, the seal is the highest-priority publication and travels by
+  six paths: the swarm keys of the account in every listed network with a read-back, owned nodes, contacts, replication
+  under the rule that any node storing a row of the account holds its seal, bridges, and the governance of every network
+  the account administers ([ADR 0022 §2.7](../adr/0022-account-seal.md#27-propagation)). HIGH
+  ([ADR 0022 §4, R1](../adr/0022-account-seal.md#residual-risks)).
+- *Closes it:* inherent: a verifier cut off from every path cannot learn of the seal. Swarm seal propagation, a
+  device that publishes the newer identity records a node lacks (flow F19, not built) and the bridge copy (flow F20,
+  not built) narrow it as far as reachable ([ADR 0022 §4, R1](../adr/0022-account-seal.md#residual-risks)).
+
+**A seed holder seals first (residual R3 of ADR 0022).**
+
+- *Attacker:* any holder of the seed, a revoked device included.
+- *Bound today:* none; the seal is not built. As designed, the seal makes permanent a harm the seed holder can already
+  do (it can revoke every device, above) and gives it nothing new: no successor, so its "new account" is a stranger to
+  every contact; the owner's devices show the detection notice; a thief with an unlocked device but not the seed cannot
+  seal without the password or presence, as for revoking
+  ([ADR 0022 §2.4](../adr/0022-account-seal.md#24-who-may-issue-it-and-the-gate);
+  [§4, abuse cases](../adr/0022-account-seal.md#abuse-cases)). LOW
+  ([ADR 0022 §4, R3](../adr/0022-account-seal.md#residual-risks)).
+- *Closes it:* inherent: anyone who holds the identity key may seal, and the design does not try to stop it
+  ([ADR 0022 §2.4](../adr/0022-account-seal.md#24-who-may-issue-it-and-the-gate)).
+
+**Governance timing of a seal (residuals R13, R17 and R19 of ADR 0022; stands only with ADR 0024, Proposed).**
+
+- *Attacker:* a seed holder of a network administrator, which can choose the moment of a seal; or a witness hosted by
+  it that withholds its vote, in a network of at most three witnesses
+  ([ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)).
+- *Bound today:* none; the seal, the governance log and witnessed finality are not built. As designed, a seal acts in
+  governance through the witnesses at the moment it reaches them, and the log has no time to tell which approvals by the
+  sealed key came first. An entry the witnesses justified before stands (R13, R17); an entry that needs the sealed key
+  and is not justified when the seal reaches them dies, whoever approved it, the owner's own included (R19). So a seed
+  holder can time a seal to cancel an honest administrator's concurrent approval or to keep its own node in a network,
+  and in a frozen network such nodes stay for good. MEDIUM with one administrator, or with at most three witnesses one
+  of which is malicious; LOW otherwise ([ADR 0022 §4, R13, R17, R19](../adr/0022-account-seal.md#residual-risks)). The
+  mitigations: the client names every entry in flight and asks for an acknowledgement before it seals
+  ([ADR 0022 §2.4](../adr/0022-account-seal.md#24-who-may-issue-it-and-the-gate)); the closing checklist hands over
+  first, expels with the new account and seals last; and at least four witnesses
+  ([ADR 0024 §3.1](../adr/0024-witnessed-governance-finality.md#31-few-member-nodes-and-the-cost-of-the-quorum)).
+  Until witnessed finality is built, a seed holder of a sealed sole administrator keeps the power to sign spine entries
+  and to rewrite the entries that are not final at heights where its key alone met the threshold
+  ([ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)).
+- *Closes it:* inherent: the log cannot tell the owner's approval from the seed holder's, a rule by order keeps the
+  seed holder's entry too, and a rule by content lets a seed holder expel the honest witnesses; this is the price of a
+  seal that binds the seed holder ([ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)).
 
 **Reclaiming nodes and network administration.** A new account does not by itself take back what the old account
 controls. The seed gives whoever holds it two more authorities of the old account: ownership of the nodes it owns, so
@@ -1734,7 +1833,10 @@ Custom constructions, although based on standard primitives, that require extern
 - the encrypted history format: HKDF subkeys of the history key, AES-256-GCM in a STREAM chunk layout and its header
   (ADR 0019, Accepted on 2026-12-05 after the review of its section 5 checklist against `crates/crypto/src/history`,
   recorded in [ADR 0019 §5](../adr/0019-encrypted-history-format.md#5-review-checklist-of-the-custom-construction));
-- the account seal: an identity-signed retirement of an account (ADR 0022, Proposed) (not built);
+- the account seal, an identity-signed retirement of an account: its record, absorbing rule and propagation, and its
+  governance side entry ([ADR 0022](../adr/0022-account-seal.md); section 2.6 above, "What a seal does and does not
+  do"); Accepted for sections 2.1 to 2.7 and 2.9; section 2.8 and the witness-dependent rules stand only with ADR 0024
+  (Proposed) (not built);
 - the witnessed finality of the governance log: witness votes and head messages signed by node keys (ADR 0024, Proposed)
   (not built);
 - the listen key of the call-signal path: a proof over a challenge under its own signing domain (ADR 0015, Proposed)
@@ -1840,3 +1942,5 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-10 | [ADR 0018 §11](../adr/0018-client-peer-id.md#11-the-decided-row-of-the-spec-no-proof-of-work-for-client-peerids) | Section 3.1, the Sybil bullet: the proof of work is stated for the node `PeerId` only; a client `PeerId` carries none. No other text changed |
 | 2026-12-10 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Section 2.2: a new paragraph names the rollback journal as the copy that `secure_delete` does not cover, for every page a transaction changes (deleted rows and seen ids, superseded session states, deleted one-time prekey private keys and write keys), with residual R10 of ADR 0002 §2.10 and its closer in milestone M2.10; the retention paragraph points to it. Section 2.1, row "Malicious node": a custodian flushes the message requests of an account at no cost. No other text changed |
 | 2026-12-10 | [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees) and [ADR 0025 §10](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps) | Section 2.1: the row "Swarm node storing encrypted history" added (not built yet). Section 2.6: the paragraph "History after a revoke" holds the rule decided on 2026-11-03 (a node serves, stores and deletes history only for a device that is active in the `DeviceList` it holds; a notice; a delete the user confirms; no history epoch keys and no automatic wipe), its two limits and what a dishonest revoked device keeps; the paragraph "History writes are not yet bound to the `DeviceList`" is removed; the residual "Reading history with the seed after a revoke" added. |
+| 2026-12-10 | [ADR 0022 §2.1 to §2.9](../adr/0022-account-seal.md#21-the-record) and [ADR 0022 §4](../adr/0022-account-seal.md#4-consequences) | Section 2.6: the part "What a seal does and does not do" added: what a seal ends, what it does not (no successor, not retroactive, no reach to a verifier that never receives it, no protection of old history, a seed holder can seal first), the detection on the owner's devices, and the residuals R1, R3 and the governance timing of R13, R17 and R19 of ADR 0022, the last standing only with ADR 0024 (Proposed); the rules pending ADR 0023 Q3(a) to Q3(c) are provisional. The storage cost follows the corrected "Better" bullet of ADR 0022 §4: no more than the per-account cap. The sentence "Nothing in the design stops this" now says that a seal ends the account where it reaches. No other text changed |
+| 2026-12-10 | [ADR 0022, Status](../adr/0022-account-seal.md) and [ADR 0012 §10.2](../adr/0012-crypto-agility-and-pq-roadmap.md#102-registry-of-versioned-constructions) | Section 3: the account seal bullet, changed in place, names the record, the absorbing rule, the propagation and the governance side entry, links ADR 0022 and states its status: Accepted for sections 2.1 to 2.7 and 2.9; section 2.8 and the witness-dependent rules stand only with ADR 0024 (Proposed); not built. Row V14 of ADR 0012 §10.2 names the seal record and its governance side entry, and states that no later floor or format ratchet refuses a `v1` seal. No other text changed |

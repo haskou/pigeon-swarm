@@ -4,17 +4,18 @@
 //! loses an update. Layout: provenance (1), device id (1), device address name
 //! (129), libsignal record.
 //!
-//! The device id and the name are held in the record (decision S2), so a record
-//! of the revoked holder of an id is refused under the new holder. The
-//! libsignal part must parse and serialize back to the same bytes, so one
-//! record has one encoding. Import refuses ([`SessionRecordError::Refused`]) an
-//! empty, off-list, short, misaddressed, unparsable, non-canonical or stateless
-//! record, one below the session `floor`, and one whose local or remote
-//! identity key is not the verified one (byte equality, never a hash against an
-//! address); all count as no record (R2). A store that cannot be read is never
-//! an empty answer ([`SessionStoreFailure`]). Notes: ADR 0011 section 2.6.8,
-//! `session/record.rs`.
+//! The device id and the name are held in the record, so a record of the
+//! revoked holder of an id is refused under the new holder. The libsignal part
+//! must parse and serialize back to the same bytes, so one record has one
+//! encoding. Import refuses ([`SessionRecordError::Refused`]) an empty,
+//! off-list, short, misaddressed, unparsable, non-canonical or stateless record,
+//! one below the session `floor`, and one under other identity keys (byte
+//! equality, never a hash against an address); all count as no record (R2). A
+//! store that cannot be read is never an empty answer ([`SessionStoreFailure`]).
+//! A stored row becomes a record only through the [`StoredRowReader`] of one
+//! read this crate started. Notes: ADR 0011 section 2.6.8, `session/record.rs`.
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use subtle::ConstantTimeEq;
@@ -86,19 +87,46 @@ pub enum SessionRecordError {
 /// A session's record in its stored form: opaque, wiped on drop, with no way to
 /// read it back here. No `Debug`, `Display`, `Clone`, `Serialize` or bytes
 /// getter. The bytes leave only through [`Session::commit_record`] into
-/// [`SessionRecordStore::write_record`].
+/// [`SessionRecordStore::write_record`]; they enter only through a
+/// [`StoredRowReader`].
 pub struct ExportedSessionRecord {
     bytes: Zeroizing<Vec<u8>>,
 }
 
 impl ZeroizeOnDrop for ExportedSessionRecord {}
 
-impl ExportedSessionRecord {
-    /// The bytes a store read back, not checked yet:
-    /// [`Session::import_record`] checks them.
+/// The right to answer one read of a stored row (ADR 0011 section 2.6): the
+/// store gets it as the argument of [`SessionRecordStore::read_record`] and turns
+/// the bytes it found into the record with [`Self::record`].
+///
+/// This crate makes one per read. It has no `Clone`, `Copy`, `Default` or public
+/// constructor, [`Self::record`] consumes it, and its lifetime ends with the
+/// read, so no other code can turn bytes into a record or keep the right for a
+/// later read.
+#[must_use = "a reader answers one read of a stored row"]
+pub struct StoredRowReader<'read> {
+    read: PhantomData<fn(&'read ()) -> &'read ()>,
+}
+
+impl StoredRowReader<'_> {
+    /// The reader of one read this crate starts.
+    pub(crate) const fn for_one_read() -> Self {
+        Self { read: PhantomData }
+    }
+
+    /// A reader for a test double of a store, with no read behind it. Compiled
+    /// only with the `test-support` feature, so a product build has no way to
+    /// make one (`tools/dev/product-artifact-check.sh`).
+    #[cfg(feature = "test-support")]
+    pub const fn for_a_store_double() -> Self {
+        Self::for_one_read()
+    }
+
+    /// The record of the bytes the store read back, not checked yet:
+    /// [`Session::import_stored`] checks them.
     #[must_use]
-    pub const fn from_stored_bytes(bytes: Zeroizing<Vec<u8>>) -> Self {
-        Self { bytes }
+    pub fn record(self, bytes: Zeroizing<Vec<u8>>) -> ExportedSessionRecord {
+        ExportedSessionRecord { bytes }
     }
 }
 
@@ -222,8 +250,9 @@ pub struct SessionStoreFailure;
 /// read and the write of [`Session::commit_record`] run in one transaction with
 /// whatever else the caller commits (ADR 0011 section 2.6, decrypt-then-bind list, step 6).
 pub trait SessionRecordStore {
-    /// The row of `address`. `Ok(None)` only when no row is stored; a failure to
-    /// read (I/O, a busy or locked database, a decryption failure) is `Err`.
+    /// The row of `address`, made into a record with `reader`. `Ok(None)` only
+    /// when no row is stored; a failure to read (I/O, a busy or locked database,
+    /// a decryption failure) is `Err`.
     ///
     /// # Errors
     ///
@@ -231,6 +260,7 @@ pub trait SessionRecordStore {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure>;
 
     /// Replaces the row of `address` with `record`, which goes to `SQLCipher`
@@ -327,7 +357,7 @@ impl Session {
     /// [`SessionRecordError::Refused`] for a record that counts as no record;
     /// [`SessionRecordError::Crypto`] with [`CryptoError::UnpairedIdentityKeys`]
     /// if `own_keys` are not the keys of `own`, and otherwise.
-    pub fn import_record(
+    pub(crate) fn import_record(
         own: &IdentityPrivateKey,
         own_keys: &AccountKeys,
         own_device_id: DeviceId,
@@ -368,6 +398,50 @@ impl Session {
         Ok(session)
     }
 
+    /// The session `store` holds for `remote`, imported under this account's own
+    /// keys: the one read of a row and its import (`own_keys` as for the import
+    /// of a record).
+    ///
+    /// `Ok(None)` for a device with no row and for a row the import refuses (it
+    /// counts as no record, ADR 0011 section 2.6, R2).
+    ///
+    /// # Errors
+    ///
+    /// [`SessionRecordError::StoreFailed`] if the row cannot be read, never an
+    /// empty answer; [`SessionRecordError::Crypto`] if the address of `remote`
+    /// is refused, or with [`CryptoError::UnpairedIdentityKeys`] if `own_keys`
+    /// are not the keys of `own`, and otherwise.
+    pub fn import_stored(
+        store: &dyn SessionRecordStore,
+        own: &IdentityPrivateKey,
+        own_keys: &AccountKeys,
+        own_device_id: DeviceId,
+        registration_id: RegistrationId,
+        remote: &SessionPeer,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Option<Self>, SessionRecordError> {
+        let address = SessionRecordAddress::of(remote.device())?;
+        let Some(record) = store
+            .read_record(&address, StoredRowReader::for_one_read())
+            .map_err(|_| SessionRecordError::StoreFailed)?
+        else {
+            return Ok(None);
+        };
+        match Self::import_record(
+            own,
+            own_keys,
+            own_device_id,
+            registration_id,
+            remote,
+            record,
+            clock,
+        ) {
+            Ok(session) => Ok(Some(session)),
+            Err(SessionRecordError::Refused) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
     /// Writes this session's record to `store` if the stored record is still the
     /// one this session descends from (the compare-and-swap of ADR 0011 section
     /// 2.6 R1): the record read when the first message
@@ -392,7 +466,7 @@ impl Session {
         let replacement = self.export_record()?;
         let address = SessionRecordAddress::of_signal_address(&self.remote);
         let stored = store
-            .read_record(&address)
+            .read_record(&address, StoredRowReader::for_one_read())
             .map_err(|_| SessionRecordError::StoreFailed)?;
         if !self.descends_from(stored.as_ref()) {
             return Err(SessionRecordError::CommitConflict);

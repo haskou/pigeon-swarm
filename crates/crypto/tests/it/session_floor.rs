@@ -19,17 +19,9 @@
 
 use crate::support;
 
-use std::collections::HashMap;
-
-use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::session::Session;
 use pigeon_crypto::session::provenance::SessionProvenance;
-use pigeon_crypto::session::record::{
-    ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordStore,
-    SessionStoreFailure,
-};
-use support::{Peer, SEED_V1, SEED_V2, clock, from_hex};
-use zeroize::Zeroizing;
+use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
+use support::{Peer, SEED_V1, SEED_V2, StoredRows, from_hex, import, import_row};
 
 /// The records written by the generator, as `name = hex` lines.
 const RECORDS: &str = crate::vector_files::SESSION_FLOOR_RECORDS;
@@ -54,67 +46,13 @@ fn stored_form(peer: &Peer, record: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// `owner` imports a stored record of `peer`'s device.
-fn import_record(
-    owner: &Peer,
-    peer: &Peer,
-    record: ExportedSessionRecord,
-) -> Result<Session, SessionRecordError> {
-    Session::import_record(
-        &owner.identity,
-        &owner.keys,
-        owner.device_id,
-        RegistrationId::generate(),
-        &peer.peer(),
-        record,
-        clock(),
-    )
-}
-
-/// `owner` imports the row of `peer` from bytes.
-fn import(owner: &Peer, peer: &Peer, bytes: Vec<u8>) -> Result<Session, SessionRecordError> {
-    import_record(
-        owner,
-        peer,
-        ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes)),
-    )
-}
-
-/// The sessions table of one device: one row per address.
-#[derive(Default)]
-struct Table {
-    rows: HashMap<String, Vec<u8>>,
-}
-
-impl SessionRecordStore for Table {
-    fn read_record(
-        &self,
-        address: &SessionRecordAddress,
-    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        Ok(self
-            .rows
-            .get(address.as_str())
-            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone()))))
-    }
-
-    fn write_record(
-        &mut self,
-        address: &SessionRecordAddress,
-        record: &[u8],
-    ) -> Result<(), SessionStoreFailure> {
-        self.rows
-            .insert(address.as_str().to_owned(), record.to_vec());
-        Ok(())
-    }
-}
-
 #[test]
 fn a_stored_pre_pqxdh_record_or_one_without_spqr_is_refused_at_import() {
     let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
     for name in ["pre_pqxdh.alice_record", "no_spqr.alice_record"] {
         let bytes = stored_form(&bob, &fixture(name));
 
-        let imported = import(&alice, &bob, bytes);
+        let imported = import(&alice, &bob, &bytes);
 
         assert!(
             matches!(imported, Err(SessionRecordError::Refused)),
@@ -127,10 +65,13 @@ fn a_stored_pre_pqxdh_record_or_one_without_spqr_is_refused_at_import() {
 fn a_session_the_pinned_libsignal_started_is_exported_imported_and_keeps_talking() {
     let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
     let published = bob.publish(true);
-    let (mut at_alice, at_bob, _) = alice.first_exchange(&bob, &published, b"hello");
-    let exported = at_bob.export_record().expect("exports");
+    let (mut at_alice, mut at_bob, _) = alice.first_exchange(&bob, &published, b"hello");
+    let mut table = StoredRows::default();
+    at_bob.commit_record(&mut table).expect("commits");
 
-    let mut at_bob = import_record(&bob, &alice, exported).expect("a pinned record imports");
+    let mut at_bob = import_row(&table, &bob, &alice)
+        .expect("the row is read")
+        .expect("a pinned record imports");
     let reply = at_bob
         .encrypt(b"reply")
         .expect("an imported pinned session encrypts");
@@ -144,7 +85,7 @@ fn a_stored_record_below_the_floor_counts_as_no_record_on_commit() {
     let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
     let published = bob.publish(false);
     let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
-    let mut table = Table::default();
+    let mut table = StoredRows::default();
     let address = SessionRecordAddress::of(&bob.contact).expect("address");
     table.rows.insert(
         address.as_str().to_owned(),
@@ -156,5 +97,5 @@ fn a_stored_record_below_the_floor_counts_as_no_record_on_commit() {
         .expect("a stored record below the floor is no record: the commit replaces it");
 
     let replaced = table.rows[address.as_str()].clone();
-    assert!(import(&alice, &bob, replaced).is_ok());
+    assert!(import(&alice, &bob, &replaced).is_ok());
 }

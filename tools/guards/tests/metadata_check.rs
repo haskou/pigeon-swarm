@@ -359,14 +359,19 @@ fn the_dev_only_edges_of_adr_0004_section_9_hold() {
 
 // ---- the leaves test-support (ADR 0004 section 9) and crypto-base (section 3) ---------------
 
-/// The manifests of the planted `pigeon-test-support`, `pigeon-crypto-base` and `pigeon-fsio`: members
-/// with no internal dependency (`pigeon-fsio` has a feature and a target-specific dependency).
+/// The manifests of the planted `pigeon-test-support`, `pigeon-crypto-base`, `pigeon-fsio`,
+/// `pigeon-secret-bus` and `pigeon-sqlcipher`: members with no internal dependency (the two platform
+/// leaves have a feature and a target-specific dependency).
 const TEST_SUPPORT: &str = "[package]\nname = \"pigeon-test-support\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 const CRYPTO_BASE: &str = "[package]\nname = \"pigeon-crypto-base\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 const FSIO: &str = "[package]\nname = \"pigeon-fsio\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
     publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"";
+const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+    publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(target_os = \"linux\")'.dependencies]\nlibc = \"0.2\"";
+const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0.0\"\n\
+    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
 /// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
@@ -396,7 +401,7 @@ fn check_leaf(
 
 #[test]
 fn a_dev_edge_to_test_support_with_no_feature_passes_from_each_consumer() {
-    let consumers = ["cli", "core", "platform", "sdk", "store", "libp2p-client"];
+    let consumers = ["cli", "platform", "sdk", "store", "libp2p-client"];
     let edges = consumers.map(|name| (format!("crates/{name}"), "dev-dependencies"));
     let edges = edges.each_ref().map(|(m, t)| (m.as_str(), *t));
     check_leaf("test-support", "", &edges, 0, &["OK - 17 members"]);
@@ -545,18 +550,22 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/crypto-base/src/lib.rs", ""),
                 Edit::Write("crates/fsio/Cargo.toml", FSIO),
                 Edit::Write("crates/fsio/src/lib.rs", ""),
+                Edit::Write("crates/secret-bus/Cargo.toml", SECRET_BUS),
+                Edit::Write("crates/secret-bus/src/lib.rs", ""),
+                Edit::Write("crates/sqlcipher/Cargo.toml", SQLCIPHER),
+                Edit::Write("crates/sqlcipher/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n]",
                 ),
             ],
             0,
-            &["19 members"],
+            &["21 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the nineteen",
+            "bad-platform-cfg has four of the twenty-one",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -567,7 +576,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(17),
+        .total(19),
         case(
             "a member with no row in the table",
             "pass",
@@ -594,7 +603,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(4),
+        .total(6),
     ]);
 }
 
@@ -930,16 +939,6 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             &[
                 "[platform-cfg] pigeon-client: Cargo.toml: target-specific dependency winapi (normal) under [target.'cfg(windows)']",
                 "[platform-cfg] pigeon-net: Cargo.toml: target-specific dependency nix (normal) under [target.'cfg(target_os = \"linux\")']",
-            ],
-        ),
-        case(
-            "a platform feature behind a target table",
-            "bad-platform-test-support",
-            &[],
-            1,
-            &[
-                "[direction] pigeon-net: depends on pigeon-platform (normal)",
-                "[platform-cfg] pigeon-sdk: Cargo.toml: target-specific dependency pigeon-platform (normal) under [target.'cfg(unix)']",
             ],
         ),
         case(

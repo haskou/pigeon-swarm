@@ -9,9 +9,10 @@
 //! R-D (a stale copy of the store, an item gone beside its witness) and the tests that
 //! switch the backing database right before each witness call ([`super::mark_window`]).
 
-use super::super::address::BusEnvironment;
-use super::super::bus::run_on_bus;
+use pigeon_secret_bus::BusEnvironment;
+
 use super::super::locator::StoreTag;
+use super::super::run_on_bus;
 use super::super::service_calls::{default_collection, open_plain_session};
 use super::super::witness::{create_the_witness, the_witness_of};
 use super::harness::{SESSION, require_the_session};

@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/gate_charter_ui/fail/another_charter_makes_no_directory_gate.rs:16:56
+   |
+16 |     let _gate = VerificationGate::<DirectoryGate>::new(MyCharter, limit, queue);
+   |                 -------------------------------------- ^^^^^^^^^ expected `DirectoryCharter`, found `MyCharter`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $WORKSPACE/crates/crypto/src/signature_gate.rs
+   |
+   |     pub fn new(charter: O::Charter, limit: NonZeroUsize, queue: NonZeroUsize) -> Self {
+   |            ^^^

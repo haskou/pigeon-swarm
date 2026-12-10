@@ -17,6 +17,7 @@ use std::{
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::{database::Database, error::StoreError};
+use pigeon_test_support::files;
 
 /// Creates the database file of a test at `path`, outside any profile lock: the
 /// database of a unit test of one store table, which no profile reopens.
@@ -36,7 +37,7 @@ pub(crate) fn create_database(path: &Path, key: &DatabaseKey) -> Result<Database
 /// crate carries no platform cfg (spec section 2.2); `false` where the system
 /// has no `ln`.
 pub(crate) fn link_directory(target: &str, link: &Path) -> bool {
-    match std::process::Command::new("ln")
+    match files::command("ln")
         .arg("-s")
         .arg(target)
         .arg(link)

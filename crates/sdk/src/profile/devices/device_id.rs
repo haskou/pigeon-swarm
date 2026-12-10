@@ -13,8 +13,7 @@
 //! refused with [`ProfileError::RecordMissing`] ([`check_held`]).
 
 use pigeon_core::account::FIRST_DEVICE_ID;
-use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::device::{self, DeviceId};
 #[cfg(test)]
 use pigeon_crypto::seed::Seed;
 use pigeon_store::database::Database;
@@ -70,7 +69,7 @@ impl Profile {
 
 /// The id of the first device of an account.
 fn first() -> Result<DeviceId, ProfileError> {
-    DeviceId::new(FIRST_DEVICE_ID).map_err(|error| ProfileError::from(CryptoError::from(error)))
+    device::from_number(FIRST_DEVICE_ID).map_err(ProfileError::from)
 }
 
 /// The id a new profile takes: `requested`, or the first id when it names none.

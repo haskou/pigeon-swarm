@@ -1330,6 +1330,17 @@ request cannot deadlock against a third request, and a refused slot stays
 refused, so a request that ignored the refusal cannot go on to wait. The
 permit returns when the slot drops, on an unwind too.
 
+**One gate, built by its owner.** `VerificationGate<O>` takes a `GateOwner`
+`O`, and `VerificationGate::new` consumes the `O::Charter` that only the owning
+crate can make, so a gate of that owner exists once per charter. The node's
+owner is `DirectoryGate` and its charter is `DirectoryCharter`, whose only
+field and builder live in a private module of `directory::stores`, so the one
+function that builds the gate (`DirectoryStores::open_for`) is the only caller
+in the crate. Every record store takes a
+`NodeGate` (`Arc<VerificationGate<DirectoryGate>>`), so none can build a gate
+of its own with a limit of its own, and a gate of another owner is another type.
+`VerificationGate::for_tests` stays under `test-support` and takes no charter.
+
 **What the caller keeps in mind.** A wait parks the calling thread on a
 `Condvar`, so a slot is for a blocking worker thread and never for an event
 loop; on `wasm32-unknown-unknown` the standard library has no wait, and the

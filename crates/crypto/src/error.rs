@@ -6,8 +6,16 @@
 //! (rule 1). The mapping from libsignal's own error is the crate-private
 //! `keys::signal_error::map_protocol_error`, so the public surface does not
 //! mention it.
+// Module-wide because clippy refuses lint attributes on a `use` item
+// (`useless_attribute`); `tests/it/public_inventory.rs` fails on any `pub use`
+// that `public_items.txt` does not list.
+#![expect(
+    clippy::pub_use,
+    reason = "ADR 0004 section 13.3: `DeviceId::new` answers `BaseError`, so a crate above \
+              this one names it here; `public_items.txt` lists the re-export"
+)]
 
-use pigeon_crypto_base::error::BaseError;
+pub use pigeon_crypto_base::error::BaseError;
 use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
@@ -191,14 +199,22 @@ pub enum CryptoError {
     Internal,
 }
 
-/// The errors of `pigeon-crypto-base` keep the variant they had in this crate:
-/// every variant is listed, so a new one is a compile error here and never
-/// lands in [`CryptoError::Internal`].
-impl From<BaseError> for CryptoError {
-    fn from(error: BaseError) -> Self {
+impl CryptoError {
+    /// The variant of this crate for an error of `pigeon-crypto-base`: every
+    /// variant is listed, so a new one is a compile error here and never lands
+    /// in [`CryptoError::Internal`].
+    pub(crate) const fn from_base(error: BaseError) -> Self {
         match error {
             BaseError::InvalidDeviceId => Self::InvalidDeviceId,
         }
+    }
+}
+
+/// The errors of `pigeon-crypto-base` keep the variant they had in this crate
+/// (`CryptoError::from_base`).
+impl From<BaseError> for CryptoError {
+    fn from(error: BaseError) -> Self {
+        Self::from_base(error)
     }
 }
 

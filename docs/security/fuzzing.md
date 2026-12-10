@@ -224,7 +224,7 @@ harness is fixed, the input is kept as a seed, and the run is repeated.
   --debug-assertions`, fuzzer stderr that does not reach the caller, an output folder the run user cannot
   write (refused with its fix) and an output folder that cannot be made (the fuzzer does not start).
 - The harness tests (`fuzz/tests/parser.rs`, `fuzz/tests/reply.rs`) run each oracle on planned inputs.
-- The three targets of the T1 adapter fuzz the D-Bus and Secret Service reply parser of the adapter, which is local hostile IPC input and not network input. The gate run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/`, of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for every target of `fuzz/`, the decoder targets included, since `fuzz/` is one crate.
+- The three targets of the T1 adapter fuzz the D-Bus and Secret Service reply parser of the adapter, which is local hostile IPC input and not network input. The gate run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/` or of `crates/secret-bus/` (the bus leaf whose replies the targets parse), of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for every target of `fuzz/`, the decoder targets included, since `fuzz/` is one crate.
 
 ## Decoder targets
 
@@ -353,7 +353,7 @@ Gaps:
   makes one password-only wrap at the production Argon2id cost per process (a fixed harness password, two
   fixed harness seeds) and keeps nothing of it but the root key. A refusal other than the payload readers'
   is a harness fault, so no input stops before the readers unseen.
-- G2. The gate run selects `just fuzz-check` for `fuzz/`, `crates/platform/` and the build shapes only
+- G2. The gate run selects `just fuzz-check` for `fuzz/`, `crates/platform/`, `crates/secret-bus/` and the build shapes only
   ("What the diff selects" in `docs/dev.md`), so a change in `crates/proto`, `crates/net`, `crates/core`,
   `crates/crypto`, `crates/image`, `crates/sdk` or `crates/store` alone does not run the short run of the
   decoder targets. The node side of the `yamux` configuration compare is also held in the crate tier:

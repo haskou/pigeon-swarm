@@ -44,8 +44,6 @@ const NOT_RNG_BANS: &[&str] = &[
     "aws-lc-sys",
     "openssl-sys",
     "openssl-src",
-    "pigeon-node-charter:*",
-    "pigeon-fsio:*",
     "clap_derive",
     "tokio-stream",
     "keyring",
@@ -107,9 +105,11 @@ fn both_policies_ban_every_listed_rng_package() {
                 path.display()
             );
         }
+        // A `pigeon-<name>:*` row wraps a member (ADR 0004 section 3); no member is a generator.
+        let member_row = |name: &str| name.starts_with("pigeon-") && name.ends_with(":*");
         for name in banned
             .iter()
-            .filter(|name| !NOT_RNG_BANS.contains(&name.as_str()))
+            .filter(|name| !NOT_RNG_BANS.contains(&name.as_str()) && !member_row(name))
         {
             assert!(
                 BANNED_RNG_PACKAGES.contains(&name.as_str()),
@@ -297,8 +297,8 @@ fn tokio_util_stub(scratch: &Scratch) {
     scratch.krate_with_features("tokio-util", "time = []\ncodec = []\n", &[]);
 }
 
-/// A crate that asks `tokio-util` for the given features.
-fn tokio_util_user(scratch: &Scratch, features: &[&str]) {
+/// A crate `ours` that asks the stub `package` for the given features.
+fn feature_user(scratch: &Scratch, package: &str, features: &[&str]) {
     let quoted: Vec<String> = features
         .iter()
         .map(|feature| format!("\"{feature}\""))
@@ -306,7 +306,7 @@ fn tokio_util_user(scratch: &Scratch, features: &[&str]) {
     scratch.krate(
         "ours",
         &[format!(
-            "tokio-util = {{ path = \"../tokio-util\", default-features = false, features = [{}] }}",
+            "{package} = {{ path = \"../{package}\", default-features = false, features = [{}] }}",
             quoted.join(", ")
         )],
     );
@@ -320,7 +320,7 @@ fn a_tokio_util_with_the_time_feature_fails_cargo_deny() {
     let root_policy = repository_root().join("deny.toml");
     let scratch = Scratch::new("tokio-util-time");
     tokio_util_stub(&scratch);
-    tokio_util_user(&scratch, &["codec", "time"]);
+    feature_user(&scratch, "tokio-util", &["codec", "time"]);
     let output = scratch.check_bans("ours", &root_policy);
     let report = text(&output);
     assert!(
@@ -339,7 +339,7 @@ fn a_tokio_util_with_the_time_feature_fails_cargo_deny() {
 fn a_tokio_util_without_the_time_feature_passes_cargo_deny() {
     let scratch = Scratch::new("tokio-util-codec");
     tokio_util_stub(&scratch);
-    tokio_util_user(&scratch, &["codec"]);
+    feature_user(&scratch, "tokio-util", &["codec"]);
     let output = scratch.check_bans("ours", &repository_root().join("deny.toml"));
     assert!(
         output.status.success(),
@@ -359,21 +359,6 @@ fn clap_stub(scratch: &Scratch) {
         "clap",
         "derive = []\nunstable-doc = []\nunstable-markdown = []\nenv = []\n",
         &[],
-    );
-}
-
-/// A crate that asks `clap` for the given features.
-fn clap_user(scratch: &Scratch, features: &[&str]) {
-    let quoted: Vec<String> = features
-        .iter()
-        .map(|feature| format!("\"{feature}\""))
-        .collect();
-    scratch.krate(
-        "ours",
-        &[format!(
-            "clap = {{ path = \"../clap\", default-features = false, features = [{}] }}",
-            quoted.join(", ")
-        )],
     );
 }
 
@@ -398,7 +383,7 @@ fn the_root_policy_denies_every_listed_clap_feature() {
 fn clap_with_only_the_env_feature_passes_cargo_deny() {
     let scratch = Scratch::new("clap-env");
     clap_stub(&scratch);
-    clap_user(&scratch, &["env"]);
+    feature_user(&scratch, "clap", &["env"]);
     let output = scratch.check_bans("ours", &repository_root().join("deny.toml"));
     assert!(
         output.status.success(),
@@ -414,7 +399,7 @@ fn each_denied_clap_feature_fails_cargo_deny() {
     for denied in DENIED_CLAP_FEATURES {
         let scratch = Scratch::new(&format!("clap-{denied}"));
         clap_stub(&scratch);
-        clap_user(&scratch, &["env", denied]);
+        feature_user(&scratch, "clap", &["env", denied]);
         let output = scratch.check_bans("ours", &root_policy);
         let report = text(&output);
         assert!(!output.status.success(), "{denied} passed:\n{report}");

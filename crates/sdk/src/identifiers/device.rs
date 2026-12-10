@@ -4,7 +4,7 @@
 use std::fmt;
 
 use pigeon_crypto::{
-    device::DeviceId as CryptoDeviceId, error::CryptoError,
+    device::{self, DeviceId as CryptoDeviceId},
     registration_id::RegistrationId as CryptoRegistrationId,
 };
 
@@ -20,10 +20,11 @@ impl DeviceId {
     ///
     /// # Errors
     /// [`CryptoCause`] unless `id` is in `1..=127`.
-    pub fn new(id: u8) -> Result<Self, CryptoCause> {
-        CryptoDeviceId::new(id)
-            .map(Self)
-            .map_err(|error| CryptoCause(CryptoError::from(error)))
+    pub const fn new(id: u8) -> Result<Self, CryptoCause> {
+        match device::from_number(id) {
+            Ok(inner) => Ok(Self(inner)),
+            Err(error) => Err(CryptoCause(error)),
+        }
     }
 
     /// The number of this device.

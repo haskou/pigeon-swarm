@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: pigeon-zeta and pigeon-relay declare `test-support`, and no rule names them.
+# pigeon-user enables the feature outside [dev-dependencies] by a plain, a workspace-inherited
+# build and a target-specific entry and by a feature forward; pigeon-alias does it through a
+# renamed entry (another feature, then a forward through the rename); pigeon-zeta and
+# pigeon-relay turn it on by their own `default`.
+# pigeon-okay uses it as a dev-dependency and forwards it from its own `test-support`, which must
+# not be reported.
+[workspace]
+resolver = "3"
+members = [
+    "crates/zeta",
+    "crates/user",
+    "crates/okay",
+    "crates/relay",
+    "crates/alias",
+]
+
+[workspace.dependencies]
+pigeon-zeta = { path = "crates/zeta", default-features = false, features = ["test-support"] }

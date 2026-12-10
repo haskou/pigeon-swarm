@@ -1,0 +1,5 @@
+error[E0451]: field `stream` of struct `CheckedBusStream` is private
+ --> tests/checked_stream_ui/fail/checked_stream_has_no_struct_literal.rs:9:24
+  |
+9 |     CheckedBusStream { stream }
+  |                        ^^^^^^ private field

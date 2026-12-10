@@ -9,9 +9,11 @@
 //! - one opened lock sidecar locks at most once;
 //! - the mode of a data directory changes only on the one this call created.
 //!
-//! No public item takes a raw flag or mode. Only `pigeon-platform` depends on
-//! this crate and it re-exports none of its items. Off unix every file function
-//! answers `io::ErrorKind::Unsupported` before any file-system call.
+//! No public item takes a raw flag or mode but `owner_only::set_mode_for_a_test`
+//! (feature `test-support`); `barrier::move_onto` and `barrier::remove_durably`
+//! take raw paths, as the rules that bind them to the profile lock stay in
+//! `pigeon-platform`, the only dependent, which re-exports none of these items.
+//! Off unix every file function answers `Unsupported` before any file call.
 
 pub mod barrier;
 pub mod clock;

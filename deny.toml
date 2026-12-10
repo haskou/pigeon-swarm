@@ -629,6 +629,8 @@ allow = [
     { name = "pigeon-proto" },
     { name = "pigeon-sdk" },
     { name = "pigeon-sdk-node" },
+    { name = "pigeon-secret-bus" },
+    { name = "pigeon-sqlcipher" },
     { name = "pigeon-store" },
     { name = "pigeon-test-support" },
     { name = "pigeon-win32" },
@@ -759,7 +761,7 @@ crate = "zbus-secret-service"
 
 [[bans.deny]]
 crate = "zbus"
-wrappers = ["pigeon-platform"]
+wrappers = ["pigeon-platform", "pigeon-secret-bus"]
 
 [[bans.deny]]
 crate = "zruntime"
@@ -903,7 +905,7 @@ allow = ["std", "sys_rng", "wasm_js"]
 exact = true
 
 # The two native-code gateways of ADR 0004 section 6, by the crates that may name them: `libp2p`
-# below the network crates, `rusqlite` below the storage and node crates. A wrapper crate that
+# below the network crates, `rusqlite` below the SQLCipher backend and the node. A wrapper crate that
 # forwards a feature of either fails here; the metadata check also fails a member that enables the
 # feature of an entry in `tools/guards/crypto-exceptions.txt` without an entry of its own.
 [[bans.deny]]
@@ -912,7 +914,7 @@ wrappers = ["pigeon-libp2p-client", "pigeon-net", "pigeon-node"]
 
 [[bans.deny]]
 crate = "rusqlite"
-wrappers = ["pigeon-node", "pigeon-store"]
+wrappers = ["pigeon-node", "pigeon-sqlcipher"]
 
 # The node charter leaf (ADR 0004 section 3, ADR 0013 row 12): the challenge nonce draw of `pigeon-crypto`
 # takes its `NodeCharter`, so only the draw and its one caller may depend on it, in every dependency kind.
@@ -923,11 +925,30 @@ wrappers = ["pigeon-node", "pigeon-store"]
 crate = "pigeon-node-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-node"]
 
+# The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto` may depend on it, in every dependency
+# kind, so no other member can name `Secret`. `name:*` as for the node charter leaf.
+[[bans.deny]]
+crate = "pigeon-crypto-base:*"
+wrappers = ["pigeon-crypto"]
+
 # The file and clock leaf (ADR 0004 section 3): only `pigeon-platform` may depend on it, in every
 # dependency kind, so no other member reaches the raw file calls. `name:*` as for the node charter leaf.
 [[bans.deny]]
 crate = "pigeon-fsio:*"
 wrappers = ["pigeon-platform"]
+
+# The checked session bus leaf (ADR 0004 section 3, ADR 0008 section 2.7): only `pigeon-platform` may
+# depend on it, in every dependency kind, so no other member reaches a bus; the leaf itself is a parent
+# through its self dev-dependency (ADR 0004 section 9). `name:*` as above.
+[[bans.deny]]
+crate = "pigeon-secret-bus:*"
+wrappers = ["pigeon-platform", "pigeon-secret-bus"]
+
+# The SQLCipher backend (ADR 0004 section 3, ADR 0028 section 2.1): only `pigeon-store` may depend on
+# it, in every dependency kind, so no other member opens the profile database. `name:*` as above.
+[[bans.deny]]
+crate = "pigeon-sqlcipher:*"
+wrappers = ["pigeon-store"]
 
 # The native cryptographic toolkits in the lock, each below the exact crates that bring it today
 # (ADR 0004 section 6): the transport stack of `libp2p` for `ring` and `aws-lc-*`, SQLCipher's

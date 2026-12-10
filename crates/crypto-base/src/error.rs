@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The error of the items of this crate.
 //!
-//! `pigeon-crypto` turns it into its own `CryptoError` with one `From` that
-//! lists every variant, so a caller of that crate meets the same variant as
-//! before and no variant is folded into a coarser one. No variant carries key
-//! bytes or a libsignal value (ADR 0001 section 2.7 rules 1 and 7).
+//! `pigeon-crypto` re-exports it as `pigeon_crypto::error::BaseError` and turns
+//! it into its own `CryptoError` with one function that lists every variant
+//! (behind its `From` and `device::from_number`), so a caller of that crate
+//! meets the same variant and no variant is folded into a coarser one. No
+//! variant carries key bytes or a libsignal value (ADR 0001 section 2.7 rules 1
+//! and 7).
 
 use thiserror::Error;
 

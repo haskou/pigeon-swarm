@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The file without its key, secure deletion and the password change; the policy and the
-//! durability pragmas are unit tests of the `SQLCipher` backend
-//! (`src/database/sqlcipher/tests.rs`).
+//! durability pragmas are unit tests of the `SQLCipher` backend, the crate
+//! `pigeon-sqlcipher` (`crates/sqlcipher/src/backend/tests.rs`).
 
 use super::support::keys::{MARKER, PAGE_SIZE, RESERVE, real_keys};
 use super::support::oracle::{
@@ -14,6 +14,7 @@ use pigeon_crypto::local_protection::database_key::open_database_key;
 use pigeon_crypto::local_protection::{change_password, unlock_password_only};
 use pigeon_crypto::password::Password;
 use pigeon_platform::profile_lock::ProfileLock;
+use pigeon_sqlcipher::{BackendError, TestValue, open_unkeyed_for_a_test};
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
@@ -32,15 +33,11 @@ fn the_database_file_does_not_open_without_its_key() {
         !contains(&std::fs::read(&path).unwrap(), MARKER),
         "no plaintext on disk"
     );
-    // A plain SQLite connection, no key.
-    let plain = crate::test_files::open_sqlite(&path).unwrap();
-    let refused = plain.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
-        row.get::<_, i64>(0)
-    });
-    assert_eq!(
-        refused.unwrap_err().sqlite_error_code(),
-        Some(rusqlite::ErrorCode::NotADatabase)
-    );
+    // A plain SQLite connection, no key: the first read is "not a database"
+    // (`SQLITE_NOTADB`, 26).
+    let plain = open_unkeyed_for_a_test(&path).unwrap();
+    let refused = plain.query_for_a_test("SELECT count(*) FROM sqlite_master", &[]);
+    assert_eq!(refused.err(), Some(BackendError::Fault(Some(26))));
     drop(plain);
     // Another profile's key.
     let (_, other_key, _) = real_keys();
@@ -85,25 +82,28 @@ fn a_deleted_secret_cannot_be_recovered_from_the_file() {
 
     // Negative control: the same steps with secure_delete off leave it in a page.
     let control = directory.path().join("control.db");
-    let connection = crate::test_files::open_sqlite(&control).unwrap();
+    pigeon_test_support::files::write(&control, []).unwrap();
+    let connection = open_unkeyed_for_a_test(&control).unwrap();
     key.with_sqlcipher_key_statement(|statement| {
-        connection
-            .execute_batch(statement)
-            .map_err(StoreError::from)
+        connection.query_for_a_test(statement, &[]).map(drop)
     })
     .unwrap();
+    for statement in [
+        "PRAGMA secure_delete = OFF",
+        "PRAGMA journal_mode = DELETE",
+        "CREATE TABLE records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID",
+        "INSERT INTO records VALUES ('keep', CAST('other data' AS BLOB))",
+    ] {
+        connection.query_for_a_test(statement, &[]).unwrap();
+    }
     connection
-        .execute_batch(
-            "PRAGMA secure_delete = OFF; PRAGMA journal_mode = DELETE;
-             CREATE TABLE records (name TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;
-             INSERT INTO records VALUES ('keep', CAST('other data' AS BLOB));",
+        .execute_for_a_test(
+            "INSERT INTO records VALUES ('seed', ?1)",
+            &[TestValue::Blob(MARKER.to_vec())],
         )
         .unwrap();
     connection
-        .execute("INSERT INTO records VALUES ('seed', ?1)", [MARKER])
-        .unwrap();
-    connection
-        .execute_batch("DELETE FROM records WHERE name = 'seed';")
+        .execute_for_a_test("DELETE FROM records WHERE name = 'seed'", &[])
         .unwrap();
     drop(connection);
     let pages = decrypted_pages(&control, &hex_key);

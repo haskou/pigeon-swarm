@@ -55,27 +55,25 @@ zeroize = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "termios", "time"] }
 
-# The Secret Service adapter of the T1 tier (ADR 0008 sections 2.3 and 2.6): `zbus` is pinned at the root with `default-rt` only, and the bans of `clippy.toml` keep
-# every connection in `keystore::secret_service::bus`. `rustix` with `net` (no new crate) opens the
-# socket; `nix` with `socket` (ADR 0008 section 2.7; no new crate, the version already in the
-# lockfile) reads the peer uid before the first byte, as a plain `ucred` in which pid 0 (a peer in another
-# pid namespace) is a valid value, so this crate keeps `unsafe_code = "forbid"`. Android is not
+# The Secret Service adapter of the T1 tier (ADR 0008 sections 2.3 and 2.6): the leaf
+# `pigeon-secret-bus` makes the one connection and the one send, over a socket whose peer uid it
+# checks before the first byte; this crate keeps the protocol. `zbus` (pinned at the root with
+# `default-rt` only) gives the message and object path types of the protocol, and the bans of
+# `clippy.toml` refuse every connection and send here. `nix` with `socket` (no new crate, the
+# version already in the lockfile) is for `hardening::denying`. Android is not
 # `target_os = "linux"`, so it gets the absent adapter and no bus client.
 [target.'cfg(target_os = "linux")'.dependencies]
+pigeon-secret-bus = { workspace = true }
 zbus = { workspace = true }
-rustix = { workspace = true, features = ["net"] }
 nix = { workspace = true }
 # Only for `hardening::denying`, the `test-support` functions that run a closure on a thread whose
 # seccomp filter answers `EPERM` to the core-limit calls or `EIO` to `getrandom`; the one use of
 # this crate.
 seccompiler = { workspace = true, optional = true }
-# Only for the `Serialize` bound of the one call site of `keystore::secret_service::bus`;
-# no type of this crate derives it (secret types have no `Serialize`).
-serde = { workspace = true }
 
 # The durable rename of the staging database on Windows (ADR 0004 section 11 item 4):
 # `pigeon_win32::rename::durable_rename` with `CreateOnly` is the barrier there, since a
-# directory cannot be synced. The Win32 leaf is the only internal dependency of this crate.
+# directory cannot be synced. The Win32 leaf is the only internal dependency of this crate on Windows.
 [target.'cfg(windows)'.dependencies]
 pigeon-win32 = { workspace = true }
 
@@ -113,3 +111,8 @@ tokio = { workspace = true }
 # The unit tests of `hardening::denying` build the filter themselves (the one use of this crate;
 # the `test-support` feature is not on in this crate's own test build).
 seccompiler = { workspace = true }
+# The call seam of the bus, for the daemon tests of the Secret Service adapter: a dev-only edge,
+# never under `[dependencies]` and never forwarded by a feature of this crate.
+pigeon-secret-bus = { workspace = true, features = ["test-support"] }
+# The sockets of the daemon tests that a peer of another namespace or uid holds.
+rustix = { workspace = true, features = ["net"] }

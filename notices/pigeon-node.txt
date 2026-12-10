@@ -32,6 +32,7 @@ Used by:
   - pigeon-node-charter 0.0.0
   - pigeon-platform 0.0.0
   - pigeon-proto 0.0.0
+  - pigeon-secret-bus 0.0.0
   - partial-default-derive 0.1.0
   - partial-default 0.1.0
 

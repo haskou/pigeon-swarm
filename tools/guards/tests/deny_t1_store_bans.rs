@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The T1 store rows of the root `deny.toml` (ADR 0008 section 2.3 rule 5):
 //! no store crate and no `libdbus` reaches a build, and
-//! `zbus` stays below `pigeon-platform`. The policy is run, as in
+//! `zbus` stays below `pigeon-platform` and its bus leaf. The policy is run, as in
 //! `tests/deny_rng_bans.rs`: `cargo deny check bans` on scratch workspaces of path
 //! stubs named after the packages, with a positive control so that a broken harness
 //! cannot report "banned" for every input.
@@ -139,37 +139,32 @@ fn deny_refuses_each_banned_store_crate() {
 }
 
 #[test]
-fn deny_passes_zbus_below_the_platform_crate_and_zruntime_below_zbus() {
-    let scratch = Scratch::new("wrapped");
-    chain(&scratch, &["pigeon-platform", "zbus", "zruntime"]);
+fn deny_passes_zbus_below_the_platform_crate_and_its_bus_leaf_and_zruntime_below_zbus() {
+    for parents in [
+        &["pigeon-platform", "zbus", "zruntime"][..],
+        &["pigeon-platform", "pigeon-secret-bus", "zbus", "zruntime"],
+    ] {
+        let scratch = Scratch::new("wrapped");
+        chain(&scratch, parents);
 
-    let output = scratch.check_bans("ours");
+        let output = scratch.check_bans("ours");
 
-    assert!(output.status.success(), "{}", text(&output));
+        assert!(output.status.success(), "{parents:?}: {}", text(&output));
+    }
 }
 
 #[test]
-fn deny_refuses_a_second_parent_of_zbus() {
-    let scratch = Scratch::new("zbus-parent");
-    chain(&scratch, &["pigeon-sdk", "zbus"]);
+fn deny_refuses_a_second_parent_of_zbus_and_of_zruntime() {
+    for (parent, package) in [("pigeon-sdk", "zbus"), ("pigeon-platform", "zruntime")] {
+        let scratch = Scratch::new(&format!("{package}-parent"));
+        chain(&scratch, &[parent, package]);
 
-    let output = scratch.check_bans("ours");
+        let output = scratch.check_bans("ours");
 
-    let report = text(&output);
-    assert!(!output.status.success(), "{report}");
-    assert!(report.contains(&banned_line("zbus")), "{report}");
-}
-
-#[test]
-fn deny_refuses_a_second_parent_of_zruntime() {
-    let scratch = Scratch::new("zruntime-parent");
-    chain(&scratch, &["pigeon-platform", "zruntime"]);
-
-    let output = scratch.check_bans("ours");
-
-    let report = text(&output);
-    assert!(!output.status.success(), "{report}");
-    assert!(report.contains(&banned_line("zruntime")), "{report}");
+        let report = text(&output);
+        assert!(!output.status.success(), "{package}: {report}");
+        assert!(report.contains(&banned_line(package)), "{report}");
+    }
 }
 
 /// The `crypto-rust` form of the crate carries a non-cryptographic generator: the

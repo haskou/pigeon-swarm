@@ -137,83 +137,6 @@ fn sources_outside_crate_dir_fail() {
 }
 
 #[test]
-fn platform_test_support_outside_dev_dependencies_fails() {
-    let report = run("bad-platform-test-support");
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::PlatformTestSupport, "pigeon-net"),
-            (Rule::PlatformTestSupport, "pigeon-net"),
-            (Rule::PlatformTestSupport, "pigeon-sdk"),
-            (Rule::PlatformTestSupport, "pigeon-store"),
-            (Rule::PlatformTestSupport, "pigeon-store"),
-        ],
-        "{text}"
-    );
-    for needle in [
-        // `[dependencies]` entry naming the feature.
-        "pigeon-store: Cargo.toml: enables pigeon-platform feature `test-support` (normal)",
-        // `[build-dependencies]` entry inheriting it from `[workspace.dependencies]`.
-        "pigeon-store: Cargo.toml: enables pigeon-platform feature `test-support` (build)",
-        // Renamed entry reaching it through the platform feature `sim`.
-        "pigeon-net: Cargo.toml: enables pigeon-platform feature `sim` (normal)",
-        // Feature forward through the rename.
-        "pigeon-net: Cargo.toml: feature `fast` forwards `clock/test-support`",
-        // Target-specific `[dependencies]` table.
-        "pigeon-sdk: Cargo.toml: enables pigeon-platform feature `test-support` (normal under [target.'cfg(unix)'])",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // The dev-dependency of apps/client enables the same feature and passes.
-    assert!(!text.contains("pigeon-client"), "{text}");
-}
-
-#[test]
-fn crypto_test_support_outside_dev_dependencies_fails() {
-    let report = run("bad-crypto-test-support");
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::CryptoTestSupport, "pigeon-core"); 2],
-        "{text}"
-    );
-    for needle in [
-        // `[dependencies]` entry naming the feature.
-        "pigeon-core: Cargo.toml: enables pigeon-crypto feature `test-support` (normal)",
-        // Feature forward of the same feature.
-        "pigeon-core: Cargo.toml: feature `fast` forwards `pigeon-crypto/test-support`",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // The dev-dependency of pigeon-sdk enables the same feature and passes.
-    assert!(!text.contains("pigeon-sdk"), "{text}");
-}
-
-#[test]
-fn sdk_test_support_outside_dev_dependencies_fails() {
-    // Negative control of the device-key accessor of `pigeon-sdk`: a normal
-    // entry and a feature forward enable it; the self dev edge of the sdk and
-    // the dev entry of apps/client pass.
-    let report = run("bad-sdk-test-support");
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::SdkTestSupport, "pigeon-libp2p-client"); 2],
-        "{text}"
-    );
-    for needle in [
-        // `[dependencies]` entry naming the feature.
-        "pigeon-libp2p-client: Cargo.toml: enables pigeon-sdk feature `test-support` (normal)",
-        // Feature forward of the same feature.
-        "pigeon-libp2p-client: Cargo.toml: feature `fast` forwards `pigeon-sdk/test-support`",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    assert!(!text.contains("pigeon-client"), "{text}");
-}
-
-#[test]
 fn thread_rng_randomness_outside_crypto_fails() {
     let report = run("bad-security-random");
     let (pairs, text) = summary(&report);
@@ -479,9 +402,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-macro-rng", "macro-rng"),
     passes("pass-generated-code"),
     fails_with("bad-generated-code", "generated-code"),
-    fails_with("bad-platform-test-support", "platform-test-support"),
-    fails_with("bad-crypto-test-support", "crypto-test-support"),
-    fails_with("bad-sdk-test-support", "sdk-test-support"),
+    fails_with("bad-test-support", "zeta-test-support"),
     passes("pass-dev-only-crypto-edges"),
     fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),

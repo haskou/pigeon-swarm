@@ -12,12 +12,10 @@
 // The helpers shared by several modules are declared once here and named
 // `crate::<helper>` by their users: `shared` holds the memory probe, the clock
 // and the real password chain; `file_doubles` is the one forwarding base of the
-// `FileSystem` doubles; `test_files` is the one place a test opens a `SQLite` file
-// with no key.
+// `FileSystem` doubles.
 mod file_doubles;
 mod mailbox_common;
 mod shared;
-mod test_files;
 
 mod batch_sequence;
 mod contacts;

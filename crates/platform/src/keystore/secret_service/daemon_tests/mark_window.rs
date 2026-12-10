@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use pigeon_secret_bus::OPERATION_DEADLINE;
 use tempfile::TempDir;
 
-use super::super::bus::OPERATION_DEADLINE;
 use super::super::locator::{ItemName, StoreTag};
 use super::harness::{SESSION, require_the_session, stop_every_keyring_process};
 use super::witness::witnesses_of;

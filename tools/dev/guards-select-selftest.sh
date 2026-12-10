@@ -866,8 +866,8 @@ case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter() {
     expect_cross_ns crates/platform/Cargo.toml yes
     expect_cross_ns crates/sdk/Cargo.toml yes
     expect_cross_ns apps/client/Cargo.toml yes
-    expect_cross_ns crates/platform/src/keystore/secret_service/bus.rs yes
-    expect_cross_ns crates/platform/src/bus.rs yes
+    expect_cross_ns crates/secret-bus/src/bus.rs yes
+    expect_cross_ns crates/secret-bus/src/bus/first_call.rs yes
     expect_cross_ns crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs yes
     expect_cross_ns tools/dev/secret-service/cross-ns.sh yes
     expect_cross_ns tools/dev/secret-service/cross-ns-daemons.sh yes
@@ -878,7 +878,8 @@ case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter() {
     expect_cross_ns docs/adr/0008-factor-port.md no
     expect_cross_ns crates/platform/src/keystore/secret_service/other.rs no
     expect_cross_ns crates/net/src/bus.rs no
-    expect_cross_ns crates/platform/src/keystore/secret_service/bus.rs.orig no
+    expect_cross_ns crates/secret-bus-x/src/bus.rs no
+    expect_cross_ns crates/platform/src/keystore/secret_service/bus.rs no
     expect_cross_ns tools/guards/Cargo.toml no
     expect_cross_ns tools/dev/guards-select.sh no
     # A shape the table cannot read asks for the host step, as the family table selects every family for it.
@@ -898,7 +899,7 @@ case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter() {
 }
 case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else() {
     local path
-    for path in crates/platform/src/keystore/secret_service/bus.rs \
+    for path in crates/secret-bus/src/bus.rs \
         crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs \
         tools/dev/secret-service/cross-ns.sh tools/dev/secret-service/cross-ns-daemons.sh \
         tools/dev/secret-service/count-check.sh Cargo.lock Cargo.toml crates/net/Cargo.toml apps/client/Cargo.toml; do
@@ -914,13 +915,13 @@ case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else() {
     done
     # The selection is the one of the path table, with or without the reminder.
     new_repo
-    mkdir -p "$REPO/crates/platform/src/keystore/secret_service"
-    printf 'fn bus() {}\n' >"$REPO/crates/platform/src/keystore/secret_service/bus.rs"
+    mkdir -p "$REPO/crates/secret-bus/src"
+    printf 'fn bus() {}\n' >"$REPO/crates/secret-bus/src/bus.rs"
     run_selector
-    expect_families "52 bus.rs" "self-tests scan keylint"
+    expect_families "52 bus.rs" "scan keylint"
     # A red family stops the later ones and the exit code stays the family's: one reminder, at the start.
     FAKE_JUST_RED=guards-scan run_selector
-    [[ $RC -eq 1 && $(ran_recipes) == "guards-self-tests guards-scan" ]] || fail "52: red scan: exit $RC, recipes '$(ran_recipes)'"
+    [[ $RC -eq 1 && $(ran_recipes) == "guards-scan" ]] || fail "52: red scan: exit $RC, recipes '$(ran_recipes)'"
     [[ $(remind_lines) -eq 1 ]] || fail "52: red scan: want one reminder (the start), got $(remind_lines): $OUT"
 }
 case_53_an_unlisted_path_prints_no_reminder() {
@@ -1375,14 +1376,14 @@ case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_
     local path
     for path in fuzz/fuzz_targets/canary.rs fuzz/src/frame.rs fuzz/tests/reply.rs fuzz/Cargo.lock fuzz/deny.toml \
         crates/platform/src/keystore.rs crates/platform/src/lib.rs crates/platform/Cargo.toml crates/platform/build.rs \
-        crates/platform/src/keystore/secret_service/bus.rs crates/sdk/Cargo.toml apps/client/Cargo.toml \
+        crates/secret-bus/src/bus.rs crates/sdk/Cargo.toml apps/client/Cargo.toml \
         crates/sdk/build.rs crates/sdk/rust-toolchain.toml crates/sdk/clippy.toml crates/sdk/.cargo/config.toml \
         Cargo.lock Cargo.toml rust-toolchain.toml .cargo/config.toml tools/dev/fuzz/check.sh tools/dev/Dockerfile foo/bar a//b; do
         group_classes "$path"
         [[ $GS_GROUP_FUZZ -eq 1 ]] || fail "n9 $path: fuzz-check is not selected"
     done
     for path in crates/crypto/src/lib.rs crates/core/src/lib.rs crates/node/src/main.rs docs/security/fuzzing.md \
-        tools/guards/src/main.rs; do
+        tools/guards/src/main.rs crates/secret-bus-x/src/lib.rs; do
         group_classes "$path"
         [[ $GS_GROUP_FUZZ -eq 0 ]] || fail "n9 $path: fuzz-check is selected"
     done
@@ -1549,14 +1550,14 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     for path in crates/crypto/src/factor.rs crates/crypto/tests/ui/fail/seed_debug.stderr \
         crates/crypto/tests/ui/fail/seed_debug.stderr.license crates/crypto/tests/secret_types_ui.rs crates/crypto/Cargo.toml \
         crates/crypto/build.rs crates/crypto/clippy.toml crates/crypto/examples/a.rs crates/platform/src/keystore.rs \
-        crates/proto/src/lib.rs crates/win32/src/lib.rs crates/core/Cargo.toml apps/client/Cargo.toml crates/sdk/build.rs \
+        crates/proto/src/lib.rs crates/win32/src/lib.rs crates/crypto-base/src/lib.rs crates/fsio/src/lib.rs crates/secret-bus/src/lib.rs crates/core/Cargo.toml apps/client/Cargo.toml crates/sdk/build.rs \
         crates/core/.cargo/config.toml docs/adr/vectors/x.json docs/x/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml \
         clippy.toml .cargo/config.toml .gitignore .config/nextest.toml justfile tools/dev/Dockerfile tools/dev/a.sh foo/bar a//b; do
         group_classes "$path"
         [[ $GS_GROUP_CRYPTO_UI -eq 1 ]] || fail "n10 $path: crypto-ui is not selected"
     done
     for path in crates/core/src/lib.rs crates/net/src/lib.rs crates/image/src/lib.rs crates/node/tests/ui/x.rs \
-        crates/sdk/src/lib.rs crates/store/src/lib.rs docs/guide/cli.md docs/adr/0008-keystore-second-factor.md \
+        crates/sdk/src/lib.rs crates/store/src/lib.rs crates/sqlcipher/src/lib.rs docs/guide/cli.md docs/adr/0008-keystore-second-factor.md \
         fuzz/src/lib.rs fuzz/Cargo.toml tools/guards/Cargo.toml tools/guards/src/main.rs; do
         group_classes "$path"
         [[ $GS_GROUP_CRYPTO_UI -eq 0 ]] || fail "n10 $path: crypto-ui is selected"
@@ -2290,7 +2291,8 @@ case_k2_the_crypto_closure_paths_select_audit() {
     source "$SELECTOR"
     local path
     for path in crates/platform/src/keystore.rs crates/platform/src/linux/bus.rs crates/platform/tests/a.rs crates/proto/src/lib.rs \
-        crates/proto/proto/a.proto crates/win32/src/lib.rs crates/win32/README.md; do
+        crates/proto/proto/a.proto crates/win32/src/lib.rs crates/win32/README.md crates/crypto-base/src/lib.rs crates/fsio/src/lib.rs \
+        crates/secret-bus/src/bus.rs; do
         expect_kl_row 1 "$path" audit
         expect_kl_row 0 "$path" every
     done
@@ -2902,7 +2904,7 @@ planted git-failure-is-empty case_28_a_failing_git_call_selects_every_family_at_
 # The mutation controls of the reminder: each row of the table, the end report and the
 # unknown-set branch is dropped in turn; the cases (which run the planted copy) must fail.
 planted reminder-bus-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        crates/platform/*/bus.rs)\n            return 0\n        ;;' $'        crates/platform/*/bus.rs)\n            return 1\n        ;;'
+    $'        crates/secret-bus/*)\n            return 0\n        ;;' $'        crates/secret-bus/*)\n            return 1\n        ;;'
 planted reminder-cross-namespace-test-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
     $'        crates/platform/*/cross_namespace.rs)\n            return 0\n        ;;' $'        crates/platform/*/cross_namespace.rs)\n            return 1\n        ;;'
 planted reminder-runner-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
@@ -2983,8 +2985,9 @@ planted_group_run_controls() {
     planted empty-set-read-as-documents-only "$n6" $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then\n        GS_GROUP_DOCS_ONLY=1;\n    fi;' $'    GS_GROUP_DOCS_ONLY=1;'
     planted a-crate-beside-documents-read-as-documents-only "$n6" $'        if [[ $GS_CLASS_DOC -eq 0 ]]; then\n            GS_GROUP_DOCS_ONLY=0;\n        fi;' $'        :;'
     # The rows of gs_fuzz_for_path, each dropped in turn, and the select-every rows the other triggers rest on (case n9).
-    planted fuzz-row-dropped "$n9" $'        fuzz/* | crates/platform/*)' $'        crates/platform/*)'
-    planted platform-row-dropped "$n9" $'        fuzz/* | crates/platform/*)' $'        fuzz/*)'
+    planted fuzz-row-dropped "$n9" $'        fuzz/* | crates/platform/* | crates/secret-bus/*)' $'        crates/platform/* | crates/secret-bus/*)'
+    planted platform-row-dropped "$n9" $'        fuzz/* | crates/platform/* | crates/secret-bus/*)' $'        fuzz/* | crates/secret-bus/*)'
+    planted secret-bus-row-dropped "$n9" $'        fuzz/* | crates/platform/* | crates/secret-bus/*)' $'        fuzz/* | crates/platform/*)'
     planted build-shape-row-dropped "$n9" $'{ \n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    case $1 in ' $'{ \n    case $1 in '
     planted fuzz-trigger-unread "$n9" $'    if gs_fuzz_for_path "$path"; then\n        GS_CLASS_FUZZ=1;\n    fi;' $'    :;'
     planted every-no-longer-selects-fuzz "$n9" \
@@ -2996,10 +2999,10 @@ planted_group_run_controls() {
     planted fuzz-trigger-path-dropped "$n9" $'        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then\n            printf -v GS_GROUP_FUZZ_PATH \'%q\' "$path";\n        fi;' $'        :;'
     # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
     # the other triggers rest on (case n10).
-    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/platform crates/proto crates/win32 crates/node-charter"'
-    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/proto crates/win32 crates/node-charter"'
-    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/win32 crates/node-charter"'
-    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/node-charter"'
+    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/node-charter crates/fsio crates/secret-bus"'
     planted crypto-ui-vectors-row-dropped "$n10" $'        docs/adr/vectors/*)' $'        __none__)'
     planted crypto-ui-closure-predicate-unread "$n10" $'    if gs_crypto_closure_path "$1"; then\n        return 0;\n    fi;' $'    :;'
     planted crypto-ui-build-shape-row-dropped "$n10" $'    esac;\n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    if gs_crypto_closure_path "$1"; then' $'    esac;\n    if gs_crypto_closure_path "$1"; then'
@@ -3211,13 +3214,13 @@ planted_keylint_stage_controls() {
     planted keylint-audit-row-only-src-keys-and-clippy case_k1_a_crypto_keys_path_selects_audit_only \
         '    if gs_crypto_closure_path "$path"; then' '    if [[ $path == crates/crypto/src/keys/* || $path == crates/crypto/clippy.toml ]]; then'
     planted keylint-crypto-closure-row-dropped case_k1_a_crypto_keys_path_selects_audit_only \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/platform crates/proto crates/win32 crates/node-charter"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
     planted keylint-platform-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/proto crates/win32 crates/node-charter"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
     planted keylint-proto-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/win32 crates/node-charter"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
     planted keylint-win32-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/node-charter"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/node-charter crates/fsio crates/secret-bus"'
     planted keylint-reason-not-quoted case_k2_the_crypto_closure_paths_select_audit \
         $'                    *) gs_keylint_mark "$word" "$(printf \'%q\' "$path")" ;;' '                    *) gs_keylint_mark "$word" "$path" ;;'
     planted keylint-closure-drift-unchecked case_k3_a_closure_member_without_a_row_selects_every_stage \

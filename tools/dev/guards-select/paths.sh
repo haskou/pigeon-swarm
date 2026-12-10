@@ -5,11 +5,11 @@
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
 # Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
-# The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: platform,
-# proto and node-charter on the Linux run target, win32 with `--target all`), the crate itself first. One list for every rule that reads "the crypto
+# The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: crypto-base,
+# platform with its leaves fsio and secret-bus, proto and node-charter on the Linux run target, win32 with `--target all`), the crate itself first. One list for every rule that reads "the crypto
 # crate and what it builds from": the compile-fail run of the secret types (`gs_crypto_ui_for_path`) and the audit stage of the
 # key-type lint (`gs_keylint_stages_for_path`, which compares this list with the real closure at run time, `gs_keylint_closure_check`).
-declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"
+declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"
 
 # Status 0 when a change to the path asks for the host step cross-ns.sh (the closed list below), status 1
 # otherwise. Pure: no file is read. A path of a shape the table cannot read (empty, absolute, `..`, a
@@ -17,7 +17,7 @@ declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto cr
 #   Cargo.lock, Cargo.toml     the root lock and manifest: every version, feature and source of the closure
 #   crates/<x>/Cargo.toml      a member manifest: it can name `zbus`, `rustix` or `nix` or switch their features
 #   apps/<x>/Cargo.toml        the same for the client
-#   crates/platform/<dir>/bus.rs  the Secret Service bus adapter, wherever it sits below the platform crate
+#   crates/secret-bus/...      the Secret Service bus leaf: the checked connection, the peer check and the calls
 #   crates/platform/<dir>/cross_namespace.rs  the test that the host step runs
 #   tools/dev/secret-service/cross-ns.sh, cross-ns-daemons.sh, count-check.sh  the runner, its bus side and the
 #                              count check it ends with: an edit there can turn the host step green without a test
@@ -39,7 +39,7 @@ gs_cross_ns_for_path ()
         apps/*/Cargo.toml)
             return 0
         ;;
-        crates/platform/*/bus.rs)
+        crates/secret-bus/*)
             return 0
         ;;
         crates/platform/*/cross_namespace.rs)
@@ -201,10 +201,9 @@ gs_families_for_path ()
 # nextest step per target saves at most 15 s a run (measured), and one missed run is a shipped parser that is not
 # the fuzzed one. The rows of this function, none narrower than what a target can read:
 #   fuzz/...               the harness, its tests, its lock and its deny file
-#   crates/platform/...    the adapter under test: `fuzz/tests/reply.rs` and `fuzz/src` import items of `keystore.rs`, and
-#                          the closure of `pigeon-platform` on the Linux run target holds no other workspace member (`cargo
-#                          tree -p pigeon-platform --target x86_64-unknown-linux-gnu`; `win32` is `cfg(windows)`); a new
-#                          workspace dependency of the platform crate is an edit of `crates/platform/Cargo.toml`, a row here
+#   crates/platform/...    the adapter under test: `fuzz/tests/reply.rs` and `fuzz/src` import items of `keystore.rs`
+#   crates/secret-bus/...  its bus leaf, which the adapter calls on the Linux run target; a new workspace dependency
+#                          of the platform crate is an edit of `crates/platform/Cargo.toml`, a row here
 #   a build shape          every manifest (the root one, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`: the features of `zbus`
 #                          unify in the product workspace and the parity check needs them equal in both, and a path cannot
 #                          say which package of the `zbus` closure moved), build script, toolchain file, clippy file or
@@ -217,7 +216,7 @@ gs_fuzz_for_path ()
         return 0;
     fi;
     case $1 in 
-        fuzz/* | crates/platform/*)
+        fuzz/* | crates/platform/* | crates/secret-bus/*)
             return 0
         ;;
     esac;

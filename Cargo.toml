@@ -14,6 +14,8 @@ members = [
     "crates/core",
     "crates/new-device",
     "crates/fsio",
+    "crates/secret-bus",
+    "crates/sqlcipher",
     "crates/platform",
     "crates/win32",
     "crates/image",
@@ -58,6 +60,8 @@ pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
 pigeon-core = { path = "crates/core" }
 pigeon-fsio = { path = "crates/fsio" }
+pigeon-secret-bus = { path = "crates/secret-bus" }
+pigeon-sqlcipher = { path = "crates/sqlcipher" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
 pigeon-new-device = { path = "crates/new-device" }

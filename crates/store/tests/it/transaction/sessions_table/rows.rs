@@ -3,7 +3,7 @@
 
 use super::Profile;
 use super::support::{address, device, stored};
-use pigeon_crypto::session::record::SessionRecordStore as _;
+use pigeon_crypto::session::record::{SessionRecordStore as _, StoredRowReader};
 use pigeon_store::error::{ContactError, SessionError, StoreError};
 use pigeon_store::sessions::{SessionRows, SessionTable, delete_in, row_name};
 
@@ -12,7 +12,9 @@ fn a_device_with_no_row_reads_as_no_record() {
     let profile = Profile::new();
     let table = SessionTable::new(&profile.database);
 
-    let read = table.read_record(&address(&device(1))).unwrap();
+    let read = table
+        .read_record(&address(&device(1)), StoredRowReader::for_a_store_double())
+        .unwrap();
 
     assert!(read.is_none());
 }
@@ -46,7 +48,12 @@ fn a_record_written_in_a_transaction_is_stored_byte_for_byte_and_read_back() {
         Some(&b"\x02 the opaque record"[..])
     );
     let table = SessionTable::new(&profile.database);
-    assert!(table.read_record(&address).unwrap().is_some());
+    assert!(
+        table
+            .read_record(&address, StoredRowReader::for_a_store_double())
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -167,7 +174,10 @@ fn a_read_inside_the_transaction_sees_its_own_write() {
             let mut rows = SessionRows::new(transaction);
             rows.write_record(&address, b"\x02 written")
                 .map_err(|_| StoreError::Session(SessionError::SessionRecordNotWritten))?;
-            Ok(rows.read_record(&address).unwrap().is_some())
+            Ok(rows
+                .read_record(&address, StoredRowReader::for_a_store_double())
+                .unwrap()
+                .is_some())
         })
         .unwrap();
 

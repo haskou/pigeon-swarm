@@ -44,6 +44,7 @@ use pigeon_crypto::{
         peer::SessionPeer,
         record::{
             ExportedSessionRecord, SessionRecordAddress, SessionRecordStore, SessionStoreFailure,
+            StoredRowReader,
         },
         seen_base_key::{SeenBaseKey, SeenBaseKeys},
         stored::StoredSessions,
@@ -186,15 +187,10 @@ impl SessionRecordStore for MemorySessions {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
         let stored = self.0.get(address.as_str());
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6)"
-        )]
-        let record = stored
-            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone())));
-        Ok(record)
+        Ok(stored.map(|bytes| reader.record(Zeroizing::new(bytes.clone()))))
     }
 
     fn write_record(

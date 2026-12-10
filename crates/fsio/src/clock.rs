@@ -4,6 +4,8 @@
 //! reads JavaScript `Date.now()`, because `SystemTime::now` panics on
 //! `wasm32-unknown-unknown` (ADR 0005, row W3). `pigeon-platform` wraps it in
 //! its `SystemClock`, the clock every other crate is given.
+//! `crates/fsio/clippy.toml` forbids `SystemTime::now`; the one `expect` below
+//! is the allowed site and the negative control of that row.
 
 use std::time::SystemTime;
 
@@ -13,7 +15,13 @@ use std::time::SystemTime;
 pub fn system_time() -> SystemTime {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        SystemTime::now()
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one allowed SystemTime::now call site (ADR 0004 section 4); an \
+                      unfulfilled expectation fails the lint run when the row stops firing"
+        )]
+        let now = SystemTime::now();
+        now
     }
     // The browser clock: `SystemTime::now` panics on `wasm32-unknown-unknown`.
     #[cfg(target_arch = "wasm32")]

@@ -8,7 +8,7 @@
 //! The test of `cross_namespace` runs instead in a container of its own, against a
 //! bus in another pid namespace (`tools/dev/secret-service/cross-ns.sh`).
 
-pub(super) mod call_seam;
+mod call_seam;
 mod cross_namespace;
 mod harness;
 // Tests and their switch helper only, as this module is; the attribute declares it to
@@ -29,6 +29,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use pigeon_secret_bus::OPERATION_DEADLINE;
 use rustix::fd::OwnedFd;
 use rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, connect, listen, socket_with,
@@ -40,7 +41,6 @@ use self::harness::{
     assert_child_passed, foreign_bytes_seen, hex_of, in_child, processes_named,
     require_the_session, run_in_child, stop_every_keyring_process, wait_for_foreign_bytes,
 };
-use super::bus::OPERATION_DEADLINE;
 use super::locator::StoreTag;
 use super::*;
 use crate::keystore::{
@@ -186,10 +186,7 @@ fn failed_read(locator: &KeyLocator) -> FactorSourceError {
 }
 
 fn environment_at(address: &str) -> BusEnvironment {
-    BusEnvironment {
-        address: Some(OsString::from(address)),
-        runtime_directory: None,
-    }
+    BusEnvironment::at(Some(OsString::from(address)), None)
 }
 
 fn a_new_locator() -> KeyLocator {

@@ -5,8 +5,11 @@
 //! call created, so a `umask` cannot leave it narrower or wider.
 //!
 //! [`create_private_dir`] mints a [`CreatedDir`] only when it created the
-//! directory; [`restrict_created_dir`] spends it, so the mode is set once and
-//! never on a directory that was already there.
+//! directory, and the token holds the descriptor it opened right after the
+//! create; [`restrict_created_dir`] spends it and sets the mode on that
+//! descriptor only, so the mode is set once, never on a directory that was
+//! already there and never on a descriptor the caller opened (ADR 0004 section
+//! 13.3, "The file and clock leaf crate").
 
 use std::fmt;
 use std::fs::DirBuilder;
@@ -31,15 +34,16 @@ const OPEN_DIR_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
-/// The proof that [`create_private_dir`] created the directory: the one
-/// argument that lets [`restrict_created_dir`] set its mode.
+/// The proof that [`create_private_dir`] created the directory, holding the
+/// descriptor it opened right after the create: the one argument that lets
+/// [`restrict_created_dir`] set its mode.
 ///
 /// Only [`create_private_dir`] makes one; no `Clone`, `Default` or struct
 /// literal.
 #[must_use]
 pub struct CreatedDir {
-    /// Private, so no other code builds one.
-    _minted: (),
+    /// The created directory, opened as [`open_dir_nofollow`] opens it.
+    leaf: OwnedFd,
 }
 
 /// Shows no path: the path names the data of the node.
@@ -49,16 +53,19 @@ impl fmt::Debug for CreatedDir {
     }
 }
 
-/// Creates the directory `path` with mode `0700` (its parent must exist):
-/// `Some` when this call created it, `None` when something is there already,
-/// which is never touched.
+/// Creates the directory `path` with mode `0700` (its parent must exist) and
+/// opens it: `Some` with the open directory when this call created it, `None`
+/// when something is there already, which is never touched.
 ///
 /// # Errors
 ///
-/// Any failure of the create but [`io::ErrorKind::AlreadyExists`].
+/// Any failure of the create but [`io::ErrorKind::AlreadyExists`], and any
+/// failure of the open that follows a create.
 pub fn create_private_dir(path: &Path) -> io::Result<Option<CreatedDir>> {
     match DirBuilder::new().mode(DATA_DIR_MODE).create(path) {
-        Ok(()) => Ok(Some(CreatedDir { _minted: () })),
+        Ok(()) => Ok(Some(CreatedDir {
+            leaf: open_dir_nofollow(path)?,
+        })),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
         Err(error) => Err(error),
     }
@@ -75,18 +82,14 @@ pub fn open_dir_nofollow(path: &Path) -> io::Result<OwnedFd> {
     Ok(open(path, OPEN_DIR_FLAGS, Mode::empty())?)
 }
 
-/// Sets mode `0700` on the directory open at `leaf`, which the caller opened at
-/// the path whose create minted `created`; the token only makes the set happen
-/// once and only after a create.
+/// Sets mode `0700` on the directory that the create of `created` opened, and
+/// returns its descriptor; spending the token makes the set happen once.
 ///
 /// # Errors
 ///
 /// The mode cannot be changed.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the token is spent so the mode is set once, on the directory this process created (tests/purpose_types_ui)"
-)]
-pub fn restrict_created_dir(created: CreatedDir, leaf: &OwnedFd) -> io::Result<()> {
-    let CreatedDir { _minted: () } = created;
-    Ok(fchmod(leaf, Mode::from_raw_mode(DATA_DIR_MODE))?)
+pub fn restrict_created_dir(created: CreatedDir) -> io::Result<OwnedFd> {
+    let CreatedDir { leaf } = created;
+    fchmod(&leaf, Mode::from_raw_mode(DATA_DIR_MODE))?;
+    Ok(leaf)
 }

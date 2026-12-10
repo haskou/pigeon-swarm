@@ -20,6 +20,7 @@ SS_STAGE_GROUPS=(
     '2:pigeon-cli::create_identity_key_store '
     '1:pigeon-cli::recover_key_store '
     '1:pigeon-cli::notices linking::key_store::'
+    '3:pigeon-secret-bus::bus_daemon '
 )
 
 # ss_expected_tests: prints the number of daemon tests of the stage, the sum of the rows of SS_STAGE_GROUPS.

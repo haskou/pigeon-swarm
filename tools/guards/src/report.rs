@@ -9,7 +9,7 @@ use std::fmt;
 /// Which rule a violation breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// Platform `cfg` outside `pigeon-platform`, `pigeon-win32` and `pigeon-fsio`.
+    /// Platform `cfg` outside `pigeon-platform` and its leaves.
     PlatformCfg,
     /// A reference the guard cannot place (an `include!` shape it cannot resolve, an `include*`
     /// built-in named without `!`), a target source outside the crate directory, a tracked
@@ -23,19 +23,10 @@ pub enum Rule {
     /// such a comment is malformed, unused, or written in `pigeon-crypto`,
     /// which accepts none (ADR 0001 rule 9).
     SecurityRandom,
-    /// A `pigeon-platform` test double (`FixedClock`, `ManualClock`) is
-    /// enabled through the `test-support` feature outside
-    /// `[dev-dependencies]`, so a product build would compile it.
-    PlatformTestSupport,
-    /// A `pigeon-crypto` test-only constructor
-    /// (`TemporaryIdentity::generate_with_registration_id`) is compiled through
-    /// the `test-support` feature enabled outside `[dev-dependencies]`, so a
-    /// product build would carry it.
-    CryptoTestSupport,
-    /// A `pigeon-sdk` test-only accessor (`Profile::device_key_for_test`, the
-    /// device signing key) is compiled through the `test-support` feature
-    /// enabled outside `[dev-dependencies]`, so a product build would carry it.
-    SdkTestSupport,
+    /// The `test-support` feature of a crate that declares one is enabled outside
+    /// `[dev-dependencies]`, so a product build would compile the test-only items; the rule
+    /// is named after the crate (`platform-test-support`); see [`crate::testsupport`].
+    TestSupport(TestSupportName),
     /// The operating system's generator (`OsRng`, `SysRng`) named outside the
     /// draw sites ADR 0013 section 3.3 approves, or the `getrandom` crate
     /// named anywhere; see [`crate::drawsite`].
@@ -82,9 +73,7 @@ impl fmt::Display for Rule {
             Rule::PlatformCfg => "platform-cfg",
             Rule::SourceScope => "source-scope",
             Rule::SecurityRandom => "security-random",
-            Rule::PlatformTestSupport => "platform-test-support",
-            Rule::CryptoTestSupport => "crypto-test-support",
-            Rule::SdkTestSupport => "sdk-test-support",
+            Rule::TestSupport(name) => name.0,
             Rule::DrawSite => "draw-site",
             Rule::RngImpl => "rng-impl",
             Rule::MacroRng => "macro-rng",
@@ -93,6 +82,25 @@ impl fmt::Display for Rule {
             Rule::ClippyBans => "clippy-bans",
             Rule::ClippyCfg => "clippy-cfg",
         })
+    }
+}
+
+/// The report name of the `test-support` rule of one crate: `platform-test-support` for
+/// `pigeon-platform`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TestSupportName(&'static str);
+
+impl Rule {
+    /// The `test-support` rule of the package `package`.
+    ///
+    /// The name is built once per guarded crate and kept for the rest of the run, which ends
+    /// with the report: a workspace has a handful of guarded crates.
+    #[must_use]
+    pub fn test_support(package: &str) -> Self {
+        let short = package.strip_prefix("pigeon-").unwrap_or(package);
+        Self::TestSupport(TestSupportName(Box::leak(
+            format!("{short}-test-support").into_boxed_str(),
+        )))
     }
 }
 

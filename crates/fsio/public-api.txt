@@ -18,7 +18,7 @@ impl core::fmt::Debug for pigeon_fsio::data_dir::CreatedDir
 pub fn pigeon_fsio::data_dir::CreatedDir::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn pigeon_fsio::data_dir::create_private_dir(&std::path::Path) -> core::io::error::Result<core::option::Option<pigeon_fsio::data_dir::CreatedDir>>
 pub fn pigeon_fsio::data_dir::open_dir_nofollow(&std::path::Path) -> core::io::error::Result<std::os::fd::owned::OwnedFd>
-pub fn pigeon_fsio::data_dir::restrict_created_dir(pigeon_fsio::data_dir::CreatedDir, &std::os::fd::owned::OwnedFd) -> core::io::error::Result<()>
+pub fn pigeon_fsio::data_dir::restrict_created_dir(pigeon_fsio::data_dir::CreatedDir) -> core::io::error::Result<std::os::fd::owned::OwnedFd>
 pub mod pigeon_fsio::lock
 pub enum pigeon_fsio::lock::TryLockError
 pub pigeon_fsio::lock::TryLockError::AlreadyHeld

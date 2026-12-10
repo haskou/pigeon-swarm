@@ -358,7 +358,7 @@ check runs before a provider exists).
 
 **`SQLCipher`.** Read from source on 2026-12-05 at the lockfile versions: `libsqlite3-sys` 0.40.0 compiles the
 amalgamation `sqlcipher/sqlcipher.c` of `sqlcipher-src` 420.0.0 (`SQLCipher` 4.20.0; `build.rs`, `build_bundled::main`).
-Under the feature `bundled-sqlcipher-vendored-openssl`, which `pigeon-store` enables, that build defines no
+Under the feature `bundled-sqlcipher-vendored-openssl`, which `pigeon-sqlcipher` enables, that build defines no
 `SQLCIPHER_CRYPTO_*` macro and compiles none of the libtomcrypt files that `sqlcipher-src` also ships, so `sqlcipher.c`
 falls back to `SQLCIPHER_CRYPTO_OPENSSL` and registers `sqlcipher_openssl_setup` as the provider, linked against the
 static OpenSSL 3.6.3 of `openssl-src`. The provider's `random` is `sqlcipher_openssl_random`: one OpenSSL `RAND_bytes`

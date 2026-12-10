@@ -1334,11 +1334,26 @@ value**. The byte has no row or column of its own, so a write that changes
 the record changes the byte in the same statement, and no code path can
 update one without the other (R2).
 
-The store keeps bytes and checks none of them: `Session::import_record`
+The store keeps bytes and checks none of them: `Session::import_stored`
 refuses a value with a missing or unknown byte, another device's address, a
 cut or non-canonical record, and such a row counts as no record. The row name
 is derived from the address and nothing else; a record copied into the row of
 another device is refused by the address field it carries.
+
+A stored row becomes an `ExportedSessionRecord` only as the answer to a read
+that `pigeon-crypto` started. `SessionRecordStore::read_record` takes a
+`StoredRowReader`, which `pigeon-crypto` makes once per read (a linear token:
+no `Clone`, `Copy`, `Default` or public constructor, consumed by `record`, and
+its lifetime ends with the read), and the store turns the bytes it found into
+the record with it. No other crate can make a record from bytes, except as the
+answer of an implementor of `SessionRecordStore` to a read this crate started
+(the import checks those bytes), and none can make a reader or import a
+record it holds: `Session::import_stored` reads the row and imports it in one
+call (`Ok(None)` for a missing row and for a row the import refuses;
+`StoreFailed` when the row cannot be read), and `Session::commit_record` makes
+its own reader for its compare. A test double of the store gets a reader from
+`StoredRowReader::for_a_store_double`, which exists only under the
+`test-support` feature of `pigeon-crypto`.
 
 Two views, because the commit of a session is a compare-and-swap that must
 read and write in one transaction (`Session::commit_record`):

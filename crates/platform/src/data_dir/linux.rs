@@ -57,15 +57,15 @@ pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir
     } else {
         None
     };
-    let leaf = open_leaf(path, &resolved)?;
-    if let Some(created) = created {
-        // Mode 0700 again through the open descriptor: a `umask` of `0277`
-        // would have left `0500`.
-        restrict_created_dir(created, &leaf).map_err(|source| DataDirError::Create {
+    let leaf = match created {
+        // Mode 0700 again through the descriptor of the create: a `umask` of
+        // `0277` would have left `0500`.
+        Some(created) => restrict_created_dir(created).map_err(|source| DataDirError::Create {
             path: path.to_owned(),
             source,
-        })?;
-    }
+        })?,
+        None => open_leaf(path, &resolved)?,
+    };
     judge_open_leaf(path, &leaf, user)?;
     require_entries_of_trusted_owners(path, &leaf, user)?;
     Ok(DataDir { path: resolved })
@@ -117,8 +117,8 @@ pub(super) fn judge_ancestor(owner: u32, mode: u32, user: u32) -> bool {
     trusted_owner && closed_to_writers
 }
 
-/// Creates the final directory with mode `0700`; `Some` when this call created
-/// it, `None` when it exists already (the check then judges it).
+/// Creates the final directory with mode `0700` and opens it; `Some` when this
+/// call created it, `None` when it exists already (the check then judges it).
 fn create_leaf(path: &Path, resolved: &Path) -> Result<Option<CreatedDir>, DataDirError> {
     create_private_dir(resolved).map_err(|source| DataDirError::Create {
         path: path.to_owned(),

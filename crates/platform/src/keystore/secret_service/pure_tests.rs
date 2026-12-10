@@ -44,10 +44,7 @@ impl SilentBus {
         Self {
             _directory: directory,
             listener,
-            environment: BusEnvironment {
-                address: Some(OsString::from(address)),
-                runtime_directory: None,
-            },
+            environment: BusEnvironment::at(Some(OsString::from(address)), None),
         }
     }
 
@@ -208,10 +205,7 @@ fn raw_output_refuses_a_buffer_of_another_length_and_asks_no_bus() {
 
 #[test]
 fn a_refused_address_opens_no_socket_and_reads_as_no_bus() {
-    let environment = BusEnvironment {
-        address: Some(OsString::from("tcp:host=127.0.0.1,port=1")),
-        runtime_directory: None,
-    };
+    let environment = BusEnvironment::at(Some(OsString::from("tcp:host=127.0.0.1,port=1")), None);
     assert_eq!(available_on(&environment), Availability::Absent);
     let service_unavailable = FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
     assert_eq!(

@@ -239,8 +239,14 @@ mod data_dir {
     use super::{io, mode_of};
     use crate::data_dir::{create_private_dir, open_dir_nofollow, restrict_created_dir};
     use pigeon_test_support::files;
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::fs::{File, Permissions};
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    use std::path::Path;
+
+    /// The inode of the directory at `path`.
+    fn inode_of(path: &Path) -> u64 {
+        std::fs::symlink_metadata(path).expect("metadata").ino()
+    }
 
     #[test]
     fn a_created_data_directory_is_owner_only_after_its_restriction() {
@@ -253,9 +259,27 @@ mod data_dir {
         // A mode other than the one of the create (as a `umask` of `0277` leaves
         // it), so the restriction is seen to set the bits.
         files::set_permissions(&resolved, Permissions::from_mode(0o500)).expect("narrow");
-        let leaf = open_dir_nofollow(&resolved).expect("open");
-        restrict_created_dir(created, &leaf).expect("restrict");
+        let leaf = File::from(restrict_created_dir(created).expect("restrict"));
         assert_eq!(mode_of(&resolved), 0o700);
+        assert_eq!(leaf.metadata().expect("fstat").ino(), inode_of(&resolved));
+    }
+
+    #[test]
+    fn the_restriction_sets_the_mode_of_the_created_directory_and_not_of_its_path() {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let resolved = parent.path().join("data");
+        let moved = parent.path().join("moved");
+        let created = create_private_dir(&resolved)
+            .expect("create")
+            .expect("a new directory");
+        files::set_permissions(&resolved, Permissions::from_mode(0o500)).expect("narrow");
+        // Another directory takes the path after the create.
+        files::rename(&resolved, &moved).expect("move away");
+        files::create_dir(&resolved).expect("plant");
+        files::set_permissions(&resolved, Permissions::from_mode(0o500)).expect("narrow");
+        restrict_created_dir(created).expect("restrict");
+        assert_eq!(mode_of(&moved), 0o700);
+        assert_eq!(mode_of(&resolved), 0o500);
     }
 
     #[test]

@@ -3246,11 +3246,11 @@ dependencies = [
  "js-sys",
  "nix",
  "pigeon-fsio",
+ "pigeon-secret-bus",
  "pigeon-test-support",
  "pigeon-win32",
  "rustix 1.1.6",
  "seccompiler",
- "serde",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3296,6 +3296,33 @@ name = "pigeon-sdk-node"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-secret-bus"
+version = "0.0.0"
+dependencies = [
+ "nix",
+ "pigeon-secret-bus",
+ "rustix 1.1.6",
+ "serde",
+ "tempfile",
+ "trybuild",
+ "zbus",
+]
+
+[[package]]
+name = "pigeon-sqlcipher"
+version = "0.0.0"
+dependencies = [
+ "pigeon-crypto",
+ "pigeon-platform",
+ "pigeon-test-support",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trybuild",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-store"
 version = "0.0.0"
 dependencies = [
@@ -3303,9 +3330,10 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-sqlcipher",
+ "pigeon-store",
  "pigeon-test-support",
  "proptest",
- "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
  "trybuild",

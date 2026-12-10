@@ -143,14 +143,15 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
+    use std::io::{Read as _, Write as _};
     use std::path::{Path, PathBuf};
 
     use super::*;
 
     /// A folder of one test under the system temporary directory, empty at the start and
-    /// removed on drop. Set-up and clean-up call `std::fs` itself, never the wrapper under
-    /// test, so a wrong wrapper cannot leave files behind.
+    /// removed on drop. This crate depends on nothing (ADR 0004 section 9), so it keeps this
+    /// small copy of a temporary directory; set-up and clean-up call `std::fs` itself, never
+    /// the wrapper under test, so a wrong wrapper cannot leave files behind.
     struct Scratch(PathBuf);
 
     impl Scratch {
@@ -165,6 +166,11 @@ mod tests {
         fn path(&self, name: &str) -> PathBuf {
             self.0.join(name)
         }
+
+        /// A path below a folder that does not exist, so every call on it fails.
+        fn missing(&self) -> PathBuf {
+            self.0.join("missing/entry")
+        }
     }
 
     impl Drop for Scratch {
@@ -177,181 +183,194 @@ mod tests {
         std::fs::read(path).unwrap()
     }
 
+    /// The error kind of a call that must fail because its path is missing.
+    fn missing_kind<T: std::fmt::Debug>(result: io::Result<T>) -> io::ErrorKind {
+        result.expect_err("a missing path is an error").kind()
+    }
+
+    // One test per wrapper: the call is made (its effect or its value) and its error is
+    // handed back; what `std` does beyond that is not tested here.
+
     #[test]
-    fn write_replaces_the_content_of_a_file() {
+    fn write_writes_the_file_and_returns_the_error() {
         let scratch = Scratch::new("write");
-        let path = scratch.path("data");
-
-        write(&path, b"first").unwrap();
-        write(&path, b"second").unwrap();
-
-        assert_eq!(read(&path), b"second");
-        assert!(write(scratch.path("missing/data"), b"x").is_err());
+        write(scratch.path("data"), b"bytes").unwrap();
+        assert_eq!(read(&scratch.path("data")), b"bytes");
+        assert_eq!(
+            missing_kind(write(scratch.missing(), b"x")),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn create_dir_makes_one_directory_and_refuses_a_missing_parent() {
+    fn create_dir_makes_the_directory_and_returns_the_error() {
         let scratch = Scratch::new("create-dir");
-        let path = scratch.path("made");
-
-        create_dir(&path).unwrap();
-
-        assert!(path.is_dir());
-        assert!(create_dir(&path).is_err());
-        assert!(create_dir(scratch.path("no-parent/made")).is_err());
+        create_dir(scratch.path("made")).unwrap();
+        assert!(scratch.path("made").is_dir());
+        assert_eq!(
+            missing_kind(create_dir(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn create_dir_all_makes_the_missing_parents() {
+    fn create_dir_all_makes_the_directories_and_returns_the_error() {
         let scratch = Scratch::new("create-dir-all");
-        let path = scratch.path("a/b/c");
-
-        create_dir_all(&path).unwrap();
-
-        assert!(path.is_dir());
+        create_dir_all(scratch.path("a/b")).unwrap();
+        assert!(scratch.path("a/b").is_dir());
+        std::fs::write(scratch.path("file"), b"x").unwrap();
+        assert!(create_dir_all(scratch.path("file/below")).is_err());
     }
 
     #[test]
-    fn remove_file_deletes_the_file_and_refuses_a_missing_one() {
+    fn remove_file_removes_the_file_and_returns_the_error() {
         let scratch = Scratch::new("remove-file");
-        let path = scratch.path("data");
-        std::fs::write(&path, b"x").unwrap();
-
-        remove_file(&path).unwrap();
-
-        assert!(!path.exists());
-        assert!(remove_file(&path).is_err());
+        std::fs::write(scratch.path("data"), b"x").unwrap();
+        remove_file(scratch.path("data")).unwrap();
+        assert!(!scratch.path("data").exists());
+        assert_eq!(
+            missing_kind(remove_file(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn remove_dir_deletes_an_empty_directory_and_refuses_a_full_or_missing_one() {
+    fn remove_dir_removes_the_directory_and_returns_the_error() {
         let scratch = Scratch::new("remove-dir");
-        let empty = scratch.path("empty");
-        let full = scratch.path("full");
-        std::fs::create_dir(&empty).unwrap();
-        std::fs::create_dir(&full).unwrap();
-        std::fs::write(full.join("data"), b"x").unwrap();
-
-        remove_dir(&empty).unwrap();
-
-        assert!(!empty.exists());
-        assert!(remove_dir(&full).is_err());
-        assert!(full.is_dir());
-        assert!(remove_dir(&empty).is_err());
+        std::fs::create_dir(scratch.path("empty")).unwrap();
+        remove_dir(scratch.path("empty")).unwrap();
+        assert!(!scratch.path("empty").exists());
+        assert_eq!(
+            missing_kind(remove_dir(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn remove_dir_all_deletes_the_directory_with_its_content() {
+    fn remove_dir_all_removes_the_tree_and_returns_the_error() {
         let scratch = Scratch::new("remove-dir-all");
-        let tree = scratch.path("tree");
-        std::fs::create_dir_all(tree.join("inner")).unwrap();
-        std::fs::write(tree.join("inner/data"), b"x").unwrap();
-
-        remove_dir_all(&tree).unwrap();
-
-        assert!(!tree.exists());
-        assert!(remove_dir_all(&tree).is_err());
+        std::fs::create_dir_all(scratch.path("tree/inner")).unwrap();
+        remove_dir_all(scratch.path("tree")).unwrap();
+        assert!(!scratch.path("tree").exists());
+        assert_eq!(
+            missing_kind(remove_dir_all(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn copy_returns_the_byte_count_and_writes_the_content() {
+    fn copy_returns_the_byte_count_and_the_error() {
         let scratch = Scratch::new("copy");
-        let source = scratch.path("source");
-        let target = scratch.path("target");
-        std::fs::write(&source, b"seven b").unwrap();
-
-        let copied = copy(&source, &target).unwrap();
-
-        assert_eq!(copied, 7);
-        assert_eq!(read(&target), b"seven b");
-        assert_eq!(read(&source), b"seven b");
-        assert!(copy(scratch.path("missing"), scratch.path("other")).is_err());
+        std::fs::write(scratch.path("source"), b"seven b").unwrap();
+        assert_eq!(
+            copy(scratch.path("source"), scratch.path("target")).unwrap(),
+            7
+        );
+        assert_eq!(read(&scratch.path("target")), b"seven b");
+        let error = copy(scratch.missing(), scratch.path("other"));
+        assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
 
     #[test]
-    fn hard_link_gives_a_second_name_to_the_same_file() {
+    fn hard_link_names_the_file_twice_and_returns_the_error() {
         let scratch = Scratch::new("hard-link");
-        let source = scratch.path("source");
-        let link = scratch.path("link");
-        std::fs::write(&source, b"before").unwrap();
-
-        hard_link(&source, &link).unwrap();
-        std::fs::write(&source, b"after").unwrap();
-
-        assert_eq!(read(&link), b"after");
-        assert!(hard_link(scratch.path("missing"), scratch.path("other")).is_err());
+        std::fs::write(scratch.path("source"), b"linked").unwrap();
+        hard_link(scratch.path("source"), scratch.path("link")).unwrap();
+        assert_eq!(read(&scratch.path("link")), b"linked");
+        let error = hard_link(scratch.missing(), scratch.path("other"));
+        assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
 
     #[test]
-    fn rename_moves_the_file_and_refuses_a_missing_source() {
+    fn rename_moves_the_file_and_returns_the_error() {
         let scratch = Scratch::new("rename");
-        let from = scratch.path("from");
-        let to = scratch.path("to");
-        std::fs::write(&from, b"moved").unwrap();
-
-        rename(&from, &to).unwrap();
-
-        assert!(!from.exists());
-        assert_eq!(read(&to), b"moved");
-        assert!(rename(&from, &to).is_err());
+        std::fs::write(scratch.path("from"), b"moved").unwrap();
+        rename(scratch.path("from"), scratch.path("to")).unwrap();
+        assert_eq!(read(&scratch.path("to")), b"moved");
+        let error = rename(scratch.missing(), scratch.path("other"));
+        assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
 
     #[test]
-    fn set_permissions_changes_the_permissions_of_the_file() {
+    fn set_permissions_sets_them_and_returns_the_error() {
         let scratch = Scratch::new("permissions");
-        let path = scratch.path("data");
-        std::fs::write(&path, b"x").unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        assert!(!permissions.readonly());
-
+        std::fs::write(scratch.path("data"), b"x").unwrap();
+        let mut permissions = std::fs::metadata(scratch.path("data"))
+            .unwrap()
+            .permissions();
         permissions.set_readonly(true);
-        set_permissions(&path, permissions).unwrap();
-
-        let changed = std::fs::metadata(&path).unwrap().permissions();
-        assert!(changed.readonly());
-        assert!(set_permissions(scratch.path("missing"), changed).is_err());
+        set_permissions(scratch.path("data"), permissions.clone()).unwrap();
+        assert!(
+            std::fs::metadata(scratch.path("data"))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+        let error = set_permissions(scratch.missing(), permissions);
+        assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
 
     #[test]
-    fn open_for_append_creates_a_missing_file_and_keeps_what_it_holds() {
+    fn create_file_truncates_the_file_and_returns_the_error() {
+        let scratch = Scratch::new("create");
+        std::fs::write(scratch.path("data"), b"old content").unwrap();
+        create_file(scratch.path("data"))
+            .unwrap()
+            .write_all(b"new")
+            .unwrap();
+        assert_eq!(read(&scratch.path("data")), b"new");
+        assert_eq!(
+            missing_kind(create_file(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn open_for_append_creates_or_appends_and_returns_the_error() {
         let scratch = Scratch::new("append");
         let path = scratch.path("standard-output");
-
         open_for_append(&path).unwrap().write_all(b"one").unwrap();
         open_for_append(&path).unwrap().write_all(b"two").unwrap();
-
         assert_eq!(read(&path), b"onetwo");
+        assert_eq!(
+            missing_kind(open_for_append(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn open_lock_file_keeps_the_content_of_an_existing_file() {
-        let scratch = Scratch::new("lock-keeps");
-        let path = scratch.path("slot.lock");
-        std::fs::write(&path, b"kept").unwrap();
-
-        drop(open_lock_file(&path).unwrap());
-
-        assert_eq!(read(&path), b"kept");
+    fn open_lock_file_creates_or_keeps_the_file_and_returns_the_error() {
+        let scratch = Scratch::new("lock");
+        drop(open_lock_file(scratch.path("new.lock")).unwrap());
+        assert!(scratch.path("new.lock").is_file());
+        std::fs::write(scratch.path("slot.lock"), b"kept").unwrap();
+        drop(open_lock_file(scratch.path("slot.lock")).unwrap());
+        assert_eq!(read(&scratch.path("slot.lock")), b"kept");
+        assert_eq!(
+            missing_kind(open_lock_file(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
-    fn open_lock_file_creates_a_missing_file() {
-        let scratch = Scratch::new("lock-creates");
-        let path = scratch.path("slot.lock");
-
-        drop(open_lock_file(&path).unwrap());
-
-        assert!(path.is_file());
+    fn open_with_opens_with_the_options_and_returns_the_error() {
+        let scratch = Scratch::new("open-with");
+        std::fs::write(scratch.path("data"), b"read back").unwrap();
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let mut text = String::new();
+        open_with(&options, scratch.path("data"))
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "read back");
+        let error = open_with(&options, scratch.missing());
+        assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
 
     #[test]
-    fn create_file_truncates_an_existing_file() {
-        let scratch = Scratch::new("create");
-        let path = scratch.path("data");
-        std::fs::write(&path, b"old content").unwrap();
-
-        drop(create_file(&path).unwrap());
-
-        assert_eq!(read(&path), b"");
+    fn command_runs_the_named_program() {
+        let status = command("sh").args(["-c", "exit 3"]).status().unwrap();
+        assert_eq!(status.code(), Some(3));
     }
 }

@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `CheckedBusStream: From<UnixStream>` is not satisfied
+ --> tests/checked_stream_ui/fail/checked_stream_is_not_from_a_raw_stream.rs:9:12
+  |
+9 |     stream.into()
+  |            ^^^^ the trait `From<UnixStream>` is not implemented for `CheckedBusStream`
+  |
+  = note: required for `UnixStream` to implement `Into<CheckedBusStream>`

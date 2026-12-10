@@ -21,6 +21,7 @@ const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn account::IdentityPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
 const fn account::claim::ClaimedPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
 const fn account::claim::ClaimedPqKeyHash::from_bytes(bytes:[u8;PQ_KEY_HASH_LEN])->Self
+const fn device::from_number(number:u8)->Result<DeviceId,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
 const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
@@ -171,12 +172,12 @@ const fn session::peer::SessionPeer::device(&self)->&RemoteDevice
 const fn session::peer::SessionPeer::identity_key(&self)->&IdentityPublicKey
 const fn session::provenance::Session::provenance(&self)->SessionProvenance
 const fn session::provenance::SessionProvenance::byte(self)->u8
-const fn session::record::ExportedSessionRecord::from_stored_bytes(bytes:Zeroizing<Vec<u8>>)->Self
 const fn session::record::StoredAddressKey<'address>::key_prefix(&self)->&'address str in impl<'address>
+const fn session::record::StoredRowReader<'_>::for_a_store_double()->Self
 const fn session::seen_base_key::SeenBaseKey::base_key(&self)->&[u8;BASE_KEY_BYTES]
 const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
 const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
-const fn signature_gate::VerificationGate::slot(&self)->Slot<'_>
+const fn signature_gate::VerificationGate<O>::slot(&self)->Slot<'_> in impl<O:GateOwner>
 const fn version_window::VersionWindow::new<const FLOOR:u8,const NEWEST:u8>()->Self
 const handle::index_key::HANDLE_INDEX_KEY_LEN:usize
 const history::CIPHER_ID:u8
@@ -542,7 +543,6 @@ derive Debug for session::record::SessionRecordError
 derive Debug for session::record::SessionStoreFailure
 derive Debug for session::seen_base_key::SeenBaseKey
 derive Debug for signature_gate::Gated
-derive Debug for signature_gate::VerificationGate
 derive Debug for version_window::VersionWindow
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
@@ -1303,7 +1303,7 @@ fn session::peer::SessionPeer::new(keys:&AccountKeys,device:&RemoteDevice)->Resu
 fn session::provenance::Session::confirm_send_ready(&mut self,peer:&SessionPeer)->Result<(),SessionRecordError>
 fn session::record::Session::commit_record(&mut self,store:&mut dyn SessionRecordStore)->Result<(),SessionRecordError>
 fn session::record::Session::export_record(&self)->Result<ExportedSessionRecord,SessionRecordError>
-fn session::record::Session::import_record(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&SessionPeer,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
+fn session::record::Session::import_stored(store:&dyn SessionRecordStore,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&SessionPeer,clock:Arc<dyn Clock>)->Result<Option<Self>,SessionRecordError>
 fn session::record::SessionRecordAddress::as_str(&self)->&str
 fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
 fn session::record::SessionRecordKeyPrefix::as_str(&self)->&str
@@ -1311,15 +1311,16 @@ fn session::record::SessionRecordKeyPrefix::of(account:&AccountId,device_key:&De
 fn session::record::StoredAddressKey<'_>::account_part_of(account:&AccountId)->String
 fn session::record::StoredAddressKey<'address>::account_part(&self)->&'address str in impl<'address>
 fn session::record::StoredAddressKey<'address>::parse(address:&'address str)->Option<Self> in impl<'address>
+fn session::record::StoredRowReader<'_>::record(self,bytes:Zeroizing<Vec<u8>>)->ExportedSessionRecord
 fn session::seen_base_key::SeenBaseKey::for_tests(signed_prekey_id:u32,kyber_prekey_id:u32,number:u32)->Result<SeenBaseKey,CryptoError>
 fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
 fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_keys:&'a AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
-fn signature_gate::VerificationGate::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self
-fn signature_gate::VerificationGate::new(limit:NonZeroUsize,queue:NonZeroUsize)->Self
-fn signature_gate::VerificationGate::permits_out_for_tests(&self)->usize
-fn signature_gate::VerificationGate::queued_for_tests(&self)->usize
+fn signature_gate::VerificationGate<O>::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
+fn signature_gate::VerificationGate<O>::new(charter:O::Charter,limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
+fn signature_gate::VerificationGate<O>::permits_out_for_tests(&self)->usize in impl<O:GateOwner>
+fn signature_gate::VerificationGate<O>::queued_for_tests(&self)->usize in impl<O:GateOwner>
 fn version_window::VersionWindow::check<E>(self,version:u8,below_floor:E,unknown:E)->Result<(),E>
 fn write_grant::ReceivedWriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
 fn write_grant::ReceivedWriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
@@ -1392,6 +1393,7 @@ impl fmt::Display for device_fingerprint::DeviceFingerprint
 impl fmt::Display for safety_number::SafetyNumber
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
+impl<O:GateOwner> fmt::Debug for signature_gate::VerificationGate<O>
 mod account
 mod account::claim
 mod canary_bytes
@@ -1639,6 +1641,7 @@ struct session::record::SessionRecordAddress
 struct session::record::SessionRecordKeyPrefix
 struct session::record::SessionStoreFailure
 struct session::record::StoredAddressKey
+struct session::record::StoredRowReader
 struct session::seen_base_key::SeenBaseKey
 struct session::stored::StoredSessions
 struct signature_gate::Slot
@@ -1650,12 +1653,14 @@ trait mailbox_write_proof::PutSigner
 trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
 trait session::seen_base_key::SeenBaseKeys
+trait signature_gate::GateOwner
 trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,message:&sealed::SignedPutMessage)->Result<MailboxSignature,CryptoError>
 trait-item mailbox_write_proof::PutSigner::fn write_public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 trait-item session::first_message::HeldSessions::fn held_session(&self,peer:&SessionPeer)->Result<Option<&Session>,CryptoError>
-trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
+trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress,reader:StoredRowReader<'_>)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
 trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>
 trait-item session::seen_base_key::SeenBaseKeys::fn contains(&self,base_key:&SeenBaseKey)->Result<bool,CryptoError>
+trait-item signature_gate::GateOwner::type Charter
 use account::ACCOUNT_ID_LEN=pigeon_crypto_base::account::ACCOUNT_ID_LEN
 use clock::Clock=pigeon_platform::clock::Clock
 use clock::Elapsed=pigeon_platform::timer::Elapsed
@@ -1664,6 +1669,7 @@ use clock::Timer=pigeon_platform::timer::Timer
 use clock::TimerSleep=pigeon_platform::timer::TimerSleep
 use clock::timeout=pigeon_platform::timer::timeout
 use device::DeviceId=pigeon_crypto_base::device::DeviceId
+use error::BaseError=pigeon_crypto_base::error::BaseError
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule
 use work_count::NO_WORK=pigeon_crypto_base::work_count::NO_WORK

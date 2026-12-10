@@ -248,7 +248,7 @@ refused_for ss_live_filter "$work/trailing-comment.sh" "is not a plain quoted va
 # result lines of the stage's own nextest log, with a planted log for each way a group can be lost. No text
 # parse of run.sh can hold this, since any shape of bash can change what nextest really runs; the planted logs
 # are what such a run would leave. Each control is refused for its own cause, by the message.
-[[ $(ss_expected_tests) -eq 85 ]] || fail "the table does not sum to 85: $(ss_expected_tests)"
+[[ $(ss_expected_tests) -eq 88 ]] || fail "the table does not sum to 88: $(ss_expected_tests)"
 platform_text=${SS_STAGE_GROUPS[0]#*:}
 create_text=${SS_STAGE_GROUPS[3]#*:}
 recover_text=${SS_STAGE_GROUPS[4]#*:}
@@ -258,16 +258,16 @@ stage_log=$work/stage.log
 emit_lines() {
     local index
     for ((index = 1; index <= $3; index++)); do
-        printf '        %s [   0.100s] (%2d/85) %stest_%d\n' "$1" "$index" "$2" "$index"
+        printf '        %s [   0.100s] (%2d/88) %stest_%d\n' "$1" "$index" "$2" "$index"
     done
 }
 
-# start_stage_log: the header and every row but the recover row (the four before it and the approve-link row
-# after it), all clean.
+# start_stage_log: the header and every row but the recover row (the four before it and the approve-link and
+# bus leaf rows after it), all clean.
 start_stage_log() {
     local index row
-    printf '    Starting 85 tests across 6 binaries (292 tests and 69 binaries skipped)\n' >"$stage_log"
-    for index in 0 1 2 3 5; do
+    printf '    Starting 88 tests across 7 binaries (292 tests and 69 binaries skipped)\n' >"$stage_log"
+    for index in 0 1 2 3 5 6; do
         row=${SS_STAGE_GROUPS[index]}
         emit_lines PASS "${row#*:}" "${row%%:*}" >>"$stage_log"
     done
@@ -288,19 +288,19 @@ refuses_stage() {
 
 start_stage_log
 emit_lines PASS "$recover_text" 1 >>"$stage_log"
-end_stage_log 85
+end_stage_log 88
 ss_check_stage "$stage_log" >/dev/null 2>"$work/err" || fail "refused the clean stage log: $(cat "$work/err")"
 
-# Lowered: the recover test dropped from what nextest runs, and the count lowered with it (85 - 1 = 84).
+# Lowered: the recover test dropped from what nextest runs, and the count lowered with it (88 - 1 = 87).
 start_stage_log
-end_stage_log 84
-refuses_stage "expected 85 tests run and passed" "a stage log of 84 of 84 with no recover test"
+end_stage_log 87
+refuses_stage "expected 88 tests run and passed" "a stage log of 87 of 87 with no recover test"
 
-# The recover binary named only on a FAIL or a SKIP line, with a summary that says 85 passed.
+# The recover binary named only on a FAIL or a SKIP line, with a summary that says 88 passed.
 for status in FAIL SKIP; do
     start_stage_log
     emit_lines "$status" "$recover_text" 1 >>"$stage_log"
-    end_stage_log 85
+    end_stage_log 88
     refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
         "the recover test only on a $status line"
 done
@@ -309,20 +309,20 @@ done
 # zero-line case the controls around this one hold).
 start_stage_log
 emit_lines PASS "$recover_text" 2 >>"$stage_log"
-end_stage_log 85
+end_stage_log 88
 refuses_stage "has 2 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" "two recover PASS lines"
 
 # The recover PASS line replaced by a PASS line of another binary at an equal total.
 start_stage_log
 emit_lines PASS "pigeon-libp2p-client::another_ignored_binary " 1 >>"$stage_log"
-end_stage_log 85
+end_stage_log 88
 refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
     "the recover test swapped for another binary at an equal total"
 
 # The recover PASS line replaced by one more PASS line of the create-identity row: the row is over its count.
 start_stage_log
 emit_lines PASS "$create_text" 1 >>"$stage_log"
-end_stage_log 85
+end_stage_log 88
 refuses_stage "has 3 PASS lines of 'pigeon-cli::create_identity_key_store', the table requires 2" \
     "the recover test swapped for one more create-identity test"
 
@@ -331,14 +331,14 @@ start_stage_log
 grep -vF -- "${platform_text}test_72" "$stage_log" >"$work/short.log" || fail "the control found no platform line to drop"
 cp "$work/short.log" "$stage_log"
 emit_lines PASS "$recover_text" 2 >>"$stage_log"
-end_stage_log 85
+end_stage_log 88
 refuses_stage "has 73 PASS lines of 'pigeon-platform keystore::secret_service::daemon_tests::', the table requires 74" \
     "a platform test lost and a recover test too many"
 
 # The recover binary named on lines that are not result lines.
 start_stage_log
-printf '%s\n' "note: PASS [   0.100s] ( 1/85) ${recover_text}test_1" "# PASS [   0.100s] ( 2/85) ${recover_text}test_2" >>"$stage_log"
-end_stage_log 85
+printf '%s\n' "note: PASS [   0.100s] ( 1/88) ${recover_text}test_1" "# PASS [   0.100s] ( 2/88) ${recover_text}test_2" >>"$stage_log"
+end_stage_log 88
 refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
     "the recover test named on lines that are not result lines"
 

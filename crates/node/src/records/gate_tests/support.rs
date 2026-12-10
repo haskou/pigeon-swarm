@@ -8,6 +8,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::directory::NodeGate;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
@@ -30,7 +31,7 @@ pub(super) const QUEUE: usize = 1;
 pub(super) const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// A gate with `limit` permits and `queue` waiting places.
-pub(crate) fn gate_of(limit: usize, queue: usize) -> Arc<VerificationGate> {
+pub(crate) fn gate_of(limit: usize, queue: usize) -> NodeGate {
     let size = |count: usize| NonZeroUsize::new(count).unwrap();
     Arc::new(VerificationGate::for_tests(size(limit), size(queue)))
 }
@@ -63,7 +64,7 @@ impl Saturated {
     /// `keys`). Permits held by others when it starts stay held: the gate is
     /// full when `permits` is what is left of its limit.
     pub(crate) fn of(
-        gate: &Arc<VerificationGate>,
+        gate: &NodeGate,
         permits: usize,
         queue: usize,
         keys: &AccountKeys,
@@ -89,7 +90,7 @@ impl Saturated {
 
     /// One more holder: it verifies `record` through its own slot, which takes a
     /// permit (or waits for one), and keeps the slot until the release.
-    fn hold(&mut self, gate: &Arc<VerificationGate>, keys: &AccountKeys, record: &[u8]) {
+    fn hold(&mut self, gate: &NodeGate, keys: &AccountKeys, record: &[u8]) {
         let (release, released) = mpsc::channel::<()>();
         let (gate, keys, record) = (gate.clone(), keys.clone(), record.to_vec());
         self.threads.push(thread::spawn(move || {
@@ -211,7 +212,7 @@ pub(super) fn cold_stores(node: &Node) -> ColdStores {
 /// the record verification share a permit, because two would wait for each
 /// other on a gate of one permit and the guard would fail the test.
 pub(super) fn publish_within_the_guard<T: Send + 'static>(
-    gate: &Arc<VerificationGate>,
+    gate: &NodeGate,
     publish: impl FnOnce() -> T + Send + 'static,
 ) -> (T, usize) {
     let gate = gate.clone();

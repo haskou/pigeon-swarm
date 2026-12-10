@@ -196,8 +196,9 @@ Versions of the crates.io API on 2026-10-22; each row says whether it was compil
 | Peer point (`crypto`) | `p256` **=0.14.0**, `default-features = false`, features `arithmetic`, `group-digest` | compiled and run (ADR 0008 §2.11); see below |
 
 Each is added when it is validated, with an exact pin. The platform binding crates (the T1 store row above, and the
-T0 crates when their adapters are built) live in `crates/platform` (ADR 0004 section 13.1, the only crate with
-platform `cfg`) and none in `crates/crypto`. The derivation crates live in `crates/crypto` (ADR 0004 §2 rule 2):
+T0 crates when their adapters are built) live in `crates/platform` and its leaves (ADR 0004 section 13.1: `platform`,
+`win32`, `fsio` and `secret-bus` are the only crates with platform `cfg`; the bus connection of the T1 store is in
+`crates/secret-bus`) and none in `crates/crypto`. The derivation crates live in `crates/crypto` (ADR 0004 §2 rule 2):
 `hkdf` and `sha2` for the factor, and `p256` (the peer-point row above), a RustCrypto P-256 implementation with
 RFC 9380 `hash_to_curve`, for the peer point.
 
@@ -307,7 +308,7 @@ Rules:
   (`EAGAIN` at connect) are `Temporary(ServiceInterrupted)` too: a peer was reached but the operation did not finish,
   so a store may still hold the item. Only no bus and no Secret Service at the first call are
   `Temporary(ServiceUnavailable)`. The constants are `CALL_BOUND` and
-  `OPERATION_DEADLINE` in `keystore/secret_service/bus.rs`. A call never blocks the caller past them: it runs on a
+  `OPERATION_DEADLINE` in `crates/secret-bus/src/bus.rs`. A call never blocks the caller past them: it runs on a
   scoped worker, and at the deadline the socket is shut down and the worker joined. A worker thread the OS refuses is
   `Temporary(Unclassified)`, never a panic.
 - **The bus:** the address must be `unix:path=` or `unix:abstract=` in every entry, or the whole address is
@@ -409,7 +410,7 @@ Rules:
   after its first message, and an `OpenSession` that races it aborts the daemon (the call then answers `NoReply`).
   A first `ReadAlias("default")` or `Service.SearchItems` that races the same record does not abort the daemon: it
   answers `/` or `UnknownMethod`. Only that call, and only on that answer, is sent again, at most `RACE_REPEATS` = 2
-  times, each after `RACE_PAUSE` = 50 ms (`keystore/secret_service/bus/first_call.rs`; residual R-FCR): `ReadAlias` to the owner its `/` reply pinned, `SearchItems` to `org.freedesktop.secrets`. No other
+  times, each after `RACE_PAUSE` = 50 ms (`crates/secret-bus/src/bus/first_call.rs`; residual R-FCR): `ReadAlias` to the owner its `/` reply pinned, `SearchItems` to `org.freedesktop.secrets`. No other
   call is repeated. The repeats run under the same `CALL_BOUND` and `OPERATION_DEADLINE`. Without the race answer each
   operation sends exactly the calls this section lists. After the last repeat the answer is the one without repeats,
   `Temporary(Unclassified)`, never key loss, never `Absent` and never `Deleted`. A store with no default collection
@@ -462,7 +463,7 @@ Rules:
   `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty
   secret; it holds no secret, protects no wrap, and Pigeon never deletes it. `prepare` searches the marks service-wide:
   more than `STORE_MARK_CAP` = 3 marks (the handshake and the mark search leave three of the
-  five call bounds to read tags; a test in `bus.rs` pins the cap to the deadline) (locked and unlocked together) is `Temporary(Unclassified)` before any mark is read,
+  five call bounds to read tags; a test in `keystore/secret_service/store_mark.rs` pins the cap to the deadline) (locked and unlocked together) is `Temporary(Unclassified)` before any mark is read,
   marks only in the locked list are `Temporary(StoreLocked)`, two or more unlocked marks (a race, a late landing) are all
   valid and the name takes the smallest tag, and with no mark `prepare` creates one in the default collection. At most
   five calls: the handshake, the mark search, then the tags of the marks or `OpenSession`, `ReadAlias` and the mark's
@@ -876,7 +877,7 @@ here.
   **before** the link: every entry made before it, the staging database of the creation
   among them, is on the disk before the key-file name can exist, so a power loss never keeps a key file whose staging
   database was lost. A failed sync there links nothing and removes the temporary.
-- **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of module `key_files::barrier`, in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. `pigeon-store` opens its database only in `open_connection` (read-write, never with create) and an in-memory connection only in `open_memory_connection`; each sets `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file. The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux until its lift is built: Windows in milestone MPLAT, macOS in milestone MMAC ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), the row on native targets other than Linux).
+- **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of `pigeon_fsio::barrier` ([ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules), "The file and clock leaf crate"), in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. The profile database is opened only by the `SQLCipher` backend of `pigeon-store`, the crate `pigeon-sqlcipher`: its file opener `LimitedConnection::open_read_write` (read-write, never with create) and its in-memory opener `LimitedConnection::open_in_memory`, in its private module `limited`, each set `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file; `pigeon-store` has no `SQLite` driver ([ADR 0004 section 14](0004-crate-graph.md#14-the-record-backend-the-verdict-edge-and-the-adapter-crate-adr-0028) item 1). The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux until its lift is built: Windows in milestone MPLAT, macOS in milestone MMAC ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), the row on native targets other than Linux).
 - **One file per kind:** the file name is `<database>.locator-<kind as two hex digits>` (for example
   `<database>.locator-01`), so the locators of two kinds can exist side by side.
 - **Reading it:** the reader opens **the locator whose kind equals the header's kind** and ignores the others. It
@@ -1462,9 +1463,9 @@ backing database replaced under the same owner inside one of them is temporary.
 proven absence counts only beside it, so an older copy of the same store, which
 lacks the item and its witness, is temporary too.
 
-**Module notes: `crates/platform/src/keystore/secret_service/bus.rs`.**
+**Module notes: `crates/secret-bus/src/bus.rs`.**
 
-The one way this crate reaches a bus (ADR 0008 section 2.7, "The bus"): one fresh
+The one way `pigeon-platform` reaches a bus (ADR 0008 section 2.7, "The bus"): one fresh
 connection per port call, on a scoped worker under a deadline that also bounds the
 handshake, over a non-blocking socket whose peer uid is checked before the first byte.
 
@@ -1477,7 +1478,7 @@ handshake, over a non-blocking socket whose peer uid is checked before the first
   A client that runs as the kernel overflow uid refuses every peer: an unmapped peer
   reads as that uid, so a uid match would prove nothing. The overflow uid file is read
   once per port call, before any socket, at most 16 bytes; a file that cannot be read
-  or is not a decimal `u32` refuses the bus the same way (`BusFailure::PeerUncheckable`).
+  or is not a decimal `u32` refuses the bus the same way (`BusError::PeerUncheckable`).
 - `method_timeout` bounds a call, not the handshake: the caller waits on a channel with
   the deadline, shuts the socket down through a duplicate and joins the worker, which
   is always a fresh thread (`zbus::block_on` never runs inside another runtime's task).
@@ -1488,14 +1489,16 @@ handshake, over a non-blocking socket whose peer uid is checked before the first
 - Every call after the first goes to the unique name that sent the first reply: a
   provider that took the well-known name mid-operation would answer half of it (a search
   in the old store, a `Delete` in the new one). An owner that leaves is
-  `BusFailure::OwnerLeft`: temporary in every operation, `available` included.
+  `BusError::OwnerLeft`: temporary in every operation, `available` included.
 - Only the first `ReadAlias("default")` or `Service.SearchItems` is sent again, on the
   first-call race answer of `gnome-keyring` 42.1 (`Bus::call_first`).
-- `zbus::Connection` stays private to this file: the `clippy.toml` of this crate
-  bans the `zbus` `Connection` entry points everywhere else; the two reviewed sites below are in
-  `tools/guards/keylint/suppression-sites.txt`.
+- `zbus::Connection` stays private to this file: the connection is built only in the
+  private `establish`, from a `CheckedBusStream` that `run_on_bus` spends, so no caller
+  holds a socket or a connection. The `clippy.toml` of `pigeon-platform` bans every `zbus`
+  `Connection` entry point with no suppression site, and the `clippy.toml` of this crate
+  bans every one but the two it calls.
 
-**Module notes: `crates/platform/src/keystore/secret_service/bus/first_call.rs`.**
+**Module notes: `crates/secret-bus/src/bus/first_call.rs`.**
 
 The repeat of the first call of an operation on the first-call race answer
 (ADR 0008 section 2.7, The bus and Create).
@@ -1742,14 +1745,14 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
 
 **Tests (T1, T2 and both error classes of ADR 0008 §2.3 rule 1):** the T1 and T2 paths run in CI on Linux against a `gnome-keyring` test daemon. **No mock store and no store crate in any build.** Linux has no store crate: the
    adapter in `crates/platform/src/keystore/secret_service.rs` speaks the Secret Service protocol over `zbus`
-   directly (section 2.6), so `keyring_core` and its `mock` store are not in the lockfile. Rules for the T1 adapters:
+   directly, through its bus leaf `crates/secret-bus` (section 2.6), so `keyring_core` and its `mock` store are not in the lockfile. Rules for the T1 adapters:
    (a) the store is chosen by `cfg(target_os)` in one function, `keystore::os_keychain_source`, and the port is
    sealed, so no product crate can plant a store and none is injected at run time; a test double exists only
-   through the `test-support` feature, under `[dev-dependencies]`; (b) `crates/platform/clippy.toml` bans every way into a bus, 14 `disallowed-methods` rows on `zbus`, and the peer-credential rows of section 2.7 (The bus); the two reviewed call sites in `keystore/secret_service/bus.rs` carry an `expect` listed in
-   `tools/guards/keylint/suppression-sites.txt`, and `tools/dev/secret-service/ban-control.sh` proves each row fires;
+   through the `test-support` feature, under `[dev-dependencies]`; (b) `crates/platform/clippy.toml` bans every way into a bus, 14 `disallowed-methods` rows on `zbus`, and the peer-credential rows of section 2.7 (The bus), with no suppression site: the two calls the adapter needs are made in
+   `pigeon-secret-bus`, whose `clippy.toml` repeats every other row, and `tools/dev/secret-service/ban-control.sh` proves each row fires;
    (c) `deny.toml` bans `keyring`, `keyring-core`, the store crates, `secret-service`, `oo7`, `linux-keyutils`,
    `db-keystore`, `dbus`, `libdbus-sys`, `dbus-secret-service` and `zbus-secret-service` outright, and allows `zbus`
-   only below `pigeon-platform` and `zruntime` only below `zbus`, with negative controls in
+   only below `pigeon-platform` and its bus leaf `pigeon-secret-bus` (the leaf only below `pigeon-platform`) and `zruntime` only below `zbus`, with negative controls in
    `tools/guards/tests/deny_t1_store_bans.rs`; a native store takes its row out in the same change;
    (d) the T1 tests in CI use a real Secret Service daemon: the stage `secret-service` runs them against
    `dbus-daemon` and `gnome-keyring-daemon` in the derived test image, fails when one is missing and checks the

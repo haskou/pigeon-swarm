@@ -1,0 +1,10 @@
+error[E0624]: associated function `establish` is private
+ --> tests/checked_stream_ui/fail/bus_has_no_public_establish.rs:8:18
+  |
+8 |     let _ = Bus::establish(stream);
+  |                  ^^^^^^^^^ private associated function
+  |
+ ::: src/bus.rs
+  |
+  |     async fn establish(checked: CheckedBusStream) -> Result<Self, BusError> {
+  |     ----------------------------------------------------------------------- private associated function defined here

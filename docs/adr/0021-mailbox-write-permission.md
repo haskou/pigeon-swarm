@@ -2746,7 +2746,7 @@ verification; a refused write without the key costs at most the same and **store
 `128 x 10 x (t_dec(262 144) + t_sha(262 144) + t_xv)` per second at the connection limits.
 
 **Measured.** `crates/node/tests/integration/write_cost.rs` (release build, run on demand with
-`./dev cargo test --release -p pigeon-node --test integration -- write_cost:: --ignored --nocapture`) times each symbol on the largest blob,
+`./dev bash tools/dev/product-artifact-check.sh wrap cargo test --release -p pigeon-node --test integration -- write_cost:: --ignored --nocapture`) times each symbol on the largest blob,
 as the median of 200 runs (1 000 for `t_xv`); three runs agreed within 1 %. The machine is the project's `./dev` container
 (Linux `aarch64`, 6 CPUs, on a macOS host); the repository has no separate CI machine, so repeat the command on the machine
 whose figures you need.
@@ -2938,7 +2938,7 @@ full, when every request fails anyway, and a reset would drop the typed answer o
 (`a_full_size_put_over_the_budget_is_never_stored_and_ends_at_the_clients_timeout`).
 
 *Measured.* Four ignored tests, run on demand in release with
-`./dev cargo nextest run --locked --release -p pigeon-node --test integration --run-ignored only --success-output immediate --test-threads 1 -E 'test(/^memory_rss::[a-z_]+::rss_/)'`
+`./dev bash tools/dev/product-artifact-check.sh wrap cargo nextest run --locked --release -p pigeon-node --test integration --run-ignored only --success-output immediate --test-threads 1 -E 'test(/^memory_rss::[a-z_]+::rss_/)'`
 (one at a time, so that the node processes do not share the machine); each reads the peak `VmHWM` of the
 node process from `/proc/<pid>/status` and fails with a clear message where that file has no such line. The figures below are
 all from one run on 2026-11-15, on a Ryzen 7 7800X3D with 32 GB, Linux, Docker (4 run, 4 passed, 120.2 s).

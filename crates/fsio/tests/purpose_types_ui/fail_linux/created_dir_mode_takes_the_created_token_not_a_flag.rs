@@ -3,10 +3,9 @@
 //! through its open descriptor: the argument is the token of the create, never
 //! a flag that any caller can set.
 use pigeon_fsio::data_dir::restrict_created_dir;
-use std::os::fd::OwnedFd;
 
-fn probe(leaf: &OwnedFd) {
-    let _ = restrict_created_dir(true, leaf);
+fn probe() {
+    let _ = restrict_created_dir(true);
 }
 
 fn main() {}

@@ -1,0 +1,15 @@
+error[E0277]: the trait bound `BackendError: From<rusqlite::Error>` is not satisfied
+ --> tests/opener_ui/fail/the_error_is_not_built_from_a_driver_error.rs:8:11
+  |
+8 |     error.into()
+  |           ^^^^ the trait `From<rusqlite::Error>` is not implemented for `BackendError`
+  |
+help: `BackendError` implements trait `From<T>`
+ --> src/error.rs
+  |
+  |     Protection(#[from] LocalProtectionError),
+  |                  ^^^^ `From<pigeon_crypto::error::LocalProtectionError>`
+...
+  | impl From<Failure> for BackendError {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<pigeon_sqlcipher::error::Failure>`
+  = note: required for `rusqlite::Error` to implement `Into<BackendError>`

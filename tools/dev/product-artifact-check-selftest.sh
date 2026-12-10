@@ -118,8 +118,6 @@ stream_fail "unknown package_id format with the feature" "unrecognised package_i
 } >"$work/only-unknown.json"
 expect_fail "required package under an unknown format" "unrecognised package_id" pac_check_stream "$work/only-unknown.json" "${required[@]}"
 
-stream_fail "pre-1.77 package id with the feature" "test-support" old-format '{"reason":"compiler-artifact","package_id":"pigeon-crypto 0.1.0 (path+file:///build/crates/crypto)","features":["test-support"],"filenames":[],"executable":null}'
-stream_pass "pre-1.77 package id without it" old-clean '{"reason":"compiler-artifact","package_id":"pigeon-crypto 0.1.0 (path+file:///build/crates/crypto)","features":[],"filenames":[],"executable":null}'
 # --- the marker scan on the built files ------------------------------------------
 object="$work/libpigeon_crypto-clean.rlib"
 printf 'rlib bytes without any test only name\n' >"$object"
@@ -127,7 +125,7 @@ expect_pass "clean object" pac_check_stream "$(stream with-files "$(artifact_lin
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test plant_row_for_a_test for_a_store_double; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -542,15 +540,16 @@ expect_fail "notices write when cargo about fails for the CLI" "cargo about gene
 [[ $(cat "$tree/notices/pigeon-node.txt") == 'old node file' ]] || fail "notices write replaced the node file although the CLI file failed"
 
 # --- the marker sync ---------------------------------------------------------------
-sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source]: a tree to compare
+sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source] [store source]: a tree to compare
     local tree="$work/$1"
-    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/platform/src" "$tree/crates/sdk/src"
+    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/platform/src" "$tree/crates/sdk/src" "$tree/crates/secret-bus/src" "$tree/crates/sqlcipher/src" "$tree/crates/store/src"
     printf '%s\n' "$2" >"$tree/crates/crypto/src/lib.rs"
     printf '%s\n' "${3:-}" >"$tree/crates/platform/src/lib.rs"
     printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"
+    printf '%s\n' "${5:-}" >"$tree/crates/store/src/lib.rs"
     printf '%s\n' "$tree"
 }
-sync_fail() { # sync_fail <name> <label> <fragment> <crypto source> [platform source] [sdk source]: the sync check on this tree must fail
+sync_fail() { # sync_fail <name> <label> <fragment> <crypto source> [platform source] [sdk source] [store source]: the sync check on this tree must fail
     expect_fail "$2" "$3" pac_sync_markers "$(sync_tree "sync-$1" "${@:4}")"
 }
 gated_fn='pub fn generate_with_registration_id() {}'
@@ -571,7 +570,7 @@ sync_without() { # sync_without <marker> <args>: the comparison with <marker> le
     local -a PAC_MARKERS=("${kept[@]}")
     pac_sync_markers "$@"
 }
-for dropped in conflicting_signer dual_sign_unpaired device_key_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test; do
+for dropped in conflicting_signer dual_sign_unpaired device_key_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test plant_row_for_a_test for_a_store_double; do
     expect_fail "the real source without the marker $dropped" "'$dropped'" sync_without "$dropped" "$root"
 done
 
@@ -580,6 +579,8 @@ pub fn brand_new_helper() {}")
 expect_fail "a new gated function" "'brand_new_helper'" pac_sync_markers "$new_item"
 sync_fail sdk-new "a new gated function of the sdk" "'another_sdk_accessor'" "$gated_fn" "" "#[cfg(feature = \"test-support\")]
 pub fn another_sdk_accessor() {}"
+sync_fail store-new "a new gated function of the store" "'another_store_hook'" "$gated_fn" "" "" "#[cfg(feature = \"test-support\")]
+pub fn another_store_hook() {}"
 sync_fail doc "gate, docs, attributes, then the item" "'another_new_one'" "#[cfg(feature = \"test-support\")]
 /// Docs between the gate and the item.
 #[must_use]
@@ -689,9 +690,9 @@ expect_fail "missing source directory" "does not exist" pac_sync_markers "$work/
 # Another crate defining the feature, and an exclusion without a reason.
 other_crate=$(sync_tree sync-other "#[cfg(feature = \"test-support\")]
 $gated_fn")
-mkdir -p "$other_crate/crates/store"
-printf '[features]\ntest-support = []\n' >"$other_crate/crates/store/Cargo.toml"
-expect_fail "a third crate defines the feature" "crates/store defines the feature" pac_sync_markers "$other_crate"
+mkdir -p "$other_crate/crates/net"
+printf '[features]\ntest-support = []\n' >"$other_crate/crates/net/Cargo.toml"
+expect_fail "a third crate defines the feature" "crates/net defines the feature" pac_sync_markers "$other_crate"
 (
     PAC_SYNC_EXCLUDED=("no_reason:")
     expect_fail "exclusion without a reason" "has no reason" pac_sync_markers "$real_sync"
@@ -737,13 +738,18 @@ macro_rules! split { () => {
     #[cfg(clippy)] pub fn run() {}
 }; }
 RUST
-guard=$(guard_of "$root/crates/node/src/main.rs") || guard=
-[[ -n $guard && $guard == "$(guard_of "$root/crates/cli/src/main.rs" || true)" ]] || fail "node and cli main.rs do not carry the same release guard"
+guard=$(guard_of "$root/apps/client/src/main.rs") || guard=
+for main in crates/node crates/cli; do
+    [[ -n $guard && $guard == "$(guard_of "$root/$main/src/main.rs" || true)" ]] || fail "$main/src/main.rs and apps/client/src/main.rs do not carry the same release guard"
+done
 expect_fail "a file without the release guard" "no release guard" guard_of "$work/fx-macrodep/src/lib.rs"
 
-# A plain release build of a binary with the guard is red; wrapped, and plain in debug, it is green.
+# A plain release build of a binary with the guard (the client's text) is red; wrapped, and plain in debug, it is green.
 dir=$(fixture guard "$guard\nfn main() {}")
 expect_fail "plain release build hits the guard" "release build without clippy-driver" in_fixture "$dir" cargo build --release --offline --locked
+expect_fail "plain release test build hits the guard" "tools/dev/product-artifact-check.sh" in_fixture "$dir" cargo test --release --offline --locked
+expect_pass "release test build through wrap" in_fixture "$dir" pac_wrap cargo test --release --offline --locked
+expect_fail "wrap without a command" "usage: wrap" pac_wrap
 expect_pass "plain debug build needs no wrapper" in_fixture "$dir" cargo build --offline --locked
 expect_pass "release build through the checker" in_fixture "$dir" pac_run_build --offline --release
 # The Dockerfiles run `build ... && install`: a red plain build installs nothing and leaves the old binary.
@@ -756,9 +762,10 @@ expect_pass "warn lint, wrapper without the flag" in_fixture "$dir" env RUSTC_WO
 expect_fail "warn lint, build through the checker" "needless_return" in_fixture "$dir" pac_run_build --offline
 
 # A banned call under cfg(not(debug_assertions)) is red in the release build through the checker only.
-dir=$(fixture release-only '#[cfg(not(debug_assertions))]\nfn banned() { let _ = std::fs::write("x", "y"); }\nfn main() {\n    #[cfg(not(debug_assertions))]\n    banned();\n}' \
+dir=$(fixture release-only "$guard"'\n#[cfg(not(debug_assertions))]\nfn banned() { let _ = std::fs::write("x", "y"); }\nfn main() {\n    #[cfg(not(debug_assertions))]\n    banned();\n}' \
     'disallowed-methods = ["std::fs::write"]')
 expect_fail "release-only banned call, release build" "disallowed" in_fixture "$dir" pac_run_build --offline --release
+expect_fail "release-only banned call, release test build through wrap" "disallowed" in_fixture "$dir" pac_wrap cargo test --release --offline --locked
 expect_pass "release-only banned call, debug build" in_fixture "$dir" pac_run_build --offline
 
 # Code that a dependency macro gates on cfg(not(clippy)) is in a plain build (nm sees it) and not in the build through the checker.

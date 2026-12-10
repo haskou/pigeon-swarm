@@ -4,8 +4,8 @@
 //! so every crate takes the time from one injected trait. [`SystemClock`] reads
 //! the real time through `pigeon_fsio::clock::system_time`, the one read of the
 //! operating-system clock (`std::time::SystemTime::now` natively, JavaScript
-//! `Date.now()` on `wasm32`, where `SystemTime::now` panics; ADR 0005, row W3);
-//! `crates/platform/clippy.toml` forbids `SystemTime::now` in this crate.
+//! `Date.now()` on `wasm32`, where `SystemTime::now` panics; ADR 0005, row W3),
+//! whose `clippy.toml` holds the ban row of `SystemTime::now` and its control.
 //!
 //! `FixedClock` (never moves) and `ManualClock` (moves only when the test says
 //! so) are the deterministic test doubles, only under `cfg(test)` or the

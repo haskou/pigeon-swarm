@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_nineteen_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio` and `node-charter` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 19)
+    def test_the_table_has_the_twenty_one_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus` and `sqlcipher` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 21)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -143,14 +143,14 @@ class Graph(unittest.TestCase):
         self.assertEqual(m.ALLOWED_EDGES["pigeon-proto"], [])
 
     def test_platform_names_only_its_leaves_so_crypto_to_platform_closes_no_cycle(self):
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], ["pigeon-win32", "pigeon-fsio"])
-        self.assertEqual(self.closure("pigeon-platform"), {"pigeon-win32", "pigeon-fsio"})
+        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], ["pigeon-win32", "pigeon-fsio", "pigeon-secret-bus"])
+        self.assertEqual(self.closure("pigeon-platform"), {"pigeon-win32", "pigeon-fsio", "pigeon-secret-bus"})
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
-    def test_each_closed_leaf_has_no_edge_and_exactly_its_listed_dependants(self):
-        # ADR 0004 sections 3, 7 and 11: one row per leaf whose dependants are a closed set.
-        for leaf, dependants in (("pigeon-image", ["pigeon-core"]), ("pigeon-win32", ["pigeon-platform"]), ("pigeon-node-charter", ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", ["pigeon-platform"])):
-            self.assertEqual((m.ALLOWED_EDGES[leaf], self.dependants(leaf)), ([], dependants), leaf)
+    def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
+        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set.
+        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]), ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]), ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"])):
+            self.assertEqual((m.ALLOWED_EDGES[crate], self.dependants(crate)), (edges, dependants), crate)
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):
         # ADR 0017 section 2.8, ADR 0004 section 7: a closed leaf (the table case above), one edge in from `core`;
@@ -201,7 +201,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(m.ALLOWED_EDGES.get("pigeon-test-support"), [])
         self.assertEqual([c for c, allowed in m.ALLOWED_EDGES.items() if "pigeon-test-support" in allowed], [])
         rows = sorted((c, f) for c, d, f in m.DEV_ONLY_EDGES if d == "pigeon-test-support")
-        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "core", "fsio", "libp2p-client", "platform", "sdk", "store")])
+        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
 
     def test_the_closed_windows_sys_list_is_sorted_and_free_of_duplicates(self):
         self.assertEqual(m.WIN32_SYS_FEATURES, sorted(set(m.WIN32_SYS_FEATURES)))

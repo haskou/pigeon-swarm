@@ -33,31 +33,30 @@ disallowed-methods = [
   { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   # ---- crate-specific entries: edit only below this line ----
-  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; read the time through `clock::SystemClock` (ADR 0004 section 4)" },
-  # ---- Secret Service: every way into a bus. Suppressed only at the two sites of
-  # tools/guards/keylint/suppression-sites.txt, whose `expect` is their negative control;
-  # tools/dev/secret-service/ban-control.sh proves each row fires, in four shapes. ----
-  { path = "zbus::connection::Builder::session", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Builder::system", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Builder::address", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Builder::tcp_stream", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Builder::socket", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Builder::authenticated_socket", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Builder::unix_stream", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Connection::session", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Connection::system", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Connection::call_method", reason = "the Secret Service adapter calls the bus only through `Bus::call` in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Connection::send", reason = "the Secret Service adapter calls the bus only through `Bus::call` in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::connection::Connection::send_all", reason = "the Secret Service adapter calls the bus only through `Bus::call` in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::address::Address::session", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
-  { path = "zbus::address::Address::system", reason = "the Secret Service adapter connects only through its own checked socket in `keystore::secret_service::bus` (ADR 0008 section 2.3 rule 5)" },
+  # ---- Secret Service: every way into a bus. No site of this crate may suppress them: the one
+  # connection and the one send are in the leaf `pigeon-secret-bus`, whose clippy.toml repeats
+  # every row but those two; tools/dev/secret-service/ban-control.sh proves each row fires, in four shapes. ----
+  { path = "zbus::connection::Builder::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::address", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::tcp_stream", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::socket", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::authenticated_socket", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::unix_stream", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::call_method", reason = "the Secret Service adapter calls the bus only through `Bus::call` of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::send", reason = "the Secret Service adapter calls the bus only through `Bus::call` of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::send_all", reason = "the Secret Service adapter calls the bus only through `Bus::call` of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::address::Address::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::address::Address::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
   # ---- end of Secret Service ----
   # ---- Peer credentials: no read of the peer credentials that builds a
   # rustix `Pid`, neither through `SO_PEERCRED` nor through an `SCM_CREDENTIALS` message, which the kernel sends
   # only to a receiver with `SO_PASSCRED` set (zbus drains it on every read of the bus socket). No site may
   # suppress these; tools/dev/secret-service/ban-control.sh proves each row fires. ----
-  { path = "rustix::net::sockopt::socket_peercred", reason = "builds a non-zero `Pid` from the pid 0 the kernel reports for a peer in another pid namespace: undefined behaviour (rustix issue 1698); read the peer uid as `keystore::secret_service::bus` does, through `nix` `PeerCredentials` (ADR 0008 section 2.7)" },
-  { path = "zbus::connection::Connection::peer_creds", reason = "calls `rustix::net::sockopt::socket_peercred`, undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); read the peer uid as `keystore::secret_service::bus` does (ADR 0008 section 2.7)" },
+  { path = "rustix::net::sockopt::socket_peercred", reason = "builds a non-zero `Pid` from the pid 0 the kernel reports for a peer in another pid namespace: undefined behaviour (rustix issue 1698); read the peer uid as `pigeon-secret-bus` does, through `nix` `PeerCredentials` (ADR 0008 section 2.7)" },
+  { path = "zbus::connection::Connection::peer_creds", reason = "calls `rustix::net::sockopt::socket_peercred`, undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); read the peer uid as `pigeon-secret-bus` does (ADR 0008 section 2.7)" },
   { path = "rustix::net::sockopt::set_socket_passcred", reason = "turns `SO_PASSCRED` on, so the kernel sends `SCM_CREDENTIALS`, which rustix and zbus read into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698; ADR 0008 section 2.7)" },
   { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
   { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads no ancillary data (ADR 0008 section 2.7)" },

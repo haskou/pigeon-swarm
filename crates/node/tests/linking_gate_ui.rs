@@ -10,6 +10,11 @@
 //! compiling for another reason is also caught. `tests/ui/pass/*.rs` is the negative
 //! control: the permitted call shapes compile, so the failures cannot be the harness.
 //!
+//! `tests/gate_charter_ui/fail/*.rs` does the same for the one verification gate of a node
+//! (spec 4.5, ADR 0014 section 2.6.3): a `VerificationGate<DirectoryGate>` is built only from the
+//! `DirectoryCharter` that `DirectoryStores::open_for` makes, once, and every record store takes
+//! that gate as a `NodeGate`, so no store holds a gate with a limit of its own.
+//!
 //! To regenerate the `.stderr` files after a toolchain bump:
 //! `./dev env TRYBUILD=overwrite cargo test -p pigeon-node --test linking_gate_ui`
 //! and review the diff: every file must still complain about the call named by its
@@ -20,4 +25,11 @@ fn the_linking_queue_gate_accepts_only_the_witness_and_hides_the_close() {
     let ui = trybuild::TestCases::new();
     ui.pass("tests/ui/pass/*.rs");
     ui.compile_fail("tests/ui/fail/*.rs");
+}
+
+#[test]
+fn the_stores_of_a_node_hold_the_one_gate_its_charter_built() {
+    let ui = trybuild::TestCases::new();
+    ui.pass("tests/gate_charter_ui/pass/*.rs");
+    ui.compile_fail("tests/gate_charter_ui/fail/*.rs");
 }

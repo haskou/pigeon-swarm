@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Stub of `pigeon-crypto` for the fixture members `bans`, `new-device` and
 //! `seed-bans`: the path of `seed::Seed` with its two parsers, the paths of the two unsigned
-//! rebuilds of `VerifiedDeviceList`, and the path of `ExportedSessionRecord::from_stored_bytes`.
+//! rebuilds of `VerifiedDeviceList`.
 
 /// The account seed paths that the new-device ban block (ADR 0004 section 12 decision 4) and the
 /// seed bans of `pigeon-core` and `pigeon-sdk` name.
@@ -63,23 +63,6 @@ pub mod identity_records {
                 _pinned: &[u8],
                 _revoked: &[u8],
             ) -> Self {
-                Self
-            }
-        }
-    }
-}
-
-/// The session record path that the unchecked-bytes ban of the new-device block names.
-pub mod session {
-    /// The record module.
-    pub mod record {
-        /// The exported session record; the stub has no content.
-        pub struct ExportedSessionRecord;
-
-        impl ExportedSessionRecord {
-            /// A record from stored bytes, unchecked; the stub keeps nothing (never run).
-            #[must_use]
-            pub fn from_stored_bytes(_bytes: Vec<u8>) -> Self {
                 Self
             }
         }

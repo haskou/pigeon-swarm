@@ -2,23 +2,17 @@
 //! The error table of the Secret Service adapter (ADR 0008 section 2.7; names
 //! measured on `gnome-keyring` 42.1 and `dbus-daemon`
 //! 1.14.10). Pure: it reads an error name, never a value, and carries nothing
-//! from the reply but the name. Anything it does not know is
-//! [`TemporaryReason::Unclassified`], never key loss (ADR 0008 section 2.3 rule 1).
+//! from the reply but the name ([`BusError`] keeps nothing else). Anything it
+//! does not know is [`TemporaryReason::Unclassified`], never key loss (ADR 0008
+//! section 2.3 rule 1).
 //! A peer that was reached but did not finish is [`TemporaryReason::ServiceInterrupted`],
 //! apart from no service at all, so that no caller reads a stall as a missing store
 //! (spec section 3.15.5, Bounds).
 
-use std::io;
+use pigeon_secret_bus::{BusError, UNKNOWN_METHOD, is_a_missing_service};
 
 use crate::keystore::{Availability, FactorSourceError, TemporaryReason};
 
-/// The bus has no such service (activation found nothing).
-const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
-/// The name has no owner.
-const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
-/// The object is gone: `gnome-keyring` answers this for a deleted item, and for
-/// a first `SearchItems` that races the record of its caller (`bus::first_call`).
-pub(super) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The collection or item is locked.
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 /// The session of the call does not exist: the adapter asked wrongly.
@@ -33,7 +27,8 @@ const ADAPTER_FAULT: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::AdapterFault);
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
 
-/// Why a bus operation stopped.
+/// Why an operation of the adapter stopped: a [`BusError`], or an answer the
+/// adapter has itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BusFailure {
     /// No usable bus here: a refused address, no socket, a refused connection, or
@@ -61,34 +56,22 @@ pub(super) enum BusFailure {
     Unclassified,
 }
 
-impl BusFailure {
-    /// What an error of `zbus` means for the table. Keeps the error name only:
-    /// never its description, message or `Debug` form.
-    pub(super) fn of_zbus_error(error: &zbus::Error) -> Self {
+/// The answer a `SearchItems` race error left after its repeats becomes: the
+/// answer of `Named(UnknownMethod)` in every table below, in a form that
+/// [`delete_outcome_of`] can never read as deleted.
+const EXHAUSTED_SEARCH: FactorSourceError = UNCLASSIFIED;
+
+impl From<BusError> for BusFailure {
+    fn from(error: BusError) -> Self {
         match error {
-            zbus::Error::FDO(inner) => {
-                Self::Named(zbus::DBusError::name(inner.as_ref()).to_string())
-            }
-            zbus::Error::MethodError(name, _, _) => Self::Named(name.to_string()),
-            zbus::Error::InputOutput(inner) if inner.kind() == io::ErrorKind::TimedOut => {
-                Self::Stalled
-            }
-            _ => Self::Unclassified,
+            BusError::NoBus => Self::NoBus,
+            BusError::Stalled => Self::Stalled,
+            BusError::Named(name) => Self::Named(name),
+            BusError::OwnerLeft => Self::OwnerLeft,
+            BusError::PeerUncheckable => Self::PeerUncheckable,
+            BusError::Unclassified => Self::Unclassified,
+            BusError::SearchRaceExhausted => Self::Answered(EXHAUSTED_SEARCH),
         }
-    }
-}
-
-fn service_is_missing(name: &str) -> bool {
-    name == SERVICE_UNKNOWN || name == NAME_HAS_NO_OWNER
-}
-
-/// The failure of a call sent to the pinned owner: a missing service there means
-/// the owner left ([`BusFailure::OwnerLeft`]), not that there is no service.
-/// Any other failure is kept as it is.
-pub(super) fn failure_of_a_pinned_call(failure: BusFailure) -> BusFailure {
-    match failure {
-        BusFailure::Named(name) if service_is_missing(&name) => BusFailure::OwnerLeft,
-        other => other,
     }
 }
 
@@ -97,7 +80,7 @@ pub(super) fn failure_of_a_pinned_call(failure: BusFailure) -> BusFailure {
 pub(super) fn availability_of(failure: &BusFailure) -> Availability {
     match failure {
         BusFailure::NoBus => Availability::Absent,
-        BusFailure::Named(name) if service_is_missing(name) => Availability::Absent,
+        BusFailure::Named(name) if is_a_missing_service(name) => Availability::Absent,
         other => match store_error_of(other) {
             FactorSourceError::Temporary(reason) => Availability::Temporary(reason),
             FactorSourceError::KeyLost(_) => Availability::Temporary(TemporaryReason::Unclassified),
@@ -113,7 +96,7 @@ pub(super) fn store_error_of(failure: &BusFailure) -> FactorSourceError {
     match failure {
         BusFailure::NoBus => SERVICE_UNAVAILABLE,
         BusFailure::Stalled | BusFailure::OwnerLeft => SERVICE_INTERRUPTED,
-        BusFailure::Named(name) if service_is_missing(name) => SERVICE_UNAVAILABLE,
+        BusFailure::Named(name) if is_a_missing_service(name) => SERVICE_UNAVAILABLE,
         BusFailure::Named(name) if name == IS_LOCKED => STORE_LOCKED,
         BusFailure::Named(name) if name == NO_SESSION => ADAPTER_FAULT,
         BusFailure::Answered(error) => *error,
@@ -134,29 +117,52 @@ pub(super) fn delete_outcome_of(failure: &BusFailure) -> Result<(), BusFailure> 
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use zbus::Message;
-
     use super::*;
+
+    /// The bus has no such service (activation found nothing).
+    const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
+    /// The name has no owner.
+    const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
 
     fn named(name: &str) -> BusFailure {
         BusFailure::Named(name.to_owned())
     }
 
-    fn method_error(name: &str) -> zbus::Error {
-        let call = Message::method_call("/", "Probe")
-            .destination(":1.2")
-            .build(&())
-            .expect("a valid message");
-        let reply = Message::error(&call.header(), name)
-            .build(&("detail that must not travel",))
-            .expect("a valid reply");
-        zbus::Error::MethodError(
-            name.try_into().expect("a valid name"),
-            Some("detail that must not travel".to_owned()),
-            reply,
-        )
+    #[test]
+    fn every_bus_error_keeps_its_row_and_an_exhausted_search_is_answered() {
+        let rows = [
+            (BusError::NoBus, BusFailure::NoBus),
+            (BusError::Stalled, BusFailure::Stalled),
+            (BusError::Named(IS_LOCKED.to_owned()), named(IS_LOCKED)),
+            (BusError::OwnerLeft, BusFailure::OwnerLeft),
+            (BusError::PeerUncheckable, BusFailure::PeerUncheckable),
+            (BusError::Unclassified, BusFailure::Unclassified),
+            (
+                BusError::SearchRaceExhausted,
+                BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::Unclassified)),
+            ),
+        ];
+        for (error, failure) in rows {
+            assert_eq!(BusFailure::from(error.clone()), failure, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn an_exhausted_search_is_never_deleted_and_answers_as_its_race_error() {
+        let exhausted = BusFailure::from(BusError::SearchRaceExhausted);
+        let unknown_method = named(UNKNOWN_METHOD);
+
+        assert_eq!(delete_outcome_of(&exhausted), Err(exhausted.clone()));
+        assert_eq!(store_error_of(&exhausted), UNCLASSIFIED);
+        assert_eq!(store_error_of(&exhausted), store_error_of(&unknown_method));
+        assert_eq!(
+            availability_of(&exhausted),
+            Availability::Temporary(TemporaryReason::Unclassified)
+        );
+        assert_eq!(
+            availability_of(&exhausted),
+            availability_of(&unknown_method)
+        );
     }
 
     #[test]
@@ -177,16 +183,6 @@ mod tests {
         ] {
             assert_eq!(availability_of(&failure), Availability::Absent);
             assert_eq!(store_error_of(&failure), SERVICE_UNAVAILABLE);
-        }
-    }
-
-    #[test]
-    fn a_missing_service_on_a_pinned_call_is_an_owner_that_left() {
-        for name in [SERVICE_UNKNOWN, NAME_HAS_NO_OWNER] {
-            assert_eq!(failure_of_a_pinned_call(named(name)), BusFailure::OwnerLeft);
-        }
-        for kept in [named(IS_LOCKED), named(UNKNOWN_METHOD), BusFailure::Stalled] {
-            assert_eq!(failure_of_a_pinned_call(kept.clone()), kept);
         }
     }
 
@@ -272,19 +268,11 @@ mod tests {
                 Availability::Temporary(TemporaryReason::Unclassified)
             );
         }
-        for error in [
-            zbus::Error::InvalidReply,
-            zbus::Error::Handshake("no".to_owned()),
-            zbus::Error::InputOutput(Arc::new(io::Error::other("no"))),
-        ] {
-            assert_eq!(BusFailure::of_zbus_error(&error), BusFailure::Unclassified);
-        }
     }
 
     #[test]
     fn an_object_gone_error_on_remove_is_ok_and_on_read_is_temporary() {
-        let gone = zbus::Error::FDO(Box::new(zbus::fdo::Error::UnknownMethod("gone".to_owned())));
-        let failure = BusFailure::of_zbus_error(&gone);
+        let failure = named(UNKNOWN_METHOD);
         assert_eq!(delete_outcome_of(&failure), Ok(()));
         assert_eq!(store_error_of(&failure), UNCLASSIFIED);
     }
@@ -299,34 +287,11 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_out_call_is_service_interrupted() {
-        let timed_out =
-            zbus::Error::InputOutput(Arc::new(io::Error::from(io::ErrorKind::TimedOut)));
-        let failure = BusFailure::of_zbus_error(&timed_out);
-        assert_eq!(failure, BusFailure::Stalled);
-        assert_eq!(store_error_of(&failure), SERVICE_INTERRUPTED);
+    fn a_stalled_call_is_service_interrupted() {
+        assert_eq!(store_error_of(&BusFailure::Stalled), SERVICE_INTERRUPTED);
         assert_eq!(
-            availability_of(&failure),
+            availability_of(&BusFailure::Stalled),
             Availability::Temporary(TemporaryReason::ServiceInterrupted)
         );
-    }
-
-    #[test]
-    fn an_fdo_error_and_a_method_error_of_one_name_classify_alike() {
-        let fdo = zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(
-            "detail".to_owned(),
-        )));
-        let method = method_error(SERVICE_UNKNOWN);
-        assert_eq!(
-            BusFailure::of_zbus_error(&fdo),
-            BusFailure::of_zbus_error(&method)
-        );
-        assert_eq!(BusFailure::of_zbus_error(&fdo), named(SERVICE_UNKNOWN));
-    }
-
-    #[test]
-    fn a_failure_keeps_the_name_and_drops_the_detail() {
-        let failure = BusFailure::of_zbus_error(&method_error(IS_LOCKED));
-        assert!(!format!("{failure:?}").contains("detail"));
     }
 }

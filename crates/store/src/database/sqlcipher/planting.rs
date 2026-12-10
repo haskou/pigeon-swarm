@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_platform::key_files::create_new_private;
+use pigeon_sqlcipher::{PAGE_SIZE, TestValue};
 
-use super::{PAGE_SIZE, SqlCipherBackend};
+use super::SqlCipherBackend;
 use crate::database::conformance::Planting;
 use crate::database::{RecordBackend, Tables};
 use crate::error::StoreError;
@@ -49,8 +50,7 @@ impl Planting for SqlCipherStore<'_> {
         // The suite makes one handle wait for a lock another holds; a short
         // timeout keeps that wait short, the refusal is the same.
         backend
-            .connection()
-            .busy_timeout(BUSY_TIMEOUT)
+            .set_busy_timeout_for_a_test(BUSY_TIMEOUT)
             .expect("busy timeout");
         Ok(Box::new(backend))
     }
@@ -66,16 +66,20 @@ impl Planting for SqlCipherStore<'_> {
 /// reads page 1 only, so it still succeeds on the copy.
 pub(super) fn failed_copy(path: &Path, key: &DatabaseKey) -> PathBuf {
     let backend = SqlCipherBackend::connect(path, key, Tables::Require).expect("connect");
-    let root: i64 = backend
-        .connection()
-        .query_row(
+    let root = backend
+        .query_for_a_test(
             "SELECT rootpage FROM sqlite_schema WHERE name = 'records'",
-            [],
-            |row| row.get(0),
+            &[],
         )
         .expect("root page");
     drop(backend);
-    let page = usize::try_from(root).expect("page number");
+    let [row] = root.as_slice() else {
+        panic!("one root page: {root:?}");
+    };
+    let [TestValue::Integer(root)] = row.as_slice() else {
+        panic!("a page number: {row:?}");
+    };
+    let page = usize::try_from(*root).expect("page number");
     assert!(page > 1, "the root of records is not page 1");
     let mut bytes = std::fs::read(path).expect("read the file");
     bytes[(page - 1) * PAGE_SIZE + PAGE_SIZE / 2] ^= 0x01;

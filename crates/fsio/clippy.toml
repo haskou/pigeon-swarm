@@ -14,6 +14,8 @@
 # so the rows of the durability block of `crates/platform/clippy.toml` that name
 # a call made here are not repeated. Every other row of that block is, with no
 # allowed site: a new kind of file call is a new public purpose of the crate.
+# The `SystemTime::now` row has one allowed site, the `expect` of
+# `clock::system_time`, which is its negative control.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
@@ -32,6 +34,7 @@ disallowed-methods = [
   { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   # ---- crate-specific entries: edit only below this line ----
+  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; the one read of the wall clock is `clock::system_time`, whose expect is the control of this row (ADR 0004 section 4)" },
   { path = "std::fs::write", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
   { path = "std::fs::copy", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
   { path = "std::fs::soft_link", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },

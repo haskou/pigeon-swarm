@@ -1731,6 +1731,18 @@ path = "rand_core::OsRng"
 reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
 
 [[unreachable]]
+member = "pigeon-secret-bus"
+unit = "lib:pigeon_secret_bus"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
+member = "pigeon-secret-bus"
+unit = "test:checked_bus"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
 member = "pigeon-proto"
 unit = "custom-build:build-script-build"
 path = "getrandom::SysRng"
@@ -2091,6 +2103,24 @@ path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
+member = "pigeon-secret-bus"
+unit = "lib:pigeon_secret_bus"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-secret-bus"
+unit = "test:bus_daemon"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-secret-bus"
+unit = "test:checked_bus"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
 member = "pigeon-proto"
 unit = "custom-build:build-script-build"
 path = "rustix::rand::getrandom"
@@ -2309,6 +2339,18 @@ reason = "defined only with the feature rand of rustix, which no crate of the gr
 [[unreachable]]
 member = "pigeon-store"
 unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-sqlcipher"
+unit = "lib:pigeon_sqlcipher"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-sqlcipher"
+unit = "lib:pigeon_sqlcipher"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 

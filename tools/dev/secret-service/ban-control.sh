@@ -8,8 +8,8 @@
 # its own under a throwaway directory, with a copy of clippy.toml, the root Cargo.lock, the root pins of zbus and nix
 # and the root version of rustix with `net`: no member gains a feature that compiles code which must never build, and
 # a negative control neither writes the target folder of the tree nor reads the compiler
-# cache. The two `expect` sites of the library are the other half:
-# `clippy -D warnings` of the clippy stage fails when they stop firing.
+# cache. No site of crates/platform suppresses an entry: the two calls it bans for itself (`Builder::unix_stream`,
+# `Connection::call_method`) are made only in `pigeon-secret-bus`, whose clippy.toml leaves those two out.
 #
 # Sourced by run.sh and selftest.sh. Exit codes: 0 every ban fires, 1 a finding.
 

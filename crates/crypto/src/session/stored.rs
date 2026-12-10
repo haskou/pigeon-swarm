@@ -13,7 +13,7 @@ use std::sync::Arc;
 use super::Session;
 use super::first_message::HeldSessions;
 use super::peer::SessionPeer;
-use super::record::{SessionRecordAddress, SessionRecordError, SessionRecordStore};
+use super::record::{SessionRecordError, SessionRecordStore};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::error::CryptoError;
@@ -43,7 +43,7 @@ pub struct StoredSessions<'a> {
 
 impl<'a> StoredSessions<'a> {
     /// The sessions of `store`, imported under this device's keys on first use
-    /// (`own_keys` are this account's keys, as `Session::import_record` takes
+    /// (`own_keys` are this account's keys, as `Session::import_stored` takes
     /// them).
     #[must_use]
     pub fn new(
@@ -68,24 +68,17 @@ impl<'a> StoredSessions<'a> {
     /// Reads and imports the row of the device of `peer`: `Ok(None)` when no row is stored
     /// or the import refuses it, and `Err` for everything else.
     fn load(&self, peer: &SessionPeer) -> Result<Option<Session>, CryptoError> {
-        let Some(record) = self
-            .store
-            .read_record(&SessionRecordAddress::of(peer.device())?)
-            .map_err(|_| CryptoError::SessionStoreFailed)?
-        else {
-            return Ok(None);
-        };
-        match Session::import_record(
+        match Session::import_stored(
+            self.store,
             self.own,
             self.own_keys,
             self.own_device_id,
             self.registration_id,
             peer,
-            record,
             Arc::clone(&self.clock),
         ) {
-            Ok(session) => Ok(Some(session)),
-            Err(SessionRecordError::Refused) => Ok(None),
+            Ok(session) => Ok(session),
+            Err(SessionRecordError::StoreFailed) => Err(CryptoError::SessionStoreFailed),
             Err(SessionRecordError::Crypto(error)) => Err(error),
             Err(_) => Err(CryptoError::Internal),
         }

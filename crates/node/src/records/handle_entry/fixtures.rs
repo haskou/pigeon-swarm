@@ -8,11 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::directory::NodeGate;
 use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::handle_entry::HandleEntryDraft;
 use pigeon_crypto::mothers::{self, Account};
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::NetworkId;
@@ -172,7 +172,7 @@ pub(super) struct Node {
     pub(super) store: SqliteHandleStore,
     pub(super) clock: Arc<ManualClock>,
     pub(super) path: PathBuf,
-    pub(super) gate: Arc<VerificationGate>,
+    pub(super) gate: NodeGate,
     admission: IdentityAdmission,
     _guard: HungTestGuard,
     _files: tempfile::TempDir,
@@ -196,7 +196,7 @@ impl Node {
     pub(super) fn with_gate(
         admission: IdentityAdmission,
         config: HandleConfig,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
     ) -> Self {
         let files = tempfile::tempdir().expect("temporary directory");
         let path = files.path().join("directory.db");

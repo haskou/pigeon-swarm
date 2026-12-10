@@ -4,8 +4,9 @@
 //! it, once for every backend (ADR 0028 section 2.1, ADR 0002 section 2.12).
 //!
 //! [`RecordBackend`] is the port, thirteen operations over rows and one head;
-//! `SQLCipher` is its one implementation (module `sqlcipher`, with its policy
-//! of spec section 3.3, ADR 0002 section 2.11.1). Every row carries its own tag
+//! the `SQLCipher` backend of `pigeon-sqlcipher` is its one implementation,
+//! with the policy of spec section 3.3 and ADR 0002 section 2.11.1 (module
+//! `sqlcipher` forwards to it). Every row carries its own tag
 //! ([`StoreError::RecordAuthentication`], module `rows`) and the store a keyed
 //! sum of them ([`StoreError::RecordSetAuthentication`], module
 //! `record_set`); the record keys come from the database key and never reach
@@ -18,11 +19,11 @@ use std::path::Path;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_crypto::local_protection::record_tag::RecordKeys;
 use pigeon_platform::key_files::create_new_private;
+use pigeon_sqlcipher::SqlCipherBackend;
 use zeroize::Zeroizing;
 
 use self::reserved::Access;
 use self::rows::Rows;
-use self::sqlcipher::SqlCipherBackend;
 use crate::error::StoreError;
 
 mod backend;
@@ -36,11 +37,14 @@ mod sqlcipher;
 mod transaction;
 
 #[cfg(test)]
-mod attach_tests;
+mod tests;
 
 pub use self::backend::{RawHead, RawRow, RecordBackend, SetScan, TAG_LEN};
 pub(crate) use self::transaction::RawRecords;
 pub use self::transaction::Transaction;
+/// What an open does with the store: a creation makes it and writes the head
+/// of the empty set, an open requires it and checks it.
+pub(crate) use pigeon_sqlcipher::Tables;
 
 /// An open database: its backend and the record keys of its rows (derived
 /// from the database key at the open, dropped with it).
@@ -54,16 +58,6 @@ const _: fn() = || {
     const fn moves_between_threads<T: Send>() {}
     moves_between_threads::<Database>();
 };
-
-/// What an open does with the store: a creation makes it and writes the head
-/// of the empty set, an open requires it and checks it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tables {
-    /// A new, empty store of a new profile.
-    Create,
-    /// The store of an existing profile.
-    Require,
-}
 
 impl Database {
     /// Creates the database file of a new profile.
@@ -85,6 +79,7 @@ impl Database {
             _ => StoreError::from(error),
         })?;
         let opened = SqlCipherBackend::connect(path, key, Tables::Create)
+            .map_err(StoreError::from)
             .and_then(|backend| Self::with_backend(Box::new(backend), key, Tables::Create));
         match opened {
             Ok(database) => {
@@ -280,8 +275,23 @@ impl Database {
 /// prefix with no such string (the empty one, or one made only of U+10FFFF)
 /// gives an empty range, so a read, a sum or a delete over it touches nothing.
 pub(crate) fn range_of_prefix(prefix: &str) -> (String, String) {
-    let end = sqlcipher::prefix_end(prefix).unwrap_or_else(|| prefix.to_owned());
+    let end = prefix_end(prefix).unwrap_or_else(|| prefix.to_owned());
     (prefix.to_owned(), end)
+}
+
+/// The first string after every string that starts with `prefix`: the prefix
+/// with its last character replaced by the next one (a trailing largest
+/// character is dropped first, and a surrogate gap is skipped). `None` when
+/// every string from `prefix` on starts with it, which is only the empty prefix.
+fn prefix_end(prefix: &str) -> Option<String> {
+    let mut end = prefix.to_owned();
+    while let Some(last) = end.pop() {
+        if let Some(next) = (u32::from(last) + 1..=u32::from(char::MAX)).find_map(char::from_u32) {
+            end.push(next);
+            return Some(end);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -293,10 +303,5 @@ impl Database {
         backend
             .downcast_ref::<SqlCipherBackend>()
             .expect("a database of Database::create or Database::open")
-    }
-
-    /// The keyed connection of [`Database::sqlcipher`], with no check.
-    pub(super) fn connection(&self) -> &rusqlite::Connection {
-        self.sqlcipher().connection()
     }
 }

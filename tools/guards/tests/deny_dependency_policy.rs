@@ -31,7 +31,10 @@ const WRAPPED_CRATES: &[&str] = &[
     "openssl-sys",
     "openssl-src",
     "pigeon-node-charter",
+    "pigeon-crypto-base",
     "pigeon-fsio",
+    "pigeon-secret-bus",
+    "pigeon-sqlcipher",
 ];
 
 fn repository_root() -> PathBuf {
@@ -505,10 +508,11 @@ fn a_feature_outside_a_row_or_a_missing_one_fails_and_the_exact_set_passes() {
         );
     }
     for (name, version, allowed) in rows {
-        // The parent that the wrappers row allows, so only the feature set is under test.
+        // A parent that the wrappers row allows and that no ban names itself, so only the
+        // feature set is under test (`pigeon-sqlcipher` is banned outside `pigeon-store`).
         let parent = match name.as_str() {
             "getrandom" => "pigeon-crypto",
-            _ => "pigeon-store",
+            _ => "pigeon-node",
         };
         let run = |label: &str, features: &[String]| {
             let scratch = Scratch::new(&format!("features-{name}-{version}-{label}"));

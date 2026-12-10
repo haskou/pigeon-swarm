@@ -247,12 +247,26 @@ fn cli_binary() -> &'static Path {
         // <target>/<profile>/deps/<test binary> -> <target>/<profile>
         let profile_dir = test_binary.parent().and_then(Path::parent).unwrap();
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut build = Command::new(cargo);
-        build.args(["build", "--locked", "-p", "pigeon-cli"]);
-        if profile_dir
+        let release = profile_dir
             .file_name()
-            .is_some_and(|name| name == "release")
-        {
+            .is_some_and(|name| name == "release");
+        let mut build = if release {
+            // A plain release build of `pigeon-cli` is a compile error (its `main.rs` guard):
+            // the release build goes through the checker's `wrap`, which runs `cargo` under
+            // `clippy-driver` (`docs/dev.md`, "Product builds through clippy-driver").
+            let mut wrapped = Command::new("bash");
+            wrapped
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tools/dev/product-artifact-check.sh"
+                ))
+                .args(["wrap".as_ref(), cargo.as_os_str()]);
+            wrapped
+        } else {
+            Command::new(cargo)
+        };
+        build.args(["build", "--locked", "-p", "pigeon-cli"]);
+        if release {
             build.arg("--release");
         }
         let status = build

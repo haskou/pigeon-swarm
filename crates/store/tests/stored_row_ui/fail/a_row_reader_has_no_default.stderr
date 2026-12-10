@@ -1,0 +1,5 @@
+error[E0277]: the trait bound `StoredRowReader<'static>: Default` is not satisfied
+ --> tests/stored_row_ui/fail/a_row_reader_has_no_default.rs:6:45
+  |
+6 |     let _reader: StoredRowReader<'static> = Default::default();
+  |                                             ^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `StoredRowReader<'static>`

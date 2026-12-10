@@ -46,7 +46,8 @@ F22B_THRESHOLD=2
 F22B_K=2
 F22B_GRACE_SECONDS=7200
 F22B_READ_DEADLINE_SECONDS=15
-F22B_HANG_SECONDS=60
+# shellcheck disable=SC2034 # read by m2_cli (helpers.sh): kills a CLI run that hangs
+M2_CLI_HANG_SECONDS=60
 F22B_RESEAL_WAIT_SECONDS=3600
 F22B_WAIT_SECONDS=90
 F22B_OBJECT_BYTES=4096
@@ -61,50 +62,11 @@ F22B_FORMS=""
 # shellcheck source=../../harness/flow_scan.sh
 . e2e/harness/flow_scan.sh
 
-# f22b_cli <run> <who> <standard input after the password> <command> [argument]...:
-# one run of the CLI on the profile of <who>; the password is the first line of
-# standard input; a run that does not end inside the hang limit is killed. Leaves
-# stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f22b_cli() {
-  fc_run=$1; fc_who=$2; fc_tail=$3; fc_command=$4; shift 4
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n%s' "$F22B_PASSWORD" "$fc_tail" \
-    | timeout "$F22B_HANG_SECONDS" docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F22B_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_who.db" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F22b: could not remove $F01_CLI"
-}
-
-# f22b_copies_run <run> <node> <object id>: the copies of the object through <node>; the answer is the stdout of the run.
-f22b_copies_run() {
-  f22b_cli "$1" alice "" copies --node "$(m2_addr "$2")" --network "$F01_SERVED_HEX" --object "$3"
-  cat "$F01_DIR/$1/stdout"
-}
-
-# f22b_read_run <run> <node> <object id>: a read of the object through <node>; the answer is the stdout of the run.
-f22b_read_run() {
-  f22b_cli "$1" alice "" get-object --node "$(m2_addr "$2")" --network "$F01_SERVED_HEX" --object "$3"
-  cat "$F01_DIR/$1/stdout"
-}
-
 # f22b_has_k_copies <node> <object id>: the swarm holds k live copies of the object.
 f22b_has_k_copies() {
-  fk_out=$(f22b_copies_run run-poll "$1" "$2")
+  fk_out=$(m2_copies_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-poll "$1" "$2")
   fk_n=$(f22b_copies "$fk_out" "$2") || return 1
   [ "$fk_n" = "$F22B_K" ]
-}
-
-# f22b_start_nodes <short name>...: removes the container of each node and starts it again on its
-# own volume with the options of the test (a stopped holder keeps its disk).
-f22b_start_nodes() {
-  for fs_short in "$@"; do
-    docker rm -f -v "$(m2_container "$fs_short")" >"$F01_DIR/rm-$fs_short.log" 2>&1 || { cat "$F01_DIR/rm-$fs_short.log" >&2; die "F22b: cannot remove $fs_short"; }
-    m2_run_node "$(m2_container "$fs_short")" "$(m2_volume "$fs_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
-      -e PIGEON_REPLICATION_THRESHOLD="$F22B_THRESHOLD" -e PIGEON_REPLICATION_K="$F22B_K" -e PIGEON_REPAIR_GRACE_SECONDS="$F22B_GRACE_SECONDS"
-  done
 }
 
 # f22b_resume_nodes <short name>...: starts each stopped node again with `docker start`: same
@@ -192,22 +154,22 @@ f22b_run() {
   m2_assert_node_has F22b --repair-grace-seconds "the node has no '--repair-grace-seconds' option yet: the repair grace cannot be set"
   # S2
   m2_topology_up
-  # shellcheck disable=SC2086
-  f22b_start_nodes $F22B_NODES
+  m2_start_nodes F22b "$F01_SERVED_HEX" "$F22B_NODES" -e PIGEON_REPLICATION_THRESHOLD="$F22B_THRESHOLD" \
+    -e PIGEON_REPLICATION_K="$F22B_K" -e PIGEON_REPAIR_GRACE_SECONDS="$F22B_GRACE_SECONDS"
   m2_volume_create F22b "$F22B_SHARE_VOLUME"
   # S3
   f22b_account alice "$(m2_addr pub1)"
-  f22b_cli run-put alice "" put-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --bytes "$F22B_OBJECT_BYTES"
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-put alice.db "" put-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --bytes "$F22B_OBJECT_BYTES"
   fx_id=$(awk 'NF == 4 && $1 == "put" && $2 ~ /^object=/ { print substr($2, 8) }' "$F01_DIR/run-put/stdout")
   if [ -z "$fx_id" ]; then m2_red F22b ML1 "the write of the object to pub1 stored nothing (exit $F01_RC, answer: $(m2_flat "$(cat "$F01_DIR/run-put/stdout")"))"; fi
   f01_wait_for "the object to have $F22B_K copies" "$F22B_WAIT_SECONDS" f22b_has_k_copies pub1 "$fx_id" || log "F22b: the object never reached $F22B_K copies"
-  fx_copies=$(f22b_copies_run run-copies-1 pub1 "$fx_id")
+  fx_copies=$(m2_copies_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-copies-1 pub1 "$fx_id")
   fx_holders=$(f22b_holder_names "$fx_copies")
   fx_reader=$(f22b_reader "$fx_holders") || m2_red F22b ML1 "every node of the swarm holds the object: no live node is left to read through (answer: $(m2_flat "$fx_copies"))"
-  fx_control=$(f22b_read_run run-read-control "$fx_reader" "$fx_id")
+  fx_control=$(m2_read_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-read-control "$fx_reader" "$fx_id")
   f22b_stop_holders "$fx_copies" ML1
   fx_t0=$(date +%s)
-  fx_after=$(f22b_read_run run-read-lost "$fx_reader" "$fx_id")
+  fx_after=$(m2_read_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-read-lost "$fx_reader" "$fx_id")
   fx_elapsed=$(( $(date +%s) - fx_t0 ))
   fx_stopped=$(f22b_stopped_addresses)
   if f22b_ml1_ok "$fx_control" "$fx_copies" "$fx_stopped" "$fx_after" "$fx_elapsed" "$F22B_READ_DEADLINE_SECONDS" "$fx_id" "$F22B_OBJECT_BYTES"
@@ -215,19 +177,19 @@ f22b_run() {
   else m2_red F22b ML1 "after the stop of every holder and no other node, the read did not end in ObjectUnavailable inside ${F22B_READ_DEADLINE_SECONDS}s (took ${fx_elapsed}s, answer: $(m2_flat "$fx_after"), stopped: $(m2_flat "$fx_stopped"))"; fi
   fx_answers=""
   for fx_short in $(f22b_live_names); do
-    fx_answer=$(f22b_read_run "run-read-lost-$fx_short" "$fx_short" "$fx_id" | sed '/^$/d')
+    fx_answer=$(m2_read_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "run-read-lost-$fx_short" "$fx_short" "$fx_id" | sed '/^$/d')
     fx_answers="$fx_answers
 node=$fx_short $fx_answer"
   done
   if f22b_ml3_ok "$fx_answers" "$(f22b_live_names)" "$fx_id"; then pass "F22b ML3: every live node answered ObjectUnavailable"
   else m2_red F22b ML3 "a live node did not answer the read of the lost object with ObjectUnavailable (answers: $(m2_flat "$fx_answers"))"; fi
   # S4
-  f22b_cli run-republish alice "" republish --node "$(m2_addr "$fx_reader")" --network "$F01_SERVED_HEX" --object "$fx_id"
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-republish alice.db "" republish --node "$(m2_addr "$fx_reader")" --network "$F01_SERVED_HEX" --object "$fx_id"
   fx_republish=$(cat "$F01_DIR/run-republish/stdout")
   fx_new=$(printf '%s\n' "$fx_republish" | awk 'NF == 3 && $1 == "republished" && $3 ~ /^new=/ { print substr($3, 5) }')
   if [ -z "$fx_new" ]; then m2_red F22b ML2b "the republish of the object printed no new object id (exit $F01_RC, answer: $(m2_flat "$fx_republish"))"; fi
-  fx_new_read=$(f22b_read_run run-read-new "$fx_reader" "$fx_new")
-  fx_old_read=$(f22b_read_run run-read-old "$fx_reader" "$fx_id")
+  fx_new_read=$(m2_read_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-read-new "$fx_reader" "$fx_new")
+  fx_old_read=$(m2_read_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-read-old "$fx_reader" "$fx_id")
   if f22b_ml2b_ok "$fx_republish" "$fx_id" "$fx_old_read" "$fx_new_read" "$F22B_OBJECT_BYTES"
   then pass "F22b ML2b: the republish restored the object under a new id and the old id stays unavailable"
   else m2_red F22b ML2b "the republish did not restore the object under a new object id, or the old id is readable or not typed (new: $(m2_flat "$fx_new_read"), old: $(m2_flat "$fx_old_read"))"; fi
@@ -243,27 +205,27 @@ node=$fx_short $fx_answer"
 f22b_message_event() {
   fe_pub1=$(m2_addr pub1)
   f22b_account bob "$fe_pub1"
-  f22b_cli run-card-bob bob "" receive --node "$fe_pub1" --network "$F01_SERVED_HEX" --card-out /share/bob.card --timeout-secs 3
-  f22b_cli run-send alice "$F22B_MESSAGE
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-card-bob bob.db "" receive --node "$fe_pub1" --network "$F01_SERVED_HEX" --card-out /share/bob.card --timeout-secs 3
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-send alice.db "$F22B_MESSAGE
 " send --node "$fe_pub1" --network "$F01_SERVED_HEX" --to /share/bob.card
-  f22b_cli run-outbox-1 alice "" outbox-state --node "$fe_pub1" --network "$F01_SERVED_HEX"
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-outbox-1 alice.db "" outbox-state --node "$fe_pub1" --network "$F01_SERVED_HEX"
   fe_before=$(cat "$F01_DIR/run-outbox-1/stdout")
   fe_mid=$(printf '%s\n' "$fe_before" | awk 'NF == 3 && $1 ~ /^message=/ { print substr($1, 9) }')
   fe_object=$(printf '%s\n' "$fe_before" | awk 'NF == 3 && $3 ~ /^object=/ { print substr($3, 8) }')
   if [ -z "$fe_mid" ] || [ -z "$fe_object" ]; then m2_red F22b ML2a "outbox-state of alice shows no record of the sent text (exit $F01_RC, answer: $(m2_flat "$fe_before"))"; fi
-  fe_copies=$(f22b_copies_run run-copies-msg pub1 "$fe_object")
+  fe_copies=$(m2_copies_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-copies-msg pub1 "$fe_object")
   fe_reader=$(f22b_reader "$(f22b_holder_names "$fe_copies")") || m2_red F22b ML2a "every node of the swarm holds the copy of the text: no live node is left to send through (answer: $(m2_flat "$fe_copies"))"
   f22b_stop_holders "$fe_copies" ML2a
   sleep "$F22B_RESEAL_WAIT_SECONDS"
-  f22b_cli run-resend alice "" resend --node "$(m2_addr "$fe_reader")" --network "$F01_SERVED_HEX" --reseal-wait-seconds "$F22B_RESEAL_WAIT_SECONDS"
-  f22b_cli run-receive-bob bob "$F22B_MESSAGE
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-resend alice.db "" resend --node "$(m2_addr "$fe_reader")" --network "$F01_SERVED_HEX" --reseal-wait-seconds "$F22B_RESEAL_WAIT_SECONDS"
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-receive-bob bob.db "$F22B_MESSAGE
 " receive --node "$(m2_addr "$fe_reader")" --network "$F01_SERVED_HEX" --card-out /share/bob-again.card --expect-stdin --timeout-secs 30
   fe_shown=$(cat "$F01_DIR/run-receive-bob/stdout")
-  f22b_cli run-outbox-2 alice "" outbox-state --node "$(m2_addr "$fe_reader")" --network "$F01_SERVED_HEX"
+  m2_cli F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" "$F01_NETWORK" run-outbox-2 alice.db "" outbox-state --node "$(m2_addr "$fe_reader")" --network "$F01_SERVED_HEX"
   fe_after=$(cat "$F01_DIR/run-outbox-2/stdout")
   fe_object_after=$(printf '%s\n' "$fe_after" | awk 'NF == 3 && $3 ~ /^object=/ { print substr($3, 8) }')
   if [ -z "$fe_object_after" ]; then m2_red F22b ML2a "outbox-state of alice shows no record of the text after the recovery (answer: $(m2_flat "$fe_after"))"; fi
-  fe_copies_after=$(f22b_copies_run run-copies-msg-after "$fe_reader" "$fe_object_after")
+  fe_copies_after=$(m2_copies_run F22b "$F22B_PASSWORD" "$F22B_SHARE_VOLUME" run-copies-msg-after "$fe_reader" "$fe_object_after")
   if f22b_ml2a_ok "$fe_before" "$fe_after" "$fe_mid" "$(printf '%s\n' "$fe_shown" | grep '^received message=')" "$fe_copies" "$fe_copies_after"
   then pass "F22b ML2a: the text was sealed again once, shown once and acknowledged"
   else m2_red F22b ML2a "the lost text was not restored by one re-seal: same message id, another blob digest on the nodes, shown once, acknowledged (outbox now: $(m2_flat "$fe_after"), copies now: $(m2_flat "$fe_copies_after"), bob: $(m2_flat "$fe_shown"))"; fi

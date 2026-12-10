@@ -35,21 +35,6 @@ F08B_FORMS=""
 # shellcheck source=../../harness/flow_scan.sh
 . e2e/harness/flow_scan.sh
 
-# f08b_cli <run> <profile file> <standard input after the password> <command> [argument]...:
-# one run of the CLI on a profile; the password is the first line of standard
-# input. Leaves stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f08b_cli() {
-  fc_run=$1; fc_profile=$2; fc_tail=$3; fc_command=$4; shift 4
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n%s' "$F08B_PASSWORD" "$fc_tail" \
-    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F08B_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_profile" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F08b: could not remove $F01_CLI"
-}
-
 # f08b_node_text: what a node can show to an operator: the logs and the status file of every node.
 f08b_node_text() {
   for fn_short in $(m2_node_names); do
@@ -89,7 +74,7 @@ f08b_run() {
 "
   fr_seed=$(f01_checked_seed "$(cat "$F01_DIR/run-create-alice/stdout")") || m2_red F08b A2 "no seed to recover a device with"
   # S3
-  f08b_cli run-publish alice.db "$(f08b_marker_lines)
+  m2_cli F08b "$F08B_PASSWORD" "$F08B_SHARE_VOLUME" "$F01_NETWORK" run-publish alice.db "$(f08b_marker_lines)
 " publish-state --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
   fr_published=$(cat "$F01_DIR/run-publish/stdout")
   if f08b_a1_ok "$fr_published" "$F08B_MARKERS"; then pass "F08b A1: device 1 published the account state and $F08B_MARKERS markers"
@@ -99,7 +84,7 @@ f08b_run() {
   F01_ADDR=$(m2_addr pub2)
   f01_recover "$F01_DIR/run-recover" alice2.db "$fr_seed"
   fr_recover_rc=$F01_RC
-  f08b_cli run-restore alice2.db "" restore-state --node "$(m2_addr pub2)" --network "$F01_SERVED_HEX"
+  m2_cli F08b "$F08B_PASSWORD" "$F08B_SHARE_VOLUME" "$F01_NETWORK" run-restore alice2.db "" restore-state --node "$(m2_addr pub2)" --network "$F01_SERVED_HEX"
   if f08b_a2_ok "$fr_published" "$(cat "$F01_DIR/run-restore/stdout")" "$(cat "$F01_DIR/run-restore/stderr")" "$F08B_MARKERS" "$fr_recover_rc"; then pass "F08b A2: the new device restored the account state and every marker, its list first"
   else m2_red F08b A2 "the new device did not restore the account state and every marker with its list in first (recover exit $fr_recover_rc, restore: $(m2_flat "$(cat "$F01_DIR/run-restore/stdout")"))"; fi
   # S5
@@ -108,14 +93,14 @@ $(printf '%s' "$F08B_FORMS" | sed '/^$/d')"
   if f08b_a3_ok "$(f08b_node_text)" "$fr_secrets"; then pass "F08b A3: no marker and no seed in the logs or the status files of the nodes"
   else m2_red F08b A3 "a marker or a seed is in the logs or the status files of a node"; fi
   # S6
-  f08b_cli run-revoke alice.db "" revoke-device --node "$(m2_addr pub1)" --device "$F08B_REVOKED_DEVICE"
+  m2_cli F08b "$F08B_PASSWORD" "$F08B_SHARE_VOLUME" "$F01_NETWORK" run-revoke alice.db "" revoke-device --node "$(m2_addr pub1)" --device "$F08B_REVOKED_DEVICE"
   if [ "$F01_RC" -ne 0 ]; then m2_red F08b A4 "device 1 could not revoke device $F08B_REVOKED_DEVICE (exit $F01_RC)"; fi
-  f08b_cli run-history-revoked alice2.db "" request-history --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
-  f08b_cli run-history-active alice.db "" request-history --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
+  m2_cli F08b "$F08B_PASSWORD" "$F08B_SHARE_VOLUME" "$F01_NETWORK" run-history-revoked alice2.db "" request-history --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
+  m2_cli F08b "$F08B_PASSWORD" "$F08B_SHARE_VOLUME" "$F01_NETWORK" run-history-active alice.db "" request-history --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
   if f08b_a4_ok "$(cat "$F01_DIR/run-history-revoked/stdout")" "$(cat "$F01_DIR/run-history-active/stdout")" "$F08B_MARKERS"; then pass "F08b A4: the revoked device was refused with DENIED and the active device got the objects"
   else m2_red F08b A4 "the revoked device was not refused with the one answer DENIED, or the active device did not get the objects (revoked: $(m2_flat "$(cat "$F01_DIR/run-history-revoked/stdout")"), exit $F01_RC)"; fi
   fr_status_before=$(m2_node_status pub3)
-  f08b_cli run-history-stale alice2.db "" request-history --node "$(m2_addr pub3)" --network "$F01_SERVED_HEX" --offer-held-list
+  m2_cli F08b "$F08B_PASSWORD" "$F08B_SHARE_VOLUME" "$F01_NETWORK" run-history-stale alice2.db "" request-history --node "$(m2_addr pub3)" --network "$F01_SERVED_HEX" --offer-held-list
   if f08b_a5_ok "$(cat "$F01_DIR/run-history-stale/stdout")" "$fr_status_before"; then pass "F08b A5: the older list offered to a node that held none was refused with DENIED"
   else m2_red F08b A5 "the older list offered to pub3 was not refused with the one answer DENIED (answer: $(m2_flat "$(cat "$F01_DIR/run-history-stale/stdout")"), status before: $(m2_flat "$fr_status_before"))"; fi
   # S7

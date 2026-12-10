@@ -15,7 +15,7 @@
 # named run.sh, no red.sh outside an underscore directory), DR1 and DR2 (the
 # dry selftest of every _f* directory runs and must exist), each on fixture
 # directories and once on e2e/flows; RD1-RD3 m2_red and the surface checks
-# against a stand-in `docker`; HP1-HP7 the shared helpers (helpers.sh).
+# against a stand-in `docker`; HP1-HP10 the shared helpers (helpers.sh).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -320,7 +320,7 @@ run m2_assert_cli_has f25 send
 expect "RD3 an unreadable help is a setup problem, exit 2, not red" 2 "$RC"
 unset -f docker
 
-# ---------------------------------------------------------------- HP1-HP7 ---
+# --------------------------------------------------------------- HP1-HP10 ---
 # m2_counter and m2_dry have a buggy twin in contract-buggy.sh, the other helpers have none:
 # their cases must pass.
 out_is() { [ "$(cat "$WORK/out")" = "$1" ]; }
@@ -448,6 +448,97 @@ run m2_cleanup_owned F00 "mine" "myvol"
 expect "HP7 a run that created nothing cleans nothing" 0 "$RC"
 CASES=$((CASES + 1)); [ ! -s "$DOCKER_LOG" ] || wrong "HP7 the cleanup removed something of a run that owned nothing"
 unset -f docker f01_listed f01_owns_or_runs f01_owns log
+
+# m2_cli, m2_copies_run, m2_read_run and m2_start_nodes against a stand-in docker that
+# records its arguments (and the standard input of `run`) and answers on standard output.
+F01_DIR="$WORK/f01"
+F01_CLI=stand-in-cli-container
+F01_CLI_IMAGE=stand-in-cli-image
+F01_NETWORK=net-x
+F01_CLI_MEMORY=64m
+F01_PROFILE_VOLUME=stand-in-profile
+F01_SERVED_HEX=ab12
+M2_DHT_ADDR=stand-in-dht
+DOCKER_LOG="$WORK/cli-docker.log"
+# shellcheck disable=SC2329 # called by m2_cli
+docker() {
+  echo "docker $*" >>"$DOCKER_LOG"
+  if [ "$1" = run ]; then cat >"$WORK/cli-stdin"; echo "answer"; fi
+}
+# shellcheck disable=SC2329 # called by m2_cli (the hang limit) and by nothing else
+timeout() { echo "timeout $1" >>"$DOCKER_LOG"; shift; "$@"; }
+# shellcheck disable=SC2329 # called by m2_copies_run and m2_read_run
+m2_addr() { echo "addr-$1"; }
+# shellcheck disable=SC2329 # called by m2_start_nodes
+m2_container() { echo "c-$1"; }
+# shellcheck disable=SC2329 # called by m2_start_nodes
+m2_volume() { echo "v-$1"; }
+# shellcheck disable=SC2329 # called by m2_start_nodes
+m2_run_node() { echo "node $*" >>"$DOCKER_LOG"; }
+# shellcheck disable=SC2329 # called by m2_cli
+log() { echo "log $*" >>"$DOCKER_LOG"; }
+log_has() { grep -q -F -x -- "$1" "$DOCKER_LOG"; }
+RUN_LINE="docker run -i --name stand-in-cli-container --network net-x --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 64m -v stand-in-profile:/profile -v sharevol:/share stand-in-cli-image create --profile /profile/alice.db --flag"
+
+: >"$DOCKER_LOG"
+run m2_cli F00 pw sharevol net-x run-a alice.db tail-line create --flag
+expect "HP8 a CLI run ends well" 0 "$RC"
+CASES=$((CASES + 1)); log_has "$RUN_LINE" || wrong "HP8 the docker run line is '$(tr '\n' '|' <"$DOCKER_LOG")'"
+CASES=$((CASES + 1)); log_has "docker rm -f -v stand-in-cli-container" || wrong "HP8 the CLI container was not removed"
+CASES=$((CASES + 1)); [ "$(cat "$WORK/cli-stdin")" = "pw
+tail-line" ] || wrong "HP8 the standard input is '$(tr '\n' '|' <"$WORK/cli-stdin")', not the password and the tail"
+CASES=$((CASES + 1)); [ "$(cat "$F01_DIR/run-a/stdout")" = answer ] || wrong "HP8 the run left no stdout in its directory"
+: >"$DOCKER_LOG"
+run m2_cli F00 pw - net-x run-b alice.db "" create
+expect "HP8 a CLI run without a share volume ends well" 0 "$RC"
+CASES=$((CASES + 1)); if grep -q ':/share' "$DOCKER_LOG"; then wrong "HP8 the share volume is mounted although the caller gave -"; fi
+CASES=$((CASES + 1)); if grep -q '^timeout' "$DOCKER_LOG"; then wrong "HP8 a run without a hang limit went through timeout"; fi
+: >"$DOCKER_LOG"
+M2_CLI_HANG_SECONDS=7 run m2_cli F00 pw sharevol net-x run-c alice.db "" create
+expect "HP8 a CLI run with a hang limit ends well" 0 "$RC"
+CASES=$((CASES + 1)); log_has "timeout 7" || wrong "HP8 the hang limit did not wrap the run"
+run m2_cli F00 pw sharevol net-x run-d alice.db ""
+expect "HP8 a CLI run with no command is a usage problem, exit 2" 2 "$RC"
+run m2_cli F00 "" sharevol net-x run-d alice.db "" create
+expect "HP8 a CLI run with an empty password is a usage problem, exit 2" 2 "$RC"
+run m2_cli F00 pw sharevol "" run-d alice.db "" create
+expect "HP8 a CLI run with an empty network is a usage problem, exit 2" 2 "$RC"
+run m2_cli F00 pw "" net-x run-d alice.db "" create
+expect "HP8 a CLI run with an empty share volume is a usage problem, exit 2" 2 "$RC"
+run m2_cli "" pw sharevol net-x run-d alice.db "" create
+expect "HP8 a CLI run with an empty flow is a usage problem, exit 2" 2 "$RC"
+run m2_cli F00 pw sharevol net-x "" alice.db "" create
+expect "HP8 a CLI run with an empty run name is a usage problem, exit 2" 2 "$RC"
+run m2_cli F00 pw sharevol net-x run-d "" "" create
+expect "HP8 a CLI run with an empty profile file is a usage problem, exit 2" 2 "$RC"
+
+: >"$DOCKER_LOG"
+run m2_copies_run F00 pw sharevol run-e pub1 obj1
+expect "HP9 the copies run ends well" 0 "$RC"
+CASES=$((CASES + 1)); [ "$(cat "$WORK/out")" = answer ] || wrong "HP9 the copies answer is '$(cat "$WORK/out")', not the stdout of the run"
+CASES=$((CASES + 1)); log_has "docker run -i --name stand-in-cli-container --network net-x --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 64m -v stand-in-profile:/profile -v sharevol:/share stand-in-cli-image copies --profile /profile/alice.db --node addr-pub1 --network ab12 --object obj1" \
+  || wrong "HP9 the copies run line is '$(tr '\n' '|' <"$DOCKER_LOG")'"
+run m2_copies_run F00 pw sharevol run-e pub1
+expect "HP9 a copies run with no object is a usage problem, exit 2" 2 "$RC"
+: >"$DOCKER_LOG"
+run m2_read_run F00 pw sharevol run-f pub2 obj2
+expect "HP9 the read run ends well" 0 "$RC"
+CASES=$((CASES + 1)); [ "$(cat "$WORK/out")" = answer ] || wrong "HP9 the read answer is '$(cat "$WORK/out")', not the stdout of the run"
+CASES=$((CASES + 1)); grep -q -F -- "get-object --profile /profile/alice.db --node addr-pub2 --network ab12 --object obj2" "$DOCKER_LOG" || wrong "HP9 the read run line is '$(tr '\n' '|' <"$DOCKER_LOG")'"
+run m2_read_run F00 pw sharevol run-f pub2
+expect "HP9 a read run with no object is a usage problem, exit 2" 2 "$RC"
+
+: >"$DOCKER_LOG"
+run m2_start_nodes F00 net1,net2 "pub1 pub2" -e EXTRA=1
+expect "HP10 the restart of two nodes ends well" 0 "$RC"
+CASES=$((CASES + 1)); [ "$(cat "$DOCKER_LOG")" = "docker rm -f -v c-pub1
+node c-pub1 v-pub1 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS=net1,net2 -e EXTRA=1
+docker rm -f -v c-pub2
+node c-pub2 v-pub2 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS=net1,net2 -e EXTRA=1" ] \
+  || wrong "HP10 the restart did '$(tr '\n' '|' <"$DOCKER_LOG")'"
+run m2_start_nodes F00 net1
+expect "HP10 a restart with no node names is a usage problem, exit 2" 2 "$RC"
+unset -f docker timeout m2_addr m2_container m2_volume m2_run_node log
 
 if [ "$CASES" -lt 60 ]; then
   echo "selftest: only $CASES cases ran" >&2

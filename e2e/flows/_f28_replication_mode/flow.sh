@@ -50,21 +50,6 @@ F28_FORMS=""
 # shellcheck source=../../harness/flow_scan.sh
 . e2e/harness/flow_scan.sh
 
-# f28_cli <run> <who> <standard input after the password> <command> [argument]...:
-# one run of the CLI on the profile of <who>; the password is the first line of
-# standard input. Leaves stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f28_cli() {
-  fc_run=$1; fc_who=$2; fc_tail=$3; fc_command=$4; shift 4
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n%s' "$F28_PASSWORD" "$fc_tail" \
-    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F28_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_who.db" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F28: could not remove $F01_CLI"
-}
-
 # f28_token <status text> <name>: prints <n> or the word of the one line `<name>=<value>`.
 f28_token() {
   printf '%s\n' "${1:-}" | LC_ALL=C awk -v name="${2:-}" '
@@ -105,7 +90,7 @@ f28_delete_lines() {
 # f28_copy_lines: the line `object=<id> copies=<n>` of `copies` for every written object.
 f28_copy_lines() {
   for fc_id in $F28_IDS; do
-    f28_cli "run-copies-$fc_id" alice "" copies --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$fc_id"
+    m2_cli F28 "$F28_PASSWORD" "$F28_SHARE_VOLUME" "$F01_NETWORK" "run-copies-$fc_id" alice.db "" copies --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$fc_id"
     awk -v id="$fc_id" '$1 == "object=" id && $2 ~ /^copies=/ { print }' "$F01_DIR/run-copies-$fc_id/stdout"
   done
 }
@@ -113,16 +98,14 @@ f28_copy_lines() {
 # f28_digest_lines: the line `object=<id> sha256=<hex>` of a read of every written object through pub1.
 f28_digest_lines() {
   for fg_id in $F28_IDS; do
-    f28_cli "run-get-$fg_id" alice "" get-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$fg_id" --print-digest
+    m2_cli F28 "$F28_PASSWORD" "$F28_SHARE_VOLUME" "$F01_NETWORK" "run-get-$fg_id" alice.db "" get-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$fg_id" --print-digest
     awk -v id="$fg_id" '$1 == "object=" id && $2 ~ /^sha256=/ { print }' "$F01_DIR/run-get-$fg_id/stdout"
   done
 }
 
 # f28_restart <short name>: the node started again with the options of the test.
 f28_restart() {
-  docker rm -f -v "$(m2_container "$1")" >"$F01_DIR/rm-$1.log" 2>&1 || { cat "$F01_DIR/rm-$1.log" >&2; die "F28: cannot stop $1"; }
-  m2_run_node "$(m2_container "$1")" "$(m2_volume "$1")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
+  m2_start_nodes F28 "$F01_SERVED_HEX" "$1" \
     -e PIGEON_REPLICATION_THRESHOLD="$F28_THRESHOLD" -e PIGEON_REPLICATION_K="$F28_K" \
     -e PIGEON_MODE_DWELL_SECONDS="$F28_DWELL_SECONDS" -e PIGEON_REPAIR_GRACE_SECONDS="$F28_GRACE_SECONDS"
 }
@@ -164,7 +147,7 @@ f28_run() {
   fr_n=0
   while [ "$fr_n" -lt "$F28_OBJECTS" ]; do
     fr_n=$((fr_n + 1))
-    f28_cli "run-put-$fr_n" alice "$F28_MESSAGE $fr_n
+    m2_cli F28 "$F28_PASSWORD" "$F28_SHARE_VOLUME" "$F01_NETWORK" "run-put-$fr_n" alice.db "$F28_MESSAGE $fr_n
 " put-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --bytes "$F28_OBJECT_BYTES" --print-digest
     fr_digest=$(awk 'NF == 2 && $1 ~ /^object=/ && $2 ~ /^sha256=/ { print }' "$F01_DIR/run-put-$fr_n/stdout")
     if [ -z "$fr_digest" ]; then m2_red F28 A1 "write $fr_n of the objects stored nothing at pub1 (exit $F01_RC, answer: $(m2_flat "$(cat "$F01_DIR/run-put-$fr_n/stdout")"))"; fi

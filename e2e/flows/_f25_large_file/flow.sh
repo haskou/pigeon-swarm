@@ -77,21 +77,6 @@ f25_fetch_download() {
   [ "$ffd_rc" -eq 0 ] || { cat "$F01_DIR/fetch-cp.log" >&2; return 1; }
 }
 
-# f25_cli <run> <network> <command> [argument]...: one run of the CLI on alice's
-# profile and the share volume; the password is the first line of standard input.
-# Leaves stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f25_cli() {
-  fc_run=$1; fc_network=$2; fc_command=$3; shift 3
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n' "$F25_PASSWORD" \
-    | docker run -i --name "$F01_CLI" --network "$fc_network" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F25_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile /profile/alice.db "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F25: could not remove $F01_CLI"
-}
-
 # f25_small_node <name> <volume> <extra network or -> <docker run argument>...: a
 # node of the small topology on the network F25_NETA or F25_NETB, locked down like
 # those of the M2 topology; with an extra network it is on both from its start.
@@ -149,7 +134,7 @@ f25_direct_path() {
     fi
   done
   # A1: upload to pub1.
-  f25_cli run-upload "$F01_NETWORK" upload --node "$F01_ADDR" --file /share/file.bin
+  m2_cli F25 "$F25_PASSWORD" "$F25_SHARE_VOLUME" "$F01_NETWORK" run-upload alice.db "" upload --node "$F01_ADDR" --file /share/file.bin
   F25_OUT=$(cat "$F01_DIR/run-upload/stdout")
   if f25_a1_ok "$F25_SIZE" "$F25_SHA" "$F25_OUT"; then pass "F25 A1: the file of $F25_SIZE bytes (sha256 $F25_SHA) was uploaded to pub1"
   else m2_red F25 A1 "the upload of the $F25_SIZE byte file to pub1 did not print one 'uploaded object=... bytes=$F25_SIZE' line (output: $(m2_flat "$F25_OUT"))"; fi
@@ -159,7 +144,7 @@ f25_direct_path() {
   if f25_a2_ok "$F25_OBJECT" "$F25_SIZE" "$F25_PULL_OUT"; then pass "F25 A2: pub2 pulled the object by the explicit pull"
   else m2_red F25 A2 "the pull on pub2 did not print one 'pulled object=$F25_OBJECT bytes=$F25_SIZE' line (output: $(m2_flat "$F25_PULL_OUT"))"; fi
   # A3: the download from pub2.
-  f25_cli run-download "$F01_NETWORK" download --node "$(m2_addr pub2)" --object "$F25_OBJECT" --out /share/downloaded.bin
+  m2_cli F25 "$F25_PASSWORD" "$F25_SHARE_VOLUME" "$F01_NETWORK" run-download alice.db "" download --node "$(m2_addr pub2)" --object "$F25_OBJECT" --out /share/downloaded.bin
   f25_fetch_download "$F01_TMP/downloaded.bin" || m2_red F25 A3 "cannot read the downloaded file from the share volume"
   fd_sha=$(sha256sum "$F01_TMP/downloaded.bin" | cut -d' ' -f1)
   if f25_a3_ok "$F25_SHA" "$fd_sha"; then pass "F25 A3: the download from pub2 has the recorded SHA-256"
@@ -207,11 +192,11 @@ f25_forwarded_path() {
     m2_red F25 A6 "the relay counter of r did not move for a relayed signalling exchange: r is not on the path"
   fi
   # A6: upload to a, b pulls from a through r, the download from b.
-  f25_cli run-upload-small "$F25_NETA" upload --node "$fp_a_id" --file /share/file.bin
+  m2_cli F25 "$F25_PASSWORD" "$F25_SHARE_VOLUME" "$F25_NETA" run-upload-small alice.db "" upload --node "$fp_a_id" --file /share/file.bin
   fp_object=$(f25_object_line "$(cat "$F01_DIR/run-upload-small/stdout")" uploaded "$F25_SIZE") || m2_red F25 A6 "the upload to a printed no object line"
   f25_status "$F25_R" "$F01_TMP/r-before" >/dev/null
   F25_PULL_OUT=$(docker exec "$F25_B" /usr/local/bin/pigeon-node pull --data-dir /data --peer "$fp_a_via_r" --object "$fp_object" 2>&1) || true
-  f25_cli run-download-small "$F25_NETB" download --node "$(f25_small_addr "$F25_B" "$F25_NETB")" --object "$fp_object" --out /share/downloaded.bin
+  m2_cli F25 "$F25_PASSWORD" "$F25_SHARE_VOLUME" "$F25_NETB" run-download-small alice.db "" download --node "$(f25_small_addr "$F25_B" "$F25_NETB")" --object "$fp_object" --out /share/downloaded.bin
   f25_fetch_download "$F01_TMP/downloaded.bin" || m2_red F25 A6 "cannot read the file downloaded from b"
   fp_sha=$(sha256sum "$F01_TMP/downloaded.bin" | cut -d' ' -f1)
   rm -f "$F01_TMP/downloaded.bin"

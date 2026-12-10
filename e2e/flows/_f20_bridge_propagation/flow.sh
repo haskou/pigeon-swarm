@@ -49,22 +49,6 @@ F20_MESSAGE="bridge-control-message"
 # shellcheck source=../../harness/flow_scan.sh
 . e2e/harness/flow_scan.sh
 
-# f20_cli <run> <who> <standard input after the password> <command> [argument]...:
-# one run of the CLI on the profile of <who> with the share volume; the password
-# is the first line of standard input. Leaves stdout and stderr in $F01_DIR/<run>
-# and sets F01_RC.
-f20_cli() {
-  fc_run=$1; fc_who=$2; fc_tail=$3; fc_command=$4; shift 4
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n%s' "$F20_PASSWORD" "$fc_tail" \
-    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F20_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_who.db" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F20: could not remove $F01_CLI"
-}
-
 # f20_account <who> <node address>: create-identity of <who> on the node, in X; keeps the seed forms.
 f20_account() {
   # shellcheck disable=SC2034 # the F01 functions read this name (F01's flow.sh)
@@ -83,7 +67,7 @@ f20_id() {
 # f20_read <run> <account id> <short name of the node> <network hex>: bob fetches
 # the records of the account at the node (stdout of the run is the answer).
 f20_read() {
-  f20_cli "$1" bob "" fetch-records --account "$2" --node "$(m2_addr "$3")" --network "$4"
+  m2_cli F20 "$F20_PASSWORD" "$F20_SHARE_VOLUME" "$F01_NETWORK" "$1" bob.db "" fetch-records --account "$2" --node "$(m2_addr "$3")" --network "$4"
 }
 
 # f20_answer <run>: the standard output of a run.
@@ -99,14 +83,10 @@ f20_env() {
 # f20_restart_bridge <pair or none>: `both` started again as a node of X and Y,
 # with the pair (the value of PIGEON_BRIDGE_PAIR) or with no bridge variable.
 f20_restart_bridge() {
-  docker rm -f -v "$(m2_container both)" >"$F01_DIR/rm-both.log" 2>&1 || { cat "$F01_DIR/rm-both.log" >&2; die "F20: cannot stop the bridge"; }
   if [ "$1" = none ]; then
-    m2_run_node "$(m2_container both)" "$(m2_volume both)" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX,$F20_Y_HEX"
+    m2_start_nodes F20 "$F01_SERVED_HEX,$F20_Y_HEX" both
   else
-    m2_run_node "$(m2_container both)" "$(m2_volume both)" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX,$F20_Y_HEX" \
-      -e PIGEON_BRIDGE_PAIR="$1"
+    m2_start_nodes F20 "$F01_SERVED_HEX,$F20_Y_HEX" both -e PIGEON_BRIDGE_PAIR="$1"
   fi
 }
 
@@ -138,9 +118,7 @@ f20_run() {
   m2_assert_node_has F20 --bridge-pair "the node has no '--bridge-pair' option yet: no node can bridge two networks"
   # S2
   m2_topology_up
-  docker rm -f -v "$(m2_container pub3)" >"$F01_DIR/rm-pub3.log" 2>&1 || { cat "$F01_DIR/rm-pub3.log" >&2; die "F20: cannot stop pub3"; }
-  m2_run_node "$(m2_container pub3)" "$(m2_volume pub3)" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F20_Y_HEX"
+  m2_start_nodes F20 "$F20_Y_HEX" pub3
   f20_restart_bridge "$F01_SERVED_HEX,$F20_Y_HEX"
   m2_volume_create F20 "$F20_SHARE_VOLUME"
   # S3
@@ -151,12 +129,12 @@ f20_run() {
   fr_sue=$(f20_id sue) || m2_red F20 A5 "create-identity of sue printed no account id"
   fr_dee=$(f20_id dee) || m2_red F20 A6 "create-identity of dee printed no account id"
   for fr_who in ann sue dee; do
-    f20_cli "run-join-$fr_who" "$fr_who" "" join-network --node "$(m2_addr pub3)" --network "$F20_Y_HEX"
+    m2_cli F20 "$F20_PASSWORD" "$F20_SHARE_VOLUME" "$F01_NETWORK" "run-join-$fr_who" "$fr_who.db" "" join-network --node "$(m2_addr pub3)" --network "$F20_Y_HEX"
     if [ "$F01_RC" -ne 0 ]; then m2_red F20 A1 "$fr_who could not enter the network Y (exit $F01_RC, stderr: $(m2_flat_tail "$(cat "$F01_DIR/run-join-$fr_who/stderr")"))"; fi
   done
   # A mailbox blob in X for A3: bob writes to ann's card.
-  f20_cli run-card ann "" receive --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --card-out /share/ann.card --timeout-secs 3
-  f20_cli run-send bob "$F20_MESSAGE" send --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --to /share/ann.card
+  m2_cli F20 "$F20_PASSWORD" "$F20_SHARE_VOLUME" "$F01_NETWORK" run-card ann.db "" receive --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --card-out /share/ann.card --timeout-secs 3
+  m2_cli F20 "$F20_PASSWORD" "$F20_SHARE_VOLUME" "$F01_NETWORK" run-send bob.db "$F20_MESSAGE" send --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --to /share/ann.card
   if [ "$F01_RC" -ne 0 ]; then m2_red F20 A3 "control: bob could not put a message in a mailbox of X (exit $F01_RC)"; fi
   # S4, phase 1: the pair is enabled.
   f20_read run-ann-y-before "$fr_ann" pub3 "$F20_Y_HEX"
@@ -176,7 +154,7 @@ f20_run() {
   else m2_red F20 A2 "Y does not answer not-found for the identity that is only in X (Y: $(m2_flat "$(f20_answer run-xo-y)"))"; fi
   if f20_a3_ok "$(m2_node_status pub3)" "$(m2_node_status pub1)"; then pass "F20 A3: pub3 holds no encrypted object while pub1 holds one"
   else m2_red F20 A3 "pub3 holds an encrypted object, or pub1 holds none to compare with (pub3: $(m2_flat "$(m2_node_status pub3)"))"; fi
-  f20_cli run-seal-sue sue "" seal-account --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
+  m2_cli F20 "$F20_PASSWORD" "$F20_SHARE_VOLUME" "$F01_NETWORK" run-seal-sue sue.db "" seal-account --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX"
   fr_seal_rc=$F01_RC
   f01_wait_for "the bridge to copy the seal of sue into Y" "$F20_PROPAGATE_SECONDS" f20_y_sealed "$fr_sue" || log "F20: the seal of sue never reached Y"
   f20_read run-sue-y "$fr_sue" pub3 "$F20_Y_HEX"
@@ -194,7 +172,7 @@ f20_run() {
   f20_read run-ann-y-after-4 "$fr_ann" pub3 "$F20_Y_HEX"
   if f20_a4_ok "$(f20_answer run-ann-y-before-4)" "$(f20_answer run-ann-y-after-4)" "$(f20_answer run-ann-x-4)" "$(cat "$F01_DIR/run-device3/stderr")" "$F20_Y_HEX" "$(f20_env both)"; then pass "F20 A4: with no pair a still newer record stayed in X"
   else m2_red F20 A4 "a still newer record reached Y with no pair enabled, or never reached X (Y: $(m2_flat "$(f20_answer run-ann-y-after-4)"))"; fi
-  f20_cli run-seal-dee dee "" seal-account --node "$(m2_addr pub2)" --network "$F01_SERVED_HEX"
+  m2_cli F20 "$F20_PASSWORD" "$F20_SHARE_VOLUME" "$F01_NETWORK" run-seal-dee dee.db "" seal-account --node "$(m2_addr pub2)" --network "$F01_SERVED_HEX"
   fr_seal_rc=$F01_RC
   sleep "$F20_QUIET_SECONDS"
   f20_read run-dee-y "$fr_dee" pub3 "$F20_Y_HEX"

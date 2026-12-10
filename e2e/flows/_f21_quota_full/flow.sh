@@ -41,21 +41,6 @@ F21_FORMS=""
 # shellcheck source=../../harness/flow_scan.sh
 . e2e/harness/flow_scan.sh
 
-# f21_cli <run> <who> <standard input after the password> <command> [argument]...:
-# one run of the CLI on the profile of <who>; the password is the first line of
-# standard input. Leaves stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f21_cli() {
-  fc_run=$1; fc_who=$2; fc_tail=$3; fc_command=$4; shift 4
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n%s' "$F21_PASSWORD" "$fc_tail" \
-    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F21_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_who.db" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F21: could not remove $F01_CLI"
-}
-
 # f21_observe: one observation line of the status of pub1: the fill in percent and the warning level.
 f21_observe() {
   fo_status=$(m2_node_status pub1)
@@ -80,9 +65,7 @@ f21_run() {
   m2_assert_node_has F21 --quota-warnings "the node has no '--quota-warnings' option yet: the warning fractions cannot be set"
   # S2
   m2_topology_up
-  docker rm -f -v "$(m2_container pub1)" >"$F01_DIR/rm-pub1.log" 2>&1 || { cat "$F01_DIR/rm-pub1.log" >&2; die "F21: cannot stop pub1"; }
-  m2_run_node "$(m2_container pub1)" "$(m2_volume pub1)" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
+  m2_start_nodes F21 "$F01_SERVED_HEX" pub1 \
     -e PIGEON_QUOTA_BYTES="$F21_QUOTA_BYTES" -e PIGEON_QUOTA_WARNINGS="$(printf '%s' "$F21_WARNINGS" | tr ' ' ',')"
   m2_volume_create F21 "$F21_SHARE_VOLUME"
   # S3
@@ -98,7 +81,7 @@ f21_run() {
   fr_n=0
   while [ "$fr_n" -lt "$F21_MAX_WRITES" ]; do
     fr_n=$((fr_n + 1))
-    f21_cli "run-fill-$fr_n" alice "$F21_MESSAGE
+    m2_cli F21 "$F21_PASSWORD" "$F21_SHARE_VOLUME" "$F01_NETWORK" "run-fill-$fr_n" alice.db "$F21_MESSAGE
 " put-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --bytes "$F21_OBJECT_BYTES"
     fr_answer=$(cat "$F01_DIR/run-fill-$fr_n/stdout")
     if [ "$fr_answer" = "error=QUOTA_EXCEEDED" ]; then fr_full=$fr_n; break; fi
@@ -111,17 +94,17 @@ f21_run() {
   if [ "$fr_full" -eq 0 ]; then m2_red F21 A1 "pub1 never answered QUOTA_EXCEEDED in $F21_MAX_WRITES writes of $F21_OBJECT_BYTES bytes (quota $F21_QUOTA_BYTES)"; fi
   fr_status_before=$(m2_node_status pub1)
   # S4
-  f21_cli run-invalid-proof alice "$F21_MESSAGE
+  m2_cli F21 "$F21_PASSWORD" "$F21_SHARE_VOLUME" "$F01_NETWORK" run-invalid-proof alice.db "$F21_MESSAGE
 " put-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --bytes "$F21_OBJECT_BYTES" --invalid-proof
   if f21_a1_ok "$(cat "$F01_DIR/run-fill-$fr_full/stdout")" "$(cat "$F01_DIR/run-invalid-proof/stdout")" "$fr_status_before" "$F21_OBJECT_BYTES"; then pass "F21 A1: the full node answered QUOTA_EXCEEDED to a valid write and the proof refusal to an invalid one"
   else m2_red F21 A1 "the full node did not answer QUOTA_EXCEEDED to the valid write and the proof refusal to the invalid one (valid: $(m2_flat "$(cat "$F01_DIR/run-fill-$fr_full/stdout")"), invalid: $(m2_flat "$(cat "$F01_DIR/run-invalid-proof/stdout")"))"; fi
-  f21_cli run-retry alice "$F21_MESSAGE
+  m2_cli F21 "$F21_PASSWORD" "$F21_SHARE_VOLUME" "$F01_NETWORK" run-retry alice.db "$F21_MESSAGE
 " put-object --node "$(m2_addr pub1)" --node "$(m2_addr pub2)" --network "$F01_SERVED_HEX" --bytes "$F21_OBJECT_BYTES"
   if f21_a2_ok "$(cat "$F01_DIR/run-retry/stdout")" "$(m2_addr pub1)" "$(m2_addr pub2)" "$F21_OBJECT_BYTES"; then pass "F21 A2: the client retried on pub2 and stored the object"
   else m2_red F21 A2 "the client did not store the object on another node after the refusal (answer: $(m2_flat "$(cat "$F01_DIR/run-retry/stdout")"))"; fi
   fr_reads=""
   for fr_id in $fr_ids; do
-    f21_cli "run-get-$fr_id" alice "" get-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$fr_id"
+    m2_cli F21 "$F21_PASSWORD" "$F21_SHARE_VOLUME" "$F01_NETWORK" "run-get-$fr_id" alice.db "" get-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$fr_id"
     fr_reads="$fr_reads$(cat "$F01_DIR/run-get-$fr_id/stdout")
 "
   done

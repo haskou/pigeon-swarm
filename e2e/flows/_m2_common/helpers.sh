@@ -3,7 +3,8 @@
 # Helpers shared by the red flows (the _f* directories next to this one), one home
 # for what every flow needs: the red.sh runner (m2_red_main), the dry-case runner of
 # the selftest.sh files (m2_dry), the whole-line token readers and the small Docker
-# helpers (address, volume, file into a volume, cleanup, canary scan). POSIX sh
+# helpers (address, volume, file into a volume, cleanup, canary scan), the CLI run
+# (m2_cli, m2_copies_run, m2_read_run) and the node restarts (m2_start_nodes). POSIX sh
 # only. Sourced by red.sh (after the F01 files, contract.sh and topology.sh) and by
 # the Docker-free selftest.sh files; the pure helpers need no Docker. Its own cases
 # are in selftest.sh of this directory.
@@ -246,6 +247,66 @@ m2_scan() {
   done
   if [ -n "$F01_PCAP" ]; then scan_place "$ms_flow" traffic "$F01_TMP/$ms_pat" "$F01_PCAP"
   else fail "$ms_flow canary: no valid capture, the traffic was not scanned"; fi
+}
+
+# ---- the CLI and the node restarts of the M2 flows ------------------------------------
+
+# m2_cli <flow> <password> <share volume or -> <network> <run> <profile file> <tail>
+# <command> [argument]...: one run of the CLI on a profile of the profile volume,
+# with the share volume mounted on /share (`-` mounts none). The password is the
+# first line of standard input, then <tail>. Leaves stdout and stderr in
+# $F01_DIR/<run> and sets F01_RC. A run that does not end inside
+# $M2_CLI_HANG_SECONDS (a flow that sets it) is killed. A missing or empty
+# argument is a usage problem: exit 2, no run.
+m2_cli() {
+  if [ "$#" -lt 8 ]; then echo "m2_cli: usage: m2_cli <flow> <password> <share volume or -> <network> <run> <profile file> <tail> <command> [argument]..." >&2; exit 2; fi
+  mcl_flow=$1; mcl_password=$2; mcl_share=$3; mcl_network=$4; mcl_run=$5; mcl_profile=$6; mcl_tail=$7; mcl_command=$8; shift 8
+  for mcl_required in "$mcl_flow" "$mcl_password" "$mcl_share" "$mcl_network" "$mcl_run" "$mcl_profile" "$mcl_command"; do
+    if [ -z "$mcl_required" ]; then echo "m2_cli: an argument before the tail is empty (flow '$mcl_flow', run '$mcl_run')" >&2; exit 2; fi
+  done
+  mcl_share_mount=""
+  if [ "$mcl_share" != "-" ]; then mcl_share_mount="-v $mcl_share:/share"; fi
+  mcl_hang=""
+  if [ -n "${M2_CLI_HANG_SECONDS:-}" ]; then mcl_hang="timeout $M2_CLI_HANG_SECONDS"; fi
+  mkdir -p "$F01_DIR/$mcl_run"
+  F01_RC=0
+  # shellcheck disable=SC2086 # the volume and network names hold no blank; mcl_hang and mcl_share_mount are options
+  printf '%s\n%s' "$mcl_password" "$mcl_tail" \
+    | $mcl_hang docker run -i --name "$F01_CLI" --network "$mcl_network" \
+      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" $mcl_share_mount "$F01_CLI_IMAGE" \
+      "$mcl_command" --profile "/profile/$mcl_profile" "$@" >"$F01_DIR/$mcl_run/stdout" 2>"$F01_DIR/$mcl_run/stderr" || F01_RC=$?
+  docker rm -f -v "$F01_CLI" >/dev/null || log "$mcl_flow: could not remove $F01_CLI"
+}
+
+# m2_copies_run <flow> <password> <share volume> <run> <node> <object id>: the copies of the
+# object through <node>, as alice; the answer is the stdout of the run.
+m2_copies_run() {
+  if [ "$#" -ne 6 ]; then echo "m2_copies_run: usage: m2_copies_run <flow> <password> <share volume> <run> <node> <object id>" >&2; exit 2; fi
+  m2_cli "$1" "$2" "$3" "$F01_NETWORK" "$4" alice.db "" copies --node "$(m2_addr "$5")" --network "$F01_SERVED_HEX" --object "$6"
+  cat "$F01_DIR/$4/stdout"
+}
+
+# m2_read_run <flow> <password> <share volume> <run> <node> <object id>: a read of the
+# object through <node>, as alice; the answer is the stdout of the run.
+m2_read_run() {
+  if [ "$#" -ne 6 ]; then echo "m2_read_run: usage: m2_read_run <flow> <password> <share volume> <run> <node> <object id>" >&2; exit 2; fi
+  m2_cli "$1" "$2" "$3" "$F01_NETWORK" "$4" alice.db "" get-object --node "$(m2_addr "$5")" --network "$F01_SERVED_HEX" --object "$6"
+  cat "$F01_DIR/$4/stdout"
+}
+
+# m2_start_nodes <flow> <served networks> <short names> [docker run argument]...: removes the
+# container of each node (a space-separated list) and starts it again on its own volume with
+# the options of the test: the DHT peer, new identities, the served networks (a comma
+# separated list) and the extra arguments.
+m2_start_nodes() {
+  if [ "$#" -lt 3 ]; then echo "m2_start_nodes: usage: m2_start_nodes <flow> <served networks> <short names> [docker run argument]..." >&2; exit 2; fi
+  msn_flow=$1; msn_served=$2; msn_names=$3; shift 3
+  for msn_short in $msn_names; do
+    docker rm -f -v "$(m2_container "$msn_short")" >"$F01_DIR/rm-$msn_short.log" 2>&1 || { cat "$F01_DIR/rm-$msn_short.log" >&2; die "$msn_flow: cannot stop $msn_short"; }
+    m2_run_node "$(m2_container "$msn_short")" "$(m2_volume "$msn_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
+      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$msn_served" "$@"
+  done
 }
 
 # ---- the red.sh runner -------------------------------------------------------------------

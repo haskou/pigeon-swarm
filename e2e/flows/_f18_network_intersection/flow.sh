@@ -56,21 +56,6 @@ f18_private_nodes() {
   done
 }
 
-# f18_cli <run> <profile> <command> [argument]...: one run of the CLI on a profile of the
-# profile volume; the password is the first line of standard input. Leaves
-# stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f18_cli() {
-  fc_run=$1; fc_profile=$2; fc_command=$3; shift 3
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n' "$F18_PASSWORD" \
-    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_profile" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F18: could not remove $F01_CLI"
-}
-
 # f18_account <who> <node address>: create-identity of <who> on the node, in the public network.
 f18_account() {
   # shellcheck disable=SC2034 # the F01 functions read this name (F01's flow.sh)
@@ -85,7 +70,7 @@ f18_account() {
 # f18_list <run> <profile> <node address> <network id>...: the output of list-networks in F18_LIST.
 f18_list() {
   fl_run=$1; fl_profile=$2; fl_node=$3
-  f18_cli "$fl_run" "$fl_profile" list-networks --node "$fl_node"
+  m2_cli F18 "$F18_PASSWORD" - "$F01_NETWORK" "$fl_run" "$fl_profile" "" list-networks --node "$fl_node"
   F18_LIST=$(cat "$F01_DIR/$fl_run/stdout")
 }
 
@@ -112,7 +97,7 @@ f18_run() {
   both_public=$(m2_addr both "$F01_PORT") || m2_red F18 A1 "the node in both networks printed no public listen address"
   f18_account alice "$both_public"
   f18_account bob "$both_public"
-  f18_cli run-join alice.db join-network --node "$both_public" --network "$F18_PRIVATE_HEX"
+  m2_cli F18 "$F18_PASSWORD" - "$F01_NETWORK" run-join alice.db "" join-network --node "$both_public" --network "$F18_PRIVATE_HEX"
   if [ "$F01_RC" -ne 0 ]; then m2_red F18 A1 "alice could not join the private network (exit $F01_RC, $F01_DIR/run-join/stderr)"; fi
   # S4
   f18_list run-list-both-alice alice.db "$both_public"

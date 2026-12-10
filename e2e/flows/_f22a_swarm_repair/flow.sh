@@ -46,33 +46,6 @@ F22A_FORMS=""
 # shellcheck source=../../harness/flow_scan.sh
 . e2e/harness/flow_scan.sh
 
-# f22a_cli <run> <who> <standard input after the password> <command> [argument]...:
-# one run of the CLI on the profile of <who>; the password is the first line of
-# standard input. Leaves stdout and stderr in $F01_DIR/<run> and sets F01_RC.
-f22a_cli() {
-  fc_run=$1; fc_who=$2; fc_tail=$3; fc_command=$4; shift 4
-  mkdir -p "$F01_DIR/$fc_run"
-  F01_RC=0
-  printf '%s\n%s' "$F22A_PASSWORD" "$fc_tail" \
-    | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" -v "$F22A_SHARE_VOLUME:/share" "$F01_CLI_IMAGE" \
-      "$fc_command" --profile "/profile/$fc_who.db" "$@" >"$F01_DIR/$fc_run/stdout" 2>"$F01_DIR/$fc_run/stderr" || F01_RC=$?
-  docker rm -f -v "$F01_CLI" >/dev/null || log "F22a: could not remove $F01_CLI"
-}
-
-# f22a_copies_run <run> <object id>: the copies of the object through pub1; the answer is the stdout of the run.
-f22a_copies_run() {
-  f22a_cli "$1" alice "" copies --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$2"
-  cat "$F01_DIR/$1/stdout"
-}
-
-# f22a_read_run <run> <object id>: a read of the object through pub1; the answer is the stdout of the run.
-f22a_read_run() {
-  f22a_cli "$1" alice "" get-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --object "$2"
-  cat "$F01_DIR/$1/stdout"
-}
-
 # f22a_repair_lines <short name>...: the lines `node=<name> repair_copies_made=<n>` of the nodes.
 f22a_repair_lines() {
   for fl_short in "$@"; do
@@ -83,7 +56,7 @@ f22a_repair_lines() {
 
 # f22a_has_k_copies <object id>: the swarm holds k live copies of the object.
 f22a_has_k_copies() {
-  fh_out=$(f22a_copies_run run-poll "$1")
+  fh_out=$(m2_copies_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-poll pub1 "$1")
   fh_n=$(f22a_copies "$fh_out" "$1") || return 1
   [ "$fh_n" = "$F22A_K" ]
 }
@@ -104,12 +77,8 @@ f22a_run() {
   m2_assert_node_has F22a --repair-grace-seconds "the node has no '--repair-grace-seconds' option yet: the repair grace cannot be set"
   # S2
   m2_topology_up
-  for fr_short in $F22A_NODES; do
-    docker rm -f -v "$(m2_container "$fr_short")" >"$F01_DIR/rm-$fr_short.log" 2>&1 || { cat "$F01_DIR/rm-$fr_short.log" >&2; die "F22a: cannot stop $fr_short"; }
-    m2_run_node "$(m2_container "$fr_short")" "$(m2_volume "$fr_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
-      -e PIGEON_REPLICATION_THRESHOLD="$F22A_THRESHOLD" -e PIGEON_REPLICATION_K="$F22A_K" -e PIGEON_REPAIR_GRACE_SECONDS="$F22A_GRACE_SECONDS"
-  done
+  m2_start_nodes F22a "$F01_SERVED_HEX" "$F22A_NODES" \
+    -e PIGEON_REPLICATION_THRESHOLD="$F22A_THRESHOLD" -e PIGEON_REPLICATION_K="$F22A_K" -e PIGEON_REPAIR_GRACE_SECONDS="$F22A_GRACE_SECONDS"
   m2_volume_create F22a "$F22A_SHARE_VOLUME"
   # S3
   # shellcheck disable=SC2034 # the F01 functions read this name (F01's flow.sh)
@@ -118,12 +87,12 @@ f22a_run() {
   fr_forms=$(f01_seed_forms "$(cat "$F01_DIR/run-create-alice/stdout")") || m2_red F22a A1 "the output of create-identity of alice holds no single seed grid"
   F22A_FORMS="$fr_forms
 "
-  f22a_cli run-put alice "$F22A_MESSAGE
+  m2_cli F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" "$F01_NETWORK" run-put alice.db "$F22A_MESSAGE
 " put-object --node "$(m2_addr pub1)" --network "$F01_SERVED_HEX" --bytes "$F22A_OBJECT_BYTES"
   fr_id=$(awk 'NF == 4 && $1 == "put" && $2 ~ /^object=/ { print substr($2, 8) }' "$F01_DIR/run-put/stdout")
   if [ -z "$fr_id" ]; then m2_red F22a A1 "the write of the object to pub1 stored nothing (exit $F01_RC, answer: $(m2_flat "$(cat "$F01_DIR/run-put/stdout")"))"; fi
   f01_wait_for "the object to have $F22A_K copies" "$F22A_WAIT_SECONDS" f22a_has_k_copies "$fr_id" || log "F22a: the object never reached $F22A_K copies"
-  fr_copies=$(f22a_copies_run run-copies-1 "$fr_id")
+  fr_copies=$(m2_copies_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-copies-1 pub1 "$fr_id")
   if f22a_a1_ok "$fr_copies" "$F22A_K" "$fr_id"; then pass "F22a A1: the object has $F22A_K holders"
   else m2_red F22a A1 "the object does not have $F22A_K holders in k mode (answer: $(m2_flat "$fr_copies"))"; fi
   # S4: stop the first holder that is not pub1.
@@ -136,22 +105,22 @@ f22a_run() {
   # shellcheck disable=SC2086
   fr_repair_before=$(f22a_repair_lines $fr_remaining)
   docker stop "$(m2_container "$fr_stopped")" >"$F01_DIR/stop-holder.log" 2>&1 || { cat "$F01_DIR/stop-holder.log" >&2; m2_red F22a A2 "cannot stop the holder $fr_stopped"; }
-  fr_reads=$(f22a_read_run run-read-1 "$fr_id")
+  fr_reads=$(m2_read_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-read-1 pub1 "$fr_id")
   sleep "$F22A_INSIDE_GRACE_SECONDS"
   fr_reads="$fr_reads
-$(f22a_read_run run-read-2 "$fr_id")"
-  fr_copies=$(f22a_copies_run run-copies-2 "$fr_id")
+$(m2_read_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-read-2 pub1 "$fr_id")"
+  fr_copies=$(m2_copies_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-copies-2 pub1 "$fr_id")
   # shellcheck disable=SC2086
   fr_repair_inside=$(f22a_repair_lines $fr_remaining)
   if f22a_a2_ok "$fr_copies" "$F22A_K" "$fr_id" "$fr_repair_before" "$fr_repair_inside"; then pass "F22a A2: no repair copy was made before the grace ended"
   else m2_red F22a A2 "a repair copy was made before the grace ended, or the stopped holder still counts (answer: $(m2_flat "$fr_copies"))"; fi
   # S5
   f01_wait_for "the repair to bring the object back to $F22A_K copies" "$((F22A_GRACE_SECONDS + F22A_WAIT_SECONDS))" f22a_has_k_copies "$fr_id" || log "F22a: the object never reached $F22A_K copies after the stop"
-  fr_copies=$(f22a_copies_run run-copies-3 "$fr_id")
+  fr_copies=$(m2_copies_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-copies-3 pub1 "$fr_id")
   # shellcheck disable=SC2086
   fr_repair_after=$(f22a_repair_lines $fr_remaining)
   fr_reads="$fr_reads
-$(f22a_read_run run-read-3 "$fr_id")"
+$(m2_read_run F22a "$F22A_PASSWORD" "$F22A_SHARE_VOLUME" run-read-3 pub1 "$fr_id")"
   if f22a_a3_ok "$fr_copies" "$F22A_K" "$fr_id" "$(m2_addr "$fr_stopped")" "$fr_repair_before" "$fr_repair_after"; then pass "F22a A3: after the grace the object has $F22A_K live copies on the remaining nodes"
   else m2_red F22a A3 "after the grace the object does not have $F22A_K live copies on the remaining nodes (answer: $(m2_flat "$fr_copies"))"; fi
   fr_reads=$(printf '%s\n' "$fr_reads" | sed '/^$/d')

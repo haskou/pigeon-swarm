@@ -24,6 +24,11 @@ atexit.register(_TMP.cleanup)
 _COUNT = [0]
 
 
+F32_ENTRY = ('  - id: F32\n    title: "Fixture flow F32"\n'
+             '    milestone: M4\n    card: PS-548\n    test: pending\n')
+F33_ENTRY = F32_ENTRY.replace("F32", "F33")
+
+
 def tmpfile(suffix, text):
     _COUNT[0] += 1
     path = Path(_TMP.name) / ("case%d%s" % (_COUNT[0], suffix))
@@ -80,9 +85,9 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E)])
         self.assertEqual(code, 0, out.getvalue())
 
-    def test_real_spec_lists_f01_to_f31_with_the_f08_split(self):
-        expected = [fid for n in range(1, 32)
-                    for fid in (["F08a", "F08b"] if n == 8 else ["F%02d" % n])]
+    def test_real_spec_lists_f01_to_f32_with_the_f08_and_f22_splits(self):
+        expected = [fid for n in range(1, 33)
+                    for fid in (["F08a", "F08b"] if n == 8 else ["F22a", "F22b"] if n == 22 else ["F%02d" % n])]
         self.assertEqual([fid for fid, _ in check_flows.spec_rows(SPEC)], expected)
 
     def test_a_planted_missing_row_in_the_real_readme_fails(self):
@@ -122,6 +127,11 @@ class PassingCase(unittest.TestCase):
         self.assertEqual(rows["F08a"], "Recover the identity with the seed on a new device")
         self.assertEqual(rows["F08b"], "Recover the account state and history on a new device")
 
+    def test_real_spec_has_the_two_f22_titles(self):
+        rows = dict(check_flows.spec_rows(SPEC))
+        self.assertEqual(rows["F22a"], "A swarm node goes down and the swarm repairs itself")
+        self.assertEqual(rows["F22b"], "Every holder of an object is lost: clients detect it and recover what they hold")
+
 
 class OrphanTestCase(unittest.TestCase):
     def test_e2e_test_without_flow_fails(self):
@@ -155,6 +165,17 @@ class PendingInClosedMilestoneCase(unittest.TestCase):
         code, out = run(BASE, FIX / "e2e_ok", "--closed", "M2")
         self.assertEqual(code, 1, out)
         self.assertIn("pending-in-closed: F08b", out)
+
+    def test_pending_f22b_in_closed_m2_fails(self):
+        code, out = run(BASE, FIX / "e2e_ok", "--closed", "M2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("pending-in-closed: F22b", out)
+
+    def test_pending_f32_in_closed_m4_fails(self):
+        code, out = run(BASE, FIX / "e2e_ok", "--closed", "M4")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL pending-in-closed: F32 (card PS-548)", out)
+        self.assertNotIn("not a known flow id", out)
 
     def test_pending_is_fine_while_milestone_is_open(self):
         code, _ = run(BASE, FIX / "e2e_ok")
@@ -252,6 +273,29 @@ class SchemaCase(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("F08b test 'f08a_create_identity' has the prefix of another flow", out)
 
+    def test_old_f22_id_is_refused(self):
+        flows = variant([("id: F22a\n", "id: F22\n")])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F22 is not a known flow id", out)
+        self.assertIn("flow F22a is missing", out)
+
+    def test_f22b_with_an_f22a_test_is_refused(self):
+        flows = variant([("    card: PS-1935\n    test: pending", "    card: PS-1935\n    test: f22a_swarm_repair")])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F22b test 'f22a_swarm_repair' has the prefix of another flow", out)
+
+    def test_no_spec_lists_f22a_and_f22b(self):
+        self.assertIn("F22a", check_flows.BUILTIN_IDS)
+        self.assertIn("F22b", check_flows.BUILTIN_IDS)
+        self.assertNotIn("F22", check_flows.BUILTIN_IDS)
+        flows = variant([("  - id: F22b\n", "  - id: F22c\n")])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F22c is not a known flow id", out)
+        self.assertIn("flow F22b is missing", out)
+
     def test_title_must_match_spec(self):
         rows = base_rows()
         rows[0] = ("F01", "Another title")
@@ -292,14 +336,14 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_new_flow_in_spec_fails(self):
-        code, out = run_spec(BASE, spec_text(base_rows() + [("F32", "A new flow")]))
+        code, out = run_spec(BASE, spec_text(base_rows() + [("F33", "A new flow")]))
         self.assertEqual(code, 1, out)
-        self.assertIn("flow F32 is missing", out)
+        self.assertIn("flow F33 is missing", out)
 
     def test_flow_removed_from_spec_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows()[:-1]))
         self.assertEqual(code, 1, out)
-        self.assertIn("F31 is not a known flow id", out)
+        self.assertIn("F32 is not a known flow id", out)
 
     def test_table_format_change_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows(), sep="|%s|%s"))  # no spaces, no closing pipe
@@ -330,7 +374,7 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertIn("section 'v1 flows' not found", out)
 
     def test_rows_outside_section_are_not_taken(self):
-        text = spec_text(base_rows()) + "\n| F32 | Outside the section |\n"
+        text = spec_text(base_rows()) + "\n| F33 | Outside the section |\n"
         code, out = run_spec(BASE, text)
         self.assertEqual(code, 0, out)
 
@@ -343,6 +387,18 @@ class SpecDerivedIdsCase(unittest.TestCase):
         code, out = run(BASE, FIX / "e2e_ok")  # run() passes --no-spec
         self.assertEqual(code, 0, out)
         self.assertIn("--no-spec", out)
+
+    def test_f32_missing_without_spec_fails(self):
+        flows = variant([(F32_ENTRY, "")])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("flow F32 is missing", out)
+
+    def test_f33_is_not_a_builtin_id(self):
+        flows = variant([(F32_ENTRY, F32_ENTRY + F33_ENTRY)])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F33 is not a known flow id", out)
 
     def test_missing_spec_file_is_a_usage_error(self):
         out = io.StringIO()

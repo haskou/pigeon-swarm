@@ -20,7 +20,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::limits::PrekeyLimits;
-use crate::connection_gate::SourcePrefix;
+use crate::{connection_gate::SourcePrefix, millis::duration_millis};
 
 /// Milliseconds in an hour: the units of one key, so that gaining `per_hour`
 /// units per millisecond regains `per_hour` keys per hour.
@@ -68,7 +68,7 @@ impl BucketRates {
             };
         };
         let elapsed = now.saturating_duration_since(bucket.refreshed_at);
-        let whole_milliseconds = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        let whole_milliseconds = duration_millis(elapsed);
         let units = bucket
             .units
             .saturating_add(whole_milliseconds.saturating_mul(self.per_hour));

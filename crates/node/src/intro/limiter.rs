@@ -23,7 +23,7 @@ use std::{
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 
 use super::limits::IntroRates;
-use crate::connection_gate::SourcePrefix;
+use crate::{connection_gate::SourcePrefix, millis::duration_millis};
 
 /// Milliseconds in an hour: the units of one ticket.
 const UNITS_PER_TICKET: u64 = 3_600_000;
@@ -62,8 +62,7 @@ impl BucketShape {
                 refreshed_at: now,
             };
         };
-        let milliseconds =
-            u64::try_from(since(now, bucket.refreshed_at).as_millis()).unwrap_or(u64::MAX);
+        let milliseconds = duration_millis(since(now, bucket.refreshed_at));
         let units = bucket
             .units
             .saturating_add(milliseconds.saturating_mul(self.per_hour));

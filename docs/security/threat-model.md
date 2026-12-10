@@ -36,6 +36,7 @@ The claim table below says what each actor can learn and what it cannot.
 | Contact, or its stolen device, that sets a future or past sender time; senders from more than 65 536 accounts | The contact: that its next texts at this receiver are refused for as long as the mark stands, visible at the sender | A sender time above the clock of the receiver plus one hour is refused before any store read, so no mark rises beyond the largest first-seen time of an entry plus one hour: only the contact's own later texts, at most an hour newer than its evicted ones, can be refused, never another account's; a past time refuses only the texts of its own account once a mark is set. **Bound:** the receiver holds at most 65 536 watermarks, so a flood of message requests from more than 65 536 distinct accounts that each lose an entry to a cap within 90 days fills them, and each fold then raises the floor to the 4 096th smallest watermark, at most the clock plus one hour: this receiver then refuses every sender's texts up to that value and every delayed copy older than it, visible at the senders as unacknowledged, and shows nothing twice; pinned by `the_insert_of_watermark_number_65537_folds_the_4096_smallest_into_the_floor` (`crates/store/src/seen_messages/watermark/tests.rs`). Pinned by `a_sender_time_of_now_plus_one_hour_is_admitted_and_one_millisecond_more_is_ahead` (`crates/core/src/seen_messages/watermark/tests.rs`) and `a_future_dated_copy_leaves_no_mark_and_the_floor_never_passes_now_plus_one_hour` (`crates/sdk/src/profile/sessions/first_message/tests/sessions/watermark.rs`) |
 | Node that holds a newly linked device's intro queue | When the account holds more grants than the provisioning carries: that the account's existing device writes into that queue, which is named by the account by design, right after it lists a new device, and from the number and size of those messages a coarse count of the grants beyond the provisioning ([ADR 0025 §9.11](../adr/0025-device-linking-bundle.md#911-the-grants-that-did-not-fit-the-overflow-batches)); not protected in v1 | The grants, their senders or any mailbox of the new device (the grants never go through a mailbox, so no mailbox is tied to the account) |
 | Swarm node | That a mailbox exists and its padded volume; its two random public keys, with which it verifies reads and writes ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)); for every stored blob, the sender's account and device id (envelope header), until the sealed sender is built (milestone M2.8, before Gate M2) | Content; the recipient device or account from any key or record (ADR 0021) |
+| Swarm node storing encrypted history (not built yet; [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)) | That an object exists, its padded size (the plaintext is padded before sealing; the scheme is an open decision, [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-the-scheme-is-an-open-decision)), its version bytes, its storage key, when and from where it is read and written, and the account it belongs to: every read, write and delete is authenticated by a device key that the account's `DeviceList` lists as active (section 2.6, "History after a revoke") | The content and its kind, any key, the seed |
 | Node serving or forwarding a record or bundle fetch ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)) | The raw `account_id` (and device id) asked for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to open a session with that device. It also sees, for a publisher, its IP and when it published | Who the requester is as an account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit was hit (the answer is the same), any key it can use |
 | Bridge node | Your public identity records in both networks | Nothing private |
 | Node host | The accounts that claim and reclaim the node, the old one and the new one (not built yet) | — |
@@ -434,20 +435,51 @@ device that still holds the seed can:
 
 Nothing in the design stops this. Revoking the device again does not help: the next list is signed with the same seed.
 
-**History after a revoke (accepted residual, 2026-11-03).** A revoked device keeps the seed, so no key excludes it. There are no history epoch keys and no automatic wipe; node read, write and delete stay bound to an active device key; a revoke gives a notice and a delete the user confirms; the residual is accepted as a visible cost, not a cut-off ([ADR 0019 §2.3, rule 6](../adr/0019-encrypted-history-format.md#23-key-schedule-and-subkey-labels)). *Not built:* no node stores a history object yet, so the node binding, the notice and the confirmed delete are a design with no code; the object format has no epoch keys (`crates/crypto/src/history/`). The next paragraph says what this page claims today.
+**History after a revoke (decided on 2026-11-03; not built).** A revoked device keeps the seed, so no key excludes it
+from the history: it can still derive the history key and decrypt every object, old and new
+([ADR 0019 §2.3, rules 5 and 6](../adr/0019-encrypted-history-format.md#23-key-schedule-and-subkey-labels)). There are
+no history epoch keys and no automatic wipe: a seed holder holds valid signing authority, so an automatic wipe order
+would let a thief destroy the owner's history
+([ADR 0027 §2.4](../adr/0027-own-device-list-change-notice.md#24-the-notices), "The removed device"). The rule is on the
+node: a node serves, stores and deletes a history object only for a request authenticated by a device authentication key
+that is active in the `DeviceList` of the account that the node holds
+([ADR 0019 §2.10, "Who a node serves"](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)).
+A revoke gives a notice on the remaining devices, and the history on the nodes is deleted only after the user confirms
+it ([ADR 0025 §10, "Revoking a device"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). A new device,
+linked or recovered from the seed, submits the list that lists it before its first history request, so a node that holds
+an older list does not refuse it ([ADR 0025 §10](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). The
+rule has two limits, which follow from the sections above. It holds only at an honest node that already holds the list
+that revokes the key (the window below). And a seed holder can sign a new `DeviceList` that lists a new key of its own
+(first bullet above) and is then an active device again, which can read, write and delete; the cost is a list that every
+other device of the account sees. After a confirmed delete, a dishonest revoked device still keeps its local copy of the
+history, and the seed. Two cases are open. First, how a history node gets the current list: a list submitted to a
+history node before a history request must also reach the account's other devices, because a seed holder that signs a
+list with a new key of its own and gives it to a history node only is served, and no own-device notice fires, so the
+visible cost is bypassed. Second, what a node that holds no list of the account does when a revoked device offers it an
+older list that still lists its key. The history synchronisation design closes both (milestone M2.0c; built in milestone
+M2.10). *Not built:* no node stores a history object before milestone M2.10, so the node rule, the notice and the
+confirmed delete are a design with no code; the object format has no epoch keys (`crates/crypto/src/history/`), and no
+history object is sent to a node before the padding scheme is decided
+([ADR 0019 §7, O2](../adr/0019-encrypted-history-format.md#7-open-points-and-follow-ups)). What the rule leaves is the
+signed residual "Reading history with the seed after a revoke", below.
 
-**History writes are not yet bound to the `DeviceList`.** The seed also lets its holder write valid history objects, and
-a node does not tell a holder from the owner
-([ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)). The node
-binding decided above (previous paragraph) is what keeps a revoked device that kept the seed from writing or deleting
-through honest nodes. **It is decided and not built:** the history synchronisation ADR, which also decides the write
-authorisation named in [ADR 0019 §7, F4](../adr/0019-encrypted-history-format.md#7-open-points-and-follow-ups), builds
-it. Two limits follow from sections above, not from a rule of the ADR. It would hold only
-on an honest node that already holds the list that revokes the key (the window below). And a seed holder can sign a new
-`DeviceList` that lists a new key of its own (first bullet above), so the rule does not stop such a holder from
-becoming an active writer again; only a new account does. Until the rule exists, this page claims no protection of
-history writes against a revoked device. No history object is sent to a node before the padding scheme is decided
-([ADR 0019 §7, O2](../adr/0019-encrypted-history-format.md#7-open-points-and-follow-ups)).
+**Reading history with the seed after a revoke (residual).**
+
+- *Attacker:* a holder of the seed, a revoked device included.
+- *Bound today:* it must publish a `DeviceList` that lists a key of its own and that every other device of the account
+  sees, so the own-device notice fires ([ADR 0027 §2.4](../adr/0027-own-device-list-change-notice.md#24-the-notices));
+  and its reads, writes and deletes are linked to the account at the node (section 2.1, row "Swarm node storing
+  encrypted history"). This bound holds only at a node that holds the revoking list, and only when a list submitted to a
+  history node is one the account's other devices see, which needs the node to accept only a list that it finds where
+  the devices fetch lists, or to publish it there. Two cases stay open until the history synchronisation design decides
+  them (milestone M2.0c; built in milestone M2.10): a node that holds no list of the account, and a split view in which
+  a seed holder gives a newer list with a key of its own to a history node only, so that no notice fires. No node stores
+  history before milestone M2.10.
+- *What it does not stop:* reading every history object, old and new; and, once listed again, writing and deleting
+  history objects at the same visible cost.
+- *Closes it:* only a new account ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)). This is
+  inherent: the seed is the account, and no key derived from it can exclude a holder of it.
+- *Accepted:* signed residual, 2026-12-10.
 
 **What revocation does protect against.**
 
@@ -1807,3 +1839,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-09 | [ADR 0028 §2.10](../adr/0028-where-rules-and-ports-live.md#210-the-local-chat-history), [ADR 0014 §2.6.2](../adr/0014-identity-record-transport.md#262-module-notes-the-prekey-and-seen-base-key-records-of-cratesstore) and [ADR 0021 §2.6.2](../adr/0021-mailbox-write-permission.md#262-durable-outbox-sender-side) | Section 2.1, row "A contact or stranger who fills the profile to slow the unlock": the message requests are in the whole-open measurement: at most 64, one worst request stores 510 555 bytes and adds 2.0 ms of open, and one accepted account at 254 seen base keys adds 0.333 ms (the estimate of 0.9 ms is replaced). A flood of 64 new strangers flushes every unread request, and a request survives at least 63 new strangers; the intro limiter makes that flood need at least 13 source prefixes. The maxima of the outbox are lowered so that the open of a full profile at the range maximum stays within 1 000 ms with the requests added: awaiting total 16 384, finished records 4 096, queued total 8 192, queued per account 4 096. |
 | 2026-12-10 | [ADR 0018 §11](../adr/0018-client-peer-id.md#11-the-decided-row-of-the-spec-no-proof-of-work-for-client-peerids) | Section 3.1, the Sybil bullet: the proof of work is stated for the node `PeerId` only; a client `PeerId` carries none. No other text changed |
 | 2026-12-10 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Section 2.2: a new paragraph names the rollback journal as the copy that `secure_delete` does not cover, for every page a transaction changes (deleted rows and seen ids, superseded session states, deleted one-time prekey private keys and write keys), with residual R10 of ADR 0002 §2.10 and its closer in milestone M2.10; the retention paragraph points to it. Section 2.1, row "Malicious node": a custodian flushes the message requests of an account at no cost. No other text changed |
+| 2026-12-10 | [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees) and [ADR 0025 §10](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps) | Section 2.1: the row "Swarm node storing encrypted history" added (not built yet). Section 2.6: the paragraph "History after a revoke" holds the rule decided on 2026-11-03 (a node serves, stores and deletes history only for a device that is active in the `DeviceList` it holds; a notice; a delete the user confirms; no history epoch keys and no automatic wipe), its two limits and what a dishonest revoked device keeps; the paragraph "History writes are not yet bound to the `DeviceList`" is removed; the residual "Reading history with the seed after a revoke" added. |

@@ -10,6 +10,9 @@
   object is uploaded, and the synchronisation is not built yet (sections 2.11 and 7). The local chat history of the SDK
   (ADR 0028 section 2.10) is a different thing: it lives in the profile database and does not use this format.
 - Date: 2026-10-24
+- Amended 2026-12-10: sections 2.3 (rules 5 and 6), 2.10, 4 and 8 follow the decision of 2026-11-03 on history access
+  after a revoke (threat model section 2.6, "History after a revoke"): no epoch keys, no automatic wipe, and a node that
+  serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -131,11 +134,18 @@ Rules:
    object id each, section 2.4), readers keep both roots, and the floor rises when the window of section 2.9 closes.
    There is nothing to store: every `HistoryKey_k` is re-derived from the seed.
 5. **No per-epoch keys.** Every epoch key would be derivable from the seed by every device, by design (property 2), so
-   epochs would give no forward secrecy and no exclusion of a revoked device; they would only add state. The
-   per-object key already gives key separation between objects.
-6. **Revocation does not rotate the history key.** A revoked device kept the seed (ADR 0025 section 10 step 3: "the seed cannot
-   be recalled") and can derive `pigeon.history.v2` as well as v1. Only a new account (a new seed) cuts it off. This
-   is a property of ADR 0001 section 2.5.2, stated in section 2.10, and it is the residual that the threat model records in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
+   epochs would give no forward secrecy and no exclusion of a revoked device; they would only add state. The per-object
+   key already gives key separation between objects. Confirmed by the decision of 2026-11-03 on history access after a
+   revoke
+   ([threat model section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed)),
+   which replaced an earlier design with history epoch keys and an automatic wipe.
+6. **Revocation does not rotate the history key.** A revoked device kept the seed (ADR 0025 section 10 step 3: "the seed
+   cannot be recalled") and can derive `pigeon.history.v2` as well as v1. Only a new account (a new seed) cuts it off.
+   This is a property of ADR 0001 section 2.5.2, stated in section 2.10, and it is the residual that the threat model
+   records in
+   [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
+   Confirmed by the same decision of 2026-11-03: what a revoke changes is whom an honest node serves (section 2.10, "Who
+   a node serves"), not the key.
 
 ### 2.4 The object id and the nonces
 
@@ -344,12 +354,28 @@ makes no promise to recover objects that exist only under the broken value). Rai
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
-**Who can decrypt and write:** whoever holds the seed. That is every device of the account (each received the seed
-when it was linked, ADR 0025 section 10 step 2), **including a revoked device**, which keeps its copy; and anyone who has the
-written seed. Nothing else: the object key depends on `HistoryKey_k`, which depends only on the seed. A node never
-holds a key (ADR 0001 section 2.7.2 invariant 5). Revoking a device does not cut its history access, and no key rotation can
-(section 2.3 rule 6); only a new account does (ADR 0001 section 2.5.2). Integrity holds against everyone without the seed: a node
-cannot forge, edit, truncate or splice an object; a holder of the seed can of course write valid objects.
+**Who can decrypt and write:** whoever holds the seed. That is every device of the account (each received the seed when
+it was linked, ADR 0025 section 10 step 2), **including a revoked device**, which keeps its copy; and anyone who has the
+written seed. Nothing else: the object key depends on `HistoryKey_k`, which depends only on the seed. A node never holds
+a key (ADR 0001 section 2.7.2 invariant 5). Revoking a device does not cut its ability to decrypt history, and no key
+rotation can (section 2.3 rule 6); only a new account does (ADR 0001 section 2.5.2). Integrity holds against everyone
+without the seed: a node cannot forge, edit, truncate or splice an object; a holder of the seed can of course write
+valid objects.
+
+**Who a node serves (decided 2026-11-03; not built yet).** A node serves, stores and deletes a history object only for a
+request authenticated by a device authentication key that is active in the `DeviceList` of the account that the node
+holds
+([threat model section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed)).
+The rule decides whom an honest node answers; it gives no key and takes none away. It holds only at an honest node that
+holds the list that revokes a key (the window of threat model section 2.6), and a holder of the seed can sign a new list
+that lists a key of its own and so be an active device again, which the account's other devices see as an own-device
+notice (ADR 0027 section 2.4). A new device, linked or recovered from the seed, submits the list that lists it before
+its first history request, so a node that holds an older list does not refuse it (ADR 0025 section 10). The wire form of
+the request, how a node gets the current list, and what a node that holds no list of the account does belong to the
+synchronisation work (F4). That work must make a list submitted before a history request reach the account's other
+devices (the node accepts only a list it finds where the devices fetch lists, or publishes it there): a list given to a
+history node only would serve a seed holder's new key with no own-device notice, and bypass the visible cost above. No
+node stores a history object before that work is built.
 
 **What a swarm node sees** (metadata), from the format itself:
 
@@ -358,11 +384,12 @@ cannot forge, edit, truncate or splice an object; a holder of the seed can of co
 | `format_version`, `cipher_id`, `key_version` | The same for every account on one release; a key version above 1 says the account has been through a rotation |
 | `object_id` | 32 random bytes; it identifies the stored blob but links it to nothing else |
 | The **padded** object length | `padded_plaintext_len = len − 35 − 16·n`. Every plaintext is padded inside itself before sealing (section 2.11), so the node learns the padded size, not the exact one; how much the padded size hides depends on the padding scheme, which is an open spec value (O2). Until it is decided no object is sent to a node |
-| Everything the transport and the storage protocol show | The DHT key (locator) under which the object is stored, when it was written and read, the IP and `PeerId` of the writer and the readers, and whatever the write authorisation reveals. These are decided by the synchronisation work (F4), not here |
+| Everything the transport and the storage protocol show | The DHT key (locator) under which the object is stored, when it was written and read, the IP and `PeerId` of the writer and the readers, and the account the object belongs to: the format carries no account byte, but every read, write and delete is authenticated by a device key of the account's `DeviceList` ("Who a node serves" above), so the serving node learns the account. The wire form is decided by the synchronisation work (F4), not here |
 
-**Not visible:** the plaintext, the kind of payload (it is inside the plaintext), any key, the seed, and the
-`AccountId` (the format carries no account-specific byte; two objects of the same account share nothing in their
-headers except the version bytes everyone shares).
+**Not visible:** the plaintext, the kind of payload (it is inside the plaintext), any key and the seed. The format
+carries no account-specific byte (two objects of the same account share nothing in their headers except the version
+bytes everyone shares), so a copy of an object alone does not name its account; the node that serves it learns the
+account from the access rule (row above).
 
 ### 2.11 Padding (a rule of the format; the scheme is an open decision)
 
@@ -585,7 +612,11 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
   product cap.
 - Recovery reads history with nothing but the seed: every value needed is either derived from it or stored in the
   object.
-- A revoked device keeps reading and writing history until the account is replaced (section 2.10); this is the existing limitation of ADR 0025 section 10 step 3 and ADR 0001 section 2.5.2, not a new one, and the threat model says it as a residual in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
+- A revoked device keeps the ability to decrypt and write valid history objects until the account is replaced (section
+  2.10); this is the existing limitation of ADR 0025 section 10 step 3 and ADR 0001 section 2.5.2, not a new one. An
+  honest node that holds the revoking list refuses the revoked key; to be served again, the holder must sign a new list
+  that lists a key of its own, which the other devices see. The threat model says it as a residual in
+  [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
 
 ## 5. Review checklist of the custom construction
 
@@ -664,11 +695,9 @@ Follow-up work:
 ## 8. What other documents hold of this ADR
 
 The two registry rows `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1`
-in ADR 0001 section 2.3.1, row 22 in ADR 0013 section 3.3 and row V13 in ADR 0012 section 10.2. The threat model section 2 row below is still pending (it waits for the synchronisation design, F4).
-
-**threat model section 2, a row (not applied yet):** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
-padded before sealing; the scheme is an open decision, ADR 0019 §2.11), its version bytes, its storage key, and when and from where it is written and read | The content and its kind, any key, the
-account it belongs to (unless the storage protocol reveals it, ADR 0019 §2.10).
+in ADR 0001 section 2.3.1, row 22 in ADR 0013 section 3.3 and row V13 in ADR 0012 section 10.2. The row "Swarm node
+storing encrypted history" of the threat model claim table
+([section 2.1](../security/threat-model.md#21-network-and-node-attackers)) restates section 2.10.
 
 ## 9. Sources
 

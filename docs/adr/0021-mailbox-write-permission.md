@@ -1660,7 +1660,12 @@ class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 
 - An acknowledgement read in a message of a contact's device ends only the awaiting copy of its id under the session address of
   that device. An acknowledgement that is unknown, repeated, of another address, of a copy that is queued or finished, or that
   arrives after the copy failed changes nothing, and it is never shown or written to the history. A message of the own account
-  that carries one is refused whole.
+  that carries one is refused whole: the kind rule of the core inbox (ADR 0025 section 9.11, "Kind") allows a payload from the
+  own account only as exactly one own-device grant batch, so a message with any other entry is refused with
+  `PayloadEnvelopeError::OwnPayloadNotGrantBatch` before anything is stored, and no copy changes state. Pins:
+  `a_first_message_of_a_sibling_that_carries_an_acknowledgement_is_refused_whole` and
+  `an_established_message_of_a_sibling_that_carries_an_acknowledgement_is_refused_whole`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/own_acknowledgement.rs`).
 
 **Seen message ids (receiver)** (`crates/store/src/seen_messages.rs` and `seen_messages/`, the rules in
 `crates/core/src/seen_messages.rs`, the receive path in `crates/sdk/src/profile/sessions/owed_acks.rs`, the expiry sweep state in `seen_sweep.rs`). A text is shown once, by
@@ -1712,7 +1717,13 @@ original the receiver already opened, or a message request read and not yet acce
   transaction rolls back and the blob is kept. A damaged `w` or `g` is `SeenMessageMalformed` like a damaged entry. A **miss**
   that passes both checks goes on as a normal receive; the entry is added put-if-absent in the
   transaction of the history row, or in a transaction of its own for a payload that has no row (a message of a sender that is not
-  confirmed, a failed history write), so every text that is shown has its id in the set. That insert reads `w` and `g` again with
+  confirmed, a failed history write), so every text that is shown has its id in the set, with one exception: when that write
+  fails after the ratchet step committed (a fault of the local store, such as an I/O error or a full disk, or a clock before
+  1970 at the entry), the text is still shown, with its id unrecorded (`IdState::Unrecorded`), and is not acknowledged, because
+  withholding it would lose a text whose ratchet step is stored. The sender gets no acknowledgement and seals the copy again
+  once after its wait; that seal is a miss, so the text shows once more, at most one more display for each text (one re-seal
+  for each text). No message can cause the failure. Pin: `a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_nobody`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/seen_messages.rs`). That insert reads `w` and `g` again with
   the entry: a copy that a cap eviction of another receiver of the profile covered between the two transactions is a duplicate
   there, not shown and not acknowledged. **Every text that passes every receive check is first stored in the owed form `o`**, from
   the mailbox or from the intro queue, whether its sender is an accepted correspondent or not, and also when the accepted state of

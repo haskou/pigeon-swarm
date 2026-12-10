@@ -229,8 +229,9 @@ pub(in crate::profile) struct ShownBefore {
 impl Received {
     /// What a message of the own account's sibling comes to: the same outcome
     /// as [`Profile::received_holding`] with no grant, because the grant of a
-    /// sibling is the batch of row G5 and a write grant beside it is discarded
-    /// here, not judged.
+    /// sibling is the batch of row G5. The kind rule of the core inbox (ADR 0025
+    /// section 9.11) leaves a sibling's message only that batch, so no write
+    /// grant or acknowledgement arrives here.
     pub(in crate::profile) fn without_grant(
         mut opened: OpenOutcome,
         standing: Option<ConfirmedSender<SpentListFetch>>,

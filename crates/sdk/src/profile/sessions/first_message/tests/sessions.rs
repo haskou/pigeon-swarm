@@ -46,6 +46,7 @@ mod outbox;
 mod outbox_paths;
 mod outbox_resend;
 mod own_account;
+mod own_acknowledgement;
 mod own_adoption;
 mod own_adoption_receive;
 mod own_adoption_rules;

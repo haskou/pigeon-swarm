@@ -11,10 +11,7 @@
 use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::mailbox_vault::MailboxVault as _;
 use crate::profile::environment::ProfileEnvironment;
-use pigeon_core::{
-    outbound::{OutboundConversation, SendingDevice},
-    payload::{OutgoingOwnGrant, OutgoingPayload},
-};
+use pigeon_core::payload::{OutgoingOwnGrant, OutgoingPayload};
 use pigeon_crypto::{
     log_forms::Watched, mailbox_write_key::MailboxWriteKey, mothers, write_grant::WriteGrant,
 };
@@ -29,12 +26,9 @@ use super::{
     revoked_support::*,
     *,
 };
-use crate::{
-    peer::fetch_verified_bundle,
-    profile::{
-        devices::grants::gate::{BeforeKeep, Held, HeldOwnGrant, set_before_own_grant_keep},
-        tests::log_capture::Capture,
-    },
+use crate::profile::{
+    devices::grants::gate::{BeforeKeep, Held, HeldOwnGrant, set_before_own_grant_keep},
+    tests::log_capture::Capture,
 };
 
 /// The mailbox of every grant of these tests: the one of `received_grant` in
@@ -58,43 +52,12 @@ fn grant_in(name: &[u8], version: u64) -> WriteGrant {
 /// sibling that breaks the rule of the keep would send. The send path of the
 /// product writes one honest entry only.
 async fn batch_send(from: &Party, to: &mut Party, entries: &[OutgoingOwnGrant<'_>]) -> Vec<u8> {
-    let keys = from.account.keys().unwrap();
-    let holder = from
-        .profile
-        .own_holder(to.account.device_id())
-        .unwrap()
-        .unwrap();
-    let fetched = fetch_verified_bundle(&mut to.served, &from.account_id(), keys, &holder)
-        .await
-        .unwrap();
-    let mut conversation = OutboundConversation::start_to_device(
-        &from.account,
-        &holder,
-        &fetched.bundle,
-        fetched.one_time_prekey.as_ref(),
-        clock(),
+    let mut conversation = fresh_conversation(from, to).await;
+    seal_payload(
+        from,
+        &mut conversation,
+        &OutgoingPayload::own_grant_batch(entries),
     )
-    .unwrap();
-    let records = from
-        .profile
-        .published_records_crypto(&from.account_id())
-        .unwrap()
-        .unwrap();
-    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    let sending = SendingDevice::new(
-        from.profile.device_key_for_test(),
-        records.device_list_crypto(),
-        identity_doc,
-        device_list,
-    )
-    .unwrap();
-    conversation
-        .seal_from_device(
-            &OutgoingPayload::own_grant_batch(entries),
-            SizeClass::MailboxPut,
-            &sending,
-        )
-        .unwrap()
 }
 
 /// The entry that names `from` honestly.

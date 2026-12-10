@@ -9,6 +9,8 @@
   primitive: ML-DSA-87 through `ml-dsa` `=0.1.1` (ADR 0012 section 10.7) and `XEdDSA` through libsignal, both as they
   are used today.
 - Date: 2026-12-10
+- Amended 2026-12-10: section 4.3 adds the two-stage verifier, and [ADR 0035](0035-history-synchronisation.md) uses it for
+  the node side of the history synchronisation. No value changes.
 - Spec: the device authentication key is section 3.2 of the design, the first message and CB1 are [ADR 0011 sections
   2.6.2 to 2.6.5](0011-identity-signing-domains.md#262-the-senders-records-in-the-first-message), the dual signatures
   are [ADR 0012 section 10.6](0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2). This ADR decides
@@ -351,6 +353,12 @@ or PQ-only path, and a forged `XEdDSA` signature never costs the ML-DSA verifica
 carrier's one refusal. The work of stage 1 does not depend on the list; a carrier that fetches the list between the
 stages states what that time shows (ADR 0035 residual R15).
 
+Stage 2 has one more holder type, for the client's history cut only
+([ADR 0035 rule (d) item 14](0035-history-synchronisation.md#24-rule-d-root-rollback-and-merge)): the entry of a
+revoked key in a verified list, made only by the verified-list code as `RemoteDevice` is, and a distinct type, so no
+path that authorises (a node, CB1) can take it. It proves that the revoked key signed; it never authorises, and stage
+2 with it gives a result of its own type, which no authorising path takes.
+
 ### 4.4 The two forms of `ReadIntro`, and the equal work of the intro paths
 
 One request, `ReadIntro`, reads two kinds of queue (ADR 0021 section 2.7.1): a custodian queue, owned by the active
@@ -512,7 +520,8 @@ one floor row of about 80 bytes per entry of the join, 640 x 80 = 51 200.
 ```
 
 The per-account worst case of that section moves from "below 1 MiB" to **below 2 MiB**. The stored join of ADR 0014
-section 2.4 (layout `0x02`) keeps the hash of each entry too, and is counted by the `DeviceList` term. No per-identity
+section 2.4 keeps the hash of each entry too, under its next format `0x03` (section 3.4; the built format `0x02`
+carries no hash), and is counted by the `DeviceList` term. No per-identity
 space limit exists yet and none is added here.
 
 ## 7. Review checklist of a custom construction
@@ -525,7 +534,9 @@ space limit exists yet and none is added here.
   limit and its wait queue (ADR 0014 section 2.5.2), the intro ticket and rate limits (ADR 0021 section 2.7.1), the
   per-account floors. A request grows by 7 243 bytes, within the existing 64 KiB message cap. At the responder of CB1
   the extra work comes after the decryption and the record checks it already paid (ADR 0011 section 2.6.3, "DoS cost
-  before rejection"). LOW, accepted.
+  before rejection"). LOW, accepted. In the two-stage form of section 4.3 a sender with keys of its own passes stage 1
+  and costs both signatures and the hash before stage 2 compares them with the holder; its bound is the challenge it
+  must redeem first and the fetch limits of [ADR 0035 §2.7.3 and residual R13](0035-history-synchronisation.md#273-order-of-checks).
 - **Bypass paths.** Every carrier of a device proof calls the one function of section 4.3. A `PreKeySignalMessage` goes
   through `bind` and so through it (ADR 0011 "Decrypt-then-bind", step 5); a bundle goes through the node's publish
   check and the sender's fetch check; the intro proofs and the batch go through the node's checks of ADR 0021 section
@@ -677,7 +688,7 @@ The build of milestone M2.6a changes the frame with these answers; the history r
 | Document | Edit |
 |---|---|
 | ADR 0001 section 2.3.1 | new rows: `pigeon.device-pq-key-hash.v1` (28, hash prefix), `pigeon.random.device-pq-key.v1` (30, HKDF info), `pigeon.random.device-pq-key-nonce.v1` (36, HKDF info), `pigeon.store.device-pq-key.v1` (29, AEAD associated data); six new signing domains (`pigeon.device-list.v3`, `pigeon.device-bundle.v2`, `pigeon.prekey-batch.v2`, `pigeon.session-binding.v2`, `pigeon.intro-read.v2`, `pigeon.intro-confirm.v2`) with five old strings marked retired (`pigeon.device-list.v2`, `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1`, `pigeon.session-binding.v1`, `pigeon.intro-confirm.v1`) and `pigeon.intro-read.v1` kept for the temporary device key of a linking invitation only, until the linking work of milestone M2.6b changes that proof (section 4.4); closest pairs: each new `.v2` or `.v3` differs from its old neighbour at its last byte (bytes 20, 22, 21, 24, 19 and 22, in the order of the list), and `pigeon.device-pq-key-hash.v1` from `pigeon.device-list.v2` at byte 14 |
-| ADR 0011 | the `DeviceList` row of section 2.2 and "Fields and caps" (entry 86 bytes, cap 640, fixed part 9 459, bound 64 499; the `DeviceList` `format` 3, section 3.1); merge list points 1, 3, 5 (the pairs keep the hash, store format 6, section 3.4), 6.2, 6.3 and 6.6 (hash, conflict, counts, the 640-entry cap); "The records in the first message" (frame version 0x02, sizes of section 6.3, the seal-only form of section 4.2); CB1 "What it does not give" (post-quantum authentication) |
+| ADR 0011 | the `DeviceList` row of section 2.2 and "Fields and caps" (entry 86 bytes, cap 640, fixed part 9 459, bound 64 499; the `DeviceList` `format` 3, section 3.1); merge list points 1, 3, 5 (the pairs keep the hash, store format 6, section 3.4), 6.2, 6.3 and 6.6 (hash, conflict, counts, the 640-entry cap), 7.1 (the hash among the entry fields) and 7.7 (the node's stored join under format `0x03` and the contact store format 6, section 3.4); "The records in the first message" (frame version 0x02, sizes of section 6.3, the seal-only form of section 4.2); CB1 "What it does not give" (post-quantum authentication) |
 | ADR 0012 | R3 and R17 closers; section 10.2 rows V5 (`DeviceList` format 3), V6 (the device-key domains and their second signature) and V15 (frame version 2, floor and newest 2), and rows for the key and the hash; section 2.8, the bullets "Device authentication keys stay `XEdDSA`" and "What it does not give"; section 10.6, "Which records" and "Not given", and its sizes |
 | ADR 0013 | rows 41 (ξ, hedged, as row 9) and 42 (the nonce of the sealed device PQ key); row 21 names both PQ keys; the shared context helper covers ten domains; the row numbers are reserved in the inventory of [ADR 0013 section 3.3](0013-randomness.md#33-inventory-every-random-value-with-a-security-role) |
 | ADR 0014 | section 2.6.1 (bundle fields, domains, the batch), section 2.8.1 (the caps of section 6.1; per account below 2 MiB), section 2.4 (the stored join keeps the hash per entry under format `0x03`; a list that carries a held key under another hash is `CONFLICT` and teaches the revocation, section 3.4; the 640-entry cap of the join and of its stale step) |

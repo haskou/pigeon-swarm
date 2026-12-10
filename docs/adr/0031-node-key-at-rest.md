@@ -124,7 +124,7 @@ rule file carries the fourth.
 | Node guide, "Ports and addresses" | The peer id is kept across restarts; the paragraph about a new peer id at every start goes. |
 | Node guide, "The data directory" and the settings table | "The data directory" states the seal, the rule to back the key file up apart from `/data` and where to keep it (written 2026-12-10). The settings table follows with the build: the operator key file setting (a path only) and the host command that makes the file. |
 | ADR 0013 rows 11, 12, 18 and section 3.4 | Rows 37 to 40 of section 6.2 are added; row 11 becomes per network (the node secret and `NHK` are one per network, section 2); row 12 uses the `NHK` of the network the request arrived on; row 18 no longer lists the node identity as drawn inside libp2p; section 3.4 no longer lists the node's first identity as unhedged. |
-| Threat model 2.8, 3.1 and 2.12 | The 2.8 paragraph, the section 3 entry and the change-log row are written (2026-12-10); the rows of section 7 for 3.1 and 2.12, in the form of 2.12, follow with the build. |
+| Threat model 2.8, 3.1 and 2.12 | The 2.8 paragraph, the section 3 entry and the change-log row are written (2026-12-10); R7 of section 7 is the item [threat model 2.12, "Node keys stay classical"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals) (written 2026-12-10, with ADR 0012 section 8, R18); the row of section 7 for 3.1, in the form of 2.12, follows with the build. |
 | `e2e/README.md`, "Node configuration" | The identity is no longer random at every start; the one-mount check becomes two mounts (section 5.7). |
 
 ## 5. Requirements on the implementation

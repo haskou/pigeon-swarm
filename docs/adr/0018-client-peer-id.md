@@ -288,7 +288,7 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 | O3 | Guard with a negative control in `tools/guards`: no `with_existing_identity`, `ed25519_from_bytes`, `Keypair::from_protobuf_encoding` or file/keystore write of a libp2p key in `sdk`, `cli`, `sdk-node` and `apps/client`. Planned for milestone M2.2. |
 | O4 | Test: the client swarm's behaviour set is `request_response` only (no Identify, no Kademlia server), so 3.3 cannot regress silently. Planned for milestone M2.2. |
 | O5 | Challenge fair share keyed by source prefix instead of `PeerId` (section 5), with a test where one prefix with many `PeerId`s cannot hold more than its share, and a test that a thief on the same prefix still cannot redeem another peer's challenge: the redemption binding stays on the `PeerId`. Planned for milestone M2.1. |
-| O6 | Fold the rule into ADR 0015: close its O4 by reference to this ADR, which is accepted (2026-12-10). The row of ADR 0015 is edited with its next amendment (milestone M2.0c). |
+| O6 | **Closed (2026-12-10).** ADR 0015 O4 is closed by reference to section 11 of this ADR, which is accepted. |
 | O7 | Confirm in the browser end-to-end test of the WebRTC-direct transport that the page presents a fresh `PeerId` per dial over WebRTC-direct and that the page does not persist the key (IndexedDB). Planned with the web client (milestone M4). |
 | O8 | Node test: a connection from a `PeerId` that is in no membership log is accepted on the client endpoint of a private-network node and refused on the node-to-node endpoint, so the membership gate of private networks cannot spread to clients by accident. Planned for the membership gate (milestone M3); the part that needs no membership log, for milestone M2.2. |
 

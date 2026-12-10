@@ -468,7 +468,7 @@ the set of objects of full mode (members reconcile it) and can show "known objec
 
 | Class | After total loss | Recovery |
 | --- | --- | --- |
-| Message in flight | The sender shows "not delivered" | The outbox keeps the ciphertext until the encrypted acknowledgement; the **same ciphertext** is resent, with no new ratchet step |
+| Message in flight | The sender shows "not delivered" | ADR 0021 section 2.6.2 governs. While no node took the copy, the outbox sends the **same sealed bytes** again. After every holder of a copy a node took is lost, the only recovery is **one re-seal**: the same message id and history index, a new ratchet step and a new blob (once a node took the copy the outbox keeps no blob, only the awaiting record, and a copy the receiver already opened would be a replay it refuses). A second loss ends the text as `Failed(Unacknowledged)` or `Failed(Unanswered)`, shown to the user and never silent; there is no other resend path |
 | Mailbox registration | The recipient cannot read | A device registers again with the same key; what a registration after total loss means under "first writer wins" is the open point O2 |
 | `IdentityDoc`, `DeviceList`, `Profile` | Absent | Any client republishes them [S, 4.7 item 1] |
 | Static bundle, one-time prekeys | Absent | The device republishes; a lost pool gives a bundle without a one-time prekey, which PQXDH accepts [S, 4.5] |
@@ -526,11 +526,12 @@ start at F30, and F29 to F31 are taken. Proposed titles, to be registered with t
 - **F22b**: "Every holder of an object is lost: clients detect it and recover what they hold".
 
 **Where it is built.** The building work is planned per milestone: the declaration record, the placement function
-with its correction pass and vectors, and both carriers of the declaration in M2.5b; the challenge, repair, the surplus
-copies of O1 and the recovery path of F22b (outbox resend, republish, register again) in M2.6b; `ObjectUnavailable`,
+with its correction pass and vectors, and both carriers of the declaration in M2.5b; the challenge, repair and the surplus
+copies of O1 in M2.6b; the recovery path of F22b (typed unavailable, re-seal, register again, history re-seed under a new id) after
+the history writer, with the history synchronisation, in M2.10; O2 is decided before the mailbox renewal and re-register work
+of M2.7 is built; `ObjectUnavailable`,
 the copies histogram and the shortfall in bytes with the data plane in M2.3b, which also gets `Have` and the challenge
-request; the redirect markers, their reserve and the warnings with the quota work in M2.7; O2 with the replication of
-mailbox registrations in M2.5a.
+request; the redirect markers, their reserve and the warnings with the quota work in M2.7.
 
 **Order.** This ADR, then the capacity fields of the envelope (before blob version 1 ships), then the placement and
 declaration work, then the quota work and the error type with the data plane, then repair after placement, then the
@@ -779,8 +780,8 @@ node that no member can reach cannot hold data for the network.
 
 - **O1. Surplus copies after a false repair trigger.** A returning node makes some repaired copies unneeded. Nothing
   is deleted silently; the rule that releases them is not decided here. Closing: the repair work, M2.6b.
-- **O2. What a mailbox re-registration after total loss means** under "first writer wins". It is a question for the
-  mailbox-registration replication work, M2.5a, with a security review.
+- **O2. What a mailbox re-registration after total loss means** under "first writer wins". Closing: the mailbox
+  renewal and re-register work, M2.7, with a security review.
 - **O3. The manifest format and the block size** are not decided here; blocks are BLAKE3 under a signed manifest
   (section 1). Rule (c) assumes only a whole block of the configured size. Closing: the data-plane work, M2.3b.
 - **O4. The open rows of section 3:** NV 9 and NV 18 (M2.5b), NV 11 (the round cadence), NV 12, NV 19 and NV 21

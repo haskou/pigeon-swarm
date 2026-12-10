@@ -85,11 +85,12 @@ proof   = version || nonce                                               (9 byte
 - **Is the ML-DSA-87 node key bound by the proof or by the dual node signature?** By the dual node signature, not by the
   proof. The proof prices the creation of an identity, and the identity of a node on the public network is its Ed25519
   `PeerId`; a post-quantum key joins that identity through a signature of the identity key and through the node PQ key
-  hash that the dual node signature carries (ADR 0012 section 2.8; its node-key rows are built by the M3 work). Binding
-  the PQ key into the puzzle would add nothing to the cost of minting a `PeerId` and would force a new proof, and a new
-  `PeerId`, whenever the PQ key changes. What neither the proof nor a PQ key stops is a quantum attacker who derives the
+  hash that the dual node signature carries (the dual-signature rule of ADR 0012 section 2.8; the node-key rows are
+  ADR 0012 section 1.3, row "Node keys", and section 8, R18, closed by the M3 work). Binding the PQ key into the puzzle
+  would add nothing to the cost of minting a `PeerId` and would force a new proof, and a new `PeerId`, whenever the PQ
+  key changes. What neither the proof nor a PQ key stops is a quantum attacker who derives the
   Ed25519 secret key of an existing node from its public key and reuses that node's public proof: that is the
-  impersonation residual of threat model 2.12 for node keys, closed by the dual signature of M3.
+  impersonation residual of [threat model 2.12, "Node keys stay classical"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals), closed by the dual signature of M3.
 
 ### 2.2 (b) The hash, the crate that runs it, the crate that calls it
 
@@ -416,7 +417,7 @@ Each has the form of threat model section 2.12: the attacker, the bound today an
 - *Bound today:* at most the square root of the classical attempts per identity (section 2.1); the cost of one
   reversible SHA-256 evaluation on such a machine is not estimated here.
 - *Closes it:* raising the difficulty (a floor raise); the impersonation of an existing node by a quantum attacker is
-  the node-key residual of threat model 2.12, closed by the dual node signature of milestone M3.
+  the node-key residual of [threat model 2.12, "Node keys stay classical"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals) (ADR 0012 section 8, R18), closed by the dual node signature of milestone M3.
 
 ## 5. Values
 

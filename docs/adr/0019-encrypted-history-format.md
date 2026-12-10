@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Accepted** (2026-12-05; proposed 2026-10-24). **Custom construction** (threat model section 3; a custom
-  construction is always flagged for review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
+- Status: **Accepted** (2026-12-05; its amendments of 2026-12-10 Accepted on 2026-12-10; proposed 2026-10-24).
+  **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
+  standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
   item and is recorded there. Format version 1 is built in `crates/crypto/src/history` (header,
@@ -17,6 +18,9 @@
   serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
 - Amended 2026-12-10: section 2.11 decides the padding scheme, the bucket values and the maximum history object size
   (O1, O2); sections 1, 2.7, 2.10, 2.12, 4, 5 and 7 follow it.
+- Amended 2026-12-10: the two amendments above passed an independent security review of the final text: the
+  checklist of section 5 walked on the padding scheme of section 2.11 and the access rule of section 2.10, with no
+  finding; O1 and O2 are decided in section 2.11 and O3 is closed by reference (section 7).
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -28,9 +32,10 @@
   libsignal's `signal_crypto`); ADR 0012 section 10.1 (AG1 to AG9), section 10.2 (rows V1 and V13), section 10.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
-- Where the values are: **the values of this page are in this ADR.** Three are also held elsewhere: the two registry
-  rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section 3.3) and row V13 (ADR 0012
-  section 10.2). Format version 1 is implemented in `crates/crypto/src/history`.
+- Where the values are: **the values of sections 2 and 3 are in this ADR and in its vector file, and there is no
+  design section that holds them.** Other documents cite them and do not define them. These entries repeat a part of
+  them: the two registry rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section
+  3.3) and row V13 (ADR 0012 section 10.2). Format version 1 is implemented in `crates/crypto/src/history`.
 - Non-goals: the history synchronisation protocol (where objects live in the DHT, how a device lists them, deletion,
   the payload schema).
 
@@ -799,7 +804,7 @@ fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
 
 ## 7. Open points and follow-ups
 
-Open points (O1 and O2 are decided in section 2.11; O3 is closed by reference to [ADR 0035](0035-history-synchronisation.md)):
+Open points (O1 and O2 are decided in section 2.11; O3 is closed by reference to [ADR 0035](0035-history-synchronisation.md); O4 is answered):
 
 - **O1. Product cap on the plaintext of one history object.** Decided 2026-12-10 (section 2.11): 1 048 285 bytes of
   padded plaintext, so `max_object_len` is 1 048 576 bytes. The format takes it as a required, validated configuration
@@ -813,6 +818,9 @@ Open points (O1 and O2 are decided in section 2.11; O3 is closed by reference to
   0035](0035-history-synchronisation.md) rule (d) puts a monotonic counter inside the root's plaintext, ratchets it per
   device, says which of two roots with one counter is in force, and bounds the trust-on-first-use gap of a device with no
   earlier state (as ADR 0012 section 10.1 AG6 asks).
+- **O4. Where the values of this format live.** Answered: in this ADR. The values of sections 2 and 3 stay here, with
+  their section numbers, and no design section copies them. The values of ADR 0035 are not built yet, so they stay in the
+  design text of the unbuilt parts; they move into a Values section of ADR 0035 when milestone M2.10 builds them.
 
 Follow-up work:
 
@@ -820,7 +828,7 @@ Follow-up work:
 |---|---|---|
 | F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
-| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Written, both parts, in [ADR 0035](0035-history-synchronisation.md) (Proposed; build in milestone M2.10). Part A, the object level: locators, references, the payload schema, the root counter, rewrite and loss ([sections 2.1 to 2.6](0035-history-synchronisation.md#2-decision)). Part B, the node side: the authorisation of list, read, write and delete, the `DeviceList` source, stored proofs, the wire and its protocol, deletion and the seal paths ([section 2.7](0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side)) |
+| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Written, both parts, in [ADR 0035](0035-history-synchronisation.md) (Accepted on 2026-12-10; build in milestone M2.10). Part A, the object level: locators, references, the payload schema, the root counter, rewrite and loss ([sections 2.1 to 2.6](0035-history-synchronisation.md#2-decision)). Part B, the node side: the authorisation of list, read, write and delete, the `DeviceList` source, stored proofs, the wire and its protocol, deletion and the seal paths ([section 2.7](0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side)) |
 
 ## 8. What other documents hold of this ADR
 

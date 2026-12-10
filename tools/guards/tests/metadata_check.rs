@@ -89,32 +89,44 @@ fn run_case(case: &Case) {
             Edit::Write(file, text) => tree.write(file, text),
         };
     }
-    let run = tree.metadata_check(case.args);
+    let total = if case.total == 0 {
+        case.found.len()
+    } else {
+        case.total
+    };
+    assert_answer(case.name, &tree, case.args, case.code, case.found, total);
+}
+
+/// The metadata check of `tree` answers `code`, names each of `found` and, for a failing run,
+/// exactly `total` violations.
+fn assert_answer(
+    name: &str,
+    tree: &Tree,
+    args: &[&str],
+    code: i32,
+    found: &[impl AsRef<str>],
+    total: usize,
+) {
+    let run = tree.metadata_check(args);
     let text = run
         .text()
         .replace(&tree.root.display().to_string(), "<tree>");
-    let name = case.name;
-    assert_eq!(run.code, case.code, "{name}:\n{text}");
-    for needle in case.found {
+    assert_eq!(run.code, code, "{name}:\n{text}");
+    for needle in found.iter().map(AsRef::as_ref) {
         // A needle that starts with `[` is a whole finding (rule tag first); any other is a bare
         // fragment of one (the count of findings below still has to match).
         assert!(
             text.contains(&format!("metadata check: {needle}"))
-                || ((case.code != 1 || !needle.starts_with('[')) && text.contains(needle)),
+                || ((code != 1 || !needle.starts_with('[')) && text.contains(needle)),
             "{name}: missing `{needle}` in:\n{text}"
         );
     }
-    match case.code {
+    match code {
         0 => assert!(text.contains("metadata check: OK"), "{name}:\n{text}"),
         1 => {
-            let expected = if case.total == 0 {
-                case.found.len()
-            } else {
-                case.total
-            };
             assert_eq!(
                 violation_lines(&run.stderr).len(),
-                expected,
+                total,
                 "{name}: the violations are not exactly the ones named:\n{text}"
             );
         }
@@ -345,6 +357,121 @@ fn the_dev_only_edges_of_adr_0004_section_9_hold() {
     ]);
 }
 
+// ---- the leaves test-support (ADR 0004 section 9) and crypto-base (section 3) ---------------
+
+/// The manifests of the planted `pigeon-test-support` and `pigeon-crypto-base`: members with no
+/// dependency.
+const TEST_SUPPORT: &str = "[package]\nname = \"pigeon-test-support\"\nversion = \"0.0.0\"\n\
+    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+const CRYPTO_BASE: &str = "[package]\nname = \"pigeon-crypto-base\"\nversion = \"0.0.0\"\n\
+    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+
+/// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
+/// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
+/// answers `code` and names `found` (for code 1, exactly those violations).
+fn check_leaf(
+    leaf: &str,
+    extra: &str,
+    edges: &[(&str, &str)],
+    code: i32,
+    found: &[impl AsRef<str>],
+) {
+    let tree = Tree::fixture("pass");
+    let to = format!("\"apps/client\",\n    \"crates/{leaf}\",\n]");
+    tree.replace("Cargo.toml", "\"apps/client\",\n]", &to);
+    tree.write(&format!("crates/{leaf}/src/lib.rs"), "");
+    let manifest = TEST_SUPPORT.replace("test-support", leaf) + extra;
+    tree.write(&format!("crates/{leaf}/Cargo.toml"), &manifest);
+    let path = tree.path(&format!("crates/{leaf}")).display().to_string();
+    for (member, table) in edges {
+        tree.append(
+            &format!("{member}/Cargo.toml"),
+            &format!("[{table}.pigeon-{leaf}]\npath = {path:?}"),
+        );
+    }
+    assert_answer(leaf, &tree, &[], code, found, found.len());
+}
+
+#[test]
+fn a_dev_edge_to_test_support_with_no_feature_passes_from_each_consumer() {
+    let consumers = ["cli", "core", "platform", "sdk", "store", "libp2p-client"];
+    let edges = consumers.map(|name| (format!("crates/{name}"), "dev-dependencies"));
+    let edges = edges.each_ref().map(|(m, t)| (m.as_str(), *t));
+    check_leaf("test-support", "", &edges, 0, &["OK - 16 members"]);
+}
+
+#[test]
+fn a_normal_edge_to_test_support_fails_from_every_member() {
+    let manifest = std::fs::read_to_string(crate_dir().join("fixtures/pass/Cargo.toml")).unwrap();
+    let members: Vec<&str> = manifest
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\","))
+        .collect();
+    assert_eq!(
+        members.len(),
+        15,
+        "the members of fixtures/pass:\n{manifest}"
+    );
+    let refused: Vec<String> = members
+        .iter()
+        .map(|member| {
+            let name = member.rsplit('/').next().unwrap();
+            format!("[direction] pigeon-{name}: depends on pigeon-test-support (normal")
+        })
+        .collect();
+    let edges: Vec<(&str, &str)> = members
+        .iter()
+        .map(|member| (*member, "dependencies"))
+        .collect();
+    check_leaf("test-support", "", &edges, 1, &refused);
+}
+
+#[test]
+fn a_build_a_target_specific_or_an_unlisted_dev_edge_to_test_support_fails() {
+    let edges = [
+        ("crates/sdk", "build-dependencies"),
+        ("crates/store", "target.'cfg(unix)'.dev-dependencies"),
+        ("crates/crypto", "dev-dependencies"),
+        ("crates/node", "dev-dependencies"),
+    ];
+    let refused = [
+        "[direction] pigeon-sdk: depends on pigeon-test-support (build, features []): ADR 0004 section 9",
+        "[direction] pigeon-store: depends on pigeon-test-support (dev, features []): ADR 0004 section 9",
+        "[platform-cfg] pigeon-store: Cargo.toml: target-specific dependency pigeon-test-support (dev)",
+        "[direction] pigeon-crypto: depends on pigeon-test-support (dev), against spec 2.2",
+        "[direction] pigeon-node: depends on pigeon-test-support (dev), against spec 2.2",
+    ];
+    check_leaf("test-support", "", &edges, 1, &refused);
+}
+
+#[test]
+fn the_test_support_and_crypto_base_leaves_name_no_cryptographic_library() {
+    let signal = "libsignal-protocol = { git = \"https://github.com/signalapp/libsignal\", tag = \"v0.0.0\" }";
+    let manifest =
+        format!("\n[dependencies]\n{signal}\n[dev-dependencies]\n{signal}\nsha2 = \"0.10\"");
+    for leaf in ["test-support", "crypto-base"] {
+        let refused = [
+            "libsignal-protocol (normal)",
+            "libsignal-protocol (dev)",
+            "sha2 (dev)",
+        ];
+        let refused = refused
+            .map(|dep| format!("[crypto] pigeon-{leaf}: depends on cryptographic library {dep}"));
+        check_leaf(leaf, &manifest, &[], 1, &refused);
+    }
+}
+
+#[test]
+fn only_crypto_depends_on_the_crypto_base_leaf() {
+    let edges = [
+        ("crates/crypto", "dependencies"),
+        ("crates/core", "dependencies"),
+    ];
+    let refused =
+        ["[direction] pigeon-core: depends on pigeon-crypto-base (normal), against spec 2.2"];
+    check_leaf("crypto-base", "", &edges, 1, &refused);
+}
+
 #[test]
 fn every_added_edge_is_declared_by_its_fixture_as_a_normal_dependency() {
     // Negative control: take the edge out of the table and the check must fire on that fixture, so
@@ -408,13 +535,24 @@ fn membership_must_match_the_graph() {
         case(
             "every crate of spec 2.1 is a member",
             "pass",
-            &[HARMLESS_CONFIG],
+            &[
+                HARMLESS_CONFIG,
+                Edit::Write("crates/test-support/Cargo.toml", TEST_SUPPORT),
+                Edit::Write("crates/test-support/src/lib.rs", ""),
+                Edit::Write("crates/crypto-base/Cargo.toml", CRYPTO_BASE),
+                Edit::Write("crates/crypto-base/src/lib.rs", ""),
+                Edit::Replace(
+                    ROOT,
+                    "    \"apps/client\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n]",
+                ),
+            ],
             0,
-            &["15 members"],
+            &["17 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the fifteen",
+            "bad-platform-cfg has four of the seventeen",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -425,7 +563,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(13),
+        .total(15),
         case(
             "a member with no row in the table",
             "pass",
@@ -451,7 +589,8 @@ fn membership_must_match_the_graph() {
             1,
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
-        .args(&["--require-all-members"]),
+        .args(&["--require-all-members"])
+        .total(3),
     ]);
 }
 

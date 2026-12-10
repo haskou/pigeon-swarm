@@ -117,7 +117,7 @@ fn every_entry(directory: &Path) -> Vec<String> {
 fn a_creation_through_a_linked_directory_ends_at_the_canonical_database() {
     let directory = tempfile::tempdir().unwrap();
     let real = directory.path().join("real");
-    test_files::create_dir(&real).unwrap();
+    files::create_dir(&real).unwrap();
     let link = directory.path().join("link");
     if !test_files::link_directory("real", &link) {
         return;

@@ -112,7 +112,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     let sender = account_with_one_device();
     let folder = tempfile::tempdir().unwrap();
     let card_file = folder.path().join("approver.card");
-    crate::test_files::write(&card_file, card_of(&approver).encode()).unwrap();
+    pigeon_test_support::files::write(&card_file, card_of(&approver).encode()).unwrap();
     let profile = reopen(&approver.first_profile, PASSWORD.as_bytes());
     let sending = SendArgs {
         profile: ProfileArgs {

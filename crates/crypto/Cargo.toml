@@ -27,8 +27,9 @@ lint-negative-controls = ["argon2/alloc", "argon2/simple"]
 # linking bundle at a chosen registration id. A product build must
 # never compile it, so enable it from `[dev-dependencies]` or a test command
 # line only; `tools/guards` reports a product edge that enables it
-# (`crypto-test-support`).
-test-support = []
+# (`crypto-test-support`). It also turns on the operation counts of
+# `pigeon-crypto-base` (`work_count`), which nothing else enables.
+test-support = ["pigeon-crypto-base/test-support"]
 
 [[example]]
 name = "forbidden_calls"
@@ -107,6 +108,9 @@ ml-dsa = { workspace = true }
 # implementation (`hash2curve` alone has no `hash_from_bytes`), and no `ecdh`
 # feature: the hardware does the ECDH.
 p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
+# The heap block of the secret types, `DeviceId` and `ACCOUNT_ID_LEN`, in the
+# crate below this one that names no cryptographic library (ADR 0004 section 3).
+pigeon-crypto-base = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 # Wire form and canonical signed bytes of the identity records that

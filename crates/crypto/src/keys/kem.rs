@@ -3,13 +3,13 @@
 //! section 4 card PQ-15, ADR 0014 section 2.2).
 
 use libsignal_protocol::kem;
+use pigeon_crypto_base::secret::Secret;
 use pigeon_proto::directory::limits::ML_KEM_1024_KEY_TYPE;
 use subtle::ConstantTimeEq as _;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
 use crate::random::AbortingRng;
-use crate::secret::Secret;
 
 /// Serialized ML-KEM-1024 public key: one type byte plus 1568 key bytes.
 pub(crate) const KEM_PUBLIC_KEY_LEN: usize = 1569;

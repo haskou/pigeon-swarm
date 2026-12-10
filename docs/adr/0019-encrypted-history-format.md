@@ -306,7 +306,7 @@ The whole padded plaintext is needed before step 2 (section 2.4), so the writer 
 Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
 secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Neither key is held in
 locked memory yet: the locked-allocation port of ADR 0001 section 2.7.1 rule 11 is not built yet
-(`crates/crypto/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
+(`crates/crypto-base/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
 
 ### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 
@@ -354,8 +354,9 @@ makes no promise to recover objects that exist only under the broken value). Rai
    the type itself, which holds a `core::convert::Infallible` field in every build except `cfg(test)`, so no value of it
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
-   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/it/history_padded.rs`
-   until a check derives it from the manifest tags (not built yet).
+   reads source text; only the manifest rule that `test-support` forwards only to `pigeon-crypto-base/test-support`,
+   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, stays in
+   `tests/it/history_padded.rs` until a check derives it from the manifest tags (not built yet).
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
@@ -810,7 +811,7 @@ Follow-up work:
 
 | # | Title | State |
 |---|---|---|
-| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
+| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
 | F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
 

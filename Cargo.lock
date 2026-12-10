@@ -3072,6 +3072,7 @@ dependencies = [
  "pigeon-libp2p-client",
  "pigeon-platform",
  "pigeon-sdk",
+ "pigeon-test-support",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3117,6 +3118,7 @@ dependencies = [
  "ml-dsa",
  "p256",
  "pigeon-crypto",
+ "pigeon-crypto-base",
  "pigeon-platform",
  "pigeon-proto",
  "proptest",
@@ -3135,6 +3137,14 @@ dependencies = [
  "trybuild",
  "unicode-normalization",
  "wasm-bindgen-test",
+ "zeroize",
+]
+
+[[package]]
+name = "pigeon-crypto-base"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
  "zeroize",
 ]
 
@@ -3159,6 +3169,7 @@ dependencies = [
  "pigeon-proto",
  "pigeon-sdk",
  "pigeon-store",
+ "pigeon-test-support",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3217,6 +3228,7 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "nix",
+ "pigeon-test-support",
  "pigeon-win32",
  "rustix 1.1.6",
  "seccompiler",
@@ -3251,6 +3263,7 @@ dependencies = [
  "pigeon-proto",
  "pigeon-sdk",
  "pigeon-store",
+ "pigeon-test-support",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -3272,6 +3285,7 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-test-support",
  "proptest",
  "rusqlite",
  "tempfile",
@@ -3279,6 +3293,10 @@ dependencies = [
  "trybuild",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-test-support"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-win32"

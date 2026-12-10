@@ -617,6 +617,7 @@ allow = [
     { name = "pigeon-client" },
     { name = "pigeon-core" },
     { name = "pigeon-crypto" },
+    { name = "pigeon-crypto-base" },
     { name = "pigeon-image" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
@@ -627,6 +628,7 @@ allow = [
     { name = "pigeon-sdk" },
     { name = "pigeon-sdk-node" },
     { name = "pigeon-store" },
+    { name = "pigeon-test-support" },
     { name = "pigeon-win32" },
     { name = "yamux" },
 ]

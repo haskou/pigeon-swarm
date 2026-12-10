@@ -246,7 +246,7 @@ fn refuse_every_new_thread() {
 #[test]
 fn a_thread_the_os_refuses_is_temporary_and_never_a_panic() {
     if std::env::var_os(THREAD_LIMIT_CHILD).is_none() {
-        let output = crate::test_files::command(std::env::current_exe().expect("the test binary"))
+        let output = pigeon_test_support::files::command(std::env::current_exe().expect("the test binary"))
             .args([
                 "--exact",
                 "keystore::secret_service::pure_tests::a_thread_the_os_refuses_is_temporary_and_never_a_panic",

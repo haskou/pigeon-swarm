@@ -29,7 +29,7 @@ fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
     let recipient = account_with_one_device();
     let folder = tempfile::tempdir().unwrap();
     let card_file = folder.path().join("recipient.card");
-    crate::test_files::write(&card_file, card_of(&recipient).encode()).unwrap();
+    pigeon_test_support::files::write(&card_file, card_of(&recipient).encode()).unwrap();
     let sending = SendArgs {
         profile: ProfileArgs {
             profile: sender.first_profile.clone(),

@@ -228,7 +228,7 @@ fn every_tampered_page_fails_the_read(rows: usize, value_len: usize) {
     // Opens `bytes` as the database of the profile and reads every row.
     let read_all = |bytes: &[u8]| -> Result<Vec<Vec<u8>>, StoreError> {
         let copy = directory.path().join("copy.db");
-        crate::test_files::write(&copy, bytes).unwrap();
+        pigeon_test_support::files::write(&copy, bytes).unwrap();
         let database = Database::open(&copy, &key)?;
         database
             .names_with_prefix("row-")?

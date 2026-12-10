@@ -12,6 +12,7 @@ use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 pub(super) use crate::test_seed::device_id as device;
+use pigeon_test_support::files;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -603,8 +604,8 @@ fn a_seed_of_another_account_is_refused_and_nothing_is_written() {
 fn a_profile_at_the_path_is_refused_and_left_alone() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    test_files::write(&database, b"the database of someone else").unwrap();
-    test_files::write(key_file_path(&database), b"their key file").unwrap();
+    files::write(&database, b"the database of someone else").unwrap();
+    files::write(key_file_path(&database), b"their key file").unwrap();
     let drafted = drafted();
 
     let result = activate(&drafted, &database);
@@ -627,7 +628,7 @@ fn a_profile_at_the_path_is_refused_and_left_alone() {
 fn an_activation_through_a_linked_directory_ends_at_the_canonical_database() {
     let directory = tempfile::tempdir().unwrap();
     let real = directory.path().join("real");
-    test_files::create_dir(&real).unwrap();
+    files::create_dir(&real).unwrap();
     let link = directory.path().join("link");
     if !test_files::link_directory("real", &link) {
         return;

@@ -13,7 +13,7 @@ use std::path::Path;
 fn leave_staging(database: &Path) {
     let mut staging = database.as_os_str().to_owned();
     staging.push(".creating");
-    crate::test_files::write(staging, b"a half-written database").unwrap();
+    pigeon_test_support::files::write(staging, b"a half-written database").unwrap();
 }
 
 /// S11.
@@ -23,7 +23,7 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
     files.create(&mut lock, &key_file(0x20), None).unwrap();
-    crate::test_files::write(&profile.database, b"database").unwrap();
+    pigeon_test_support::files::write(&profile.database, b"database").unwrap();
     drop(lock);
     profile.record(&[1]);
     let before = [
@@ -86,7 +86,7 @@ fn a_clearing_keeps_the_attempt_list_and_the_next_creation_cleans_it() {
 fn a_profile_whose_only_entry_is_live_is_removed_and_leaves_no_list() {
     let profile = Profile::new();
     profile.t1_profile_with_a_live_entry(1);
-    crate::test_files::write(&profile.database, b"database").unwrap();
+    pigeon_test_support::files::write(&profile.database, b"database").unwrap();
     let mut lock = profile.lock();
     let source = ScriptedSource::answering(&[DELETED]);
 
@@ -111,9 +111,9 @@ fn a_malformed_attempt_list_refuses_removal_and_is_kept_by_clearing() {
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
     files.create(&mut lock, &key_file(0x20), None).unwrap();
-    crate::test_files::write(&profile.database, b"database").unwrap();
+    pigeon_test_support::files::write(&profile.database, b"database").unwrap();
     let malformed = vec![1, 0];
-    crate::test_files::write(list_path(&profile.database), &malformed).unwrap();
+    pigeon_test_support::files::write(list_path(&profile.database), &malformed).unwrap();
 
     assert_eq!(
         files.remove_profile(&mut lock, &ScriptedSource::answering(&[])),
@@ -122,7 +122,7 @@ fn a_malformed_attempt_list_refuses_removal_and_is_kept_by_clearing() {
     assert!(profile.database.exists());
     assert!(profile.read(".rootkey").is_some());
 
-    crate::test_files::remove_file(&profile.database).unwrap();
+    pigeon_test_support::files::remove_file(&profile.database).unwrap();
     leave_staging(&profile.database);
     files.clear_incomplete_creation(&mut lock).unwrap();
 

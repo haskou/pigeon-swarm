@@ -147,7 +147,9 @@ use pigeon_crypto::session::{
     first_message_one_time_prekey_id,
 };
 use pigeon_crypto::signature_gate::{Gated, Slot, VerificationGate};
+use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
+use pigeon_crypto_base::error::BaseError;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
@@ -183,7 +185,7 @@ fn every_public_function_has_the_documented_signature() {
         IdentityPqKeyHash::as_bytes;
     assert_eq!((ACCOUNT_ID_LEN, PQ_KEY_HASH_LEN), (32, 32));
     // device.rs
-    let _: fn(u8) -> Result<DeviceId, CryptoError> = DeviceId::new;
+    let _: fn(u8) -> Result<DeviceId, BaseError> = DeviceId::new;
     let _: fn(DeviceId) -> u8 = DeviceId::get;
     // prekeys.rs
     let _: for<'a> fn(&'a PublicBundle) -> &'a IdentityPublicKey = PublicBundle::identity_key;
@@ -1094,6 +1096,20 @@ fn the_clock_is_the_platform_trait_with_the_documented_signature() {
     let _: fn(&dyn Clock) -> &dyn pigeon_platform::clock::Clock = into_platform;
     let _: fn(&(dyn Clock + 'static)) -> SystemTime = <dyn Clock>::now;
     assert_shareable::<dyn Clock>();
+}
+
+/// `DeviceId`, `ACCOUNT_ID_LEN` and the work counts are re-exports of `pigeon-crypto-base`
+/// (ADR 0004 section 3): one item under both paths, and a refused device id is
+/// `CryptoError::InvalidDeviceId` after the conversion that `?` applies.
+#[test]
+fn the_device_id_the_account_id_length_and_the_work_counts_are_the_base_items() {
+    let _: fn(pigeon_crypto_base::device::DeviceId) -> DeviceId = |id| id;
+    assert_eq!(ACCOUNT_ID_LEN, pigeon_crypto_base::account::ACCOUNT_ID_LEN);
+    let _: fn(pigeon_crypto_base::work_count::WorkCounts) -> WorkCounts = |counts| counts;
+    let (_, _): (fn() -> WorkCounts, fn()) = (work_count::take, work_count::reset);
+    assert_eq!(NO_WORK, WorkCounts::default());
+    let refused = DeviceId::new(0).map_err(CryptoError::from);
+    assert_eq!(refused, Err(CryptoError::InvalidDeviceId));
 }
 
 #[test]

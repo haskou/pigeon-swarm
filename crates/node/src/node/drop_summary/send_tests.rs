@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! [`DropSummary::send_answer`], the one sender of answers of the node, against
-//! two real swarms over loopback TCP: an answer to a requester that is still
-//! there is not counted, and an answer to a requester that closed its
-//! connection before the answer was ready is counted once and writes no line of
-//! its own. The send failing is a thing only a real swarm can produce: a
+//! two real swarms over loopback TCP: an answer to a requester that closed its
+//! connection is counted under its own protocol, in the line of that protocol,
+//! and writes no line of its own. The counting rule itself is tested in
+//! `pigeon-net`. A failing send is only producible by a real swarm: a
 //! `ResponseChannel` cannot be built outside the library.
 
 use std::{io, time::Duration};
@@ -85,18 +85,18 @@ fn peer() -> Peer {
         .build()
 }
 
-/// A server that holds one request it has not answered yet, and the means to
+/// A server that holds the requests it has not answered yet, and the means to
 /// make its requester go away.
 struct Held {
     server: Peer,
-    channel: ResponseChannel<()>,
+    channels: Vec<ResponseChannel<()>>,
     requester_goes_away: oneshot::Sender<()>,
 }
 
-/// A client sends one request to a server, which receives it and keeps its
-/// channel. The client runs in a task that ends when told to, which closes its
-/// connection.
-async fn request_held_by_a_server() -> Held {
+/// A client sends `requests` requests to a server, which receives them and
+/// keeps their channels. The client runs in a task that ends when told to,
+/// which closes its connection.
+async fn requests_held_by_a_server(requests: usize) -> Held {
     let mut server = peer();
     server
         .listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
@@ -122,29 +122,33 @@ async fn request_held_by_a_server() -> Held {
                 _ = &mut told_to_go => return,
                 event = client.select_next_some() => {
                     if matches!(event, SwarmEvent::ConnectionEstablished { .. }) && !sent {
-                        client.behaviour_mut().send_request(&server_id, ());
+                        for _ in 0..requests {
+                            client.behaviour_mut().send_request(&server_id, ());
+                        }
                         sent = true;
                     }
                 }
             }
         }
     });
-    let channel = tokio::time::timeout(WAIT, async {
-        loop {
+    let channels = tokio::time::timeout(WAIT, async {
+        let mut channels = Vec::new();
+        while channels.len() < requests {
             if let SwarmEvent::Behaviour(request_response::Event::Message {
                 message: Message::Request { channel, .. },
                 ..
             }) = server.select_next_some().await
             {
-                return channel;
+                channels.push(channel);
             }
         }
+        channels
     })
     .await
     .unwrap();
     Held {
         server,
-        channel,
+        channels,
         requester_goes_away,
     }
 }
@@ -179,40 +183,45 @@ fn written(summary: &mut DropSummary, work: impl FnOnce(&mut DropSummary)) -> (S
     (during, flushed.text())
 }
 
-#[tokio::test]
-async fn an_answer_to_a_requester_that_is_still_there_is_not_counted() {
-    let Held {
-        mut server,
-        channel,
-        requester_goes_away: _stay,
-    } = request_held_by_a_server().await;
-    let mut summary = DropSummary::new();
-    let (during, summary_line) = written(&mut summary, |summary| {
-        summary.send_answer(Protocol::MailboxV1, server.behaviour_mut(), channel, ());
-    });
-    assert_eq!(during, "");
-    assert_eq!(summary_line, "");
+/// What the flush of `summary` writes, with no line written before it.
+fn flushed_after(summary: &mut DropSummary, work: impl FnOnce(&mut DropSummary)) -> String {
+    let (during, flushed) = written(summary, work);
+    assert_eq!(during, "", "an answer wrote a line of its own");
+    flushed
 }
 
 #[tokio::test]
-async fn an_answer_to_a_requester_that_went_away_is_counted_and_writes_no_line_of_its_own() {
+async fn each_protocol_counts_its_own_answers_and_shares_its_line_with_its_drops() {
     let Held {
         mut server,
-        channel,
+        channels,
         requester_goes_away,
-    } = request_held_by_a_server().await;
+    } = requests_held_by_a_server(5).await;
     requester_goes_away.send(()).unwrap();
     until_the_connection_closes(&mut server).await;
     let mut summary = DropSummary::new();
-    let (during, summary_line) = written(&mut summary, |summary| {
-        summary.send_answer(Protocol::Directory, server.behaviour_mut(), channel, ());
+    let output = flushed_after(&mut summary, |summary| {
+        for _ in 0..3 {
+            summary.over_rate(Protocol::MailboxV1);
+        }
+        for channel in channels {
+            summary.send_answer(Protocol::MailboxV1, server.behaviour_mut(), channel, ());
+        }
+        for _ in 0..7 {
+            summary.over_rate(Protocol::Directory);
+        }
     });
-    assert_eq!(during, "", "the failed send wrote a line of its own");
-    assert_eq!(summary_line.lines().count(), 1, "{summary_line}");
-    assert!(summary_line.contains("directory/0"), "{summary_line}");
-    assert!(
-        summary_line.contains("responses_not_sent=1"),
-        "{summary_line}"
-    );
-    assert!(summary_line.contains(" WARN "), "{summary_line}");
+    let mailbox: Vec<&str> = output.lines().filter(|l| l.contains("mailbox/1")).collect();
+    let directory: Vec<&str> = output
+        .lines()
+        .filter(|l| l.contains("directory/0"))
+        .collect();
+    assert_eq!(output.lines().count(), 2, "{output}");
+    assert!(output.contains(" WARN "), "{output}");
+    assert_eq!(mailbox.len(), 1, "{output}");
+    assert!(mailbox[0].contains("dropped_over_rate=3"), "{output}");
+    assert!(mailbox[0].contains("responses_not_sent=5"), "{output}");
+    assert_eq!(directory.len(), 1, "{output}");
+    assert!(directory[0].contains("dropped_over_rate=7"), "{output}");
+    assert!(directory[0].contains("responses_not_sent=0"), "{output}");
 }

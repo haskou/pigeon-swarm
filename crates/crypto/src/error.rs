@@ -7,6 +7,7 @@
 //! `keys::signal_error::map_protocol_error`, so the public surface does not
 //! mention it.
 
+use pigeon_crypto_base::error::BaseError;
 use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
@@ -188,6 +189,17 @@ pub enum CryptoError {
     /// Any other failure inside libsignal or the system random source.
     #[error("an internal cryptographic operation failed")]
     Internal,
+}
+
+/// The errors of `pigeon-crypto-base` keep the variant they had in this crate:
+/// every variant is listed, so a new one is a compile error here and never
+/// lands in [`CryptoError::Internal`].
+impl From<BaseError> for CryptoError {
+    fn from(error: BaseError) -> Self {
+        match error {
+            BaseError::InvalidDeviceId => Self::InvalidDeviceId,
+        }
+    }
 }
 
 /// Why a typed password was refused (ADR 0002 section 2.2).
@@ -448,6 +460,13 @@ mod tests {
             error.to_string(),
             "the check letter does not match in the seed groups 3 (counted from 1)"
         );
+    }
+
+    #[test]
+    fn a_base_error_keeps_its_variant_and_its_text() {
+        let error = CryptoError::from(BaseError::InvalidDeviceId);
+        assert_eq!(error, CryptoError::InvalidDeviceId);
+        assert_eq!(error.to_string(), BaseError::InvalidDeviceId.to_string());
     }
 
     #[test]

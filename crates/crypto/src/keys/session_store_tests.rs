@@ -7,6 +7,7 @@ use libsignal_protocol::{
     GenericSignedPreKey as _, KyberPreKeyStore, PreKeyStore, SessionRecord, SessionStore,
     SignedPreKeyStore,
 };
+use pigeon_crypto_base::device::DeviceId;
 
 use super::ids::PrekeyTimestamp;
 use super::records::{kyber_pre_key_record, pre_key_record, signed_pre_key_record};
@@ -19,7 +20,6 @@ use super::signal_error::map_protocol_error;
 use super::test_support::real_curve_public_key;
 use super::{SIGNATURE_LEN, generate_kem_pair, generate_pair};
 use crate::address::protocol_address;
-use crate::device::DeviceId;
 use crate::error::CryptoError;
 use crate::hex;
 use crate::mothers;

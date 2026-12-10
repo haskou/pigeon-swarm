@@ -7,6 +7,7 @@
 resolver = "3"
 members = [
     "crates/proto",
+    "crates/crypto-base",
     "crates/crypto",
     "crates/store",
     "crates/net",
@@ -20,6 +21,7 @@ members = [
     "crates/libp2p-client",
     "crates/cli",
     "crates/node",
+    "crates/test-support",
     "apps/client",
 ]
 # Spikes are throwaway and never part of the product; the dev self-test crate
@@ -48,6 +50,7 @@ publish = false
 # Declaring them here adds no dependency edge; edges must follow spec §2.2.
 [workspace.dependencies]
 pigeon-proto = { path = "crates/proto" }
+pigeon-crypto-base = { path = "crates/crypto-base" }
 pigeon-crypto = { path = "crates/crypto" }
 pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
@@ -58,6 +61,8 @@ pigeon-new-device = { path = "crates/new-device" }
 pigeon-sdk = { path = "crates/sdk" }
 pigeon-libp2p-client = { path = "crates/libp2p-client" }
 pigeon-image = { path = "crates/image" }
+# Test helpers: a dev-dependency only, with no feature (ADR 0004 section 9).
+pigeon-test-support = { path = "crates/test-support" }
 
 # External dependencies shared by several members (node and proto; zeroize
 # and rustix, plus serde, serde_json and trybuild as dev-dependencies of

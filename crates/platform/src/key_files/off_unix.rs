@@ -114,7 +114,7 @@ mod test_support_answers {
     fn nothing_is_widened_and_the_file_keeps_its_mode() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
-        crate::test_files::write(&path, b"wrapped root key").expect("file");
+        pigeon_test_support::files::write(&path, b"wrapped root key").expect("file");
         let before = std::fs::metadata(&path).expect("metadata").permissions();
 
         assert!(!widen(&path).expect("an answer"));

@@ -22,7 +22,7 @@ fn a_device_number_the_lower_crate_refuses_is_refused_with_the_same_cause() {
     for number in [0, 128, 255] {
         assert_eq!(
             DeviceId::new(number).unwrap_err(),
-            CryptoCause(CryptoDeviceId::new(number).unwrap_err())
+            CryptoCause(CryptoDeviceId::new(number).unwrap_err().into())
         );
     }
 }

@@ -122,9 +122,12 @@ keep the format (backticked package names, three cells).
 | `pigeon-proto` | — | Leaf: wire types shared by node and client (section 13.1); they must compile everywhere with no logic below them. |
 | `pigeon-platform` | `pigeon-win32` | Wraps the Win32 `unsafe` calls (owner-only check, console input, dump control, memory probe, durable rename) in its own ports; the only dependent of the Win32 leaf (section 11). |
 | `pigeon-win32` | — | Leaf: the one crate with `unsafe_code = "deny"`, every Win32 call behind a safe typed function; depends on no internal crate (section 11). |
+| `pigeon-test-support` | — | Leaf: file and process helpers for the tests of other members; depends on no internal crate and on no external crate, and no product edge names it (section 9). |
 | `pigeon-image` | — | Leaf: pure-Rust image codec (built: the received simple-lossy-WebP check and decode; not built yet: PNG and JPEG decode and the encoders, ADR 0017 sections 2.2 and 2.3); limits come in as parameters, so it needs no wire type, no crypto and no platform call (ADR 0017 section 2.8). |
+| `pigeon-crypto-base` | — | Leaf below `crypto`: the zeroizing heap block of the secret types (`Secret`), `DeviceId`, `ACCOUNT_ID_LEN`, their error and the test-only operation counts (`work_count`); no cryptographic library, no `rand`, `rand_core` or `getrandom`, and only `crypto` depends on it (section 13.3, "The crypto base crate"). |
 | `pigeon-crypto` | `pigeon-proto` | Encodes and verifies the signed records whose wire form `proto` defines. |
 | `pigeon-crypto` | `pigeon-platform` | The `Clock` trait, the `Timer` port and `MaybeSend` it re-exports (decision 4; section 4 item 5), and later the locked-allocation port for secret buffers (not built yet, ADR 0001 section 2.7.1 rule 11). |
+| `pigeon-crypto` | `pigeon-crypto-base` | The items that its key adapter (`src/keys`) and the rest of the crate both need; `crypto` keeps their public paths, and turns the base error into `CryptoError` with one `From` that lists every variant. |
 | `pigeon-store` | `pigeon-crypto` | Database key handling and record encryption go through the facade, never a crypto library (section 13.2). |
 | `pigeon-store` | `pigeon-proto` | Persists wire types as received (mailbox blobs, records). |
 | `pigeon-store` | `pigeon-platform` | Disk location, key files and the profile lock of the `SQLCipher` backend; the platform primitives of any other backend live in `platform`, never in `store` (ADR 0028 section 2.1). |
@@ -271,9 +274,9 @@ member's `clippy.toml` repeats the entries that reach it; `Rule::ClippyBans` com
 - **A crate that needs `unsafe` is not added by this list.** `unsafe_code` is `forbid` in every member and only
   `pigeon-win32` may lower it (section 11).
 
-The crates added by the list so far are `pigeon-image` (section 7), `pigeon-win32` (section 11), `pigeon-new-device` (section 12) and `pigeon-libp2p-client` (section 14 item 3; it carries the file-ban block).
+The crates added by the list so far are `pigeon-image` (section 7), `pigeon-win32` (section 11), `pigeon-new-device` (section 12), `pigeon-libp2p-client` (section 14 item 3; it carries the file-ban block), `pigeon-test-support` (section 9; a dev-only leaf with no ban) and `pigeon-crypto-base` (section 13.3, "The crypto base crate").
 
-## 9. Dev-only `test-support` edges: the Argon2 group holder and the device signing key of `sdk`
+## 9. Dev-only edges: the Argon2 group holder, the device signing key of `sdk` and the test helper crate
 
 **Context.** A derivation of the password KDF at the production cost allocates a matrix of 256 MiB or more (ADR 0002 section 2.4.1), and `.config/nextest.toml` caps how many run at once with the nextest group `argon2-heavy`. The production
 entry of `pigeon-crypto` (`kdf::derivation::argon2id`) fails a nextest test outside that group
@@ -302,7 +305,15 @@ name `pigeon-store`; its library must not, because the store opens key files and
 `pigeon-libp2p-client` to `pigeon-sdk` with `test-support` needs no row: the crate may depend on `sdk` (section 3), and
 the rule `sdk-test-support` refuses the feature outside `[dev-dependencies]`.
 
-**Decision.** Five dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly the one
+The sixth kind of edge goes to `pigeon-test-support`, a leaf with no dependency that holds the thin wrappers of the
+`std::fs` mutators and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
+because its product code must never make them; its tests call them through this crate, whose own `clippy.toml` has no
+such ban, so no test file of a member carries a lint suppression for them. Six members may name it (`cli`, `core`,
+`libp2p-client`, `platform`, `sdk` and `store`), each as a `[dev-dependencies]` entry with no feature. The crate names no
+member, no cryptographic library and no `cfg`, so a test helper that needs a seed, a signature or a call into a member
+stays in that member.
+
+**Decision.** Eleven dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly the one
 of its row (`none`: no feature):
 
 <!-- crate-graph-dev-only:begin -->
@@ -313,6 +324,12 @@ of its row (`none`: no feature):
 | `pigeon-crypto` | `pigeon-crypto` | `test-support` | Self dev-dependency: compiles the holder into the integration binaries of `crypto`, which link the library without `cfg(test)`; cargo resolves it to the same package. |
 | `pigeon-sdk` | `pigeon-sdk` | `test-support` | Self dev-dependency: compiles `Profile::device_key_for_test`, the one way to reach the device signing key from outside the crate, into the integration binaries of `sdk`, which link the library without `cfg(test)`; cargo resolves it to the same package. |
 | `pigeon-libp2p-client` | `pigeon-store` | none | The integration tests open the databases of test profiles and plant mailbox rows; the library never names the store (ADR 0028 section 2.4). |
+| `pigeon-cli` | `pigeon-test-support` | none | The tests plant password files, snapshots and lock files in a temporary directory. |
+| `pigeon-core` | `pigeon-test-support` | none | Allowed for the tests of `core`; none plants a file today. |
+| `pigeon-libp2p-client` | `pigeon-test-support` | none | The device-revocation flow test copies the files of its temporary profiles. |
+| `pigeon-platform` | `pigeon-test-support` | none | The unit tests plant files, directories, links and modes in a temporary directory and start a child process. |
+| `pigeon-sdk` | `pigeon-test-support` | none | The unit tests plant, move and remove the files of a temporary profile. |
+| `pigeon-store` | `pigeon-test-support` | none | The integration tests plant, move and remove the files of a temporary directory and start a system tool as an oracle. |
 <!-- crate-graph-dev-only:end -->
 
 The rules are in section 13.3, "Dev-only `test-support` edges". They are not product edges: they are not in
@@ -475,6 +492,7 @@ justfile                   `just ci` = the same as CI
 crates/
   proto      network types in protobuf (prost), versioned; shared between node and client
   crypto     facade over libsignal and the KDF/AEAD crates (OpenMLS is not a dependency yet: communities are not built); the ONLY crate with cryptographic dependencies
+  crypto-base  the zeroizing heap block of the secret types, `DeviceId`, `ACCOUNT_ID_LEN`, their error and the test-only `work_count`, below `crypto`; no cryptographic library (section 13.3)
   store      encrypted local storage behind the record backend trait (ADR 0028 section 2.1); the record tags and the record-set sum of ADR 0002 section 2.12 stay in `Database`, above the trait; SQLCipher is the one backend, a second backend is a crate of its own
   net        the libp2p codecs of the two node protocols and the byte budget (the wire layers are in proto)
   core       account, device, network and sync logic as pure rules over values: no I/O and no ports (ADR 0028 section 2.4)
@@ -487,6 +505,7 @@ crates/
   sdk-node   napi-rs binding → npm package for bots
   cli        headless client / bot runner
   node       the node: libp2p, swarms, mailboxes, governance, administration, serves the web client (feature)
+  test-support  dev-only leaf: file and process helpers for the tests of other members (section 9); no product edge names it
 apps/
   client     Dioxus UI (desktop + web with the same code)
 e2e/         harness: N nodes + N clients in containers; flows.yaml lists the user flows, each with its e2e test
@@ -525,7 +544,7 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 1. Every dependency kind counts (normal, build, dev). Any internal edge not in the table fails `just guards` (`[direction]`).
 2. The graph is acyclic (every crate's closure excludes itself), dev edges included.
-3. `proto` is a leaf. `platform` is a leaf of the product graph apart from its one edge to `win32`, which is a leaf. `crypto`, `proto`, `platform`, `win32`, `image` and `net` reach neither `core` nor `sdk`; `store` reaches `core` only through rule 10 and never reaches `sdk`.
+3. `proto` is a leaf. `platform` is a leaf of the product graph apart from its one edge to `win32`, which is a leaf. `crypto-base` is a leaf and only `crypto` has an edge to it. `crypto`, `crypto-base`, `proto`, `platform`, `win32`, `image` and `net` reach neither `core` nor `sdk`; `store` reaches `core` only through rule 10 and never reaches `sdk`.
 4. `win32` is a leaf and only `platform` has an edge to it. `crypto`, `store`, `node`, `sdk`, `libp2p-client`, `client` and `cli` reach it through `platform` and cannot name it; `net` depends on `proto` only and does not reach it.
 5. `node`'s closure contains none of `core`, `sdk` and `new-device`.
 6. `core` has no direct edge to `store`, `net` or `platform`, and its closure contains neither `store` nor `net`. Its direct edges are `crypto` and `proto`, and `image` is the third (the picture check of `profile_record`); it reaches `platform` only through `crypto`, so it gets the clock through the `pigeon_crypto::clock::Clock` re-export. `core` does no I/O: the ports and their adapters are outside `core` (ADR 0028 section 2.4).
@@ -558,6 +577,8 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 **The image codec crate (ADR 0004 section 7).** `pigeon-image` (`crates/image`) is a pure-Rust image codec that depends on no internal crate; its only allowed dependant is `pigeon-core`, which will re-export what `sdk` must name, as it does for `Clock`. Built: `pigeon-core` depends on it and its `profile_record` module runs the received-picture check on the thumbnails of a `Profile`. Not built: `DisplayPng` does not exist, so the re-export has nothing to carry; the edge is in the table of section 3 and in `ALLOWED_EDGES` of `metadata_check.py` and checked by `[direction]`. `node`, `net`, `crypto`, `proto` and `platform` never reach it; `store` reaches it only through the edge of rule 10 (ADR 0028 section 2.6), which adds no I/O because `image` is pure computation. `[codec-dependency]` of `metadata_check.py` refuses the codec packages of `CODEC_PATTERNS` (`tools/guards/metadata_check.py`; the list is ADR 0017 section 2.8) as direct dependencies of every crate but `pigeon-image`, in every dependency kind, matched on the real package: a rename (`package = "png"` under another key) is refused too. The `deny.toml` skip of `miniz_oxide` is ADR 0017 section 2.8.
 
+**The crypto base crate (ADR 0004 section 3).** `pigeon-crypto-base` (`crates/crypto-base`) holds the items that the key adapter of `crypto` (`crates/crypto/src/keys`) and the rest of `crypto` both need, so the adapter can leave `crypto` for a crate of its own: `secret::Secret` (the `Box<Zeroizing<Z>>` block of every secret type, ADR 0001 sections 2.5 and 2.6; no `Debug`, `Display`, `Clone` or `Serialize`, filled only in place), `device::DeviceId`, `account::ACCOUNT_ID_LEN`, `error::BaseError` and, behind its `test-support` feature, `work_count` (the operation counts of the constant-work tests; the feature is reached only through `pigeon-crypto/test-support`). It may hold plain types and constants with no cryptographic act: its normal, dev and build dependencies name no cryptographic library (`[crypto]`), no `rand`, `rand_core` or `getrandom` (`deny.toml`) and no member (`[direction]`); `crypto` is its only dependant, so no other crate can name `Secret`. `crypto` keeps the public paths `pigeon_crypto::device::DeviceId`, `pigeon_crypto::account::ACCOUNT_ID_LEN` and `pigeon_crypto::work_count` as re-exports listed in `public_items.txt`, names `Secret` in no public item, and turns `BaseError` into `CryptoError` with one `From` that lists every variant (a new variant is a compile error there, never `CryptoError::Internal`). Controls: `tools/guards/tests/metadata_check.rs` (`the_test_support_and_crypto_base_leaves_name_no_cryptographic_library`, `only_crypto_depends_on_the_crypto_base_leaf`) and `tools/guards/tests/adr_graph.rs` (`a_missing_or_extra_edge_makes_the_graphs_differ`, a `core` row planted in this table).
+
 **The new-device crate (ADR 0004 section 12).** `pigeon-new-device` (`crates/new-device`) holds the state machine of the new side of device linking (ADR 0025 sections 2.8.3 to 2.8.5). It takes `crypto`, `proto` and `core`, has no edge to `net`, `store` or `platform`, so the invariant "the new device holds the account's secrets in memory only until it is activated" is structural: the crate can name no database, key file or profile type, and `[direction]` fails `just guards` on such an edge in any dependency kind, `[dev-dependencies]` included. What it needs from the outside it takes as ports that `sdk` implements: the node connection, the in-memory draft of the device (the activation that writes the store stays in `sdk`), and the injected clocks. Its clippy configuration carries a block that bans every function of `std::fs`, the five functions of `std::os::unix::fs`, the file-system methods of `std::path::Path`, the types of `std::fs` and `std::process::Command` and `Child`, with no pinned row in `tools/guards/keylint/suppression-sites.txt`; the `fs` and `process` features of `tokio` are denied by `deny.toml`.
 
 **The clippy ban list (ADR 0004 section 8).**
@@ -571,7 +592,7 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 **Dev-only `test-support` edges (ADR 0004 section 9).**
 
-1. Five edges, each allowed only as a `[dev-dependencies]` entry. Four have the features `["test-support"]` exactly: `pigeon-cli` -> `pigeon-crypto`, `pigeon-client` -> `pigeon-crypto`, `pigeon-crypto` -> `pigeon-crypto` and `pigeon-sdk` -> `pigeon-sdk` (the last two are self dev-dependencies). `pigeon-libp2p-client` -> `pigeon-store` has no feature. They are not product edges: they are not in the section 3 table and not in `ALLOWED_EDGES`. `just product` proves that no product artifact carries `test-support` code.
+1. Eleven edges, each allowed only as a `[dev-dependencies]` entry. Four have the features `["test-support"]` exactly: `pigeon-cli` -> `pigeon-crypto`, `pigeon-client` -> `pigeon-crypto`, `pigeon-crypto` -> `pigeon-crypto` and `pigeon-sdk` -> `pigeon-sdk` (the last two are self dev-dependencies). `pigeon-libp2p-client` -> `pigeon-store` has no feature, and neither have the six edges of `cli`, `core`, `libp2p-client`, `platform`, `sdk` and `store` to `pigeon-test-support` (a leaf: it is in `ALLOWED_EDGES` with no edge, and in no allowed list, so any normal, build or target-specific edge to it fails `[direction]` or `[platform-cfg]`, and it names no cryptographic library). They are not product edges: they are not in the section 3 table and not in `ALLOWED_EDGES`. `just product` proves that no product artifact carries `test-support` code.
 2. `[direction]` accepts an edge of `DEV_ONLY_EDGES` only as a `[dev-dependencies]` entry with exactly the features of its row: the same edge under `[dependencies]` or `[build-dependencies]`, or with other features, fails (fixtures `pass-dev-only-crypto-edges/` and `bad-dev-only-crypto-edges/`; `pass/crates/libp2p-client` holds the row without a feature). `cli` source still names only `sdk`, `libp2p-client` and `platform` types, and `client` source only `sdk` and `platform` types: Rust code could name `pigeon_crypto` in a test, which is the price of the edge, and it stays test code.
 3. `tools/dev/nextest-groups-check.py` (run by `just test` and `just ci-crate`) fails when a workspace package whose dependency graph reaches `pigeon-crypto` does not enable `test-support` in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the `argon2-heavy` nextest group (ADR 0002 section 2.4.1).
 4. Changing the dev-only table needs the same review as the section 3 table, and the sync test fails when only one side changes.

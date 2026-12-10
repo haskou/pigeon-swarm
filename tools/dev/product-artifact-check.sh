@@ -43,7 +43,7 @@
 #           RUN is the checker `build --release -p <package>` then `&& install`,
 #           nothing else). A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/platform and crates/sdk is named in
+#           `test-support` in crates/crypto, crates/crypto-base, crates/platform and crates/sdk is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -173,7 +173,7 @@ PAC_SYNC_EXCLUDED=(
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/platform/src crates/sdk/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/platform/src crates/sdk/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -949,7 +949,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/platform && $crate != crates/sdk ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/platform && $crate != crates/sdk ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

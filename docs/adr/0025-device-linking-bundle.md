@@ -718,13 +718,16 @@ private write keys must never pass through. Nothing cryptographic is new:
 the message is libsignal's, the binding is CB1's and the buffer is the
 existing `SecretPayload`.
 
-**Module notes: `crates/crypto/src/work_count.rs`.**
+**Module notes: `crates/crypto-base/src/work_count.rs`.**
 
 Exact operation counts of the constant-work checks, for tests only
 (constant-work properties are proved by counts, not by wall-clock ratios;
 ADR 0021 sections 2.3, 2.5, 2.14 and ADR 0025 section 2.6.1).
+`pigeon-crypto` re-exports the reading half (`work_count::take`, `reset`,
+`WorkCounts`, `NO_WORK`) and keeps the record hooks crate-private.
 
-Compiled only with the `test-support` feature, which a product build never
+Compiled only with the `test-support` feature of `pigeon-crypto-base`, which
+only `pigeon-crypto/test-support` enables and a product build never
 enables: `tools/dev/product-artifact-check.sh` lists this module in
 `PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
 The record hooks are `#[inline(never)]` so their mangled path

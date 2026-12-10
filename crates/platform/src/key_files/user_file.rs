@@ -98,7 +98,7 @@ mod failure_tests {
     fn a_user_file_whose_replace_fails_leaves_no_temporary_beside_it() {
         let directory = tempfile::tempdir().unwrap();
         let card = directory.path().join("card.bin");
-        crate::test_files::create_dir(&card).unwrap();
+        pigeon_test_support::files::create_dir(&card).unwrap();
 
         let error = write_user_file(&card, b"the card").unwrap_err();
 

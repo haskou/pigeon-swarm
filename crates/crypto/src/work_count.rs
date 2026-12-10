@@ -1,142 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Exact operation counts of the constant-work checks, for tests only:
-//! constant-work properties are proved by counts, not by wall-clock ratios (ADR
-//! 0021 sections 2.3, 2.5, 2.14 and ADR 0025 section 2.6.1).
+//! Exact operation counts of the constant-work checks, for tests only (ADR 0021
+//! sections 2.3, 2.5, 2.14 and ADR 0025 section 2.6.1).
 //!
-//! Compiled only with the `test-support` feature, which a product build never
-//! enables (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`; the hooks
-//! are `#[inline(never)]`, path `10work_count`). Counted:
-//! `classical_signature_checks` (after the `s < L` refusal),
-//! `post_quantum_signature_checks`, `canonical_key_checks` and `hashed_bytes`,
-//! at Pigeon's own verifiers and hash sites only; libsignal's internal checks,
-//! HKDF and HMAC are not counted.
-//!
-//! Invariants: the counts belong to the calling thread; counting never changes
-//! a result or an error; counts saturate. The sites: ADR 0025 section 2.8.8,
-//! `work_count.rs`.
+//! The counts live in `pigeon-crypto-base` (ADR 0004 section 3) and keep this
+//! public path; the record hooks stay inside this crate, at its verifiers and
+//! hash sites (ADR 0025 section 2.8.8). Compiled only with the `test-support`
+//! feature, which turns on the same feature of `pigeon-crypto-base`.
+// Module-wide because clippy refuses lint attributes on a `use` item
+// (`useless_attribute`); `tests/it/public_inventory.rs` fails on any `pub use`
+// that `public_items.txt` does not list.
+#![expect(
+    clippy::pub_use,
+    reason = "ADR 0004 section 3: the counts live in pigeon-crypto-base and keep their \
+              public path here; `public_items.txt` lists each re-export"
+)]
 
-use std::cell::Cell;
-
-/// Runs `access` on the counts of this thread. The `thread_local!` sits inside
-/// the function so it is not a macro in item position, which the public
-/// inventory (`tests/it/public_inventory.rs`) refuses because it cannot see what
-/// such a macro defines.
-fn with_counts<T>(access: impl FnOnce(&Cell<WorkCounts>) -> T) -> T {
-    thread_local! {
-        static COUNTS: Cell<WorkCounts> = const { Cell::new(NO_WORK) };
-    }
-    COUNTS.with(access)
-}
-
-/// The work counted on this thread since the last [`take`] or [`reset`].
-///
-/// Public data: counts of operations, never inputs or keys.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct WorkCounts {
-    /// `XEdDSA` signatures that libsignal checked.
-    pub classical_signature_checks: u32,
-    /// ML-DSA-87 signatures that were checked.
-    pub post_quantum_signature_checks: u32,
-    /// Curve public keys that went through the canonical-form check.
-    pub canonical_key_checks: u32,
-    /// Bytes hashed with SHA-256 or, for the safety number, SHA-512.
-    pub hashed_bytes: usize,
-}
-
-/// No work at all.
-pub const NO_WORK: WorkCounts = WorkCounts {
-    classical_signature_checks: 0,
-    post_quantum_signature_checks: 0,
-    canonical_key_checks: 0,
-    hashed_bytes: 0,
+pub use pigeon_crypto_base::work_count::NO_WORK;
+pub use pigeon_crypto_base::work_count::WorkCounts;
+pub use pigeon_crypto_base::work_count::reset;
+pub use pigeon_crypto_base::work_count::take;
+pub(crate) use pigeon_crypto_base::work_count::{
+    record_canonical_key_check, record_classical_signature_check, record_hashed_bytes,
+    record_post_quantum_signature_check,
 };
-
-/// Returns the counts of this thread and resets them to zero. Call [`reset`]
-/// before the step under test to drop earlier work (fixtures sign and verify
-/// too), and `take` after it to read the step's own.
-#[must_use]
-pub fn take() -> WorkCounts {
-    with_counts(|counts| counts.replace(NO_WORK))
-}
-
-/// Drops the counts of this thread.
-pub fn reset() {
-    with_counts(|counts| counts.set(NO_WORK));
-}
-
-/// Applies `change` to the counts of this thread.
-fn update(change: impl FnOnce(&mut WorkCounts)) {
-    with_counts(|cell| {
-        let mut counts = cell.get();
-        change(&mut counts);
-        cell.set(counts);
-    });
-}
-
-/// One `XEdDSA` signature is about to be checked by libsignal.
-#[inline(never)]
-pub(crate) fn record_classical_signature_check() {
-    update(|counts| {
-        counts.classical_signature_checks = counts.classical_signature_checks.saturating_add(1);
-    });
-}
-
-/// One ML-DSA-87 signature is about to be checked.
-#[inline(never)]
-pub(crate) fn record_post_quantum_signature_check() {
-    update(|counts| {
-        counts.post_quantum_signature_checks =
-            counts.post_quantum_signature_checks.saturating_add(1);
-    });
-}
-
-/// One curve public key is about to be decoded and checked for canonical form.
-#[inline(never)]
-pub(crate) fn record_canonical_key_check() {
-    update(|counts| {
-        counts.canonical_key_checks = counts.canonical_key_checks.saturating_add(1);
-    });
-}
-
-/// `byte_count` bytes are about to be hashed with SHA-256 or, for the safety number, SHA-512.
-#[inline(never)]
-pub(crate) fn record_hashed_bytes(byte_count: usize) {
-    update(|counts| {
-        counts.hashed_bytes = counts.hashed_bytes.saturating_add(byte_count);
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every count stops at its maximum instead of wrapping around.
-    #[test]
-    fn every_count_saturates_at_its_maximum() {
-        with_counts(|counts| {
-            counts.set(WorkCounts {
-                classical_signature_checks: u32::MAX - 1,
-                post_quantum_signature_checks: u32::MAX - 1,
-                canonical_key_checks: u32::MAX - 1,
-                hashed_bytes: usize::MAX - 1,
-            });
-        });
-        record_classical_signature_check();
-        record_classical_signature_check();
-        record_post_quantum_signature_check();
-        record_post_quantum_signature_check();
-        record_canonical_key_check();
-        record_canonical_key_check();
-        record_hashed_bytes(2);
-        record_hashed_bytes(2);
-        assert_eq!(
-            take(),
-            WorkCounts {
-                classical_signature_checks: u32::MAX,
-                post_quantum_signature_checks: u32::MAX,
-                canonical_key_checks: u32::MAX,
-                hashed_bytes: usize::MAX,
-            }
-        );
-    }
-}

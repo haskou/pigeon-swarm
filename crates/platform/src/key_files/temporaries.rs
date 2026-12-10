@@ -156,7 +156,7 @@ mod tests {
 
     fn plant(directory: &Path, names: &[&str]) {
         for name in names {
-            crate::test_files::write(directory.join(name), b"sealed wrap").expect("plant");
+            pigeon_test_support::files::write(directory.join(name), b"sealed wrap").expect("plant");
         }
     }
 
@@ -266,7 +266,7 @@ mod tests {
     fn plant_a_name_that_is_not_text(directory: &Path) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt as _;
         let path = directory.join(OsStr::from_bytes(b"profile.db.rootkey.tmp-\xff"));
-        crate::test_files::write(&path, b"sealed wrap")
+        pigeon_test_support::files::write(&path, b"sealed wrap")
             .ok()
             .map(|()| path)
     }
@@ -308,9 +308,9 @@ mod tests {
     /// Whether `directory` is on a volume that folds ASCII case.
     fn volume_folds_case(directory: &Path) -> bool {
         let probe = directory.join("CaseProbe");
-        crate::test_files::write(&probe, b"").expect("probe");
+        pigeon_test_support::files::write(&probe, b"").expect("probe");
         let folds = directory.join("caseprobe").exists();
-        crate::test_files::remove_file(&probe).expect("remove the probe");
+        pigeon_test_support::files::remove_file(&probe).expect("remove the probe");
         folds
     }
 
@@ -319,7 +319,7 @@ mod tests {
         let (directory, mut lock) = locked_profile();
         let folds = volume_folds_case(directory.path());
         let spelled = directory.path().join("Profile.db.rootkey.tmp-3");
-        crate::test_files::write(&spelled, b"sealed wrap").expect("plant");
+        pigeon_test_support::files::write(&spelled, b"sealed wrap").expect("plant");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("remove");
 
@@ -332,7 +332,7 @@ mod tests {
         let (directory, mut lock) = locked_profile();
         let elsewhere = tempfile::tempdir().expect("tempdir");
         let linked = elsewhere.path().join("linked");
-        crate::test_files::write(&linked, b"not ours").expect("write");
+        pigeon_test_support::files::write(&linked, b"not ours").expect("write");
         let live = directory.path().join("profile.db.rootkey.tmp-3");
         let dangling = directory.path().join("profile.db.rootkey.tmp-4");
         crate::test_files::symlink(&linked, &live).expect("symlink");
@@ -361,9 +361,9 @@ mod tests {
         };
         for number in 0..TEMPORARIES {
             if is_directory(number) {
-                crate::test_files::create_dir(path_of(number)).expect("directory");
+                pigeon_test_support::files::create_dir(path_of(number)).expect("directory");
             } else {
-                crate::test_files::write(path_of(number), b"sealed wrap").expect("plant");
+                pigeon_test_support::files::write(path_of(number), b"sealed wrap").expect("plant");
             }
         }
 
@@ -382,7 +382,7 @@ mod tests {
     fn a_directory_at_the_fixed_temporary_keeps_the_file_and_the_numbered_ones_go() {
         let (directory, mut lock) = locked_profile();
         plant(directory.path(), &[KEY_FILE, "profile.db.rootkey.tmp-3"]);
-        crate::test_files::create_dir(directory.path().join("profile.db.rootkey.tmp"))
+        pigeon_test_support::files::create_dir(directory.path().join("profile.db.rootkey.tmp"))
             .expect("directory");
 
         let removal = remove(lock.sibling_target(SiblingFile::KeyFile));
@@ -398,13 +398,19 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let (directory, mut lock) = locked_profile();
         plant(directory.path(), &[KEY_FILE]);
-        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o300))
-            .expect("chmod");
+        pigeon_test_support::files::set_permissions(
+            directory.path(),
+            fs::Permissions::from_mode(0o300),
+        )
+        .expect("chmod");
         // Root reads a directory of any mode: then there is nothing to prove.
         let refused = fs::read_dir(directory.path()).is_err();
         let removal = refused.then(|| remove(lock.sibling_target(SiblingFile::KeyFile)));
-        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
-            .expect("chmod back");
+        pigeon_test_support::files::set_permissions(
+            directory.path(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .expect("chmod back");
 
         if let Some(removal) = removal {
             assert_eq!(
@@ -419,7 +425,7 @@ mod tests {
     #[test]
     fn a_directory_that_is_gone_is_not_a_failure() {
         let (directory, mut lock) = locked_profile();
-        crate::test_files::remove_dir_all(directory.path()).expect("remove the directory");
+        pigeon_test_support::files::remove_dir_all(directory.path()).expect("remove the directory");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("nothing is there");
     }
@@ -458,7 +464,7 @@ mod tests {
         let key_file = directory.path().join(KEY_FILE);
         let link = directory.path().join("profile.db.rootkey.tmp-12");
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"old wrap").expect("write");
-        crate::test_files::hard_link(&key_file, &link).expect("the link a crash leaves");
+        pigeon_test_support::files::hard_link(&key_file, &link).expect("the link a crash leaves");
 
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"new wrap").expect("rewrite");
 
@@ -471,7 +477,7 @@ mod tests {
         let (directory, mut lock) = locked_profile();
         let key_file = directory.path().join(KEY_FILE);
         write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"old wrap").expect("write");
-        crate::test_files::create_dir(directory.path().join("profile.db.rootkey.tmp-12"))
+        pigeon_test_support::files::create_dir(directory.path().join("profile.db.rootkey.tmp-12"))
             .expect("directory");
 
         let rewrite = write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"new wrap");

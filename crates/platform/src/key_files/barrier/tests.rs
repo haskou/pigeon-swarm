@@ -447,7 +447,7 @@ fn a_replace_through_the_product_steps_whose_rename_fails_removes_its_temporary(
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("card.bin");
     let temporary = directory.path().join("card.bin.tmp-1");
-    crate::test_files::create_dir(&path).expect("a directory at the name");
+    pigeon_test_support::files::create_dir(&path).expect("a directory at the name");
     plant(&temporary, b"new").expect("planted");
 
     let error = replace_through(&SystemBarrier, &temporary, &path).expect_err("onto a directory");

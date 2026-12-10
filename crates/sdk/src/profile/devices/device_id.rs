@@ -14,6 +14,7 @@
 
 use pigeon_core::account::FIRST_DEVICE_ID;
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::error::CryptoError;
 #[cfg(test)]
 use pigeon_crypto::seed::Seed;
 use pigeon_store::database::Database;
@@ -69,7 +70,7 @@ impl Profile {
 
 /// The id of the first device of an account.
 fn first() -> Result<DeviceId, ProfileError> {
-    DeviceId::new(FIRST_DEVICE_ID).map_err(ProfileError::from)
+    DeviceId::new(FIRST_DEVICE_ID).map_err(|error| ProfileError::from(CryptoError::from(error)))
 }
 
 /// The id a new profile takes: `requested`, or the first id when it names none.

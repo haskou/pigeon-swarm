@@ -31,8 +31,6 @@ mod notices;
 mod profile;
 #[cfg(test)]
 mod scripted;
-#[cfg(test)]
-mod test_files;
 
 use std::{io::Write, process::ExitCode};
 

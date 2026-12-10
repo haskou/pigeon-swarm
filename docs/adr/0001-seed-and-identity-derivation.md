@@ -827,8 +827,9 @@ Module map (each module doc names its ADR): seed and identity (`seed`, `creation
 Facade rule: no libsignal type appears in any public signature (ADR 0001 section 2.7 rule 1,
 section 2.7.1 rule 1). `public_items.txt` (`tests/it/public_inventory.rs`) pins every public item;
 `tests/it/public_surface.rs` binds every re-exported item and the signatures it lists by
-compile. The test-support modules `work_count`, `kdf_timing`, `log_forms` and `canary_bytes`
-are pinned by the inventory only.
+compile. The test-support modules `kdf_timing`, `log_forms` and `canary_bytes` are pinned by the
+inventory only; `work_count`, re-exported from `pigeon-crypto-base`, is also bound in
+`tests/it/public_surface.rs`.
 
 The secret types (`Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey`, `MailboxKey`,
 `MailboxWriteKey`, `ReceivedWriteKey`, `WriteGrant`, `ReceivedWriteGrant`, `SecretPayload`,

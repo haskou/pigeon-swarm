@@ -2963,6 +2963,7 @@ dependencies = [
  "libsignal-protocol",
  "ml-dsa",
  "p256",
+ "pigeon-crypto-base",
  "pigeon-platform",
  "pigeon-proto",
  "rand 0.9.5",
@@ -2972,6 +2973,14 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
+name = "pigeon-crypto-base"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
  "zeroize",
 ]
 

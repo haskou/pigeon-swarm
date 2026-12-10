@@ -411,13 +411,19 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.t1-attempts");
-        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o300))
-            .expect("chmod");
+        pigeon_test_support::files::set_permissions(
+            directory.path(),
+            fs::Permissions::from_mode(0o300),
+        )
+        .expect("chmod");
         let mode_binds = fs::read_dir(directory.path()).is_err();
         let written = write_atomically_at(&path, b"list");
         // Restored before any assertion, so the temporary directory is removed.
-        crate::test_files::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
-            .expect("chmod back");
+        pigeon_test_support::files::set_permissions(
+            directory.path(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .expect("chmod back");
 
         assert!(
             mode_binds,
@@ -450,7 +456,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
         write_atomically_at(&path, b"x").expect("write");
-        crate::test_files::set_permissions(&path, fs::Permissions::from_mode(0o644))
+        pigeon_test_support::files::set_permissions(&path, fs::Permissions::from_mode(0o644))
             .expect("chmod");
         assert!(!is_owner_only(&path).expect("mode"));
         restrict_to_owner(&path).expect("restrict");
@@ -463,9 +469,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("password");
-        crate::test_files::write(&path, b"x").expect("write");
+        pigeon_test_support::files::write(&path, b"x").expect("write");
         for (mode, owner_only) in [(0o600, true), (0o400, true), (0o640, false), (0o604, false)] {
-            crate::test_files::set_permissions(&path, fs::Permissions::from_mode(mode))
+            pigeon_test_support::files::set_permissions(&path, fs::Permissions::from_mode(mode))
                 .expect("chmod");
             let file = File::open(&path).expect("open");
             assert_eq!(
@@ -480,7 +486,7 @@ mod tests {
     fn a_stale_temporary_from_a_crash_does_not_block_the_next_write() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
-        crate::test_files::write(temporary_path(&path).expect("named"), b"half written")
+        pigeon_test_support::files::write(temporary_path(&path).expect("named"), b"half written")
             .expect("plant");
         write_atomically_at(&path, b"complete").expect("write");
         assert_eq!(read_bounded(&path, 64).expect("read"), b"complete");
@@ -490,7 +496,7 @@ mod tests {
     fn reads_are_capped_and_missing_files_are_told_apart() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("big");
-        crate::test_files::write(&path, vec![7_u8; 4097]).expect("write");
+        pigeon_test_support::files::write(&path, vec![7_u8; 4097]).expect("write");
         assert!(matches!(
             read_bounded(&path, 4096),
             Err(ReadError::TooLarge)
@@ -552,7 +558,8 @@ mod tests {
         for tail in tails {
             for temporary in ["", ".tmp", ".tmp-7"] {
                 let name = format!("profilex{tail}{temporary}");
-                crate::test_files::write(directory.join(name), b"victim").expect("victim file");
+                pigeon_test_support::files::write(directory.join(name), b"victim")
+                    .expect("victim file");
             }
         }
     }
@@ -604,7 +611,7 @@ mod tests {
     fn the_database_target_removes_the_database_and_leaves_the_lock_sidecar() {
         let directory = tempfile::tempdir().expect("tempdir");
         let database = directory.path().join("profile.db");
-        crate::test_files::write(&database, b"database").expect("database file");
+        pigeon_test_support::files::write(&database, b"database").expect("database file");
         let mut lock = ProfileLock::acquire(&database).expect("lock");
 
         remove(lock.database_target()).expect("remove");

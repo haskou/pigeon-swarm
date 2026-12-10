@@ -250,7 +250,7 @@ fn replace_until_killed(files: &KeyFiles<'_>, lock: &mut ProfileLock, key_file: 
 /// Writes the item of `keychain` to `path`, as the OS credential store keeps it.
 fn keep_the_item(keychain: &MemoryKeychain, path: &Path) {
     let item = keychain.item.lock().unwrap();
-    crate::test_files::write(path, &item.as_ref().unwrap()[..]).unwrap();
+    pigeon_test_support::files::write(path, &item.as_ref().unwrap()[..]).unwrap();
 }
 
 /// The T1 stand-in with the item the child kept.
@@ -271,7 +271,7 @@ struct ChildUnderTest {
 
 impl ChildUnderTest {
     fn start(step: KillStep, database: &Path) -> Self {
-        let mut child = crate::test_files::command(env::current_exe().unwrap())
+        let mut child = pigeon_test_support::files::command(env::current_exe().unwrap())
             .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
             .env(STEP_VARIABLE, step.name())
             .env(DATABASE_VARIABLE, database)

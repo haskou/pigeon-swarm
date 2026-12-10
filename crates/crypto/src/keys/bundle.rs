@@ -4,10 +4,10 @@
 //! getter that returns a key.
 
 use libsignal_protocol::{IdentityKey, KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId};
+use pigeon_crypto_base::device::DeviceId;
 
 use super::ids::libsignal_device_id;
 use super::{CurvePublicKey, KemPublicKey, SIGNATURE_LEN};
-use crate::device::DeviceId;
 use crate::error::{CryptoError, internal};
 use crate::identity::IdentityPublicKey;
 

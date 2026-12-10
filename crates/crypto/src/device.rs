@@ -1,54 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Device identifiers (spec §3.2).
+//!
+//! [`DeviceId`] lives in `pigeon-crypto-base`, below the key adapter that
+//! converts it to libsignal's own id (`keys::ids`); it keeps its public path
+//! here. A refused number is `CryptoError::InvalidDeviceId` after `?` (the
+//! `From` of `crate::error`).
+// Module-wide because clippy refuses lint attributes on a `use` item
+// (`useless_attribute`); `tests/it/public_inventory.rs` fails on any `pub use`
+// that `public_items.txt` does not list.
+#![expect(
+    clippy::pub_use,
+    reason = "ADR 0004 section 3: `DeviceId` lives in pigeon-crypto-base and keeps its \
+              public path here; `public_items.txt` lists the re-export"
+)]
 
-use crate::error::CryptoError;
-
-/// Highest valid device id; libsignal's `DeviceId` accepts `1..=127`.
-const MAX_DEVICE_ID: u8 = 127;
-
-/// The id of one device of an account, in `1..=127`.
-///
-/// libsignal's own `DeviceId` never appears in the public API; the key
-/// adapter converts this type to it (`keys::ids`). Ordered by number, the
-/// order of a `DeviceList`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DeviceId(u8);
-
-impl DeviceId {
-    /// A device id from its number.
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::InvalidDeviceId`] unless `id` is in `1..=127`.
-    pub const fn new(id: u8) -> Result<Self, CryptoError> {
-        match id {
-            1..=MAX_DEVICE_ID => Ok(Self(id)),
-            _ => Err(CryptoError::InvalidDeviceId),
-        }
-    }
-
-    /// The number of this device.
-    #[must_use]
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_ids_between_1_and_127_are_accepted() {
-        for id in [1, 2, 64, 127] {
-            assert_eq!(DeviceId::new(id).map(DeviceId::get), Ok(id));
-        }
-    }
-
-    #[test]
-    fn device_id_zero_and_past_127_are_refused() {
-        for id in [0, 128, 255] {
-            assert_eq!(DeviceId::new(id), Err(CryptoError::InvalidDeviceId));
-        }
-    }
-}
+pub use pigeon_crypto_base::device::DeviceId;

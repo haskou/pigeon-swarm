@@ -38,6 +38,8 @@ crates/core/Cargo.toml
 crates/core/clippy.toml
 crates/crypto/Cargo.toml
 crates/crypto/clippy.toml
+crates/crypto-base/Cargo.toml
+crates/crypto-base/clippy.toml
 crates/image/Cargo.toml
 crates/image/clippy.toml
 crates/libp2p-client/Cargo.toml
@@ -60,6 +62,8 @@ crates/sdk/clippy.toml
 crates/sdk/src/new_device_draft/publish/build.rs
 crates/store/Cargo.toml
 crates/store/clippy.toml
+crates/test-support/Cargo.toml
+crates/test-support/clippy.toml
 crates/win32/Cargo.toml
 crates/win32/clippy.toml
 fuzz/Cargo.toml

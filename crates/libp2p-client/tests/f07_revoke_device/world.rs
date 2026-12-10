@@ -47,6 +47,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector, OwnMailboxNode as _},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_test_support::files;
 use zeroize::Zeroizing;
 
 use super::{
@@ -365,12 +366,7 @@ pub fn copy_profile(path: &Path, into: &Path) -> PathBuf {
 
 /// Copies one file of a test profile.
 fn copy_file(from: &Path, to: &Path) {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the test copies the files of its own temporary profile, never the profile of a user"
-    )]
-    let copied = std::fs::copy(from, to);
-    copied.unwrap();
+    files::copy(from, to).unwrap();
 }
 
 impl World {

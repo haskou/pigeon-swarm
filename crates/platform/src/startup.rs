@@ -84,7 +84,7 @@ mod tests {
     /// (setting it in-process needs `unsafe`, which this crate forbids).
     fn child_output() -> String {
         let mut command =
-            crate::test_files::command(std::env::current_exe().expect("test binary path"));
+            pigeon_test_support::files::command(std::env::current_exe().expect("test binary path"));
         command
             .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
             .env(CHILD_MARKER, "1")

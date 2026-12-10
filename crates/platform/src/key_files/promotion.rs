@@ -392,7 +392,7 @@ mod tests {
     fn a_directory_at_the_staging_name_is_refused_and_stays() {
         let directory = tempfile::tempdir().expect("tempdir");
         let staging = directory.path().join("profile.db.creating");
-        crate::test_files::create_dir(&staging).expect("directory at the staging name");
+        pigeon_test_support::files::create_dir(&staging).expect("directory at the staging name");
 
         let error = refused_promotion(&directory);
 
@@ -405,8 +405,11 @@ mod tests {
     fn a_symlink_at_the_staging_name_is_refused_and_stays() {
         let directory = tempfile::tempdir().expect("tempdir");
         let staging = directory.path().join("profile.db.creating");
-        crate::test_files::write(directory.path().join("elsewhere"), b"not a staging file")
-            .expect("file");
+        pigeon_test_support::files::write(
+            directory.path().join("elsewhere"),
+            b"not a staging file",
+        )
+        .expect("file");
         crate::test_files::symlink("elsewhere", &staging).expect("symlink");
 
         let error = refused_promotion(&directory);
@@ -437,7 +440,7 @@ mod tests {
     fn a_file_sync_reports_the_failure_of_the_system_call() {
         let directory = tempfile::tempdir().expect("tempdir");
         let regular = directory.path().join("regular");
-        crate::test_files::write(&regular, b"x").expect("file");
+        pigeon_test_support::files::write(&regular, b"x").expect("file");
 
         let error = SystemBarrier
             .sync_file(Path::new("/dev/null"))
@@ -471,7 +474,7 @@ mod tests {
     fn a_promotion_minted_through_a_linked_directory_moves_the_files_of_the_canonical_database() {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        crate::test_files::create_dir(&real).expect("real directory");
+        pigeon_test_support::files::create_dir(&real).expect("real directory");
         crate::test_files::symlink("real", directory.path().join("linked")).expect("symlink");
         plant_staging(&real.join("profile.db.creating"), b"staged");
         let mut lock =
@@ -495,7 +498,8 @@ mod tests {
         for tail in tails {
             for temporary in ["", ".tmp", ".tmp-7"] {
                 let name = format!("profilex{tail}{temporary}");
-                crate::test_files::write(directory.join(name), b"victim").expect("victim file");
+                pigeon_test_support::files::write(directory.join(name), b"victim")
+                    .expect("victim file");
             }
         }
     }
@@ -546,7 +550,7 @@ mod tests {
         let staging = directory.path().join("profile.db.creating");
         let database = directory.path().join("profile.db");
         plant_staging(&staging, b"staged");
-        crate::test_files::write(&database, b"the live database").expect("database");
+        pigeon_test_support::files::write(&database, b"the live database").expect("database");
         let mut lock = lock_in(&directory);
 
         let error = promote_staging(lock.staging_promotion()).expect_err("never replaced");

@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_fifteen_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12).
-        self.assertEqual(len(m.ALLOWED_EDGES), 15)
+    def test_the_table_has_the_seventeen_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 17)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -194,6 +194,13 @@ class Tables(unittest.TestCase):
             self.assertIn(crate, m.ALLOWED_EDGES)
             self.assertNotIn(dependency, m.ALLOWED_EDGES[crate])
             self.assertIsInstance(feature, str)
+
+    def test_the_test_support_crate_is_a_leaf_that_only_dev_rows_name(self):
+        # ADR 0004 section 9: no product edge names it, it names no member, six members take it as a dev edge with no feature.
+        self.assertEqual(m.ALLOWED_EDGES.get("pigeon-test-support"), [])
+        self.assertEqual([c for c, allowed in m.ALLOWED_EDGES.items() if "pigeon-test-support" in allowed], [])
+        rows = sorted((c, f) for c, d, f in m.DEV_ONLY_EDGES if d == "pigeon-test-support")
+        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "core", "libp2p-client", "platform", "sdk", "store")])
 
     def test_the_closed_windows_sys_list_is_sorted_and_free_of_duplicates(self):
         self.assertEqual(m.WIN32_SYS_FEATURES, sorted(set(m.WIN32_SYS_FEATURES)))

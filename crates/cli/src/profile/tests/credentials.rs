@@ -316,8 +316,9 @@ fn a_new_password_file_that_others_can_read_is_refused_before_the_profile_is_ope
     made_profile(&directory);
     let before = key_file_bytes(&directory);
     let new_file = directory.path().join("new-password");
-    crate::test_files::write(&new_file, format!("{NEW_PASSWORD}\n")).unwrap();
-    crate::test_files::set_permissions(&new_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    pigeon_test_support::files::write(&new_file, format!("{NEW_PASSWORD}\n")).unwrap();
+    pigeon_test_support::files::set_permissions(&new_file, std::fs::Permissions::from_mode(0o644))
+        .unwrap();
 
     let refused = change(
         &directory,

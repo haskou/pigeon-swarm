@@ -95,9 +95,9 @@ fn an_unusable_locator_is_key_loss_and_asks_the_store_nothing() {
     let locator = sibling(&path, T1_LOCATOR);
     let asked = store.calls().len();
 
-    test_files::remove_file(&locator).unwrap();
+    files::remove_file(&locator).unwrap();
     let missing = open_on(&store, &path).err().unwrap();
-    test_files::write(&locator, [1, 0x20, 1, 2, 3]).unwrap();
+    files::write(&locator, [1, 0x20, 1, 2, 3]).unwrap();
     let wrong_kind = open_on(&store, &path).err().unwrap();
 
     for refused in [missing, wrong_kind] {

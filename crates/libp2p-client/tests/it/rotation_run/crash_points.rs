@@ -31,7 +31,7 @@ use std::{
 
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{clock::SystemClock, error_chain::chain_text};
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
     InboxOutcome, Messenger, NodeRoles,
@@ -88,7 +88,7 @@ async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> 
     {
         Ok(()) => Answer::Accepted,
         Err(TransportError::Rejected(ErrorCode::Denied)) => Answer::Denied,
-        Err(other) => Answer::Other(other.to_string()),
+        Err(other) => Answer::Other(chain_text(&other)),
     }
 }
 
@@ -118,7 +118,10 @@ struct Due {
 
 impl Due {
     async fn new() -> Self {
-        let (node, address) = NodeProcess::identities_and_mailboxes();
+        // A test of this module sends more requests than the default bucket of a
+        // connection prefix (10 a second, burst 20) holds; the node drops each one
+        // over it and the client reads a failed request, not an answer.
+        let (node, address) = NodeProcess::busy_identities_and_mailboxes();
         let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
         let rotating = Rotating::published_at(&address, PASSWORD).await;
         let correspondent = Contact::published_at(&address).await;

@@ -131,14 +131,16 @@ fn a_kind_change_away_from_t1_refused_before_step_one_writes_nothing() {
                 )
             }
             2 => {
-                crate::test_files::write(list_path(&profile.database), &malformed).unwrap();
+                pigeon_test_support::files::write(list_path(&profile.database), &malformed)
+                    .unwrap();
                 (
                     ScriptedSource::answering(&[]),
                     StoreError::KeyFile(KeyFileError::AttemptListMalformed),
                 )
             }
             _ => {
-                crate::test_files::write(t1_locator_path(&profile.database), [1, 0x10]).unwrap();
+                pigeon_test_support::files::write(t1_locator_path(&profile.database), [1, 0x10])
+                    .unwrap();
                 (
                     ScriptedSource::answering(&[]),
                     StoreError::KeyFile(KeyFileError::LocatorUnusable),
@@ -244,7 +246,7 @@ fn a_kind_change_between_other_kinds_asks_the_source_nothing() {
         let profile = Profile::new();
         profile.profile_of_kind(from);
         profile.record(&[4]);
-        crate::test_files::write(
+        pigeon_test_support::files::write(
             t1_locator_path(&profile.database),
             t1_locator_bytes(&name(9)),
         )

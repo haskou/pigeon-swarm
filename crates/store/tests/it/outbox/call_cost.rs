@@ -175,7 +175,7 @@ impl LargeCopyProfile {
         let page = before + added / 2;
         let offset = usize::try_from(page * PAGE_SIZE + 100).unwrap();
         bytes[offset] ^= 0x01;
-        crate::test_files::write(&profile.path, &bytes).unwrap();
+        pigeon_test_support::files::write(&profile.path, &bytes).unwrap();
         writer
             .put("writer-row", b"a commit of another handle")
             .unwrap();

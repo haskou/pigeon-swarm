@@ -10,7 +10,7 @@
 
 use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
-use crate::test_files;
+use pigeon_test_support::files;
 use std::{
     sync::{
         atomic::AtomicBool,
@@ -55,7 +55,7 @@ fn stray_locator(path: &Path) -> PathBuf {
 }
 
 fn leave_a_stray_locator(path: &Path) {
-    test_files::write(stray_locator(path), b"left by a crash").unwrap();
+    files::write(stray_locator(path), b"left by a crash").unwrap();
 }
 
 /// The token of a real unlock of the key file at `path` with the production
@@ -344,7 +344,7 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     // A locator of a third kind, left by some other crash: the removal that the
     // stale token asks for would delete it, so it must survive the refusal.
     let third_kind_locator = locator_file(&path, 0x02);
-    test_files::write(&third_kind_locator, b"left by a crash").unwrap();
+    files::write(&third_kind_locator, b"left by a crash").unwrap();
     let key_files =
         KeyFiles::with_kdf_cost(&path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock = ProfileLock::acquire(&path).unwrap();
@@ -489,7 +489,7 @@ fn attempt_list_file(path: &Path) -> PathBuf {
 fn leave_a_stray_t1_locator(path: &Path) {
     let mut bytes = vec![1, 0x10];
     bytes.extend_from_slice(STRAY_T1_NAME);
-    test_files::write(locator_file(path, 0x10), bytes).unwrap();
+    files::write(locator_file(path, 0x10), bytes).unwrap();
 }
 
 /// The bytes of the stray T1 locator and of the list, `None` where none is.
@@ -550,7 +550,7 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
         full.extend_from_slice(&[1, 0, 4]);
         full.extend_from_slice(&[byte; 4]);
     }
-    test_files::write(attempt_list_file(&path), &full).unwrap();
+    files::write(attempt_list_file(&path), &full).unwrap();
     let before = stray_t1_state(&path);
     let seed = crate::test_seed::from_provisioning(SEED).unwrap();
 

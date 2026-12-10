@@ -23,9 +23,12 @@ fn backup_of(from: &Path) -> (tempfile::TempDir, PathBuf) {
     for entry in std::fs::read_dir(from.parent().unwrap()).unwrap() {
         let entry = entry.unwrap();
         let target = folder.path().join(entry.file_name());
-        crate::test_files::write(&target, std::fs::read(entry.path()).unwrap()).unwrap();
-        crate::test_files::set_permissions(&target, entry.metadata().unwrap().permissions())
-            .unwrap();
+        pigeon_test_support::files::write(&target, std::fs::read(entry.path()).unwrap()).unwrap();
+        pigeon_test_support::files::set_permissions(
+            &target,
+            entry.metadata().unwrap().permissions(),
+        )
+        .unwrap();
     }
     let copy = folder.path().join(name);
     (folder, copy)

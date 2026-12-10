@@ -1248,7 +1248,7 @@ fn prekeys::retired::PrivatePrekeys::rotate_static_prekeys(&mut self,identity:&I
 fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
 fn prekeys::retired::PrivatePrekeys::static_rotation_due(&self,clock:&dyn Clock)->bool
 fn random::check_generator()
-fn random::node_challenge_nonce()->[u8;CHALLENGE_NONCE_BYTES]
+fn random::node_challenge_nonce(_charter:&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]
 fn random::message_id::message_id_bytes()->[u8;MESSAGE_ID_LEN]
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn random::uniform::uniform_below(purpose:UniformUse,bound:NonZeroU64,root_key:&RootKey,clock:&dyn Clock)->Result<u64,CryptoError>

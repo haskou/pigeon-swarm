@@ -255,7 +255,7 @@ file, a password file or a lock sidecar as protected.
   target name and no secret (`the_refusal_prints_the_fixed_line_and_carries_nothing`).
 - *Built, off unix:* the owner-only checks, the owner-only restrictions, the lock sidecar restriction and the directory
   sync answer `io::ErrorKind::Unsupported`, never `true` or success, and an exclusive create creates nothing
-  (`crates/platform/src/key_files/off_unix.rs`; `off_unix_no_file_is_reported_owner_only`,
+  (`crates/fsio/src/off_unix.rs`, `crates/platform/src/key_files/off_unix.rs`; `off_unix_no_file_is_reported_owner_only`,
   `off_unix_a_restriction_to_the_owner_is_unsupported`, `off_unix_a_lock_sidecar_restriction_is_unsupported`,
   `off_unix_a_directory_sync_is_unsupported`, `off_unix_an_exclusive_create_creates_nothing`).
 - *Bound today:* the refusal tests run on Linux. They drive the refused case through the clearance each choke point

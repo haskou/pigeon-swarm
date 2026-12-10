@@ -139,13 +139,15 @@ rule file carries the fourth.
 3. **Who makes it.** A host command (a separate subcommand, run by the operator on the host, never by the serving
    node) creates it with `O_CREAT | O_EXCL` at mode `0600`, refuses an existing path and refuses a path inside the data
    directory. The serving node never creates, repairs, replaces or deletes it. If the file is wrong, the node says so
-   and stops (rule 4 of section 5.3).
+   and stops (rule 4 of section 5.3). The create is the exclusive owner-only create of `pigeon-fsio`
+   (`owner_only::create_new`), reached through `pigeon-platform` (ADR 0004 section 3).
 4. **What the node checks, in this order, before it reads a byte.** The file is opened with `O_NOFOLLOW`, and every
    check reads the open descriptor: a regular file; owned by the node's user (`geteuid`); no group or other
    permission bit (`mode & 0o077 == 0`); one hard link; length exactly 32 (read at most 33 bytes). The parent chain
    follows rule 2 of the node guide's data directory rule (every ancestor owned by root or by the node's user and not
    writable by group or others unless it has the sticky bit). Then the bytes are read into a zeroizing block and
-   refused if all zero.
+   refused if all zero. The reader is a function of `pigeon-platform`; its raw open and descriptor calls are
+   purpose-typed functions of its leaf `pigeon-fsio`, which the node never names (ADR 0004 section 3).
 5. **Where it lives in memory.** An `OperatorKey` secret type in `pigeon-crypto`: no `Debug`, `Display`, `Serialize` or
    `Clone`; zeroized on drop; heap storage written in place (ADR 0001 section 2.6.1, "Storage"). The node holds it
    only while it opens or seals files at start; a later seal (the `pnet` key, milestone M3) reads the file again.
@@ -199,7 +201,8 @@ bypassed, by the tag. One secret has one encoding.
 ### 5.3 Creating the files, the start order and the refusals
 
 1. **One process per data directory.** Before it reads or creates a key file, the start takes an exclusive advisory
-   lock on the data directory (the pattern of `pigeon_platform::profile_lock`, `File::try_lock`). Two processes with
+   lock on the data directory (the pattern of `pigeon_platform::profile_lock`, whose sidecar is opened and locked
+   once through `pigeon_fsio::lock`, `File::try_lock`). Two processes with
    one key would sign as one witness twice (governance design 4.6.13, H1).
 2. **Order at start.** (1) Check and read the operator key file (section 5.1). (2) Check the data directory (node
    guide) and take the lock. (3) Classify the files of each network (the table below). (4) First start only: make the
@@ -216,8 +219,9 @@ bypassed, by the tag. One secret has one encoding.
    or overwrites a node key in any of these cases.
 5. **Creating a file.** The exclusive create of `pigeon_platform::key_files` (temporary file `O_CREAT | O_EXCL` at mode
    `0600` in the same directory, `fsync`, link without replacing, `fsync` of the directory), or a sibling in
-   `pigeon-platform`, bound to the data directory lock of rule 1; no second copy of that code in the node. A lost race
-   is not an error: the start reads again and uses what is there.
+   `pigeon-platform`, bound to the data directory lock of rule 1. Its file calls are `owner_only::create_new` and the
+   `link_new` commit of the barrier of `pigeon-fsio`; no second copy of that code in the node or in `pigeon-platform`.
+   A lost race is not an error: the start reads again and uses what is there.
 6. **Permissions at start.** An existing sealed file is opened with `O_NOFOLLOW` and judged on the descriptor: regular,
    owned by the node's user, no group or other bit, one hard link, exact length. A temporary file left by a crash holds
    only sealed bytes, is never read as a key and is removed at the next start.
@@ -464,8 +468,10 @@ The four values that were open are decided (2026-12-10); section 11 holds the de
   and the proof of work is paid once.
 - The operator has one more file to make, mount and back up apart from `/data`.
 - `pigeon-crypto` gains one typed sealer and opener, one secret type for the operator key and one for the identity
-  seed. `pigeon-platform` gains the file reader and the data directory lock. `crates/node` gains a key module and the
-  holder of section 5.5. There is no new dependency and no new crate edge, and `pigeon-node` stays without `SQLCipher`.
+  seed. `pigeon-platform` gains the file reader and the data directory lock, whose raw file calls are purpose-typed
+  functions of its leaf `pigeon-fsio` (the open without following a link, the lock sidecar). `crates/node` gains a key
+  module and the holder of section 5.5. There is no new dependency, and no crate edge beyond `pigeon-platform` ->
+  `pigeon-fsio` of ADR 0004 section 3, which the node never names; `pigeon-node` stays without `SQLCipher`.
 - The first three rows of the scope table are never plaintext on disk. Plaintext of them exists only in memory.
 
 ## 10. Alternatives rejected

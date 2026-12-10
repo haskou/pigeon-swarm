@@ -211,7 +211,7 @@ fn write_swapped(path: &Path, swapped: &Path, page_size: usize, first: usize, se
     let (head, tail) = bytes.split_at_mut((high - 1) * page_size);
     head[(low - 1) * page_size..low * page_size].swap_with_slice(&mut tail[..page_size]);
     create_new_private(swapped)
-        .and_then(|mut file| file.write_all(&bytes))
+        .and_then(|file| file.into_file().write_all(&bytes))
         .expect("write the swapped file");
 }
 

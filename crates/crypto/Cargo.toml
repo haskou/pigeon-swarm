@@ -111,6 +111,9 @@ p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic"
 # The heap block of the secret types, `DeviceId` and `ACCOUNT_ID_LEN`, in the
 # crate below this one that names no cryptographic library (ADR 0004 section 3).
 pigeon-crypto-base = { workspace = true }
+# `NodeCharter`, the argument of `random::node_challenge_nonce`: the draw is
+# reachable only from the crates that depend on the leaf (ADR 0013 row 12).
+pigeon-node-charter = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 # Wire form and canonical signed bytes of the identity records that

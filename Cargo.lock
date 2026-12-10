@@ -3119,6 +3119,7 @@ dependencies = [
  "p256",
  "pigeon-crypto",
  "pigeon-crypto-base",
+ "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "proptest",
@@ -3146,6 +3147,17 @@ version = "0.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "pigeon-fsio"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "pigeon-test-support",
+ "rustix 1.1.6",
+ "tempfile",
+ "trybuild",
 ]
 
 [[package]]
@@ -3207,6 +3219,7 @@ dependencies = [
  "libp2p",
  "pigeon-crypto",
  "pigeon-net",
+ "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "proc-macro2",
@@ -3223,11 +3236,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-node-charter"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 dependencies = [
  "js-sys",
  "nix",
+ "pigeon-fsio",
  "pigeon-test-support",
  "pigeon-win32",
  "rustix 1.1.6",

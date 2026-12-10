@@ -131,7 +131,7 @@ impl Mirror {
     fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.directory.path().join(name);
         create_new_private(&path)
-            .and_then(|mut file| file.write_all(bytes))
+            .and_then(|file| file.into_file().write_all(bytes))
             .expect("write the file");
         path
     }

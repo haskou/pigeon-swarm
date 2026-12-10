@@ -10,19 +10,19 @@
 /// names the `rand` 0.9 series.
 pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 
-/// The only crate (with [`WIN32_CRATE`]) allowed to contain platform `cfg` in its sources and
-/// build script. Every other workspace member is scanned (spec §2.2; ADR 0004: only `platform` may hold platform `cfg`).
+/// The only crate (with [`WIN32_CRATE`] and `pigeon-fsio`) allowed to contain platform `cfg` in
+/// its sources and build script. Every other workspace member is scanned (spec §2.2; ADR 0004).
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
 /// The one crate that holds every Win32 `unsafe` call (ADR 0004 section 11): with
-/// [`PLATFORM_CRATE`], the only one that may carry platform `cfg`.
+/// [`PLATFORM_CRATE`] and `pigeon-fsio`, the only ones that may carry platform `cfg`.
 pub const WIN32_CRATE: &str = "pigeon-win32";
 
 /// Whether `name` may contain platform `cfg` (sources and build script): [`PLATFORM_CRATE`] and
-/// [`WIN32_CRATE`], whose Windows half only exists under `cfg(windows)`.
+/// its two leaves [`WIN32_CRATE`] and `pigeon-fsio` (ADR 0004 section 3).
 #[must_use]
 pub fn may_have_platform_cfg(name: &str) -> bool {
-    name == PLATFORM_CRATE || name == WIN32_CRATE
+    name == PLATFORM_CRATE || name == WIN32_CRATE || name == "pigeon-fsio"
 }
 
 /// The feature of each guarded crate of `testsupport` ([`PLATFORM_CRATE`],
@@ -242,8 +242,9 @@ mod tests {
     };
 
     #[test]
-    fn only_platform_and_win32_may_have_platform_cfg() {
+    fn only_platform_and_its_leaves_may_have_platform_cfg() {
         assert!(may_have_platform_cfg(PLATFORM_CRATE) && may_have_platform_cfg(WIN32_CRATE));
+        assert!(may_have_platform_cfg("pigeon-fsio"));
         for name in ["pigeon-core", "pigeon-crypto", "pigeon-node", "pigeon-sdk"] {
             assert!(!may_have_platform_cfg(name), "{name}");
         }

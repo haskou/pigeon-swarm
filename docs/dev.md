@@ -274,7 +274,7 @@ stage alone while iterating:
 | --- | --- |
 | `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, which it reads as the tracked files of `git ls-files`: an untracked file is not scanned by a local `just guards`, and the gate tree is a checkout, so a file counts once it is tracked; then the file-size counter `tools/refactor/loc.py --limit 400 crates apps`, which prints a `WARNING` line for a non-test Rust file over 400 lines and never fails), `guards-keylint` (the key-type lint of `tools/guards/keylint`: a rustc driver that refuses libsignal key types outside `crates/crypto/src/keys`; it needs the derived analysis image: build it once on the host with `bash tools/guards/keylint/image.sh`, and `./dev` selects it and stops with that command when it is missing). `just ci` keeps it as its `guards` stage |
 | `./dev just guards-card` | The same families on the crate tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red, and inside the keylint family its `selftest` and `audit` stages only when the changed files are their inputs ("Guard families on the crate tier" below). The gate is `guards`, never this |
-| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
+| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` and its leaf `pigeon-fsio` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` and `pigeon-fsio` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
 | `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
@@ -445,7 +445,7 @@ Owner mode checks the packages you name and everything that depends on them:
    | --- | --- |
    | `fmt` | `just card-fmt <set>`: `cargo fmt -p <set> --check` |
    | `clippy` | `just card-clippy <set>`: the compiler oracle `lint-oracle` first (ADR 0029, row 7), then `cargo clippy --locked --all-targets -p <set> -- -D warnings` |
-   | `clippy-wasm` | `just card-clippy-wasm`, only with `pigeon-platform` in the set: its `wasm32-unknown-unknown` run, as in `just clippy` |
+   | `clippy-wasm` | `just card-clippy-wasm`, only with `pigeon-platform` in the set: the `wasm32-unknown-unknown` run of `pigeon-platform` and `pigeon-fsio`, as in `just clippy` |
    | `members` | `just card-members <set>`: `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
    | `test` | `just card-test package <packages>`: `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --locked --workspace -E 'package(<package>) \| ... \| <always-on tests>'` with one term per package you named (not their dependents, which are the reviewer's run). Not in the group modes |
    | `doc` | `just card-doc <set>`: `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p <set>` |
@@ -753,7 +753,7 @@ dependents' tests. The packages are checked like in owner mode
    --no-fail-fast --no-tests=fail -E 'rdeps(<package>) | ... | <always-on tests>'`: the tests of
    the named packages and of every dependent, and the always-on ones. A test that runs after a
    failed clean is never started.
-3. `just card-clippy <packages>` (with `card-clippy-wasm` when `pigeon-platform` is named), the
+3. `just card-clippy <packages>` (with `card-clippy-wasm`, which also lints `pigeon-fsio`, when `pigeon-platform` is named), the
    stage of owner mode over the named packages only, so it runs under the `lint-oracle` dependency
    and with the clippy configuration directory variable removed.
 
@@ -1233,17 +1233,17 @@ the `just clippy` rows, `tools/dev/lint-oracle.sh`, `tools/guards/tests/unsafe_l
 and the `card-clippy-wasm` recipe pass to `--target`. The android and ios std of the mobile
 compile gate (ADR 0020 section 6, F2) go into a derived image of their own when that
 gate exists. A platform-specific
-(`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` is type-checked
+(`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` and `pigeon-fsio` is type-checked
 and linted without network access:
 
 ```sh
-./dev cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
-./dev cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
+./dev cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+./dev cargo clippy -p pigeon-platform -p pigeon-fsio --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
 ```
 
 `--all-targets` makes these runs read the test code of the foreign target too (every
-`cfg(all(test, windows))` and macOS test module of `pigeon-platform`, with its dev-dependencies
-type-checked for that target; `--no-deps` still lints only `pigeon-platform` itself). Only the
+`cfg(all(test, windows))` and macOS test module of `pigeon-platform` and `pigeon-fsio`, with their dev-dependencies
+type-checked for that target; `--no-deps` still lints only those two crates). Only the
 standard library is installed: these runs compile and lint, they do not link or run a binary or a
 test (`cargo build`, `cargo test` and C dependencies that need a foreign C compiler are out of
 scope), so a test of a foreign target is type-checked and linted but never executed.
@@ -1763,7 +1763,7 @@ A diff of documents and a crate runs the crate tier of the crate and `ci-crate-r
 and this text agree by review (no checker reads this page).
 
 `just deny offline` runs in every gate run. When every member is selected the run adds `just clippy` (its eleven rows: the windows and
-darwin `pigeon-platform` rows (test code included) and the `pigeon-win32` row and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
+darwin `pigeon-platform` and `pigeon-fsio` rows (test code included) and the `pigeon-win32` row and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
 is not a group-run stage: the stage gate keeps it, and so does a set of changes that
 includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the new image on a volume created empty for that run.
 

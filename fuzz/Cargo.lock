@@ -2964,6 +2964,7 @@ dependencies = [
  "ml-dsa",
  "p256",
  "pigeon-crypto-base",
+ "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "rand 0.9.5",
@@ -2982,6 +2983,14 @@ version = "0.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "pigeon-fsio"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -3034,11 +3043,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-node-charter"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 dependencies = [
  "js-sys",
  "nix",
+ "pigeon-fsio",
  "pigeon-win32",
  "rustix 1.1.6",
  "serde",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Guard fixture: the single place of `pigeon-platform` that may suppress.
 
-// Allowed: the one `SystemTime::now` call site (ADR 0004 section 4).
+// Allowed: the file has a row in the suppression list.
 #[expect(clippy::disallowed_methods, reason = "single call site")]
 pub fn read() -> std::time::SystemTime {
     std::time::SystemTime::now()

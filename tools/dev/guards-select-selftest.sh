@@ -2996,10 +2996,10 @@ planted_group_run_controls() {
     planted fuzz-trigger-path-dropped "$n9" $'        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then\n            printf -v GS_GROUP_FUZZ_PATH \'%q\' "$path";\n        fi;' $'        :;'
     # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
     # the other triggers rest on (case n10).
-    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/platform crates/proto crates/win32"'
-    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/proto crates/win32"'
-    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/win32"'
-    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto"'
+    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/platform crates/proto crates/win32 crates/node-charter"'
+    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/proto crates/win32 crates/node-charter"'
+    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/win32 crates/node-charter"'
+    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/node-charter"'
     planted crypto-ui-vectors-row-dropped "$n10" $'        docs/adr/vectors/*)' $'        __none__)'
     planted crypto-ui-closure-predicate-unread "$n10" $'    if gs_crypto_closure_path "$1"; then\n        return 0;\n    fi;' $'    :;'
     planted crypto-ui-build-shape-row-dropped "$n10" $'    esac;\n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    if gs_crypto_closure_path "$1"; then' $'    esac;\n    if gs_crypto_closure_path "$1"; then'
@@ -3211,13 +3211,13 @@ planted_keylint_stage_controls() {
     planted keylint-audit-row-only-src-keys-and-clippy case_k1_a_crypto_keys_path_selects_audit_only \
         '    if gs_crypto_closure_path "$path"; then' '    if [[ $path == crates/crypto/src/keys/* || $path == crates/crypto/clippy.toml ]]; then'
     planted keylint-crypto-closure-row-dropped case_k1_a_crypto_keys_path_selects_audit_only \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/platform crates/proto crates/win32"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/platform crates/proto crates/win32 crates/node-charter"'
     planted keylint-platform-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/proto crates/win32"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/proto crates/win32 crates/node-charter"'
     planted keylint-proto-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/win32"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/win32 crates/node-charter"'
     planted keylint-win32-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto"'
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32 crates/node-charter"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/node-charter"'
     planted keylint-reason-not-quoted case_k2_the_crypto_closure_paths_select_audit \
         $'                    *) gs_keylint_mark "$word" "$(printf \'%q\' "$path")" ;;' '                    *) gs_keylint_mark "$word" "$path" ;;'
     planted keylint-closure-drift-unchecked case_k3_a_closure_member_without_a_row_selects_every_stage \

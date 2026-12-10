@@ -20,6 +20,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use pigeon_fsio::barrier::directory_of;
+
 use super::{KeyFileTarget, SiblingFile, TargetRole, remove_at, temporary_path};
 
 /// What stands between a file name and the digits of a numbered temporary.
@@ -66,14 +68,6 @@ pub(super) fn numbered_path(base: &Path, digits: &str) -> PathBuf {
     name.push("-");
     name.push(digits);
     PathBuf::from(name)
-}
-
-/// The directory `path` is in; a bare file name is in the current one.
-pub(super) fn directory_of(path: &Path) -> &Path {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    }
 }
 
 /// The digits when `entry` names a numbered temporary of `file_name`: the name

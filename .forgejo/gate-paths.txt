@@ -40,6 +40,7 @@ crates/crypto/Cargo.toml
 crates/crypto/clippy.toml
 crates/crypto-base/Cargo.toml
 crates/crypto-base/clippy.toml
+crates/fsio/
 crates/image/Cargo.toml
 crates/image/clippy.toml
 crates/libp2p-client/Cargo.toml
@@ -50,6 +51,7 @@ crates/new-device/Cargo.toml
 crates/new-device/clippy.toml
 crates/node/Cargo.toml
 crates/node/clippy.toml
+crates/node-charter/
 crates/platform/Cargo.toml
 crates/platform/clippy.toml
 crates/proto/Cargo.toml

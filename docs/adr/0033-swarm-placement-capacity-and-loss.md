@@ -364,8 +364,8 @@ answer : SHA-256("pigeon.capacity-challenge.v1" || nonce (32) || block bytes)   
   that function is row 12 itself, with its own domain, `NHK` only and a single permitted caller in `node`, so it
   carries neither a second domain nor a client draw. The new function has its own row in ADR 0013 section 3.3, row
   43 (rows 37 to 40 are named by ADR 0031 and rows 41 and 42 by ADR 0032), and its own call
-  sites under the same call-site ban as row 12. A node before its persistent secret exists uses the OS generator alone,
-  as row 12 does; T10 states that residual.
+  sites restricted as ADR 0013 section 3.8 rule 4 restricts those of row 12.
+  A node before its persistent secret exists uses the OS generator alone, as row 12 does; T10 states that residual.
 - **The answer is a domain-separated hash over the nonce and the whole block.** It is computed only in `pigeon-crypto`
   (ADR 0004 13.2), never in `node` or `sdk`. The challenger recomputes it from the bytes of the block it holds and
   compares in constant time. Because the nonce is fresh and chosen by the challenger, **the answer cannot be derived
@@ -592,7 +592,7 @@ edit is written; an edit not yet written comes with the building work of its mil
 | Design `networks.md` | 4.3.3.5 body table and 4.3.3.1 | The field `capacity_declaration`, 132 bytes, after `client_addresses`; sizes and the 984 bytes left | Written 2026-12-10 |
 | `docs/adr/0010-rendezvous-on-amino.md` | 2.3.1 envelope | The same field, before blob version 1 ships | Written 2026-12-10 (amendment line of its Status) |
 | `docs/adr/0001-seed-and-identity-derivation.md` | 2.3.1 registry; `signing_domains.rs` | The four strings of 2.3 and 2.2; the node-key rule row | With the declaration work (M2.5b) |
-| `docs/adr/0013-randomness.md` | 3.3 inventory | Row 43, the capacity challenge nonce: a new draw function with the hedge rules of row 12 (`NHK` at a node, `HK` at a client), domain `pigeon.random.capacity-challenge-nonce.v1`, call sites banned as for row 12 | With the declaration work (M2.5b) |
+| `docs/adr/0013-randomness.md` | 3.3 inventory | Row 43, the capacity challenge nonce: a new draw function with the hedge rules of row 12 (`NHK` at a node, `HK` at a client), domain `pigeon.random.capacity-challenge-nonce.v1`, call sites restricted as for row 12 (section 3.8 rule 4) | With the declaration work (M2.5b) |
 | `docs/adr/0009-data-plane.md` | Status; 2.1 and a new subsection | A pointer line now; the `Have` request and the 69-byte challenge request and 32-byte answer with the data plane | Pointer written 2026-12-10; the subsection with the data plane (M2.3b) |
 | `docs/adr/0014-identity-record-transport.md` | 5, O1 and O6 | O6: intake bounded by the same quota rules as rule (d); O1: the custodian route is unchanged | Written 2026-12-10 |
 | `docs/adr/0019-encrypted-history-format.md` | 2.4 | Re-seed of a lost history object is a re-encryption under a new id | Written 2026-12-10 |

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one place the unit tests of this crate call a file operation that
 //! only this crate may name: `std::os::unix::fs::symlink` and the raw
-//! `rustix::fs::open` are banned by the lint configuration of the crate outside
-//! the durability barrier (`key_files::barrier`) and its named sites, and a crate
+//! `rustix::fs::open` are banned by the lint configuration of the crate (the
+//! durability barrier and its named sites are in `pigeon_fsio`), and a crate
 //! other than this one carries no platform `cfg`. The other file mutators and the
 //! process start that a test needs come from `pigeon_test_support::files`. Each
 //! `#[expect]` here is also the negative control of its entry: an entry that

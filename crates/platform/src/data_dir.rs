@@ -230,7 +230,7 @@ pub fn check(path: &Path) -> Result<DataDir, DataDirError> {
 /// The permissions cannot be changed.
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_permission_bits(path: &Path, mode: u32) -> io::Result<bool> {
-    set_bits(path, mode)
+    pigeon_fsio::owner_only::set_mode_for_a_test(path, mode)
 }
 
 /// A temporary directory that the node accepts as its data directory: mode
@@ -246,32 +246,6 @@ pub fn set_permission_bits(path: &Path, mode: u32) -> io::Result<bool> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn private_tempdir() -> io::Result<tempfile::TempDir> {
     let directory = tempfile::tempdir()?;
-    set_bits(directory.path(), 0o700)?;
+    pigeon_fsio::owner_only::restrict_directory_to_owner(directory.path())?;
     Ok(directory)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(
-    not(unix),
-    allow(
-        clippy::unnecessary_wraps,
-        reason = "same fallible signature as the unix version, so callers do not branch on the platform"
-    )
-)]
-fn set_bits(path: &Path, mode: u32) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test-support mode setter of a data directory, so a node test needs no platform cfg"
-        )]
-        let changed = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-        changed.map(|()| true)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, mode);
-        Ok(false)
-    }
 }

@@ -44,6 +44,8 @@ const NOT_RNG_BANS: &[&str] = &[
     "aws-lc-sys",
     "openssl-sys",
     "openssl-src",
+    "pigeon-node-charter:*",
+    "pigeon-fsio:*",
     "clap_derive",
     "tokio-stream",
     "keyring",

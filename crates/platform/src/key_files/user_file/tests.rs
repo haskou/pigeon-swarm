@@ -139,7 +139,9 @@ fn a_user_file_write_changes_no_file_beside_it() {
     let mut planted = vec!["card.bin.tmp".to_owned()];
     planted.extend((0..8).map(|number| format!("card.bin.tmp-{number}")));
     for name in &planted {
-        let mut file = crate::key_files::create_new_private(&directory.path().join(name)).unwrap();
+        let mut file = crate::key_files::create_new_private(&directory.path().join(name))
+            .unwrap()
+            .into_file();
         file.write_all(name.as_bytes()).unwrap();
     }
 

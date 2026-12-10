@@ -11,18 +11,21 @@
 //! 3. it is renamed over `<file>` (atomic on the same file system);
 //! 4. the directory is `fsync`ed (unix), so the rename itself is durable.
 //!
-//! Steps 2 to 4, the link of an exclusive create and every removal of a key file are the commits of
-//! the one barrier, module `barrier` (unix); every mutation is bound to the profile lock; off unix
-//! all of it answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
+//! The exclusive owner-only create (step 1) and steps 2 to 4, the link of an exclusive create and
+//! every removal of a key file are the purpose-typed calls of `pigeon_fsio` (`owner_only` and the
+//! commits of its one barrier); every mutation is bound to the profile lock; off unix all of it
+//! answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
 
+use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pigeon_fsio::barrier::{SyncedTemporary, link_new, remove_durably, replace};
+use pigeon_fsio::owner_only::{self, NewFile};
+
 mod attempt_list;
-#[cfg(unix)]
-mod barrier;
 #[cfg(any(test, not(unix)))]
 pub(crate) mod off_unix;
 mod promotion;
@@ -43,15 +46,10 @@ pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
 pub use user_file::write_user_file;
 
-#[cfg(unix)]
-use barrier::{link, remove_durably, remove_temporary, replace};
 #[cfg(not(unix))]
-use off_unix::{
-    create_exclusive, link, metadata_is_owner_only, remove_durably, remove_temporary, replace,
-    restrict,
-};
+use off_unix::metadata_is_owner_only;
 #[cfg(all(not(unix), feature = "test-support"))]
-use off_unix::{permission_bits_of, widen};
+use off_unix::permission_bits_of;
 
 /// How many names of temporary files [`create_new_atomically`] tries before it
 /// gives up: each failed try found a file of that name already there (a
@@ -106,7 +104,7 @@ pub fn remove(target: KeyFileTarget<'_>) -> io::Result<()> {
 /// reaches it.
 fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = write_temporary(path, bytes)?;
-    replace(&temporary, path)
+    replace(temporary, path)
 }
 
 /// [`create_new_atomically`] on a path, private like [`write_atomically_at`]:
@@ -136,7 +134,7 @@ fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// link; `path` is then absent or unchanged.
 fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = write_unique_temporary(path, bytes)?;
-    link(&temporary, path)
+    link_new(temporary, path)
 }
 
 /// Writes `bytes` to a temporary file next to `path` whose name no other
@@ -144,22 +142,13 @@ fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// exists is skipped, never removed or reused. The file is synced; one that
 /// could not be written is removed again. Also the temporary of a file the user
 /// names (module `user_file`), which no other caller may hold either.
-fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTemporary> {
     let base = temporary_path(path)?;
     for _ in 0..MAX_TEMPORARY_ATTEMPTS {
         let number = NEXT_TEMPORARY_NUMBER.fetch_add(1, Ordering::Relaxed);
         let temporary = temporaries::numbered_path(&base, &number.to_string());
-        match create_new_private(&temporary) {
-            Ok(file) => {
-                // The handle is closed inside `write_and_sync` before any
-                // removal, so the removal also works where an open file
-                // cannot be deleted.
-                if let Err(error) = write_and_sync(file, bytes) {
-                    let _ = remove_temporary(&temporary);
-                    return Err(error);
-                }
-                return Ok(temporary);
-            }
+        match owner_only::create_new(&temporary) {
+            Ok(file) => return file.write_and_sync(bytes),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
@@ -169,38 +158,62 @@ fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     ))
 }
 
-/// Writes `bytes` to `file` and syncs it; the file is closed on return.
-fn write_and_sync(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// Steps 1 and 2: `<file>.tmp`, exclusive, owner-only, written and synced.
-fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+/// Steps 1 and 2: `<file>.tmp`, exclusive, owner-only, written and synced. A
+/// stale `<file>.tmp` of a crash is removed durably first.
+fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTemporary> {
     let temporary = temporary_path(path)?;
-    match remove_temporary(&temporary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let mut file = create_new_private(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    Ok(temporary)
+    remove_durably(&temporary)?;
+    owner_only::create_new(&temporary)?.write_and_sync(bytes)
 }
 
 /// Creates `path` exclusively (`O_CREAT | O_EXCL`) with mode **0600** on unix
-/// and returns the open file (the caller writes and syncs it). Off unix
-/// nothing makes the file owner-only yet, so nothing is created. Used for the
-/// key files and by the store for the database file next to them.
+/// and returns the new file, which may later remove only itself. Off unix
+/// nothing makes the file owner-only yet, so nothing is created. Used by the
+/// store for the database file next to the key files.
 ///
 /// # Errors
 ///
 /// [`io::ErrorKind::AlreadyExists`] when `path` exists,
 /// [`io::ErrorKind::Unsupported`] off unix, or any I/O failure; `path` is then
 /// absent.
-pub fn create_new_private(path: &Path) -> io::Result<File> {
-    create_exclusive(path)
+pub fn create_new_private(path: &Path) -> io::Result<NewPrivateFile> {
+    owner_only::create_new(path).map(|file| NewPrivateFile { file })
+}
+
+/// A file that [`create_new_private`] made: exclusive, owner-only, open for
+/// writing. It is either kept ([`NewPrivateFile::into_file`]) or removed, once
+/// ([`NewPrivateFile::discard`]); dropping it closes and keeps the file.
+#[must_use]
+pub struct NewPrivateFile {
+    /// The file and the right to remove it.
+    file: NewFile,
+}
+
+/// Shows no path: the path names the profile.
+impl fmt::Debug for NewPrivateFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NewPrivateFile")
+            .finish_non_exhaustive()
+    }
+}
+
+impl NewPrivateFile {
+    /// Keeps the file: the open handle, and no way left to remove it here.
+    #[must_use]
+    pub fn into_file(self) -> File {
+        self.file.into_file()
+    }
+
+    /// Closes the file and removes it: the file this create made, never a file
+    /// another creator made at the name later.
+    ///
+    /// # Errors
+    ///
+    /// The removal failed; the file may then still be there.
+    pub fn discard(self) -> io::Result<()> {
+        self.file.discard()
+    }
 }
 
 /// [`remove`] on a path, private like [`write_atomically_at`]: the removal
@@ -240,7 +253,7 @@ pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
 /// The permissions cannot be changed; [`io::ErrorKind::Unsupported`] off unix,
 /// never success.
 pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
-    restrict(path)
+    owner_only::restrict_to_owner(path)
 }
 
 /// The permission bits of `path` (unix); `0o600` where the platform keeps none,
@@ -286,14 +299,9 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
     Ok(path.with_file_name(name))
 }
 
-/// The mode of every key file (ADR 0008 sections 2.1 and 2.10). Other
-/// platforms keep no mode; only the `test-support` report of a mode reads it.
-#[cfg(any(unix, test, feature = "test-support"))]
-const OWNER_ONLY_MODE: u32 = 0o600;
 /// The mode the mode tests widen a key file to: readable by the group and by
 /// others.
-#[cfg(unix)]
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(all(test, unix), feature = "test-support"))]
 const WIDENED_MODE: u32 = 0o644;
 /// The permission bits of the group and of others.
 #[cfg(unix)]
@@ -305,21 +313,6 @@ const NO_BITS: u32 = 0;
 /// owner, the group and others have.
 #[cfg(all(unix, feature = "test-support"))]
 const ALL_PERMISSION_BITS: u32 = 0o777;
-
-#[cfg(unix)]
-fn create_exclusive(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one exclusive opener of a temporary: a new file, owner-only, never one that is there"
-    )]
-    let created = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(OWNER_ONLY_MODE)
-        .open(path);
-    created
-}
 
 #[cfg(unix)]
 #[expect(
@@ -337,28 +330,11 @@ fn permission_bits_of(metadata: &fs::Metadata) -> u32 {
     metadata.permissions().mode() & ALL_PERMISSION_BITS
 }
 
-#[cfg(unix)]
-#[cfg(any(test, feature = "test-support"))]
+/// Widens `path` to [`WIDENED_MODE`]; `false` where the platform keeps no
+/// permission bits.
+#[cfg(any(all(test, unix), feature = "test-support"))]
 fn widen(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::PermissionsExt as _;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test-support widening of a key file, so a test can plant a too-open mode"
-    )]
-    let widened = fs::set_permissions(path, fs::Permissions::from_mode(WIDENED_MODE));
-    widened?;
-    Ok(true)
-}
-
-#[cfg(unix)]
-fn restrict(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one restriction of a key file to its owner (mode 0600)"
-    )]
-    let restricted = fs::set_permissions(path, fs::Permissions::from_mode(OWNER_ONLY_MODE));
-    restricted
+    owner_only::set_mode_for_a_test(path, WIDENED_MODE)
 }
 
 #[cfg(test)]
@@ -377,6 +353,25 @@ mod tests {
         write_atomically_at(&path, b"second").expect("replace");
         assert_eq!(read_bounded(&path, 4096).expect("read"), b"second");
         assert!(!temporary_path(&path).expect("named").exists());
+    }
+
+    /// A new private file shows no path, a kept one stays at its name and a
+    /// discarded one is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_private_file_is_kept_or_discarded_and_shows_no_path() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let kept = directory.path().join("profile.db.creating");
+        let discarded = directory.path().join("profile.db.locator-00");
+        let new_file = create_new_private(&kept).expect("create");
+        assert_eq!(format!("{new_file:?}"), "NewPrivateFile { .. }");
+        drop(new_file.into_file());
+        create_new_private(&discarded)
+            .expect("create")
+            .discard()
+            .expect("discard");
+        assert!(kept.exists());
+        assert!(!discarded.exists());
     }
 
     /// The test-support widening opens a written key file to the group and

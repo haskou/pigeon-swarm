@@ -80,22 +80,27 @@ impl Database {
         // Owner-only (0600 on unix), like the key files next to it: defence in
         // depth for a database whose key an attacker cannot get (ADR 0008
         // section 2.10).
-        create_new_private(path).map_err(|error| match error.kind() {
+        let created = create_new_private(path).map_err(|error| match error.kind() {
             std::io::ErrorKind::AlreadyExists => StoreError::StorageMissingOrPresent,
             _ => StoreError::from(error),
         })?;
-        SqlCipherBackend::connect(path, key, Tables::Create)
-            .and_then(|backend| Self::with_backend(Box::new(backend), key, Tables::Create))
-            .inspect_err(|_| {
+        let opened = SqlCipherBackend::connect(path, key, Tables::Create)
+            .and_then(|backend| Self::with_backend(Box::new(backend), key, Tables::Create));
+        match opened {
+            Ok(database) => {
+                // Closing this handle releases no lock of the connection: the
+                // journal mode is `delete`, so none is held between statements.
+                drop(created.into_file());
+                Ok(database)
+            }
+            Err(error) => {
                 // The file is the one created just above and holds no data
                 // yet: remove it so that a retry of the creation can work. Its
                 // own removal error must not hide the open error.
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "reviewed site: removes the empty file this call created when its first connect fails"
-                )]
-                let _ = std::fs::remove_file(path);
-            })
+                let _ = created.discard();
+                Err(error)
+            }
+        }
     }
 
     /// Opens the database of an existing profile.

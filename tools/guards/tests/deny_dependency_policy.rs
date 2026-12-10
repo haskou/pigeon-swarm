@@ -30,6 +30,8 @@ const WRAPPED_CRATES: &[&str] = &[
     "aws-lc-sys",
     "openssl-sys",
     "openssl-src",
+    "pigeon-node-charter",
+    "pigeon-fsio",
 ];
 
 fn repository_root() -> PathBuf {
@@ -40,8 +42,8 @@ fn root_policy() -> PathBuf {
     repository_root().join("deny.toml")
 }
 
-/// The policy and the lock as JSON, read with `tomllib`: the `[[bans.deny]]` rows with their
-/// wrappers and the direct parents of that crate in `Cargo.lock`, the `[[bans.features]]` rows, the
+/// The policy and the lock as JSON, read with `tomllib`: the `[[bans.deny]]` rows (a `name:*` spec as its name) with
+/// their wrappers and the direct parents of that crate in `Cargo.lock`, the `[[bans.features]]` rows, the
 /// `[graph]` table and the `[bans]` keys other than the rows.
 fn policy() -> Value {
     const SNIPPET: &str = r#"
@@ -52,8 +54,8 @@ bans = policy["bans"]
 rows = []
 for row in bans.get("deny", []):
     if "wrappers" in row:
-        parents = sorted({p["name"] for p in lock if any(d.split(" ")[0] == row["crate"] for d in p.get("dependencies", []))})
-        rows.append({"crate": row["crate"], "wrappers": sorted(row["wrappers"]), "parents": parents})
+        parents = sorted({p["name"] for p in lock if any(d.split(" ")[0] == row["crate"].removesuffix(":*") for d in p.get("dependencies", []))})
+        rows.append({"crate": row["crate"].removesuffix(":*"), "wrappers": sorted(row["wrappers"]), "parents": parents})
 json.dump({"deny": rows, "features": bans.get("features", []), "graph": policy.get("graph", {}),
            "bans": {k: v for k, v in bans.items() if k not in ("deny", "features")}}, sys.stdout)
 "#;

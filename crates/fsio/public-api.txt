@@ -1,0 +1,49 @@
+pub mod pigeon_fsio
+pub mod pigeon_fsio::barrier
+pub struct pigeon_fsio::barrier::SyncedTemporary
+impl pigeon_fsio::barrier::SyncedTemporary
+pub fn pigeon_fsio::barrier::SyncedTemporary::remove(self) -> core::io::error::Result<()>
+impl core::fmt::Debug for pigeon_fsio::barrier::SyncedTemporary
+pub fn pigeon_fsio::barrier::SyncedTemporary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn pigeon_fsio::barrier::directory_of(&std::path::Path) -> &std::path::Path
+pub fn pigeon_fsio::barrier::link_new(pigeon_fsio::barrier::SyncedTemporary, &std::path::Path) -> core::io::error::Result<()>
+pub fn pigeon_fsio::barrier::move_onto(&std::path::Path, &std::path::Path) -> core::io::error::Result<()>
+pub fn pigeon_fsio::barrier::remove_durably(&std::path::Path) -> core::io::error::Result<()>
+pub fn pigeon_fsio::barrier::replace(pigeon_fsio::barrier::SyncedTemporary, &std::path::Path) -> core::io::error::Result<()>
+pub mod pigeon_fsio::clock
+pub fn pigeon_fsio::clock::system_time() -> std::time::SystemTime
+pub mod pigeon_fsio::data_dir
+pub struct pigeon_fsio::data_dir::CreatedDir
+impl core::fmt::Debug for pigeon_fsio::data_dir::CreatedDir
+pub fn pigeon_fsio::data_dir::CreatedDir::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn pigeon_fsio::data_dir::create_private_dir(&std::path::Path) -> core::io::error::Result<core::option::Option<pigeon_fsio::data_dir::CreatedDir>>
+pub fn pigeon_fsio::data_dir::open_dir_nofollow(&std::path::Path) -> core::io::error::Result<std::os::fd::owned::OwnedFd>
+pub fn pigeon_fsio::data_dir::restrict_created_dir(pigeon_fsio::data_dir::CreatedDir, &std::os::fd::owned::OwnedFd) -> core::io::error::Result<()>
+pub mod pigeon_fsio::lock
+pub enum pigeon_fsio::lock::TryLockError
+pub pigeon_fsio::lock::TryLockError::AlreadyHeld
+pub pigeon_fsio::lock::TryLockError::Io(core::io::error::Error)
+impl core::fmt::Debug for pigeon_fsio::lock::TryLockError
+pub fn pigeon_fsio::lock::TryLockError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct pigeon_fsio::lock::HeldSidecar
+impl core::fmt::Debug for pigeon_fsio::lock::HeldSidecar
+pub fn pigeon_fsio::lock::HeldSidecar::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct pigeon_fsio::lock::LockSidecar
+impl pigeon_fsio::lock::LockSidecar
+pub fn pigeon_fsio::lock::LockSidecar::try_lock(self) -> core::result::Result<pigeon_fsio::lock::HeldSidecar, pigeon_fsio::lock::TryLockError>
+impl core::fmt::Debug for pigeon_fsio::lock::LockSidecar
+pub fn pigeon_fsio::lock::LockSidecar::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const pigeon_fsio::lock::LOCK_SUFFIX: &str
+pub fn pigeon_fsio::lock::lock_path(&std::path::Path) -> std::path::PathBuf
+pub fn pigeon_fsio::lock::open_lock_sidecar(&std::path::Path) -> core::io::error::Result<pigeon_fsio::lock::LockSidecar>
+pub mod pigeon_fsio::owner_only
+pub struct pigeon_fsio::owner_only::NewFile
+impl pigeon_fsio::owner_only::NewFile
+pub fn pigeon_fsio::owner_only::NewFile::discard(self) -> core::io::error::Result<()>
+pub fn pigeon_fsio::owner_only::NewFile::into_file(self) -> std::fs::File
+pub fn pigeon_fsio::owner_only::NewFile::write_and_sync(self, &[u8]) -> core::io::error::Result<pigeon_fsio::barrier::SyncedTemporary>
+impl core::fmt::Debug for pigeon_fsio::owner_only::NewFile
+pub fn pigeon_fsio::owner_only::NewFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn pigeon_fsio::owner_only::create_new(&std::path::Path) -> core::io::error::Result<pigeon_fsio::owner_only::NewFile>
+pub fn pigeon_fsio::owner_only::restrict_directory_to_owner(&std::path::Path) -> core::io::error::Result<bool>
+pub fn pigeon_fsio::owner_only::restrict_to_owner(&std::path::Path) -> core::io::error::Result<()>

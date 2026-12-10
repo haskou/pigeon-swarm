@@ -5,26 +5,22 @@
 //! each half of each rule without a second user on the machine.
 
 use std::{
-    fs::{self, DirBuilder},
-    io,
-    os::{
-        fd::OwnedFd,
-        unix::fs::{DirBuilderExt as _, MetadataExt as _},
-    },
+    fs,
+    os::{fd::OwnedFd, unix::fs::MetadataExt as _},
     path::{Path, PathBuf},
 };
 
+use pigeon_fsio::data_dir::{
+    CreatedDir, create_private_dir, open_dir_nofollow, restrict_created_dir,
+};
 use rustix::{
-    fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fchmod, fstat, open, statat},
+    fs::{AtFlags, Dir, FileType, Stat, fstat, statat},
     io::Errno,
     process::geteuid,
 };
 
 use super::{DataDir, DataDirError};
 
-/// The mode a missing data directory is created with, and set to on the open
-/// descriptor right after the create (a `umask` of `0277` would leave `0500`).
-pub(super) const DATA_DIR_MODE: u32 = 0o700;
 /// The permission bits that the group and others must not have on the data
 /// directory: the same owner-only rule as the key files (`key_files`), and
 /// reading or entering it would leak the metadata of the mailboxes.
@@ -39,15 +35,6 @@ const STICKY_BIT: u32 = 0o1000;
 const PERMISSION_BITS: u32 = 0o7777;
 /// The user id of root, a trusted owner of ancestors and entries.
 const ROOT_USER: u32 = 0;
-/// How the data directory is opened: as a directory (so a file of any mode
-/// answers `ENOTDIR` before the permission check, and the open of a file nobody
-/// can read is a refusal and not an I/O error), never through a final link, and
-/// not inherited by a child process. Built with `union`, not `|`, so no operator
-/// stands here to be swapped for another that gives the same value.
-const OPEN_LEAF_FLAGS: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
 
 /// The user the node runs as.
 pub(super) fn effective_user() -> u32 {
@@ -65,17 +52,18 @@ pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir
     // Everything below uses the resolved path: a link in the configured parent
     // is followed once, here.
     let resolved = parent.join(leaf_name);
-    let created = create && create_leaf(path, &resolved)?;
+    let created = if create {
+        create_leaf(path, &resolved)?
+    } else {
+        None
+    };
     let leaf = open_leaf(path, &resolved)?;
-    if created {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the mode 0700 of the data directory this call created, set through its open descriptor"
-        )]
-        let changed = fchmod(&leaf, Mode::from_raw_mode(DATA_DIR_MODE));
-        changed.map_err(|errno| DataDirError::Create {
+    if let Some(created) = created {
+        // Mode 0700 again through the open descriptor: a `umask` of `0277`
+        // would have left `0500`.
+        restrict_created_dir(created, &leaf).map_err(|source| DataDirError::Create {
             path: path.to_owned(),
-            source: errno.into(),
+            source,
         })?;
     }
     judge_open_leaf(path, &leaf, user)?;
@@ -129,44 +117,32 @@ pub(super) fn judge_ancestor(owner: u32, mode: u32, user: u32) -> bool {
     trusted_owner && closed_to_writers
 }
 
-/// Creates the final directory with mode `0700`; `true` when this call created
-/// it, `false` when it exists already (the check then judges it).
-fn create_leaf(path: &Path, resolved: &Path) -> Result<bool, DataDirError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one creator of the data directory, mode 0700, never over one that is there"
-    )]
-    let created = DirBuilder::new().mode(DATA_DIR_MODE).create(resolved);
-    match created {
-        Ok(()) => Ok(true),
-        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(source) => Err(DataDirError::Create {
-            path: path.to_owned(),
-            source,
-        }),
-    }
+/// Creates the final directory with mode `0700`; `Some` when this call created
+/// it, `None` when it exists already (the check then judges it).
+fn create_leaf(path: &Path, resolved: &Path) -> Result<Option<CreatedDir>, DataDirError> {
+    create_private_dir(resolved).map_err(|source| DataDirError::Create {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 /// Opens the final directory without following a link: every later judgement
 /// reads this descriptor, never the path again.
 fn open_leaf(path: &Path, resolved: &Path) -> Result<OwnedFd, DataDirError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one opener of the data directory: read only, no link followed"
-    )]
-    let opened = open(resolved, OPEN_LEAF_FLAGS, Mode::empty());
-    opened.map_err(|errno| match errno {
-        Errno::NOENT => DataDirError::Missing {
-            path: path.to_owned(),
-        },
-        // Linux answers `ENOTDIR` for a link under `O_DIRECTORY | O_NOFOLLOW`
-        // and `ELOOP` for one under `O_NOFOLLOW` alone: both are a refusal, the
-        // lookup only chooses the message.
-        Errno::NOTDIR | Errno::LOOP => not_a_directory_or_symlink(path, resolved),
-        other => DataDirError::Open {
-            path: path.to_owned(),
-            source: other.into(),
-        },
+    open_dir_nofollow(resolved).map_err(|error| {
+        match error.raw_os_error().map(Errno::from_raw_os_error) {
+            Some(Errno::NOENT) => DataDirError::Missing {
+                path: path.to_owned(),
+            },
+            // Linux answers `ENOTDIR` for a link under `O_DIRECTORY | O_NOFOLLOW`
+            // and `ELOOP` for one under `O_NOFOLLOW` alone: both are a refusal, the
+            // lookup only chooses the message.
+            Some(Errno::NOTDIR | Errno::LOOP) => not_a_directory_or_symlink(path, resolved),
+            _ => DataDirError::Open {
+                path: path.to_owned(),
+                source: error,
+            },
+        }
     })
 }
 

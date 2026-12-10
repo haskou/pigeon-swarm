@@ -157,6 +157,7 @@ filter = """
 | (package(pigeon-store) & binary(key_files_ui))
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
+| (package(pigeon-fsio) & binary(purpose_types_ui))
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
 | (package(pigeon-sdk) & (binary(linking_state_ui) | binary(clippy_disallowed) | binary(key_protection_bans)))
 | (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))

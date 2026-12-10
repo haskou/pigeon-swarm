@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The order of the unix barrier: replace, exclusive create and removal, each step seen
+//! The order of the unix barrier: replace, move, exclusive create and removal, each step seen
 //! through the seam `BarrierSteps` and failed one at a time, then the product
 //! steps `SystemBarrier` on the real file system, so a step whose body is
 //! dropped is told apart. A replace removes its own temporary when the file
@@ -12,15 +12,18 @@
 //! is on disk before the key-file name can exist, so a power loss never keeps a
 //! key file whose staging entry was lost.
 //!
-//! The pattern is the private `Steps` seam of `promotion.rs`: the spy touches
-//! no file and returns a failure kind no real step of these tests returns.
+//! The spy touches no file and returns a failure kind no real step of these
+//! tests returns.
+#![cfg(unix)]
 
 use std::cell::RefCell;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use super::{BarrierSteps, SystemBarrier, link_through, remove_through, replace_through};
-use crate::key_files::{create_new_private, read_bounded};
+use super::{
+    BarrierSteps, SystemBarrier, link_through, move_through, remove_through, replace_through,
+};
+use crate::owner_only::create_new;
 
 /// A step of the barrier, as the spy records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +119,14 @@ fn temporary() -> PathBuf {
 
 fn key_file() -> PathBuf {
     PathBuf::from("/profile/profile.db.rootkey")
+}
+
+fn staging() -> PathBuf {
+    PathBuf::from("/profile/profile.db.creating")
+}
+
+fn database() -> PathBuf {
+    PathBuf::from("/profile/profile.db")
 }
 
 // ---- replace ----
@@ -329,6 +340,45 @@ fn an_exclusive_create_whose_directory_sync_fails_is_an_error() {
     );
 }
 
+// ---- move ----
+
+#[test]
+fn a_move_syncs_the_file_then_renames_then_syncs_the_directory() {
+    let spy = Spy::passing();
+
+    move_through(&spy, &staging(), &database()).expect("moved");
+
+    assert_eq!(
+        *spy.seen.borrow(),
+        vec![
+            (Step::SyncFile, vec![staging()]),
+            (Step::Rename, vec![staging(), database()]),
+            (Step::SyncDirectory, vec![database()]),
+        ]
+    );
+}
+
+/// A move removes nothing on any failure: the moved file is no temporary of
+/// the commit. The first failure stops it and is its result.
+#[test]
+fn a_move_whose_step_fails_stops_there_and_removes_nothing() {
+    for (failing, steps) in [
+        (Step::SyncFile, vec![Step::SyncFile]),
+        (Step::Rename, vec![Step::SyncFile, Step::Rename]),
+        (
+            Step::SyncDirectory,
+            vec![Step::SyncFile, Step::Rename, Step::SyncDirectory],
+        ),
+    ] {
+        let spy = Spy::failing_at(failing);
+
+        let error = move_through(&spy, &staging(), &database()).expect_err("the step failed");
+
+        assert_eq!(error.kind(), FAILURE, "{failing:?}");
+        assert_eq!(spy.steps(), steps, "{failing:?}");
+    }
+}
+
 // ---- removal ----
 
 #[test]
@@ -372,7 +422,7 @@ fn a_removal_whose_barrier_fails_returns_the_error() {
 
 /// A file of `bytes` at `path`, made by the product exclusive create.
 fn plant(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_private(path)?.write_all(bytes)
+    create_new(path)?.into_file().write_all(bytes)
 }
 
 /// The product file sync opens the file it syncs: a sync that does nothing
@@ -401,6 +451,52 @@ fn the_system_directory_sync_of_a_missing_directory_fails() {
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
 }
 
+/// `/dev/null` takes no `fsync` on Linux (`EINVAL`): a step that drops the
+/// sync would return `Ok` here.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_sync_reports_the_failure_of_the_system_call() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let regular = directory.path().join("regular");
+    pigeon_test_support::files::write(&regular, b"x").expect("file");
+
+    let error = SystemBarrier
+        .sync_file(Path::new("/dev/null"))
+        .expect_err("no fsync on /dev/null");
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    SystemBarrier
+        .sync_file(&regular)
+        .expect("a regular file syncs");
+}
+
+/// `/proc` takes no `fsync` on Linux (`EINVAL`): the directory of `/proc/x`
+/// is `/proc`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_sync_reports_the_failure_of_the_system_call() {
+    let directory = tempfile::tempdir().expect("tempdir");
+
+    let error = SystemBarrier
+        .sync_directory(Path::new("/proc/x"))
+        .expect_err("no fsync on /proc");
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    SystemBarrier
+        .sync_directory(&directory.path().join("x"))
+        .expect("a temporary directory syncs");
+}
+
+/// The directory of a bare file name is the current one: its sync opens `.`.
+#[test]
+fn the_directory_of_a_bare_name_is_the_current_directory() {
+    assert_eq!(super::directory_of(Path::new("profile.db")), Path::new("."));
+    assert_eq!(
+        super::directory_of(Path::new("/profile/profile.db")),
+        Path::new("/profile")
+    );
+}
+
 #[test]
 fn the_system_steps_rename_link_remove_and_sync_on_the_real_file_system() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -412,32 +508,18 @@ fn the_system_steps_rename_link_remove_and_sync_on_the_real_file_system() {
     SystemBarrier.sync_file(&first).expect("file sync");
     SystemBarrier.rename(&first, &second).expect("rename");
     assert!(std::fs::symlink_metadata(&first).is_err(), "moved away");
-    assert_eq!(read_bounded(&second, 64).expect("moved"), b"the bytes");
+    assert_eq!(std::fs::read(&second).expect("moved"), b"the bytes");
 
     SystemBarrier.hard_link(&second, &third).expect("link");
-    assert_eq!(read_bounded(&third, 64).expect("linked"), b"the bytes");
+    assert_eq!(std::fs::read(&third).expect("linked"), b"the bytes");
 
     SystemBarrier.remove_file(&third).expect("remove");
     assert!(std::fs::symlink_metadata(&third).is_err(), "removed");
-    assert_eq!(read_bounded(&second, 64).expect("kept"), b"the bytes");
+    assert_eq!(std::fs::read(&second).expect("kept"), b"the bytes");
 
     SystemBarrier
         .sync_directory(&second)
         .expect("directory sync");
-}
-
-#[test]
-fn a_replace_through_the_product_steps_leaves_the_new_bytes_and_no_temporary() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join("profile.db.rootkey");
-    let temporary = directory.path().join("profile.db.rootkey.tmp");
-    plant(&path, b"old").expect("planted");
-    plant(&temporary, b"new").expect("planted");
-
-    replace_through(&SystemBarrier, &temporary, &path).expect("replaced");
-
-    assert_eq!(read_bounded(&path, 64).expect("read"), b"new");
-    assert!(std::fs::symlink_metadata(&temporary).is_err());
 }
 
 /// A rename onto a directory fails (`EISDIR`) on the real file system: the
@@ -471,7 +553,7 @@ impl BarrierSteps for SecondCreatorAfterRename {
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         SystemBarrier.rename(from, to)?;
-        // The exclusive create of `write_unique_temporary`: the name is free.
+        // The exclusive create of another caller: the name is free.
         plant(from, SECOND_CREATOR)
     }
 
@@ -504,30 +586,9 @@ fn a_replace_whose_directory_sync_fails_keeps_a_second_creators_temporary_of_the
         .expect_err("the directory sync failed");
 
     assert_eq!(error.kind(), FAILURE);
-    assert_eq!(read_bounded(&path, 64).expect("read"), b"new");
+    assert_eq!(std::fs::read(&path).expect("read"), b"new");
     assert_eq!(
-        read_bounded(&temporary, 64).expect("the second creator's temporary"),
+        std::fs::read(&temporary).expect("the second creator's temporary"),
         SECOND_CREATOR
     );
-}
-
-/// The exclusive create through the product steps: one file of the first
-/// bytes, a second create refused with `AlreadyExists` and its temporary
-/// removed, the first bytes kept.
-#[test]
-fn an_exclusive_create_through_the_product_steps_never_replaces() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join("profile.db.rootkey");
-    let first = directory.path().join("profile.db.rootkey.tmp-1");
-    let second = directory.path().join("profile.db.rootkey.tmp-2");
-    plant(&first, b"first").expect("planted");
-    plant(&second, b"second").expect("planted");
-
-    link_through(&SystemBarrier, &first, &path).expect("created");
-    let error = link_through(&SystemBarrier, &second, &path).expect_err("exists");
-
-    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(read_bounded(&path, 64).expect("read"), b"first");
-    assert!(std::fs::symlink_metadata(&first).is_err());
-    assert!(std::fs::symlink_metadata(&second).is_err());
 }

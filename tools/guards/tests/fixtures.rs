@@ -74,16 +74,16 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 15);
+    assert_eq!(report.members.len(), 16);
     // One file per crate, plus proto's build.rs and `#[path]` module,
-    // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
+    // crypto's `kdf` and `kdf/derivation` and platform's `test_files` module, the Win32
     // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
     // `nonce_source`, which is no draw site any more.
     // Proto's build script is the one the generated-code rule lists.
-    assert_eq!(report.files_scanned, 22);
-    // The workspace manifest and the 15 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 23);
+    // The workspace manifest and the 16 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 16);
+    assert_eq!(report.lint_files_checked, 17);
 }
 
 #[test]
@@ -392,17 +392,17 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/outside.rs:38: `allow(style)`",
         "pigeon-crypto: src/outside.rs:41: `allow(all)`",
         "pigeon-crypto: src/outside.rs:44: `expect(style)`",
-        // pigeon-platform may expect `disallowed_methods` in clock.rs only.
-        "pigeon-platform: src/clock.rs:11: `allow(clippy::disallowed_types)`",
+        // pigeon-platform may expect `disallowed_methods` in test_files.rs only.
+        "pigeon-platform: src/test_files.rs:11: `allow(clippy::disallowed_types)`",
         "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // Must-pass lines: the exceptions of kdf/derivation.rs and clock.rs, and a `deny`
+    // Must-pass lines: the exceptions of kdf/derivation.rs and test_files.rs, and a `deny`
     // of a guarded lint in a lints table (workspace and crate).
     for allowed in [
         "src/kdf/derivation.rs:5:",
-        "src/clock.rs:5:",
+        "src/test_files.rs:5:",
         "pigeon-platform: crates/platform/Cargo.toml",
         "disallowed_methods` is set",
     ] {

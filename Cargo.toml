@@ -13,6 +13,7 @@ members = [
     "crates/net",
     "crates/core",
     "crates/new-device",
+    "crates/fsio",
     "crates/platform",
     "crates/win32",
     "crates/image",
@@ -21,6 +22,7 @@ members = [
     "crates/libp2p-client",
     "crates/cli",
     "crates/node",
+    "crates/node-charter",
     "crates/test-support",
     "apps/client",
 ]
@@ -55,12 +57,14 @@ pigeon-crypto = { path = "crates/crypto" }
 pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
 pigeon-core = { path = "crates/core" }
+pigeon-fsio = { path = "crates/fsio" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
 pigeon-new-device = { path = "crates/new-device" }
 pigeon-sdk = { path = "crates/sdk" }
 pigeon-libp2p-client = { path = "crates/libp2p-client" }
 pigeon-image = { path = "crates/image" }
+pigeon-node-charter = { path = "crates/node-charter" }
 # Test helpers: a dev-dependency only, with no feature (ADR 0004 section 9).
 pigeon-test-support = { path = "crates/test-support" }
 

@@ -7,7 +7,7 @@
 //! dependencies, the transitive toolkit walk, the manifest lints of the Win32 leaf and the cargo
 //! configuration of the tree) are `metadata_check.py` of this crate, which the binary runs after
 //! these rules (ADR 0004 sections 3, 6, 9, 11); cargo-deny holds the rest (`deny.toml`).
-//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform` and `pigeon-win32`, a
+//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform` and its two leaves, a
 //!   platform `cfg` in its Rust sources or a build script that reads the target platform or
 //!   emits `rustc-cfg` (the target-specific dependencies of the manifest are the metadata check);
 //! - [`Rule::PlatformTestSupport`]: a `pigeon-platform` entry that enables

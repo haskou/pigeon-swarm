@@ -359,12 +359,14 @@ fn the_dev_only_edges_of_adr_0004_section_9_hold() {
 
 // ---- the leaves test-support (ADR 0004 section 9) and crypto-base (section 3) ---------------
 
-/// The manifests of the planted `pigeon-test-support` and `pigeon-crypto-base`: members with no
-/// dependency.
+/// The manifests of the planted `pigeon-test-support`, `pigeon-crypto-base` and `pigeon-fsio`: members
+/// with no internal dependency (`pigeon-fsio` has a feature and a target-specific dependency).
 const TEST_SUPPORT: &str = "[package]\nname = \"pigeon-test-support\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 const CRYPTO_BASE: &str = "[package]\nname = \"pigeon-crypto-base\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+const FSIO: &str = "[package]\nname = \"pigeon-fsio\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+    publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"";
 
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
 /// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
@@ -397,7 +399,7 @@ fn a_dev_edge_to_test_support_with_no_feature_passes_from_each_consumer() {
     let consumers = ["cli", "core", "platform", "sdk", "store", "libp2p-client"];
     let edges = consumers.map(|name| (format!("crates/{name}"), "dev-dependencies"));
     let edges = edges.each_ref().map(|(m, t)| (m.as_str(), *t));
-    check_leaf("test-support", "", &edges, 0, &["OK - 16 members"]);
+    check_leaf("test-support", "", &edges, 0, &["OK - 17 members"]);
 }
 
 #[test]
@@ -409,7 +411,7 @@ fn a_normal_edge_to_test_support_fails_from_every_member() {
         .collect();
     assert_eq!(
         members.len(),
-        15,
+        16,
         "the members of fixtures/pass:\n{manifest}"
     );
     let refused: Vec<String> = members
@@ -541,18 +543,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/test-support/src/lib.rs", ""),
                 Edit::Write("crates/crypto-base/Cargo.toml", CRYPTO_BASE),
                 Edit::Write("crates/crypto-base/src/lib.rs", ""),
+                Edit::Write("crates/fsio/Cargo.toml", FSIO),
+                Edit::Write("crates/fsio/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n]",
                 ),
             ],
             0,
-            &["17 members"],
+            &["19 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the seventeen",
+            "bad-platform-cfg has four of the nineteen",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -563,7 +567,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(15),
+        .total(17),
         case(
             "a member with no row in the table",
             "pass",
@@ -590,7 +594,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(3),
+        .total(4),
     ]);
 }
 
@@ -738,7 +742,7 @@ fn cryptographic_libraries_outside_the_crypto_crate_fail() {
             "pass",
             &[],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
         case(
             "shake and module-lattice",
@@ -860,7 +864,7 @@ fn codec_libraries_outside_the_image_crate_fail_directly_and_below_another_crate
             "pass",
             &[],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
         case(
             "a codec two levels below a third-party crate of sdk fails",
@@ -910,7 +914,7 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "getrandom02 = { package = \"getrandom\", version = \"0.2\" }\ngetrandom03 = { package = \"getrandom\", version = \"0.3\" }\ngetrandom04 = { package = \"getrandom\", version = \"0.4\" }",
             )],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -943,7 +947,7 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             "pass",
             &[],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -977,7 +981,7 @@ fn test_harnesses_are_dev_dependencies_only() {
                 "\n[dev-dependencies]\nproptest = \"1\"\ntrybuild = \"1\"\nwasm-bindgen-test = \"0.3\"",
             )],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }
@@ -1093,7 +1097,7 @@ fn a_gateway_is_the_registry_package_and_links_names_a_toolkit() {
                 Edit::Append(SDK, "ssl-fork = \"1\""),
             ],
             0,
-            &["15 members"],
+            &["16 members"],
         ),
     ]);
 }

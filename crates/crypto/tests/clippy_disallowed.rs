@@ -548,10 +548,6 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     );
 }
 
-/// The challenge nonce entry (ADR 0013 row 12), controlled by the guard
-/// fixture and by its two fulfilled `expect` sites.
-const CHALLENGE_NONCE_ENTRY: &str = "pigeon_crypto::random::node_challenge_nonce";
-
 /// The two unsigned rebuilds of a contact list, controlled by the guard
 /// fixture (`workspace/bans` plants one call each) and by the fulfilled `expect`
 /// at each of their reviewed sites: the helper of each test file of this crate and
@@ -584,11 +580,8 @@ fn all_clippy_toml_paths() -> Vec<String> {
 /// `tools/guards/tests/clippy_bans.rs` proves fires exactly once, so the control
 /// of these entries is that fixture, not an example of this crate: an example
 /// cannot call them without naming a banned key type. The other entries
-/// whose control is that fixture are the challenge nonce draw of ADR 0013 row 12:
-/// `workspace/bans` plants its call, and the two reviewed `expect`
-/// sites (the test helper of `src/random.rs` and `pigeon-node`) are fulfilled
-/// only while clippy reports it; the two unsigned rebuilds of
-/// [`UNSIGNED_REBUILD_ENTRIES`]; and the shared randomness bans of
+/// whose control is that fixture are the two unsigned rebuilds of
+/// [`UNSIGNED_REBUILD_ENTRIES`] and the shared randomness bans of
 /// [`RANDOMNESS_CRATES`].
 fn generated_key_ban_paths() -> Vec<String> {
     let path = crate_directory().join("../../tools/guards/fixtures/clippy-bans/planted.txt");
@@ -597,7 +590,6 @@ fn generated_key_ban_paths() -> Vec<String> {
         .map(str::trim)
         .filter(|line| {
             line.starts_with("libsignal_")
-                || *line == CHALLENGE_NONCE_ENTRY
                 || UNSIGNED_REBUILD_ENTRIES.contains(line)
                 || RANDOMNESS_CRATES.iter().any(|name| {
                     line.strip_prefix(name)

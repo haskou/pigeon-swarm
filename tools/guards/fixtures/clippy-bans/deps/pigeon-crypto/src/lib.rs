@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Stub of `pigeon-crypto` for the fixture members `bans`, `new-device` and
-//! `seed-bans`: the path of `random::node_challenge_nonce`, with a fixed body (never run), the
-//! path of `seed::Seed` with its two parsers, the paths of the two unsigned rebuilds of
-//! `VerifiedDeviceList`, and the path of `ExportedSessionRecord::from_stored_bytes`.
-
-/// The random functions of the real crate that a ban entry names.
-pub mod random {
-    /// The challenge nonce draw of ADR 0013 row 12.
-    #[must_use]
-    pub fn node_challenge_nonce() -> [u8; 32] {
-        [0; 32]
-    }
-}
+//! `seed-bans`: the path of `seed::Seed` with its two parsers, the paths of the two unsigned
+//! rebuilds of `VerifiedDeviceList`, and the path of `ExportedSessionRecord::from_stored_bytes`.
 
 /// The account seed paths that the new-device ban block (ADR 0004 section 12 decision 4) and the
 /// seed bans of `pigeon-core` and `pigeon-sdk` name.

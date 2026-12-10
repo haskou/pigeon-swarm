@@ -544,7 +544,7 @@ expect_fail "notices write when cargo about fails for the CLI" "cargo about gene
 # --- the marker sync ---------------------------------------------------------------
 sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source]: a tree to compare
     local tree="$work/$1"
-    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-base/src" "$tree/crates/platform/src" "$tree/crates/sdk/src"
+    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/platform/src" "$tree/crates/sdk/src"
     printf '%s\n' "$2" >"$tree/crates/crypto/src/lib.rs"
     printf '%s\n' "${3:-}" >"$tree/crates/platform/src/lib.rs"
     printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"

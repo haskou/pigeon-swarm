@@ -43,7 +43,7 @@
 #           RUN is the checker `build --release -p <package>` then `&& install`,
 #           nothing else). A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/crypto-base, crates/platform and crates/sdk is named in
+#           `test-support` in crates/crypto, crates/crypto-base, crates/fsio, crates/platform and crates/sdk is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -149,7 +149,7 @@ PAC_MARKERS=(
     # and the `0700` temporary directory the node accepts as its data directory.
     # The product opens a data directory only through
     # `data_dir::prepare` and `data_dir::check`.
-    set_permission_bits
+    set_permission_bits set_mode_for_a_test
     private_tempdir
     # The accessors of the SDK for the device key, the intro signer, the mailboxes, the send permit,
     # the received grants and the own-device rows, for its tests (ADR 0028 section 2.5): the product
@@ -168,12 +168,12 @@ PAC_SYNC_EXCLUDED=(
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
-    "set_bits:a private helper of set_permission_bits and private_tempdir, its name is too short to search without false hits"
+    "set_mode:the off-unix body of set_mode_for_a_test, its name is too short to search without false hits"
     "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/platform/src crates/sdk/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/fsio/src crates/platform/src crates/sdk/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -949,7 +949,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/platform && $crate != crates/sdk ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/fsio && $crate != crates/platform && $crate != crates/sdk ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

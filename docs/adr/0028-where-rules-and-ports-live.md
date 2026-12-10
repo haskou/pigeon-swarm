@@ -1045,8 +1045,9 @@ record backend trait of `store`".
 2. Ports in `sdk` with no `libp2p` type in the domain code and the adapters in a crate of their own (section 2.4):
    a web client links `sdk` without the native transport; the workspace `libp2p` features are native ones (`tokio`,
    `tcp`, `quic`, `noise`, `yamux`, `request-response`, `identify`, `ping`, `macros`, `ed25519`) [C7].
-3. Platform `cfg` only in `platform` and `win32`, and none in `store` or `sdk` (ADR 0004 section 13.2).
-4. The clock injected through `platform` (ADR 0004 section 4), the one place with the browser clock.
+3. Platform `cfg` only in `platform` and its two leaves `win32` and `fsio`, and none in `store` or `sdk` (ADR 0004
+   section 13.2).
+4. The clock injected through `platform` (ADR 0004 section 4); the browser clocks are in `platform` and its leaf `fsio`.
 
 A web client adds its backend crate and its adapter crate as siblings; the domain code of `sdk` does not change. The
 selector of its backend and its profile lifecycle are the work of the change that builds it (section 2.1, "The set of

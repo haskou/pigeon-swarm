@@ -9,7 +9,7 @@ use std::fmt;
 /// Which rule a violation breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// Platform `cfg` outside `pigeon-platform` and `pigeon-win32`.
+    /// Platform `cfg` outside `pigeon-platform`, `pigeon-win32` and `pigeon-fsio`.
     PlatformCfg,
     /// A reference the guard cannot place (an `include!` shape it cannot resolve, an `include*`
     /// built-in named without `!`), a target source outside the crate directory, a tracked

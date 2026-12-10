@@ -590,6 +590,11 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
+    // ADR 0013 row 12: the node challenge nonce draw takes the node charter.
+    let _: fn(
+        &pigeon_node_charter::NodeCharter,
+    ) -> [u8; pigeon_proto::challenge::CHALLENGE_NONCE_BYTES] =
+        pigeon_crypto::random::node_challenge_nonce;
     // local_protection/database_key.rs (spec 3.3)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;
@@ -1374,4 +1379,28 @@ fn every_factor_function_has_the_documented_signature() {
         ExistingRootKeyT1Wrap::database_key;
     let _: fn(ExistingRootKeyT1Wrap<'static>) -> RecordedAttempt<'static> =
         ExistingRootKeyT1Wrap::into_attempt;
+}
+
+/// The node charter (ADR 0013 row 12, ADR 0004 section 3) enters this crate's
+/// public surface only as the one argument of the challenge nonce draw: no
+/// public item returns it, holds it or re-exports it or its crate, so a member
+/// without an edge to `pigeon-node-charter` cannot obtain one through
+/// `pigeon-crypto`.
+#[test]
+fn the_node_charter_is_named_only_by_the_argument_of_the_challenge_nonce_draw() {
+    let inventory = include_str!("../../public_items.txt");
+    let naming: Vec<&str> = inventory
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter(|line| line.contains("NodeCharter") || line.contains("node_charter"))
+        .collect();
+    let [line] = naming.as_slice() else {
+        panic!("public items of pigeon-crypto that name the node charter: {naming:#?}");
+    };
+    assert!(
+        line.starts_with("fn random::node_challenge_nonce(")
+            && line.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
+            && !line.contains(','),
+        "the challenge nonce draw takes exactly one `&NodeCharter`: {line}"
+    );
 }

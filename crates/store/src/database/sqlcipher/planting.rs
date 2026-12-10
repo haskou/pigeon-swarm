@@ -43,7 +43,7 @@ impl Planting for SqlCipherStore<'_> {
     fn handle(&self, tables: Tables) -> Result<Box<dyn RecordBackend>, StoreError> {
         let path = self.path.borrow().clone();
         if tables == Tables::Create {
-            create_new_private(&path).map_err(|_| StoreError::StorageMissingOrPresent)?;
+            drop(create_new_private(&path).map_err(|_| StoreError::StorageMissingOrPresent)?);
         }
         let backend = SqlCipherBackend::connect(&path, self.key, tables)?;
         // The suite makes one handle wait for a lock another holds; a short
@@ -81,7 +81,7 @@ pub(super) fn failed_copy(path: &Path, key: &DatabaseKey) -> PathBuf {
     bytes[(page - 1) * PAGE_SIZE + PAGE_SIZE / 2] ^= 0x01;
     let failed = path.with_file_name("failed.db");
     create_new_private(&failed)
-        .and_then(|mut file| file.write_all(&bytes))
+        .and_then(|file| file.into_file().write_all(&bytes))
         .expect("write the failed copy");
     failed
 }

@@ -3,8 +3,7 @@
 
 - Status: **Accepted** (2026-12-10). Nothing here is built; the build is milestone M2.1. Section 5 lists the numbers,
   fixed on 2026-12-10 from the measured cost of section 3, and section 10 holds the decision rows. Decision source:
-  the measured cost of section 3 and an independent security review of the construction (2026-12-10), whose findings
-  are applied in this text.
+  the measured cost of section 3 (2026-12-10).
 - Custom construction: **yes.** The puzzle (a labelled SHA-256 over the node's public key and a nonce), the 9-byte proof
   message, the stream that carries it and the order of the checks are ours; no standard protocol fixes them. Section 4.6
   holds the checklist. No primitive is new: SHA-256 and the Ed25519 decoder are already in `pigeon-crypto`.

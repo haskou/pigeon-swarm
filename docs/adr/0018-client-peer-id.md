@@ -8,8 +8,7 @@
   - at most 16 open challenges per source prefix (not built yet; open point O5, milestone M2.1).
 
   Accepted on 2026-12-10 with rules 3.2 and 3.3 and every row of section 5 as written. Decision source: the choices
-  of 2026-10-30 (section 11), and the independent security review of 2026-11-18, which confirmed rules 3.2 and 3.3
-  as written (open point O1, closed). Section 4 (what each choice lets a node link) is analysis and needs no decision.
+  of 2026-10-30 (section 11); rules 3.2 and 3.3 stand as written (2026-11-18; open point O1, closed). Section 4 (what each choice lets a node link) is analysis and needs no decision.
   What is built is in section 1.1 and section 11; the follow-ups of section 8 are not.
 - Date: 2026-10-24
 - Where the values are: **the values of this page are in this ADR.** The decided values are listed in the status and in
@@ -284,7 +283,7 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 
 | # | Point |
 |---|---|
-| O1 | **Closed (2026-12-10).** A, Q1 and the count of 16 open challenges per source prefix are decided (2026-10-30; the count is not built yet, O5). Rules 3.2 and 3.3 stand as written (independent security review of 2026-11-18) and are accepted with this ADR |
+| O1 | **Closed (2026-12-10).** A, Q1 and the count of 16 open challenges per source prefix are decided (2026-10-30; the count is not built yet, O5). Rules 3.2 and 3.3 stand as written (2026-11-18) and are accepted with this ADR |
 | O2 | Test in `crates/libp2p-client`: two `connect`s to one node present two different client `PeerId`s, the node sees no `PeerId` of a previous connection, and a request after an idle close of the connection builds a new `Libp2pNode` with a new `PeerId` instead of redialling in the old swarm (3.1 item 4). Planned for milestone M2.2. |
 | O3 | Guard with a negative control in `tools/guards`: no `with_existing_identity`, `ed25519_from_bytes`, `Keypair::from_protobuf_encoding` or file/keystore write of a libp2p key in `sdk`, `cli`, `sdk-node` and `apps/client`. Planned for milestone M2.2. |
 | O4 | Test: the client swarm's behaviour set is `request_response` only (no Identify, no Kademlia server), so 3.3 cannot regress silently. Planned for milestone M2.2. |

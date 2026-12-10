@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0010 — Rendezvous on Amino: provider records for the public network, sealed IPNS records for private ones
 
-- Status: **Accepted** (after a security review of the private construction) for 2.1, 2.2 and 2.3 with 2.3.1,
+- Status: **Accepted** for 2.1, 2.2 and 2.3 with 2.3.1,
   2.3.9, 2.3.10, 2.3.12, 2.5 and 2.6, and for
   the rendezvous rules that carry them (the design of the sealed record, not published yet). **2.3.2 stays Proposed:**
   O6 is open (2.4). The mechanism (2.1, 2.2) is forced by the S8 evidence and keeps the properties the design already
   states. The sealed-record construction for private networks (2.3) is a custom construction (threat model section 3);
-  the blockers R1 to R7 that the first security review found in it are resolved by the rules that the table of 2.3
+  the blockers R1 to R7 listed in 2.3 are resolved by the rules that the table of 2.3
   summarizes, and O1 to O5 are decided or escalated in 2.4. The values that 2.4 lists as open (epoch length, slot count,
   republish interval and the other O1 parameters) are parameters that the implementation fixes inside the bounds of those
   rules; the security argument does not depend on their exact value, and none of them changes who sees what. Any change
@@ -16,8 +16,10 @@
 - Amended 2026-12-10: 2.3.1 reopened for two changes only, both inside blob version 1 before its first release: the
   envelope gains the 132-byte capacity declaration of [ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.3
   after `client_addresses`, and the padded plaintext is 8 192 bytes (sealed value 8 221 bytes, AES-256-GCM open of
-  8 208 bytes in 2.3.12, largest IPNS record 8 386 bytes, derived from S8-5 (10 240)); re-reviewed for the capacity
-  fields and the 8 192-byte padded size by an independent security review, which closes that reopening.
+  8 208 bytes in 2.3.12, largest IPNS record 8 386 bytes, derived from S8-5 (10 240)). The envelope cap is 8 190 bytes (8 192 minus
+  the 2-byte length prefix). The other fields of blob version 1 at their caps take 2 447 bytes and 4 627 bytes are kept
+  for an ML-DSA-87 signature ([ADR 0012](0012-crypto-agility-and-pq-roadmap.md) section 3.4), which leaves 1 116 bytes for the
+  capacity fields (design section 4.3.3.5, not published yet).
 - Spec: the values and rules of this ADR are not built yet and their design is not published yet. Related: threat model
   section 3.1 (the rendezvous residual), flows F26 and F27 in `e2e/flows.yaml`.
 - Inputs: spike S8 report (not in the public tree), the isolation of private networks (a private instance never joins

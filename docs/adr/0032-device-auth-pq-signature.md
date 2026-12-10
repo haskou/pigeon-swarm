@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0032 — Device authentication: a per-device ML-DSA-87 key, listed in the `DeviceList`, gives the post-quantum half of every device proof
 
-- Status: **Accepted** on 2026-12-10, after an independent security review of the construction (2026-12-10); its
-  findings are applied in this text. Decided on 2026-12-04: the per-device key of section 2 (option 3 of section 5) and
+- Status: **Accepted** on 2026-12-10. Decided on 2026-12-04: the per-device key of section 2 (option 3 of section 5) and
   the entry cap of 640 (section 6). Decided on 2026-12-10: the proof form of a read of a temporary linking queue
   (section 4.4) and the open values V2 and V3 (section 9.1); V1 is answered by the history synchronisation design.
   Custom construction: **yes**. The hybrid device proof of section 4 extends the session binding CB1, the device bundle,

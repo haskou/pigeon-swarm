@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0033 — Swarm placement, capacity and loss: one placement function, a signed capacity declaration, a storage challenge and the handling of lost objects
 
-- Status: **Accepted (provisional)** on 2026-12-10, after an independent security review of its final text; provisional:
+- Status: **Accepted (provisional)** on 2026-12-10; provisional:
   the rows of section 3 marked open stay open until their milestone decides them, and no code fixes one before. Custom
   construction: **yes, three**. (1) The weighted placement function of rule (a): a score over a hash, a correction pass
   and a diversity filter that every reader and every node must compute with the same result. (2) The signed capacity
@@ -66,7 +66,7 @@ What the design already fixes, which this ADR keeps:
 - Capacity is in no record today. The sealed rendezvous envelope carries `capabilities` (protocol ids only) and keeps
   **1 116 bytes** for capacity fields before its first release (an 8 190-byte envelope cap, 2 447 bytes of other fields
   and 4 627 bytes kept for an ML-DSA-87 signature); after the first release a new field needs blob version 2 [S, 4.3.3.5;
-  ADR 0010 section 2.3.1].
+  ADR 0010 amendment line and section 2.3.1].
 - The node key of a network is an Ed25519 key. The only entry of `NODE_KEY_SIGNING_DOMAINS` today is the envelope
   domain `pigeon.rendezvous-envelope.v1` [S, `crates/proto/src/signing_domains.rs`; ADR 0001 section 2.3.1].
 - The data plane splits objects into blocks "identified and verified with streaming BLAKE3", each block "verified on

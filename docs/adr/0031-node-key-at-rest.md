@@ -2,9 +2,8 @@
 # ADR 0031 — Where the long-lived node secrets live at rest
 
 - Status: **Accepted** (2026-12-10; proposed 2026-11-22). Nothing here is built; the build is the persistent node
-  identity work of milestone M2.1. Decision source: option B was decided on 2026-11-22; the independent security review
-  of 2026-12-10 walked the checklist of section 6 on this text and accepted it with no open critical, high or medium
-  finding. The design texts of section 4.3 carry the replacement sentences (section 4.3).
+  identity work of milestone M2.1. Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
+  2026-12-10 with no open critical, high or medium finding. The design texts of section 4.3 carry the replacement sentences (section 4.3).
 - Decided: option B of section 3 (2026-11-22): the secrets are sealed with an AES-256-GCM wrap under an operator key
   that is read from an owner-only file outside the data directory.
 - Custom construction: **yes.** The sealed node key file of section 5.2 (a layout, an AAD and a nonce rule of ours over

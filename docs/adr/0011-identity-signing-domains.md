@@ -474,7 +474,7 @@ Kyber material stop after the first reply; one bundle fetch and one one-time pre
 a stale first message is refused instead of attributed. Every sender is device-bound and gets CB1: no session
 exists without a device key.
 
-*What it does not give (residuals).*
+*What it does not give (residuals).* The classical device proof of the binding is replaced by a hybrid one, decided in [ADR 0032](0032-device-auth-pq-signature.md) (milestone M2.6a), not built.
 
 - Protection against a seed holder (ADR 0014 section 2.4, "What authorization does not give").
 - **Deniability of contact.** The binding is a signature, so the responder can show a third party that the initiator's

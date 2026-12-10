@@ -197,6 +197,8 @@ Why each part:
   construction (SP 800-38D §8.2.1, deterministic construction), not by chance.
 - **Why not random 96-bit nonces under one long-lived key:** that is the 2^32-invocation birthday bound of
   SP 800-38D §8.3 counted over every chunk the account ever writes, with no separation between objects (section 6).
+- **Re-seed of a lost object.** A device that restores a lost history object re-encrypts it under a new object id,
+  never re-uploads it under the old one ([ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.6, rule (e)).
 
 ### 2.5 Header layout (format version 1)
 
@@ -499,12 +501,13 @@ P      = the padded plaintext of the smallest bucket with 4 + L ≤ P
    `4 + L` is above the `P` of the next smaller bucket (no lower bound for 4 KiB); every padding byte is `0x00`. Any
    failure is `Malformed`, and the plaintext buffer is wiped as in section 2.7 step 10.
 3. **A payload above 1 048 281 bytes** is split by the payload schema into full 1 MiB objects and one last object in
-   its own bucket; each object is padded on its own. How the parts are joined is the payload schema's.
+   its own bucket; each object is padded on its own. How the parts are joined is the payload schema's ([ADR 0035](0035-history-synchronisation.md) rule (c) item 7).
 4. **Not a configuration value.** The bucket list and the padded form are part of format version 1: every device must
    read what any device of the account wrote, and a change is a new format version (AG2), so byte 0 tells a reader
    which padding to check.
 5. **No compression is part of this format.** A payload schema that compresses must state what the bucket of a
-   compressed write reveals, because messages that others chose can share a write with the account's own text.
+   compressed write reveals, because messages that others chose can share a write with the account's own text; schema
+   version 1 of [ADR 0035](0035-history-synchronisation.md) does not compress (rule (c) item 8).
 
 *Maximum plaintext of one history object (O1):* the product cap of section 2.7 for history objects is **1 048 285 bytes
 of padded plaintext**, so `max_object_len(1 048 285) = 35 + 1 048 285 + 16 · 16 = 1 048 576` bytes (1 MiB) [D]. It stays
@@ -794,7 +797,7 @@ fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
 
 ## 7. Open points and follow-ups
 
-Open points (O1 and O2 are decided in section 2.11; O3 is open):
+Open points (O1 and O2 are decided in section 2.11; O3 is closed by reference to [ADR 0035](0035-history-synchronisation.md)):
 
 - **O1. Product cap on the plaintext of one history object.** Decided 2026-12-10 (section 2.11): 1 048 285 bytes of
   padded plaintext, so `max_object_len` is 1 048 576 bytes. The format takes it as a required, validated configuration
@@ -803,9 +806,11 @@ Open points (O1 and O2 are decided in section 2.11; O3 is open):
   4, 16, 64 and 256 KiB and 1 MiB, and the padded form `u32 BE length ‖ payload ‖ zero bytes` in the smallest bucket
   that holds the payload. Padding itself is a rule (section 2.11): every plaintext is padded inside itself, so the wire
   format does not change. No history object is sent to a node before the padding function is built.
-- **O3. Rollback of unreferenced objects.** An object reached by a reference is pinned by its object id (step 6 of
-  section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation work puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
-  trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 section 10.1 AG6 does).
+- **O3. Rollback of unreferenced objects.** Closed by reference: an object reached by a reference is pinned by its object
+  id (step 6 of section 2.7); a root object found by a locator is not, and a node can serve an older genuine one. [ADR
+  0035](0035-history-synchronisation.md) rule (d) puts a monotonic counter inside the root's plaintext, ratchets it per
+  device, says which of two roots with one counter is in force, and bounds the trust-on-first-use gap of a device with no
+  earlier state (as ADR 0012 section 10.1 AG6 asks).
 
 Follow-up work:
 
@@ -813,7 +818,7 @@ Follow-up work:
 |---|---|---|
 | F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
-| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
+| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Part A written: [ADR 0035](0035-history-synchronisation.md) (object level: locators, references, the payload schema, the root counter, rewrite and loss; Proposed). Part B (write authorisation at nodes, deletion) open: design planned for milestone M2.0c, build for M2.10 |
 
 ## 8. What other documents hold of this ADR
 

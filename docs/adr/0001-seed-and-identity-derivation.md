@@ -265,7 +265,7 @@ The "Use" column says what a string is for and cites the section that owns its l
 | `pigeon.rendezvous.name-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK (`HKDF-Extract(salt = none, IKM = pnet key (32))`), `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot` | not yet in code (ADR 0010) | **[A19]** Ed25519 seed of the IPNS name key of one slot in one epoch of a private network (ADR 0010 section 2.3) |
 | `pigeon.rendezvous.seal-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (ADR 0010) | **[A19]** AES-256-GCM key of the sealed rendezvous records of one epoch (ADR 0010 section 2.3) |
 | `pigeon.rendezvous.nonce-key.v1` | 30 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (ADR 0010) | **[A19]** Hedge secret `S` of the seal nonces of one epoch (ADR 0010 section 2.3; ADR 0013 row 25) |
-| `pigeon.random.rendezvous-nonce.v1` | 33 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = nonce key (32) \|\| padded plaintext (4 096) | not yet in code (ADR 0013) | **[A19]** AES-GCM nonce of a sealed rendezvous record (ADR 0013 row 25) |
+| `pigeon.random.rendezvous-nonce.v1` | 33 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = nonce key (32) \|\| padded plaintext (8 192) | not yet in code (ADR 0013) | **[A19]** AES-GCM nonce of a sealed rendezvous record (ADR 0013 row 25) |
 | `pigeon.rendezvous-envelope.v1` | 29 | signing domain (node network key) | Ed25519 signature by a node's per-network libp2p identity key | not yet in code (`pigeon-proto`) | **[A19]** Envelope of the sealed rendezvous record (ADR 0010 section 2.3) |
 <!-- pigeon-string-registry:end -->
 

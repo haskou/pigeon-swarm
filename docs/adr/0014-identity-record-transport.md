@@ -1529,6 +1529,8 @@ hard stream limit before decoding (section 2.5.1 step 1). Tighter caps per messa
   limit per identity" of ADR 0021 section 2.0 is not built yet and has no value. `max_identities` bounds only the
   identities that enter through this node; the total a node holds, replicated and bridged records included, is to be
   bounded by a per-network quota of the swarm design, which is not published yet (section 5, O6).
+  [ADR 0032](0032-device-auth-pq-signature.md) (Accepted, not built) moves this worst case to below 2 MiB, by the
+  rule of this section (its section 6.4), when the device ML-DSA-87 key of milestones M2.6a and M2.6b is built.
 - **Linking bundle (not on this protocol).** The temporary linking bundle is exactly 1 881 bytes and its four requests have their own caps (ADR 0025 section 9.4; section 5, O3).
 
 The caps of the whole message, the bundle and the batch live with their compile-time checks in one module of `pigeon-proto` (`directory::limits`), like `mailbox_v1::limits`; the caps of the fetch requests, the small responses and the `FetchBundleResponse` live there too, and so does `fits_record_field` (`crates/proto/src/directory/limits.rs`), which reads `MAX_RECORD_BYTES`, the one cap of the `record` field, from `identity_records::limits` (`crates/proto/src/identity_records/limits.rs`); `crates/proto/src/directory/caps.rs` applies them per message kind, and `pigeon-net` holds the libp2p codec (`crates/net/src/directory/codec.rs`).
@@ -1904,6 +1906,9 @@ gate.
   (not built yet): the "allow new identities" switch and `max_identities` do not apply to them (section 2.4.1), so the swarm
   design (not published yet) must specify how a per-network quota bounds the identities and bytes a node accepts that
   way, and what a node does when the quota is full (reject, never evict, as ADR 0021 section 2.0 says for mailboxes).
+  Amended 2026-12-10: the intake rule is rule (d) of [ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.5
+  (Accepted, not built): at quota a node refuses an incoming replica with `QUOTA_EXCEEDED` and evicts nothing; O1 is
+  unchanged.
 - **O7.** Reconciliation of `DeviceList`s (not built yet; planned for milestone M2.5b) must also offer a node's
   stored list to a peer that holds a higher version, or that answered `CONFLICT`, so the peer learns its tombstones; a
   "send only if mine is newer" rule would leave the peer without the revocation. The receiving node pays no signature

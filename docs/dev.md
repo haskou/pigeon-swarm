@@ -277,7 +277,7 @@ stage alone while iterating:
 | `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` and its leaf `pigeon-fsio` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` and `pigeon-fsio` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
-| `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
+| `just census` | The macro-export and generator census (host only, `tools/guards/key-bans/census.sh`, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways, and every macro that a member can invoke is defined in a package with a `reviewed:` row ("Macros a member can invoke"); `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run <name>...` | The maintainer's gate run over a set of changes, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each change, one run directory with a log per stage and the seconds per stage |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of the members (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` through `clippy-driver` ("Product builds through clippy-driver") with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in the source folders of `PAC_SYNC_DIRS` (`crates/crypto`, `crates/crypto-base`, `crates/fsio`, `crates/platform`, `crates/sdk`, `crates/secret-bus`, `crates/sqlcipher` and `crates/store`), fails when another crate defines the feature, and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
@@ -327,6 +327,68 @@ different code when clippy runs) cannot ship.
 - **Limits.** Registry dependencies and the vendored `yamux` are compiled by plain `rustc`: their macros are
   covered by the member macro rule and their code by the exact-pinned `[bans]` allow list of `deny.toml`.
   `cfg(test)` code is linted by the normal clippy rows, not by the wrapped build.
+
+## Macros a member can invoke
+
+A macro of a dependency can wrap caller tokens in `cfg(not(clippy))` or relabel their spans, so clippy lints
+another program than the product or skips a banned call built from the caller's tokens. A member can invoke
+only the macros that resolve through its direct dependencies, so the census (`just census`, `reach` in
+`tools/guards/key-bans/census.sh`, rule and inputs in `tools/guards/key-bans/reach.py`) reads that
+set from standard-tool output; the source text is read for one question only (see "Limits"):
+
+- **Rule.** For each direct dependency of each workspace member, every macro reachable at one of its public
+  paths (its own `#[macro_export]` macros, and the derive, attribute and function-like proc macros it defines
+  or re-exports, a glob re-export included) is defined in a package whose row in the `[bans] allow` list of
+  `deny.toml` carries `reviewed:` text. A row with `listed-only:` text, no row, a row with another reason, and
+  reviewed text on an identifier joiner or a toolchain discriminator (`paste`, `pastey`, `rustversion`, which
+  no review clears) are red before anyone invokes a macro: a `listed-only:` row names what a package exports,
+  and a macro that a member can reach has to be read. The defining package is looked up in the whole resolved graph, not only among the direct
+  dependencies, and a re-exported crate or module is followed to its own JSON. The macros that an invocation
+  expands to are covered by the reviewed text of the row, which states what they expand to; a version change
+  is an edit of the exact pin of the row.
+- **Inputs.** `cargo metadata --locked --filter-platform <target>` of the workspace, and one rustdoc JSON per
+  package version, from `cargo +nightly rustdoc -p <name>@<version> --lib -- -Zunstable-options
+  --output-format json --document-hidden-items` (hidden `#[macro_export]` macros can be invoked, so the
+  flag is mandatory). Every version goes through a throwaway probe package in a scratch folder (exact `=version`
+  pins, the features that the metadata resolved, offline, no `--locked`), so a dependency that only a
+  `dev-dependencies`, `build-dependencies` or target-specific table names is read like the others. The `[patch]`
+  tables of the root manifest are copied into the probe (paths made absolute), so a patched package resolves to
+  the source that the build uses. The packages that a JSON re-exports are read in further rounds, each one
+  named in the log. Every JSON names its crate and version and is refused when it is another one (the output
+  folder of a target volume is shared by every run on it; runs on one volume also take a lock).
+- **Targets.** The JSON set runs for the host (every member) and for `wasm32-unknown-unknown` (the members
+  that the justfile rows and `wasm-test.sh` build for it, read from their `-p` flags: `pigeon-crypto`,
+  `pigeon-fsio` and `pigeon-platform`), the targets the gate builds members for; the log names each as `census: reach: target ...`. The wasm32 `rust-std` is a
+  layer of `tools/refactor/Dockerfile`. The rule is exact for the features that `cargo metadata` resolves
+  for the whole workspace, which can only be wider than the features of one target. A windows or macOS release
+  row adds its target and its members to `run_graphs`, and a member built for a new target is added to the
+  list of its target there; nothing is built for them before that row, so nothing ships unchecked.
+- **Limits.** Only the product workspace is judged (the guard and key-lint graphs are tooling that no product
+  links). A package with no library target, a re-export of a crate that is in no package of the graph, a
+  `cargo rustdoc` that fails and a JSON of another crate are red, never skipped. A re-export that rustdoc
+  cannot resolve is followed to the dependency that its path names; a path that names no dependency is a
+  local item. rustdoc builds with `cfg(doc)`, so a macro behind `cfg(not(doc))` is absent from its JSON: a
+  reached package whose source has `macro_export` (the exporter test of the macros mode, one function in
+  `reach.py`) or that is a proc-macro package counts as defining. A re-export behind `cfg(not(doc))` is
+  absent from the JSON in the same way and is not followed; no registry source of the resolved graph has
+  one. A macro that a reviewed macro invokes
+  inside its expansion is judged only by the text of the row.
+- **Cost.** About 70 s with a warm target volume and about 160 s with an empty one (a run of `just census run`, host and
+  wasm32 together); the target volume (`pigeon-target-census`, nightly artifacts of the
+  documented packages) holds about 2.9 GB. The rule runs on the census triggers only (`census.sh due`), never on
+  a card tier.
+- **Controls.** `just census selftest` runs the planted workspace of `tools/guards/fixtures/census/reach` (two
+  members, their dependencies under `deps/`): a dependency that exports a `macro_rules!` and has no row or a
+  listed-only row, one that re-exports a derive with no row or a listed-only row, an identifier joiner and a
+  toolchain discriminator with a listed-only or reviewed row, a hidden `#[macro_export]` macro, a macro that
+  only a `#[doc(hidden)]` module re-exports (red only with the hidden items), a `#[doc(inline)]` and a
+  `pub extern crate` re-export, a `cfg(not(doc))` macro, a glob re-export of a proc-macro package, a macro that
+  a build script writes into `OUT_DIR`, a dependency that only a dev-dependency names, a wasm32-only dependency
+  (red only for that target), a dependency that fails under rustdoc, a JSON file of another package, a path
+  package whose row pins a registry version, a macro defined by another workspace member, and a member that a
+  target does not name (not judged for it) are planted, and the same workspace with reviewed rows is green. A member
+  that defines no macro may be a dependency of another member; one that defines a macro may not, because no
+  row can review it.
 
 ## Testing
 

@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The macro rules over the expansions the compiler recorded in a unit.
-//!
-//! *Members.* Every macro that expands in a unit of a workspace member and is neither written in the
-//! unit's own crate nor in `core`, `alloc` or `std` of the sysroot must be defined in a crates.io release
-//! of the cargo home whose package has a reviewed row in the root `deny.toml` (`[bans] allow`, reason
-//! `reviewed: ...`; see [`pigeon_keylint_support::reviewed`]). A package that is only listed there, a
-//! path, git, patched, vendored or generated definition, and a macro with no definition are refused.
-//! The rule reads the compiler's own expansion records, so the way a macro is named (a rebound `std`, a
-//! glob, a re-export, a path call, a `$crate` path) does not matter: rustc has resolved it already.
+//! The macro rules over the expansions the compiler recorded in a unit of the key adapter. (The macros that
+//! members may invoke are judged by the census, `tools/guards/key-bans/census.sh`, over rustdoc JSON.)
 //!
 //! *The key adapter.* Every expansion whose call site lies in `crates/crypto/src/keys` must also not be
 //! a macro written in this crate (the adapter defines none, see [`crate::source_files`]), must not be one
@@ -23,7 +16,7 @@ use pigeon_keylint_support::reviewed::{registry_package, reviewed_packages};
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::FileName;
-use rustc_span::hygiene::{ExpnKind, LocalExpnId, MacroKind, debug_hygiene_data};
+use rustc_span::hygiene::{ExpnKind, LocalExpnId, debug_hygiene_data};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -140,54 +133,6 @@ fn judge_of<'a>(
         }
     }
     slot.as_ref()
-}
-
-/// Judges every macro that expands in the unit against the reviewed rows of `deny.toml`.
-pub fn check_members(tcx: TyCtxt<'_>, settings: &Settings, reporter: &mut Reporter<'_>) {
-    let count = match local_expansion_count(&debug_hygiene_data(false)) {
-        Ok(count) => count,
-        Err(message) => {
-            reporter.fatal(format!(
-                "keylint: cannot enumerate the macro expansions: {message}"
-            ));
-            return;
-        }
-    };
-    let mut judge = None;
-    for index in 0..count {
-        let data = LocalExpnId::from_u32(index).expn_data();
-        if !matches!(data.kind, ExpnKind::Macro(..)) {
-            continue;
-        }
-        let Some(definition) = data.macro_def_id else {
-            // A derive helper attribute (`#[error(..)]`) or a built-in attribute is recorded as an
-            // attribute expansion without a definition: it is inert, the derive that reads it is its
-            // own record. Any other kind without a definition cannot be judged.
-            if !matches!(data.kind, ExpnKind::Macro(MacroKind::Attr, _)) {
-                reporter.error(
-                    data.call_site,
-                    "keylint: a macro expansion has no macro definition, so its origin cannot be judged".to_owned(),
-                );
-            }
-            continue;
-        };
-        if definition.is_local() || is_sysroot_macro(tcx, definition) {
-            continue;
-        }
-        let Some(judge) = judge_of(&mut judge, settings, reporter) else {
-            return;
-        };
-        if let Err(why) = judge.reviewed_package(tcx, definition) {
-            reporter.error(
-                data.call_site,
-                format!(
-                    "keylint: macro origin: the macro `{}` of the crate `{}` is refused: {why}",
-                    tcx.item_name(definition),
-                    tcx.crate_name(definition.krate)
-                ),
-            );
-        }
-    }
 }
 
 /// Checks every expansion with a call site in the adapter and returns the call sites it saw.

@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# F8: a dependency defines a macro in a file its build script writes to OUT_DIR and includes. The
-# definition lies in a build-generated file.
-[workspace]
-members = ["crates/gen", "crates/m"]
-resolver = "3"

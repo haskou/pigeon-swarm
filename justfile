@@ -1570,8 +1570,9 @@ key-recipes base:
     bash tools/guards/key-bans/recipe.sh selftest
     bash tools/guards/key-bans/recipe.sh currency
 
-# The census (macro-export packages, `[bans] allow` rows and generator types): `just census [run|selftest|due <base>]`,
-# the script tools/guards/key-bans/census.sh states what it judges. HOST ONLY like `key-recipes`.
+# The census (macro-export packages, `[bans] allow` rows, generator types and the macros a member can reach):
+# `just census [run|selftest|due <base>]`, the script tools/guards/key-bans/census.sh states what it judges.
+# HOST ONLY like `key-recipes`.
 census mode="run" base="-":
     bash tools/guards/key-bans/census.sh {{ quote(mode) }} {{ quote(base) }}
 

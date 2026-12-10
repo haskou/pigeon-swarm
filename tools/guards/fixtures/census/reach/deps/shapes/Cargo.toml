@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted dependency that re-exports through a hidden module, #[doc(inline)] and `pub extern crate`.
+[package]
+name = "shapes"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+hidden-target = { path = "../hidden-target" }
+inline-target = { path = "../inline-target" }
+extern-target = { path = "../extern-target" }

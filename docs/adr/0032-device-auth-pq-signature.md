@@ -329,6 +329,29 @@ every proof that passed steps 1 and 2, so the work of a refusal does not depend 
 relies on it). `RemoteDevice` (the active holder of an id) carries the hash, so CB1 `bind` and the node's holder lookup
 read it from the verified list and nowhere else.
 
+**The two-stage form (not built yet; built with the history synchronisation, milestone M2.10).** A carrier that must
+check the signatures before it holds the list, because the list costs it a fetch (the history request of
+[ADR 0035 section 2.7.3](0035-history-synchronisation.md#273-order-of-checks)), runs the same checks in two typed
+stages; every other carrier keeps the one call above.
+
+```text
+stage 1: verify_carried( M, domain, carried device authentication key, proof ) -> CarriedProof, or the carrier's refusal
+ 1. exact lengths, as step 1 above
+ 2. XEdDSA by the carried device authentication key over M
+ 3. ML-DSA-87 by the carried public key over M with context = domain      (only if step 2 passed)
+ 4. SHA-256("pigeon.device-pq-key-hash.v1" || 0x87 || carried public key), kept inside the result
+stage 2: bind_to_holder( CarriedProof, holder: the entry of the active key of the device id in a verified list ) -> bool
+ 5. the carried device authentication key equals the holder's key
+ 6. the hash kept by stage 1 equals the holder's device_pq_key_hash
+```
+
+`CarriedProof` has private fields and only stage 1 makes it; the holder of stage 2 is the `RemoteDevice` that only the
+verified-list code makes, so no holder is ever built from carried bytes, and a carrier cannot authorise on stage 1
+alone, because only stage 2 answers. Together the two stages are the checks of steps 1 to 5 above: no classical-only
+or PQ-only path, and a forged `XEdDSA` signature never costs the ML-DSA verification. A refusal of either stage is the
+carrier's one refusal. The work of stage 1 does not depend on the list; a carrier that fetches the list between the
+stages states what that time shows (ADR 0035 residual R15).
+
 ### 4.4 The two forms of `ReadIntro`, and the equal work of the intro paths
 
 One request, `ReadIntro`, reads two kinds of queue (ADR 0021 section 2.7.1): a custodian queue, owned by the active

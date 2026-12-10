@@ -377,13 +377,15 @@ holds
 The rule decides whom an honest node answers; it gives no key and takes none away. It holds only at an honest node that
 holds the list that revokes a key (the window of threat model section 2.6), and a holder of the seed can sign a new list
 that lists a key of its own and so be an active device again, which the account's other devices see as an own-device
-notice (ADR 0027 section 2.4). A new device, linked or recovered from the seed, submits the list that lists it before
-its first history request, so a node that holds an older list does not refuse it (ADR 0025 section 10). The wire form of
-the request, how a node gets the current list, and what a node that holds no list of the account does belong to the
-synchronisation work (F4). That work must make a list submitted before a history request reach the account's other
-devices (the node accepts only a list it finds where the devices fetch lists, or publishes it there): a list given to a
-history node only would serve a seed holder's new key with no own-device notice, and bypass the visible cost above. No
-node stores a history object before that work is built.
+notice (ADR 0027 section 2.4). A new device, linked or recovered from the seed, publishes its list to the directory
+first; a node takes the new key from the holders of the `DeviceList` key
+([ADR 0035 section 2.7.4](0035-history-synchronisation.md#274-the-devicelist-source-and-freshness)), up to one
+challenge lifetime later at a node that is not one of them (ADR 0035 R9), and refuses the device until then (ADR 0025
+section 10). A list offered to a history node is taken for its revocations only and never adds a key, so a node takes
+a new key only where the devices fetch lists: a list given to a history node only cannot serve a seed holder's new key
+with no own-device notice. The wire form, how a node gets the current list and what a node that holds no list does
+(it fails closed) are ADR 0035 section 2.7. No node stores a history object before that work is built (milestone
+M2.10).
 
 **What a swarm node sees** (metadata), from the format itself:
 
@@ -818,7 +820,7 @@ Follow-up work:
 |---|---|---|
 | F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
-| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Part A written: [ADR 0035](0035-history-synchronisation.md) (object level: locators, references, the payload schema, the root counter, rewrite and loss; Proposed). Part B (write authorisation at nodes, deletion) open: design planned for milestone M2.0c, build for M2.10 |
+| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Written, both parts, in [ADR 0035](0035-history-synchronisation.md) (Proposed; build in milestone M2.10). Part A, the object level: locators, references, the payload schema, the root counter, rewrite and loss ([sections 2.1 to 2.6](0035-history-synchronisation.md#2-decision)). Part B, the node side: the authorisation of list, read, write and delete, the `DeviceList` source, stored proofs, the wire and its protocol, deletion and the seal paths ([section 2.7](0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side)) |
 
 ## 8. What other documents hold of this ADR
 

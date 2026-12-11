@@ -73,15 +73,15 @@ pub fn NodeView(state: NodeStep) -> Element {
                 onsubmit: move |event: FormEvent| flow.submit(Control::NodeConnect, &event),
                 AddressField { entry: state.entry, problem: state.problem, failed: false }
                 div { class: "markers",
-                    // TODO(PS-1821): check that the node answers (and, for a
+                    // Not built yet: check that the node answers (and, for a
                     // new account, takes new accounts) before it is used.
                     Unbuilt { part: reach }
-                    // TODO(PS-1813): save the node address. A new account keeps
+                    // Not built yet: save the node address. A new account keeps
                     // it for this run of the program only; an opened account
                     // loses it on Back.
                     Unbuilt { part: saved }
                 }
-                // TODO(PS-1837): the part "Found on your network" of the
+                // Not built yet: the part "Found on your network" of the
                 // design, a node found on the local network. No card yet.
                 Unbuilt { part: strings::NODE_DISCOVERY, kind: MarkerKind::Panel }
                 Footer {

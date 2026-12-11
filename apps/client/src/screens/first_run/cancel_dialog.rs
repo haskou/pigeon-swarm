@@ -6,7 +6,7 @@
 //! has the focus, and the close button and the backdrop give it too. Nothing
 //! is answered by a timer.
 //!
-//! TODO(PS-052): Esc does not open or close this question. It needs a key
+//! Not built yet: Esc does not open or close this question. It needs a key
 //! listener, and a page with a secret field has none.
 
 use dioxus::prelude::*;

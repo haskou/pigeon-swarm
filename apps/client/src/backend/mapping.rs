@@ -214,8 +214,8 @@ pub(super) enum OpenKind {
 pub(super) const fn classify(class: Option<KeyStoreClass>, kind: OpenKind) -> UnlockFault {
     match (class, kind) {
         (Some(KeyStoreClass::KeyLost), _) => UnlockFault::KeyLost,
-        // TODO(PS-1837): the key store that cannot answer, apart from the
-        // one that answered with something unexpected (G3).
+        // Not built yet: the key store that cannot answer, apart from the
+        // one that answered with something unexpected.
         (Some(KeyStoreClass::Temporary), _) | (None, OpenKind::Other | OpenKind::NotOpenFailed) => {
             UnlockFault::Unclassified
         }

@@ -208,7 +208,7 @@ impl fmt::Debug for Me {
 /// and the person pasted in this session. A contact held without one (added
 /// by username, or by a card in an earlier run) can write to this device, but
 /// the account library has no way yet to write to it without naming a node
-/// the contact did not name (ruling G1): the shell refuses the send.
+/// the contact did not name: the shell refuses the send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// The card the contact issued is held in this session.

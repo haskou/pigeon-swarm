@@ -52,3 +52,6 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # The seccomp runner of the start-up test that fails the generator of the real binary
 # (ADR 0004 section 13.3 item 5).
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The file reads, the file move and the process start of the tests: a dev-only edge (ADR 0004
+# section 9), never under `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }

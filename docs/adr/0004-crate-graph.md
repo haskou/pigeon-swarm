@@ -385,10 +385,10 @@ name `pigeon-store`; its library must not, because the store opens key files and
 the rule `sdk-test-support` refuses the feature outside `[dev-dependencies]`.
 
 The sixth kind of edge goes to `pigeon-test-support`, a leaf with no dependency that holds the thin wrappers of the
-`std::fs` mutators and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
+`std::fs` mutators and readers and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
 because its product code must never make them; its tests call them through this crate, whose own `clippy.toml` has no
-such ban, so no test file of a member carries a lint suppression for them. Seven members may name it (`cli`,
-`fsio`, `libp2p-client`, `platform`, `sdk`, `sqlcipher` and `store`), each as a `[dev-dependencies]` entry with no feature. The crate names no
+such ban, so no test file of a member carries a lint suppression for them. Eight members may name it (`cli`,
+`client`, `fsio`, `libp2p-client`, `platform`, `sdk`, `sqlcipher` and `store`), each as a `[dev-dependencies]` entry with no feature. The crate names no
 member, no cryptographic library and no `cfg`, so a test helper that needs a seed, a signature or a call into a member
 stays in that member.
 
@@ -418,6 +418,7 @@ of its row (`none`: no feature):
 | `pigeon-sqlcipher` | `pigeon-platform` | `test-support` | The unit tests of the backend connect with a real database key of the password chain; its unlock environment takes the memory probe and the monotonic clock of `platform`, whose stepping test clock exists only under `test-support`. The library names no `platform` item. |
 | `pigeon-libp2p-client` | `pigeon-store` | none | The integration tests open the databases of test profiles and plant mailbox rows; the library never names the store (ADR 0028 section 2.4). |
 | `pigeon-cli` | `pigeon-test-support` | none | The tests plant password files, snapshots and lock files in a temporary directory. |
+| `pigeon-client` | `pigeon-test-support` | none | The tests read the client sources, the files a backend run leaves and the core-file limit of the process. |
 | `pigeon-fsio` | `pigeon-test-support` | none | The tests plant files, directories and modes in a temporary directory to show what each file call leaves. |
 | `pigeon-libp2p-client` | `pigeon-test-support` | none | The device-revocation flow test copies the files of its temporary profiles. |
 | `pigeon-platform` | `pigeon-test-support` | none | The unit tests plant files, directories, links and modes in a temporary directory and start a child process. |

@@ -35,6 +35,9 @@ default menu of `dioxus-desktop`, whose items are predefined and carry no icon.
   and `NSData` imports. `to_nsimage` returns `NSImage initWithSize:` of the size it computed
   before, so an icon set by a caller is an empty image of the right size instead of its pixels.
   No other file changed.
+- `src/about_metadata.rs`: removed the exported macro `from_cargo_metadata!` and its test. Nothing
+  in the client or in `dioxus-desktop` uses it, and a macro exported from a vendored package
+  has no place in the macro census.
 - `PIGEON-PATCH.md`: this file.
 
 ## What the patch does not cover

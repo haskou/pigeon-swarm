@@ -105,7 +105,7 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
         GateCard { width: GateWidth::Regular,
             StepLine { text: strings::step_line(SetupStep::Protect) }
             GateTitle { text: text::TITLE }
-            // TODO(PS-294): show the protection level before the account
+            // Not built yet: show the protection level before the account
             // exists, and offer the choice of no password where it applies.
             Unbuilt { part: strings::PROTECTION_LEVEL }
             if let Some(notice) = note {
@@ -129,7 +129,7 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
                         help: password_refused.unwrap_or(text::PASSWORD_HELP),
                         state: field_state(busy, password_refused.is_some()),
                     }
-                    // TODO(PS-1820): check the strength of the password, and
+                    // Not built yet: check the strength of the password, and
                     // name the character that cannot be used.
                     Unbuilt { part: strings::PASSWORD_STRENGTH }
                     SecretField {

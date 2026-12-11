@@ -15,7 +15,7 @@ use crate::port::doubles::chat::{ChatCall, ChatScript, contact, me};
 use crate::port::first_run::Tier;
 use crate::test_probes::{
     assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
-    without_comments,
+    marked_parts, without_comments,
 };
 
 /// Every fault of the open.
@@ -27,14 +27,6 @@ const FAULTS: [StartFault; 6] = [
     StartFault::Closed,
     StartFault::Unclassified,
 ];
-
-/// The cards of the markers on the page.
-fn cards(html: &str) -> BTreeSet<&str> {
-    html.split("data-card=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .collect()
-}
 
 fn failed(fault: StartFault) -> Shell {
     let mut shell = Shell::new();
@@ -227,7 +219,7 @@ fn contacts_are_rows_of_the_side_column_and_the_home_is_no_longer_quiet() {
     assert!(html.contains("<bdi>Bruno</bdi>"), "{html}");
     assert!(!html.contains(text::NO_CHATS), "{html}");
     assert!(!html.contains(text::QUIET_TITLE), "{html}");
-    // No account in the page: no hex of a key, no data attribute but the card of a marker.
+    // No account in the page: no hex of a key and no data attribute of an account.
     assert!(!html.contains(&"01".repeat(32)), "{html}");
     assert!(!html.contains("data-account"), "{html}");
 }
@@ -244,7 +236,10 @@ fn contacts_this_device_cannot_read_are_counted_with_the_marker_of_their_reset()
         html.contains("<p class=\"side-unreadable\">2 contacts cannot be read on this device</p>"),
         "{html}"
     );
-    assert!(cards(&html).contains("PS-1790"), "{html}");
+    assert!(
+        marked_parts(&html).contains(text::UNREADABLE_RESET.what),
+        "{html}"
+    );
 }
 
 #[test]
@@ -304,7 +299,10 @@ fn a_username_that_is_not_published_has_its_note() {
     assert!(html.contains(text::NOT_PUBLISHED.title), "{html}");
     assert!(html.contains(text::NOT_PUBLISHED.text), "{html}");
     assert!(html.contains(">Publish my username</button>"), "{html}");
-    assert!(cards(&html).contains("PS-1822"), "{html}");
+    assert!(
+        marked_parts(&html).contains(text::PUBLISH_FLOW.what),
+        "{html}"
+    );
 }
 
 #[test]
@@ -315,7 +313,7 @@ fn messages_from_unnamed_senders_are_shown_as_text_with_their_notice() {
         html.contains("<div class=\"message-body\"><p dir=\"auto\">first</p></div><div class=\"message-body\"><p dir=\"auto\">second</p><p dir=\"auto\">line</p></div>"),
         "{html}"
     );
-    assert!(cards(&html).contains("PS-1825"), "{html}");
+    assert!(marked_parts(&html).contains(text::REQUESTS.what), "{html}");
 }
 
 #[test]
@@ -332,28 +330,28 @@ fn the_banner_of_a_password_only_device_stays_on_the_shell() {
 }
 
 #[test]
-fn every_marker_of_a_state_names_the_card_of_its_part() {
+fn every_marker_of_a_state_names_its_part() {
     for (name, shell) in every_state() {
         let html = Run::at(shell.clone()).html();
         // "Share my invite" opens the add flow with the own card: no marker.
-        let mut expected = BTreeSet::from(["PS-1838", "PS-1827"]);
+        let mut expected = BTreeSet::from([text::SETTINGS.what]);
         if !shell.contacts.rows.is_empty() {
-            expected.insert("PS-1826");
+            expected.insert(text::PREVIEWS.what);
         }
         if shell.contacts.unreadable > 0 {
-            expected.insert("PS-1790");
+            expected.insert(text::UNREADABLE_RESET.what);
         }
         if shell
             .me
             .as_ref()
             .is_some_and(|me| me.findable == crate::port::chat::Findable::NotPublished)
         {
-            expected.insert("PS-1822");
+            expected.insert(text::PUBLISH_FLOW.what);
         }
         if !shell.unnamed.is_empty() {
-            expected.insert("PS-1825");
+            expected.insert(text::REQUESTS.what);
         }
-        assert_eq!(cards(&html), expected, "{name}");
+        assert_eq!(marked_parts(&html), expected, "{name}");
     }
 }
 

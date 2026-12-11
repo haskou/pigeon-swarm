@@ -114,7 +114,7 @@ pub(super) async fn confirm_held(
 ) -> Confirm {
     let proved = match card {
         Some(card) => handle.confirm_senders(card).await,
-        // TODO(PS-1837): the messaging target of a held contact, for its confirm.
+        // Not built yet: the messaging target of a held contact, for its confirm.
         None => return Confirm::NoTarget,
     };
     match proved {
@@ -131,7 +131,7 @@ pub(super) async fn fetch_name(handle: &Handle, card: Option<&ContactCard>) {
     if let Some(card) = card {
         let _ = handle.fetch_contact_profile(card).await;
     }
-    // TODO(PS-1837): the messaging target of a held contact, for its profile fetch.
+    // Not built yet: the messaging target of a held contact, for its profile fetch.
 }
 
 /// Records what the confirm of the contact `key` came to.

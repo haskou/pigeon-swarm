@@ -48,7 +48,7 @@ pub fn Home(me: Option<Me>, empty: bool) -> Element {
                 if not_published {
                     div { class: "home-publish",
                         NoticeBox { notice: text::NOT_PUBLISHED }
-                        // TODO(PS-1822): publish the username.
+                        // Not built yet: publish the username.
                         Unbuilt { part: PUBLISH_FLOW, anchor: PUBLISH_MARKER }
                         ActionButton {
                             form: ShellControl::PublishUsername.form().unwrap_or_default(),

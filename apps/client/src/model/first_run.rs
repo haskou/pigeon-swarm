@@ -37,7 +37,6 @@
 
 use std::mem::discriminant;
 
-use crate::card::CardRef;
 use crate::port::first_run::{
     DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, UnlockPolicy, UsernameText,
 };
@@ -224,8 +223,8 @@ pub enum Refusal {
     Unexpected,
     /// Continue without the tick that says the seed is written down.
     NotAcknowledged,
-    /// The control is not built yet. The card that builds it is named.
-    NotBuilt(CardRef),
+    /// The control is not built yet. The part is named.
+    NotBuilt(strings::NotBuilt),
 }
 
 /// The next state of the flow and the effect to perform.

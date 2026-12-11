@@ -57,9 +57,9 @@ pub fn CardColumn(card: OwnCard) -> Element {
                     }
                 },
             }
-            // TODO(PS-1823): the own card as a QR code.
+            // Not built yet: the own card as a QR code.
             Unbuilt { part: QR_CODE, kind: MarkerKind::Panel }
-            // TODO(PS-1839): scan a code.
+            // Not built yet: scan a code.
             Unbuilt { part: SCAN_PART, anchor: SCAN_MARKER }
             ActionButton {
                 form: ShellControl::Scan.form().unwrap_or_default(),

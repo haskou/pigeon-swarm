@@ -72,12 +72,8 @@ fn folder() -> tempfile::TempDir {
 }
 
 /// The names of what `dir` holds.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn entries(dir: &Path) -> Vec<String> {
-    let Ok(read) = std::fs::read_dir(dir) else {
+    let Ok(read) = pigeon_test_support::files::read_dir(dir) else {
         panic!("the folder cannot be read");
     };
     let mut names: Vec<String> = read
@@ -518,14 +514,10 @@ fn a_creation_that_stopped_before_its_database_was_in_place_is_offered_a_fresh_s
 
 /// Leaves in `dir` what a creation that stopped before its rename leaves: the
 /// key file beside the staging database of its own creation.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test makes the state a stopped creation leaves; the client itself moves no file (clippy.toml)"
-)]
 fn put_the_database_back_to_its_staging_name(dir: &Path) {
     let database = dir.join(PROFILE_DATABASE_FILE);
     let staging = dir.join(format!("{PROFILE_DATABASE_FILE}.creating"));
-    if let Err(error) = std::fs::rename(&database, &staging) {
+    if let Err(error) = pigeon_test_support::files::rename(&database, &staging) {
         panic!("the database does not move to its staging name: {error}");
     }
 }
@@ -566,15 +558,11 @@ fn unlock_with(
 }
 
 /// The name and the bytes of each file in `dir`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
     entries(dir)
         .into_iter()
         .map(|name| {
-            let Ok(bytes) = std::fs::read(dir.join(&name)) else {
+            let Ok(bytes) = pigeon_test_support::files::read(dir.join(&name)) else {
                 panic!("a file of the folder cannot be read");
             };
             (name, bytes)

@@ -7,7 +7,6 @@
 
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
-use crate::todo_card;
 
 use super::Link;
 
@@ -101,7 +100,7 @@ pub const NOT_PUBLISHED: Notice = Notice {
 
 /// The notice over the messages of senders this device cannot name yet. Not
 /// in the design. It points at the card: a contact added by username cannot
-/// be written to yet (ruling G1).
+/// be written to yet.
 pub const UNNAMED: Notice = Notice {
     tone: Tone::Info,
     title: "A message from someone this app cannot name yet",
@@ -182,74 +181,62 @@ pub fn unreadable(count: usize) -> String {
 /// A search by the full username, with the part after the `#`: the account
 /// library has no reader for that part yet.
 pub const FULL_HANDLE: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1791"),
     what: "Searching by full username",
 };
 
 /// "Publish my username".
 pub const PUBLISH_FLOW: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1822"),
     what: "Publishing your username",
 };
 
 /// The user settings.
 pub const SETTINGS: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1827"),
     what: "Your account, devices, security and node",
 };
 
 /// The last message and time of each chat row.
 pub const PREVIEWS: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1826"),
     what: "The last message and time of each chat",
 };
 
 /// Resetting a contact this device cannot read.
 pub const UNREADABLE_RESET: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1790"),
     what: "Resetting an unreadable contact",
 };
 
 /// Accepting a first message from a sender this device cannot name.
 pub const REQUESTS: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1825"),
     what: "Message requests",
 };
 
 /// The own card as a QR code.
 pub const QR_CODE: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1823"),
     what: "Your card as a QR code",
 };
 
 /// "Scan a code".
 pub const SCAN: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1839"),
     what: "Scanning a code",
 };
 
 /// The keys and devices of a contact: the account library lists no devices
 /// of a contact yet.
 pub const KEYS_DEVICES: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1824"),
     what: "Keys and devices of a contact",
 };
 
 /// Renaming a contact: the account library has no call for it yet.
 pub const RENAME: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1824"),
     what: "Renaming a contact",
 };
 
 /// Deleting a contact: the account library call is not built yet.
 pub const DELETE: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1794"),
     what: "Deleting a contact",
 };
 
 /// Blocking a contact.
 pub const BLOCK: NotBuilt = NotBuilt {
-    card: todo_card!("PS-504"),
     what: "Blocking a contact",
 };
 

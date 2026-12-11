@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A person's colour, worked out from the bytes of their account alone
-//! (PS-1810), by the rule of `design/client/_nest/usercolor.py`.
+//! A person's colour, worked out from the bytes of their account alone, by
+//! the rule of `design/client/_nest/usercolor.py`.
 //!
 //! - Bytes 0 and 1, big-endian, modulo 360 give the hue; byte 2 modulo 3 the
 //!   tone. 1080 colours.

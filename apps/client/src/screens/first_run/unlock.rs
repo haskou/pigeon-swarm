@@ -189,7 +189,7 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
             PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
         },
         UnlockState::Unclassified => rsx! {
-            // TODO(PS-1837): say why the account did not open.
+            // Not built yet: say why the account did not open.
             Unbuilt { part: text::WHY_NOT_OPENED, kind: MarkerKind::Panel }
             PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
         },
@@ -198,11 +198,11 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         | UnlockState::KeyStoreTemporary
         | UnlockState::KeyStoreAdapterFault
         | UnlockState::KeyLost => fault_controls(state),
-        // TODO(PS-1475): open an account on this operating system.
+        // Not built yet: open an account on this operating system.
         UnlockState::TargetRefused => rsx! {
             Unbuilt { part: text::OPEN_ON_THIS_SYSTEM, kind: MarkerKind::Panel }
         },
-        // TODO(PS-1837): say why the open account did not reach the app.
+        // Not built yet: say why the open account did not reach the app.
         UnlockState::HandOverFailed => rsx! {
             Unbuilt { part: text::WHY_NOT_HANDED, kind: MarkerKind::Panel }
         },
@@ -213,7 +213,7 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         if offers_restore(state) {
             div { class: "choices",
                 GateText { text: text::FORGOT, align: Align::Centre }
-                // TODO(PS-1819): restore the account from its recovery seed.
+                // Not built yet: restore the account from its recovery seed.
                 ActionButton {
                     form: Control::UnlockRestore.form(),
                     kind: ButtonKind::Ghost,
@@ -240,7 +240,7 @@ fn fault_controls(state: UnlockState) -> Element {
                     label: text::RETRY,
                     wide: true,
                 }
-                // TODO(PS-1837): one attempt with less free memory.
+                // Not built yet: one attempt with less free memory.
                 ActionButton {
                     form: Control::UnlockTryAnyway.form(),
                     kind: ButtonKind::Neutral,
@@ -276,7 +276,7 @@ fn fault_controls(state: UnlockState) -> Element {
         UnlockState::KeyStoreAdapterFault => rsx! {
             GateText { text: text::ADAPTER_SUPPORT, align: Align::Centre }
             div { class: "choices",
-                // TODO(PS-1837): close the app from this screen.
+                // Not built yet: close the app from this screen.
                 ActionButton {
                     form: Control::UnlockClose.form(),
                     kind: ButtonKind::Neutral,
@@ -292,7 +292,7 @@ fn fault_controls(state: UnlockState) -> Element {
         UnlockState::KeyLost => rsx! {
             GateText { text: text::LOST_BODY, align: Align::Start }
             div { class: "choices",
-                // TODO(PS-053): link this device with another device of the account.
+                // Not built yet: link this device with another device of the account.
                 ActionButton {
                     form: Control::UnlockLink.form(),
                     kind: ButtonKind::Neutral,

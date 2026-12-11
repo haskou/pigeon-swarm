@@ -215,7 +215,7 @@ fn SearchPart(phase: AddPhase) -> Element {
                 busy,
             }
         }
-        // TODO(PS-1791): the search by full username.
+        // Not built yet: the search by full username.
         Unbuilt { part: FULL_HANDLE }
         if let Some(notice) = note {
             NoticeBox { notice }

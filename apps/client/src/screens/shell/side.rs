@@ -62,7 +62,7 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                 if rows.is_empty() {
                     p { class: "side-empty", "{text::NO_CHATS}" }
                 } else {
-                    // TODO(PS-1826): the last message and time of each row.
+                    // Not built yet: the last message and time of each row.
                     Unbuilt { part: PREVIEWS }
                     // A row opens the conversation with its contact.
                     for (place, row) in rows.into_iter().enumerate() {
@@ -90,7 +90,7 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                 }
                 if contacts.unreadable > 0 {
                     p { class: "side-unreadable", "{text::unreadable(contacts.unreadable)}" }
-                    // TODO(PS-1790): reset an unreadable contact.
+                    // Not built yet: reset an unreadable contact.
                     Unbuilt { part: text::UNREADABLE_RESET }
                 }
                 if contacts.fault.is_some() {
@@ -98,7 +98,7 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                 }
             }
             div { class: "side-me",
-                // TODO(PS-1827): the user settings.
+                // Not built yet: the user settings.
                 Unbuilt { part: SETTINGS, anchor: SETTINGS_MARKER }
                 UserBar {
                     name: own_name(me.as_ref()),

@@ -5,7 +5,7 @@
 //! so a press carries nothing and the handler reads no form data. The four
 //! forms with a field (the search, the pasted card, the typed number, the
 //! composer) are read once, by name, through `values()`. A control of a part that is not
-//! built yet does nothing: its marker says which card builds it. The contact
+//! built yet does nothing: its marker says that it is not built. The contact
 //! a row stands for is held here, in the control, never in the page.
 
 use dioxus::prelude::FormData;
@@ -218,7 +218,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::Home => UserEvent::HomePressed,
         ShellControl::RetryStart => UserEvent::RetryStartPressed,
         // "Share my invite" opens the add flow, whose column shows the own
-        // contact card; the QR code of it is a marker there (PS-1823).
+        // contact card; the QR code of it is a marker there.
         ShellControl::AddContact | ShellControl::NewMessage | ShellControl::ShareInvite => {
             UserEvent::AddPressed
         }
@@ -239,19 +239,19 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
         ShellControl::Retry(at) => UserEvent::RetryPressed(at),
         ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
-        // TODO(PS-1822): publish the username.
+        // Not built yet: publish the username.
         ShellControl::PublishUsername
-        // TODO(PS-1827): the user settings.
+        // Not built yet: the user settings.
         | ShellControl::UserSettings
-        // TODO(PS-1839): scan a code.
+        // Not built yet: scan a code.
         | ShellControl::Scan
-        // TODO(PS-1824): the keys and devices of a contact.
+        // Not built yet: the keys and devices of a contact.
         | ShellControl::KeysDevices
-        // TODO(PS-1824): rename a contact.
+        // Not built yet: rename a contact.
         | ShellControl::Rename
-        // TODO(PS-504): block a contact.
+        // Not built yet: block a contact.
         | ShellControl::Block
-        // TODO(PS-1794): delete a contact.
+        // Not built yet: delete a contact.
         | ShellControl::Delete => return None,
     };
     Some(event)

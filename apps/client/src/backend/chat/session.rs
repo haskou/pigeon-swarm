@@ -275,7 +275,7 @@ pub(super) fn key_of(account: &AccountId) -> AccountKey {
 }
 
 /// Whether a message can go to the contact `key`: only when the runtime
-/// holds the card the contact issued (ruling G1).
+/// holds the card the contact issued.
 pub(super) fn route_of(shared: &SharedState, key: AccountKey) -> Route {
     let held = shared
         .borrow()

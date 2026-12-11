@@ -78,16 +78,12 @@ fn the_words_name_no_group_but_the_one_they_are_given() {
 }
 
 #[test]
-fn every_part_that_is_not_built_names_a_card_and_says_what_it_is() {
+fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
+    let mut named = std::collections::BTreeSet::new();
     for part in NOT_BUILT {
-        let id = part.card.id();
-        let number = id.strip_prefix("PS-").unwrap_or_default();
-        assert_ne!(number, "", "{id}");
-        assert!(number.chars().all(|c| c.is_ascii_digit()), "{id}");
         assert_ne!(part.what, "");
         assert!(!part.what.ends_with('.'), "{}", part.what);
-        // The comment a search for the card finds.
-        assert!(SOURCE.contains(&format!("todo_card!(\"{id}\")")), "{id}");
+        assert!(named.insert(part.what), "{}", part.what);
     }
 }
 

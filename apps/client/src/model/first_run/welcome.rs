@@ -172,9 +172,9 @@ pub(super) fn route_existing(stage: &Stage, session: &Session, event: ExistingEv
 fn on_existing(session: &Session, event: ExistingEvent) -> Step {
     match event {
         ExistingEvent::BackPressed => Ok(Next::to(Stage::Welcome(Welcome::Idle), session)),
-        // TODO(PS-053): link this device with another device of the account.
-        ExistingEvent::LinkPressed => Err(Refusal::NotBuilt(strings::LINK_DEVICE.card)),
-        // TODO(PS-1819): restore the account from its recovery seed.
-        ExistingEvent::RestorePressed => Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED.card)),
+        // Not built yet: link this device with another device of the account.
+        ExistingEvent::LinkPressed => Err(Refusal::NotBuilt(strings::LINK_DEVICE)),
+        // Not built yet: restore the account from its recovery seed.
+        ExistingEvent::RestorePressed => Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED)),
     }
 }

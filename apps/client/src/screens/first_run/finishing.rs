@@ -61,7 +61,7 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
             NoticeBox { notice: text::create_fault(fault) }
             NoticeBox { notice: text::SEED_USED_UP }
             if fault == CreateFault::Unclassified {
-                // TODO(PS-1820): say when there is not enough memory, and offer
+                // Not built yet: say when there is not enough memory, and offer
                 // the second try with less of it.
                 Unbuilt { part: strings::MEMORY_MESSAGE, kind: MarkerKind::Panel }
             }

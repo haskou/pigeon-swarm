@@ -345,22 +345,22 @@ fn until_the_key_store_classes_are_told_apart_a_temporary_store_is_never_its_own
 }
 
 #[test]
-fn the_ways_that_are_not_built_name_their_cards() {
+fn the_ways_that_are_not_built_are_refused_with_their_part() {
     let cases = [
         (
             UnlockState::Form { problem: None },
             UnlockEvent::RestorePressed,
-            strings::RESTORE_FROM_SEED.card,
+            strings::RESTORE_FROM_SEED,
         ),
         (
             UnlockState::KeyLost,
             UnlockEvent::RestorePressed,
-            strings::RESTORE_FROM_SEED.card,
+            strings::RESTORE_FROM_SEED,
         ),
         (
             UnlockState::KeyLost,
             UnlockEvent::LinkPressed,
-            strings::LINK_DEVICE.card,
+            strings::LINK_DEVICE,
         ),
         (
             UnlockState::MemoryShort {
@@ -368,23 +368,21 @@ fn the_ways_that_are_not_built_name_their_cards() {
                 available: AVAILABLE,
             },
             UnlockEvent::TryAnywayPressed,
-            strings::unlock::TRY_ANYWAY.card,
+            strings::unlock::TRY_ANYWAY,
         ),
         (
             UnlockState::KeyStoreAdapterFault,
             UnlockEvent::ClosePressed,
-            strings::unlock::CLOSE_APP.card,
+            strings::unlock::CLOSE_APP,
         ),
     ];
-    for (state, event, card) in cases {
+    for (state, event, part) in cases {
         let mut flow = flow(gate(state));
         assert_eq!(
             refused(&mut flow, Event::Unlock(event)),
-            Refusal::NotBuilt(card)
+            Refusal::NotBuilt(part)
         );
     }
-    assert_eq!(strings::unlock::TRY_ANYWAY.card.id(), "PS-1837");
-    assert_eq!(strings::unlock::CLOSE_APP.card.id(), "PS-1837");
 }
 
 #[test]

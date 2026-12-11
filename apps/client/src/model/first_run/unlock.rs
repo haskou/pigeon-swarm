@@ -256,25 +256,25 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                 }
             }))
         }
-        // TODO(PS-1837): "Try anyway", one attempt that runs the derivation
+        // Not built yet: "Try anyway", one attempt that runs the derivation
         // with less free memory than it asks for.
         UnlockEvent::TryAnywayPressed
             if matches!(unlock.state, UnlockState::MemoryShort { .. }) =>
         {
-            Err(Refusal::NotBuilt(strings::unlock::TRY_ANYWAY.card))
+            Err(Refusal::NotBuilt(strings::unlock::TRY_ANYWAY))
         }
-        // TODO(PS-1819): restore the account from its recovery seed.
+        // Not built yet: restore the account from its recovery seed.
         UnlockEvent::RestorePressed if offers_restore(unlock.state) => {
-            Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED.card))
+            Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED))
         }
-        // TODO(PS-053): link this device with another device of the account.
+        // Not built yet: link this device with another device of the account.
         UnlockEvent::LinkPressed if unlock.state == UnlockState::KeyLost => {
-            Err(Refusal::NotBuilt(strings::LINK_DEVICE.card))
+            Err(Refusal::NotBuilt(strings::LINK_DEVICE))
         }
-        // TODO(PS-1837): close the app from the screen of an unexpected
+        // Not built yet: close the app from the screen of an unexpected
         // answer of the key store.
         UnlockEvent::ClosePressed if unlock.state == UnlockState::KeyStoreAdapterFault => {
-            Err(Refusal::NotBuilt(strings::unlock::CLOSE_APP.card))
+            Err(Refusal::NotBuilt(strings::unlock::CLOSE_APP))
         }
         UnlockEvent::RevealToggled
         | UnlockEvent::RetryPressed

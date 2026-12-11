@@ -364,9 +364,9 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::WelcomeCreate => Event::Welcome(WelcomeEvent::CreatePressed),
         Control::WelcomeExisting => Event::Welcome(WelcomeEvent::ExistingPressed),
         Control::ExistingBack => Event::Existing(ExistingEvent::BackPressed),
-        // TODO(PS-053): link this device with another device of the account.
+        // Not built yet: link this device with another device of the account.
         Control::ExistingLink => Event::Existing(ExistingEvent::LinkPressed),
-        // TODO(PS-1819): restore the account from its recovery seed.
+        // Not built yet: restore the account from its recovery seed.
         Control::ExistingRestore => Event::Existing(ExistingEvent::RestorePressed),
         Control::NodeBack => Event::Node(NodeEvent::BackPressed),
         Control::ProtectBack => Event::Protect(ProtectEvent::BackPressed),
@@ -392,13 +392,13 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
         Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
-        // TODO(PS-1837): one attempt with less free memory than it asks for.
+        // Not built yet: one attempt with less free memory than it asks for.
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),
-        // TODO(PS-1819): restore the account from its recovery seed.
+        // Not built yet: restore the account from its recovery seed.
         Control::UnlockRestore => Event::Unlock(UnlockEvent::RestorePressed),
-        // TODO(PS-053): link this device with another device of the account.
+        // Not built yet: link this device with another device of the account.
         Control::UnlockLink => Event::Unlock(UnlockEvent::LinkPressed),
-        // TODO(PS-1837): close the app from this screen.
+        // Not built yet: close the app from this screen.
         Control::UnlockClose => Event::Unlock(UnlockEvent::ClosePressed),
         Control::NodeConnect
         | Control::ProtectContinue

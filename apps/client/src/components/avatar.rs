@@ -2,7 +2,7 @@
 //! The avatar: the first character of a name on a flat fill.
 //!
 //! No picture: an image a contact sent is never drawn (SEC-52). The fill is
-//! the person's colour when the account is known ([`UserColour`], PS-1810),
+//! the person's colour when the account is known ([`UserColour`]),
 //! else the fill of the style sheet. The circle is hidden from assistive
 //! technology; the name beside it is read instead.
 

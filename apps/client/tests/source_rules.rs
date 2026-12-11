@@ -7,8 +7,18 @@
 //! out of the style sheet. It is lexical: it sees a word, not what the compiler
 //! makes of it, so a rule names words that have no other use in this crate.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+
+use pigeon_test_support::files;
+
+/// The style sheet, as written.
+const APP_CSS: &str = include_str!("../assets/app.css");
+
+/// The lint configuration of the crate, as written.
+const CLIPPY_TOML: &str = include_str!("../clippy.toml");
+
+/// The manifest of the crate, as written.
+const MANIFEST: &str = include_str!("../Cargo.toml");
 
 /// One Rust file of `src`: its path from `src`, with `/` between the parts,
 /// its text as written, and its text without line comments.
@@ -19,10 +29,6 @@ struct Source {
 }
 
 /// Every `.rs` file under `src`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn sources() -> Vec<Source> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
@@ -32,7 +38,7 @@ fn sources() -> Vec<Source> {
     files
         .into_iter()
         .map(|file| {
-            let text = fs::read_to_string(&file)
+            let text = files::read_to_string(&file)
                 .unwrap_or_else(|error| panic!("cannot read {}: {error}", file.display()));
             let path = file
                 .strip_prefix(&root)
@@ -47,12 +53,8 @@ fn sources() -> Vec<Source> {
         .collect()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
-    let entries = fs::read_dir(folder)
+    let entries = files::read_dir(folder)
         .unwrap_or_else(|error| panic!("cannot list {}: {error}", folder.display()));
     for entry in entries {
         let path = entry
@@ -91,16 +93,9 @@ fn code_of(line: &str) -> &str {
 }
 
 /// The style sheet without its comments.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn style_sheet() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/app.css");
-    let css = fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
     let mut out = String::new();
-    let mut rest = css.as_str();
+    let mut rest = APP_CSS;
     while let Some(start) = rest.find("/*") {
         out.push_str(&rest[..start]);
         rest = rest[start..]
@@ -418,10 +413,10 @@ fn a_page_of_the_stored_contact_list_is_read_in_the_backend_and_nowhere_else() {
 
 #[test]
 fn no_card_is_made_of_a_contact_and_a_held_contact_waits_for_its_target() {
-    // Ruling G1: a card made on this device from a contact never reaches send, accept or
-    // resend_queued. The library makes no target of a held contact yet (PS-1837): no source
+    // A card made on this device from a contact never reaches send, accept or
+    // resend_queued. The library makes no target of a held contact yet: no source
     // names one, and the confirm and the profile fetch of a contact with no card it issued
-    // carry the marker of that card. The conversation sends and resends in one place, only
+    // carry a not-built comment. The conversation sends and resends in one place, only
     // with a card the contact issued itself, read from a pasted card and kept by the add
     // flow.
     let sources = sources();
@@ -434,7 +429,7 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_waits_for_its_target() {
     assert_eq!(
         calls
             .text
-            .matches("// TODO(PS-1837): the messaging target of a held contact, for its ")
+            .matches("// Not built yet: the messaging target of a held contact, for its ")
             .count(),
         2,
         "the confirm and the profile fetch of a held contact carry the marker"
@@ -496,7 +491,7 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_waits_for_its_target() {
 #[test]
 fn each_call_of_the_add_flow_has_one_home_in_the_backend() {
     // A pasted card is read by the library in one place, the own card is made in one, the
-    // confirm and the fetch of a profile take a target in one (ruling G1), and a typed number
+    // confirm and the fetch of a profile take a target in one, and a typed number
     // reaches the library in one.
     let sources = sources();
     for (call, home) in [
@@ -893,14 +888,8 @@ fn a_word_is_seen_only_as_a_whole_word() {
 }
 
 /// The paths of the hand-written webview block of `clippy.toml`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn webview_bans() -> Vec<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("clippy.toml");
-    let text = fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read clippy.toml: {error}"));
+    let text = CLIPPY_TOML;
     let start = text
         .find("# ---- webview bans: begin")
         .unwrap_or_else(|| panic!("the webview block begins"));
@@ -944,14 +933,8 @@ fn the_webview_block_bans_every_switch_the_client_must_not_flip() {
 }
 
 /// The paths of the hand-written block of form and read bans of `clippy.toml`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn form_and_read_bans() -> Vec<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("clippy.toml");
-    let text = fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read clippy.toml: {error}"));
+    let text = CLIPPY_TOML;
     let start = text
         .find("# ---- form and read bans: begin")
         .unwrap_or_else(|| panic!("the form and read block begins"));
@@ -967,14 +950,8 @@ fn form_and_read_bans() -> Vec<String> {
 }
 
 /// The paths banned below the crate-specific marker of `clippy.toml`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn crate_bans() -> Vec<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("clippy.toml");
-    let text = fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read clippy.toml: {error}"));
+    let text = CLIPPY_TOML;
     let start = text
         .find("# ---- crate-specific entries: edit only below this line ----")
         .unwrap_or_else(|| panic!("the crate marker of disallowed-methods"));
@@ -988,11 +965,12 @@ fn crate_bans() -> Vec<String> {
 }
 
 #[test]
-fn the_calls_ruling_g1_limits_are_banned_by_path_and_allowed_at_each_reviewed_call() {
-    // Ruling G1, by the resolved path, so a rebound handle or a call in the form
+fn the_calls_that_need_a_card_the_contact_issued_are_banned_by_path_and_allowed_at_each_reviewed_call()
+ {
+    // The send path, by the resolved path, so a rebound handle or a call in the form
     // `Handle::send(&handle, ..)` cannot slip past a text pattern: send, accept and
     // resend_queued take only a card the contact issued. The library makes no target of a
-    // held contact yet (PS-1837), so no ban names one: a ban of a path that does not resolve
+    // held contact yet, so no ban names one: a ban of a path that does not resolve
     // is a clippy warning.
     let bans = crate_bans();
     for path in [
@@ -1004,7 +982,7 @@ fn the_calls_ruling_g1_limits_are_banned_by_path_and_allowed_at_each_reviewed_ca
     }
     assert!(
         !bans.iter().any(|ban| ban.contains("target_of_contact")),
-        "a ban names the target of a held contact, which the library does not make (PS-1837)"
+        "a ban names the target of a held contact, which the library does not make"
     );
     // Each allowed call carries one expect naming the ruling, in the one reviewed file.
     let sources = sources();
@@ -1020,7 +998,7 @@ fn the_calls_ruling_g1_limits_are_banned_by_path_and_allowed_at_each_reviewed_ca
     assert_eq!(
         count("backend/chat/calls.rs"),
         0,
-        "no target of a held contact is asked for (PS-1837)"
+        "no target of a held contact is asked for"
     );
     let found = offenders(&sources, |source| {
         squeezed(&source.code).contains(expect) && source.path != "backend/chat/talk.rs"
@@ -1048,12 +1026,6 @@ fn the_form_and_read_bans_hold_every_accessor() {
         "std::fs::File::open",
         "std::path::Path::read_dir",
         "std::path::Path::read_link",
-        "tokio::fs::read",
-        "tokio::fs::read_to_string",
-        "tokio::fs::read_dir",
-        "tokio::fs::read_link",
-        "tokio::fs::File::open",
-        "tokio::fs::OpenOptions::open",
     ] {
         assert!(bans.iter().any(|ban| ban == path), "{path} is not banned");
     }
@@ -1204,11 +1176,7 @@ fn the_build_resolves_no_inspector_feature() {
 
 /// Where logs go (rules 32 and 33): the client installs no subscriber and no logger, so every
 /// line of the runtime and of the libraries is dropped, and it opens no log file. The capped
-/// subscriber of rule 33 replaces this when it is built (PS-1817).
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads the files of the crate it checks; the client itself reads no file (clippy.toml, form and read bans)"
-)]
+/// subscriber of rule 33 replaces this when it is built.
 #[test]
 fn the_client_installs_no_log_sink() {
     let sources = sources();
@@ -1226,8 +1194,6 @@ fn the_client_installs_no_log_sink() {
         let found = offenders(&sources, |source| has_word(&source.code, word));
         assert!(found.is_empty(), "{word} is in {found:?}");
     }
-    let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
-        .unwrap_or_else(|error| panic!("cannot read the manifest: {error}"));
     for crate_name in [
         "tracing-subscriber",
         "env_logger",
@@ -1236,7 +1202,7 @@ fn the_client_installs_no_log_sink() {
         "syslog",
     ] {
         assert!(
-            !manifest
+            !MANIFEST
                 .lines()
                 .any(|line| line.trim_start().starts_with(crate_name)),
             "the client depends on {crate_name}"

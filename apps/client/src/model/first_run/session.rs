@@ -21,7 +21,7 @@ pub enum SeedHistory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     /// The node the person chose. Kept for this run of the program only.
-    // TODO(PS-1813): saving the address is the settings file.
+    // Not built yet: saving the address is the settings file.
     pub(super) node: Option<NodeAddress>,
     /// Whether the person chose password-only protection for the case that
     /// the key store cannot answer. It changes only by that explicit choice.

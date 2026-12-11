@@ -31,7 +31,6 @@ use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
 use crate::test_probes::{Page, assert_only_user_colours};
-use crate::todo_card;
 
 /// Every component of the client, once.
 fn everything() -> Element {
@@ -65,9 +64,9 @@ fn everything() -> Element {
             ActionForm { id: "back", onsubmit: |_| {} }
             Footer {
                 start: rsx! { ActionButton { form: "back", kind: ButtonKind::Ghost, label: "Back" } },
-                end: rsx! { TodoMarker { card: todo_card!("PS-051"), what: "A part" } },
+                end: rsx! { TodoMarker { what: "A part" } },
             }
-            TodoMarker { card: todo_card!("PS-051"), what: "A part", kind: MarkerKind::Panel }
+            TodoMarker { what: "A part", kind: MarkerKind::Panel }
         }
         Dialog {
             title: "Dialog",

@@ -16,7 +16,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
-    fs,
     os::unix::process::ExitStatusExt as _,
     process::{Command, Output},
 };
@@ -34,12 +33,8 @@ const SIGABRT: i32 = 6;
 const KEY_LOG_PATH: &str = "/nonexistent/pigeon-client-generator-check-keys.log";
 
 /// The `Max core file size` soft and hard values from `/proc/self/limits`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn own_core_limits() -> (String, String) {
-    let limits = fs::read_to_string("/proc/self/limits").unwrap();
+    let limits = pigeon_test_support::files::read_to_string("/proc/self/limits").unwrap();
     let line = limits
         .lines()
         .find(|line| line.starts_with("Max core file size"))

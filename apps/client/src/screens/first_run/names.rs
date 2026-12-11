@@ -74,7 +74,7 @@ pub fn NamesView(state: Names) -> Element {
                 NoticeBox { notice }
             }
             if fault == Some(NamesFault::UsernameNotPublished) {
-                // TODO(PS-1822): say why the username was not published, with
+                // Not built yet: say why the username was not published, with
                 // one text for each reason.
                 Unbuilt { part: strings::USERNAME_REFUSALS }
             }
@@ -98,7 +98,7 @@ pub fn NamesView(state: Names) -> Element {
                     state: field_state(busy, username_refused.is_some()),
                     required: true,
                 }
-                // TODO(PS-1822): show the full username, with the part the node
+                // Not built yet: show the full username, with the part the node
                 // adds to it. An inline marker, not a panel: with the banner of
                 // a password-only device "Done" stays in view in a window of
                 // 1440 by 900 (measured in WebKit). With a fault note as well,

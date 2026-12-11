@@ -21,7 +21,7 @@ fn the_name_a_contact_signed_comes_first() {
 #[test]
 fn a_contact_found_by_name_that_signed_none_shows_its_username() {
     // Its profile is not fetched until the library makes a target of a held
-    // contact (PS-1837): the username of the search stands in.
+    // contact: the username of the search stands in.
     assert_eq!(shown_name(None, Some(&username()), HEX), username());
     assert_eq!(shown_name(Some(""), Some(&username()), HEX), username());
 }

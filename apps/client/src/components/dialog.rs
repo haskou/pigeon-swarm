@@ -9,7 +9,7 @@
 //! - The buttons of the foot are in the order of the design; the screen gives
 //!   the safe one `autofocus`. Nothing is confirmed by a timer.
 //!
-//! TODO(PS-052): Esc does not close a dialog. It needs a key listener, and a
+//! Not built yet: Esc does not close a dialog. It needs a key listener, and a
 //! page with a secret field has none.
 
 use dioxus::prelude::*;

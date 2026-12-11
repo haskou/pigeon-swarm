@@ -24,7 +24,6 @@ use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::test_probes::{assert_slot_shows_text, render};
-use crate::todo_card;
 
 /// Draws with an owned copy of the planted text, as a prop takes it.
 fn slot(draw: impl Fn(String) -> Element + Clone + 'static) {
@@ -215,12 +214,12 @@ fn the_text_of_the_banner_shows_a_payload_as_text() {
 
 #[test]
 fn the_part_named_by_an_inline_marker_stays_inside_its_attributes() {
-    slot(|what| rsx! { TodoMarker { card: todo_card!("PS-051"), what } });
+    slot(|what| rsx! { TodoMarker { what } });
 }
 
 #[test]
 fn the_part_named_by_a_panel_marker_shows_a_payload_as_text() {
-    slot(|what| rsx! { TodoMarker { card: todo_card!("PS-051"), what, kind: MarkerKind::Panel } });
+    slot(|what| rsx! { TodoMarker { what, kind: MarkerKind::Panel } });
 }
 
 #[test]

@@ -159,7 +159,7 @@ pub(crate) fn Unbuilt(
     #[props(default)] anchor: Option<&'static str>,
 ) -> Element {
     rsx! {
-        TodoMarker { card: part.card, what: part.what, kind, anchor }
+        TodoMarker { what: part.what, kind, anchor }
     }
 }
 

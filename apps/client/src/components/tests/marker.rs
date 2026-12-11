@@ -5,14 +5,13 @@ use dioxus::prelude::*;
 
 use crate::components::icon::IconName;
 use crate::components::marker::{
-    DEV_BUILD_CARD, DEV_BUILD_NOTICE, DevBuildNotice, MarkerKind, NOT_BUILT, TodoMarker,
+    DEV_BUILD_NOTICE, DevBuildNotice, MarkerKind, NOT_BUILT, TodoMarker,
 };
 use crate::test_probes::{Page, render};
-use crate::todo_card;
 
 fn inline() -> String {
     render(|| {
-        rsx! { TodoMarker { card: todo_card!("PS-1819"), what: "Restore with your recovery seed" } }
+        rsx! { TodoMarker { what: "Restore with your recovery seed" } }
     })
 }
 
@@ -20,7 +19,6 @@ fn panel() -> String {
     render(|| {
         rsx! {
             TodoMarker {
-                card: todo_card!("PS-1821"),
                 what: "The check that the node can be reached",
                 kind: MarkerKind::Panel,
             }
@@ -29,7 +27,7 @@ fn panel() -> String {
 }
 
 #[test]
-fn an_inline_marker_shows_the_icon_the_words_and_the_card() {
+fn an_inline_marker_shows_the_icon_and_the_words() {
     let html = inline();
     assert!(html.starts_with("<span class=\"todo-marker\""), "{html}");
     assert!(
@@ -37,11 +35,7 @@ fn an_inline_marker_shows_the_icon_the_words_and_the_card() {
         "{html}"
     );
     assert!(html.contains("<span>Not built yet</span>"), "{html}");
-    assert!(
-        html.contains("<span class=\"todo-card\">PS-1819</span>"),
-        "{html}"
-    );
-    assert!(html.contains("data-card=\"PS-1819\""), "{html}");
+    assert!(!html.contains("data-"), "{html}");
 }
 
 #[test]
@@ -72,10 +66,6 @@ fn a_panel_marker_says_in_a_visible_line_what_is_not_built() {
         ),
         "{html}"
     );
-    assert!(
-        html.contains("<span class=\"todo-card\">PS-1821</span>"),
-        "{html}"
-    );
     assert!(html.contains("class=\"icon icon-22\""), "{html}");
 }
 
@@ -93,7 +83,7 @@ fn a_panel_marker_is_a_tab_stop_named_after_the_part() {
 fn a_marker_with_an_anchor_has_the_id_a_control_can_name() {
     for kind in [MarkerKind::Inline, MarkerKind::Panel] {
         let html = render(move || {
-            rsx! { TodoMarker { card: todo_card!("PS-051"), what: "The app", kind, anchor: "open-marker" } }
+            rsx! { TodoMarker { what: "The app", kind, anchor: "open-marker" } }
         });
         assert!(html.contains("id=\"open-marker\""), "{html}");
     }
@@ -109,7 +99,7 @@ fn a_marker_without_an_anchor_has_no_id() {
 fn a_marker_does_nothing() {
     for kind in [MarkerKind::Inline, MarkerKind::Panel] {
         let page = Page::open(move || {
-            rsx! { TodoMarker { card: todo_card!("PS-051"), what: "The app", kind } }
+            rsx! { TodoMarker { what: "The app", kind } }
         });
         assert!(
             page.listener_kinds().is_empty(),
@@ -128,20 +118,15 @@ fn the_words_of_a_marker_are_the_words_of_the_design() {
 }
 
 #[test]
-fn the_development_notice_shows_its_text_and_its_card() {
+fn the_development_notice_shows_its_text() {
     let html = render(|| rsx! { DevBuildNotice {} });
     assert_eq!(DEV_BUILD_NOTICE, "Development build, test accounts only");
-    assert_eq!(DEV_BUILD_CARD.id(), "PS-1838");
     assert!(
-        html.starts_with("<p class=\"dev-notice\" role=\"note\" data-card=\"PS-1838\">"),
+        html.starts_with("<p class=\"dev-notice\" role=\"note\">"),
         "{html}"
     );
     assert!(
         html.contains("<span>Development build, test accounts only</span>"),
-        "{html}"
-    );
-    assert!(
-        html.contains("<span class=\"todo-card\">PS-1838</span>"),
         "{html}"
     );
 }

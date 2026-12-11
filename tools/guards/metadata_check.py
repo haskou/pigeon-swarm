@@ -51,7 +51,7 @@ pigeon-node-charter:
 pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
-DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
+DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "client", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
 # Test harnesses: a dev-dependency only, so no product build contains them.
 TEST_HARNESS = "proptest trybuild wasm-bindgen-test".split()
 CRYPTO_PATTERNS = """libsignal-* openmls* libcrux* hpke hpke-rs* snow aes* chacha20* xchacha20* salsa20 xsalsa20poly1305
@@ -159,9 +159,9 @@ a08e6796c12311f6ad698616172105069cf545d5d458c8d40ca93342c3d9d4b8  Cargo.toml.ori
 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  LICENSE-APACHE
 2ab5537b8c0cb1d475e2145b6a7994b04e7c71e6e5bd836f7f9c47c221a5ad9a  LICENSE-MIT
 b99f9d43803f2ac979c50949df630bd8eeaf2fcd1b9fdb9093710d70f5dfb63d  LICENSE.spdx
-68a4073bb7b6600cbfddaf9fa6e852550d8a3d16f859e28cbdc9ed5a643f1d87  PIGEON-PATCH.md
+57d7da8f627e1f26d6808ca47c0d61d0a7f0a8aa909ddd02329a94f5590b2b86  PIGEON-PATCH.md
 78f304ad16cebeeec63fad7186e768bf9ff61576fbfc9b23f3327398b0dbc439  README.md
-3fd360ae17130bb4fc3f597aa759e26dc18115413075b2106bf62d8f4647ed8f  src/about_metadata.rs
+74172d10f525ccd1bc19e19d68c0ab65817c6751086c0461b5127d90f998d5ed  src/about_metadata.rs
 4d7a1539f43aa184f07ac3e6ecc07ff35fd8ce231e418722d8c4a676165e6ab8  src/accelerator.rs
 ae213f7f21d8e8d692bf387217e4ee256c41f2cb3e8d98fbb075cea5ba101bd5  src/builders/check.rs
 47ef63a52ae604a223f01499e0a1be45f58079b4f1a1bd6c8628e14aee744f2c  src/builders/icon.rs

@@ -242,7 +242,7 @@ impl Worker {
 
     fn profile_start(&self) -> ProfileStart {
         // The client creates no folder.
-        // TODO(PS-1813): create the profile folder for its owner only.
+        // Not built yet: create the profile folder for its owner only.
         if !self.profile_dir.is_dir() {
             return ProfileStart::FolderMissing;
         }
@@ -439,8 +439,8 @@ impl Worker {
         }
         match policy {
             UnlockPolicy::Checked => {}
-            // TODO(PS-1837): an open that runs the derivation with less free
-            // memory than it asks for (G2).
+            // Not built yet: an open that runs the derivation with less free
+            // memory than it asks for.
             UnlockPolicy::TryAnyway => {
                 drop(password);
                 return Err(UnlockFault::NotBuilt);
@@ -487,7 +487,7 @@ impl Worker {
     /// and answers once the runtime holds them. An account the runtime could
     /// not take stays here, with its key, so a close or the end of the worker
     /// closes it and frees the lock of the profile.
-    // TODO(PS-1813): save the node, so the next unlock does not ask for it.
+    // Not built yet: save the node, so the next unlock does not ask for it.
     fn open_unlocked(&mut self, node: String) -> Result<(), OpenAppFault> {
         let Some(chat) = self.chat.as_ref() else {
             return Err(OpenAppFault::Unclassified);

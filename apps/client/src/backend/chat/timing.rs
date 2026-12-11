@@ -10,7 +10,7 @@ use std::time::Duration;
 /// How long one read of the inbox waits for a message. The owner thread of
 /// the library runs one command at a time, so a command of the UI waits at
 /// most this long behind a read.
-// TODO(PS-1817): the values the security lead pins for the receive window.
+// Not built yet: the values the security lead pins for the receive window.
 pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How often one read asks the node again inside its window.

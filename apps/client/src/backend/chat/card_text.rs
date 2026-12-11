@@ -2,7 +2,7 @@
 //! The text form of a contact card: the bytes of the card in lowercase hex.
 //!
 //! The account library gives a card as bytes and has no text form yet
-//! (PS-1837, need G9). Until it has one, the client writes the bytes as hex
+//! Until it has one, the client writes the bytes as hex
 //! and reads them back the same way. The text carries no more than the card:
 //! public data, an account id and node addresses.
 //!

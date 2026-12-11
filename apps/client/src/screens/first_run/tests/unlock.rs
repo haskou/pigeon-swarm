@@ -110,16 +110,15 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
     all
 }
 
-/// The cards of the markers the gate shows in `state`, besides the notice of
-/// a development build.
-pub(super) fn cards_of(state: UnlockState) -> BTreeSet<&'static str> {
-    let mut ids: BTreeSet<&str> = match state {
-        UnlockState::MemoryShort { .. }
-        | UnlockState::KeyStoreAdapterFault
-        | UnlockState::Unclassified
-        | UnlockState::HandOverFailed => BTreeSet::from(["PS-1837"]),
-        UnlockState::KeyLost => BTreeSet::from(["PS-053"]),
-        UnlockState::TargetRefused => BTreeSet::from(["PS-1475"]),
+/// The parts the markers of the gate name in `state`.
+pub(super) fn parts_of(state: UnlockState) -> BTreeSet<&'static str> {
+    let mut parts: BTreeSet<&str> = match state {
+        UnlockState::MemoryShort { .. } => BTreeSet::from([strings::unlock::TRY_ANYWAY.what]),
+        UnlockState::KeyStoreAdapterFault => BTreeSet::from([strings::unlock::CLOSE_APP.what]),
+        UnlockState::Unclassified => BTreeSet::from([strings::unlock::WHY_NOT_OPENED.what]),
+        UnlockState::HandOverFailed => BTreeSet::from([strings::unlock::WHY_NOT_HANDED.what]),
+        UnlockState::KeyLost => BTreeSet::from([strings::LINK_DEVICE.what]),
+        UnlockState::TargetRefused => BTreeSet::from([strings::unlock::OPEN_ON_THIS_SYSTEM.what]),
         UnlockState::Form { .. }
         | UnlockState::Unlocking
         | UnlockState::Opening
@@ -129,9 +128,9 @@ pub(super) fn cards_of(state: UnlockState) -> BTreeSet<&'static str> {
         | UnlockState::Opened => BTreeSet::new(),
     };
     if offers_restore(state) {
-        ids.insert("PS-1819");
+        parts.insert(strings::RESTORE_FROM_SEED.what);
     }
-    ids
+    parts
 }
 
 /// The markup of the flow on the gate.

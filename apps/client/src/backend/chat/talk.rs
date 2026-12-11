@@ -3,7 +3,7 @@
 //! and the two steps of the tick that follow the sends of this run.
 //!
 //! A send goes only to a card the contact issued itself and the person
-//! pasted in this session (ruling G1): a target made of a held contact would
+//! pasted in this session: a target made of a held contact would
 //! name a node the contact did not name, so none is handed to a send or to a
 //! resend. A contact held without its own card is refused here, before any
 //! call of the library, as the shell refuses it before.

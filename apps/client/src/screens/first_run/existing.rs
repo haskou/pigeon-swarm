@@ -57,7 +57,7 @@ pub fn ExistingView() -> Element {
         GateCard { width: GateWidth::Regular,
             GateTitle { text: text::TITLE }
             GateText { text: text::BODY }
-            // TODO(PS-053): link this device with another device of the account.
+            // Not built yet: link this device with another device of the account.
             ChoiceRow {
                 control: Control::ExistingLink,
                 icon: IconName::Device,
@@ -66,7 +66,7 @@ pub fn ExistingView() -> Element {
                 part: strings::LINK_DEVICE,
                 marker: LINK_MARKER,
             }
-            // TODO(PS-1819): restore the account from its recovery seed.
+            // Not built yet: restore the account from its recovery seed.
             ChoiceRow {
                 control: Control::ExistingRestore,
                 icon: IconName::Key,

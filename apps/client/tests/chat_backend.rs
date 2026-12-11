@@ -133,12 +133,8 @@ fn open_app_with_no_open_account_hands_nothing_over() {
 }
 
 /// How many entries `dir` holds.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads what the process left; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn entry_count(dir: &Path) -> usize {
-    std::fs::read_dir(dir).map_or(usize::MAX, Iterator::count)
+    pigeon_test_support::files::read_dir(dir).map_or(usize::MAX, Iterator::count)
 }
 
 #[test]
@@ -149,15 +145,11 @@ fn starting_and_dropping_the_backends_touches_no_file() {
 }
 
 /// The address of the node, from the file named by [`NODE_FILE`].
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test reads its input file; the client itself reads no file (clippy.toml, form and read bans)"
-)]
 fn node_address() -> String {
     let Some(file) = std::env::var_os(NODE_FILE) else {
         panic!("{NODE_FILE} is not set: the test needs the address of a node");
     };
-    match std::fs::read_to_string(&file) {
+    match pigeon_test_support::files::read_to_string(&file) {
         Ok(text) => text.trim().to_owned(),
         Err(error) => panic!("the node file cannot be read: {error}"),
     }
@@ -337,7 +329,7 @@ fn two_people_add_each_other_by_card_and_the_library_compares_their_number() {
     // Both see the same number, and the details compute it again.
     assert_eq!(ada_at_bruno.number, bruno_at_ada.number);
     let ada_key = ada_at_bruno.contact.account;
-    // Ada's own account, which colours her own avatar and name (PS-1810), is
+    // Ada's own account, which colours her own avatar and name, is
     // the account Bruno holds: both devices compute the same colour for her.
     assert_eq!(
         block_on(ada.chat.start()).map(|report| report.me.account),
@@ -492,7 +484,7 @@ fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     assert_eq!(listed(&ada), []);
     // Cy by the card he issued: confirmed, and a message can go to him.
     let cy_key = add_by_card(&ada, &card_of(&cy)).contact.account;
-    // Bruno by name: held with no card he issued, so not confirmed and paused (PS-1837).
+    // Bruno by name: held with no card he issued, so not confirmed and paused.
     let bruno_key = add_by_name(&ada, &bruno_name);
     let mut rows = listed(&ada);
     rows.sort_by_key(|row| row.0.bytes().to_owned());
@@ -502,7 +494,7 @@ fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     ];
     expected.sort_by_key(|row| row.0.bytes().to_owned());
     assert_eq!(rows, expected);
-    // Bruno's profile is not fetched with no target (PS-1837): the row shows the
+    // Bruno's profile is not fetched with no target: the row shows the
     // username Ada found him by, never his account in hex.
     assert_eq!(listed_name(&ada, bruno_key), Some(bruno_name.clone()));
     assert_eq!(listed_name(&ada, cy_key).as_deref(), Some("Cy Young"));
@@ -558,7 +550,7 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
 
     // Bruno finds Ada by name first: held with no card she issued, so the
-    // client refuses to write to her and sends nothing (ruling G1).
+    // client refuses to write to her and sends nothing.
     let found = match block_on(bruno.chat.search(&SearchText::new(ada_name.clone()))) {
         Ok(found) => found,
         Err(fault) => panic!("the search failed: {fault:?}"),

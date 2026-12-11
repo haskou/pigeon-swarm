@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Thin wrappers of the `std::fs` mutators and of `std::process::Command::new`
-//! for the tests of other members: a test plants, changes or removes a file of its
-//! temporary directory, or starts a test helper, through these functions.
+//! Thin wrappers of the `std::fs` mutators and readers and of
+//! `std::process::Command::new` for the tests of other members: a test plants,
+//! changes, removes or reads a file, or starts a test helper, through these functions.
 //!
 //! Each function returns what the call returns, so a test keeps its own `unwrap`
 //! or assertion on the result. None is for product code: no member names this
@@ -9,11 +9,35 @@
 
 use std::{
     ffi::OsStr,
-    fs::{File, OpenOptions, Permissions},
+    fs::{File, OpenOptions, Permissions, ReadDir},
     io,
     path::Path,
     process::Command,
 };
+
+/// Reads the whole file at `path`, as `std::fs::read`.
+///
+/// # Errors
+/// The error of the call.
+pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    std::fs::read(path)
+}
+
+/// Reads the whole file at `path` as text, as `std::fs::read_to_string`.
+///
+/// # Errors
+/// The error of the call.
+pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+/// Lists the directory `path`, as `std::fs::read_dir`.
+///
+/// # Errors
+/// The error of the call.
+pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
+    std::fs::read_dir(path)
+}
 
 /// Writes `contents` at `path`, replacing the file, as `std::fs::write`.
 ///
@@ -179,7 +203,7 @@ mod tests {
         }
     }
 
-    fn read(path: &Path) -> Vec<u8> {
+    fn read_bytes(path: &Path) -> Vec<u8> {
         std::fs::read(path).unwrap()
     }
 
@@ -192,10 +216,54 @@ mod tests {
     // handed back; what `std` does beyond that is not tested here.
 
     #[test]
+    fn read_returns_the_bytes_and_the_error() {
+        let scratch = Scratch::new("read");
+        std::fs::write(scratch.path("data"), b"bytes").unwrap();
+        assert_eq!(read(scratch.path("data")).unwrap(), b"bytes");
+        assert_eq!(
+            missing_kind(read(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn read_to_string_returns_the_text_and_the_error() {
+        let scratch = Scratch::new("read-to-string");
+        std::fs::write(scratch.path("data"), "text").unwrap();
+        assert_eq!(read_to_string(scratch.path("data")).unwrap(), "text");
+        std::fs::write(scratch.path("binary"), [0xff, 0xfe]).unwrap();
+        assert_eq!(
+            missing_kind(read_to_string(scratch.path("binary"))),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            missing_kind(read_to_string(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn read_dir_lists_the_entries_and_returns_the_error() {
+        let scratch = Scratch::new("read-dir");
+        std::fs::write(scratch.path("one"), b"x").unwrap();
+        std::fs::create_dir(scratch.path("two")).unwrap();
+        let mut names: Vec<String> = read_dir(&scratch.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["one", "two"]);
+        assert_eq!(
+            missing_kind(read_dir(scratch.missing())),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
     fn write_writes_the_file_and_returns_the_error() {
         let scratch = Scratch::new("write");
         write(scratch.path("data"), b"bytes").unwrap();
-        assert_eq!(read(&scratch.path("data")), b"bytes");
+        assert_eq!(read_bytes(&scratch.path("data")), b"bytes");
         assert_eq!(
             missing_kind(write(scratch.missing(), b"x")),
             io::ErrorKind::NotFound
@@ -266,7 +334,7 @@ mod tests {
             copy(scratch.path("source"), scratch.path("target")).unwrap(),
             7
         );
-        assert_eq!(read(&scratch.path("target")), b"seven b");
+        assert_eq!(read_bytes(&scratch.path("target")), b"seven b");
         let error = copy(scratch.missing(), scratch.path("other"));
         assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
@@ -276,7 +344,7 @@ mod tests {
         let scratch = Scratch::new("hard-link");
         std::fs::write(scratch.path("source"), b"linked").unwrap();
         hard_link(scratch.path("source"), scratch.path("link")).unwrap();
-        assert_eq!(read(&scratch.path("link")), b"linked");
+        assert_eq!(read_bytes(&scratch.path("link")), b"linked");
         let error = hard_link(scratch.missing(), scratch.path("other"));
         assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
@@ -286,7 +354,7 @@ mod tests {
         let scratch = Scratch::new("rename");
         std::fs::write(scratch.path("from"), b"moved").unwrap();
         rename(scratch.path("from"), scratch.path("to")).unwrap();
-        assert_eq!(read(&scratch.path("to")), b"moved");
+        assert_eq!(read_bytes(&scratch.path("to")), b"moved");
         let error = rename(scratch.missing(), scratch.path("other"));
         assert_eq!(missing_kind(error), io::ErrorKind::NotFound);
     }
@@ -318,7 +386,7 @@ mod tests {
             .unwrap()
             .write_all(b"new")
             .unwrap();
-        assert_eq!(read(&scratch.path("data")), b"new");
+        assert_eq!(read_bytes(&scratch.path("data")), b"new");
         assert_eq!(
             missing_kind(create_file(scratch.missing())),
             io::ErrorKind::NotFound
@@ -331,7 +399,7 @@ mod tests {
         let path = scratch.path("standard-output");
         open_for_append(&path).unwrap().write_all(b"one").unwrap();
         open_for_append(&path).unwrap().write_all(b"two").unwrap();
-        assert_eq!(read(&path), b"onetwo");
+        assert_eq!(read_bytes(&path), b"onetwo");
         assert_eq!(
             missing_kind(open_for_append(scratch.missing())),
             io::ErrorKind::NotFound
@@ -345,7 +413,7 @@ mod tests {
         assert!(scratch.path("new.lock").is_file());
         std::fs::write(scratch.path("slot.lock"), b"kept").unwrap();
         drop(open_lock_file(scratch.path("slot.lock")).unwrap());
-        assert_eq!(read(&scratch.path("slot.lock")), b"kept");
+        assert_eq!(read_bytes(&scratch.path("slot.lock")), b"kept");
         assert_eq!(
             missing_kind(open_lock_file(scratch.missing())),
             io::ErrorKind::NotFound

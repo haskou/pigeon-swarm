@@ -9,8 +9,8 @@ use dioxus::html::SerializedClipboardData;
 use super::{Run, open, open_with_two};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
-use crate::model::shell::strings::add as text;
 use crate::model::shell::strings::trust;
+use crate::model::shell::strings::{self, add as text};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Shell, Way};
 use crate::port::chat::{
     AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText, Trust,
@@ -22,7 +22,7 @@ use crate::screens::shell::card_column::CARD_TEXT;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
 use crate::test_probes::{
     assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
-    without_comments,
+    marked_parts, without_comments,
 };
 
 /// A warn chip with the alert icon of the design and `label`.
@@ -31,14 +31,6 @@ fn warn_chip(label: &str) -> String {
         "<span class=\"chip warn\"><svg class=\"icon icon-13\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>{label}</span>",
         IconName::Alert.path()
     )
-}
-
-/// The cards of the markers on the page.
-fn cards(html: &str) -> BTreeSet<&str> {
-    html.split("data-card=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .collect()
 }
 
 /// The open shell with the add flow at `phase` on `way`, and the card shown.
@@ -85,8 +77,9 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
         "{html}"
     );
     assert!(html.contains(text::COPY_HINT), "{html}");
-    for card in ["PS-1791", "PS-1823", "PS-1839"] {
-        assert!(cards(&html).contains(card), "{card}: {html}");
+    let marked = marked_parts(&html);
+    for part in [strings::FULL_HANDLE, strings::QR_CODE, strings::SCAN] {
+        assert!(marked.contains(part.what), "{}: {html}", part.what);
     }
 }
 
@@ -146,7 +139,6 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
         html.contains(">Type \u{2068}Ana\u{2069}’s number</button>"),
         "{html}"
     );
-    assert!(!cards(&html).contains("PS-1792"), "{html}");
     assert!(
         run.page
             .shows_id(ShellControl::SendMessage.form().unwrap_or_default()),

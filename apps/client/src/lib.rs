@@ -16,7 +16,6 @@
 pub mod app;
 pub mod args;
 pub mod backend;
-pub mod card;
 pub mod components;
 pub mod driver;
 pub mod model;

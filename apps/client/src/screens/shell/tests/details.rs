@@ -3,23 +3,14 @@
 //! note of keys that changed, the comparison, and the markers of the actions
 //! the library has no call for.
 
-use std::collections::BTreeSet;
-
 use super::{Run, open_with};
 use crate::components::icon::IconName;
-use crate::model::shell::strings::trust;
+use crate::model::shell::strings::{self, trust};
 use crate::model::shell::{Check, Details, Main, Number, Shell};
 use crate::port::chat::{ContactLine, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{ChatCall, contact, key, me, number};
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
-
-/// The cards of the markers on the page.
-fn cards(html: &str) -> BTreeSet<&str> {
-    html.split("data-card=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .collect()
-}
+use crate::test_probes::marked_parts;
 
 /// "Ada" with `trust`.
 fn ada(trust: Trust) -> ContactLine {
@@ -102,10 +93,10 @@ fn keys_that_changed_have_their_note_with_the_name_isolated() {
 fn rename_block_and_delete_are_markers_that_do_nothing() {
     let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
     let html = run.html();
-    for card in ["PS-1824", "PS-504", "PS-1794"] {
-        assert!(cards(&html).contains(card), "{card}: {html}");
+    let marked = marked_parts(&html);
+    for part in [strings::RENAME, strings::BLOCK, strings::DELETE] {
+        assert!(marked.contains(part.what), "{}: {html}", part.what);
     }
-    assert!(!cards(&html).contains("PS-1792"), "{html}");
     assert!(html.contains("Rename <bdi>Ada</bdi>"), "{html}");
     for control in [
         ShellControl::Rename,
@@ -229,7 +220,8 @@ fn keys_and_devices_is_a_marked_row_that_does_nothing() {
     let html = run.html();
     assert!(html.contains(">Keys and devices</span>"), "{html}");
     assert!(
-        html.contains("data-card=\"PS-1824\"") && html.contains("Keys and devices of a contact"),
+        marked_parts(&html).contains(strings::KEYS_DEVICES.what)
+            && html.contains("Keys and devices of a contact"),
         "{html}"
     );
     let (html, model, calls) = (run.html(), run.model(), run.chat.calls());

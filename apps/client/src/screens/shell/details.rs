@@ -6,7 +6,7 @@
 //!
 //! "Verified" shows only when the library stores it. The keys and devices of
 //! a contact, renaming and deleting a contact have no call in the library
-//! yet, and blocking is not built: each is a marker that names its card.
+//! yet, and blocking is not built: each is a not-built marker.
 
 use dioxus::prelude::*;
 
@@ -112,7 +112,7 @@ fn Rows(name: String, trust: Trust) -> Element {
     rsx! {
         div { class: "details-rows",
             Row { control: ShellControl::Compare, title, line, name: name.clone() }
-            // TODO(PS-1824): the keys and devices of a contact.
+            // Not built yet: the keys and devices of a contact.
             MarkedRow {
                 control: ShellControl::KeysDevices,
                 part: KEYS_DEVICES_PART,
@@ -125,7 +125,7 @@ fn Rows(name: String, trust: Trust) -> Element {
                 title: Framed::plain(SEND_MESSAGE),
                 name: name.clone(),
             }
-            // TODO(PS-1824): rename a contact; the account library has no call yet.
+            // Not built yet: rename a contact; the account library has no call yet.
             MarkedRow {
                 control: ShellControl::Rename,
                 part: RENAME_PART,
@@ -134,7 +134,7 @@ fn Rows(name: String, trust: Trust) -> Element {
                 line: RENAME.1,
                 name: name.clone(),
             }
-            // TODO(PS-504): block a contact.
+            // Not built yet: block a contact.
             MarkedRow {
                 control: ShellControl::Block,
                 part: BLOCK_PART,
@@ -143,7 +143,7 @@ fn Rows(name: String, trust: Trust) -> Element {
                 line: BLOCK.1,
                 name: name.clone(),
             }
-            // TODO(PS-1794): delete a contact; the account library call is not built yet.
+            // Not built yet: delete a contact; the account library call is not built yet.
             MarkedRow {
                 control: ShellControl::Delete,
                 part: DELETE_PART,

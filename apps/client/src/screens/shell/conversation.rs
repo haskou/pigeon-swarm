@@ -17,7 +17,7 @@
 //! - Nothing here announces itself: the page has no live region.
 //! - Each avatar is filled with the colour of its account, and the name over
 //!   a message is written in the lighter shade of the colour of who wrote it,
-//!   the own account included (PS-1810). Decoration only: the name and the
+//!   the own account included. Decoration only: the name and the
 //!   safety number say who it is.
 
 use std::time::{Duration, SystemTime};
@@ -366,7 +366,7 @@ fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>
             p { class: "delivery",
                 Icon { name: IconName::Check, size: IconSize::Px13 }
                 "{SENT}"
-                // TODO(PS-1796): "Delivered", a receipt from the contact.
+                // Not built yet: "Delivered", a receipt from the contact.
                 Unbuilt { part: DELIVERED }
             }
         },
@@ -480,7 +480,7 @@ fn ComposerArea(
         Gate::HeldOnly => rsx! {
             div { class: "composer-area",
                 NamedNote { notice: HELD_ONLY_NOTE, name }
-                // TODO(PS-1837): the messaging target of a held contact.
+                // Not built yet: the messaging target of a held contact.
                 Unbuilt { part: HELD_ONLY }
                 ComposerOff {}
             }

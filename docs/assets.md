@@ -61,7 +61,7 @@ All eight are 256 x 256 PNG cartoon stickers of the same blue and teal pigeon wi
 
 | File | What it shows | Licence (SPDX) | Copyright | Source recorded in the repository | Covered by |
 | --- | --- | --- | --- | --- | --- |
-| `av-alice.jpg` | Photo-style portrait of a smiling woman in an apron in a pottery studio, 256 x 256 | AGPL-3.0-only | Pigeon Swarm contributors | `design/client/nest/README.md`: generated locally, stand-in for user content; tool and author not named | `REUSE.toml` `design/**` |
+| `av-alice.jpg` | Photo-style portrait of a smiling woman in an apron in a pottery workshop, 256 x 256 | AGPL-3.0-only | Pigeon Swarm contributors | `design/client/nest/README.md`: generated locally, stand-in for user content; tool and author not named | `REUSE.toml` `design/**` |
 | `av-bruno.jpg` | Photo-style picture of a small terrier sitting on mats in a climbing gym | AGPL-3.0-only | Pigeon Swarm contributors | `design/client/nest/README.md` (as above) | `REUSE.toml` `design/**` |
 | `av-chen.jpg` | Flat illustration of a potted monstera plant on a yellow background | AGPL-3.0-only | Pigeon Swarm contributors | `design/client/nest/README.md` (as above) | `REUSE.toml` `design/**` |
 | `banner-alice.jpg` | Photo-style picture of stoneware bowls, mugs and vases on a shelf | AGPL-3.0-only | Pigeon Swarm contributors | `design/client/nest/README.md` (as above) | `REUSE.toml` `design/**` |
@@ -140,7 +140,7 @@ Method: every raster picture listed above (32 files) was opened and looked at, p
 `nest.figcraft`, whose 21 embedded pictures match tracked files by hash. Folders: `docs/assets/`,
 `design/landing/assets/`, `design/stickers/`, `design/client/nest/assets/`, `design/client/nest/preview/`,
 `design/client/nest/`. `apps/` and `e2e/` hold no picture. Metadata was read with `file` and `strings`; no
-embedded text names a game, studio or publisher.
+embedded text names a game, company or publisher.
 
 Result per folder:
 

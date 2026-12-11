@@ -19,12 +19,10 @@
 //!   constant.
 //! - "Nothing was changed" is written only where that is true.
 
-use crate::card::CardRef;
 use crate::port::first_run::{
     CreateFault, Findability, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
     SeedFault, SessionFault, Tier,
 };
-use crate::todo_card;
 
 use super::{ProtectNotice, SeedHistory, StartRefusal};
 
@@ -76,91 +74,76 @@ impl Notice {
     }
 }
 
-/// A part of a screen that is not built yet: the card that builds it and what
-/// it is. The screen shows the marker with the card id; the part does nothing.
+/// A part of a screen that is not built yet. The screen shows its marker; the
+/// part does nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotBuilt {
-    /// The card that builds the part.
-    pub card: CardRef,
     /// What the part is, for the name of the marker.
     pub what: &'static str,
 }
 
 /// "Link with another device".
 pub const LINK_DEVICE: NotBuilt = NotBuilt {
-    card: todo_card!("PS-053"),
     what: "Linking with another device",
 };
 
 /// "Restore with your recovery seed".
 pub const RESTORE_FROM_SEED: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1819"),
     what: "Restoring with your recovery seed",
 };
 
 /// The check that a node answers and takes new accounts, before the account
 /// is made.
 pub const NODE_REACH_CHECK: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1821"),
     what: "Checking that the node can be reached before your account is made",
 };
 
 /// The check that a node answers, before the account the unlock opened goes
 /// to the app with it.
 pub const NODE_REACH_CHECK_OPENED: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1821"),
     what: "Checking that the node can be reached before your chats open",
 };
 
 /// Saving the node address.
 pub const NODE_SAVED: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1813"),
     what: "Saving the node address. It is kept until you quit",
 };
 
 /// Saving the node address, for the account the unlock opened. Back drops the
 /// node it was given, so this says nothing about keeping it until the quit.
 pub const NODE_SAVED_OPENED: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1813"),
     what: "Saving the node address",
 };
 
 /// The part "Found on your network" of the design: a node found on the local
-/// network, offered under the address field. No card builds it yet; it is
-/// listed on the gate card of the milestone until one is made.
+/// network, offered under the address field. Nothing builds it yet.
 pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1837"),
     what: "Finding a node on your local network",
 };
 
 /// The protection level before the account exists, and the choice of no
 /// password.
 pub const PROTECTION_LEVEL: NotBuilt = NotBuilt {
-    card: todo_card!("PS-294"),
     what: "Showing the protection level before your account exists, and the choice of no password",
 };
 
 /// The password strength check and the position of a refused character.
 pub const PASSWORD_STRENGTH: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1820"),
     what: "Checking the strength of the password, and naming the character that cannot be used",
 };
 
 /// The message for not enough memory, with its second try.
 pub const MEMORY_MESSAGE: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1820"),
     what: "Saying when there is not enough memory, and trying anyway",
 };
 
 /// The line that shows the full username.
 pub const FULL_USERNAME: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1822"),
     what: "Showing your full username",
 };
 
 /// One text for each reason a username is not published.
 pub const USERNAME_REFUSALS: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1822"),
     what: "Saying why the username was not published",
 };
 
@@ -318,7 +301,6 @@ pub mod welcome {
 pub mod unlock {
     use super::{NotBuilt, Notice, OPEN_ELSEWHERE};
     use crate::port::first_run::MemorySize;
-    use crate::todo_card;
 
     /// The title of the gate.
     pub const TITLE: &str = "Unlock Pigeon Swarm";
@@ -391,27 +373,22 @@ pub mod unlock {
 
     /// "Try anyway": one attempt with less free memory than it asks for.
     pub const TRY_ANYWAY: NotBuilt = NotBuilt {
-        card: todo_card!("PS-1837"),
         what: "Trying anyway with less free memory",
     };
     /// "Close Pigeon Swarm" from the screen of an unexpected answer.
     pub const CLOSE_APP: NotBuilt = NotBuilt {
-        card: todo_card!("PS-1837"),
         what: "Closing Pigeon Swarm from this screen",
     };
     /// Why an account did not open, told apart.
     pub const WHY_NOT_OPENED: NotBuilt = NotBuilt {
-        card: todo_card!("PS-1837"),
         what: "Saying why your account did not open",
     };
     /// Why the open account did not reach the app, told apart.
     pub const WHY_NOT_HANDED: NotBuilt = NotBuilt {
-        card: todo_card!("PS-1837"),
         what: "Saying why your open account did not reach the app",
     };
     /// Opening an account on this operating system.
     pub const OPEN_ON_THIS_SYSTEM: NotBuilt = NotBuilt {
-        card: todo_card!("PS-1475"),
         what: "Opening an account on this operating system",
     };
 
@@ -472,12 +449,12 @@ pub mod node {
     /// What the empty address field says.
     pub const ADDRESS_PLACEHOLDER: &str = "Paste the address you were given";
     /// The help under the address field. Not in the design, which adds "or
-    /// a QR code": scanning one is not built (PS-1839).
+    /// a QR code": scanning one is not built.
     pub const ADDRESS_HELP: &str = "The owner of the node can give you the address.";
     /// The primary button.
     pub const CONNECT: &str = "Connect";
     /// Not in the design. The sentence under the title after an unlock: the
-    /// account is open and its node is not saved (PS-1813).
+    /// account is open and its node is not saved.
     pub const OPENED_BODY: &str = "Your account is open. Choose the node to connect it to.";
 
     /// Not in the design. The help of the address field after a text that is
@@ -791,8 +768,8 @@ pub mod names {
     /// The title.
     pub const TITLE: &str = "How people see you";
     /// The sentence under the title. Not in the design, which says "You can
-    /// change all of this later in My account.": the settings are not built
-    /// (PS-1827), so the design sentence comes back with them.
+    /// change all of this later in My account.": the settings are not built,
+    /// so the design sentence comes back with them.
     pub const BODY: &str = "Changing these after setup is not built yet.";
     /// The label of the display name field.
     pub const DISPLAY_NAME_LABEL: &str = "Display name";
@@ -817,7 +794,7 @@ pub mod names {
         match findable {
             Findability::NotPublished => "Do not publish a username here",
             // Not in the design, which adds ", link or QR code": neither is
-            // built (PS-1823).
+            // built.
             Findability::FullUsernameOnly => "Only with my full username",
             Findability::ByName => "People can find me by name",
         }

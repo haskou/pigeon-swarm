@@ -170,7 +170,7 @@ pub enum LowerTierChoice {
 
 /// How the key of this device is protected, as the profile says after it was
 /// made. Nothing is known before that.
-// TODO(PS-294): the hardware level, and a level that is known before the
+// Not built yet: the hardware level, and a level that is known before the
 // profile exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
@@ -212,7 +212,7 @@ pub enum ProfileStart {
         /// The protection its key file names, when the account library can
         /// read it before the password. `None` until it can: the unlock then
         /// warns as for a key protected by the password alone, never less.
-        // TODO(PS-1837): the protection read from the key file before the
+        // Not built yet: the protection read from the key file before the
         // password.
         tier: Option<Tier>,
     },

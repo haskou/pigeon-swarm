@@ -7,7 +7,7 @@
  * - no remote or file load: no url(), no @import, no @font-face;
  * - sizes are the drawn values of the Nest design (components page, First run).
  *
- * TODO(PS-1809): bundle Inter and Liberation Mono; until then the two font
+ * Not built yet: bundle Inter and Liberation Mono; until then the two font
  * tokens below name faces of the system.
  */
 
@@ -821,10 +821,6 @@ input {
   color: var(--text-1);
 }
 
-.todo-card {
-  color: var(--text-2);
-}
-
 .todo-panel {
   display: flex;
   align-items: center;
@@ -854,10 +850,6 @@ input {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.todo-panel .todo-card {
-  font: var(--type-label);
 }
 
 /* The development notice takes no click. */
@@ -1058,7 +1050,7 @@ input {
 
 /* ---- shell ----------------------------------------------------------------- */
 
-/* The app after the first run (PS-051): the left bar, the side column and the
+/* The app after the first run: the left bar, the side column and the
    main pane, under the top row of the banner and the development notice. */
 .shell {
   display: flex;

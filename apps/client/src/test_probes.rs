@@ -358,8 +358,8 @@ pub(crate) fn assert_takes_nothing_from_outside(html: &str) {
     }
 }
 
-/// Checks that the one style the markup carries is a person's colour
-/// (PS-1810): a `background-color` on an avatar, a `color` on the name over a
+/// Checks that the one style the markup carries is a person's colour:
+/// a `background-color` on an avatar, a `color` on the name over a
 /// message, each `#` and six lower-case hex digits. The renderer writes the
 /// named style properties of an element as one `style` attribute; the page
 /// script sets them through the style object, which the content security
@@ -407,6 +407,15 @@ pub(crate) fn classes_of(html: &str) -> BTreeSet<String> {
         .filter_map(|rest| rest.split('"').next())
         .flat_map(str::split_whitespace)
         .map(str::to_owned)
+        .collect()
+}
+
+/// The parts the not-built markers of the markup name: the text after "Not
+/// built yet: " in the label of each marker.
+pub(crate) fn marked_parts(html: &str) -> BTreeSet<&str> {
+    html.split("aria-label=\"Not built yet: ")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
         .collect()
 }
 

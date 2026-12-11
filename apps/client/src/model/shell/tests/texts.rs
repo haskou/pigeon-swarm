@@ -128,24 +128,14 @@ fn the_texts_of_the_design_are_kept_word_for_word() {
 }
 
 #[test]
-fn every_part_that_is_not_built_names_its_card() {
-    let mut cards: Vec<&str> = NOT_BUILT.iter().map(|part| part.card.id()).collect();
-    cards.sort_unstable();
-    assert_eq!(
-        cards,
-        [
-            "PS-1790", "PS-1791", "PS-1794", "PS-1796", "PS-1822", "PS-1823", "PS-1824", "PS-1824",
-            "PS-1825", "PS-1826", "PS-1827", "PS-1837", "PS-1839", "PS-504"
-        ]
-    );
+fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
+    let mut named = std::collections::BTreeSet::new();
     for part in NOT_BUILT {
         assert_ne!(part.what, "");
         assert!(!part.what.ends_with('.'), "{}", part.what);
-        let call = format!("todo_card!(\"{}\")", part.card.id());
-        assert!(SOURCE.contains(&call) || CHAT_SOURCE.contains(&call));
+        assert!(named.insert(part.what), "{}", part.what);
     }
-    // The conversation is built: no part names its card any more.
-    assert!(!SOURCE.contains("PS-1792") && !CHAT_SOURCE.contains("PS-1792"));
+    assert_eq!(named.len(), 14);
 }
 
 #[test]
@@ -467,7 +457,7 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
         add::add_fault(AddFault::RecordsDidNotCheck).text,
         "Nobody was added. Ask for the person’s contact card instead."
     );
-    // The settings where the names change later (PS-1827) are not built.
+    // The settings where the names change later are not built.
     assert!(!names::BODY.contains("My account"), "{}", names::BODY);
 }
 

@@ -230,17 +230,15 @@ fn back_from_the_existing_account_is_the_welcome() {
 }
 
 #[test]
-fn linking_a_device_is_not_built_and_names_its_card() {
+fn linking_a_device_is_not_built() {
     let mut flow = flow(Stage::ExistingAccount);
     let refusal = refused(&mut flow, Event::Existing(ExistingEvent::LinkPressed));
-    assert_eq!(refusal, Refusal::NotBuilt(strings::LINK_DEVICE.card));
-    assert_eq!(strings::LINK_DEVICE.card.id(), "PS-053");
+    assert_eq!(refusal, Refusal::NotBuilt(strings::LINK_DEVICE));
 }
 
 #[test]
-fn restoring_from_a_seed_is_not_built_and_names_its_card() {
+fn restoring_from_a_seed_is_not_built() {
     let mut flow = flow(Stage::ExistingAccount);
     let refusal = refused(&mut flow, Event::Existing(ExistingEvent::RestorePressed));
-    assert_eq!(refusal, Refusal::NotBuilt(strings::RESTORE_FROM_SEED.card));
-    assert_eq!(strings::RESTORE_FROM_SEED.card.id(), "PS-1819");
+    assert_eq!(refusal, Refusal::NotBuilt(strings::RESTORE_FROM_SEED));
 }

@@ -5,7 +5,7 @@
 //! [`crate::model::settings`].
 //!
 //! Nothing here reads or writes the file.
-// TODO(PS-1813): read and write the file through an owner-only reader and
+// Not built yet: read and write the file through an owner-only reader and
 // writer of the platform that follow no link and judge the open file.
 
 use std::time::Duration;

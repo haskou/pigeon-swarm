@@ -74,66 +74,6 @@ impl AboutMetadata {
     }
 }
 
-/// Creates [`AboutMetadata`] from [Cargo metadata][cargo]. The following fields are set by this function.
-///
-/// - [`AboutMetadata::name`] (from `CARGO_PKG_NAME`)
-/// - [`AboutMetadata::version`] (from `CARGO_PKG_VERSION`)
-/// - [`AboutMetadata::short_version`] (from `CARGO_PKG_VERSION_MAJOR` and `CARGO_PKG_VERSION_MINOR`)
-/// - [`AboutMetadata::authors`] (from `CARGO_PKG_AUTHORS`)
-/// - [`AboutMetadata::comments`] (from `CARGO_PKG_DESCRIPTION`)
-/// - [`AboutMetadata::license`] (from `CARGO_PKG_LICENSE`)
-/// - [`AboutMetadata::website`] (from `CARGO_PKG_HOMEPAGE`)
-///
-/// [cargo]: https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-crates
-#[macro_export]
-#[doc(hidden)]
-macro_rules! from_cargo_metadata {
-    () => {{
-        #[allow(unused_mut)]
-        let mut m = $crate::about_metadata::AboutMetadata {
-            name: Some(::std::env!("CARGO_PKG_NAME").into()),
-            version: Some(::std::env!("CARGO_PKG_VERSION").into()),
-            short_version: Some(::std::format!(
-                "{}.{}",
-                env!("CARGO_PKG_VERSION_MAJOR"),
-                env!("CARGO_PKG_VERSION_MINOR"),
-            )),
-            ..::std::default::Default::default()
-        };
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            let authors = env!("CARGO_PKG_AUTHORS")
-                .split(':')
-                .map(|a| a.trim().to_string())
-                .collect::<::std::vec::Vec<_>>();
-
-            m.authors = if !authors.is_empty() {
-                Some(authors)
-            } else {
-                None
-            };
-
-            #[inline]
-            fn non_empty(s: &str) -> Option<String> {
-                if !s.is_empty() {
-                    Some(s.to_string())
-                } else {
-                    None
-                }
-            }
-
-            m.comments = non_empty(::std::env!("CARGO_PKG_DESCRIPTION"));
-            m.license = non_empty(::std::env!("CARGO_PKG_LICENSE"));
-            m.website = non_empty(::std::env!("CARGO_PKG_HOMEPAGE"));
-        }
-
-        m
-    }};
-}
-
-pub use from_cargo_metadata;
-
 /// A builder type for [`AboutMetadata`].
 #[derive(Clone, Debug, Default)]
 pub struct AboutMetadataBuilder(AboutMetadata);
@@ -234,25 +174,5 @@ impl AboutMetadataBuilder {
     /// Construct the final [`AboutMetadata`]
     pub fn build(self) -> AboutMetadata {
         self.0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-
-    #[test]
-    fn test_build_from_metadata() {
-        let m = from_cargo_metadata!();
-        assert_eq!(m.name, Some("muda".to_string()));
-        assert!(m.version.is_some());
-        assert!(m.short_version.is_some());
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert!(matches!(m.authors, Some(a) if !a.is_empty()));
-            assert!(m.comments.is_some());
-            assert!(m.license.is_some());
-            // Note: `m.website` is not tested because this package doesn't have the "website" field
-        }
     }
 }

@@ -13,8 +13,7 @@
 //! The card a contact issued itself is kept in memory for the session, for
 //! the confirm and the fetch of the profile. A contact added by name has no
 //! card: it is not confirmed and its profile is not fetched until the library
-//! makes a target of a held contact (PS-1837; ruling G1), and nothing here
-//! sends to it.
+//! makes a target of a held contact, and nothing here sends to it.
 
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::AccountHandle;
@@ -42,7 +41,7 @@ pub(super) async fn own_card(shared: &SharedState) -> Result<CardText, CardFault
 }
 
 /// The port call `search`. A full username, with the part after the `#`, is
-/// not searched: the library has no parser of that part yet (PS-1791).
+/// not searched: the library has no parser of that part yet.
 pub(super) async fn search(
     shared: &SharedState,
     typed: &SearchText,

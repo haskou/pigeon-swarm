@@ -13,7 +13,7 @@ use super::{
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
-use crate::model::first_run::strings::{self, Notice, Tone};
+use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
     CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodeStep,
     Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown,
@@ -26,8 +26,8 @@ use crate::port::first_run::{
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
-    assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for, rule_body,
-    without_comments,
+    assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
+    marked_parts, rule_body, without_comments,
 };
 
 /// The markup of the flow at `stage` with `session`.
@@ -131,24 +131,17 @@ fn empty_form(control: Control) -> String {
     )
 }
 
-/// The cards the markers of `html` name.
-fn cards(html: &str) -> BTreeSet<&str> {
-    html.split("data-card=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .collect()
+/// The parts that are not built, by what they are.
+fn parts_of(parts: &[NotBuilt]) -> BTreeSet<&'static str> {
+    parts.iter().map(|part| part.what).collect()
 }
 
-/// Checks that `html` has the marker of `card`, with the id of the card as
-/// visible text.
-fn assert_marker(html: &str, card: &str) {
+/// Checks that `html` has the marker of `part`, with its words.
+fn assert_marker(html: &str, part: NotBuilt) {
     assert!(
-        html.contains(&format!("data-card=\"{card}\"")),
-        "{card} not in {html}"
-    );
-    assert!(
-        html.contains(&format!("<span class=\"todo-card\">{card}</span>")),
-        "{card} not in {html}"
+        html.contains(&format!("aria-label=\"Not built yet: {}\"", part.what)),
+        "{} not in {html}",
+        part.what
     );
     assert!(html.contains("Not built yet"), "{html}");
 }
@@ -234,7 +227,7 @@ fn welcome_is_the_narrow_card_with_the_logo_and_the_two_ways_in() {
     assert!(!html.contains(">Back<"), "{html}");
     assert!(!html.contains("<input"), "{html}");
     assert!(!html.contains("class=\"note "), "{html}");
-    assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+    assert_eq!(marked_parts(&html), BTreeSet::new());
 }
 
 #[test]
@@ -274,7 +267,7 @@ fn welcome_says_why_the_folder_cannot_take_a_new_account() {
             "{html}"
         );
         assert!(html.contains("form=\"welcome-existing\">"), "{html}");
-        assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]), "{refusal:?}");
+        assert_eq!(marked_parts(&html), BTreeSet::new(), "{refusal:?}");
     }
 }
 
@@ -286,20 +279,20 @@ fn existing_account_shows_the_two_ways_as_not_built() {
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(html.contains(&title(strings::existing::TITLE)), "{html}");
     assert!(html.contains(&body(strings::existing::BODY)), "{html}");
-    for (form, marker, row_title, row_text, card) in [
+    for (form, marker, row_title, row_text, part) in [
         (
             "existing-link",
             "existing-link-marker",
             strings::existing::LINK_TITLE,
             strings::existing::LINK_TEXT,
-            "PS-053",
+            strings::LINK_DEVICE,
         ),
         (
             "existing-restore",
             "existing-restore-marker",
             strings::existing::RESTORE_TITLE,
             strings::existing::RESTORE_TEXT,
-            "PS-1819",
+            strings::RESTORE_FROM_SEED,
         ),
     ] {
         assert!(
@@ -320,7 +313,7 @@ fn existing_account_shows_the_two_ways_as_not_built() {
             )),
             "{html}"
         );
-        assert_marker(&html, card);
+        assert_marker(&html, part);
     }
     assert!(
         html.contains(&action("ghost", Control::ExistingBack, "Back")),
@@ -335,8 +328,8 @@ fn existing_account_shows_the_two_ways_as_not_built() {
         ])
     );
     assert_eq!(
-        cards(&html),
-        BTreeSet::from(["PS-053", "PS-1819", "PS-1838"])
+        marked_parts(&html),
+        parts_of(&[strings::LINK_DEVICE, strings::RESTORE_FROM_SEED])
     );
     assert!(!html.contains("step-line"), "{html}");
     assert!(!html.contains("<input"), "{html}");
@@ -383,21 +376,25 @@ fn node_asks_for_the_address() {
         forms(&html),
         forms_of(&[Control::NodeConnect, Control::NodeBack])
     );
-    assert_marker(&html, "PS-1821");
-    assert_marker(&html, "PS-1813");
+    assert_marker(&html, strings::NODE_REACH_CHECK);
+    assert_marker(&html, strings::NODE_SAVED);
     // The part "Found on your network" of the design, as a panel after the
     // markers of the address.
-    assert_marker(&html, "PS-1837");
+    assert_marker(&html, strings::NODE_DISCOVERY);
     assert!(
         html.contains(&format!(
-            "<div class=\"todo-panel\" role=\"note\" tabindex=\"0\" aria-label=\"Not built yet: {}\" data-card=\"PS-1837\">",
+            "<div class=\"todo-panel\" role=\"note\" tabindex=\"0\" aria-label=\"Not built yet: {}\">",
             strings::NODE_DISCOVERY.what
         )),
         "{html}"
     );
     assert_eq!(
-        cards(&html),
-        BTreeSet::from(["PS-1813", "PS-1821", "PS-1837", "PS-1838"])
+        marked_parts(&html),
+        parts_of(&[
+            strings::NODE_REACH_CHECK,
+            strings::NODE_SAVED,
+            strings::NODE_DISCOVERY
+        ])
     );
 }
 
@@ -473,11 +470,11 @@ fn protect_asks_for_the_password_twice() {
     assert!(html.contains(&main_button("Continue")), "{html}");
     assert!(!html.contains("class=\"note "), "{html}");
     assert!(!html.contains("role=\"dialog\""), "{html}");
-    assert_marker(&html, "PS-294");
-    assert_marker(&html, "PS-1820");
+    assert_marker(&html, strings::PROTECTION_LEVEL);
+    assert_marker(&html, strings::PASSWORD_STRENGTH);
     assert_eq!(
-        cards(&html),
-        BTreeSet::from(["PS-1820", "PS-1838", "PS-294"])
+        marked_parts(&html),
+        parts_of(&[strings::PROTECTION_LEVEL, strings::PASSWORD_STRENGTH])
     );
     // The level of protection is not known before the account exists.
     assert!(!html.contains("tier-banner"), "{html}");
@@ -701,7 +698,7 @@ fn the_gate_says_what_the_seed_is_and_shows_none() {
     assert!(!html.contains("seed-grid"), "{html}");
     assert!(!html.contains("seed-chars"), "{html}");
     assert!(!html.contains(">Back<"), "{html}");
-    assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+    assert_eq!(marked_parts(&html), BTreeSet::new());
 }
 
 #[test]
@@ -969,7 +966,7 @@ fn check_asks_for_one_group_and_warns_before_the_answer() {
     assert!(!html.contains(">Back<"), "{html}");
     assert!(!html.contains("seed-grid"), "{html}");
     assert!(!html.contains("class=\"field error\""), "{html}");
-    assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+    assert_eq!(marked_parts(&html), BTreeSet::new());
 }
 
 #[test]
@@ -1101,12 +1098,12 @@ fn a_failed_creation_says_why_and_offers_only_what_can_help() {
             expected.insert(Control::FinishingLowerAsk.form());
         }
         assert_eq!(forms(&html), expected, "{fault:?}");
-        let cards_expected = if fault == CreateFault::Unclassified {
-            BTreeSet::from(["PS-1820", "PS-1838"])
+        let parts_expected = if fault == CreateFault::Unclassified {
+            parts_of(&[strings::MEMORY_MESSAGE])
         } else {
-            BTreeSet::from(["PS-1838"])
+            BTreeSet::new()
         };
-        assert_eq!(cards(&html), cards_expected, "{fault:?}");
+        assert_eq!(marked_parts(&html), parts_expected, "{fault:?}");
         // No second try with the same seed, and no step back to the check.
         assert!(!html.contains(">Try again<"), "{fault:?}: {html}");
         assert!(!html.contains(">Back<"), "{fault:?}: {html}");
@@ -1174,7 +1171,7 @@ fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
         assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeConnect]));
         assert!(!html.contains("step-line"), "{fault:?}: {html}");
         assert!(!html.contains(">Back<"), "{fault:?}: {html}");
-        assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+        assert_eq!(marked_parts(&html), BTreeSet::new());
     }
     let html = draw(
         node_fault(
@@ -1293,7 +1290,7 @@ fn names_asks_how_people_see_the_person() {
     assert_eq!(forms(&html), forms_of(&[Control::NamesDone]));
     assert!(!html.contains(">Back<"), "{html}");
     assert!(!html.contains("class=\"note "), "{html}");
-    assert_marker(&html, "PS-1822");
+    assert_marker(&html, strings::FULL_USERNAME);
     // An inline marker, one line high: with the password-only banner "Done"
     // stays in view in a window of 1440 by 900; with a fault note as well the
     // window scrolls to it (measured in WebKit).
@@ -1302,8 +1299,7 @@ fn names_asks_how_people_see_the_person() {
         "{html}"
     );
     assert!(!html.contains("todo-panel"), "{html}");
-    assert_eq!(cards(&html), BTreeSet::from(["PS-1822", "PS-1838"]));
-    assert_eq!(html.matches("data-card=\"PS-1822\"").count(), 1, "{html}");
+    assert_eq!(marked_parts(&html), parts_of(&[strings::FULL_USERNAME]));
 }
 
 #[test]
@@ -1345,13 +1341,12 @@ fn names_places_each_fault_where_it_belongs() {
             }
         }
         // The reasons a username is not published are not told apart yet.
-        let markers = html.matches("data-card=\"PS-1822\"").count();
         let expected = if fault == NamesFault::UsernameNotPublished {
-            2
+            parts_of(&[strings::FULL_USERNAME, strings::USERNAME_REFUSALS])
         } else {
-            1
+            parts_of(&[strings::FULL_USERNAME])
         };
-        assert_eq!(markers, expected, "{fault:?}: {html}");
+        assert_eq!(marked_parts(&html), expected, "{fault:?}: {html}");
         assert!(html.contains(&main_button("Done")), "{fault:?}: {html}");
     }
     let html = draw(
@@ -1465,8 +1460,7 @@ fn ready_shows_the_node_the_protection_and_the_account_number() {
             ),
             "{html}"
         );
-        assert!(!html.contains("PS-051"), "{html}");
-        assert_eq!(cards(&html), BTreeSet::from(["PS-1838"]));
+        assert_eq!(marked_parts(&html), BTreeSet::new());
         assert_eq!(forms(&html), forms_of(&[Control::ReadyOpen]));
         assert!(!html.contains("step-line"), "{html}");
         assert!(!html.contains(">Back<"), "{html}");
@@ -1611,11 +1605,11 @@ fn the_development_notice_is_on_every_screen() {
     for (name, stage, session) in every_state() {
         let html = draw(stage, session);
         assert!(
-            html.contains("<p class=\"dev-notice\" role=\"note\" data-card=\"PS-1838\">"),
+            html.contains("<p class=\"dev-notice\" role=\"note\">"),
             "{name}: {html}"
         );
         assert!(
-            html.contains("<span>Development build, test accounts only</span><span class=\"todo-card\">PS-1838</span></p>"),
+            html.contains("<span>Development build, test accounts only</span></p>"),
             "{name}: {html}"
         );
         // It ends the top row, above the stage, so it never lies over a screen.
@@ -1843,19 +1837,38 @@ fn every_class_a_screen_draws_has_a_rule_in_the_style_sheet() {
 }
 
 #[test]
-fn every_marker_of_a_state_names_the_card_of_its_part() {
+fn every_marker_of_a_state_names_its_part() {
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session);
-        let mut expected: BTreeSet<&str> = match &stage {
-            Stage::Unlock(unlock) => super::unlock::cards_of(unlock.state),
-            Stage::ExistingAccount => BTreeSet::from(["PS-053", "PS-1819"]),
-            Stage::Node(_) => BTreeSet::from(["PS-1821", "PS-1813", "PS-1837"]),
-            Stage::Protect(_) => BTreeSet::from(["PS-294", "PS-1820"]),
+        let expected: BTreeSet<&str> = match &stage {
+            Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
+            Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE, strings::RESTORE_FROM_SEED]),
+            Stage::Node(step) => match step.purpose {
+                NodeFor::NewAccount => parts_of(&[
+                    strings::NODE_REACH_CHECK,
+                    strings::NODE_SAVED,
+                    strings::NODE_DISCOVERY,
+                ]),
+                NodeFor::OpenedAccount => parts_of(&[
+                    strings::NODE_REACH_CHECK_OPENED,
+                    strings::NODE_SAVED_OPENED,
+                    strings::NODE_DISCOVERY,
+                ]),
+            },
+            Stage::Protect(_) => parts_of(&[strings::PROTECTION_LEVEL, strings::PASSWORD_STRENGTH]),
             Stage::Finishing(Finishing::CreateFailed {
                 fault: CreateFault::Unclassified,
                 ..
-            }) => BTreeSet::from(["PS-1820"]),
-            Stage::Names(_) => BTreeSet::from(["PS-1822"]),
+            }) => parts_of(&[strings::MEMORY_MESSAGE]),
+            Stage::Names(Names {
+                phase:
+                    NamesPhase::Editing {
+                        fault: Some(NamesFault::UsernameNotPublished),
+                        ..
+                    },
+                ..
+            }) => parts_of(&[strings::FULL_USERNAME, strings::USERNAME_REFUSALS]),
+            Stage::Names(_) => parts_of(&[strings::FULL_USERNAME]),
             Stage::Welcome(_)
             | Stage::SeedGate(_)
             | Stage::SeedShown(_)
@@ -1864,15 +1877,7 @@ fn every_marker_of_a_state_names_the_card_of_its_part() {
             | Stage::Finishing(_)
             | Stage::Ready(_) => BTreeSet::new(),
         };
-        expected.insert("PS-1838");
-        assert_eq!(cards(&html), expected, "{name}");
-        // A marker shows the id of its card as text, beside "Not built yet".
-        for card in expected {
-            assert!(
-                html.contains(&format!("<span class=\"todo-card\">{card}</span>")),
-                "{name}: {card}"
-            );
-        }
+        assert_eq!(marked_parts(&html), expected, "{name}");
     }
 }
 

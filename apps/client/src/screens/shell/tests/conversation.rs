@@ -28,7 +28,7 @@ use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
     assert_only_user_colours, assert_slot_shows_text, assert_takes_nothing_from_outside,
-    classes_of, has_rule_for, rule_body, without_comments,
+    classes_of, has_rule_for, marked_parts, rule_body, without_comments,
 };
 
 /// 12 November 2026, 09:05 UTC, in milliseconds.
@@ -58,14 +58,6 @@ impl LocalOffset for SpringForward {
         let change = SystemTime::UNIX_EPOCH + Duration::from_millis(self.change_ms);
         zone(if instant < change { 1 } else { 2 })
     }
-}
-
-/// The cards of the markers on the page.
-fn cards(html: &str) -> BTreeSet<&str> {
-    html.split("data-card=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .collect()
 }
 
 /// "Ada" with `trust`.
@@ -470,7 +462,7 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
     assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
     assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
     assert!(html.contains(">Sent<"), "{html}");
-    assert!(cards(&html).contains("PS-1796"), "{html}");
+    assert!(marked_parts(&html).contains(chat::DELIVERED.what), "{html}");
     let order = [
         "first",
         chat::WAITING,
@@ -491,7 +483,10 @@ fn a_message_of_an_earlier_run_shows_no_delivery_line_and_no_marker() {
     let html = Run::at(talking()).html();
     assert!(!html.contains(">Sent<"), "{html}");
     assert!(!html.contains(chat::WAITING), "{html}");
-    assert!(!cards(&html).contains("PS-1796"), "{html}");
+    assert!(
+        !marked_parts(&html).contains(chat::DELIVERED.what),
+        "{html}"
+    );
 }
 
 #[test]
@@ -651,7 +646,7 @@ fn a_contact_held_without_its_card_shows_why_with_its_marker_and_no_composer() {
         html.contains("You cannot write to <bdi>Ada</bdi> yet"),
         "{html}"
     );
-    assert!(cards(&html).contains("PS-1837"), "{html}");
+    assert!(marked_parts(&html).contains(chat::HELD_ONLY.what), "{html}");
     assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
     assert!(
         html.contains(&format!("placeholder=\"{}\"", chat::COMPOSER_OFF)),

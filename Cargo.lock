@@ -4639,6 +4639,7 @@ dependencies = [
  "pigeon-libp2p-client",
  "pigeon-platform",
  "pigeon-sdk",
+ "pigeon-test-support",
  "tempfile",
  "tokio",
  "toml 1.1.8+spec-1.1.0",

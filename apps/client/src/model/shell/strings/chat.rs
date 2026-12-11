@@ -9,7 +9,6 @@
 
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{HistoryFault, NotDeliveredWhy, SendFault};
-use crate::todo_card;
 
 use super::{Framed, NamedNotice};
 
@@ -91,10 +90,8 @@ pub const fn history_fault(fault: HistoryFault) -> Notice {
 }
 
 /// Writing to a contact held with no card it issued: the account library
-/// has no messaging target of a held contact yet (ruling G1). The card that
-/// adds it is to be created; the gate of the milestone lists it.
+/// has no messaging target of a held contact yet.
 pub const HELD_ONLY: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1837"),
     what: "Writing to a contact added by username (the messaging target of a held contact)",
 };
 
@@ -111,7 +108,6 @@ pub const HELD_ONLY_NOTE: NamedNotice = NamedNotice {
 
 /// "Delivered": a receipt from the contact, which nothing sends yet.
 pub const DELIVERED: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1796"),
     what: "Delivered: a receipt from the contact",
 };
 

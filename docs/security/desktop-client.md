@@ -136,7 +136,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    - Measured under that policy: the page renders and takes updates; `eval`, a function built from text, an inline
      script element, a text `style` attribute, and a `fetch` and an image of another origin are refused.
    - So a screen styles with classes and a style sheet file, or with named style properties, never with a text
-     `style` attribute. The only named style properties are a person's colour (PS-1810): `background-color` of an
+     `style` attribute. The only named style properties are a person's colour: `background-color` of an
      avatar and `color` of the name over a message, each `#` and six hex digits worked out from the account bytes
      (`apps/client/src/components/user_colour.rs`). Measured under the policy: they apply, and a text `style`
      attribute in the same run is refused ([webview checks](desktop-client-webview-checks.md)). Held by

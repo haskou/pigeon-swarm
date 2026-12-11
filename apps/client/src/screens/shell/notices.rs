@@ -46,7 +46,7 @@ pub fn UnnamedNotice(messages: Vec<MessageText>) -> Element {
     rsx! {
         div { class: "shell-notice",
             NoticeBox { notice: text::UNNAMED }
-            // TODO(PS-1825): accept a first message.
+            // Not built yet: accept a first message.
             Unbuilt { part: REQUESTS }
             for message in messages {
                 MessageBody { text: message.as_text().to_owned() }

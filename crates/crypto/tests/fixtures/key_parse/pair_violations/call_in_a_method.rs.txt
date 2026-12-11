@@ -1,8 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-struct Holder;
-
-impl Holder {
-    fn other(&self, bytes: &[u8]) {
-        let _ = KeyPair::from_public_and_private(bytes, bytes);
-    }
-}

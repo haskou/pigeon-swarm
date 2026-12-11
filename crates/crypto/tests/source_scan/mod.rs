@@ -3,12 +3,10 @@
 //! with comments and literals blanked, so a rule cannot be hidden in a comment
 //! or a string and cannot be fooled by one.
 //!
-//! The rule of the scanner modules (ADR 0001 section 2.7); the generator rule and
-//! the guarded-import rule of `tests/it/source_rules.rs` use `code_only` too:
-//!
-//! - public key bytes are parsed only in the key adapter `keys`, a key pair
-//!   is assembled from bytes only in `keys/records.rs`, and libsignal's
-//!   `IdentityKey::decode` is named nowhere ([`key_parse`]).
+//! The rules of the scanner modules (ADR 0001 section 2.7): the generator rule and
+//! the guarded-import rule of `tests/it/source_rules.rs` use `code_only`. Which crate
+//! can name a libsignal key type is not a source rule: only `pigeon-keys` has the
+//! edge (ADR 0001 section 2.9.1, "The typed key funnel").
 //!
 //! The decrypt rule and the clock rule are `clippy.toml` entries
 //! (`tools/guards/clippy-bans.toml`, `clippy.toml` of this
@@ -20,7 +18,6 @@
 //! fixture under `tests/fixtures/`.
 
 pub mod capability;
-pub mod key_parse;
 
 /// Replaces comments with spaces and the content of string and char literals
 /// with spaces, keeping every newline and every code character in place.

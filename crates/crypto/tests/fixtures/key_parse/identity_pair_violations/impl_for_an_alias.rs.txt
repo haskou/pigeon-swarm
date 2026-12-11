@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-use libsignal_protocol::IdentityKeyPair as Pair;
-type Other = Pair;
-
-impl Ext for Other {
-    fn other(bytes: &[u8]) -> Self {
-        Self::try_from(bytes).unwrap()
-    }
-}

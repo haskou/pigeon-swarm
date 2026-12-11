@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other() {
-    let _ = IdentityKeyPair::new as fn(IdentityKey, PrivateKey) -> IdentityKeyPair;
-}

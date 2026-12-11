@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(bytes: &[u8]) {
-    use libsignal_protocol::IdentityKeyPair as Pair;
-    let _ = Pair::try_from(bytes);
-}

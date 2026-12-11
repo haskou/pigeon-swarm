@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-use libsignal_protocol::KeyPair as First;
-use First as Second;
-
-fn other(bytes: &[u8]) {
-    let _ = Second::from_public_and_private(bytes, bytes);
-}

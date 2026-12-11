@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-mod inner {
-    pub fn other(bytes: &[u8]) -> bool {
-        super::PublicKey::deserialize(bytes).is_ok()
-    }
-}

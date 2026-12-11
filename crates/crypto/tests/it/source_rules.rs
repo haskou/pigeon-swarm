@@ -17,10 +17,7 @@
 mod source_scan;
 
 mod capability_digests;
-mod cfg_test_files;
 mod generators;
-mod key_pair;
-mod key_parse;
 mod pinned_modules;
 mod prk_wipe;
 mod scanner;

@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-type Pair = IdentityKeyPair;
-fn other(bytes: &[u8]) {
-    let _ = Some(bytes).map(Pair::try_from);
-}

@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// PublicKey::deserialize(bytes) in a comment is not a call.
-/// `kem::PublicKey::deserialize` in a doc comment is not a call either.
-fn other() -> &'static str {
-    /* PublicKey::deserialize(bytes) */
-    "PublicKey::deserialize(bytes)"
-}

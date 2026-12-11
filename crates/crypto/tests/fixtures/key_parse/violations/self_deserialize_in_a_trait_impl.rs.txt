@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-impl Ext for PublicKey {
-    fn other(bytes: &[u8]) -> Self {
-        Self::deserialize(bytes).expect("key")
-    }
-}

@@ -1558,6 +1558,17 @@ input {
   color: var(--text-2);
 }
 
+/* The profile label of a contact held by username, with its marker. */
+.details-profile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: var(--type-support-strong);
+  color: var(--text-2);
+}
+
 .fingerprint {
   display: flex;
   align-items: baseline;
@@ -1772,6 +1783,13 @@ input {
 .intro-private .icon {
   flex: none;
   color: var(--teal);
+}
+
+/* The line under the start card of a contact that has not written. */
+.intro-empty {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-3);
 }
 
 /* The line over the first message of a day: divider, label, divider. */

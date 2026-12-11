@@ -10,7 +10,7 @@ use crate::model::shell::{
 use crate::port::chat::{
     ChatEvent, ContactPage, Direction, HistoryFault, HistorySlice, LinkState, MessageText,
 };
-use crate::port::doubles::chat::{added, at, contact, key, line, me, slice};
+use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, slice};
 
 /// An open shell whose side column holds Ada (1) and Bruno (2).
 pub(super) fn listed() -> Shell {
@@ -492,4 +492,65 @@ fn home_leaves_the_chat() {
     let mut shell = chatting(listed(), 2, slice(vec![]));
     moved(&mut shell, ShellEvent::User(UserEvent::HomePressed));
     assert_eq!(shell.main, Main::Home);
+}
+
+/// An open shell whose conversation with Ada (1), held by username, has read
+/// `lines`.
+fn held_chat(lines: Vec<crate::port::chat::Line>) -> Shell {
+    let mut shell = listed();
+    shell.contacts.rows[0] = held_only(1, "Ada");
+    chatting(shell, 1, slice(lines))
+}
+
+#[test]
+fn a_contact_held_by_username_awaits_an_answer_until_it_writes() {
+    let mut shell = held_chat(Vec::new());
+    assert!(shell.awaits_answer());
+    // An own message does not prove that the contact accepted.
+    moved(
+        &mut shell,
+        page(1, None, slice(vec![line(0, Direction::Sent, "hola", 10)])),
+    );
+    assert!(shell.awaits_answer());
+    moved(
+        &mut shell,
+        page(1, None, slice(vec![line(1, Direction::Received, "hi", 11)])),
+    );
+    assert!(!shell.awaits_answer());
+}
+
+#[test]
+fn a_message_the_contact_sent_that_this_device_could_not_store_ends_the_wait() {
+    let mut shell = held_chat(Vec::new());
+    moved(
+        &mut shell,
+        ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
+            from: key(1),
+            text: MessageText::new("hi".to_owned()),
+        }),
+    );
+    assert!(!shell.awaits_answer());
+}
+
+#[test]
+fn the_wait_is_not_claimed_before_the_history_is_read_or_when_older_pages_exist() {
+    let mut shell = listed();
+    shell.contacts.rows[0] = held_only(1, "Ada");
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    assert!(!shell.awaits_answer(), "the first page is still read");
+    // A page that is not the first one: older messages may hold an answer.
+    let mut shell = held_chat(Vec::new());
+    moved(
+        &mut shell,
+        page(1, None, slice(vec![line(50, Direction::Sent, "x", 1)])),
+    );
+    assert!(!shell.awaits_answer());
+}
+
+#[test]
+fn a_contact_with_its_card_or_no_chat_open_awaits_nothing() {
+    let mut shell = chatting(listed(), 1, slice(Vec::new()));
+    assert!(!shell.awaits_answer());
+    moved(&mut shell, ShellEvent::User(UserEvent::HomePressed));
+    assert!(!shell.awaits_answer());
 }

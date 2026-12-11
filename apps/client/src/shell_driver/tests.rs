@@ -342,7 +342,7 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
             answer: Ok(sent_at(1, 0, "hola")),
         })]
     );
-    double.rewrite(|script| script.send = Err(SendFault::HeldOnly));
+    double.rewrite(|script| script.send = Err(SendFault::Refused));
     let seen = RefCell::new(Vec::new());
     block_on(run(
         scripted(&seen, vec![]),
@@ -361,7 +361,7 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
             text,
             origin: Origin::Typed,
             ticket: SendTicket::new(5),
-            answer: Err(SendFault::HeldOnly),
+            answer: Err(SendFault::Refused),
         })]
     );
 }

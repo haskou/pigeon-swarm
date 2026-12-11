@@ -8,7 +8,7 @@ use crate::components::icon::IconName;
 use crate::model::shell::strings::{self, trust};
 use crate::model::shell::{Check, Details, Main, Number, Shell};
 use crate::port::chat::{ContactLine, NumberFault, Trust, TypedNumber};
-use crate::port::doubles::chat::{ChatCall, contact, key, me, number};
+use crate::port::doubles::chat::{ChatCall, contact, held_only, key, me, number};
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::marked_parts;
 
@@ -229,4 +229,36 @@ fn keys_and_devices_is_a_marked_row_that_does_nothing() {
     assert_eq!(run.html(), html);
     assert_eq!(run.model(), model);
     assert_eq!(run.chat.calls(), calls);
+}
+
+#[test]
+fn the_details_of_a_contact_held_by_username_mark_the_confirm_and_the_profile() {
+    let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
+    shell.contacts.rows[0] = held_only(1, "Ada");
+    let mut run = Run::at(shell);
+    let html = run.html();
+    let marked = marked_parts(&html);
+    assert!(marked.contains(strings::chat::HELD_CONFIRM.what), "{html}");
+    assert!(marked.contains(strings::chat::HELD_PROFILE.what), "{html}");
+    assert!(html.contains("Confirm <bdi>Ada</bdi>"), "{html}");
+    assert!(html.contains(trust::HELD_PROFILE_LABEL), "{html}");
+    // The confirm does nothing: the page, the model and the port stay as they were.
+    let (model, calls) = (run.model(), run.chat.calls());
+    assert!(run.press(ShellControl::HeldConfirm));
+    assert_eq!(run.html(), html);
+    assert_eq!(run.model(), model);
+    assert_eq!(run.chat.calls(), calls);
+    // The protection stays a real control: Verify is not a marker.
+    assert!(html.contains("Verify <bdi>Ada</bdi>"), "{html}");
+    let plain = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle)).html();
+    let marked = marked_parts(&plain);
+    assert!(
+        !marked.contains(strings::chat::HELD_CONFIRM.what),
+        "{plain}"
+    );
+    assert!(
+        !marked.contains(strings::chat::HELD_PROFILE.what),
+        "{plain}"
+    );
+    assert!(!plain.contains("Confirm <bdi>"), "{plain}");
 }

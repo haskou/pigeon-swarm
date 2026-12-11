@@ -240,7 +240,7 @@ fn every_state() -> Vec<(String, Shell)> {
     for fault in [
         SendFault::Unreachable,
         SendFault::TooLong,
-        SendFault::HeldOnly,
+        SendFault::Refused,
     ] {
         states.push((
             format!("refused {fault:?}"),
@@ -639,19 +639,135 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
 }
 
 #[test]
-fn a_contact_held_without_its_card_shows_why_with_its_marker_and_no_composer() {
+fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
     let run = Run::at(chatting(held_only(1, "Ada"), read(Vec::new())));
     let html = run.html();
+    assert!(run.page.shows_id(FieldForm::Message.form()), "{html}");
     assert!(
-        html.contains("You cannot write to <bdi>Ada</bdi> yet"),
+        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
         "{html}"
     );
-    assert!(marked_parts(&html).contains(chat::HELD_ONLY.what), "{html}");
-    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
     assert!(
-        html.contains(&format!("placeholder=\"{}\"", chat::COMPOSER_OFF)),
+        !html.contains(chat::COMPOSER_OFF),
+        "the composer is the open one: {html}"
+    );
+    assert!(
+        html.contains("<bdi>Ada</bdi> has not written back yet"),
         "{html}"
     );
+    assert!(
+        html.contains(
+            "Your messages go to <bdi>Ada</bdi> as a request. They can accept or ignore it. You are not told if they ignore it."
+        ),
+        "{html}"
+    );
+    assert!(html.contains("class=\"note info\""), "{html}");
+    // The note stands above the composer.
+    let note = html.find("has not written back yet").expect("the note");
+    let composer = html.find("class=\"composer\"").expect("the composer");
+    assert!(note < composer, "{html}");
+    // The composer asks for nothing that the other one does not.
+    assert!(
+        !marked_parts(&html).contains(chat::HELD_CONFIRM.what),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() {
+    let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
+    assert!(html.contains(chat::HELD_PRIVATE), "{html}");
+    assert!(!html.contains("Only you and <bdi>Ada</bdi>"), "{html}");
+    let empty = html
+        .find("class=\"intro-empty\"")
+        .expect("the request line");
+    let line = &html[empty..];
+    assert!(line.contains("Say hello. "), "{html}");
+    assert!(
+        line.contains("<bdi>Ada</bdi> gets your first message as a request."),
+        "{html}"
+    );
+    // A contact with its card keeps the usual line and no request line.
+    let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
+    assert!(usual.contains("Only you and <bdi>Ada</bdi>"), "{usual}");
+    assert!(!usual.contains(chat::HELD_PRIVATE), "{usual}");
+    assert!(!usual.contains("intro-empty"), "{usual}");
+    assert!(!usual.contains("as a request"), "{usual}");
+}
+
+#[test]
+fn the_head_of_a_contact_held_by_username_says_not_verified() {
+    let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
+    assert!(html.contains("class=\"chip warn\""), "{html}");
+    assert!(html.contains("Not verified"), "{html}");
+    let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
+    assert!(!usual.contains("Not verified"), "{usual}");
+}
+
+#[test]
+fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_message() {
+    let sent = chatting(
+        held_only(1, "Ada"),
+        read(vec![line(0, Direction::Sent, "Hi Ada", NOV_12_0905)]),
+    );
+    let html = Run::at(with_send(sent, 1, 0, Delivery::Sent, "Hi Ada")).html();
+    assert!(html.contains("Sent"), "{html}");
+    assert!(html.contains("has not written back yet"), "{html}");
+    assert!(!html.contains("accepted"), "{html}");
+    // A message from the contact, in the history or not stored, removes it,
+    // and the request line under the start card goes with it.
+    let answered = chatting(
+        held_only(1, "Ada"),
+        read(vec![
+            line(0, Direction::Sent, "Hi Ada", NOV_12_0905),
+            line(1, Direction::Received, "Hi Sam", NOV_13_1830),
+        ]),
+    );
+    let html = Run::at(answered).html();
+    assert!(!html.contains("has not written back yet"), "{html}");
+    assert!(!html.contains("as a request"), "{html}");
+    let unsaved = with_local(
+        chatting(held_only(1, "Ada"), read(Vec::new())),
+        vec![LocalLine {
+            direction: Direction::Received,
+            text: MessageText::new("Hi Sam".to_owned()),
+            delivery: None,
+        }],
+    );
+    let html = Run::at(unsaved).html();
+    assert!(!html.contains("has not written back yet"), "{html}");
+    // The composer is the same one.
+    assert!(
+        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_again() {
+    let pending_failed = pending(
+        chatting(held_only(1, "Ada"), read(Vec::new())),
+        0,
+        "Hi Ada",
+        Some(SendFault::RecordsDidNotCheck),
+    );
+    let html = Run::at(pending_failed).html();
+    assert!(
+        html.contains("This contact&#39;s records did not check out."),
+        "{html}"
+    );
+    assert!(html.contains("Nothing was sent."), "{html}");
+    assert!(html.contains("has not written back yet"), "{html}");
+    let refused = composing(
+        chatting(held_only(1, "Ada"), read(Vec::new())),
+        ComposerPhase::Refused(SendFault::Refused),
+    );
+    let html = Run::at(refused).html();
+    assert!(
+        html.contains("Your node refused the message. Try again later."),
+        "{html}"
+    );
+    assert!(html.contains("has not written back yet"), "{html}");
 }
 
 #[test]
@@ -867,7 +983,7 @@ fn the_name_in_the_hold_bar_shows_a_payload_as_text() {
 }
 
 #[test]
-fn the_name_in_the_note_of_a_contact_held_without_its_card_shows_a_payload_as_text() {
+fn the_name_in_the_note_of_a_contact_held_by_username_shows_a_payload_as_text() {
     assert_slot_shows_text(|text| {
         let row = ContactLine {
             name: ContactName::chosen(text.to_owned()),
@@ -1128,7 +1244,9 @@ fn the_composer_is_the_box_and_the_round_send_button_of_the_design() {
     assert!(off.contains("background: var(--bg-field)"), "{off}");
     assert!(off.contains("color: var(--text-3)"), "{off}");
     // The off composer draws Send off, as a picture with no control.
-    let held = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
+    let mut damaged = read(Vec::new());
+    damaged.fault = Some(HistoryFault::Damaged);
+    let held = Run::at(chatting(ada(Trust::NotVerified), damaged)).html();
     assert!(
         held.contains("<span class=\"send-button\" aria-hidden=\"true\">"),
         "{held}"

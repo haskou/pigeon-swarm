@@ -119,6 +119,10 @@ pub const fn compare_row(trust: Trust) -> (Framed, Option<&'static str>) {
 /// "Keys and devices". The design shows the count of devices under it; the
 /// row is a marker until the library lists the devices of a contact.
 pub const KEYS_DEVICES: Framed = Framed::plain("Keys and devices");
+/// "Confirm {name}": the row of a contact held by username that confirms it.
+pub const HELD_CONFIRM_ROW: Framed = Framed::named("Confirm ", "");
+/// The label of the profile of a contact held by username.
+pub const HELD_PROFILE_LABEL: &str = "Profile";
 /// "Rename {name}" and the line under it.
 pub const RENAME: (Framed, &str) = (Framed::named("Rename ", ""), "Only you see the new name");
 /// "Block {name}" and the line under it. Not in the design: no pronoun.

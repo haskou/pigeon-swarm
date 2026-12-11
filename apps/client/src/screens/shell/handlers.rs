@@ -61,6 +61,8 @@ pub enum ShellControl {
     Scan,
     /// "Keys and devices" in the details.
     KeysDevices,
+    /// "Confirm {name}" in the details of a contact held by username.
+    HeldConfirm,
     /// "Rename" in the details.
     Rename,
     /// "Block" in the details.
@@ -81,7 +83,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 24] = [
+    pub const FIXED: [Self; 25] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -100,6 +102,7 @@ impl ShellControl {
         Self::SendMessage,
         Self::Scan,
         Self::KeysDevices,
+        Self::HeldConfirm,
         Self::Rename,
         Self::Block,
         Self::Delete,
@@ -131,6 +134,7 @@ impl ShellControl {
             Self::SendMessage => Some("shell-send-message"),
             Self::Scan => Some("shell-scan"),
             Self::KeysDevices => Some("shell-keys-devices"),
+            Self::HeldConfirm => Some("shell-held-confirm"),
             Self::Rename => Some("shell-rename"),
             Self::Block => Some("shell-block"),
             Self::Delete => Some("shell-delete"),
@@ -247,6 +251,8 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         | ShellControl::Scan
         // Not built yet: the keys and devices of a contact.
         | ShellControl::KeysDevices
+        // Not built yet: confirm a contact held by username.
+        | ShellControl::HeldConfirm
         // Not built yet: rename a contact.
         | ShellControl::Rename
         // Not built yet: block a contact.

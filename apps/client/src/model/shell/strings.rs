@@ -241,9 +241,10 @@ pub const BLOCK: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 14] = [
+pub const NOT_BUILT: [NotBuilt; 15] = [
     FULL_HANDLE,
-    chat::HELD_ONLY,
+    chat::HELD_CONFIRM,
+    chat::HELD_PROFILE,
     chat::DELIVERED,
     QR_CODE,
     SCAN,

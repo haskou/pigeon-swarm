@@ -131,3 +131,10 @@ fn anything_but_sixty_digits_is_no_safety_number() {
         assert_eq!(SafetyNumber::from_digits(&wrong), None, "{wrong:?}");
     }
 }
+
+#[test]
+fn a_contact_is_held_only_when_it_has_no_card_it_issued() {
+    use crate::port::doubles::chat::{contact, held_only};
+    assert!(held_only(1, "Ada").is_held());
+    assert!(!contact(1, "Ada").is_held());
+}

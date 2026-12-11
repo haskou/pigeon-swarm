@@ -207,8 +207,9 @@ impl fmt::Debug for Me {
 /// A contact whose own card the person pasted in this session is written to at
 /// the nodes of that card. A contact held without one (added by username, or
 /// by a card in an earlier run) is written to by the runtime through the
-/// introduction queue, at the target the library makes of it; the shell does
-/// not offer the composer for it yet, and refuses the send.
+/// introduction queue, at the target the library makes of it; the shell
+/// offers the same composer for it, with a note over it until the contact
+/// has written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// The card the contact issued is held in this session.
@@ -230,6 +231,15 @@ pub struct ContactLine {
     pub trust: Trust,
     /// Whether a message can go to it.
     pub route: Route,
+}
+
+impl ContactLine {
+    /// Whether the contact is held with no card it issued: written to
+    /// through the introduction queue ([`Route::HeldOnly`]).
+    #[must_use]
+    pub const fn is_held(&self) -> bool {
+        matches!(self.route, Route::HeldOnly)
+    }
 }
 
 /// Where the next page of the contact list starts. A read gives it and the
@@ -493,8 +503,6 @@ pub enum SendFault {
     /// not say whether a copy went out before the write failed, so the text
     /// is not offered again.
     NotSaved,
-    /// The contact is held with no card it issued (see [`Route`]).
-    HeldOnly,
     /// Longer than [`MAX_MESSAGE_BYTES`].
     TooLong,
     /// Nothing to send.

@@ -23,10 +23,10 @@
 //! - The composer form is rebuilt only after a submit the model took: a
 //!   message that arrives, a page read again, a delivery that changes or a
 //!   send that fails never wipes half-typed text.
-//! - Three refusals protect the person and ask the port for nothing: a
-//!   verified contact whose keys changed (sending is paused), a history this
-//!   device cannot read (sending is off), and a contact held with no card it
-//!   issued (the account library has no way yet to write to it).
+//! - Two refusals protect the person and ask the port for nothing: a
+//!   verified contact whose keys changed (sending is paused), and a history
+//!   this device cannot read (sending is off). A contact held with no card it
+//!   issued is written to like any other.
 
 use std::collections::BTreeMap;
 
@@ -36,7 +36,7 @@ use super::details::Details;
 use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, ContactLine, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice,
-    Line, MAX_MESSAGE_BYTES, MessageText, Route, SendFault, SendOutcome, SendRef, Trust,
+    Line, MAX_MESSAGE_BYTES, MessageText, SendFault, SendOutcome, SendRef, Trust,
 };
 
 /// A send of this run, at its place in the history of its contact.
@@ -182,8 +182,6 @@ pub enum Gate {
     Paused,
     /// The history cannot be read on this device: sending is off.
     Off,
-    /// The contact is held with no card it issued.
-    HeldOnly,
 }
 
 impl Conversation {
@@ -220,8 +218,6 @@ impl Conversation {
             Gate::Paused
         } else if self.fault == Some(HistoryFault::Damaged) {
             Gate::Off
-        } else if row.route == Route::HeldOnly {
-            Gate::HeldOnly
         } else {
             Gate::Open
         }
@@ -279,6 +275,29 @@ impl Shell {
                 (chat.with == with && chat.newest_own() == Some(at)).then_some(Delivery::Sent)
             }
         }
+    }
+
+    /// Whether the open conversation is with a contact held by username that
+    /// has not written yet: the whole history was read and it holds no
+    /// message from the contact, stored or not. The first message from the
+    /// contact proves that it accepted, so the answer is `false` for good
+    /// then. The route is not the test alone: a contact stays held after it
+    /// accepted.
+    #[must_use]
+    pub fn awaits_answer(&self) -> bool {
+        let Main::Conversation(chat) = &self.main else {
+            return false;
+        };
+        let held = self.row(chat.with).is_some_and(ContactLine::is_held);
+        let heard = chat
+            .lines
+            .values()
+            .any(|line| line.direction == Direction::Received)
+            || self
+                .local_of(chat.with)
+                .iter()
+                .any(|line| line.direction == Direction::Received);
+        held && chat.read_newest() && chat.older().is_none() && !heard
     }
 
     /// The composer of the conversation with `with`.
@@ -484,7 +503,7 @@ pub(super) fn older(shell: &Shell) -> Step {
 }
 
 /// The open conversation and the row of its contact, when it takes a
-/// message now; else why not. The three gates ask the port for nothing.
+/// message now; else why not. The two refusals ask the port for nothing.
 /// A send that runs does not keep the composer busy: the next one queues.
 fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
     let chat = shell.chat().ok_or(Refusal::Unexpected)?;
@@ -493,7 +512,6 @@ fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
         Gate::Open => {}
         Gate::Paused => return Err(Refusal::Paused),
         Gate::Off => return Err(Refusal::Off),
-        Gate::HeldOnly => return Err(Refusal::HeldOnly),
     }
     Ok((chat, shell.composer(chat.with)))
 }
@@ -761,7 +779,7 @@ pub(super) fn sent(
             match fault {
                 // The trust or the route of the contact changed: the list
                 // says how.
-                SendFault::Paused | SendFault::HeldOnly => Ok(next.reloading()),
+                SendFault::Paused => Ok(next.reloading()),
                 SendFault::RecordsDidNotCheck
                 | SendFault::OwnAccount
                 | SendFault::OutboxFull

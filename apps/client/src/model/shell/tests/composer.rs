@@ -177,15 +177,17 @@ fn a_damaged_history_send_asks_for_no_effect() {
 }
 
 #[test]
-fn a_contact_held_without_its_card_is_refused_with_no_effect() {
+fn a_contact_held_without_its_card_takes_a_message_like_any_contact() {
     let mut shell = listed();
     shell.contacts.rows[0] = held_only(1, "Ada");
     let mut shell = chatting(shell, 1, slice(vec![]));
-    assert_eq!(
-        conversation(&shell).gate(&held_only(1, "Ada")),
-        Gate::HeldOnly
+    assert_eq!(conversation(&shell).gate(&held_only(1, "Ada")), Gate::Open);
+    let effect = moved(&mut shell, submit("hola"));
+    assert!(
+        matches!(effect, ShellEffect::Send { to, .. } if to == key(1)),
+        "{effect:?}"
     );
-    assert_eq!(refused(&mut shell, submit("hola")), Refusal::HeldOnly);
+    assert_eq!(shell.pending_shown(key(1)).len(), 1);
 }
 
 #[test]
@@ -314,14 +316,12 @@ fn a_refused_send_keeps_the_typed_text() {
 }
 
 #[test]
-fn a_send_refused_as_paused_or_held_only_reads_the_list_again() {
-    for fault in [SendFault::Paused, SendFault::HeldOnly] {
-        let mut shell = with_ada();
-        moved(&mut shell, submit("hola"));
-        let effect = answered(&mut shell, 1, "hola", Origin::Typed, Err(fault));
-        assert_eq!(effect, reload(&shell), "{fault:?}");
-        assert!(shell.contacts.loading);
-    }
+fn a_send_refused_as_paused_reads_the_list_again() {
+    let mut shell = with_ada();
+    moved(&mut shell, submit("hola"));
+    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Err(SendFault::Paused));
+    assert_eq!(effect, reload(&shell));
+    assert!(shell.contacts.loading);
 }
 
 #[test]
@@ -633,7 +633,10 @@ fn a_new_list_keeps_the_open_chat_and_its_route() {
         shell.row(key(1)).map(|row| row.route),
         Some(Route::HeldOnly)
     );
-    assert_eq!(refused(&mut shell, submit("hola")), Refusal::HeldOnly);
+    assert!(matches!(
+        moved(&mut shell, submit("hola")),
+        ShellEffect::Send { .. }
+    ));
 }
 
 #[test]

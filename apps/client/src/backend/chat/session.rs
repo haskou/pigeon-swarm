@@ -275,8 +275,8 @@ pub(super) fn key_of(account: &AccountId) -> AccountKey {
 }
 
 /// Whether the contact `key` has a card it issued itself in this session
-/// (the nodes of the card are written to), or is held without one (the
-/// shell offers no composer).
+/// (the nodes of the card are written to), or is held without one (written
+/// to through the introduction queue).
 pub(super) fn route_of(shared: &SharedState, key: AccountKey) -> Route {
     let held = shared
         .borrow()

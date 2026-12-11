@@ -34,7 +34,7 @@ use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::untrusted::{MessageBody, Untrusted, attr_text};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::chat::{
-    CHAT_DETAILS, COMPARE_NUMBER, COMPOSER_OFF, DELIVERED, HELD_ONLY, HELD_ONLY_NOTE,
+    CHAT_DETAILS, COMPARE_NUMBER, COMPOSER_OFF, DELIVERED, HELD_EMPTY, HELD_NOTE, HELD_PRIVATE,
     LOADING_OLDER, NOT_DELIVERED, NOT_SAVED, PLACEHOLDER, PRIVATE, SEND, SENDING, SENT, SHOW_OLDER,
     TRY_AGAIN, WAITING, history_fault, not_delivered_why, send_fault,
 };
@@ -88,7 +88,8 @@ pub enum PendingMark {
 /// The conversation `chat` with the contact `row`. `me` is the own name and
 /// `own` the own colour, once the own account is known; `shown` are its
 /// messages, oldest first, each with its delivery line; `composer` is the
-/// composer the shell keeps for the contact.
+/// composer the shell keeps for the contact; `awaiting` says that the contact
+/// is held by username and has not written yet.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
@@ -97,15 +98,18 @@ pub fn ConversationView(
     #[props(default)] own: Option<UserColour>,
     shown: Vec<Shown>,
     composer: Composer,
+    awaiting: bool,
 ) -> Element {
     let name = row.name.text().to_owned();
     let colour = UserColour::of(row.account.bytes());
     let gate = chat.gate(&row);
     let retry = gate == Gate::Open;
-    let chip = matches!(
-        row.trust,
-        Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
-    );
+    let held = row.is_held();
+    let chip = held
+        || matches!(
+            row.trust,
+            Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
+        );
     let empty = shown.is_empty() && !chat.loading_newest && chat.fault.is_none();
     let older = chat.older();
     rsx! {
@@ -144,7 +148,7 @@ pub fn ConversationView(
                     NoticeBox { notice: history_fault(fault) }
                 }
                 if empty {
-                    IntroCard { name: name.clone(), colour }
+                    IntroCard { name: name.clone(), colour, held, awaiting }
                 }
                 for (place, one) in shown.into_iter().enumerate() {
                     Message {
@@ -161,14 +165,17 @@ pub fn ConversationView(
                     }
                 }
             }
-            ComposerArea { chat, composer, row, gate, name }
+            ComposerArea { chat, composer, row, gate, name, awaiting }
         }
     }
 }
 
 /// The card over an empty conversation: who it is with, and who can read it.
+/// A contact held by username was not verified, so the card does not say that
+/// only the two of them can read; while it has not written, a line under the
+/// card says the first message goes as a request.
 #[component]
-fn IntroCard(name: String, colour: UserColour) -> Element {
+fn IntroCard(name: String, colour: UserColour, held: bool, awaiting: bool) -> Element {
     rsx! {
         div { class: "chat-start",
             div { class: "intro-card",
@@ -181,8 +188,17 @@ fn IntroCard(name: String, colour: UserColour) -> Element {
                     }
                     p { class: "intro-private",
                         Icon { name: IconName::Lock, size: IconSize::Px14 }
-                        span {
-                            FramedLine { framed: PRIVATE, name }
+                        if held {
+                            span { "{HELD_PRIVATE}" }
+                        } else {
+                            span {
+                                FramedLine { framed: PRIVATE, name: name.clone() }
+                            }
+                        }
+                    }
+                    if awaiting {
+                        p { class: "intro-empty",
+                            FramedLine { framed: HELD_EMPTY, name }
                         }
                     }
                 }
@@ -448,6 +464,7 @@ fn ComposerArea(
     row: ContactLine,
     gate: Gate,
     name: String,
+    awaiting: bool,
 ) -> Element {
     match gate {
         Gate::Paused => rsx! {
@@ -477,16 +494,11 @@ fn ComposerArea(
                 ComposerOff {}
             }
         },
-        Gate::HeldOnly => rsx! {
-            div { class: "composer-area",
-                NamedNote { notice: HELD_ONLY_NOTE, name }
-                // Not built yet: the messaging target of a held contact.
-                Unbuilt { part: HELD_ONLY }
-                ComposerOff {}
-            }
-        },
         Gate::Open => rsx! {
             div { class: "composer-area",
+                if awaiting {
+                    NamedNote { notice: HELD_NOTE, name: name.clone() }
+                }
                 if row.trust == Trust::KeysChangedNotVerified || chat.warned {
                     if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
                         NamedNote { notice, name: name.clone() }

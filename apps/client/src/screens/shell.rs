@@ -229,6 +229,7 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                                 me: side::own_name(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with),
+                                awaiting: state.awaits_answer(),
                                 chat,
                                 row,
                             }

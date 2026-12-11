@@ -89,22 +89,31 @@ pub const fn history_fault(fault: HistoryFault) -> Notice {
     }
 }
 
-/// Writing to a contact held with no card it issued: the composer for it is
-/// not designed yet, though the runtime can send through the introduction
-/// queue.
-pub const HELD_ONLY: NotBuilt = NotBuilt {
-    what: "Writing to a contact added by username (the messaging target of a held contact)",
-};
-
-/// The note of a conversation with a contact held with no card it issued.
-/// Not in the design.
-pub const HELD_ONLY_NOTE: NamedNotice = NamedNotice {
+/// The note over the composer of a contact held by username, until the
+/// contact has written: the messages go as a request.
+pub const HELD_NOTE: NamedNotice = NamedNotice {
     tone: Tone::Info,
-    title: Framed::named("You cannot write to ", " yet"),
+    title: Framed::named("", " has not written back yet"),
     text: Framed::named(
-        "Ask ",
-        " for their contact card and add it, then write. They can already write to you.",
+        "Your messages go to ",
+        " as a request. They can accept or ignore it. You are not told if they ignore it.",
     ),
+};
+/// The line of the start card of a contact held by username: the person was
+/// not verified, so it does not say that only the two of them can read.
+pub const HELD_PRIVATE: &str =
+    "Only you and the owner of this username can read what happens here.";
+/// The line under the start card of a contact held by username that has not
+/// written.
+pub const HELD_EMPTY: Framed =
+    Framed::named("Say hello. ", " gets your first message as a request.");
+/// Confirming a contact held by username.
+pub const HELD_CONFIRM: NotBuilt = NotBuilt {
+    what: "Confirming a contact added by username",
+};
+/// The profile of a contact held by username.
+pub const HELD_PROFILE: NotBuilt = NotBuilt {
+    what: "The profile of a contact added by username",
 };
 
 /// "Delivered": a receipt from the contact, which nothing sends yet.
@@ -172,7 +181,6 @@ pub const fn send_fault(fault: SendFault) -> NamedNotice {
             "Sending is paused.",
             "The keys of this contact changed. Compare the number first.",
         ),
-        SendFault::HeldOnly => return HELD_ONLY_NOTE,
         SendFault::TooLong => (
             Tone::Warn,
             "This message is too long.",

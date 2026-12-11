@@ -135,7 +135,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!part.what.ends_with('.'), "{}", part.what);
         assert!(named.insert(part.what), "{}", part.what);
     }
-    assert_eq!(named.len(), 14);
+    assert_eq!(named.len(), 15);
 }
 
 #[test]
@@ -320,7 +320,7 @@ fn a_fingerprint_is_sixteen_digits_in_four_groups() {
 
 #[test]
 fn every_refusal_of_a_send_has_its_own_words() {
-    use crate::model::shell::strings::chat::{HELD_ONLY_NOTE, send_fault};
+    use crate::model::shell::strings::chat::send_fault;
     use crate::port::chat::SendFault;
     let faults = [
         SendFault::Paused,
@@ -334,7 +334,6 @@ fn every_refusal_of_a_send_has_its_own_words() {
         SendFault::ConversationFull,
         SendFault::HistoryFull,
         SendFault::NotSaved,
-        SendFault::HeldOnly,
         SendFault::TooLong,
         SendFault::Empty,
         SendFault::Busy,
@@ -348,7 +347,6 @@ fn every_refusal_of_a_send_has_its_own_words() {
         let words = format!("{:?} {:?}", notice.title, notice.text);
         assert!(seen.insert(words), "{fault:?} shares its words");
     }
-    assert_eq!(send_fault(SendFault::HeldOnly), HELD_ONLY_NOTE);
     // A refusal of the node can be tried again; one of the records cannot.
     assert!(
         send_fault(SendFault::NotSent)
@@ -422,6 +420,50 @@ fn the_texts_of_the_chat_design_are_kept_word_for_word() {
     assert_eq!(PLACEHOLDER.before, "Message ");
     // No text of a conversation is built by `format!`: a name goes into a slot.
     assert_eq!(CHAT_SOURCE.matches("format!").count(), 0);
+}
+
+#[test]
+fn the_texts_of_a_contact_held_by_username_are_the_words_of_the_design() {
+    use crate::model::shell::strings::chat::{
+        HELD_CONFIRM, HELD_EMPTY, HELD_NOTE, HELD_PRIVATE, HELD_PROFILE,
+    };
+    use crate::model::shell::strings::trust::{HELD_CONFIRM_ROW, HELD_PROFILE_LABEL};
+    assert_eq!(HELD_NOTE.tone, Tone::Info);
+    assert_eq!(HELD_NOTE.title.before, "");
+    assert_eq!(HELD_NOTE.title.after, Some(" has not written back yet"));
+    assert_eq!(HELD_NOTE.text.before, "Your messages go to ");
+    assert_eq!(
+        HELD_NOTE.text.after,
+        Some(" as a request. They can accept or ignore it. You are not told if they ignore it.")
+    );
+    assert_eq!(
+        HELD_PRIVATE,
+        "Only you and the owner of this username can read what happens here."
+    );
+    assert_eq!(HELD_EMPTY.before, "Say hello. ");
+    assert_eq!(
+        HELD_EMPTY.after,
+        Some(" gets your first message as a request.")
+    );
+    assert_eq!(HELD_CONFIRM.what, "Confirming a contact added by username");
+    assert_eq!(
+        HELD_PROFILE.what,
+        "The profile of a contact added by username"
+    );
+    assert_eq!(HELD_CONFIRM_ROW.before, "Confirm ");
+    assert_eq!(HELD_PROFILE_LABEL, "Profile");
+    // No line of a held contact says it accepted, or that a message arrived.
+    for words in [
+        HELD_NOTE.title.after,
+        HELD_NOTE.text.after,
+        HELD_EMPTY.after,
+    ] {
+        let words = words.unwrap_or_default();
+        assert!(
+            !words.contains("delivered") && !words.contains("read"),
+            "{words}"
+        );
+    }
 }
 
 #[test]

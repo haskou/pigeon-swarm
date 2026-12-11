@@ -312,9 +312,6 @@ pub enum Refusal {
     Paused,
     /// The history cannot be read on this device: sending is off.
     Off,
-    /// The contact is held with no card it issued: the account library has
-    /// no way yet to write to it.
-    HeldOnly,
 }
 
 /// The next state and the effect, or why not.

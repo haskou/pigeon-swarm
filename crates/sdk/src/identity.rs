@@ -283,8 +283,11 @@ impl DeviceIdentity {
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
         let node = connector.connect_directory(&request.node_address).await?;
-        self.publish_through(&mut DirectoryClient::new(node), request, clock)
-            .await
+        let published = self
+            .publish_through(&mut DirectoryClient::new(node), request, clock)
+            .await?;
+        self.profile.remember_node(&request.node_address);
+        Ok(published)
     }
 
     /// Publishes the first `IdentityDoc`, `DeviceList`, bundle and one-time

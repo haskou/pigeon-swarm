@@ -162,6 +162,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         ),
         (SdkError::VerifiedIdentityChanged, RETRYABLE),
         (SdkError::CustodyLedgerMalformed, RETRYABLE),
+        (SdkError::NodeAddressMalformed, RETRYABLE),
     ];
     for (error, class) in rows {
         receive_row(&ReceiveError::Records(error), class);

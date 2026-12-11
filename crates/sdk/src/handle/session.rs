@@ -134,6 +134,7 @@ where
             } => self.publish_inbox(mode, network, roles, reply).await,
             Command::AddContact { card, reply } => self.add_contact(mode, card, reply).await,
             Command::OwnProfile { reply } => self.own_profile(reply),
+            Command::StoredNode { reply } => self.stored_node(reply),
             Command::PublishOwnProfile { roles, edit, reply } => {
                 self.publish_own_profile(mode, roles, edit, reply).await;
             }

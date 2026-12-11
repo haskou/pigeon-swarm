@@ -56,6 +56,7 @@ pub use self::key_protection::{
     UnlockHint, UnlockMode, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
+pub use self::node_address::StoredNode;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 #[cfg(test)]
@@ -247,6 +248,7 @@ pub(crate) mod key_protection;
 mod key_unlock;
 mod linking_route;
 mod linking_send;
+mod node_address;
 mod open;
 mod open_mode;
 pub mod own_recheck;

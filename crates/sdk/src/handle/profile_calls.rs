@@ -7,7 +7,7 @@ use std::future::Future;
 use super::{Handle, HandleError, command::Command, wire::Slot};
 use crate::{
     ContactCard, ContactProfileFetch, NodeRoles, OwnProfile, ProfileEdit, PublicProfile,
-    identifiers::AccountId,
+    StoredNode, identifiers::AccountId,
 };
 
 impl Handle {
@@ -18,6 +18,16 @@ impl Handle {
         &self,
     ) -> impl Future<Output = Result<Option<OwnProfile>, HandleError>> + Send + use<> {
         self.call(|reply| Command::OwnProfile { reply })
+    }
+
+    /// The node the account was last published on or reached for its inbox, or `None` when the
+    /// profile kept none yet: [`Messenger::stored_node`].
+    ///
+    /// [`Messenger::stored_node`]: crate::Messenger::stored_node
+    pub fn stored_node(
+        &self,
+    ) -> impl Future<Output = Result<Option<StoredNode>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::StoredNode { reply })
     }
 
     /// Signs `edit` as the next version of the own profile and publishes it at the directory node

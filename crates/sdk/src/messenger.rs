@@ -59,7 +59,7 @@ use crate::{
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::{Profile, ReceiverDirectory, unix_millis},
+    profile::{Profile, ReceiverDirectory, StoredNode, unix_millis},
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
@@ -108,6 +108,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     #[must_use]
     pub const fn linking(&self) -> &OwnLinking {
         self.profile.linking()
+    }
+
+    /// The node the account was last published on or reached for its inbox, or `None` when the
+    /// profile kept none yet: [`Profile::stored_node`]. No node is asked.
+    ///
+    /// # Errors
+    /// As [`Profile::stored_node`].
+    pub fn stored_node(&self) -> Result<Option<StoredNode>, SdkError> {
+        self.profile.stored_node()
     }
 
     /// The re-check of the own `DeviceList` of this device over `networks`: the
@@ -233,6 +242,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 mailbox,
             )
             .await?;
+        self.profile.remember_node(roles.own());
         let intro = self.connector.connect_outbound(roles.named()).await?;
         // Class N, on the node the intro queue is read on (ADR 0021 section
         // 2.13), never on the class U node of the own mailbox.

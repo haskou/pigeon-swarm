@@ -134,6 +134,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::VerifiedIdentityChanged
         // The own custody ledger: local state no blob byte can damage.
         | SdkError::CustodyLedgerMalformed
+        // The kept node of the account: local state no blob byte can damage.
+        | SdkError::NodeAddressMalformed
         // The profile calls: no blob byte produces them.
         | SdkError::ProfileRefused(_)
         | SdkError::ProfileStale

@@ -1104,6 +1104,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 |---|---|
 | `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name |
 | `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name; the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
+| `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the node the account was last published on (`DeviceIdentity::publish`) or reached for its inbox (`publish_inbox`), kept in `SQLCipher` as the record `node.address.v1` (`u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
 | `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists |
 | `publish_username` | `Profile::publish_username` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out; a removed device is refused before any node is dialled. The typed name is made canonical at the call (`HandleError::UsernameName`, nothing queued); the library's refusals (reserved name, `RenameTooSoon`, a node answer such as `KeyFull`, `Stale` or `AccountCapReached`) are `HandleError::Username` and carry no key, account or name |
 | `withdraw_username`, `rename_username` | `Profile::publish_username` with what the store holds: a withdrawal is the held name in the state not published (nothing held: `Unchanged`, no node dialled), a rename is the new name in the held state (nothing published: `HandleError::NoUsername`); the store is read on the owner thread when the command runs, so no other command changes it between, and a rename keeps the library's limit of one per 24 hours |
@@ -1234,11 +1235,11 @@ the caller drops
 its future or when the handle shuts down. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
-`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `publish_own_profile`, `contact_profile`, `contact_trust`,
+`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `publish_own_profile`, `contact_profile`, `contact_trust`,
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `contact_list`, `outbox_state`, `outbox_states` and `resend_queued`: 37, as the
+`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `contact_list`, `outbox_state`, `outbox_states` and `resend_queued`: 38, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their

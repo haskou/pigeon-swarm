@@ -5,7 +5,7 @@
 use super::Session;
 use crate::{
     ContactCard, ContactProfileFetch, NetworkId, NodeRoles, OwnProfile, PendingRotation,
-    ProfileEdit, PublicProfile, RecheckSettings,
+    ProfileEdit, PublicProfile, RecheckSettings, StoredNode,
     handle::{
         command::Reply, error::HandleError, interrupts::Care, payload::LinkingStatus,
         receivers::ReceiverId, wire::Slot,
@@ -96,6 +96,10 @@ where
 
     pub(super) fn own_profile(&mut self, reply: Reply<Option<OwnProfile>>) {
         reply.send_sdk(self.messenger.own_profile());
+    }
+
+    pub(super) fn stored_node(&mut self, reply: Reply<Option<StoredNode>>) {
+        reply.send_sdk(self.messenger.stored_node());
     }
 
     pub(super) async fn publish_own_profile(

@@ -48,9 +48,9 @@ def row(name, preview, time, who, state="default", danger=False, call=False):
              nested={"Avatar": {"Initial": "" if who.get("img") else who["initial"]}}, over=over)
 
 
-def rows(open_alice=True, in_call=False, only_alice=False, preview="See you at six"):
+def rows(open_alice=True, in_call=False, only_alice=False, preview="See you at six", held=False):
     if only_alice:
-        return F("Chats", row("Alice Martin", preview, "17:20", ALICE, "open" if open_alice else "default"), d="v", w="fill")
+        return F("Chats", row("Alice Martin", preview, "17:20", HELD_ALICE if held else ALICE, "open" if open_alice else "default"), d="v", w="fill")
     return F("Chats",
              row("Alice Martin", "In a call" if in_call else preview, "18:03", ALICE, "open" if open_alice else "default", call=in_call),
              row("Bruno", "Sent the photos", "Yesterday", dict(BRUNO, img=A + "av-bruno.jpg")),
@@ -64,8 +64,8 @@ def side(in_call=False, mini=False, chats="all", request=False, status="Connecte
         listing = F("List", T("No chats yet.", "support", "text/3"), d="v", w="fill", pad=(6, 18))
     else:
         make_rows = mac_rows if plain else rows
-        listing = F("List", make_rows(in_call=in_call, only_alice=chats == "alice", open_alice=open_alice,
-                                      preview="Hi Alice! It is Sam, from the…" if chats == "alice" else "See you at six"), d="v", w="fill", pad=(0, 8))
+        listing = F("List", make_rows(in_call=in_call, only_alice=chats in ("alice", "held"), open_alice=open_alice, held=chats == "held",
+                                      preview="Hi Alice! It is Sam, from the…" if chats in ("alice", "held") else "See you at six"), d="v", w="fill", pad=(0, 8))
     asked = [F("Section", T("Requests", "label", "text/3"), SP(), None if plain else X("Badge", {"Count": "1"}), w="fill", pad=(8, 18, 6, 18), cross="center"),
              F("List", row("Bruno", "Hi Sam, it is Bruno from the…", "now", BRUNO, "open"), d="v", w="fill", pad=(0, 8))] if request else []
     return F("Side column", F("Top", X("Find", w="fill"), d="v", w="fill", pad=(12, 12, 6, 12)), *asked,
@@ -76,9 +76,10 @@ def side(in_call=False, mini=False, chats="all", request=False, status="Connecte
              d="v", w=304, h="fill", fill="bg/panel")
 
 
-def header(chip="ok", panel_open=False):
-    mark = {"ok": X("Chip", {"Label": "Verified"}, name="Verified"), "warn": X("Chip", {"Kind": "warn", "Label": "Keys changed", "Glyph": "alert"}, name="Keys changed"), None: None}[chip]
-    return F("Chat header", avatar(40, **ALICE),
+def header(chip="ok", panel_open=False, person=None):
+    mark = {"ok": X("Chip", {"Label": "Verified"}, name="Verified"), "warn": X("Chip", {"Kind": "warn", "Label": "Keys changed", "Glyph": "alert"}, name="Keys changed"),
+            "unverified": X("Chip", {"Kind": "warn", "Label": "Not verified", "Glyph": "alert"}, name="Not verified"), None: None}[chip]
+    return F("Chat header", avatar(40, **(person or ALICE)),
              F("Who", F("Title", T("Alice Martin", "name"), mark, gap=8, cross="center"),
                T("alice", "support", "text/3", name="Username"), d="v"), SP(),
              X("Icon button", {"Glyph": "phone"}, name="Voice call"), X("Icon button", {"Glyph": "video"}, name="Video call"),
@@ -86,9 +87,9 @@ def header(chip="ok", panel_open=False):
              w="fill", h=60, pad=(0, 16, 0, 20), gap=12, cross="center")
 
 
-def message(who, name, time, *content, hovered=False):
+def message(who, name, time, *content, hovered=False, person=None):
     content = [T(c, w="fill") if isinstance(c, str) else c for c in content]
-    person = ME if who == "me" else ALICE
+    person = person or (ME if who == "me" else ALICE)
     return F(f"Message from {name}", avatar(40, **person),
              F("Body", X("Message head", {"Who": who, "Name": name, "Time": time}, over={"Name": {"fill": person["ink"]}}), *content, d="v", gap=4, w="fill"),
              w="fill", pad=(5, 20), gap=14, fill="bg/hover" if hovered else None)
@@ -449,16 +450,12 @@ def contact_screens():
                   T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "body", "text/2", w="fill"),
                   note("Your first message arrives as a request. Alice chooses whether to accept it."), d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
                 w=560, pad=False, foot=[btn("Back", "ghost"), SP(), btn("Send a message")])
-    start = F("Start of chat", profile_top(ALICE, 560),
-              F("Words", T("Alice Martin", "heading"), T("alice#K7Q2-M9XD-3F6T-HW48", "code/small", "text/3"),
-                F("Private", IC("lock", 15, "teal"), T("Only you and Alice can read or hear what happens here.", "support", "text/2"), gap=8, cross="center"), d="v", w="fill", gap=6, pad=(0, 20, 18, 20)),
-              d="v", w=560, r="radius/lg", fill="bg/panel", stroke="border/soft", clip=True)
-    first = [header(chip=None), LINE(),
-             F("Messages", F("Start", start, w="fill", pad=(0, 20, 14, 20)), day("Tuesday, 3 November"),
-               message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.",
-                       X("Status line", {"Text": "Sent as a request. Alice sees it when she opens the app and can accept or ignore it."})),
+    first = [header(chip="unverified", person=HELD_ALICE), LINE(),
+             F("Messages", F("Start", intro_card(True), w="fill", pad=(0, 20, 14, 20)), day("Tuesday, 3 November"),
+               message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.", delivery("sent")),
                d="v", w="fill", h="fill", main="max", pad=(0, 0, 8, 0), clip=True),
-             F("Composer area", X("Composer", {"Placeholder": "You can write again once Alice accepts", "Emoji button": False}, w="fill", over={"Placeholder": {"fill": "text/2"}}), d="v", w="fill", pad=(0, 16, 16, 16))]
+             held_note(),
+             F("Composer area", X("Composer", {"Emoji button": False}, w="fill"), d="v", w="fill", pad=(0, 16, 16, 16))]
     bruno = BRUNO
     request = [F("Request", F("Card", profile_top(bruno, 480, banner=None),
                               F("Words", F("Name", T("Bruno wants to talk to you", "heading"), T("bruno#T8VN-2C5J-QH7E-M4XB", "code/small", "text/2"), d="v"),
@@ -471,7 +468,7 @@ def contact_screens():
     return rows_of([desktop("Contacts / empty home", empty, 0, communities=False, chats="none"),
                   desktop("Contacts / add a contact", [empty_main()], 0, communities=False, chats="none", overlay=scrim(add)),
                   desktop("Contacts / who is this", [empty_main()], 0, communities=False, chats="none", overlay=scrim(who)),
-                  desktop("Contacts / first message", first, 0, communities=False, chats="alice"),
+                  desktop("Contacts / first message", first, 0, communities=False, chats="held"),
                   desktop("Contacts / incoming request", request, 0, communities=False, chats="alice", request=True, open_alice=False)], *first_release)
 
 
@@ -676,6 +673,7 @@ DANA = who("D", "dana#W8NC-3EJ6-TY1P-QZ5L")
 BRUNO_PIC = dict(BRUNO, img=A + "av-bruno.jpg")
 BRUNO_ID = "bruno#T8VN-2C5J-QH7E-M4XB"
 ALICE_ID = "alice#K7Q2-M9XD-3F6T-HW48"
+HELD_ALICE = dict(ALICE, img=None)  # a contact held by username: the profile is not fetched, so no picture or banner
 SAMPLE_CARD = "AgFLN1EyTTlYRDNGNlRIVzQ4AQAyL2lwNC8xOTIuMTY4LjEuMjAvdGNwLzQwMDEvcDJwL…"
 
 
@@ -691,19 +689,20 @@ def rows_of(*lines, gap=120, pitch=1100):
     return out
 
 
-def mac_rows(open_alice=True, in_call=False, only_alice=False, preview="See you at six"):
-    """The conversation list with text previews only: no photo, call or sticker line."""
+def mac_rows(open_alice=True, in_call=False, only_alice=False, preview="See you at six", held=False):
+    """The conversation list with text previews only: no photo, call or sticker line. `held`: a contact held by username has no picture."""
     if only_alice:
-        return F("Chats", row("Alice Martin", preview, "17:20", ALICE, "open" if open_alice else "default"), d="v", w="fill")
+        return F("Chats", row("Alice Martin", preview, "17:20", HELD_ALICE if held else ALICE, "open" if open_alice else "default"), d="v", w="fill")
     return F("Chats", row("Alice Martin", preview, "18:03", ALICE, "open" if open_alice else "default"),
              row("Bruno", "Thanks, see you there", "Yesterday", BRUNO_PIC), row("Chen Wei", "Got it, thank you", "Mon", CHEN),
              row("Dana", "Talk soon", "28 Nov", DANA), row("Eli", "Happy birthday!", "3 Oct", who("E", "eli#B6GF-0VXM-R2HS-8KD9")), d="v", w="fill")
 
 
-def mac_header(chip_kind="ok", panel_open=False):
+def mac_header(chip_kind="ok", panel_open=False, person=None):
     mark = {"ok": X("Chip", {"Label": "Verified"}, name="Verified"),
-            "warn": X("Chip", {"Kind": "warn", "Label": "Keys changed", "Glyph": "alert"}, name="Keys changed"), None: None}[chip_kind]
-    return F("Chat header", avatar(40, **ALICE), F("Who", F("Title", T("Alice Martin", "name"), mark, gap=8, cross="center"), T("alice", "support", "text/3", name="Username"), d="v"), SP(),
+            "warn": X("Chip", {"Kind": "warn", "Label": "Keys changed", "Glyph": "alert"}, name="Keys changed"),
+            "unverified": X("Chip", {"Kind": "warn", "Label": "Not verified", "Glyph": "alert"}, name="Not verified"), None: None}[chip_kind]
+    return F("Chat header", avatar(40, **(person or ALICE)), F("Who", F("Title", T("Alice Martin", "name"), mark, gap=8, cross="center"), T("alice", "support", "text/3", name="Username"), d="v"), SP(),
              X("Icon button", {"Glyph": "panel", "State": "hover" if panel_open else "default"}, name="Chat details"), w="fill", h=60, pad=(0, 16, 0, 20), gap=12, cross="center")
 
 
@@ -721,11 +720,13 @@ def mac_composer(placeholder="Message Alice", typed=None, off=False):
     return F("Composer area", box, d="v", w="fill", pad=(0, 16, 16, 16))
 
 
-def delivery(kind):
-    """What the sender sees under one of their own messages: queued, sent, delivered or not delivered."""
+def delivery(kind, why=None):
+    """What the sender sees under one of their own messages: queued, sent, delivered or not delivered. `why` is the second line of a failure."""
     if kind == "failed":
-        return F("Delivery: not delivered", IC("alert", 14, "danger"), T("Not delivered. Alice may not have it.", "label", "danger"), btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
-    words, glyph, color = {"queued": ("Waiting to send. It goes out as soon as a node is reachable.", "clock", "text/3"),
+        line = T("Not delivered. Alice may not have it.", "label", "danger")
+        words = F("Words", line, T(why, "label", "text/3"), d="v", gap=2) if why else line
+        return F("Delivery: not delivered", IC("alert", 14, "danger"), words, btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
+    words, glyph, color = {"queued": ("Waiting to send. It goes out as soon as a node is reachable.", "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
                            "sent": ("Sent", "check", "text/3"), "delivered": ("Delivered", "check", "teal")}[kind]
     return F(f"Delivery: {kind}", IC(glyph, 13, color), T(words, "label", color), gap=6, cross="center")
 
@@ -762,10 +763,10 @@ def delivery_history():
                         message("me", "Sam Rivera", "17:56", "See you there", delivery("failed")))
 
 
-def intro_card():
-    return F("Start of chat", profile_top(ALICE, 560),
+def intro_card(held=False):
+    return F("Start of chat", profile_top(HELD_ALICE, 560, banner=None) if held else profile_top(ALICE, 560),
              F("Words", T("Alice Martin", "heading"), T(ALICE_ID, "code/small", "text/3"),
-               F("Private", IC("lock", 15, "teal"), T("Only you and Alice can read what happens here.", "support", "text/2"), gap=8, cross="center"), d="v", w="fill", gap=6, pad=(0, 20, 18, 20)),
+               F("Private", IC("lock", 15, "teal"), T("Only you and the owner of this username can read what happens here." if held else "Only you and Alice can read what happens here.", "support", "text/2"), gap=8, cross="center"), d="v", w="fill", gap=6, pad=(0, 20, 18, 20)),
              d="v", w=560, r="radius/lg", fill="bg/panel", stroke="border/soft", clip=True)
 
 
@@ -786,17 +787,19 @@ def mac_menu(*items):
 def mac_details(state="unverified", width=340):
     """The panel of one contact. `state`: unverified, verified, changed (a verified contact, sending paused) or
     changed-unverified (an unverified contact, a warning only)."""
-    verdict = {"unverified": chip("Not verified yet", "warn", "alert"), "verified": chip("Verified by you on 3 Dec"), "changed": chip("Keys changed", "warn", "alert"),
+    verdict = {"unverified": chip("Not verified yet", "warn", "alert"), "held": chip("Not verified yet", "warn", "alert"), "verified": chip("Verified by you on 3 Dec"), "changed": chip("Keys changed", "warn", "alert"),
                "changed-unverified": chip("Keys changed", "warn", "alert")}[state]
-    check = {"unverified": ("shield", "Verify Alice", "Compare a number, once"), "verified": ("shield", "Safety number", "Compared on 3 December"),
+    check = {"unverified": ("shield", "Verify Alice", "Compare a number, once"), "held": ("shield", "Verify Alice", "Compare a number, once"), "verified": ("shield", "Safety number", "Compared on 3 December"),
              "changed": ("shield", "Compare the number again", None), "changed-unverified": ("shield", "Verify Alice", "Compare a number, once")}[state]
     title, said = keys_lost("Alice")
     alert = (note(said["paused"] + " Then compare the number again.", title, "danger", "alert") if state == "changed"
              else note(said["warning"], title, "warn", "alert") if state == "changed-unverified" else None)
-    return F("Chat details", profile_top(ALICE, width),
+    return F("Chat details", profile_top(HELD_ALICE, width, banner=None) if state == "held" else profile_top(ALICE, width),
              F("Words", F("Name", T("Alice Martin", "heading"), T(ALICE_ID, "code/small", "text/3"), d="v"), verdict, alert,
-               T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "support", "text/2", w="fill"),
-               mac_menu((*check, True, False), ("key", "Keys and devices", "2 devices", True, False)),
+               (F("Profile", T("Profile", "support/strong", "text/2"), todo("held-profile"), gap=8, cross="center") if state == "held"
+                else T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "support", "text/2", w="fill")),
+               (mac_menu((*check, True, False), ("user", "Confirm Alice", None, True, False, "held-confirm"), ("key", "Keys and devices", None, True, False)) if state == "held"
+                else mac_menu((*check, True, False), ("key", "Keys and devices", "2 devices", True, False))),
                mac_menu(("user", "Rename Alice", "Only you see the new name", True, False), ("ban", "Block Alice", "Stops her writing to you", True, True, "contact-block"),
                         ("x", "Delete Alice", "Removes her from your contacts", True, True)),
                d="v", w="fill", gap=12, pad=(0, 18, 18, 18)),
@@ -1025,10 +1028,35 @@ def mac_contact_frames():
     return [entry, adding, managing, more, unreadable, last]
 
 
+def held_note():
+    """The standing note of a contact held by username (`HELD_NOTE`): shown until a message from the contact is in the history."""
+    return F("Held note", note("Your messages go to Alice as a request. They can accept or ignore it. You are not told if they ignore it.",
+                               "Alice has not written back yet", "info"), d="v", w="fill", pad=(0, 16, 8, 16))
+
+
 def mac_chat_frames():
     shell = lambda name, kids, **kw: desktop(name, kids, 0, mac=True, **kw)
     top = lambda chip_kind="ok", **kw: [mac_header(chip_kind, **kw), LINE()]
+    held = lambda *kids: mac_messages(day("Today"), *kids)
+    htop = lambda **kw: [mac_header("unverified", person=HELD_ALICE, **kw), LINE()]
+    mine = lambda text, shown: message("me", "Sam Rivera", "17:20", text, delivery(shown))
     return [shell("Chat / conversation, text only", top() + [mac_history(), mac_composer()], chats="all"),
+            shell("Chat / held contact, nothing sent yet", htop() + [mac_messages(F("Start", intro_card(True), w="fill", pad=(0, 20, 14, 20)),
+                                                                                              T("Say hello. Alice gets your first message as a request.", "support", "text/3", w="fill", align="center")),
+                                                                               held_note(), mac_composer()], chats="held"),
+            shell("Chat / held contact, delivery states", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent"),
+                                                                                     mine("I got your username from Bruno.", "queued"),
+                                                                                     mine("Are you free on Thursday?", "sending")), held_note(), mac_composer()], chats="held"),
+            shell("Chat / held contact, not delivered", htop() + [held(message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.", delivery("failed", "It waited too long."))), held_note(), mac_composer()], chats="held"),
+            shell("Chat / held contact, send refused", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent")), held_note(),
+                                                                          F("Refusal", note("Your node refused the message. Try again later.", "Not sent.", "warn", "alert"), d="v", w="fill", pad=(0, 16, 8, 16)),
+                                                                          mac_composer(typed="Are you free on Thursday?")], chats="held"),
+            shell("Chat / held contact, records did not check", htop() + [held(), held_note(), F("Refusal", note("Nothing was sent.", "This contact’s records did not check out.", "danger", "alert"),
+                                                                                                    d="v", w="fill", pad=(0, 16, 8, 16)), mac_composer(typed="Hi Alice!")], chats="held"),
+            shell("Chat / held contact, answered", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent"),
+                                                                                message("them", "Alice Martin", "17:31", "Sam! Of course, hello.", person=HELD_ALICE)), mac_composer()], chats="held"),
+            shell("Chat / held contact, details", htop(panel_open=True) + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent")), held_note(), mac_composer()],
+                  chats="held", panel=mac_details("held")),
             shell("Chat / older messages loading", top() + [older_history(), mac_composer()], chats="all"),
             shell("Chat / delivery states", top() + [delivery_history(), mac_composer()], chats="all"),
             shell("Chat / empty conversation", top(chip_kind=None) + [mac_messages(F("Start", intro_card(), w="fill", pad=(0, 20, 14, 20)), T("Alice accepted your request. Say hello.", "support", "text/3", w="fill", align="center")),

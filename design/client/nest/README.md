@@ -168,6 +168,10 @@ with text previews, and a user panel whose settings button opens a menu.
   with Try again), empty conversation, chat details, keys changed (verified
   contact: sending paused; unverified contact: a warning and the composer
   stays on), unreadable contact (sending refused, composer off).
+- `Chat`, a contact held by username (see "Writing to a contact held by
+  username"): nothing sent yet, delivery states, not delivered, send refused,
+  records did not check, answered, details. The `Contacts` frame "first message"
+  is drawn by the same rule.
 
 A part that a later release builds carries the not-built-yet marker; a part
 that nothing builds is not drawn. A part that protects the person is never
@@ -178,6 +182,8 @@ only a marker.
 | Scan a contact code with the camera | Contacts: add a contact | `contact-qr-scan` | no |
 | Reset a contact that cannot be read | Contacts: contact list, unreadable contact | `contact-unreadable` | no |
 | Block a contact | Contacts: contact details, message request | `contact-block` | no |
+| Confirm a contact held by username | Chat: held contact, details | `held-confirm` | no |
+| Profile of a contact held by username | Chat: held contact, details | `held-profile` | no |
 | Use another node | Settings: node, node change | `node-change` | no |
 | Join a network | Settings: my networks | `join-network` | no |
 
@@ -199,6 +205,82 @@ reactions, reply quotes, the typing line, unread badges, system notifications,
 the "Photos, files and links" and "Notifications" rows of the details panel,
 the "Voice and video" item of the settings menu, and the communities and
 add-network buttons of the left bar.
+
+## Writing to a contact held by username
+
+A contact held by username, or by a card from an earlier session, is written
+to as a request: the first message reaches the contact's introduction queue,
+and the contact sees it when it opens Pigeon Swarm and chooses to accept or
+ignore it. Nothing comes back before it accepts, and an ignored request is not
+reported. The frames are the `Chat` frames named "held contact" and
+"Contacts / first message", which shows the first message sent from the "Who is
+this" sheet in the full look: one rule, the composer stays on after the first
+message, and the line under it is the same as for any contact.
+
+What the conversation shows:
+
+- **Header and list:** the name, the chip Not verified, an initial avatar with
+  no picture and no banner (the profile of a held contact is not fetched).
+- **Start card:** the name and username, and "Only you and the owner of this
+  username can read what happens here." The usual "Only you and Alice" is not
+  used: the person was not verified.
+- **A standing note above the composer**, tone info: "Alice has not written back
+  yet" and "Your messages go to Alice as a request. They can accept or ignore
+  it. You are not told if they ignore it." It shows only while the history holds
+  no message from the contact; the first message from the contact removes it for
+  good, because that message proves the contact accepted. The route of the
+  contact is not the test: a contact stays held after it accepted.
+- **The composer** is the normal one: placeholder "Message Alice", Send, the
+  same limits. Nothing in it says the contact is unconfirmed; the note and the
+  chip do.
+- **Details panel:** Not verified yet, Verify Alice (the safety number, as for
+  any contact), Rename, Delete. Confirm Alice and Profile carry the
+  not-built-yet marker; Block keeps its own.
+
+Send states. A held contact gets exactly the lines every contact gets. A
+request nobody answers stays "Sent" under the standing note: the client shows
+it as sent, never as delivered and never as failed, and the sender is not told
+that it was ignored. "Not delivered" for a held contact comes only from a
+reason the client can produce (it waited too long, the node could not be
+reached, a device removed, an account closed), never from the lack of an
+answer.
+
+| State | Line under the message | String |
+| --- | --- | --- |
+| The send runs | Sending… | `SENDING` |
+| No node took it yet | Waiting to send. It goes out as soon as a node is reachable. | `WAITING` |
+| A node took it | Sent | `SENT` (never Delivered, read or accepted) |
+| An unanswered request | Sent, with the standing note above the composer | `SENT`, `HELD_NOTE` |
+| It will not go out | Not delivered. Alice may not have it. / the reason line of a normal contact (for example "It waited too long.") + Try again | `NOT_DELIVERED`, `not_delivered_why`, `TRY_AGAIN` |
+
+Failures that stop a send before it is stored use the notes above the
+composer that every contact gets (`send_fault`): Not sent (node unreachable or
+refused), the conversation or the history is full, too long, nothing to send,
+records did not check out, own account, device removed, busy, account closed.
+For a held contact the two that can happen only here are drawn: "Your node
+refused the message. Try again later." (the node limits first messages, and the
+limit is not named) and "This contact's records did not check out. Nothing was
+sent." A sent line and the standing note stay on screen beside them.
+
+New strings, for `apps/client/src/model/shell/strings/chat.rs`. A name goes
+into a sentence only as a `Framed` slot.
+
+| Constant | Text | Replaces |
+| --- | --- | --- |
+| `HELD_NOTE` (`NamedNotice`, tone info) | title: "{name} has not written back yet"; text: "Your messages go to {name} as a request. They can accept or ignore it. You are not told if they ignore it." | `HELD_ONLY_NOTE` |
+| `HELD_PRIVATE` (`&str`) | "Only you and the owner of this username can read what happens here." | used instead of `PRIVATE` for a held contact |
+| `HELD_EMPTY` (`Framed`) | "Say hello. {name} gets your first message as a request." | used under the start card instead of the empty line |
+| `HELD_CONFIRM` (`NotBuilt`) | what: "Confirming a contact added by username" | `HELD_ONLY` (the composer is built; the confirm is not) |
+| `HELD_PROFILE` (`NotBuilt`) | what: "The profile of a contact added by username" | new |
+
+The note, the start line and the empty line show while `Gate::HeldOnly` holds
+and the history has no received message. `HELD_ONLY`, `HELD_ONLY_NOTE` and the
+refusal `Gate::HeldOnly` go away: the composer is the open one. Every other
+string above is an existing constant. The five constants of the table are the new ones.
+
+Not drawn, with no marker: a "request accepted" line (nothing tells the sender).
+There is no extra cap on messages before the contact answers: the outbox limit
+of the library and its note (`SendFault::OutboxFull`) are the bound.
 
 ## Keyboard and focus
 

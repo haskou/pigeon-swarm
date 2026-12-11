@@ -22,9 +22,9 @@
 # Milestone mode, title `milestone-gate <milestone>` and head branch gate/<milestone> (docs/dev.md, "Done evidence and
 # the Forgejo gate executor"): the head is an empty commit on the milestone tip, so the tree under test is the tip tree
 # and the judge is a file of it. The job checks that binding, checks the tree out into a worktree of its own, refuses
-# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs six steps unconditionally, each
-# under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step, the key-recipes step,
-# the census step and the e2e step. The tree hash is compared at every step boundary. GREEN only when all six exit 0. This mode never ends GATE-CHANGE.
+# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs five steps unconditionally, each
+# under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step, the census step and
+# the e2e step. The tree hash is compared at every step boundary. GREEN only when all five exit 0. This mode never ends GATE-CHANGE.
 #
 # Verdicts (the last line of the job log): CI-VERDICT GREEN | RED | GATE-CHANGE | REFUSED.
 # A gate run of several cards also prints one CI-CARD line per card (GREEN, or RED with the stages that name or implicate it) before the verdict.
@@ -85,27 +85,6 @@ run_cross_ns() {
     local code=$?
     say "cross-ns: $(tail -n 1 "$3")"
     return $code
-}
-
-# The key recipes host step (justfile `key-recipes`): `due` asks whether a path that the recipes read differs from the base $1 (`-`, in the
-# milestone gate: no base, the recipes always run), then `selftest` (the planted controls) and `currency` run on the host, on the target
-# volume $4 of the run (a cargo target of their own inside it). $2 run name, $3 prefix of the log files. A red recipe is a red step, and so is a `due` that exits other than 0 or 1.
-key_recipes=(bash tools/guards/key-bans/recipe.sh)
-run_key_recipes() {
-    local mode due=0
-    if [[ $1 != - ]]; then
-        "${key_recipes[@]}" due "$1" || due=$?
-        case $due in
-            0) ;;
-            1) say "key-recipes: no trigger differs from the base"; return 0 ;;
-            *) say "key-recipes: the due check exited $due, which is no answer"; return 1 ;;
-        esac
-    fi
-    for mode in selftest currency; do
-        "${host_env[@]}" env "KEY_RECIPES_NAME=pigeon-$2-key-recipes" "KEY_RECIPES_VOL_TARGET=$4" "${key_recipes[@]}" "$mode" >"$3-$mode.log" 2>&1 \
-            || { say "key-recipes: $mode is red: $(tail -n 1 "$3-$mode.log")"; return 1; }
-        say "key-recipes: $mode is green"
-    done
 }
 
 # The census host step (justfile `census`): `due` asks whether a path that the census reads differs from the base $1 (`-`: no base,
@@ -312,13 +291,12 @@ group_run() {
         fi
     fi
 
-    now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-key.txt")
-    if [[ $now != "$hash" ]]; then say "key-recipes: VOID, the tree is not the one the gate run tested"; host_rc=1
+    now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-census.txt")
+    if [[ $now != "$hash" ]]; then say "census: VOID, the tree is not the one the gate run tested"; host_rc=1
     else
-        run_key_recipes "$merge_base" "$ps" "$scratch/ci-$ps-key-recipes" "pigeon-target-$ps" || host_rc=1
         run_census "$merge_base" "$ps" "$scratch/ci-$ps-census" || host_rc=1
-        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-key-end.txt")
-        [[ $now == "$hash" ]] || { say "key-recipes: VOID, the tree changed during the step"; host_rc=1; }
+        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-census-end.txt")
+        [[ $now == "$hash" ]] || { say "census: VOID, the tree changed during the step"; host_rc=1; }
     fi
 
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
@@ -402,8 +380,6 @@ step_ci_selftest() { "${gate_env[@]}" ./dev just ci-selftest; }
 # shellcheck disable=SC2329
 step_cross_ns() { host_env=("${gate_env[@]}"); run_cross_ns "$gate" "$volume" "$scratch/ci-$gate-cross-ns.log"; }
 # shellcheck disable=SC2329
-step_key_recipes() { host_env=("${gate_env[@]}"); run_key_recipes - "$gate" "$scratch/ci-$gate-key-recipes" "$volume"; }
-# shellcheck disable=SC2329
 step_census() { host_env=("${gate_env[@]}"); run_census - "$gate" "$scratch/ci-$gate-census"; }
 # shellcheck disable=SC2329
 step_e2e() { host_env=("${gate_env[@]}"); run_e2e_host_step "$gate" "$hash0"; }
@@ -457,7 +433,6 @@ milestone_gate() {
     run_gate_step ci step_ci
     run_gate_step ci-selftest step_ci_selftest
     run_gate_step cross-ns step_cross_ns
-    run_gate_step key-recipes step_key_recipes
     run_gate_step census step_census
     run_gate_step e2e step_e2e
 

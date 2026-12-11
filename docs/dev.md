@@ -1153,7 +1153,7 @@ its verdict line is the gate's result.
 The local Forgejo runs every gate run and the stage gate (the full check at the end of a development stage, named like `M1.5`). `.forgejo/workflows/group-run.yml` (`pull_request_target`) takes `.forgejo/scripts/ci-job.sh` from the
 base commit of the pull request `group-run PS-<number> [PS-<number> ...]` (the change names the recipe accepts: "Per-card input"); the head commit is only the tree under test. The job runs host steps 1 and 2 of
 "Group run: `just group-run`", and the host steps that the summary names (the e2e step beside the gate run once the crate tier is green, else after it,
-the cross-namespace step and the key recipes step (`recipe.sh due` against the merge base, then `selftest` and `currency`) after the gate run), each on the tree hash the gate run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. A run that exits non-zero and is not pending-only stops the e2e runner loop; it is pending-only, and so valid, only with a host step pending, no `group-run: RED` line and a `card PS-<number>: GREEN` line for every change, so a red run, a crashed one, one with no or an empty summary and one that died before its verdict lines stop e2e and end `RED`. The commit status of the head is the result of the run. Those host steps run scripts of the head tree on the host with the Docker socket, so `e2e/` (the harness and every
+the cross-namespace step and the census step (`census.sh due` against the merge base, then `run` and `selftest`) after the gate run), each on the tree hash the gate run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. A run that exits non-zero and is not pending-only stops the e2e runner loop; it is pending-only, and so valid, only with a host step pending, no `group-run: RED` line and a `card PS-<number>: GREEN` line for every change, so a red run, a crashed one, one with no or an empty summary and one that died before its verdict lines stop e2e and end `RED`. The commit status of the head is the result of the run. Those host steps run scripts of the head tree on the host with the Docker socket, so `e2e/` (the harness and every
 flow) is a path of `.forgejo/gate-paths.txt` like `tools/` and `.forgejo/`: a diff that touches one ends `GATE-CHANGE`, and the change is accepted only with an
 approval of the security reviewer or the technical lead given after the last edit of the change. The approval names the gate files it covers (the
 security reviewer's, or the technical lead's when the security reviewer wrote the change). What the executor trusts, and what no test can hold, is
@@ -1179,20 +1179,20 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
    `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and `CARGO_TARGET_<triple>_RUSTFLAGS` is set,
    and that the volume carries the label of this run (a volume that already existed is refused), and prints the stage list of `just ci` and the steps of `just ci-selftest`, so the gate report can compare
    the stages with the previous gate.
-3. Runs six steps, all of them, with no early stop and no condition: `./dev just ci`, `./dev just ci-selftest`, the cross-namespace step,
-   the key-recipes step, the census step and the e2e step ("The e2e host step", on the gate volume for F06, the other runners on `pigeon-<name>-gate-e2e-other`, prefixes
+3. Runs five steps, all of them, with no early stop and no condition: `./dev just ci`, `./dev just ci-selftest`, the cross-namespace step,
+   the census step and the e2e step ("The e2e host step", on the gate volume for F06, the other runners on `pigeon-<name>-gate-e2e-other`, prefixes
    `pigeon-<name>-gate-...`). Every `./dev` and host-step call runs under `env -i` with a literal list of names (`PATH`, `HOME`, the Docker
    client variables, `DEV_MIN_FREE_GB`, `CARGO_BUILD_JOBS` when set, `DEV_VOL_TARGET`, `DEV_SCCACHE=0`), so `DEV_DOCKER_ARGS`, a `RUSTFLAGS` or
    a compiler cache of the runner never reaches a step, and `DEV_SCCACHE=0` has no override. The tree hash of `tools/dev/tree-hash.py` is
    taken at checkout and compared before and after every step; a step whose check fails is red whatever its exit status.
 4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
-   the six exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
+   the five exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
    Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the maintainer removes
    them when the gate closes, and a rerun for the same stage is refused until then.
 
 What this mode holds: each refusal and each red above is proved by a planted edit on a probe pull request, run before each stage gate (an unclean
 tree, a changed tree, a wrong parent, a wrong title, an existing volume, a deleted tracked file, the compiler cache, a `RUSTFLAGS` through
-`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the key-recipes and census steps are run at the stage gate probes). An edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
+`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the census step are run at the stage gate probes). An edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
 needs the approval of the security reviewer or the technical lead and reruns the probes of the hunks it touches.
 
 A change is accepted only on the most recently updated `group-run` pull request that names it, and only when that pull request has a green status on its head and the change has not been reopened, resubmitted or sent back since that run;

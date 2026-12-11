@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 
 use super::{
     command::Command,
+    contact_list::Revisions,
     delivery::Returned,
     interrupts::{Interrupts, Recheck},
     lifecycle::Shutdown,
@@ -22,6 +23,7 @@ use crate::{
     profile::{Profile, username::UsernameConfig},
 };
 
+mod contact_list_ops;
 mod contact_ops;
 mod history_ops;
 mod linking_ops;
@@ -48,6 +50,9 @@ where
     offers: Offers<<C as LinkingConnector>::Node>,
     /// The username configuration of the username commands, given at spawn.
     usernames: UsernameConfig,
+    /// The order of the contact list this thread read last: what tells a cursor that still holds
+    /// from one whose position would skip a contact.
+    contact_list: Revisions,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
@@ -76,6 +81,7 @@ where
             connector,
             offers: Offers::new(owner),
             usernames,
+            contact_list: Revisions::new(owner),
         }
     }
 
@@ -136,6 +142,11 @@ where
             }
             Command::ContactProfile { account, reply } => self.contact_profile(account, reply),
             Command::Username(command) => self.username(mode, command).await,
+            Command::ContactList {
+                cursor,
+                size,
+                reply,
+            } => self.contact_list(cursor, size, reply),
             Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),

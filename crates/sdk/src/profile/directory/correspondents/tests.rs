@@ -111,6 +111,14 @@ impl Profile {
             .put(&record_name("contact.v1.", peer), b"not a contact")
             .unwrap();
     }
+
+    /// Test only: replaces the profile held for the contact `peer` by bytes the
+    /// store never writes.
+    pub(crate) fn damage_contact_profile_record_for_tests(&self, peer: &AccountId) {
+        self.database
+            .put(&record_name("contact.profile.v1.", peer), b"not a profile")
+            .unwrap();
+    }
 }
 
 #[test]

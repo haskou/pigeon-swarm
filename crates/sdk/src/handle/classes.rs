@@ -9,10 +9,11 @@ use pigeon_core::history::retention::RetentionSetting;
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
 use super::{
+    contact_list::{ContactListCursor, ContactListPage},
     delivery::{Handed, Ticket},
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
-    limits::HistoryPageSize,
+    limits::{ContactListPageSize, HistoryPageSize},
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
@@ -46,6 +47,8 @@ wire_public!(DeliveryState);
 wire_public!(DeviceId);
 wire_public!(LinkConfirmation);
 wire_public!(ContactCard);
+wire_public!(ContactListCursor);
+wire_public!(ContactListPageSize);
 wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
 wire_public!(Duration);
@@ -85,8 +88,10 @@ wire_public!(WantedUsername);
 wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
-// message, the two secrets of the linking commands, the number a user typed and the seed a user
-// typed. None has `Debug` or `Display`, which `wire_secret!` asserts.
+// message, the two secrets of the linking commands, the number a user typed, the seed a user
+// typed and the contacts of the user (a page of the contact list). None has `Debug` or `Display`,
+// which `wire_secret!` asserts.
+wire_secret!(ContactListPage);
 wire_secret!(GatePassword);
 wire_secret!(Handed);
 wire_secret!(HistoryPage);

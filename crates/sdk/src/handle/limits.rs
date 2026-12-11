@@ -32,6 +32,19 @@ pub const MIN_HISTORY_PAGE_SIZE: usize = 1;
 /// largest text, about 25.8 MB.
 pub const MAX_HISTORY_PAGE_SIZE: usize = pigeon_store::history::MAX_PAGE_ROWS;
 
+/// The page size of a [`ContactListPageSize::default`]: 50 contacts (ADR 0028 section 2.9,
+/// "Values").
+pub const DEFAULT_CONTACT_LIST_PAGE_SIZE: usize = 50;
+
+/// The smallest page size a [`ContactListPageSize`] accepts: one contact.
+pub const MIN_CONTACT_LIST_PAGE_SIZE: usize = 1;
+
+/// The largest page size a [`ContactListPageSize`] accepts: 100 contacts, the range of a history
+/// page, so a front end pages both lists the same way. A row holds an account id and a name of at
+/// most 128 bytes (`MAX_DISPLAY_NAME_BYTES` of `pigeon_proto`), so the names of the largest page
+/// are at most 12.8 kB.
+pub const MAX_CONTACT_LIST_PAGE_SIZE: usize = 100;
+
 /// Why a [`HandleLimits`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -138,6 +151,46 @@ impl Default for HistoryPageSize {
     }
 }
 
+/// Why a [`ContactListPageSize`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ContactListPageSizeError {
+    /// The page size is outside [`MIN_CONTACT_LIST_PAGE_SIZE`] to [`MAX_CONTACT_LIST_PAGE_SIZE`].
+    #[error("the contact list page size is outside 1 to 100")]
+    OutOfRange,
+}
+
+/// How many contacts one page of the contact list holds, checked when it is made, so a call of
+/// [`Handle::contact_list`](super::Handle::contact_list) can never ask for an answer larger
+/// than the bound. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactListPageSize(usize);
+
+impl ContactListPageSize {
+    /// A page of `rows` contacts.
+    ///
+    /// # Errors
+    /// [`ContactListPageSizeError::OutOfRange`] outside `1..=100`.
+    pub const fn new(rows: usize) -> Result<Self, ContactListPageSizeError> {
+        if rows < MIN_CONTACT_LIST_PAGE_SIZE || rows > MAX_CONTACT_LIST_PAGE_SIZE {
+            return Err(ContactListPageSizeError::OutOfRange);
+        }
+        Ok(Self(rows))
+    }
+
+    /// The number of contacts of a page, at most.
+    #[must_use]
+    pub const fn rows(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for ContactListPageSize {
+    fn default() -> Self {
+        Self(DEFAULT_CONTACT_LIST_PAGE_SIZE)
+    }
+}
+
 impl Default for HandleLimits {
     fn default() -> Self {
         Self {
@@ -193,6 +246,43 @@ mod tests {
         let text = HistoryPageSizeError::OutOfRange.to_string();
         assert!(text.contains(&format!(
             "{MIN_HISTORY_PAGE_SIZE} to {MAX_HISTORY_PAGE_SIZE}"
+        )));
+    }
+
+    #[test]
+    fn the_default_contact_list_page_is_50_contacts_and_the_largest_is_100() {
+        assert_eq!(ContactListPageSize::default().rows(), 50);
+        assert_eq!(DEFAULT_CONTACT_LIST_PAGE_SIZE, 50);
+        assert_eq!(MAX_CONTACT_LIST_PAGE_SIZE, 100);
+        assert_eq!(MIN_CONTACT_LIST_PAGE_SIZE, 1);
+    }
+
+    #[test]
+    fn the_names_of_the_largest_contact_list_page_hold_the_stated_number_of_bytes() {
+        let largest_name = pigeon_proto::identity_records::MAX_DISPLAY_NAME_BYTES;
+        assert_eq!(largest_name, 128);
+        assert_eq!(MAX_CONTACT_LIST_PAGE_SIZE * largest_name, 12_800);
+    }
+
+    #[test]
+    fn a_contact_list_page_size_of_1_and_of_100_is_accepted() {
+        assert_eq!(ContactListPageSize::new(1).unwrap().rows(), 1);
+        assert_eq!(ContactListPageSize::new(100).unwrap().rows(), 100);
+        assert_eq!(
+            ContactListPageSize::new(50),
+            Ok(ContactListPageSize::default())
+        );
+    }
+
+    #[test]
+    fn a_contact_list_page_size_of_0_and_of_101_is_refused_and_its_text_names_the_range() {
+        let refused = Err(ContactListPageSizeError::OutOfRange);
+        assert_eq!(ContactListPageSize::new(0), refused);
+        assert_eq!(ContactListPageSize::new(101), refused);
+        assert_eq!(ContactListPageSize::new(usize::MAX), refused);
+        let text = ContactListPageSizeError::OutOfRange.to_string();
+        assert!(text.contains(&format!(
+            "{MIN_CONTACT_LIST_PAGE_SIZE} to {MAX_CONTACT_LIST_PAGE_SIZE}"
         )));
     }
 

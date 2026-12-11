@@ -10,11 +10,12 @@ use pigeon_core::history::retention::RetentionSetting;
 use tokio::sync::oneshot;
 
 use super::{
+    contact_list::{ContactListCursor, ContactListPage},
     delivery::Handed,
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
     interrupts::Care,
-    limits::HistoryPageSize,
+    limits::{ContactListPageSize, HistoryPageSize},
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
@@ -117,6 +118,10 @@ commands! {
         FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
         DeleteContact { account: AccountId } -> (),
+        ContactList {
+            cursor: Option<ContactListCursor>,
+            size: ContactListPageSize,
+        } -> ContactListPage,
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
@@ -191,6 +196,7 @@ impl Command {
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }
+            | Self::ContactList { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }

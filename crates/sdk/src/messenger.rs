@@ -16,6 +16,7 @@
 //! Further reasoning: ADR 0021 section 2.15.
 
 mod contact_add;
+mod contact_list;
 mod contact_profile;
 mod own_profile;
 mod pacing;
@@ -32,6 +33,7 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
+pub(crate) use self::contact_list::{ContactListing, ListedContact};
 use self::pacing::{OutboxPacing, RotationPacing};
 pub(crate) use self::receiver::Handout;
 use self::receiver::ReceiverParts;

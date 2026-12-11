@@ -5,7 +5,7 @@
 //! 2. the rotation rounds that are due run to their end, before the inbox:
 //!    a round makes the new write key of the mailbox first (rule 35);
 //! 3. the inbox opens, once; a retried open keeps the inbox it has;
-//! 4. the person and the contacts of this session are read;
+//! 4. the person and the first page of the contact list are read;
 //! 5. the inbox loop and the tick start, once.
 //!
 //! Steps 1 and 2 can be run again: a start that failed at step 3 is tried
@@ -14,7 +14,8 @@
 use pigeon_sdk::{Handle, HandleError, NetworkId, NetworkNodes, NodeRoles, RecheckSettings};
 
 use super::super::connector;
-use super::calls::{base, read_contacts, roles_of};
+use super::calls::{base, roles_of};
+use super::list::read_contacts;
 use super::mapping::{findable, start_fault};
 use super::session::SharedState;
 use super::{inbox, tick};
@@ -36,7 +37,7 @@ pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFaul
         .map(|session| session.own)
         .ok_or(StartFault::NotOpen)?;
     let me = me(&handle, &network, own).await?;
-    let contacts = read_contacts(shared, &handle)
+    let contacts = read_contacts(shared, &handle, None, 0)
         .await
         .map_err(start_fault_of_list)?;
     spawn_once(shared, &handle, &network, &roles, rid);
@@ -127,7 +128,7 @@ async fn me(handle: &Handle, network: &NetworkId, own: AccountKey) -> Result<Me,
 const fn start_fault_of_list(fault: ListFault) -> StartFault {
     match fault {
         ListFault::Closed => StartFault::Closed,
-        ListFault::Store | ListFault::Unclassified => StartFault::Unclassified,
+        ListFault::Changed | ListFault::Store | ListFault::Unclassified => StartFault::Unclassified,
     }
 }
 

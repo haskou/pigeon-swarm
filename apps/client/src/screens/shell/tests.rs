@@ -20,7 +20,9 @@ use dioxus::prelude::*;
 use super::handlers::ShellControl;
 use super::{ChatHandle, ShellView};
 use crate::model::shell::{Link, Shell};
-use crate::port::chat::{ChatBackend, ContactPage, Findable, LinkState, Me, StartReport};
+use crate::port::chat::{
+    ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
+};
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me};
 use crate::port::first_run::Tier;
 use crate::test_probes::Page;
@@ -117,6 +119,14 @@ fn open_with_two() -> Shell {
     )
 }
 
+/// The shell of the account of "Sam Rivera", open, with two contacts and a
+/// page of the list behind them.
+fn with_more() -> Shell {
+    let mut shell = open_with_two();
+    shell.contacts.more = Some(ContactsCursor::new(1));
+    shell
+}
+
 /// The own person, with the username not published.
 fn unpublished() -> Me {
     Me {
@@ -132,6 +142,7 @@ fn report(me: Me, rows: Vec<crate::port::chat::ContactLine>) -> StartReport {
         contacts: ContactPage {
             rows,
             unreadable: 0,
+            more: None,
         },
     }
 }

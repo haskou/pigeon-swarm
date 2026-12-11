@@ -23,7 +23,16 @@ fn report() -> StartReport {
         contacts: ContactPage {
             rows: vec![contact(1, "Ada")],
             unreadable: 0,
+            more: None,
         },
+    }
+}
+
+/// The effect that reads the list again from its first page, as many rows as
+/// `shell` shows.
+fn reload(shell: &Shell) -> ShellEffect {
+    ShellEffect::LoadContacts {
+        keep: shell.contacts.rows.len(),
     }
 }
 

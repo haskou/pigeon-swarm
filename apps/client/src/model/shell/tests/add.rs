@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The add flow: one test per row of its table, one per refusal.
 
-use super::{moved, refused, report};
+use super::{moved, refused, reload, report};
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, OwnCard, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
@@ -405,7 +405,8 @@ fn an_add_shows_the_number_and_reads_the_list_again() {
     for phase in [chosen(AddStep::Adding), card_read(AddStep::Adding)] {
         let mut shell = at(Way::Username, phase);
         let event = answer(PortAnswer::Added(Ok(added(6, "Ana"))));
-        assert_eq!(moved(&mut shell, event), ShellEffect::LoadContacts);
+        let effect = moved(&mut shell, event);
+        assert_eq!(effect, reload(&shell));
         assert!(shell.contacts.loading);
         assert_eq!(
             shell.add.map(|flow| flow.phase),
@@ -466,7 +467,8 @@ fn a_late_add_answer_after_close_reads_the_list_again() {
     let mut shell = at(Way::Username, chosen(AddStep::Adding));
     moved(&mut shell, user(UserEvent::CloseAddPressed));
     let event = answer(PortAnswer::Added(Ok(added(6, "Ana"))));
-    assert_eq!(moved(&mut shell, event), ShellEffect::LoadContacts);
+    let effect = moved(&mut shell, event);
+    assert_eq!(effect, reload(&shell));
     assert_eq!(shell.add, None);
     let late_fault = answer(PortAnswer::Added(Err(AddFault::Unreachable)));
     assert_eq!(refused(&mut shell, late_fault), Refusal::Unexpected);

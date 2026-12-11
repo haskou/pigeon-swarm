@@ -71,6 +71,8 @@ pub enum ShellControl {
     ChatDetails,
     /// "Show older messages" over the messages of a conversation.
     Older,
+    /// "Show more contacts" under the rows of the side column.
+    MoreContacts,
     /// "Try again" under the own message at a place of the history.
     Retry(HistoryPosition),
     /// "Try again" under the own message of a send that was not sent.
@@ -79,7 +81,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 23] = [
+    pub const FIXED: [Self; 24] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -103,6 +105,7 @@ impl ShellControl {
         Self::Delete,
         Self::ChatDetails,
         Self::Older,
+        Self::MoreContacts,
     ];
 
     /// The id of the form of the control; a row has a form of its own,
@@ -133,6 +136,7 @@ impl ShellControl {
             Self::Delete => Some("shell-delete"),
             Self::ChatDetails => Some("shell-chat-details"),
             Self::Older => Some("shell-older"),
+            Self::MoreContacts => Some("shell-more-contacts"),
             Self::OpenChat(_)
             | Self::Pick(_)
             | Self::CardCopied
@@ -232,6 +236,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::SendMessage => UserEvent::SendMessagePressed,
         ShellControl::ChatDetails => UserEvent::DetailsPressed,
         ShellControl::Older => UserEvent::OlderPressed,
+        ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
         ShellControl::Retry(at) => UserEvent::RetryPressed(at),
         ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
         // TODO(PS-1822): publish the username.

@@ -2,7 +2,7 @@
 //! The conversation: how it opens, how its pages fill it, what the runtime
 //! changes in it, and how it closes.
 
-use super::{moved, refused};
+use super::{moved, refused, reload};
 use crate::model::shell::{
     AddFlow, AddPhase, Check, Conversation, Details, Main, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
@@ -378,7 +378,7 @@ fn a_message_of_a_sender_the_list_does_not_hold_reads_the_list() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(7) }),
     );
-    assert_eq!(effect, ShellEffect::LoadContacts);
+    assert_eq!(effect, reload(&shell));
 }
 
 #[test]
@@ -481,6 +481,7 @@ fn a_list_without_the_contact_closes_its_chat() {
         ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
             rows: vec![contact(1, "Ada")],
             unreadable: 0,
+            more: None,
         }))),
     );
     assert_eq!(shell.main, Main::Home);

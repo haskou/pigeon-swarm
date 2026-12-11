@@ -24,7 +24,12 @@ pub async fn run(
         let answer = match effect {
             ShellEffect::None => return,
             ShellEffect::Start => PortAnswer::Started(backend.start().await),
-            ShellEffect::LoadContacts => PortAnswer::ContactsLoaded(backend.contacts().await),
+            ShellEffect::LoadContacts { keep } => {
+                PortAnswer::ContactsLoaded(backend.contacts(None, keep).await)
+            }
+            ShellEffect::LoadMoreContacts(cursor) => {
+                PortAnswer::MoreContactsLoaded(backend.contacts(Some(cursor), 0).await)
+            }
             ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
             ShellEffect::Search(typed) => PortAnswer::Searched(backend.search(&typed).await),
             ShellEffect::ReadCard(pasted) => PortAnswer::CardRead(backend.read_card(&pasted).await),

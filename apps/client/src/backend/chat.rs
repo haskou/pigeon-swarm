@@ -19,6 +19,7 @@ mod adding;
 mod calls;
 mod card_text;
 mod inbox;
+mod list;
 mod mapping;
 mod open;
 mod session;
@@ -38,9 +39,10 @@ use tokio::sync::oneshot;
 use super::sdk_first_run::{BackendStartError, Joined};
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend, ChatEvent,
-    ContactPage, Delivery, FindFault, Found, HistoryFault, HistoryPosition, HistorySlice,
-    ListFault, MessageText, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber,
-    SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
+    ContactPage, ContactsCursor, Delivery, FindFault, Found, HistoryFault, HistoryPosition,
+    HistorySlice, ListFault, MessageText, NumberFault, PasteFault, PastedCard, PortFuture,
+    SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust,
+    TypedNumber,
 };
 use thread::ChatCommand;
 
@@ -175,8 +177,15 @@ impl ChatBackend for SdkChatBackend {
         }))
     }
 
-    fn contacts(&self) -> PortFuture<Result<ContactPage, ListFault>> {
-        self.ask(ChatCommand::Contacts, Err(ListFault::Closed))
+    fn contacts(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ContactPage, ListFault>> {
+        self.ask(
+            |reply| ChatCommand::Contacts(after, at_least, reply),
+            Err(ListFault::Closed),
+        )
     }
 
     fn own_card(&self) -> PortFuture<Result<CardText, CardFault>> {

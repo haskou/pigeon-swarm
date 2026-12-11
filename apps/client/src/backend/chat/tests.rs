@@ -22,7 +22,10 @@ fn the_backend_cannot_be_printed_or_copied() {
 fn a_start_with_no_account_handed_over_is_not_open() {
     let (backend, _inbox) = super::start().expect("the runtime starts");
     assert_eq!(block_on(backend.start()), Err(StartFault::NotOpen));
-    assert_eq!(block_on(backend.contacts()), Err(ListFault::Unclassified));
+    assert_eq!(
+        block_on(backend.contacts(None, 0)),
+        Err(ListFault::Unclassified)
+    );
     backend.shut_down();
 }
 

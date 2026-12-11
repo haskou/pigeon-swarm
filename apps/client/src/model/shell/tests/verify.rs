@@ -2,7 +2,7 @@
 //! The details of a contact and the comparison of the safety number. A
 //! contact is verified only when the answer of the port says so.
 
-use super::{moved, refused, report};
+use super::{moved, refused, reload, report};
 use crate::model::shell::{
     AddFlow, AddPhase, Check, Details, Main, Number, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
@@ -103,6 +103,7 @@ fn a_list_without_the_contact_of_the_details_shows_the_home() {
     let page = ContactPage {
         rows: vec![contact(2, "Bruno")],
         unreadable: 0,
+        more: None,
     };
     moved(
         &mut shell,
@@ -220,7 +221,7 @@ fn the_trust_shown_after_a_comparison_is_the_one_the_answer_read_back() {
         details(Number::Shown(number()), Check::Checking),
     ] {
         let effect = moved(&mut shell, verified(Ok(Trust::Verified)));
-        assert_eq!(effect, ShellEffect::LoadContacts);
+        assert_eq!(effect, reload(&shell));
         assert_eq!(check_of(&shell), Check::Done);
         assert_eq!(
             shell.row(key(1)).map(|row| row.trust),
@@ -285,10 +286,8 @@ fn not_now_closes_the_form_and_does_nothing_while_it_compares() {
 #[test]
 fn a_late_comparison_reads_the_list_again_and_a_late_refusal_is_refused() {
     let mut shell = open();
-    assert_eq!(
-        moved(&mut shell, verified(Ok(Trust::Verified))),
-        ShellEffect::LoadContacts
-    );
+    let effect = moved(&mut shell, verified(Ok(Trust::Verified)));
+    assert_eq!(effect, reload(&shell));
     let mut shell = open();
     assert_eq!(
         refused(&mut shell, verified(Err(NumberFault::Mismatch))),

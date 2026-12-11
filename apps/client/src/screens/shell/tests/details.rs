@@ -158,7 +158,12 @@ fn verify_computes_the_number_and_the_library_compares_it() {
         key(1),
         TypedNumber::new("00000".to_owned())
     )));
-    assert!(run.chat.calls().contains(&ChatCall::Contacts));
+    assert!(
+        run.chat
+            .calls()
+            .iter()
+            .any(|call| matches!(call, ChatCall::Contacts(None, _)))
+    );
 }
 
 #[test]

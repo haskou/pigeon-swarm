@@ -393,39 +393,27 @@ fn squeezed(code: &str) -> String {
 }
 
 #[test]
-fn the_stored_contact_list_is_a_marker_until_the_library_reads_it() {
-    // The account library has no read of the stored contact list yet (PS-1815): no source
-    // names a page of it, and the read of the list carries the marker of that card.
+fn a_page_of_the_stored_contact_list_is_read_in_the_backend_and_nowhere_else() {
+    // A page of the library names the contacts of the person and has no `Debug` or `Clone`: the
+    // backend turns each row into a line of the client at once, so no model, screen or port
+    // type holds a page, a row or a cursor of the library.
     let sources = sources();
     for name in [
         "contact_list(",
         "ContactListPage",
         "ContactRow",
         "ContactTrustState",
-        "ContactListChanged",
+        "ContactListCursor",
     ] {
-        let found = offenders(&sources, |source| source.code.contains(name));
+        let found = offenders(&sources, |source| {
+            source.code.contains(name) && !source.path.starts_with("backend/chat/")
+        });
         assert!(found.is_empty(), "{name} is named in {found:?}");
     }
-    let calls = sources
-        .iter()
-        .find(|source| source.path == "backend/chat/calls.rs")
-        .unwrap_or_else(|| panic!("backend/chat/calls.rs is missing"));
-    assert!(
-        calls
-            .text
-            .contains("// TODO(PS-1815): the stored contact list"),
-        "the read of the contact list has no marker"
-    );
-    let side = sources
-        .iter()
-        .find(|source| source.path == "screens/shell/side.rs")
-        .unwrap_or_else(|| panic!("screens/shell/side.rs is missing"));
-    assert!(
-        side.text
-            .contains("// TODO(PS-1815): the contacts of earlier sessions."),
-        "the side column has no marker of the stored contact list"
-    );
+    let found = offenders(&sources, |source| {
+        source.code.contains("contact_list(") && source.path != "backend/chat/list.rs"
+    });
+    assert!(found.is_empty(), "the list is read in {found:?}");
 }
 
 #[test]

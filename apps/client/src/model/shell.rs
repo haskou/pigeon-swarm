@@ -18,10 +18,10 @@
 use std::collections::BTreeMap;
 
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage, Delivery,
-    FindFault, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, Me, MessageText,
-    NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef,
-    StartFault, StartReport, Trust, TypedNumber,
+    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage,
+    ContactsCursor, Delivery, FindFault, Found, HistoryFault, HistoryPosition, HistorySlice,
+    ListFault, Me, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
+    SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
 };
 
 pub mod add;
@@ -135,6 +135,8 @@ pub enum UserEvent {
     SendMessagePressed,
     /// "Show older messages".
     OlderPressed,
+    /// "Show more contacts" under the rows of the side column.
+    MoreContactsPressed,
     /// The composer form, with the text as typed.
     SendSubmitted(MessageText),
     /// "Try again" under the own message at this place.
@@ -174,8 +176,11 @@ pub enum UserEvent {
 pub enum PortAnswer {
     /// The answer of `start`.
     Started(Result<StartReport, StartFault>),
-    /// The answer of `contacts`.
+    /// The answer of `contacts` from the first page: the rows are replaced.
     ContactsLoaded(Result<ContactPage, ListFault>),
+    /// The answer of `contacts` after a cursor: the rows come after the rows
+    /// shown.
+    MoreContactsLoaded(Result<ContactPage, ListFault>),
     /// The answer of `own_card`.
     CardLoaded(Result<CardText, CardFault>),
     /// The answer of `search`.
@@ -237,8 +242,14 @@ pub enum ShellEffect {
     None,
     /// Open the account in the chat runtime: the port call `start`.
     Start,
-    /// Read the contacts again: the port call `contacts`.
-    LoadContacts,
+    /// Read the contacts again from the first page, as many rows as `keep`
+    /// when the list has so many: the port call `contacts`.
+    LoadContacts {
+        /// The rows shown now.
+        keep: usize,
+    },
+    /// Read the page of contacts after the cursor: the port call `contacts`.
+    LoadMoreContacts(ContactsCursor),
     /// Make the own contact card: the port call `own_card`.
     LoadCard,
     /// Search the name: the port call `search`.
@@ -369,6 +380,7 @@ impl Shell {
                 ShellEffect::None,
             )),
             UserEvent::ContactPressed(account) => details::open(self, account),
+            UserEvent::MoreContactsPressed => contacts::more(self),
             UserEvent::ChatPressed(account) => conversation::open(self, account),
             UserEvent::DetailsPressed => conversation::details(self),
             UserEvent::SendMessagePressed => conversation::send_message(self),
@@ -397,6 +409,7 @@ impl Shell {
         match answer {
             PortAnswer::Started(answer) => link::started(self, answer),
             PortAnswer::ContactsLoaded(answer) => Ok(contacts::loaded(self, answer)),
+            PortAnswer::MoreContactsLoaded(answer) => Ok(contacts::more_loaded(self, answer)),
             PortAnswer::CardLoaded(answer) => card::loaded(self, answer),
             PortAnswer::Searched(answer) => add::searched(self, answer),
             PortAnswer::CardRead(answer) => add::card_read(self, answer),
@@ -466,7 +479,8 @@ impl Shell {
             return (self, ShellEffect::None);
         }
         self.contacts.loading = true;
-        (self, ShellEffect::LoadContacts)
+        let keep = self.contacts.rows.len();
+        (self, ShellEffect::LoadContacts { keep })
     }
 }
 

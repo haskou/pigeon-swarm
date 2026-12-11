@@ -83,6 +83,12 @@ pub const PUBLISH_USERNAME: &str = "Publish my username";
 /// The side column when the contacts could not be read again. Not in the
 /// design.
 pub const CONTACTS_FAULT: &str = "Your contacts could not be read.";
+
+/// The link under the rows when the list has more contacts.
+pub const SHOW_MORE_CONTACTS: &str = "Show more contacts";
+
+/// In the place of the link while the next contacts are read.
+pub const LOADING_MORE_CONTACTS: &str = "Loading more contacts…";
 /// "Try again", after an open that failed.
 pub const TRY_AGAIN: &str = "Try again";
 
@@ -198,13 +204,6 @@ pub const PREVIEWS: NotBuilt = NotBuilt {
     what: "The last message and time of each chat",
 };
 
-/// The contacts of earlier sessions: the account library has no read of the
-/// stored contact list yet, so the list holds the contacts of this session.
-pub const STORED_CONTACTS: NotBuilt = NotBuilt {
-    card: todo_card!("PS-1815"),
-    what: "Contacts from earlier sessions",
-};
-
 /// Resetting a contact this device cannot read.
 pub const UNREADABLE_RESET: NotBuilt = NotBuilt {
     card: todo_card!("PS-1790"),
@@ -255,7 +254,7 @@ pub const BLOCK: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 15] = [
+pub const NOT_BUILT: [NotBuilt; 14] = [
     FULL_HANDLE,
     chat::HELD_ONLY,
     chat::DELIVERED,
@@ -268,7 +267,6 @@ pub const NOT_BUILT: [NotBuilt; 15] = [
     PUBLISH_FLOW,
     SETTINGS,
     PREVIEWS,
-    STORED_CONTACTS,
     UNREADABLE_RESET,
     REQUESTS,
 ];

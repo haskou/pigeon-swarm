@@ -4,10 +4,12 @@
 
 use std::collections::VecDeque;
 
-use super::{Run, held, open, open_with, open_with_two, report, unpublished};
+use super::{Run, held, open, open_with, open_with_two, report, unpublished, with_more};
 use crate::model::shell::strings as text;
 use crate::model::shell::{Link, Main, Shell};
-use crate::port::chat::{ChatEvent, LinkState, MessageText, StartFault};
+use crate::port::chat::{
+    ChatEvent, ContactPage, ContactsCursor, LinkState, MessageText, StartFault,
+};
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, me};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{ShellControl, row_form};
@@ -204,15 +206,52 @@ fn a_message_from_a_sender_the_list_does_not_hold_reads_the_list() {
         contacts: Ok(crate::port::chat::ContactPage {
             rows: vec![contact(5, "Eve")],
             unreadable: 0,
+            more: None,
         }),
         hold: true,
         ..held()
     };
     let mut run = Run::with(open(), script, Some(Tier::SystemLogin));
     run.page.redraw();
-    assert_eq!(
-        run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::Contacts, ChatCall::NextEvent]
+    let calls = run.chat.calls();
+    assert!(
+        matches!(
+            calls.as_slice(),
+            [
+                ChatCall::NextEvent,
+                ChatCall::Contacts(None, _),
+                ChatCall::NextEvent
+            ]
+        ),
+        "{calls:?}"
     );
     assert!(run.html().contains("<bdi>Eve</bdi>"), "{}", run.html());
+}
+
+#[test]
+fn show_more_contacts_reads_the_page_after_the_rows_and_shows_its_rows_below_them() {
+    let script = ChatScript {
+        contacts: Ok(ContactPage {
+            rows: vec![contact(3, "Chen")],
+            unreadable: 0,
+            more: None,
+        }),
+        ..held()
+    };
+    let mut run = Run::with(with_more(), script, Some(Tier::SystemLogin));
+    assert!(run.press(ShellControl::MoreContacts));
+    let cursor = ContactsCursor::new(1);
+    assert!(
+        run.chat
+            .calls()
+            .contains(&ChatCall::Contacts(Some(cursor), 0)),
+        "{:?}",
+        run.chat.calls()
+    );
+    let html = run.html();
+    let (ada, chen) = (html.find("<bdi>Ada</bdi>"), html.find("<bdi>Chen</bdi>"));
+    assert!(ada < chen && chen.is_some(), "{html}");
+    // The list ends with that page: no link is left.
+    assert!(!html.contains(text::SHOW_MORE_CONTACTS), "{html}");
+    assert_eq!(run.model().contacts.more, None);
 }

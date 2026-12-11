@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column.
 
-use super::{Main, Shell, ShellEffect};
-use crate::port::chat::{AccountKey, ContactLine, ContactPage, ListFault};
+use super::{Main, Refusal, Shell, ShellEffect, Step};
+use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
 /// The contacts the side column shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,7 +11,11 @@ pub struct Contacts {
     pub rows: Vec<ContactLine>,
     /// How many contacts the store holds that this device cannot read.
     pub unreadable: usize,
-    /// The list is read again.
+    /// Where the page after the rows starts; `None` when the list ends with
+    /// them.
+    pub more: Option<ContactsCursor>,
+    /// A read of the list runs: the first page again, or the page after the
+    /// rows.
     pub loading: bool,
     /// Something changed the list while a read ran: the answer of that read
     /// is dropped and the list is read once more.
@@ -27,6 +31,7 @@ impl Contacts {
         Self {
             rows: Vec::new(),
             unreadable: 0,
+            more: None,
             loading: false,
             again: false,
             fault: None,
@@ -38,6 +43,7 @@ impl Contacts {
         Self {
             rows: page.rows,
             unreadable: page.unreadable,
+            more: page.more,
             loading: false,
             again: false,
             fault: None,
@@ -45,7 +51,7 @@ impl Contacts {
     }
 }
 
-/// The answer of `contacts`: the rows are replaced, or the fault is kept and
+/// The answer of `contacts` from the first page: the rows are replaced, or the fault is kept and
 /// the rows stay. The answer of a read that something overtook is dropped,
 /// and the list is read again.
 pub(super) fn loaded(
@@ -61,7 +67,8 @@ pub(super) fn loaded(
             },
             ..shell.clone()
         };
-        return (next, ShellEffect::LoadContacts);
+        let keep = shell.contacts.rows.len();
+        return (next, ShellEffect::LoadContacts { keep });
     }
     let contacts = match answer {
         Ok(page) => Contacts::replaced(page),
@@ -88,6 +95,87 @@ pub(super) fn loaded(
         },
         ShellEffect::None,
     )
+}
+
+/// "Show more contacts": the page after the rows is read. Nothing is read
+/// while a read runs, or when the rows are the whole list.
+pub(super) fn more(shell: &Shell) -> Step {
+    let Some(cursor) = shell.contacts.more else {
+        return Err(Refusal::Unexpected);
+    };
+    if shell.contacts.loading {
+        return Err(Refusal::Busy);
+    }
+    let next = Shell {
+        contacts: Contacts {
+            loading: true,
+            ..shell.contacts.clone()
+        },
+        ..shell.clone()
+    };
+    Ok((next, ShellEffect::LoadMoreContacts(cursor)))
+}
+
+/// The answer of `contacts` after a cursor: its rows come after the rows
+/// shown. The answer of a read that something overtook is dropped, and the
+/// list is read again from its first page, as it is when the list changed
+/// since the page before.
+pub(super) fn more_loaded(
+    shell: &Shell,
+    answer: Result<ContactPage, ListFault>,
+) -> (Shell, ShellEffect) {
+    let answer = if shell.contacts.again {
+        Err(ListFault::Changed)
+    } else {
+        answer
+    };
+    match answer {
+        Ok(page) => {
+            let mut rows = shell.contacts.rows.clone();
+            // A row the shell shows already keeps its place.
+            rows.extend(
+                page.rows
+                    .into_iter()
+                    .filter(|line| !shell.holds(line.account)),
+            );
+            let next = Shell {
+                contacts: Contacts {
+                    rows,
+                    unreadable: page.unreadable,
+                    more: page.more,
+                    loading: false,
+                    again: false,
+                    fault: None,
+                },
+                ..shell.clone()
+            };
+            (next, ShellEffect::None)
+        }
+        Err(ListFault::Changed) => {
+            let next = Shell {
+                contacts: Contacts {
+                    loading: true,
+                    again: false,
+                    ..shell.contacts.clone()
+                },
+                ..shell.clone()
+            };
+            let keep = shell.contacts.rows.len();
+            (next, ShellEffect::LoadContacts { keep })
+        }
+        Err(fault) => {
+            let next = Shell {
+                contacts: Contacts {
+                    loading: false,
+                    again: false,
+                    fault: Some(fault),
+                    ..shell.contacts.clone()
+                },
+                ..shell.clone()
+            };
+            (next, ShellEffect::None)
+        }
+    }
 }
 
 /// A message from `from` came in. A sender the list does not hold reads the

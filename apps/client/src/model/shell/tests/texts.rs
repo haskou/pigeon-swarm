@@ -134,8 +134,8 @@ fn every_part_that_is_not_built_names_its_card() {
     assert_eq!(
         cards,
         [
-            "PS-1790", "PS-1791", "PS-1794", "PS-1796", "PS-1815", "PS-1822", "PS-1823", "PS-1824",
-            "PS-1824", "PS-1825", "PS-1826", "PS-1827", "PS-1837", "PS-1839", "PS-504"
+            "PS-1790", "PS-1791", "PS-1794", "PS-1796", "PS-1822", "PS-1823", "PS-1824", "PS-1824",
+            "PS-1825", "PS-1826", "PS-1827", "PS-1837", "PS-1839", "PS-504"
         ]
     );
     for part in NOT_BUILT {

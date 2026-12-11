@@ -18,12 +18,12 @@ use tokio::task::{LocalSet, spawn_local};
 use std::future::Future;
 
 use super::session::{ChatSession, Shared, SharedState};
-use super::{adding, calls, open, talk, trust};
+use super::{adding, list, open, talk, trust};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage, Delivery,
-    FindFault, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, MessageText,
-    NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef,
-    StartFault, StartReport, Trust, TypedNumber,
+    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage,
+    ContactsCursor, Delivery, FindFault, Found, HistoryFault, HistoryPosition, HistorySlice,
+    ListFault, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
+    SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
 };
 
 /// Where the answer of a call goes.
@@ -47,7 +47,11 @@ pub(super) enum ChatCommand {
     /// The port call `start`.
     Start(oneshot::Sender<Result<StartReport, StartFault>>),
     /// The port call `contacts`.
-    Contacts(oneshot::Sender<Result<ContactPage, ListFault>>),
+    Contacts(
+        Option<ContactsCursor>,
+        usize,
+        oneshot::Sender<Result<ContactPage, ListFault>>,
+    ),
     /// The port call `own_card`.
     OwnCard(Reply<Result<CardText, CardFault>>),
     /// The port call `search`.
@@ -86,7 +90,7 @@ impl ChatCommand {
         match self {
             Self::Adopt { handle, .. } => Some(handle),
             Self::Start(_)
-            | Self::Contacts(_)
+            | Self::Contacts(..)
             | Self::OwnCard(_)
             | Self::Search(..)
             | Self::AddFound(..)
@@ -158,8 +162,8 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
                 |state| async move { open::start(&state).await },
             );
         }
-        ChatCommand::Contacts(reply) => spawn(shared, reply, |state| async move {
-            calls::contacts(&state).await
+        ChatCommand::Contacts(after, at_least, reply) => spawn(shared, reply, |state| async move {
+            list::contacts(&state, after, at_least).await
         }),
         ChatCommand::OwnCard(reply) => spawn(shared, reply, |state| async move {
             adding::own_card(&state).await

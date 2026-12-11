@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contacts of a session: added or heard since the account was handed
+//! The contacts of a session: added or listed since the account was handed
 //! over, in the order they came, each once.
 
-use super::Held;
+use super::{Held, ListCursors};
 use crate::backend::chat::calls::Confirm;
-use crate::port::chat::AccountKey;
+use crate::port::chat::{AccountKey, ContactsCursor};
 
 fn key(byte: u8) -> AccountKey {
     AccountKey::new([byte; 32])
@@ -80,22 +80,27 @@ fn a_contact_that_proved_to_be_another_account_is_forgotten_and_not_tried_again(
 }
 
 #[test]
-fn a_sender_the_library_named_is_heard_after_the_contacts_that_came_before() {
-    let own = key(9);
-    let mut held = Held::default();
-    held.hold(key(1), 10);
-    assert!(held.hear(key(2), 20, own));
-    // A sender held already keeps its place.
-    assert!(!held.hear(key(1), 11, own));
-    assert_eq!(held.listed(), [(key(1), 10), (key(2), 20)]);
+fn a_cursor_the_ui_was_given_holds_until_a_read_gives_another() {
+    let mut cursors = ListCursors::default();
+    let first = cursors.keep(Some(10u8)).expect("a cursor");
+    assert_eq!(cursors.get(first), Some(10));
+    let second = cursors.keep(Some(20)).expect("a cursor");
+    assert_ne!(first, second);
+    // The cursor of the read before it is stale.
+    assert_eq!(cursors.get(first), None);
+    assert_eq!(cursors.get(second), Some(20));
 }
 
 #[test]
-fn a_message_of_an_own_device_holds_no_contact() {
-    // The library names the own account as the sender of a message of a
-    // linked device: it is never a contact.
-    let own = key(9);
-    let mut held = Held::default();
-    assert!(!held.hear(own, 90, own));
-    assert_eq!(held.listed(), []);
+fn a_list_that_ended_leaves_no_cursor_that_holds() {
+    let mut cursors = ListCursors::default();
+    let first = cursors.keep(Some(10u8)).expect("a cursor");
+    assert_eq!(cursors.keep(None), None);
+    assert_eq!(cursors.get(first), None);
+}
+
+#[test]
+fn a_cursor_nobody_gave_does_not_hold() {
+    let cursors: ListCursors<u8> = ListCursors::default();
+    assert_eq!(cursors.get(ContactsCursor::new(0)), None);
 }

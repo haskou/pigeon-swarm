@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 
 use super::handlers::{ShellControl, row_form};
 use super::{Desk, Fixed};
+use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::user_bar::{LinkTone, UserBar};
@@ -75,8 +76,18 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                         }
                     }
                 }
-                // TODO(PS-1815): the contacts of earlier sessions.
-                Unbuilt { part: text::STORED_CONTACTS }
+                if contacts.loading && contacts.more.is_some() {
+                    p { class: "side-more", "{text::LOADING_MORE_CONTACTS}" }
+                } else if contacts.more.is_some() {
+                    div { class: "side-more",
+                        Button {
+                            kind: ButtonKind::Link,
+                            label: text::SHOW_MORE_CONTACTS,
+                            form: ShellControl::MoreContacts.form(),
+                        }
+                        Fixed { control: ShellControl::MoreContacts }
+                    }
+                }
                 if contacts.unreadable > 0 {
                     p { class: "side-unreadable", "{text::unreadable(contacts.unreadable)}" }
                     // TODO(PS-1790): reset an unreadable contact.

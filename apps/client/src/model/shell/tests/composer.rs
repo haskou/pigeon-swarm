@@ -3,7 +3,7 @@
 //! refusals that ask for nothing, and the state under each own message.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, refused};
+use super::{moved, refused, reload};
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Details, Gate, Main, Number, Origin, PortAnswer, Refusal,
     RunSend, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -319,7 +319,7 @@ fn a_send_refused_as_paused_or_held_only_reads_the_list_again() {
         let mut shell = with_ada();
         moved(&mut shell, submit("hola"));
         let effect = answered(&mut shell, 1, "hola", Origin::Typed, Err(fault));
-        assert_eq!(effect, ShellEffect::LoadContacts, "{fault:?}");
+        assert_eq!(effect, reload(&shell), "{fault:?}");
         assert!(shell.contacts.loading);
     }
 }
@@ -625,6 +625,7 @@ fn a_new_list_keeps_the_open_chat_and_its_route() {
         ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
             rows: vec![held_only(1, "Ada")],
             unreadable: 0,
+            more: None,
         }))),
     );
     assert_eq!(conversation(&shell).with, key(1));

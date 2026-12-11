@@ -1152,6 +1152,7 @@ input {
 }
 
 .side-empty,
+.side-more,
 .side-unreadable,
 .side-fault {
   margin: 0;

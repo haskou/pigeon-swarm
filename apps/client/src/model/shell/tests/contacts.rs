@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column, and what the runtime says about senders.
 
-use super::{moved, report};
-use crate::model::shell::{Contacts, PortAnswer, Shell, ShellEffect, ShellEvent, UNNAMED_KEPT};
-use crate::port::chat::{ChatEvent, ContactPage, ListFault, MessageText};
+use super::{moved, refused, reload, report};
+use crate::model::shell::{
+    Contacts, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UNNAMED_KEPT, UserEvent,
+};
+use crate::port::chat::{ChatEvent, ContactPage, ContactsCursor, ListFault, MessageText};
 use crate::port::doubles::chat::{contact, key};
 
 fn open() -> Shell {
@@ -25,6 +27,7 @@ fn a_read_list_replaces_the_rows_and_its_count_of_unreadable_contacts() {
     let page = ContactPage {
         rows: vec![contact(2, "Bruno"), contact(3, "Chen")],
         unreadable: 2,
+        more: None,
     };
     assert_eq!(
         moved(&mut shell, loaded(Ok(page.clone()))),
@@ -35,6 +38,7 @@ fn a_read_list_replaces_the_rows_and_its_count_of_unreadable_contacts() {
         Contacts {
             rows: page.rows,
             unreadable: 2,
+            more: None,
             loading: false,
             again: false,
             fault: None,
@@ -69,7 +73,8 @@ fn a_message_from_a_sender_the_list_does_not_hold_reads_the_list_once() {
         from: key(9),
         text: MessageText::new("hi".to_owned()),
     });
-    assert_eq!(moved(&mut shell, event.clone()), ShellEffect::LoadContacts);
+    let effect = moved(&mut shell, event.clone());
+    assert_eq!(effect, reload(&shell));
     assert!(shell.contacts.loading);
     // A read runs: a second message asks for no second one.
     assert_eq!(moved(&mut shell, event), ShellEffect::None);
@@ -103,7 +108,8 @@ fn an_unnamed_message_is_kept_before_the_open_answered_too() {
 fn a_change_while_a_read_runs_drops_that_answer_and_reads_the_list_again() {
     let mut shell = open();
     let unknown = |byte| ShellEvent::Runtime(ChatEvent::Received { from: key(byte) });
-    assert_eq!(moved(&mut shell, unknown(8)), ShellEffect::LoadContacts);
+    let effect = moved(&mut shell, unknown(8));
+    assert_eq!(effect, reload(&shell));
     // A second sender the list does not hold, while that read runs: the read
     // may have started before it was added, so one more read is queued.
     assert_eq!(moved(&mut shell, unknown(9)), ShellEffect::None);
@@ -111,11 +117,10 @@ fn a_change_while_a_read_runs_drops_that_answer_and_reads_the_list_again() {
     let stale = ContactPage {
         rows: vec![contact(1, "Ada"), contact(8, "Hugo")],
         unreadable: 0,
+        more: None,
     };
-    assert_eq!(
-        moved(&mut shell, loaded(Ok(stale))),
-        ShellEffect::LoadContacts
-    );
+    let effect = moved(&mut shell, loaded(Ok(stale)));
+    assert_eq!(effect, reload(&shell));
     // The answer of the read that was overtaken changed nothing.
     assert_eq!(shell.contacts.rows, report().contacts.rows);
     assert!(shell.contacts.loading);
@@ -123,6 +128,7 @@ fn a_change_while_a_read_runs_drops_that_answer_and_reads_the_list_again() {
     let fresh = ContactPage {
         rows: vec![contact(1, "Ada"), contact(8, "Hugo"), contact(9, "Iris")],
         unreadable: 0,
+        more: None,
     };
     assert_eq!(
         moved(&mut shell, loaded(Ok(fresh.clone()))),
@@ -153,10 +159,197 @@ fn a_list_read_that_was_overtaken_never_closes_the_open_chat() {
     let stale = ContactPage {
         rows: vec![contact(1, "Ada")],
         unreadable: 0,
+        more: None,
     };
     moved(&mut shell, loaded(Ok(stale)));
     assert!(matches!(
         shell.main,
         crate::model::shell::Main::Conversation(ref chat) if chat.with == key(8)
+    ));
+}
+
+/// The shell with one page of contacts shown and a second one behind it.
+fn with_a_second_page() -> Shell {
+    let mut shell = open();
+    let first = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(2, "Bruno")],
+        unreadable: 0,
+        more: Some(ContactsCursor::new(4)),
+    };
+    moved(&mut shell, loaded(Ok(first)));
+    shell
+}
+
+fn more_loaded(answer: Result<ContactPage, ListFault>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::MoreContactsLoaded(answer))
+}
+
+fn more_pressed() -> ShellEvent {
+    ShellEvent::User(UserEvent::MoreContactsPressed)
+}
+
+#[test]
+fn the_first_page_keeps_the_cursor_of_the_next_one() {
+    let shell = with_a_second_page();
+    assert_eq!(shell.contacts.more, Some(ContactsCursor::new(4)));
+    assert_eq!(shell.contacts.rows.len(), 2);
+}
+
+#[test]
+fn show_more_reads_the_page_after_the_rows_and_one_read_runs_at_a_time() {
+    let mut shell = with_a_second_page();
+    assert_eq!(
+        moved(&mut shell, more_pressed()),
+        ShellEffect::LoadMoreContacts(ContactsCursor::new(4))
+    );
+    assert!(shell.contacts.loading);
+    assert_eq!(refused(&mut shell, more_pressed()), Refusal::Busy);
+}
+
+#[test]
+fn show_more_is_refused_when_the_rows_are_the_whole_list() {
+    let mut shell = open();
+    assert_eq!(refused(&mut shell, more_pressed()), Refusal::Unexpected);
+}
+
+#[test]
+fn the_next_page_comes_after_the_rows_and_brings_the_new_cursor_and_count() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    let second = ContactPage {
+        rows: vec![contact(3, "Chen")],
+        unreadable: 1,
+        more: None,
+    };
+    assert_eq!(
+        moved(&mut shell, more_loaded(Ok(second))),
+        ShellEffect::None
+    );
+    let names: Vec<_> = shell
+        .contacts
+        .rows
+        .iter()
+        .map(|row| row.name.text().to_owned())
+        .collect();
+    assert_eq!(names, ["Ada", "Bruno", "Chen"]);
+    assert_eq!(shell.contacts.more, None);
+    assert_eq!(shell.contacts.unreadable, 1);
+    assert!(!shell.contacts.loading);
+}
+
+#[test]
+fn a_contact_the_shell_shows_already_is_not_shown_twice() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    let second = ContactPage {
+        rows: vec![contact(2, "Bruno"), contact(3, "Chen")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(&mut shell, more_loaded(Ok(second)));
+    assert_eq!(shell.contacts.rows.len(), 3);
+}
+
+#[test]
+fn a_list_that_changed_since_the_page_before_is_read_again_from_the_first_page() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    let effect = moved(&mut shell, more_loaded(Err(ListFault::Changed)));
+    // The rows stay while the list is read again, as many as were shown.
+    assert_eq!(effect, ShellEffect::LoadContacts { keep: 2 });
+    assert_eq!(shell.contacts.rows.len(), 2);
+    assert!(shell.contacts.loading);
+    assert_eq!(shell.contacts.fault, None);
+    // The read from the first page replaces the rows and the cursor.
+    let fresh = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(2, "Bruno"), contact(5, "Eve")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(&mut shell, loaded(Ok(fresh.clone())));
+    assert_eq!(shell.contacts.rows, fresh.rows);
+    assert_eq!(shell.contacts.more, None);
+}
+
+#[test]
+fn a_page_that_could_not_be_read_keeps_the_rows_and_the_cursor_and_says_why() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    assert_eq!(
+        moved(&mut shell, more_loaded(Err(ListFault::Store))),
+        ShellEffect::None
+    );
+    assert_eq!(shell.contacts.rows.len(), 2);
+    assert_eq!(shell.contacts.more, Some(ContactsCursor::new(4)));
+    assert_eq!(shell.contacts.fault, Some(ListFault::Store));
+    assert!(!shell.contacts.loading);
+    // The press can be made again, and a page that is read clears the fault.
+    moved(&mut shell, more_pressed());
+    let second = ContactPage {
+        rows: vec![contact(3, "Chen")],
+        ..ContactPage::default()
+    };
+    moved(&mut shell, more_loaded(Ok(second)));
+    assert_eq!(shell.contacts.fault, None);
+}
+
+#[test]
+fn a_change_while_the_next_page_is_read_drops_that_page_and_reads_the_list_again() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    let unknown = ShellEvent::Runtime(ChatEvent::Received { from: key(9) });
+    assert_eq!(moved(&mut shell, unknown), ShellEffect::None);
+    assert!(shell.contacts.again);
+    let late = ContactPage {
+        rows: vec![contact(3, "Chen")],
+        unreadable: 0,
+        more: None,
+    };
+    let effect = moved(&mut shell, more_loaded(Ok(late)));
+    assert_eq!(effect, ShellEffect::LoadContacts { keep: 2 });
+    // The page that was overtaken added nothing.
+    assert_eq!(shell.contacts.rows.len(), 2);
+    assert!(!shell.contacts.again);
+    assert!(shell.contacts.loading);
+}
+
+#[test]
+fn a_list_read_again_asks_for_as_many_rows_as_the_person_has_scrolled_to() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    let second = ContactPage {
+        rows: vec![contact(3, "Chen"), contact(6, "Fay")],
+        unreadable: 0,
+        more: Some(ContactsCursor::new(5)),
+    };
+    moved(&mut shell, more_loaded(Ok(second)));
+    let event = ShellEvent::Runtime(ChatEvent::Received { from: key(9) });
+    assert_eq!(
+        moved(&mut shell, event),
+        ShellEffect::LoadContacts { keep: 4 }
+    );
+}
+
+#[test]
+fn a_conversation_with_a_contact_of_a_later_page_stays_open_when_the_list_is_read_again() {
+    let mut shell = with_a_second_page();
+    moved(&mut shell, more_pressed());
+    let second = ContactPage {
+        rows: vec![contact(3, "Chen")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(&mut shell, more_loaded(Ok(second)));
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(3))));
+    // A read that asked for the three rows shown comes back with all of them.
+    let fresh = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(2, "Bruno"), contact(3, "Chen")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(&mut shell, loaded(Ok(fresh)));
+    assert!(matches!(
+        shell.main,
+        crate::model::shell::Main::Conversation(ref chat) if chat.with == key(3)
     ));
 }

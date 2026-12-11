@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the chat port that read or change contacts: the contact list,
-//! and the confirm of the senders of a contact.
+//! The calls of the chat port that change contacts, and the name of a row: the
+//! confirm of the senders of a contact, and the names a row shows.
 //!
 //! The confirm is what turns a later message of a contact into a message with
 //! a sender: the library names a sender only when it fetched the device list
@@ -9,20 +9,16 @@
 //! the tick.
 //!
 //! The target of a confirm is the card the contact issued itself, when the
-//! person added it from a pasted card. The client builds no contact card, and
-//! the library makes no target of a held contact yet (PS-1837): a contact with
-//! no card it issued is not confirmed and its profile is not fetched (ruling
-//! G1).
-//!
-//! The account library has no read of the stored contact list yet (PS-1815):
-//! the list holds the contacts added or heard in this session, in memory, in
-//! the order they came.
+//! person added it from a pasted card in this session. The client builds no
+//! contact card, and the library makes no target of a held contact yet
+//! (PS-1837): a contact with no card it issued, one added by name or listed
+//! from an earlier session, is not confirmed and its profile is not fetched
+//! (ruling G1).
 
-use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles, lowercase_hex};
+use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles};
 
-use super::mapping::{list_fault, trust};
-use super::session::{SharedState, key_of, route_of};
-use crate::port::chat::{AccountHex, AccountKey, ContactLine, ContactName, ContactPage, ListFault};
+use super::session::{SharedState, key_of};
+use crate::port::chat::{AccountKey, ContactName};
 
 /// The handle and the node of the open account, or `None` before the first
 /// run handed it over.
@@ -35,62 +31,6 @@ pub(super) fn base(shared: &SharedState) -> Option<(Handle, String)> {
 /// The node roles of the one node of the account.
 pub(super) fn roles_of(node: &str) -> Option<NodeRoles> {
     NodeRoles::choose(&[node.to_owned()]).ok()
-}
-
-/// The port call `contacts`.
-pub(super) async fn contacts(shared: &SharedState) -> Result<ContactPage, ListFault> {
-    let (handle, _) = base(shared).ok_or(ListFault::Unclassified)?;
-    read_contacts(shared, &handle).await
-}
-
-/// The contacts of this session, in the order they came, each with the name
-/// it signed, the trust the library stores and its route.
-pub(super) async fn read_contacts(
-    shared: &SharedState,
-    handle: &Handle,
-) -> Result<ContactPage, ListFault> {
-    // TODO(PS-1815): the stored contact list; the account library has no read of it yet.
-    let held = shared
-        .borrow()
-        .session
-        .as_ref()
-        .map(|session| session.accounts.listed())
-        .ok_or(ListFault::Unclassified)?;
-    let mut rows = Vec::with_capacity(held.len());
-    for (key, account) in held {
-        rows.push(line_of(shared, handle, key, &account).await?);
-    }
-    // The count of unreadable contacts is one of the stored list.
-    Ok(ContactPage {
-        rows,
-        unreadable: 0,
-    })
-}
-
-/// The line of the contact `account`, whose key is `key`. A trust that
-/// cannot be read pauses sending; a closed account fails the list.
-async fn line_of(
-    shared: &SharedState,
-    handle: &Handle,
-    key: AccountKey,
-    account: &AccountId,
-) -> Result<ContactLine, ListFault> {
-    let read = match handle.contact_trust(account).await {
-        Ok(read) => Some(read),
-        Err(error) => match list_fault(&error) {
-            ListFault::Closed => return Err(ListFault::Closed),
-            ListFault::Store | ListFault::Unclassified => None,
-        },
-    };
-    let hex = lowercase_hex(account.as_bytes());
-    let name = name_of(shared, handle, key, account, &hex).await;
-    Ok(ContactLine {
-        account: key,
-        name,
-        hex: AccountHex::new(hex),
-        trust: trust(read),
-        route: route_of(shared, key),
-    })
 }
 
 /// The name the row of the contact `account` shows: see [`shown_name`]. The
@@ -116,7 +56,11 @@ pub(super) async fn name_of(
 
 /// The name a row shows: the name the contact signed, else the username it
 /// was found by, else its hex `hex`. An empty signed name is none.
-fn shown_name(signed: Option<&str>, username: Option<&ContactName>, hex: &str) -> ContactName {
+pub(super) fn shown_name(
+    signed: Option<&str>,
+    username: Option<&ContactName>,
+    hex: &str,
+) -> ContactName {
     match (signed.filter(|name| !name.is_empty()), username) {
         (Some(name), _) => ContactName::chosen(name.to_owned()),
         (None, Some(username)) => username.clone(),

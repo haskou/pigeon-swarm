@@ -232,16 +232,35 @@ pub struct ContactLine {
     pub route: Route,
 }
 
-/// The contacts of the side column. Until the account library reads the
-/// stored contact list (PS-1815), the rows are the contacts added or heard in
-/// this session, in the order they came, and the count is 0.
+/// Where the next page of the contact list starts. A read gives it and the
+/// next read hands it back; only the newest one holds. It names no contact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactsCursor(u64);
+
+impl ContactsCursor {
+    /// The cursor numbered `ticket`.
+    #[must_use]
+    pub const fn new(ticket: u64) -> Self {
+        Self(ticket)
+    }
+
+    /// The number of the cursor.
+    #[must_use]
+    pub const fn ticket(self) -> u64 {
+        self.0
+    }
+}
+
+/// A page of the stored contact list, in the order of the list.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContactPage {
-    /// The rows.
+    /// The rows of the page.
     pub rows: Vec<ContactLine>,
     /// How many contacts the store holds and this device cannot read: a count
-    /// of the stored list.
+    /// of the whole list.
     pub unreadable: usize,
+    /// Where the next page starts; `None` when the list ends with this page.
+    pub more: Option<ContactsCursor>,
 }
 
 /// What the runtime answers once the inbox is open.
@@ -516,6 +535,9 @@ pub enum StartFault {
 /// Why the contacts were not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListFault {
+    /// The list changed since the page before it: it is read again from its
+    /// first page.
+    Changed,
     /// The store could not be read.
     Store,
     /// The account is closed, or the runtime ended.
@@ -762,8 +784,16 @@ pub trait ChatBackend {
     /// caller only.
     fn next_event(&self) -> PortFuture<Option<ChatEvent>>;
 
-    /// Every contact the store can read.
-    fn contacts(&self) -> PortFuture<Result<ContactPage, ListFault>>;
+    /// A page of the contact list the store holds. With `after` set, the page
+    /// that starts at that cursor; a cursor that is not the newest one gives
+    /// [`ListFault::Changed`]. With `after` unset, the list from its first
+    /// row, as many rows as `at_least` asks for when the list has so many and
+    /// one page otherwise.
+    fn contacts(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ContactPage, ListFault>>;
 
     /// The own contact card as text, to copy and send to someone.
     fn own_card(&self) -> PortFuture<Result<CardText, CardFault>>;

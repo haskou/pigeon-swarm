@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The contact list of the chat port: pages of the stored list of the account
+//! library, turned into the rows of the side column.
+//!
+//! - The library sorts and pages the list; this module only asks for pages and
+//!   turns each row into a [`ContactLine`] at once. A page of the library names
+//!   the contacts of the person, so none is kept: only the cursor of the page
+//!   read last stays in the session, and the port hands out a ticket for it.
+//! - A cursor holds while the order of the list does. One that does not is
+//!   [`ListFault::Changed`], and the caller reads from the first page again.
+//! - A refresh asks for at least as many rows as the person has scrolled to, so
+//!   a conversation of a contact on a later page stays in its row.
+//! - A contact the library lists with changed keys gets its trust read, since
+//!   the list does not say whether it was verified, and that decides whether
+//!   sending is paused. A contact of the list can be written to only when this
+//!   session holds the card it issued itself (ruling G1).
+
+use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
+use pigeon_sdk::{ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex};
+
+use super::calls::{base, shown_name};
+use super::mapping::{list_fault, listed_trust, trust};
+use super::session::{SharedState, key_of, route_of};
+use crate::port::chat::{AccountHex, ContactLine, ContactPage, ContactsCursor, ListFault, Trust};
+
+/// How many times a first read starts again from the first page when the list
+/// changes under it, before it reports the list as unreadable.
+const RESTARTS: usize = 3;
+
+/// Rows read, the count of unreadable contacts of the list, and where the next
+/// page starts, as the cursor `C` of the page source says.
+struct Pages<C> {
+    rows: Vec<ContactLine>,
+    unreadable: usize,
+    next: Option<C>,
+}
+
+/// The port call `contacts`.
+pub(super) async fn contacts(
+    shared: &SharedState,
+    after: Option<ContactsCursor>,
+    at_least: usize,
+) -> Result<ContactPage, ListFault> {
+    let (handle, _) = base(shared).ok_or(ListFault::Unclassified)?;
+    read_contacts(shared, &handle, after, at_least).await
+}
+
+/// The page after `after`, or the list from its first page up to at least
+/// `at_least` rows.
+pub(super) async fn read_contacts(
+    shared: &SharedState,
+    handle: &Handle,
+    after: Option<ContactsCursor>,
+    at_least: usize,
+) -> Result<ContactPage, ListFault> {
+    let size = page_size(at_least);
+    let mut fetch = async |cursor| page_of(shared, handle, cursor, size).await;
+    let read = match after {
+        Some(ticket) => {
+            let cursor = held_cursor(shared, ticket).ok_or(ListFault::Changed)?;
+            walk(Some(cursor), 0, &mut fetch).await?
+        }
+        None => walk_from_start(at_least, &mut fetch).await?,
+    };
+    Ok(ContactPage {
+        rows: read.rows,
+        unreadable: read.unreadable,
+        more: keep_cursor(shared, read.next),
+    })
+}
+
+/// The pages from `cursor` on, until `at_least` rows are read or the list
+/// ends; always one page at least.
+async fn walk<C: Copy>(
+    mut cursor: Option<C>,
+    at_least: usize,
+    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C>, ListFault>,
+) -> Result<Pages<C>, ListFault> {
+    let mut rows = Vec::new();
+    loop {
+        let page = fetch(cursor).await?;
+        rows.extend(page.rows);
+        match page.next {
+            Some(next) if rows.len() < at_least => cursor = Some(next),
+            next => {
+                return Ok(Pages {
+                    rows,
+                    unreadable: page.unreadable,
+                    next,
+                });
+            }
+        }
+    }
+}
+
+/// [`walk`] from the first page, started again when the list changes under it.
+async fn walk_from_start<C: Copy>(
+    at_least: usize,
+    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C>, ListFault>,
+) -> Result<Pages<C>, ListFault> {
+    for _ in 0..RESTARTS {
+        match walk(None, at_least, &mut fetch).await {
+            Err(ListFault::Changed) => {}
+            answer => return answer,
+        }
+    }
+    Err(ListFault::Unclassified)
+}
+
+/// The page of the library at `cursor`, as lines.
+async fn page_of(
+    shared: &SharedState,
+    handle: &Handle,
+    cursor: Option<ContactListCursor>,
+    size: ContactListPageSize,
+) -> Result<Pages<ContactListCursor>, ListFault> {
+    let page = handle
+        .contact_list(cursor, size)
+        .await
+        .map_err(|error| list_fault(&error))?;
+    let unreadable = page.unreadable();
+    let next = page.next_cursor();
+    let mut rows = Vec::new();
+    for row in page.into_rows() {
+        rows.push(line_of(shared, handle, &row).await?);
+    }
+    Ok(Pages {
+        rows,
+        unreadable,
+        next,
+    })
+}
+
+/// The size of a page that reaches `at_least` rows in as few reads as the
+/// library allows: every read checks the whole list, whatever its size.
+fn page_size(at_least: usize) -> ContactListPageSize {
+    ContactListPageSize::new(
+        at_least.clamp(DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE),
+    )
+    .unwrap_or_default()
+}
+
+/// The line of a listed contact. The account is held under its key, so the
+/// calls that take the key find it. A closed account fails the list.
+async fn line_of(
+    shared: &SharedState,
+    handle: &Handle,
+    row: &ContactRow,
+) -> Result<ContactLine, ListFault> {
+    let account = row.account_id();
+    let key = key_of(&account);
+    let hex = lowercase_hex(account.as_bytes());
+    let shown = match listed_trust(row.trust()) {
+        Some(trust) => trust,
+        None => changed_trust(handle, &account).await?,
+    };
+    let signed = row.has_display_name().then(|| row.name());
+    let username = {
+        let mut state = shared.borrow_mut();
+        let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
+        session.accounts.hold(key, account);
+        session.usernames.get(&key).cloned()
+    };
+    Ok(ContactLine {
+        account: key,
+        name: shown_name(signed, username.as_ref(), &hex),
+        hex: AccountHex::new(hex),
+        trust: shown,
+        route: route_of(shared, key),
+    })
+}
+
+/// The trust of a contact whose keys changed, read for the contact. A trust
+/// that cannot be read pauses sending: the safe side.
+async fn changed_trust(
+    handle: &Handle,
+    account: &pigeon_sdk::AccountId,
+) -> Result<Trust, ListFault> {
+    match handle.contact_trust(account).await {
+        Ok(read) => Ok(trust(Some(read))),
+        Err(error) => match list_fault(&error) {
+            ListFault::Closed => Err(ListFault::Closed),
+            ListFault::Changed | ListFault::Store | ListFault::Unclassified => Ok(trust(None)),
+        },
+    }
+}
+
+/// Keeps `next`, where the next page starts, and gives the cursor the port
+/// hands out for it; `None` when the list ended.
+fn keep_cursor(shared: &SharedState, next: Option<ContactListCursor>) -> Option<ContactsCursor> {
+    let mut state = shared.borrow_mut();
+    let session = state.session.as_mut()?;
+    session.list_cursors.keep(next)
+}
+
+/// The cursor of the library behind the cursor `ticket`, when it is the newest.
+fn held_cursor(shared: &SharedState, ticket: ContactsCursor) -> Option<ContactListCursor> {
+    shared.borrow().session.as_ref()?.list_cursors.get(ticket)
+}
+
+#[cfg(test)]
+mod tests;

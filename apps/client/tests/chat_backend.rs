@@ -114,7 +114,7 @@ fn a_start_with_no_account_handed_over_is_not_open() {
     let backends = start(dir.path());
     assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
     assert_eq!(
-        block_on(backends.chat.contacts()),
+        block_on(backends.chat.contacts(None, 0)),
         Err(ListFault::Unclassified)
     );
     assert!(timed_drop(backends) < Duration::from_secs(10));
@@ -249,7 +249,7 @@ fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the
     // A second start keeps the inbox it has.
     assert!(block_on(backends.chat.start()).is_ok());
     assert_eq!(
-        block_on(backends.chat.contacts()).map(|page| page.rows.len()),
+        block_on(backends.chat.contacts(None, 0)).map(|page| page.rows.len()),
         Ok(0)
     );
 
@@ -311,7 +311,7 @@ fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat::Ad
 
 /// The trust the contact list of `backends` shows for `account`.
 fn listed_trust(backends: &Backends, account: AccountKey) -> Option<Trust> {
-    let page = block_on(backends.chat.contacts()).ok()?;
+    let page = block_on(backends.chat.contacts(None, 0)).ok()?;
     page.rows
         .iter()
         .find(|row| row.account == account)
@@ -436,7 +436,7 @@ fn add_by_card_fault(backends: &Backends, card: &str) -> AddFault {
 
 /// The route the contact list of `backends` shows for `account`.
 fn listed_route(backends: &Backends, account: AccountKey) -> Option<Route> {
-    let page = block_on(backends.chat.contacts()).ok()?;
+    let page = block_on(backends.chat.contacts(None, 0)).ok()?;
     page.rows
         .iter()
         .find(|row| row.account == account)
@@ -446,7 +446,7 @@ fn listed_route(backends: &Backends, account: AccountKey) -> Option<Route> {
 /// The rows the contact list of `backends` shows, in its order: each account
 /// with its route and its trust.
 fn listed(backends: &Backends) -> Vec<(AccountKey, Route, Trust)> {
-    match block_on(backends.chat.contacts()) {
+    match block_on(backends.chat.contacts(None, 0)) {
         Ok(page) => page
             .rows
             .iter()
@@ -458,7 +458,7 @@ fn listed(backends: &Backends) -> Vec<(AccountKey, Route, Trust)> {
 
 /// The name the contact list of `backends` shows for `account`.
 fn listed_name(backends: &Backends, account: AccountKey) -> Option<String> {
-    let page = block_on(backends.chat.contacts()).ok()?;
+    let page = block_on(backends.chat.contacts(None, 0)).ok()?;
     page.rows
         .iter()
         .find(|row| row.account == account)
@@ -483,33 +483,33 @@ fn add_by_name(backends: &Backends, name: &str) -> AccountKey {
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn the_list_holds_the_contacts_of_this_session_in_the_order_they_came() {
+fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     let node = node_address();
     let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
-    let (_dir_b, _bruno, bruno_name) = opened(&node, "Bruno Diaz");
+    let (_dir_b, bruno, bruno_name) = opened(&node, "Bruno Diaz");
     let (_dir_c, cy, _) = opened(&node, "Cy Young");
 
-    // The library has no read of the stored list yet (PS-1815): an open lists nothing.
     assert_eq!(listed(&ada), []);
     // Cy by the card he issued: confirmed, and a message can go to him.
     let cy_key = add_by_card(&ada, &card_of(&cy)).contact.account;
     // Bruno by name: held with no card he issued, so not confirmed and paused (PS-1837).
     let bruno_key = add_by_name(&ada, &bruno_name);
-    assert_eq!(
-        listed(&ada),
-        [
-            (cy_key, Route::PeerCard, Trust::NotVerified),
-            (bruno_key, Route::HeldOnly, Trust::NotVerified),
-        ]
-    );
+    let mut rows = listed(&ada);
+    rows.sort_by_key(|row| row.0.bytes().to_owned());
+    let mut expected = [
+        (cy_key, Route::PeerCard, Trust::NotVerified),
+        (bruno_key, Route::HeldOnly, Trust::NotVerified),
+    ];
+    expected.sort_by_key(|row| row.0.bytes().to_owned());
+    assert_eq!(rows, expected);
     // Bruno's profile is not fetched with no target (PS-1837): the row shows the
     // username Ada found him by, never his account in hex.
     assert_eq!(listed_name(&ada, bruno_key), Some(bruno_name.clone()));
     assert_eq!(listed_name(&ada, cy_key).as_deref(), Some("Cy Young"));
-    // Cy's card again: one row, in its place.
+    // Cy's card again: still one row for him.
     let _again = add_by_card(&ada, &card_of(&cy));
-    let order: Vec<AccountKey> = listed(&ada).iter().map(|row| row.0).collect();
-    assert_eq!(order, [cy_key, bruno_key]);
+    assert_eq!(listed(&ada).len(), 2);
+    drop(bruno);
 }
 
 /// Waits up to `wait` for the event that says a message of `from` was
@@ -699,11 +699,20 @@ fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history(
     };
     let name = report.me.name.as_ref().map(|name| name.text().to_owned());
     assert_eq!(name.as_deref(), Some("Ada Lovelace"));
-    // The library has no read of the stored list yet (PS-1815): the contact
-    // is added again by its card, and the history the profile kept is read.
-    assert_eq!(report.contacts.rows.len(), 0);
-    let bruno_again = add_by_card(&again, &bruno_card).contact.account;
-    assert_eq!(bruno_again, bruno_key);
+    // The list the profile kept shows the contact with the name it signed. It holds no card
+    // the contact issued in this run, so a message cannot go to it, and its history is read.
+    assert_eq!(report.contacts.unreadable, 0);
+    assert_eq!(report.contacts.more, None);
+    let reopened: Vec<_> = report
+        .contacts
+        .rows
+        .iter()
+        .map(|row| (row.account, row.name.text().to_owned(), row.route))
+        .collect();
+    assert_eq!(
+        reopened,
+        [(bruno_key, "Bruno Diaz".to_owned(), Route::HeldOnly)]
+    );
     assert_eq!(
         history(&again, bruno_key),
         [(Direction::Sent, planted.to_owned())]

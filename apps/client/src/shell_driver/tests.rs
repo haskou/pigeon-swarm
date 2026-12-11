@@ -9,8 +9,8 @@ use std::rc::Rc;
 use super::{pump, run};
 use crate::model::shell::{Outcome, PortAnswer, Refusal, ShellEffect, ShellEvent};
 use crate::port::chat::{
-    CardText, ChatBackend, ChatEvent, ContactPage, LinkState, ListFault, MessageText, PastedCard,
-    SearchText, StartFault, Trust, TypedNumber,
+    CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
+    MessageText, PastedCard, SearchText, StartFault, Trust, TypedNumber,
 };
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::{
@@ -78,18 +78,42 @@ fn load_contacts_calls_the_port_once() {
     let page = ContactPage {
         rows: vec![contact(4, "Dana")],
         unreadable: 1,
+        more: None,
     };
     double.rewrite(|script| script.contacts = Ok(page.clone()));
     let seen = RefCell::new(Vec::new());
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
-        ShellEffect::LoadContacts,
+        ShellEffect::LoadContacts { keep: 3 },
     ));
-    assert_eq!(double.calls(), [ChatCall::Contacts]);
+    assert_eq!(double.calls(), [ChatCall::Contacts(None, 3)]);
     assert_eq!(
         seen.into_inner(),
         [ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(page)))]
+    );
+}
+
+#[test]
+fn load_more_contacts_asks_for_the_page_after_its_cursor() {
+    let double = Rc::new(ChatDouble::opened());
+    let page = ContactPage {
+        rows: vec![contact(5, "Eve")],
+        unreadable: 0,
+        more: None,
+    };
+    double.rewrite(|script| script.contacts = Ok(page.clone()));
+    let seen = RefCell::new(Vec::new());
+    let cursor = ContactsCursor::new(3);
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        ShellEffect::LoadMoreContacts(cursor),
+    ));
+    assert_eq!(double.calls(), [ChatCall::Contacts(Some(cursor), 0)]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::MoreContactsLoaded(Ok(page)))]
     );
 }
 
@@ -99,7 +123,7 @@ fn a_chain_runs_until_the_model_has_nothing_left_to_do() {
     double.rewrite(|script| script.contacts = Err(ListFault::Store));
     let seen = RefCell::new(Vec::new());
     let answers = vec![
-        Outcome::Moved(ShellEffect::LoadContacts),
+        Outcome::Moved(ShellEffect::LoadContacts { keep: 0 }),
         Outcome::Moved(ShellEffect::None),
     ];
     block_on(run(
@@ -107,7 +131,10 @@ fn a_chain_runs_until_the_model_has_nothing_left_to_do() {
         port(&double),
         ShellEffect::Start,
     ));
-    assert_eq!(double.calls(), [ChatCall::Start, ChatCall::Contacts]);
+    assert_eq!(
+        double.calls(),
+        [ChatCall::Start, ChatCall::Contacts(None, 0)]
+    );
     assert_eq!(seen.borrow().len(), 2);
 }
 
@@ -164,13 +191,13 @@ fn an_event_that_asks_for_an_effect_has_it_performed_before_the_next_event() {
     ];
     double.rewrite(|script| script.events = events.into());
     let seen = RefCell::new(Vec::new());
-    let answers = vec![Outcome::Moved(ShellEffect::LoadContacts)];
+    let answers = vec![Outcome::Moved(ShellEffect::LoadContacts { keep: 1 })];
     block_on(pump(scripted(&seen, answers), port(&double)));
     assert_eq!(
         double.calls(),
         [
             ChatCall::NextEvent,
-            ChatCall::Contacts,
+            ChatCall::Contacts(None, 1),
             ChatCall::NextEvent,
             ChatCall::NextEvent
         ]

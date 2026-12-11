@@ -8,13 +8,13 @@ use std::io;
 use pigeon_sdk::handle::{PublicationState, TypedSafetyNumberError};
 use pigeon_sdk::profile::username::UsernameError;
 use pigeon_sdk::{
-    ContactTrust, HandleError,
+    ContactTrust, ContactTrustState, HandleError,
     error::{SdkError, TransportError, TrustError},
 };
 
 use super::{
-    InboxError, add_fault, card_fault, find_fault, findable, inbox_error, list_fault, number_fault,
-    start_fault, trust, trust_read, typed_number_fault,
+    InboxError, add_fault, card_fault, find_fault, findable, inbox_error, list_fault, listed_trust,
+    number_fault, start_fault, trust, trust_read, typed_number_fault,
 };
 use crate::port::chat::{
     AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, StartFault, Trust,
@@ -113,9 +113,30 @@ fn a_full_queue_and_an_unknown_receiver_have_their_own_step() {
 }
 
 #[test]
+fn a_list_that_changed_under_a_read_has_its_own_fault() {
+    assert_eq!(
+        list_fault(&HandleError::ContactListChanged),
+        ListFault::Changed
+    );
+}
+
+#[test]
+fn a_row_of_the_list_shows_its_state_and_a_changed_one_asks_for_a_read() {
+    assert_eq!(
+        listed_trust(ContactTrustState::Verified),
+        Some(Trust::Verified)
+    );
+    assert_eq!(
+        listed_trust(ContactTrustState::NotVerified),
+        Some(Trust::NotVerified)
+    );
+    // The list says only that the keys changed, not whether the contact was verified: that
+    // decides whether sending is paused, so it is read for the contact.
+    assert_eq!(listed_trust(ContactTrustState::KeysChanged), None);
+}
+
+#[test]
 fn a_listed_contact_takes_the_trust_the_library_read() {
-    // The list holds no row state of the library any more (PS-1815): the trust
-    // of a row is the read alone.
     assert_eq!(trust(Some(ContactTrust::default())), Trust::NotVerified);
     assert_eq!(
         trust(Some(ContactTrust::default())),

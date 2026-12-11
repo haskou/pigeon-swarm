@@ -11,13 +11,15 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use pigeon_sdk::profile::username::AccountHandle;
-use pigeon_sdk::{AccountId, ContactCard, Handle, MessageId, ReceiverId};
+use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle, MessageId, ReceiverId};
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use super::calls::Confirm;
-use crate::port::chat::{AccountKey, ChatEvent, ContactName, Delivery, Route, SendRef};
+use crate::port::chat::{
+    AccountKey, ChatEvent, ContactName, ContactsCursor, Delivery, Route, SendRef,
+};
 
 /// The state of the runtime, shared by its tasks on its one thread.
 pub(super) type SharedState = Rc<RefCell<Shared>>;
@@ -70,10 +72,11 @@ pub(super) struct ChatSession {
     pub(super) recheck_started: bool,
     /// The inbox loop and the tick run.
     pub(super) loop_running: bool,
-    /// The account of every contact of this session, by its key, in the order
-    /// they came: the UI hands back a key, never an account. It is the
-    /// contact list until the library reads the stored one (PS-1815).
+    /// The account of every contact the UI was shown or added, by its key:
+    /// the UI hands back a key, never an account. In memory only.
     pub(super) accounts: Held<AccountId>,
+    /// The start of the next page of the contact list.
+    pub(super) list_cursors: ListCursors<ContactListCursor>,
     /// Held by each read of the inbox. A step that must not be overtaken by a
     /// read (an add and the confirm that follows it, a send and the page read
     /// after it) holds it too.
@@ -130,6 +133,7 @@ impl ChatSession {
             recheck_started: false,
             loop_running: false,
             accounts: Held::default(),
+            list_cursors: ListCursors::default(),
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
@@ -144,7 +148,46 @@ impl ChatSession {
     }
 }
 
-/// The contacts of a session: added or heard since the account was handed
+/// The start of the next page of the contact list as the library gave it, with
+/// the cursor the UI was given for it. Only the page read last has one: a read
+/// after it makes the cursor of the read before it stale.
+pub(super) struct ListCursors<C> {
+    /// The cursor of the UI and the cursor of the library behind it.
+    newest: Option<(ContactsCursor, C)>,
+    /// The number of the next cursor the UI is given.
+    issued: u64,
+}
+
+impl<C> Default for ListCursors<C> {
+    fn default() -> Self {
+        Self {
+            newest: None,
+            issued: 0,
+        }
+    }
+}
+
+impl<C: Copy> ListCursors<C> {
+    /// Keeps `next`, the start of the next page, and gives the cursor the UI
+    /// hands back for it; `None` when the list ended.
+    pub(super) fn keep(&mut self, next: Option<C>) -> Option<ContactsCursor> {
+        self.newest = next.map(|library| {
+            let ticket = ContactsCursor::new(self.issued);
+            self.issued = self.issued.saturating_add(1);
+            (ticket, library)
+        });
+        self.newest.map(|(ticket, _)| ticket)
+    }
+
+    /// The cursor of the library behind `ticket`, when it is the newest.
+    pub(super) fn get(&self, ticket: ContactsCursor) -> Option<C> {
+        self.newest
+            .filter(|(newest, _)| *newest == ticket)
+            .map(|(_, library)| library)
+    }
+}
+
+/// The contacts of a session: added or listed since the account was handed
 /// over, in the order they came, each once, with the value kept for each (the
 /// account), and the ones whose senders could not be confirmed yet. In memory
 /// only: nothing of it is stored.
@@ -177,13 +220,6 @@ impl<A: Copy> Held<A> {
         self.values.insert(key, value);
         self.order.push(key);
         true
-    }
-
-    /// Holds the sender `key` of a message the library named, with `value`,
-    /// last in the order; `false` for a key held already and for `own`, the
-    /// own account, which the library names for a message of a linked device.
-    pub(super) fn hear(&mut self, key: AccountKey, value: A, own: AccountKey) -> bool {
-        key != own && self.hold(key, value)
     }
 
     /// The value held under `key`.

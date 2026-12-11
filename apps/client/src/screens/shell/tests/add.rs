@@ -129,7 +129,7 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
     assert!(run.press(ShellControl::AddConfirm));
     let calls = run.chat.calls();
     assert_eq!(calls[3], ChatCall::AddFound(key(5)));
-    assert_eq!(calls[4], ChatCall::Contacts);
+    assert!(matches!(calls[4], ChatCall::Contacts(None, _)), "{calls:?}");
     let html = run.html();
     assert!(
         html.contains("Your safety number with <bdi>Ana</bdi>"),

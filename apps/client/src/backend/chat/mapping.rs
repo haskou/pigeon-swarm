@@ -11,7 +11,7 @@ use pigeon_sdk::handle::{OutgoingTextError, PublicationState, TypedSafetyNumberE
 use pigeon_sdk::messenger::Delivery as Took;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
-    ContactTrust, DeliveryState, DroppedReason, FailedReason, HandleError,
+    ContactTrust, ContactTrustState, DeliveryState, DroppedReason, FailedReason, HandleError,
     error::{SdkError, TransportError, TrustError},
 };
 
@@ -40,8 +40,20 @@ pub(super) const fn start_fault(error: &HandleError) -> StartFault {
 pub(super) const fn list_fault(error: &HandleError) -> ListFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => ListFault::Closed,
+        HandleError::ContactListChanged => ListFault::Changed,
         HandleError::Sdk(SdkError::Store(_)) => ListFault::Store,
         _ => ListFault::Unclassified,
+    }
+}
+
+/// The trust a row of the contact list shows, or `None` for a contact whose
+/// keys changed: the list does not say whether it was verified, which decides
+/// whether sending is paused, so the trust of that contact is read for it.
+pub(super) const fn listed_trust(state: ContactTrustState) -> Option<Trust> {
+    match state {
+        ContactTrustState::Verified => Some(Trust::Verified),
+        ContactTrustState::NotVerified => Some(Trust::NotVerified),
+        ContactTrustState::KeysChanged => None,
     }
 }
 

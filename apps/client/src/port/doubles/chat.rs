@@ -14,9 +14,9 @@ use std::rc::Rc;
 
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend,
-    ChatEvent, ContactLine, ContactName, ContactPage, FindFault, Findable, Found, ListFault, Me,
-    NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber, SearchText, StartFault,
-    StartReport, Trust, TypedNumber,
+    ChatEvent, ContactLine, ContactName, ContactPage, ContactsCursor, FindFault, Findable, Found,
+    ListFault, Me, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber, SearchText,
+    StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
@@ -208,8 +208,8 @@ pub(crate) enum ChatCall {
     Start,
     /// `next_event`.
     NextEvent,
-    /// `contacts`.
-    Contacts,
+    /// `contacts`, with the cursor and the rows asked for.
+    Contacts(Option<ContactsCursor>, usize),
     /// `own_card`.
     OwnCard,
     /// `search`, with the name.
@@ -319,8 +319,12 @@ impl ChatBackend for ChatDouble {
         }
     }
 
-    fn contacts(&self) -> PortFuture<Result<ContactPage, ListFault>> {
-        self.record(ChatCall::Contacts);
+    fn contacts(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ContactPage, ListFault>> {
+        self.record(ChatCall::Contacts(after, at_least));
         let answer = self.script.borrow().contacts.clone();
         Box::pin(std::future::ready(answer))
     }

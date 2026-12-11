@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Run, held, open, open_with, open_with_two, unpublished};
+use super::{Run, held, open, open_with, open_with_two, unpublished, with_more};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
@@ -57,6 +57,7 @@ fn with_unnamed() -> Shell {
     shell
 }
 
+/// The shell with two contacts and a list that could not be read again.
 fn with_fault() -> Shell {
     let mut shell = open_with_two();
     shell.contacts.fault = Some(ListFault::Store);
@@ -78,6 +79,7 @@ fn every_state() -> Vec<(String, Shell)> {
         ),
         ("open, unnamed".to_owned(), with_unnamed()),
         ("open, list fault".to_owned(), with_fault()),
+        ("open, more contacts".to_owned(), with_more()),
     ];
     for fault in FAULTS {
         states.push((format!("failed {fault:?}"), failed(fault)));
@@ -246,14 +248,32 @@ fn contacts_this_device_cannot_read_are_counted_with_the_marker_of_their_reset()
 }
 
 #[test]
-fn the_side_column_marks_the_contacts_of_earlier_sessions_as_not_listed_yet() {
-    // The account library has no read of the stored contact list yet (PS-1815): the list
-    // holds the contacts of this session, and says so, with or without rows.
+fn a_list_that_ends_with_its_rows_offers_no_more_contacts() {
     for shell in [open(), open_with_two()] {
         let html = Run::at(shell).html();
-        assert!(cards(&html).contains("PS-1815"), "{html}");
-        assert!(html.contains(text::STORED_CONTACTS.what), "{html}");
+        assert!(!html.contains(text::SHOW_MORE_CONTACTS), "{html}");
+        assert!(!html.contains(text::LOADING_MORE_CONTACTS), "{html}");
     }
+}
+
+#[test]
+fn a_list_with_more_contacts_offers_to_show_them() {
+    let html = Run::at(with_more()).html();
+    assert!(
+        html.contains(&format!(">{}</button>", text::SHOW_MORE_CONTACTS)),
+        "{html}"
+    );
+    assert!(html.contains("shell-more-contacts"), "{html}");
+    assert!(!html.contains(text::LOADING_MORE_CONTACTS), "{html}");
+}
+
+#[test]
+fn while_the_next_contacts_are_read_the_link_gives_way_to_a_line_that_says_so() {
+    let mut shell = with_more();
+    shell.contacts.loading = true;
+    let html = Run::at(shell).html();
+    assert!(html.contains(text::LOADING_MORE_CONTACTS), "{html}");
+    assert!(!html.contains(text::SHOW_MORE_CONTACTS), "{html}");
 }
 
 #[test]
@@ -301,7 +321,7 @@ fn every_marker_of_a_state_names_the_card_of_its_part() {
     for (name, shell) in every_state() {
         let html = Run::at(shell.clone()).html();
         // "Share my invite" opens the add flow with the own card: no marker.
-        let mut expected = BTreeSet::from(["PS-1838", "PS-1827", "PS-1815"]);
+        let mut expected = BTreeSet::from(["PS-1838", "PS-1827"]);
         if !shell.contacts.rows.is_empty() {
             expected.insert("PS-1826");
         }

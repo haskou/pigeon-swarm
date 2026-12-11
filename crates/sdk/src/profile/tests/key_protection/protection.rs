@@ -29,7 +29,7 @@ fn key_file_bytes(path: &Path) -> Vec<u8> {
 }
 
 fn write_key_file(path: &Path, bytes: &[u8]) {
-    crate::test_files::write(sibling(path, KEY_FILE), bytes).unwrap();
+    pigeon_test_support::files::write(sibling(path, KEY_FILE), bytes).unwrap();
 }
 
 fn is_kind_mismatch(result: &Result<(), ProfileError>) -> bool {
@@ -114,7 +114,7 @@ fn an_edited_kind_byte_gives_a_claim_fails_the_unlock_and_yields_no_protection()
     write_key_file(&path, &bytes);
     let mut locator = std::fs::read(sibling(&path, T1_LOCATOR)).unwrap();
     locator[1] = 0x01;
-    crate::test_files::write(sibling(&path, ".locator-01"), &locator).unwrap();
+    pigeon_test_support::files::write(sibling(&path, ".locator-01"), &locator).unwrap();
 
     let UnlockHint::Claimed(claimed) = hint_of(&path).unwrap() else {
         panic!("the edited header still reads");

@@ -12,11 +12,12 @@ mod publication;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
+use crate::directory::NodeGate;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
-use pigeon_crypto::signature_gate::{Slot, VerificationGate};
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
 
@@ -67,7 +68,7 @@ struct KeyCache {
 pub struct SqliteIdentityDocStore {
     database: RecordDatabase,
     /// The node's one verification gate, shared by every record store.
-    gate: Arc<VerificationGate>,
+    gate: NodeGate,
     /// Who may bring a first document in through a client.
     admission: IdentityAdmission,
     /// Taken for an instant, never while the database is read or written.
@@ -89,7 +90,7 @@ impl SqliteIdentityDocStore {
     ///
     /// # Errors
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
-    pub fn open(path: &Path, gate: Arc<VerificationGate>) -> Result<Self, RecordStoreError> {
+    pub fn open(path: &Path, gate: NodeGate) -> Result<Self, RecordStoreError> {
         Self::open_with_admission(path, IdentityAdmission::Closed, gate)
     }
 
@@ -103,7 +104,7 @@ impl SqliteIdentityDocStore {
     pub fn open_with_admission(
         path: &Path,
         admission: IdentityAdmission,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             database: RecordDatabase::open(path)?,

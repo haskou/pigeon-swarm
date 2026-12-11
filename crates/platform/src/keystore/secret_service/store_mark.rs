@@ -17,10 +17,10 @@
 
 use std::collections::HashMap;
 
+use pigeon_secret_bus::Bus;
 use zbus::{OwnedObjectPath, Variant};
 
 use super::boot::BootTag;
-use super::bus::Bus;
 use super::classify::BusFailure;
 use super::locator::StoreTag;
 use super::mark_window::MarkReply;
@@ -159,7 +159,17 @@ async fn create_mark(bus: &Bus, tag: &StoreTag) -> Result<(), BusFailure> {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_secret_bus::{CALL_BOUND, OPERATION_DEADLINE};
+
     use super::*;
+
+    /// `prepare` reads at most every mark after the
+    /// handshake and the mark search, so the cap cannot drift from the deadline.
+    #[test]
+    fn the_mark_cap_fills_the_deadline_after_the_handshake_and_the_mark_search() {
+        let calls_of_prepare = u32::try_from(STORE_MARK_CAP + 2).expect("a small cap");
+        assert_eq!(CALL_BOUND * calls_of_prepare, OPERATION_DEADLINE);
+    }
 
     #[test]
     fn the_mark_counts_are_capped_before_any_mark_is_read() {

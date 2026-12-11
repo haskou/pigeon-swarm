@@ -57,4 +57,3 @@ pub fn ty_crypto_seed(_: Option<pigeon_crypto::seed::Seed>) {}
 pub fn crypto_seed_from_provisioning() { let _ = pigeon_crypto::seed::SeedSpelling::from_provisioning(b""); }
 pub fn crypto_seed_parse_typed() { let _ = pigeon_crypto::seed::SeedSpelling::parse_typed(""); }
 pub fn core_account_seed(account: &pigeon_core::account::Account) { let _ = account.seed(); }
-pub fn crypto_session_record_from_stored_bytes() { let _ = pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes(Vec::new()); }

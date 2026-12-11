@@ -19,6 +19,7 @@ use std::{fs, path::PathBuf};
 
 use pigeon_crypto::identity_records::device_list::DeviceStatus;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
+use pigeon_test_support::files;
 
 use super::{
     confirmation::{alices_devices, alices_list, held_list_bytes, send_through, serve_list},
@@ -27,8 +28,8 @@ use super::{
     *,
 };
 use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
+use crate::scripted::ScriptedNode;
 use crate::scripted::device_list_fetches;
-use crate::{scripted::ScriptedNode, test_files};
 
 mod mint_paths;
 mod receive_standing;
@@ -66,7 +67,7 @@ impl Party {
         } = self;
         drop(profile);
         for (path, bytes) in &copy.0 {
-            test_files::write(path, bytes).unwrap();
+            files::write(path, bytes).unwrap();
         }
         let profile = Profile::open_or_create(
             &directory.path().join("profile.db"),

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted member: it depends on every package of deps/, so the rule judges each of them.
+[package]
+name = "member"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+unrev-macro = { path = "../deps/unrev-macro" }
+reexp-proc = { path = "../deps/reexp-proc" }
+reviewed-macro = { path = "../deps/reviewed-macro" }
+hidden-macro = { path = "../deps/hidden-macro" }
+glob-proc = { path = "../deps/glob-proc" }
+outdir-macro = { path = "../deps/outdir-macro" }
+shapes = { path = "../deps/shapes" }
+undoc = { path = "../deps/undoc" }
+
+[dev-dependencies]
+dev-only = { path = "../deps/dev-only" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-only = { path = "../deps/wasm-only" }

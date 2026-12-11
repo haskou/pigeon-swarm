@@ -39,6 +39,13 @@
 //! version window with a floor of 0 or a floor above its newest version does
 //! not compile).
 //!
+//! `base_secret_*` try `Debug`, `Display` and `Serialize` on the heap block
+//! `Secret` of `pigeon-crypto-base`, which every secret type of this crate
+//! wraps; `pass/base_secret_is_nameable` is their control.
+//! `same_account_rule_outside_the_crate` implements the identity store's
+//! address rule `SameAccount` from another crate: the trait is sealed inside
+//! this crate, and its one implementer is the crate's address module.
+//!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and
 //! deserializable dummy type, and the public names of the secret types, must

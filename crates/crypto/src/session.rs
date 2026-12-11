@@ -111,7 +111,7 @@ pub struct Session {
     /// Whom this device started the session with (CB1 rule I1). Set by
     /// [`Session::initiate_to_device_with_registration_id`], by
     /// [`Session::start_new_state`] and by the linking initiator, and restored
-    /// by [`Session::import_record`] only for a record whose provenance is
+    /// by [`Session::import_stored`] only for a record whose provenance is
     /// send-ready. A copy of a held session carries it over. A responder
     /// session, or one imported from a record that is not send-ready, has none.
     initiation: Option<Initiation>,

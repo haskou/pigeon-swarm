@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::error::ProtectionCause;
-use crate::test_files;
+use pigeon_test_support::files;
 
 fn created(directory: &tempfile::TempDir, seed: &[u8]) -> Profile {
     Profile::open_or_create(&database_path(directory), PASSWORD.as_bytes(), seed).unwrap()
@@ -97,7 +97,7 @@ fn a_key_file_of_another_profile_gives_no_authorization_for_this_one() {
         Profile::open_or_create(&database_path(&other_directory), other_password, OTHER_SEED)
             .unwrap();
     }
-    test_files::copy(
+    files::copy(
         other_directory.path().join("profile.db.rootkey"),
         own_directory.path().join("profile.db.rootkey"),
     )

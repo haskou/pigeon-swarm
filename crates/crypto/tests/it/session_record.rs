@@ -11,9 +11,6 @@
 
 use crate::support;
 
-use std::cell::Cell;
-use std::collections::HashMap;
-
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
@@ -31,94 +28,20 @@ use pigeon_crypto::session::first_message::{
 };
 use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::provenance::SessionProvenance;
-use pigeon_crypto::session::record::{
-    ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordStore,
-    SessionStoreFailure,
-};
+use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::identity_records::NetworkId;
-use support::{Peer, SEED_V1, SEED_V2, SEED_V3, clock};
-use zeroize::Zeroizing;
-
-/// The sessions table: the rows of one device, keyed by device address (R1).
-#[derive(Default)]
-struct Table {
-    rows: HashMap<String, Vec<u8>>,
-    fail_reads: Cell<bool>,
-    fail_writes: bool,
-    reads: Cell<usize>,
-}
-
-impl SessionRecordStore for Table {
-    fn read_record(
-        &self,
-        address: &SessionRecordAddress,
-    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        self.reads.set(self.reads.get() + 1);
-        if self.fail_reads.get() {
-            return Err(SessionStoreFailure);
-        }
-        Ok(self
-            .rows
-            .get(address.as_str())
-            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone()))))
-    }
-
-    fn write_record(
-        &mut self,
-        address: &SessionRecordAddress,
-        record: &[u8],
-    ) -> Result<(), SessionStoreFailure> {
-        if self.fail_writes {
-            return Err(SessionStoreFailure);
-        }
-        self.rows
-            .insert(address.as_str().to_owned(), record.to_vec());
-        Ok(())
-    }
-}
-
-impl Table {
-    fn row_of(&self, device: &Peer) -> Vec<u8> {
-        self.rows[SessionRecordAddress::of(&device.contact)
-            .expect("address")
-            .as_str()]
-        .clone()
-    }
-
-    fn put_row_of(&mut self, device: &Peer, bytes: Vec<u8>) {
-        let address = SessionRecordAddress::of(&device.contact).expect("address");
-        self.rows.insert(address.as_str().to_owned(), bytes);
-    }
-
-    fn delete_row_of(&mut self, device: &Peer) {
-        let address = SessionRecordAddress::of(&device.contact).expect("address");
-        self.rows.remove(address.as_str());
-    }
-}
+use support::{Peer, SEED_V1, SEED_V2, SEED_V3, StoredRows, clock, import, import_row};
 
 /// `owner`'s sessions in `table`, as a lookup of a receive.
-fn stored<'a>(owner: &'a Peer, table: &'a Table) -> StoredSessions<'a> {
+fn stored<'a>(owner: &'a Peer, table: &'a StoredRows) -> StoredSessions<'a> {
     StoredSessions::new(
         &owner.identity,
         &owner.keys,
         owner.device_id,
         RegistrationId::generate(),
         table,
-        clock(),
-    )
-}
-
-/// `owner` imports the row of `peer` from bytes.
-fn import(owner: &Peer, peer: &Peer, bytes: &[u8]) -> Result<Session, SessionRecordError> {
-    Session::import_record(
-        &owner.identity,
-        &owner.keys,
-        owner.device_id,
-        RegistrationId::generate(),
-        &peer.peer(),
-        ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.to_vec())),
         clock(),
     )
 }
@@ -182,7 +105,7 @@ struct StoredExchange {
     bob: Peer,
     published: support::Published,
     at_alice: Session,
-    table: Table,
+    table: StoredRows,
 }
 
 fn stored_exchange() -> StoredExchange {
@@ -191,7 +114,7 @@ fn stored_exchange() -> StoredExchange {
     let published = bob.publish(false);
     let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
     let first = alice.seal_first(&mut at_alice, b"hello");
-    let mut table = Table::default();
+    let mut table = StoredRows::default();
     let mut bound = {
         let held = stored(&bob, &table);
         receive(&bob, &published.private, &alice, &held, &first).expect("binds")
@@ -212,7 +135,7 @@ fn stored_exchange() -> StoredExchange {
 fn a_grant_payload_is_refused_on_a_bound_not_confirmed_session() {
     let (alice, _, _, mut at_bob) = bound_exchange();
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
-    let mut table = Table::default();
+    let mut table = StoredRows::default();
     at_bob.commit_record(&mut table).expect("commits");
     let before = table.row_of(&alice);
 
@@ -402,7 +325,7 @@ fn a_session_started_here_still_binds_after_an_import() {
     let bob = Peer::of(SEED_V2, 2);
     let published = bob.publish(true);
     let mut started = alice.initiate_to(&bob, &published).expect("start");
-    let mut table = Table::default();
+    let mut table = StoredRows::default();
     started.commit_record(&mut table).expect("commits");
 
     let mut imported = import(&alice, &bob, &table.row_of(&bob)).expect("imports");
@@ -417,6 +340,55 @@ fn a_session_started_here_still_binds_after_an_import() {
     )
     .expect("the binding verifies");
     assert_eq!(&bound.plaintext[64..], b"hello after a restart");
+}
+
+#[test]
+fn a_device_with_no_row_imports_as_no_session() {
+    let scene = stored_exchange();
+
+    let read = import_row(&StoredRows::default(), &scene.bob, &scene.alice);
+
+    assert!(matches!(read, Ok(None)));
+}
+
+#[test]
+fn a_row_that_cannot_be_read_is_an_error_and_never_no_session() {
+    let scene = stored_exchange();
+    scene.table.fail_reads.set(true);
+
+    let read = import_row(&scene.table, &scene.bob, &scene.alice);
+
+    assert_eq!(read.err(), Some(SessionRecordError::StoreFailed));
+}
+
+#[test]
+fn a_row_the_import_refuses_is_no_session_and_a_good_row_is_one() {
+    let mut scene = stored_exchange();
+    let good = scene.table.row_of(&scene.alice);
+    assert!(matches!(
+        import_row(&scene.table, &scene.bob, &scene.alice),
+        Ok(Some(_))
+    ));
+
+    let mut tampered = good;
+    tampered[0] = 0xFF;
+    scene.table.put_row_of(&scene.alice, tampered);
+
+    assert!(matches!(
+        import_row(&scene.table, &scene.bob, &scene.alice),
+        Ok(None)
+    ));
+}
+
+#[test]
+fn one_import_reads_the_row_once() {
+    let scene = stored_exchange();
+    let reads_before = scene.table.reads.get();
+
+    let read = import_row(&scene.table, &scene.bob, &scene.alice);
+
+    assert!(matches!(read, Ok(Some(_))));
+    assert_eq!(scene.table.reads.get(), reads_before + 1);
 }
 
 #[test]
@@ -582,7 +554,7 @@ fn simultaneous_initiation_converges_on_one_two_way_session() {
     let (for_alice, for_bob) = (alice.publish(true), bob.publish(true));
     let mut alice_started = alice.initiate_to(&bob, &for_bob).expect("alice starts");
     let mut bob_started = bob.initiate_to(&alice, &for_alice).expect("bob starts");
-    let (mut table_alice, mut table_bob) = (Table::default(), Table::default());
+    let (mut table_alice, mut table_bob) = (StoredRows::default(), StoredRows::default());
     alice_started
         .commit_record(&mut table_alice)
         .expect("commits");
@@ -779,7 +751,7 @@ fn a_record_that_appears_after_the_open_is_not_overwritten() {
     let published = bob.publish(false);
     let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
     let first = alice.seal_first(&mut at_alice, b"hello");
-    let mut table = Table::default();
+    let mut table = StoredRows::default();
     let mut bound = {
         let held = stored(&bob, &table);
         receive(&bob, &published.private, &alice, &held, &first).expect("binds")
@@ -876,7 +848,7 @@ fn a_refused_stored_record_counts_as_no_record_and_the_commit_replaces_it() {
 fn no_stored_record_is_an_empty_answer() {
     let bob = Peer::of(SEED_V2, 2);
     let alice = Peer::of(SEED_V1, 1);
-    let table = Table::default();
+    let table = StoredRows::default();
     let held = stored(&bob, &table);
     assert!(
         held.held_session(&alice.peer())

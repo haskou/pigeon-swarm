@@ -70,7 +70,7 @@ fn a_committed_database_file_opens_and_reads_its_records() {
     let directory = tempfile::tempdir().unwrap();
     let copy = directory.path().join(DATABASE_FILE);
     create_new_private(&copy)
-        .and_then(|mut file| file.write_all(&read(DATABASE_FILE)))
+        .and_then(|file| file.into_file().write_all(&read(DATABASE_FILE)))
         .unwrap();
     let database = Database::open(&copy, &database_key).unwrap();
     for (name, value) in records() {
@@ -112,7 +112,7 @@ fn regenerate_the_frozen_database() {
         (DATABASE_KEY_FILE, wrapped_database.to_bytes().to_vec()),
     ] {
         create_new_private(&frozen_dir().join(name))
-            .and_then(|mut file| file.write_all(&bytes))
+            .and_then(|file| file.into_file().write_all(&bytes))
             .unwrap();
     }
 }

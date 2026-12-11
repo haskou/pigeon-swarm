@@ -1,0 +1,13 @@
+error[E0277]: the trait bound `pigeon_node_charter::NodeCharter: Default` is not satisfied
+  --> tests/ui/fail/node_charter_is_not_made_by_inference.rs:11:37
+   |
+11 |     let charter = made_by_inference(pigeon_crypto::random::node_challenge_nonce);
+   |                   ----------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `pigeon_node_charter::NodeCharter`
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+note: required by a bound in `made_by_inference`
+  --> tests/ui/fail/node_charter_is_not_made_by_inference.rs:6:31
+   |
+ 6 | fn made_by_inference<Charter: Default, Nonce>(_draw: fn(&Charter) -> Nonce) -> Charter {
+   |                               ^^^^^^^ required by this bound in `made_by_inference`

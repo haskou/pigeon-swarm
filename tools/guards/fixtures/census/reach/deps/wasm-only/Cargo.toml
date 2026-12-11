@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted dependency that only the wasm32 build of the member names.
+[package]
+name = "wasm-only"
+version = "1.0.0"
+edition = "2021"
+publish = false

@@ -232,9 +232,12 @@ fn null_dependencies_are_an_error() {
 #[test]
 fn dependency_kind_that_is_not_a_string_is_an_error() {
     let scratch = Scratch::new("badkind");
-    let metadata = proto_with(&scratch, |package| {
-        package["dependencies"] = json!([{"name": "pigeon-platform", "kind": 1}]);
-    });
+    let metadata = zeta_and_user(
+        &scratch,
+        json!({"test-support": []}),
+        json!([{"name": "pigeon-zeta", "kind": 1}]),
+        json!({}),
+    );
     assert!(is_wrong_type(&error(&metadata), "kind"));
 }
 
@@ -648,11 +651,9 @@ fn platform_and_store(
     workspace(scratch.root(), &[platform, store])
 }
 
-fn platform_dependency(kind: &Value, features: &[&str], uses_default_features: bool) -> Value {
-    json!({
-        "name": "pigeon-platform", "req": "*", "kind": kind,
-        "features": features, "uses_default_features": uses_default_features,
-    })
+/// A `cargo metadata` entry on the member `name`; the rule reads no `uses_default_features`.
+fn member_dependency(name: &str, kind: &Value, features: &[&str]) -> Value {
+    json!({"name": name, "req": "*", "kind": kind, "features": features})
 }
 
 #[test]
@@ -666,7 +667,11 @@ fn platform_test_support_is_reported_for_normal_and_build_but_not_dev() {
         let metadata = platform_and_store(
             &scratch,
             json!({"test-support": []}),
-            json!([platform_dependency(&kind, &["test-support"], false)]),
+            json!([member_dependency(
+                "pigeon-platform",
+                &kind,
+                &["test-support"]
+            )]),
             json!({}),
         );
         let found = violations(&metadata);
@@ -681,8 +686,8 @@ fn platform_features_that_enable_test_support_are_reported_transitively() {
         &scratch,
         json!({"test-support": [], "sim": ["test-support"], "deep": ["sim"], "other": []}),
         json!([
-            platform_dependency(&Value::Null, &["deep"], false),
-            platform_dependency(&json!("build"), &["other"], false),
+            member_dependency("pigeon-platform", &Value::Null, &["deep"]),
+            member_dependency("pigeon-platform", &json!("build"), &["other"]),
         ]),
         json!({}),
     );
@@ -695,16 +700,44 @@ fn platform_features_that_enable_test_support_are_reported_transitively() {
 }
 
 #[test]
-fn platform_default_feature_reaching_test_support_is_reported_unless_turned_off() {
+fn a_guarded_crate_whose_default_reaches_test_support_is_reported_on_itself() {
     let scratch = Scratch::new("tsDefault");
-    for (uses_default, reported) in [(true, true), (false, false)] {
+    for (platform_features, reported) in [
+        (json!({"test-support": []}), false),
+        (
+            json!({"test-support": [], "default": ["test-support"]}),
+            true,
+        ),
+        (
+            json!({"test-support": [], "sim": ["test-support"], "default": ["sim"]}),
+            true,
+        ),
+        (
+            json!({"test-support": [], "default": ["other"], "other": []}),
+            false,
+        ),
+    ] {
+        // The store has no entry that names the feature: only the crate's own `default` is red.
         let metadata = platform_and_store(
             &scratch,
-            json!({"test-support": [], "default": ["test-support"]}),
-            json!([platform_dependency(&Value::Null, &[], uses_default)]),
+            platform_features.clone(),
+            json!([member_dependency("pigeon-platform", &Value::Null, &[])]),
             json!({}),
         );
-        assert_eq!(violations(&metadata).len(), usize::from(reported));
+        let found = violations(&metadata);
+        assert_eq!(
+            found.len(),
+            usize::from(reported),
+            "{platform_features}: {found:?}"
+        );
+        if reported {
+            assert!(
+                found[0].starts_with(
+                    "[platform-test-support] pigeon-platform: Cargo.toml: its `default` feature enables `test-support`"
+                ),
+                "{found:?}"
+            );
+        }
     }
 }
 
@@ -718,7 +751,7 @@ fn platform_test_support_forwarded_by_a_feature_is_reported_for_every_spelling()
         let metadata = platform_and_store(
             &scratch,
             json!({"test-support": []}),
-            json!([platform_dependency(&Value::Null, &[], false)]),
+            json!([member_dependency("pigeon-platform", &Value::Null, &[])]),
             json!({"fast": [forward], "unrelated": ["pigeon-platform/other"]}),
         );
         let found = violations(&metadata);
@@ -737,13 +770,6 @@ fn platform_test_support_check_fails_loudly_on_malformed_entries() {
         json!({}),
     );
     assert!(is_missing(&error(&metadata), "features"));
-    let metadata = platform_and_store(
-        &scratch,
-        json!({"test-support": []}),
-        json!([{"name": "pigeon-platform", "req": "*", "features": []}]),
-        json!({}),
-    );
-    assert!(is_missing(&error(&metadata), "uses_default_features"));
     let metadata = platform_and_store(
         &scratch,
         json!({"test-support": "yes"}),
@@ -779,13 +805,6 @@ fn crypto_and_core(
     workspace(scratch.root(), &[crypto, core])
 }
 
-fn crypto_dependency(kind: &Value, features: &[&str], uses_default_features: bool) -> Value {
-    json!({
-        "name": "pigeon-crypto", "req": "*", "kind": kind,
-        "features": features, "uses_default_features": uses_default_features,
-    })
-}
-
 #[test]
 fn crypto_test_support_is_reported_for_normal_and_build_but_not_dev() {
     let scratch = Scratch::new("cryptoTsKinds");
@@ -797,7 +816,7 @@ fn crypto_test_support_is_reported_for_normal_and_build_but_not_dev() {
         let metadata = crypto_and_core(
             &scratch,
             json!({"test-support": []}),
-            json!([crypto_dependency(&kind, &["test-support"], false)]),
+            json!([member_dependency("pigeon-crypto", &kind, &["test-support"])]),
             json!({}),
         );
         let found = violations(&metadata);
@@ -811,7 +830,7 @@ fn crypto_test_support_is_reported_through_a_feature_and_a_forward() {
     let metadata = crypto_and_core(
         &scratch,
         json!({"test-support": [], "sim": ["test-support"]}),
-        json!([crypto_dependency(&Value::Null, &["sim"], false)]),
+        json!([member_dependency("pigeon-crypto", &Value::Null, &["sim"])]),
         json!({"fast": ["pigeon-crypto/test-support"]}),
     );
     let found = violations(&metadata);
@@ -850,8 +869,8 @@ fn both_guarded_crates_are_reported_independently() {
     // `pigeon-store` may depend on both guarded crates (ADR 0004).
     let mut store = lib_crate(scratch.root(), "pigeon-store", "//! ok\n");
     store["dependencies"] = json!([
-        platform_dependency(&Value::Null, &["test-support"], false),
-        crypto_dependency(&Value::Null, &["test-support"], false),
+        member_dependency("pigeon-platform", &Value::Null, &["test-support"]),
+        member_dependency("pigeon-crypto", &Value::Null, &["test-support"]),
     ]);
     store["features"] = json!({});
     let metadata = workspace(scratch.root(), &[platform, crypto, store]);
@@ -867,6 +886,59 @@ fn both_guarded_crates_are_reported_independently() {
         found
             .iter()
             .any(|line| line.starts_with("[crypto-test-support]")),
+        "{found:?}"
+    );
+}
+
+/// A pair of members, `pigeon-zeta` (features `zeta_features`) and `pigeon-user`
+/// (`dependencies`, `user_features`), neither named by any rule.
+fn zeta_and_user(
+    scratch: &Scratch,
+    zeta_features: Value,
+    dependencies: Value,
+    user_features: Value,
+) -> Value {
+    let mut zeta = lib_crate(scratch.root(), "pigeon-zeta", "//! ok\n");
+    zeta["features"] = zeta_features;
+    let mut user = lib_crate(scratch.root(), "pigeon-user", "//! ok\n");
+    user["dependencies"] = dependencies;
+    user["features"] = user_features;
+    workspace(scratch.root(), &[zeta, user])
+}
+
+#[test]
+fn a_crate_without_the_feature_is_not_guarded() {
+    let scratch = Scratch::new("tsNoFeature");
+    let metadata = zeta_and_user(
+        &scratch,
+        json!({"other": []}),
+        json!([member_dependency("pigeon-zeta", &Value::Null, &["other"])]),
+        json!({"fast": ["pigeon-zeta/other"]}),
+    );
+    assert_eq!(violations(&metadata), Vec::<String>::new());
+}
+
+#[test]
+fn a_feature_that_enables_a_guarded_crates_test_support_is_still_reported() {
+    let scratch = Scratch::new("tsChainEnabler");
+    // `pigeon-user` forwards from its own `test-support`, which passes; a normal entry that
+    // turns `test-support` of `pigeon-user` on is the one that is reported.
+    let mut zeta = lib_crate(scratch.root(), "pigeon-zeta", "//! ok\n");
+    zeta["features"] = json!({"test-support": []});
+    let mut user = lib_crate(scratch.root(), "pigeon-user", "//! ok\n");
+    user["dependencies"] = json!([member_dependency("pigeon-zeta", &Value::Null, &[])]);
+    user["features"] = json!({"test-support": ["pigeon-zeta/test-support"]});
+    let mut app = lib_crate(scratch.root(), "pigeon-app", "//! ok\n");
+    app["dependencies"] = json!([{
+        "name": "pigeon-user", "req": "*", "kind": Value::Null,
+        "features": ["test-support"], "uses_default_features": false,
+    }]);
+    app["features"] = json!({});
+    let metadata = workspace(scratch.root(), &[zeta, user, app]);
+    let found = violations(&metadata);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("[user-test-support] pigeon-app:"),
         "{found:?}"
     );
 }

@@ -35,7 +35,8 @@ forward_file_system!(FailingPromotion);
 /// the bytes of the key file.
 fn profile_before_the_promotion(database: &Path) -> Vec<u8> {
     create(database, &key_file(0x20), None).unwrap();
-    crate::test_files::write(sibling(database, ".creating"), b"the built database").unwrap();
+    pigeon_test_support::files::write(sibling(database, ".creating"), b"the built database")
+        .unwrap();
     std::fs::read(key_file_path(database)).unwrap()
 }
 

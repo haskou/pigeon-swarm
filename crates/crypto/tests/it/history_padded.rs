@@ -5,7 +5,8 @@
 //! The construction half is the type: `PaddedPlaintext` holds an uninhabited
 //! field in every non-test build (`src/history/padded.rs`), so no cargo feature
 //! can switch a constructor on. What stays here is the manifest rule that no
-//! feature forwards to another crate.
+//! feature forwards to another crate except `test-support` to the same feature
+//! of `pigeon-crypto-base`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup is a test
@@ -18,8 +19,14 @@ const CARGO_MANIFEST: &str = include_str!("../../Cargo.toml");
 /// no `default` feature):
 ///
 /// - `lint-negative-controls` only compiles examples that must not build clean;
-/// - `test-support` only adds the identity fixture constructor.
+/// - `test-support` only adds the identity fixture constructor and turns on the
+///   operation counts of `pigeon-crypto-base`.
 const ALLOWED_FEATURES: [&str; 2] = ["lint-negative-controls", "test-support"];
+
+/// The one entry `test-support` may hold: the same feature of the base crate,
+/// whose gated items `tools/dev/product-artifact-check.sh` scans
+/// (`PAC_SYNC_DIRS` names `crates/crypto-base/src`).
+const TEST_SUPPORT_FORWARD: &str = "pigeon-crypto-base/test-support";
 
 /// What the feature `name` of a manifest switches on: the strings of its list,
 /// or `None` when the manifest has no such feature or its value is not a list
@@ -36,9 +43,10 @@ fn feature_value(manifest: &str, name: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-/// `true` when `test-support` exists and is `test-support = []`.
-fn test_support_is_a_bare_flag(manifest: &str) -> bool {
-    feature_value(manifest, "test-support").is_some_and(|value| value.is_empty())
+/// `true` when `test-support` exists and forwards to exactly
+/// [`TEST_SUPPORT_FORWARD`] and to nothing else.
+fn test_support_forwards_only_to_the_base(manifest: &str) -> bool {
+    feature_value(manifest, "test-support").is_some_and(|value| value == [TEST_SUPPORT_FORWARD])
 }
 
 #[test]
@@ -51,38 +59,55 @@ fn no_cargo_feature_can_switch_a_constructor_on() {
         .unwrap_or_default();
     assert_eq!(features, ALLOWED_FEATURES);
     // The name is not enough: `test-support = ["x/test-support"]` would switch
-    // code on in another crate.
+    // code on in another crate whose gated items no scan reads.
     assert!(
-        test_support_is_a_bare_flag(CARGO_MANIFEST),
-        "`test-support` must be `test-support = []`, got {:?}",
+        test_support_forwards_only_to_the_base(CARGO_MANIFEST),
+        "`test-support` must be `test-support = [\"{TEST_SUPPORT_FORWARD}\"]`, got {:?}",
         feature_value(CARGO_MANIFEST, "test-support")
     );
 }
 
-// `test-support` is a bare flag. A forward such as
-// `test-support = ["argon2/alloc"]` would turn on code in another crate, which
-// the marker names of `tools/dev/product-artifact-check.sh` do not cover.
+// `test-support` forwards only to the base crate. Any other forward, such as
+// `test-support = ["argon2/alloc"]`, would turn on code in a crate that the
+// marker names of `tools/dev/product-artifact-check.sh` do not cover.
 
 #[test]
-fn the_bare_flag_check_fires_on_a_forwarding_feature() {
+fn the_forward_check_fires_on_any_other_forward() {
     let forwards = "[features]\ntest-support = [\"argon2/alloc\"]\n";
-    assert!(!test_support_is_a_bare_flag(forwards));
+    assert!(!test_support_forwards_only_to_the_base(forwards));
     let implies = "[features]\ntest-support = [\"other\"]\nother = []\n";
-    assert!(!test_support_is_a_bare_flag(implies));
+    assert!(!test_support_forwards_only_to_the_base(implies));
 }
 
 #[test]
-fn the_bare_flag_check_fires_when_the_feature_is_missing_or_not_a_list() {
-    assert!(!test_support_is_a_bare_flag("[features]\nother = []\n"));
-    assert!(!test_support_is_a_bare_flag("[package]\nname = \"x\"\n"));
-    assert!(!test_support_is_a_bare_flag(
+fn the_forward_check_fires_on_a_bare_flag_or_a_second_entry() {
+    assert!(!test_support_forwards_only_to_the_base(
+        "[features]\ntest-support = []\n"
+    ));
+    let second =
+        "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"argon2/alloc\"]\n";
+    assert!(!test_support_forwards_only_to_the_base(second));
+    let reversed =
+        "[features]\ntest-support = [\"argon2/alloc\", \"pigeon-crypto-base/test-support\"]\n";
+    assert!(!test_support_forwards_only_to_the_base(reversed));
+}
+
+#[test]
+fn the_forward_check_fires_when_the_feature_is_missing_or_not_a_list() {
+    assert!(!test_support_forwards_only_to_the_base(
+        "[features]\nother = []\n"
+    ));
+    assert!(!test_support_forwards_only_to_the_base(
+        "[package]\nname = \"x\"\n"
+    ));
+    assert!(!test_support_forwards_only_to_the_base(
         "[features]\ntest-support = true\n"
     ));
 }
 
 #[test]
-fn the_bare_flag_check_accepts_an_empty_list() {
-    assert!(test_support_is_a_bare_flag(
-        "[features]\ntest-support = []\n"
+fn the_forward_check_accepts_the_one_forward() {
+    assert!(test_support_forwards_only_to_the_base(
+        "[features]\ntest-support = [\"pigeon-crypto-base/test-support\"]\n"
     ));
 }

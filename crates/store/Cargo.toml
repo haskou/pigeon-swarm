@@ -24,15 +24,10 @@ pigeon-platform = { workspace = true }
 # decode of a stored `IdentityDoc` that lists the contacts' accounts (ADR 0004
 # edge `pigeon-store` -> `pigeon-proto`).
 pigeon-proto = { workspace = true }
-# SQLCipher, built from the bundled sources with a vendored OpenSSL, so the
-# `./dev` image needs no system library (SQLCipher 4.20.0 community on SQLite
-# 3.54.1 from `sqlcipher-src`). The workspace entry adds `bundled`; the
-# SQLCipher feature wins in `libsqlite3-sys` (ADR 0006 section 2.3), and the
-# tests pin that with a non-empty `cipher_version`. `limits` gives
-# `Connection::set_limit`: every connection sets `SQLITE_LIMIT_ATTACHED` to 0
-# before any SQL, so no SQL text attaches or vacuums into a file (spec section
-# 3.15.7); it adds no native code.
-rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl", "limits"] }
+# The SQLCipher backend: the one backend of the record backend trait (ADR 0028
+# section 2.1). It holds the SQLite driver, its openers and its statements; this
+# crate names no SQLite item and has no `rusqlite` edge of any kind.
+pigeon-sqlcipher = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 
@@ -48,8 +43,27 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
 # under `[dependencies]` (`tools/guards` rule `platform-test-support`).
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The planting hooks of the backend (`SqlCipherBackend::execute_for_a_test` and the others of
+# its `test-support` feature), for the tests that plant pages and rows below the store; never
+# under `[dependencies]`.
+pigeon-sqlcipher = { workspace = true, features = ["test-support"] }
+# The file and process helpers of the tests: a dev-only edge (ADR 0004 section 9), never under
+# `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
 # The property test of the codec of the rotation schedule over the rules of core.
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
 # The compile-fail probes of the verdicts the store applies (`tests/verdict_ui.rs`).
 trybuild = { workspace = true }
+# The crate itself with `test-support`: the integration binaries in `tests/` link the library
+# without `cfg(test)`, so this self dev-dependency compiles `plant_row_for_a_test` into them.
+# Cargo resolves it to this package; a product build never activates dev-dependencies. A
+# dev-only edge (ADR 0004 section 9, `tools/guards` rule `direction`).
+pigeon-store = { path = ".", features = ["test-support"] }
+
+[features]
+# Exposes `sessions::plant_row_for_a_test`, which stores a session row with no check of its
+# bytes. Enable it from `[dev-dependencies]` or a test command line only; `tools/guards`
+# reports a product edge that enables it (`store-test-support`) and
+# `tools/dev/product-artifact-check.sh` looks for the function in the product binaries.
+test-support = []

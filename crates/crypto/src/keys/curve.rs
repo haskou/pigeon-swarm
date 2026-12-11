@@ -10,12 +10,12 @@
 //! under two names).
 
 use libsignal_protocol::{KeyPair, PrivateKey, PublicKey};
+use pigeon_crypto_base::secret::Secret;
 use subtle::ConstantTimeEq as _;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::error::{CryptoError, IdentityKeyError};
 use crate::random::AbortingRng;
-use crate::secret::Secret;
 
 /// Serialized length of a curve public key: type byte plus 32-byte X25519 `u`.
 pub(crate) const PUBLIC_KEY_LEN: usize = 33;

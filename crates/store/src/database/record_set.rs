@@ -96,8 +96,4 @@ fn follows(name: &[u8], previous: Option<&[u8]>) -> bool {
 }
 
 #[cfg(test)]
-mod free_page_tests;
-#[cfg(test)]
-mod order_tests;
-#[cfg(test)]
 mod tests;

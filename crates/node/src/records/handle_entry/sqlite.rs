@@ -7,9 +7,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::directory::NodeGate;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::handle::index_key::IndexKind;
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::directory::handle_limits::{HANDLE_INDEX_KEY_BYTES, HANDLES_PER_RESPONSE};
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 use rusqlite::{Transaction, TransactionBehavior};
@@ -41,7 +41,7 @@ const fn is_full_until_purged(outcome: &HandlePublishOutcome) -> bool {
 pub struct SqliteHandleStore {
     database: RecordDatabase,
     /// The node's one verification gate, shared by every record store.
-    gate: Arc<VerificationGate>,
+    gate: NodeGate,
     /// Who may bring a new identity in; an account that the node does not know
     /// is an identity that enters through a handle record.
     pub(super) admission: IdentityAdmission,
@@ -69,7 +69,7 @@ impl SqliteHandleStore {
         path: &Path,
         admission: IdentityAdmission,
         setup: HandleStoreSetup,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             database: RecordDatabase::open(path)?,

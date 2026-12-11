@@ -52,23 +52,24 @@
 //!   the marker of the member configuration of `crates/new-device`, the clock rows apart (the
 //!   test `the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row` holds them: the sdk
 //!   rows without the start row, a row removed and a row added each failing), the `std`
-//!   file-system and process surface, `pigeon_crypto::seed::Seed` (the seed stays in the sdk) and
-//!   `ExportedSessionRecord::from_stored_bytes` (stored bytes get no send-ready provenance) the
+//!   file-system and process surface and `pigeon_crypto::seed::Seed` (the seed stays in the sdk) the
 //!   crate may never name, read verbatim, against the fixture member `new-device`. The rows and
 //!   `new-device-planted.txt` must be the same set (a deleted row fails), and each row is reported
 //!   exactly once; the suppression table has no row for the crate, so no `expect` of a disallowed
 //!   item can excuse a use there.
-//! - `every_platform_file_row_fires_exactly_once_on_its_planted_use` and
-//!   `every_store_file_row_fires_exactly_once_on_its_planted_use` (spec section 3.15.7):
-//!   the `durability barrier file bans` block of the member configuration of `crates/platform` and of
-//!   `crates/store` (the file mutators that only the durability barrier of `pigeon-platform` and its
-//!   named sites may call, and `std::process::Command::new`; in `crates/platform` also the raw
-//!   `rustix::fs` calls, in `crates/store` also the `rusqlite` openers and `set_limit`), read
-//!   verbatim between its marker lines, each entry an own method entry below the crate marker,
-//!   against the fixture members `platform-file-bans` (with the stub `deps/rustix`) and
-//!   `store-file-bans` (with the stub `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set
-//!   both ways, and each row is reported exactly once. The allowed sites are reviewed `expect`s of
-//!   `suppression-sites.txt`, their own control.
+//! - `every_platform_file_row_fires_exactly_once_on_its_planted_use`,
+//!   `every_store_file_row_fires_exactly_once_on_its_planted_use` and
+//!   `every_sqlcipher_file_row_fires_exactly_once_on_its_planted_use` (spec section 3.15.7):
+//!   the `durability barrier file bans` block of the member configuration of `crates/platform`,
+//!   `crates/store` and `crates/sqlcipher` (the file mutators that only the durability barrier of
+//!   `pigeon-platform` and its named sites may call, and `std::process::Command::new`; in
+//!   `crates/platform` also the raw `rustix::fs` calls, in `crates/sqlcipher` also the four
+//!   `rusqlite` openers the backend never calls), read verbatim between its marker lines, each entry
+//!   an own method entry below the crate marker, against the fixture members `platform-file-bans`
+//!   (with the stub `deps/rustix`), `store-file-bans` and `sqlcipher-file-bans` (with the stub
+//!   `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set both ways, and each
+//!   row is reported exactly once. The allowed sites are reviewed `expect`s of
+//!   `suppression-sites.txt`, their own control; `crates/sqlcipher` has none.
 //! - `the_seed_rows_read_the_same_in_every_crate_that_carries_them` and
 //!   `every_seed_row_fires_exactly_once_on_its_planted_use`: the two parsers of a seed and
 //!   `Account::seed` are banned in `pigeon-core`, `pigeon-sdk`, the new-device crate and

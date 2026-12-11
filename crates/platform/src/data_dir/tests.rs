@@ -18,6 +18,7 @@ use std::{
 use rustix::{fs::Mode, process::umask};
 
 use crate::test_files;
+use pigeon_test_support::files;
 
 use super::{
     DataDir, DataDirError, check, linux::EntryRefusal, linux::LeafRefusal, linux::effective_user,
@@ -142,7 +143,7 @@ fn a_data_dir_owned_by_another_user_is_refused() {
 fn a_symlinked_data_dir_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let real = tmp.path().join("real");
-    test_files::create_dir(&real).unwrap();
+    files::create_dir(&real).unwrap();
     set_mode(&real, 0o700);
     test_files::symlink(&real, tmp.path().join("link")).unwrap();
     let error = refusal(prepare(&tmp.path().join("link")));
@@ -158,7 +159,7 @@ fn a_symlinked_data_dir_is_refused() {
 fn a_data_dir_that_is_a_file_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("file");
-    test_files::write(&file, b"x").unwrap();
+    files::write(&file, b"x").unwrap();
     let error = refusal(prepare(&file));
     assert!(
         matches!(error, DataDirError::NotADirectory { .. }),
@@ -172,7 +173,7 @@ fn a_data_dir_that_is_an_unreadable_file_is_not_a_directory() {
     // check: without it this open fails with `EACCES` and the error is `Open`.
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("file");
-    test_files::write(&file, b"x").unwrap();
+    files::write(&file, b"x").unwrap();
     set_mode(&file, 0o000);
     let error = refusal(prepare(&file));
     assert!(
@@ -222,7 +223,7 @@ fn a_data_dir_that_cannot_be_created_is_a_create_error() {
 fn below_parent_of_mode(mode: u32) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let parent = tmp.path().join("p");
-    test_files::create_dir(&parent).unwrap();
+    files::create_dir(&parent).unwrap();
     set_mode(&parent, mode);
     let target = parent.join("d");
     (tmp, target)
@@ -292,7 +293,7 @@ fn an_ancestor_owned_by_another_user_is_refused() {
 fn a_parent_reached_through_a_symlink_is_resolved() {
     let tmp = tempfile::tempdir().unwrap();
     let real = tmp.path().join("real");
-    test_files::create_dir(&real).unwrap();
+    files::create_dir(&real).unwrap();
     set_mode(&real, 0o700);
     test_files::symlink(&real, tmp.path().join("l")).unwrap();
     let data = prepare(&tmp.path().join("l/d")).unwrap();
@@ -305,8 +306,8 @@ fn a_parent_reached_through_a_symlink_is_resolved() {
 #[test]
 fn entries_owned_by_the_node_user_are_accepted() {
     let tmp = private_tempdir().unwrap();
-    test_files::write(tmp.path().join("mailboxes.db"), b"x").unwrap();
-    test_files::create_dir(tmp.path().join("sub")).unwrap();
+    files::write(tmp.path().join("mailboxes.db"), b"x").unwrap();
+    files::create_dir(tmp.path().join("sub")).unwrap();
     test_files::symlink("/nonexistent", tmp.path().join("dangling")).unwrap();
     prepare(tmp.path()).unwrap();
 }
@@ -334,8 +335,8 @@ fn an_empty_data_dir_has_no_entry_to_judge() {
 fn a_file_with_a_second_name_is_refused() {
     let tmp = private_tempdir().unwrap();
     let file = tmp.path().join("mailboxes.db");
-    test_files::write(&file, b"x").unwrap();
-    test_files::hard_link(&file, tmp.path().join("kept-copy")).unwrap();
+    files::write(&file, b"x").unwrap();
+    files::hard_link(&file, tmp.path().join("kept-copy")).unwrap();
     let error = refusal(prepare(tmp.path()));
     match &error {
         DataDirError::HardLinked { entry, links, .. } => {
@@ -353,10 +354,10 @@ fn a_file_with_a_second_name_is_refused() {
 fn a_file_with_a_second_name_outside_the_data_dir_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
-    test_files::create_dir(&data).unwrap();
+    files::create_dir(&data).unwrap();
     set_mode(&data, 0o700);
-    test_files::write(data.join("directory.db-wal"), b"x").unwrap();
-    test_files::hard_link(data.join("directory.db-wal"), tmp.path().join("outside")).unwrap();
+    files::write(data.join("directory.db-wal"), b"x").unwrap();
+    files::hard_link(data.join("directory.db-wal"), tmp.path().join("outside")).unwrap();
     let error = refusal(prepare(&data));
     match &error {
         DataDirError::HardLinked { entry, .. } => assert_eq!(entry, "directory.db-wal"),
@@ -367,7 +368,7 @@ fn a_file_with_a_second_name_outside_the_data_dir_is_refused() {
 #[test]
 fn an_entry_owned_by_another_user_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    test_files::write(tmp.path().join("directory.db-wal"), b"x").unwrap();
+    files::write(tmp.path().join("directory.db-wal"), b"x").unwrap();
     let leaf = open_directory(tmp.path());
     let error = require_entries_of_trusted_owners(tmp.path(), &leaf, another_user())
         .expect_err("a file of this user is foreign to another user");

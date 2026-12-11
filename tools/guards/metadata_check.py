@@ -23,17 +23,21 @@ def table(text):
     return {k.strip(): v.split() for k, v in (line.split(":") for line in text.strip().splitlines())}
 
 
-CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-win32", "pigeon-image"
+CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-win32", "pigeon-image", "pigeon-fsio", "pigeon-secret-bus"
 EXCEPTIONS_PATH = "tools/guards/crypto-exceptions.txt"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 GETRANDOM_BACKEND = b"getrandom_backend"
 ALLOWED_EDGES = table("""
 pigeon-proto:
-pigeon-platform: pigeon-win32
+pigeon-platform: pigeon-win32 pigeon-fsio pigeon-secret-bus
 pigeon-win32:
+pigeon-fsio:
+pigeon-secret-bus:
 pigeon-image:
-pigeon-crypto: pigeon-proto pigeon-platform
-pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core
+pigeon-crypto-base:
+pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter
+pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher
+pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
 pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
@@ -42,10 +46,12 @@ pigeon-libp2p-client: pigeon-sdk pigeon-core pigeon-crypto pigeon-proto pigeon-n
 pigeon-client: pigeon-sdk pigeon-platform
 pigeon-cli: pigeon-sdk pigeon-libp2p-client pigeon-platform
 pigeon-sdk-node: pigeon-sdk
-pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform
+pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform pigeon-node-charter
+pigeon-node-charter:
+pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
-DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-libp2p-client", "pigeon-store", "")]
+DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
 # Test harnesses: a dev-dependency only, so no product build contains them.
 TEST_HARNESS = "proptest trybuild wasm-bindgen-test".split()
 CRYPTO_PATTERNS = """libsignal-* openmls* libcrux* hpke hpke-rs* snow aes* chacha20* xchacha20* salsa20 xsalsa20poly1305
@@ -212,7 +218,7 @@ def check_dependencies(members):
                 flag("crypto-rand", name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`; one `^`, `~` or `=` requirement in that series)")
             if name == CRYPTO_CRATE and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
                 flag("crypto-rename", name, f"Cargo.toml: renames {dep_name} as `{alias}` ({kind}); {CRYPTO_CRATE} may rename only {', '.join(f'`{a}` = {p}' for a, p in CRYPTO_ALLOWED_RENAMES)}: its public-inventory test finds libsignal by crate name, which an alias hides")
-            if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE):
+            if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE, FSIO_CRATE, SECRET_BUS_CRATE):
                 flag("platform-cfg", name, f"Cargo.toml: target-specific dependency {dep_name} ({kind}) under [target.'{dep['target']}'] (spec 2.2: platform differences go in {PLATFORM_CRATE})")
 
 

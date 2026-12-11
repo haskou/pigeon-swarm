@@ -156,7 +156,7 @@ fn import_refuses_a_record_with_archived_states_and_no_current_state() {
         alice.device_id,
         RegistrationId::generate(),
         &bob.peer(),
-        ExportedSessionRecord::from_stored_bytes(bytes),
+        StoredRowReader::for_one_read().record(bytes),
         clock(),
     );
 
@@ -171,7 +171,7 @@ fn import_as(owner: &Party, peer: &Party, bytes: Vec<u8>) -> Result<Session, Ses
         owner.device_id,
         RegistrationId::generate(),
         &peer.peer(),
-        ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes)),
+        StoredRowReader::for_one_read().record(Zeroizing::new(bytes)),
         clock(),
     )
 }

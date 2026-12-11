@@ -322,21 +322,11 @@ impl Drop for OpenTransaction<'_> {
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::Connection;
+    use pigeon_sqlcipher::TestValue;
 
     use super::super::profile_format;
-    use super::super::sqlcipher::{DELETE_NAME_RANGE, SCHEMA, open_memory_connection};
     use super::*;
     use crate::test_fixture::real_keys;
-
-    /// The tables of a profile, on a connection with no key: this test looks at
-    /// the statement, and no key or record value takes part in it. The rows of
-    /// a real profile are in the `sessions_table` tests.
-    fn records_table() -> Connection {
-        let connection = open_memory_connection().expect("in-memory");
-        connection.execute_batch(SCHEMA).expect("schema");
-        connection
-    }
 
     /// A profile database with a real key of the chain (Argon2id at the test
     /// cost, then `create_database_key`), in `directory`.
@@ -352,31 +342,15 @@ mod tests {
             .map(|value| value.to_vec())
     }
 
-    fn names(connection: &Connection) -> Vec<String> {
-        let mut statement = connection
-            .prepare("SELECT name FROM records ORDER BY name")
-            .expect("prepare");
-        statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .expect("query")
-            .collect::<Result<_, _>>()
+    /// The names of every stored row, read below the store.
+    fn names(database: &Database) -> Vec<TestValue> {
+        database
+            .sqlcipher()
+            .query_for_a_test("SELECT name FROM records ORDER BY name", &[])
             .expect("rows")
-    }
-
-    #[test]
-    fn the_range_delete_walks_the_primary_key_between_both_bounds() {
-        let connection = records_table();
-        let plan: String = connection
-            .query_row(
-                &format!("EXPLAIN QUERY PLAN {DELETE_NAME_RANGE}"),
-                ["a", "b"],
-                |row| row.get(3),
-            )
-            .expect("plan");
-        assert!(
-            plan.contains("SEARCH records USING PRIMARY KEY (name>? AND name<?)"),
-            "{plan}"
-        );
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     #[test]
@@ -393,8 +367,9 @@ mod tests {
             .expect("delete");
         assert_eq!(removed, 3);
         assert_eq!(
-            names(database.connection()),
+            names(&database),
             ["a-", "a/", "a/1", profile_format::RECORD_NAME]
+                .map(|name| TestValue::Text(name.to_owned()))
         );
     }
 

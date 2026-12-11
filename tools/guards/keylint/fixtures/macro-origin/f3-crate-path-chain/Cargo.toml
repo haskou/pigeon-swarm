@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# F3: a macro written in the unit calls $crate::paste! (the netlink-packet-core shape). The outermost
-# expansion is local and fine, the paste link inside it is the one to refuse.
-[workspace]
-members = ["crates/m"]
-resolver = "3"

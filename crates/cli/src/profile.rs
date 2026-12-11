@@ -583,8 +583,9 @@ mod tests {
     /// A password file the way a careful user makes it: owner-only.
     fn private_file(path: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt as _;
-        crate::test_files::write(path, text).unwrap();
-        crate::test_files::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        pigeon_test_support::files::write(path, text).unwrap();
+        pigeon_test_support::files::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .unwrap();
     }
 
     fn new_password(
@@ -688,8 +689,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
         for mode in [0o640, 0o604, 0o644, 0o660, 0o666, 0o610] {
-            crate::test_files::write(&password_file, "PWFILE-PASSWORD\n").unwrap();
-            crate::test_files::set_permissions(
+            pigeon_test_support::files::write(&password_file, "PWFILE-PASSWORD\n").unwrap();
+            pigeon_test_support::files::set_permissions(
                 &password_file,
                 std::fs::Permissions::from_mode(mode),
             )
@@ -735,7 +736,7 @@ mod tests {
         let password_file = directory.path().join("password");
         for mode in [0o600, 0o400] {
             private_file(&password_file, "from the file\n");
-            crate::test_files::set_permissions(
+            pigeon_test_support::files::set_permissions(
                 &password_file,
                 std::fs::Permissions::from_mode(mode),
             )

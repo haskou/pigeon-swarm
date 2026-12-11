@@ -153,7 +153,7 @@ mod tests {
     fn directory_with_a_profile() -> (tempfile::TempDir, std::path::PathBuf) {
         let directory = tempfile::tempdir().unwrap();
         let profile = directory.path().join("phone.db");
-        crate::test_files::write(&profile, b"stands for the profile").unwrap();
+        pigeon_test_support::files::write(&profile, b"stands for the profile").unwrap();
         (directory, profile)
     }
 
@@ -162,7 +162,7 @@ mod tests {
     fn a_card_out_at_a_key_file_is_refused_and_the_key_file_stays() {
         let directory = tempfile::tempdir().unwrap();
         let key_file = directory.path().join("phone.db.rootkey");
-        crate::test_files::write(&key_file, b"the wrapped keys").unwrap();
+        pigeon_test_support::files::write(&key_file, b"the wrapped keys").unwrap();
 
         let error = write_card_bytes(&key_file, b"a contact card").unwrap_err();
 
@@ -186,7 +186,7 @@ mod tests {
     fn a_card_file_over_the_cap_is_refused_as_too_large() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("big.card");
-        crate::test_files::write(&path, vec![2u8; MAX_CARD_BYTES + 100]).unwrap();
+        pigeon_test_support::files::write(&path, vec![2u8; MAX_CARD_BYTES + 100]).unwrap();
 
         let error = read_card(&path).unwrap_err();
 
@@ -521,7 +521,7 @@ mod tests {
     ) -> (Result<(), CommandError>, String) {
         let directory = tempfile::tempdir().unwrap();
         let card_file = directory.path().join("contact.card");
-        crate::test_files::write(&card_file, card.encode()).unwrap();
+        pigeon_test_support::files::write(&card_file, card.encode()).unwrap();
         let args = crate::args::AddContactArgs {
             profile: ProfileArgs {
                 profile: adder.first_profile.clone(),
@@ -681,7 +681,7 @@ mod tests {
     /// `card` written to a file of `directory`.
     fn card_file(directory: &tempfile::TempDir, card: &ContactCard) -> std::path::PathBuf {
         let path = directory.path().join("contact.card");
-        crate::test_files::write(&path, card.encode()).unwrap();
+        pigeon_test_support::files::write(&path, card.encode()).unwrap();
         path
     }
 

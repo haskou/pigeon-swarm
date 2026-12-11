@@ -31,6 +31,7 @@ use common::{TestClient, WAIT};
 use libp2p::{Multiaddr, PeerId, identity::Keypair, request_response::OutboundFailure};
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
+use pigeon_node::directory::NodeGate;
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -56,7 +57,7 @@ struct Served {
 /// An in-process node that serves the directory over `gate` (which the test
 /// holds) with `share` publishes per source prefix, and the extra command line
 /// `args`.
-async fn serve(gate: &Arc<VerificationGate>, share: usize, args: &[String]) -> Served {
+async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
     let data = tempfile::tempdir().unwrap();
     let mut command = vec![
         "pigeon-node".to_owned(),
@@ -123,7 +124,7 @@ struct HeldPermit {
 }
 
 impl HeldPermit {
-    async fn take(gate: &Arc<VerificationGate>, account: &Account) -> Self {
+    async fn take(gate: &NodeGate, account: &Account) -> Self {
         let (release, released) = std::sync::mpsc::channel::<()>();
         let (held_gate, keys, record) = (
             gate.clone(),
@@ -181,7 +182,7 @@ type Outcome = Result<DirectoryResponse, OutboundFailure>;
 /// publish of the first client waits in the queue with its share.
 struct InFlight {
     node: Served,
-    gate: Arc<VerificationGate>,
+    gate: NodeGate,
     alice: Account,
     /// The exact bytes of the profile the first client publishes (version 1).
     /// Kept, not signed again: the classical signature is randomized, so a

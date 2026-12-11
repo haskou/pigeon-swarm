@@ -14,12 +14,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::directory::NodeGate;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
@@ -69,7 +69,7 @@ pub struct SqliteDeviceListStore {
     keys: Arc<dyn AccountKeyLookup>,
     purge: Arc<dyn DevicePurge>,
     /// The node's one verification gate, shared by every record store.
-    gate: Arc<VerificationGate>,
+    gate: NodeGate,
     database: RecordDatabase,
 }
 
@@ -99,7 +99,7 @@ impl SqliteDeviceListStore {
         path: &Path,
         keys: Arc<dyn AccountKeyLookup>,
         purge: Arc<dyn DevicePurge>,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             keys,

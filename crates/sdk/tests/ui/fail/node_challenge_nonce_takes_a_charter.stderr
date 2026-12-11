@@ -1,0 +1,15 @@
+error[E0061]: this function takes 1 argument but 0 arguments were supplied
+ --> tests/ui/fail/node_challenge_nonce_takes_a_charter.rs:6:13
+  |
+6 |     let _ = pigeon_crypto::random::node_challenge_nonce();
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-- argument #1 of type `&pigeon_node_charter::NodeCharter` is missing
+  |
+note: function defined here
+ --> $WORKSPACE/crates/crypto/src/random.rs
+  |
+  | pub fn node_challenge_nonce(_charter: &NodeCharter) -> [u8; CHALLENGE_NONCE_BYTES] {
+  |        ^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+  |
+6 |     let _ = pigeon_crypto::random::node_challenge_nonce(/* &NodeCharter */);
+  |                                                         ++++++++++++++++++

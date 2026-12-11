@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted toolchain discriminator that a member could reach.
+[package]
+name = "rustversion"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true

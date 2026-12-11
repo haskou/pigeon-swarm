@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Accepted** (2026-12-05; proposed 2026-10-24). **Custom construction** (threat model section 3; a custom
-  construction is always flagged for review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
+- Status: **Accepted** (2026-12-05; its amendments of 2026-12-10 Accepted on 2026-12-10; proposed 2026-10-24).
+  **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
+  standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
   item and is recorded there. Format version 1 is built in `crates/crypto/src/history` (header,
@@ -17,6 +18,9 @@
   serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
 - Amended 2026-12-10: section 2.11 decides the padding scheme, the bucket values and the maximum history object size
   (O1, O2); sections 1, 2.7, 2.10, 2.12, 4, 5 and 7 follow it.
+- Amended 2026-12-10: the two amendments above passed an independent security review of the final text: the
+  checklist of section 5 walked on the padding scheme of section 2.11 and the access rule of section 2.10, with no
+  finding; O1 and O2 are decided in section 2.11 and O3 is closed by reference (section 7).
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -28,9 +32,10 @@
   libsignal's `signal_crypto`); ADR 0012 section 10.1 (AG1 to AG9), section 10.2 (rows V1 and V13), section 10.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
-- Where the values are: **the values of this page are in this ADR.** Three are also held elsewhere: the two registry
-  rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section 3.3) and row V13 (ADR 0012
-  section 10.2). Format version 1 is implemented in `crates/crypto/src/history`.
+- Where the values are: **the values of sections 2 and 3 are in this ADR and in its vector file, and there is no
+  design section that holds them.** Other documents cite them and do not define them. These entries repeat a part of
+  them: the two registry rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section
+  3.3) and row V13 (ADR 0012 section 10.2). Format version 1 is implemented in `crates/crypto/src/history`.
 - Non-goals: the history synchronisation protocol (where objects live in the DHT, how a device lists them, deletion,
   the payload schema).
 
@@ -197,6 +202,8 @@ Why each part:
   construction (SP 800-38D §8.2.1, deterministic construction), not by chance.
 - **Why not random 96-bit nonces under one long-lived key:** that is the 2^32-invocation birthday bound of
   SP 800-38D §8.3 counted over every chunk the account ever writes, with no separation between objects (section 6).
+- **Re-seed of a lost object.** A device that restores a lost history object re-encrypts it under a new object id,
+  never re-uploads it under the old one ([ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.6, rule (e)).
 
 ### 2.5 Header layout (format version 1)
 
@@ -306,7 +313,7 @@ The whole padded plaintext is needed before step 2 (section 2.4), so the writer 
 Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
 secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Neither key is held in
 locked memory yet: the locked-allocation port of ADR 0001 section 2.7.1 rule 11 is not built yet
-(`crates/crypto/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
+(`crates/crypto-base/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
 
 ### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 
@@ -354,8 +361,9 @@ makes no promise to recover objects that exist only under the broken value). Rai
    the type itself, which holds a `core::convert::Infallible` field in every build except `cfg(test)`, so no value of it
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
-   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/it/history_padded.rs`
-   until a check derives it from the manifest tags (not built yet).
+   reads source text; only the manifest rule that `test-support` forwards only to `pigeon-crypto-base/test-support`,
+   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, stays in
+   `tests/it/history_padded.rs` until a check derives it from the manifest tags (not built yet).
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
@@ -374,13 +382,15 @@ holds
 The rule decides whom an honest node answers; it gives no key and takes none away. It holds only at an honest node that
 holds the list that revokes a key (the window of threat model section 2.6), and a holder of the seed can sign a new list
 that lists a key of its own and so be an active device again, which the account's other devices see as an own-device
-notice (ADR 0027 section 2.4). A new device, linked or recovered from the seed, submits the list that lists it before
-its first history request, so a node that holds an older list does not refuse it (ADR 0025 section 10). The wire form of
-the request, how a node gets the current list, and what a node that holds no list of the account does belong to the
-synchronisation work (F4). That work must make a list submitted before a history request reach the account's other
-devices (the node accepts only a list it finds where the devices fetch lists, or publishes it there): a list given to a
-history node only would serve a seed holder's new key with no own-device notice, and bypass the visible cost above. No
-node stores a history object before that work is built.
+notice (ADR 0027 section 2.4). A new device, linked or recovered from the seed, publishes its list to the directory
+first; a node takes the new key from the holders of the `DeviceList` key
+([ADR 0035 section 2.7.4](0035-history-synchronisation.md#274-the-devicelist-source-and-freshness)), up to one
+challenge lifetime later at a node that is not one of them (ADR 0035 R9), and refuses the device until then (ADR 0025
+section 10). A list offered to a history node is taken for its revocations only and never adds a key, so a node takes
+a new key only where the devices fetch lists: a list given to a history node only cannot serve a seed holder's new key
+with no own-device notice. The wire form, how a node gets the current list and what a node that holds no list does
+(it fails closed) are ADR 0035 section 2.7. No node stores a history object before that work is built (milestone
+M2.10).
 
 **What a swarm node sees** (metadata), from the format itself:
 
@@ -498,12 +508,13 @@ P      = the padded plaintext of the smallest bucket with 4 + L ≤ P
    `4 + L` is above the `P` of the next smaller bucket (no lower bound for 4 KiB); every padding byte is `0x00`. Any
    failure is `Malformed`, and the plaintext buffer is wiped as in section 2.7 step 10.
 3. **A payload above 1 048 281 bytes** is split by the payload schema into full 1 MiB objects and one last object in
-   its own bucket; each object is padded on its own. How the parts are joined is the payload schema's.
+   its own bucket; each object is padded on its own. How the parts are joined is the payload schema's ([ADR 0035](0035-history-synchronisation.md) rule (c) item 7).
 4. **Not a configuration value.** The bucket list and the padded form are part of format version 1: every device must
    read what any device of the account wrote, and a change is a new format version (AG2), so byte 0 tells a reader
    which padding to check.
 5. **No compression is part of this format.** A payload schema that compresses must state what the bucket of a
-   compressed write reveals, because messages that others chose can share a write with the account's own text.
+   compressed write reveals, because messages that others chose can share a write with the account's own text; schema
+   version 1 of [ADR 0035](0035-history-synchronisation.md) does not compress (rule (c) item 8).
 
 *Maximum plaintext of one history object (O1):* the product cap of section 2.7 for history objects is **1 048 285 bytes
 of padded plaintext**, so `max_object_len(1 048 285) = 35 + 1 048 285 + 16 · 16 = 1 048 576` bytes (1 MiB) [D]. It stays
@@ -793,7 +804,7 @@ fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
 
 ## 7. Open points and follow-ups
 
-Open points (O1 and O2 are decided in section 2.11; O3 is open):
+Open points (O1 and O2 are decided in section 2.11; O3 is closed by reference to [ADR 0035](0035-history-synchronisation.md); O4 is answered):
 
 - **O1. Product cap on the plaintext of one history object.** Decided 2026-12-10 (section 2.11): 1 048 285 bytes of
   padded plaintext, so `max_object_len` is 1 048 576 bytes. The format takes it as a required, validated configuration
@@ -802,17 +813,22 @@ Open points (O1 and O2 are decided in section 2.11; O3 is open):
   4, 16, 64 and 256 KiB and 1 MiB, and the padded form `u32 BE length ‖ payload ‖ zero bytes` in the smallest bucket
   that holds the payload. Padding itself is a rule (section 2.11): every plaintext is padded inside itself, so the wire
   format does not change. No history object is sent to a node before the padding function is built.
-- **O3. Rollback of unreferenced objects.** An object reached by a reference is pinned by its object id (step 6 of
-  section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation work puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
-  trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 section 10.1 AG6 does).
+- **O3. Rollback of unreferenced objects.** Closed by reference: an object reached by a reference is pinned by its object
+  id (step 6 of section 2.7); a root object found by a locator is not, and a node can serve an older genuine one. [ADR
+  0035](0035-history-synchronisation.md) rule (d) puts a monotonic counter inside the root's plaintext, ratchets it per
+  device, says which of two roots with one counter is in force, and bounds the trust-on-first-use gap of a device with no
+  earlier state (as ADR 0012 section 10.1 AG6 asks).
+- **O4. Where the values of this format live.** Answered: in this ADR. The values of sections 2 and 3 stay here, with
+  their section numbers, and no design section copies them. The values of ADR 0035 are not built yet, so they stay in the
+  design text of the unbuilt parts; they move into a Values section of ADR 0035 when milestone M2.10 builds them.
 
 Follow-up work:
 
 | # | Title | State |
 |---|---|---|
-| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
+| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the padded-plaintext-only writer entry (section 2.11); no `trybuild` case for the object-key secret type, `ObjectKey` is `pub(super)`, so no `trybuild` case can name it; its only field is `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`: `Box<Zeroizing<_>>`, no `Debug`, `Display`, `Serialize` or `Clone`), so a derive cannot compile; its `ZeroizeOnDrop` impl is a marker, and a hand-written formatting impl inside the module is held by review; no upload | Done: `crates/crypto/src/history` |
 | F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in the registry of `crates/proto/src/signing_domains.rs`; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR | Done: ADR 0001 section 2.3.1, ADR 0013 row 22, `crates/proto/src/signing_domains.rs` |
-| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Open: design planned for milestone M2.0c, build for M2.10 |
+| F4 | History synchronisation design: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, the padding of section 2.11 on every object it writes and the check of the five object lengths (O2, decided 2026-12-10), root rollback ratchet (O3), the product cap of section 2.11 as its configuration value (O1, decided 2026-12-10), write authorisation at nodes, deletion | Written, both parts, in [ADR 0035](0035-history-synchronisation.md) (Accepted on 2026-12-10; build in milestone M2.10). Part A, the object level: locators, references, the payload schema, the root counter, rewrite and loss ([sections 2.1 to 2.6](0035-history-synchronisation.md#2-decision)). Part B, the node side: the authorisation of list, read, write and delete, the `DeviceList` source, stored proofs, the wire and its protocol, deletion and the seal paths ([section 2.7](0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side)) |
 
 ## 8. What other documents hold of this ADR
 

@@ -1,0 +1,5 @@
+error[E0614]: type `SqlCipherBackend` cannot be dereferenced
+ --> tests/opener_ui/fail/the_backend_does_not_deref.rs:7:14
+  |
+7 |     let _ = &*backend;
+  |              ^^^^^^^^ can't be dereferenced

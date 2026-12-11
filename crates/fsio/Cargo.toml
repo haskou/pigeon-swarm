@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-fsio"
+description = "The raw file and clock calls of pigeon-platform behind purpose-typed functions; a leaf."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The mode setter of the tests (`owner_only::set_mode_for_a_test`) exists only with
+# this feature, which only the `test-support` feature of `pigeon-platform` enables.
+[features]
+test-support = []
+
+# ADR 0004 section 3: a leaf whose only dependent is `pigeon-platform`. It names no
+# member and no cryptographic library. `rustix` (the workspace version, `fs` only)
+# opens the data directory without following a link and sets its mode through the
+# open descriptor (Linux only).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+# `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, so the browser
+# clock is JavaScript `Date.now()` there (ADR 0004 section 4).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+
+[dev-dependencies]
+pigeon-test-support = { workspace = true }
+tempfile = { workspace = true }
+trybuild = { workspace = true }

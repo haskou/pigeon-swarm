@@ -14,25 +14,18 @@ use std::collections::HashMap;
 
 use zbus::{Message, ObjectPath, OwnedObjectPath, Variant};
 
-use super::bus::{Bus, FirstCall};
+use pigeon_secret_bus::{Bus, FirstCall, NO_OBJECT, SERVICE_INTERFACE, SERVICE_PATH};
+
 use super::classify::BusFailure;
 use super::locator::ItemName;
 use super::{mark_window, store_mark, witness};
 use crate::keystore::{FactorSourceError, RawOutput, T1Value, TemporaryReason};
 
-/// The object path of the Service.
-pub(super) const SERVICE_PATH: &str = "/org/freedesktop/secrets";
-/// The interface of the Service object.
-pub(super) const SERVICE_INTERFACE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 /// The interface of an item, for its methods and its properties.
 pub(super) const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 
-/// The object path that means "no object": no alias, no prompt needed.
-pub(super) const NO_OBJECT: &str = "/";
-/// The alias of the collection the adapter writes into; never created by it.
-pub(super) const DEFAULT_ALIAS: &str = "default";
 /// The attribute that marks every item of this application, and every store mark.
 pub(super) const SERVICE_ATTRIBUTE: &str = "service";
 /// Its constant value: no profile data (ADR 0008 section 2.10).
@@ -112,8 +105,9 @@ pub(super) async fn property(
     interface: &str,
     name: &str,
 ) -> Result<Message, BusFailure> {
-    bus.call(path, PROPERTIES_INTERFACE, "Get", &(interface, name))
-        .await
+    Ok(bus
+        .call(path, PROPERTIES_INTERFACE, "Get", &(interface, name))
+        .await?)
 }
 
 /// A plain session (ADR 0008 section 2.3 rule 7 (b)).

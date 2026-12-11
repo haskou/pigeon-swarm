@@ -20,7 +20,7 @@ fn a_kind_change_onto_t1_lists_the_stale_stray_before_it_writes() {
     let profile = Profile::new();
     let key_file = real_t2_key_file();
     profile.t2_profile_with(&key_file);
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(7)),
     )
@@ -65,7 +65,7 @@ fn a_kind_change_onto_t1_whose_stale_stray_cannot_be_listed_writes_nothing() {
         let profile = Profile::new();
         profile.t2_profile_with(&key_file);
         let stale = t1_locator_bytes(&name(7));
-        crate::test_files::write(t1_locator_path(&profile.database), &stale).unwrap();
+        pigeon_test_support::files::write(t1_locator_path(&profile.database), &stale).unwrap();
         if case == 1 {
             // Seven other names, never the stale name 7: a listed `0x01` name is
             // rewritten to `0x02` in place, also in a full list (ADR 0008 2.10).
@@ -81,7 +81,7 @@ fn a_kind_change_onto_t1_whose_stale_stray_cannot_be_listed_writes_nothing() {
         let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
         let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
         if case == 2 {
-            crate::test_files::write(list_path(&profile.database), [1, 1, 9]).unwrap();
+            pigeon_test_support::files::write(list_path(&profile.database), [1, 1, 9]).unwrap();
         }
         let before = (profile.read(".rootkey"), profile.read(".t1-attempts"));
         let expected = match case {
@@ -117,7 +117,7 @@ fn a_kind_change_onto_t1_whose_attempt_was_retired_writes_nothing() {
     let mut lock = profile.lock();
     let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
-    crate::test_files::remove_file(list_path(&profile.database)).unwrap();
+    pigeon_test_support::files::remove_file(list_path(&profile.database)).unwrap();
     let before = profile.read(".rootkey");
 
     assert_eq!(

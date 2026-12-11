@@ -27,7 +27,6 @@
 mod kdf_slots;
 mod key_store_support;
 mod notice_support;
-mod test_files;
 
 use pigeon_crypto::log_forms::{self, Watched};
 use std::{

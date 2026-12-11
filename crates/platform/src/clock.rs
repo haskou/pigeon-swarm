@@ -2,11 +2,10 @@
 //! The wall clock: the [`Clock`] port and its platform adapter (ADR 0004
 //! section 4). `pigeon-crypto` re-exports it as `pigeon_crypto::clock::Clock`,
 //! so every crate takes the time from one injected trait. [`SystemClock`] reads
-//! the real time: native targets call `std::time::SystemTime::now`, the single
-//! allowed call site (`crates/platform/clippy.toml` forbids every other one in
-//! this crate); `wasm32` (the browser) reads JavaScript `Date.now()`, because
-//! `SystemTime::now` panics on `wasm32-unknown-unknown` (ADR 0005,
-//! row W3).
+//! the real time through `pigeon_fsio::clock::system_time`, the one read of the
+//! operating-system clock (`std::time::SystemTime::now` natively, JavaScript
+//! `Date.now()` on `wasm32`, where `SystemTime::now` panics; ADR 0005, row W3),
+//! whose `clippy.toml` holds the ban row of `SystemTime::now` and its control.
 //!
 //! `FixedClock` (never moves) and `ManualClock` (moves only when the test says
 //! so) are the deterministic test doubles, only under `cfg(test)` or the
@@ -34,64 +33,7 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> SystemTime {
-        read_system_time()
-    }
-}
-
-/// Reads the operating-system clock (every target except `wasm32`).
-#[cfg(not(target_arch = "wasm32"))]
-fn read_system_time() -> SystemTime {
-    // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
-    // pins the statement (owner, node kind and digest).
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the single allowed SystemTime::now call site (ADR 0004 section 4); \
-                  `expect` also proves clippy.toml still forbids every other one"
-    )]
-    let now = SystemTime::now();
-    now
-}
-
-/// Reads the browser clock: `SystemTime::now` panics on `wasm32-unknown-unknown`.
-#[cfg(target_arch = "wasm32")]
-fn read_system_time() -> SystemTime {
-    browser_time::from_epoch_millis(js_sys::Date::now())
-}
-
-/// Conversion of a JavaScript time value to a [`SystemTime`].
-///
-/// It is compiled natively under `cfg(test)` too, so its edge cases are tested
-/// on the host and not only in a browser.
-#[cfg(any(test, target_arch = "wasm32"))]
-mod browser_time {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    /// The largest time value ECMAScript represents, in milliseconds from the
-    /// epoch (ECMA-262, abstract operation `TimeClip`). It is below 2^53, so
-    /// every integral value up to it is exact in an `f64`.
-    const MAX_TIME_VALUE_MILLIS: f64 = 8.64e15;
-
-    /// Converts `Date.now()` (milliseconds since the Unix epoch) to a
-    /// [`SystemTime`], dropping any fraction of a millisecond.
-    ///
-    /// `Date.now()` always returns an integral value in range, so the fallback
-    /// is never taken in a browser. A value before the epoch, `NaN` or one past
-    /// [`MAX_TIME_VALUE_MILLIS`] gives [`UNIX_EPOCH`]: [`super::Clock::now`]
-    /// cannot fail (ADR 0004 keeps its signature) and the epoch is the earliest
-    /// instant `SystemTime` can hold on `wasm32-unknown-unknown`.
-    pub(super) fn from_epoch_millis(millis: f64) -> SystemTime {
-        if !(0.0..=MAX_TIME_VALUE_MILLIS).contains(&millis) {
-            return UNIX_EPOCH;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the range check above keeps the value in 0..=8.64e15, exact in both types"
-        )]
-        let whole_millis = millis.trunc() as u64;
-        UNIX_EPOCH
-            .checked_add(Duration::from_millis(whole_millis))
-            .unwrap_or(UNIX_EPOCH)
+        pigeon_fsio::clock::system_time()
     }
 }
 
@@ -420,43 +362,6 @@ mod tests {
         assert!(outcome.is_err());
         assert!(clock.instant.is_poisoned(), "control: the lock is poisoned");
         assert_eq!(clock.now(), start());
-    }
-
-    #[test]
-    fn a_browser_time_value_keeps_its_milliseconds() {
-        let time = browser_time::from_epoch_millis(1_700_000_000_123.0);
-        assert_eq!(time, UNIX_EPOCH + Duration::from_millis(1_700_000_000_123));
-    }
-
-    #[test]
-    fn a_browser_time_value_drops_the_fraction_of_a_millisecond() {
-        let time = browser_time::from_epoch_millis(1_700_000_000_123.9);
-        assert_eq!(time, UNIX_EPOCH + Duration::from_millis(1_700_000_000_123));
-    }
-
-    #[test]
-    fn the_largest_browser_time_value_is_converted_exactly() {
-        let time = browser_time::from_epoch_millis(8.64e15);
-        let since_epoch = time.duration_since(UNIX_EPOCH).expect("after the epoch");
-        assert_eq!(since_epoch.as_millis(), 8_640_000_000_000_000);
-    }
-
-    #[test]
-    fn a_browser_time_value_outside_the_ecmascript_range_gives_the_epoch() {
-        for invalid in [
-            -1.0,
-            -0.5,
-            8.64e15 + 1.0,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ] {
-            assert_eq!(
-                browser_time::from_epoch_millis(invalid),
-                UNIX_EPOCH,
-                "{invalid}"
-            );
-        }
     }
 
     #[test]

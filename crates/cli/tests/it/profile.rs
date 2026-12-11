@@ -19,7 +19,7 @@
 use crate::kdf_slots;
 use pigeon_crypto::log_forms::{self, Watched};
 
-use crate::test_files;
+use pigeon_test_support::files;
 
 use std::{
     fs,
@@ -188,8 +188,8 @@ fn the_password_can_come_from_a_file_instead_of_standard_input() {
 /// Writes `PASSWORD` to `path` with the given mode.
 fn write_password_file(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
-    test_files::write(path, format!("{PASSWORD}\n")).unwrap();
-    test_files::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    files::write(path, format!("{PASSWORD}\n")).unwrap();
+    files::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 #[test]

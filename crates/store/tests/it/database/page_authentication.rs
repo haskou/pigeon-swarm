@@ -92,7 +92,7 @@ impl Profile {
     /// `bytes` as the file of the profile, opened with its key, or the
     /// refusal of the open.
     fn try_open(&self, bytes: &[u8]) -> Result<Database, StoreError> {
-        crate::test_files::write(self.copy_path(), bytes).unwrap();
+        pigeon_test_support::files::write(self.copy_path(), bytes).unwrap();
         Database::open(&self.copy_path(), &self.key)
     }
 
@@ -118,7 +118,7 @@ impl Profile {
     fn changed_after_open(&self, page: usize) -> Database {
         let reader = self.open(&self.original);
         let writer = Database::open(&self.copy_path(), &self.key).unwrap();
-        crate::test_files::write(self.copy_path(), self.flipped(page)).unwrap();
+        pigeon_test_support::files::write(self.copy_path(), self.flipped(page)).unwrap();
         writer
             .put("writer-row", b"a commit of another handle")
             .unwrap();
@@ -380,7 +380,7 @@ fn a_page_changed_after_open_fails_the_read() {
 fn a_wrong_key_still_reads_as_wrong_database_key() {
     let profile = profile();
     let path = profile.copy_path();
-    crate::test_files::write(&path, &profile.original).unwrap();
+    pigeon_test_support::files::write(&path, &profile.original).unwrap();
     let (_, other_key, _) = real_keys();
     assert_eq!(
         Database::open(&path, &other_key).err(),
@@ -389,7 +389,7 @@ fn a_wrong_key_still_reads_as_wrong_database_key() {
     for offset in [3, 100] {
         let mut bytes = profile.original.clone();
         bytes[offset] ^= 0x01;
-        crate::test_files::write(&path, &bytes).unwrap();
+        pigeon_test_support::files::write(&path, &bytes).unwrap();
         assert_eq!(
             Database::open(&path, &profile.key).err(),
             Some(StoreError::KeyRefused),

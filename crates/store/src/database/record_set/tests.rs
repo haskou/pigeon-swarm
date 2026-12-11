@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! An open refuses a file whose rows do not sum to its head, and a file
-//! without its tables or its head (ADR 0002 section 2.12). A raw SQL
-//! statement on the keyed connection stands in for pages put back from an
-//! older copy of the file: it changes rows or the head without the keys.
+//! An open refuses a file whose rows do not sum to its head, whose rows are
+//! not in name order, and a file without its tables or its head (ADR 0002
+//! section 2.12). A raw SQL statement on the keyed connection (the planting
+//! hooks of `pigeon-sqlcipher`) stands in for pages put back from an older
+//! copy of the file: it changes rows or the head without the keys. The trees
+//! put back page by page are tests of the backend's scan (`pigeon-sqlcipher`).
 
 use std::path::{Path, PathBuf};
 
+use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::local_protection::record_tag::{RecordKeys, RecordSetSum};
+use pigeon_sqlcipher::TestValue;
+
 use super::super::Database;
+use super::super::backend::{RawHead, SetScan, TAG_LEN};
+use super::{check_set, follows};
 use crate::error::StoreError;
 use crate::test_fixture::real_keys;
-use pigeon_crypto::local_protection::database_key::DatabaseKey;
 
-/// `(seq, tag, value)` of a stored row.
-type RawRow = (i64, Vec<u8>, Vec<u8>);
+/// `(seq, tag, value)` of a stored row, as the planting hooks read it.
+type RawRow = Vec<TestValue>;
 
 struct Profile {
     directory: tempfile::TempDir,
@@ -39,34 +46,40 @@ impl Profile {
         Database::open(&self.path, &self.key)
     }
 
-    /// Runs `statement` on the keyed connection of the file and closes it.
-    fn raw(&self, statement: &str) {
+    /// Runs `statements` in order on the keyed connection of the file and
+    /// closes it.
+    fn raw(&self, statements: &[&str]) {
         let database = self.open().expect("open");
-        database
-            .connection()
-            .execute_batch(statement)
-            .expect("raw statement");
+        for statement in statements {
+            database
+                .sqlcipher()
+                .execute_for_a_test(statement, &[])
+                .expect("raw statement");
+        }
     }
 }
 
 fn raw_row(database: &Database, name: &str) -> RawRow {
-    database
-        .connection()
-        .query_row(
+    let mut rows = database
+        .sqlcipher()
+        .query_for_a_test(
             "SELECT seq, tag, value FROM records WHERE name = ?1",
-            [name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            &[TestValue::Text(name.to_owned())],
         )
-        .expect("row")
+        .expect("row");
+    assert_eq!(rows.len(), 1, "{name}");
+    rows.remove(0)
 }
 
 /// Puts `row` back under `name`, as a page of an older copy would.
-fn put_back(database: &Database, name: &str, (sequence, tag, value): &RawRow) {
+fn put_back(database: &Database, name: &str, row: &RawRow) {
+    let mut values = vec![TestValue::Text(name.to_owned())];
+    values.extend_from_slice(row);
     database
-        .connection()
-        .execute(
+        .sqlcipher()
+        .execute_for_a_test(
             "UPDATE records SET seq = ?2, tag = ?3, value = ?4 WHERE name = ?1",
-            rusqlite::params![name, sequence, tag, value],
+            &values,
         )
         .expect("put back");
 }
@@ -105,25 +118,26 @@ fn an_empty_file_is_refused() {
 /// a sum of 31 bytes each fail the open.
 #[test]
 fn a_file_without_its_head_or_with_another_head_is_refused() {
-    for (label, statement) in [
-        ("no head table", "DROP TABLE record_set;"),
-        ("no records table", "DROP TABLE records;"),
-        ("no head row", "DELETE FROM record_set;"),
+    const UNCHECKED: &str = "PRAGMA ignore_check_constraints = ON";
+    for (label, statements) in [
+        ("no head table", &["DROP TABLE record_set"][..]),
+        ("no records table", &["DROP TABLE records"]),
+        ("no head row", &["DELETE FROM record_set"]),
         (
             "a changed sum",
-            "UPDATE record_set SET sum = zeroblob(32) WHERE slot = 0;",
+            &["UPDATE record_set SET sum = zeroblob(32) WHERE slot = 0"],
         ),
         (
             "a negative counter",
-            "PRAGMA ignore_check_constraints = ON; UPDATE record_set SET writes = -1;",
+            &[UNCHECKED, "UPDATE record_set SET writes = -1"],
         ),
         (
             "a sum of 31 bytes",
-            "PRAGMA ignore_check_constraints = ON; UPDATE record_set SET sum = substr(sum, 1, 31);",
+            &[UNCHECKED, "UPDATE record_set SET sum = substr(sum, 1, 31)"],
         ),
     ] {
         let profile = profile();
-        profile.raw(statement);
+        profile.raw(statements);
         assert_eq!(
             refused(profile.open()),
             Some(StoreError::RecordSetAuthentication),
@@ -137,7 +151,7 @@ fn a_file_without_its_head_or_with_another_head_is_refused() {
 #[test]
 fn a_record_set_other_than_the_committed_one_is_refused() {
     let profile = profile();
-    profile.raw("DELETE FROM records WHERE name = 'second';");
+    profile.raw(&["DELETE FROM records WHERE name = 'second'"]);
     assert_eq!(
         refused(profile.open()),
         Some(StoreError::RecordSetAuthentication),
@@ -145,10 +159,10 @@ fn a_record_set_other_than_the_committed_one_is_refused() {
     );
 
     let profile = self::profile();
-    profile.raw(
-        "PRAGMA ignore_check_constraints = ON; \
-         UPDATE records SET tag = substr(tag, 1, 31) WHERE name = 'first';",
-    );
+    profile.raw(&[
+        "PRAGMA ignore_check_constraints = ON",
+        "UPDATE records SET tag = substr(tag, 1, 31) WHERE name = 'first'",
+    ]);
     assert_eq!(
         refused(profile.open()),
         Some(StoreError::RecordSetAuthentication),
@@ -169,10 +183,10 @@ fn a_record_set_other_than_the_committed_one_is_refused() {
     {
         let database = profile.open().expect("open");
         database
-            .connection()
-            .execute(
+            .sqlcipher()
+            .execute_for_a_test(
                 "INSERT INTO records (name, seq, tag, value) VALUES ('third', ?1, ?2, ?3)",
-                rusqlite::params![foreign.0, foreign.1, foreign.2],
+                &foreign,
             )
             .expect("insert");
         assert_eq!(
@@ -265,4 +279,81 @@ fn measure_the_open_of_ten_thousand_rows_of_one_kib() {
     assert!(opened.is_ok());
     let bytes = std::fs::metadata(&profile.path).expect("file size").len();
     println!("open of 10 000 rows of 1 KiB: {elapsed:?}, file of {bytes} bytes");
+}
+
+/// The rows of a scan of the names `names`, in that order, with the genuine
+/// tags of a value `v` and sequence number 1, and the head of their sum.
+fn scan_of(names: &[&str], keys: &RecordKeys) -> SetScan {
+    let mut sum = RecordSetSum::EMPTY;
+    let rows = names
+        .iter()
+        .map(|name| {
+            let tag = keys.tag(name, 1, b"v").expect("tag");
+            keys.add(&mut sum, &tag).expect("add");
+            (name.as_bytes().to_vec(), tag.to_bytes())
+        })
+        .collect();
+    SetScan {
+        head: RawHead {
+            writes: u64::try_from(names.len()).expect("small"),
+            sum: sum.to_bytes(),
+        },
+        rows,
+    }
+}
+
+/// The record-set check of a scan whose rows are out of name order, as the
+/// backend lists a tree whose leaves swapped places (`pigeon-sqlcipher`, the
+/// page tests of the scan): the same rows sum to the head, so the sum alone
+/// accepts them, and the name order refuses them.
+#[test]
+fn a_scan_whose_rows_sum_to_the_head_out_of_name_order_is_refused() {
+    let (_, key, _) = real_keys("record set order unit test password");
+    let keys = key.record_keys().expect("record keys");
+    assert_eq!(check_set(&scan_of(&["a", "b", "c"], &keys), &keys), Ok(()));
+    assert_eq!(
+        check_set(&scan_of(&["b", "a", "c"], &keys), &keys),
+        Err(StoreError::RecordSetAuthentication)
+    );
+    assert_eq!(
+        check_set(&scan_of(&["a", "b", "b"], &keys), &keys),
+        Err(StoreError::RecordSetAuthentication),
+        "a name twice"
+    );
+}
+
+/// A scan whose sum or one of whose tags is of another key fails the check.
+#[test]
+fn a_scan_whose_tags_do_not_sum_to_the_head_is_refused() {
+    let (_, key, _) = real_keys("record set sum unit test password");
+    let keys = key.record_keys().expect("record keys");
+    let mut scan = scan_of(&["a", "b"], &keys);
+    scan.head.sum[0] ^= 1;
+    assert_eq!(
+        check_set(&scan, &keys),
+        Err(StoreError::RecordSetAuthentication)
+    );
+    let mut scan = scan_of(&["a", "b"], &keys);
+    scan.rows.pop();
+    assert_eq!(
+        check_set(&scan, &keys),
+        Err(StoreError::RecordSetAuthentication)
+    );
+    assert_eq!(TAG_LEN, RecordSetSum::LEN);
+}
+
+/// A name follows the one before it only when it is strictly greater in byte
+/// order: an equal name, a smaller one and a longer name before its own
+/// prefix do not follow; the first name follows nothing.
+#[test]
+fn a_name_follows_only_a_strictly_smaller_name() {
+    assert!(follows(b"a", None));
+    assert!(follows(b"b", Some(b"a")));
+    assert!(follows(b"ab", Some(b"a")));
+    assert!(!follows(b"a", Some(b"a")), "an equal name");
+    assert!(!follows(b"a", Some(b"b")), "a smaller name");
+    assert!(
+        !follows(b"a", Some(b"ab")),
+        "a prefix after the longer name"
+    );
 }

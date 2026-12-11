@@ -805,10 +805,5 @@ pub(super) fn wipe_the_held_pair(receiver: &Receiver) -> usize {
 /// Stores `value` as the row named `name` of the database of `profile`, with no check: the one
 /// place the tests of the sessions write a row, whatever its name.
 pub(super) fn plant_row_in(profile: &Profile, name: &str, value: &[u8]) {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row, a row back under a revoked key) or a damaged seen message id; the generic writers refuse the sessions namespace (ADR 0011 section 2.6)"
-    )]
-    let planted = plant_row_for_a_test(&profile.database, name, value);
-    planted.unwrap();
+    plant_row_for_a_test(&profile.database, name, value).unwrap();
 }

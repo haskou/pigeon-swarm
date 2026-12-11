@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `SqlCipherBackend: TryFrom<Connection>` is not satisfied
+ --> tests/opener_ui/fail/the_backend_is_not_converted_from_a_raw_connection.rs:7:5
+  |
+7 |     SqlCipherBackend::try_from(raw).unwrap()
+  |     ^^^^^^^^^^^^^^^^ the trait `From<Connection>` is not implemented for `SqlCipherBackend`
+  |
+  = note: required for `Connection` to implement `Into<SqlCipherBackend>`
+  = note: required for `SqlCipherBackend` to implement `TryFrom<Connection>`
+
+error[E0277]: the trait bound `SqlCipherBackend: From<Connection>` is not satisfied
+ --> tests/opener_ui/fail/the_backend_is_not_converted_from_a_raw_connection.rs:7:5
+  |
+7 |     SqlCipherBackend::try_from(raw).unwrap()
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `From<Connection>` is not implemented for `SqlCipherBackend`
+  |
+  = note: required for `Connection` to implement `Into<SqlCipherBackend>`
+  = note: required for `SqlCipherBackend` to implement `TryFrom<Connection>`

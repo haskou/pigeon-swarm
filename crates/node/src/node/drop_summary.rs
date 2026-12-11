@@ -15,6 +15,7 @@
 use std::time::Duration;
 
 use libp2p::request_response::{self, ResponseChannel};
+use pigeon_net::answer::CountingSender;
 
 /// How often the counters are written and reset: one line per protocol per
 /// minute at most (spec section 4.5).
@@ -40,12 +41,13 @@ impl Protocol {
 }
 
 /// What one protocol counted since the last flush.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug, Default)]
 struct Counts {
     /// Requests dropped unanswered because their connection was over its rate.
     dropped_over_rate: u64,
-    /// Answers that could not be sent because the requester went away.
-    responses_not_sent: u64,
+    /// The sender of the answers of the protocol, which counts those that could
+    /// not be sent because the requester went away.
+    answers: CountingSender,
 }
 
 /// The counters of every protocol.
@@ -77,10 +79,11 @@ impl DropSummary {
     /// Sends `response` on `channel` through `behaviour` and counts the answer
     /// when the requester went away before it could be sent.
     ///
-    /// This is the only place of the node that calls
-    /// `request_response::Behaviour::send_response` (every other call is a
-    /// `clippy::disallowed_methods` error, `clippy.toml`): the result of a send
-    /// never leaves this function, so no caller can log it, skip it or count it
+    /// This is the only place of the node that sends an answer: the sender is
+    /// the [`CountingSender`] of `pigeon-net`, and every other call of
+    /// `request_response::Behaviour::send_response` is a
+    /// `clippy::disallowed_methods` error (`clippy.toml`). The result of a send
+    /// never leaves the sender, so no caller can log it, skip it or count it
     /// wrongly. A peer can make a send fail with every request it opens (it
     /// closes its stream before the answer is ready), so the failure is only
     /// ever counted (spec section 4.5, "Streams per connection").
@@ -93,36 +96,25 @@ impl DropSummary {
     ) where
         C: request_response::Codec + Send + Clone + 'static,
     {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the one counting sender of the node: the result of a send is counted here and never returned (spec 4.5, Streams per connection)"
-        )]
-        let sent = behaviour.send_response(channel, response);
-        self.response_result(protocol, &sent);
-    }
-
-    /// Counts one answer that could not be sent: `sent` is what the swarm
-    /// returned for it, and an `Err` means the requester went away.
-    fn response_result<T>(&mut self, protocol: Protocol, sent: &Result<(), T>) {
-        if sent.is_err() {
-            let counts = self.counts_mut(protocol);
-            counts.responses_not_sent = counts.responses_not_sent.saturating_add(1);
-        }
+        self.counts_mut(protocol)
+            .answers
+            .send(behaviour, channel, response);
     }
 
     /// Writes one line for every protocol that counted something, then starts
     /// every count again from zero.
     pub(super) fn flush(&mut self) {
         for protocol in [Protocol::MailboxV1, Protocol::Directory] {
-            let counts = std::mem::take(self.counts_mut(protocol));
-            if counts.dropped_over_rate == 0 && counts.responses_not_sent == 0 {
+            let mut counts = std::mem::take(self.counts_mut(protocol));
+            let responses_not_sent = counts.answers.take_not_sent();
+            if counts.dropped_over_rate == 0 && responses_not_sent == 0 {
                 continue;
             }
             tracing::warn!(
                 protocol = protocol.name(),
                 interval_secs = SUMMARY_INTERVAL.as_secs(),
                 dropped_over_rate = counts.dropped_over_rate,
-                responses_not_sent = counts.responses_not_sent,
+                responses_not_sent,
                 "requests not served in the last interval: dropped over the rate, or answers not \
                  sent because the requester went away"
             );
@@ -282,58 +274,6 @@ mod tests {
         assert!(output.contains("dropped_over_rate=1000"), "{output}");
         // The line states the window it sums up: one a minute (spec section 4.5).
         assert!(output.contains("interval_secs=60"), "{output}");
-    }
-
-    #[test]
-    fn a_thousand_responses_to_a_requester_that_went_away_write_one_line_with_the_count() {
-        let mut summary = DropSummary::new();
-        let during = logged("trace", || {
-            for _ in 0..1000 {
-                summary.response_result(Protocol::Directory, &Err::<(), ()>(()));
-            }
-        });
-        assert_eq!(during, "", "a lost response wrote a line of its own");
-        let output = flushed(&mut summary, "info");
-        assert_eq!(lines(&output).len(), 1, "{output}");
-        assert!(output.contains("responses_not_sent=1000"), "{output}");
-        assert!(output.contains(" WARN "), "{output}");
-    }
-
-    #[test]
-    fn a_response_that_was_sent_is_not_counted() {
-        let mut summary = DropSummary::new();
-        summary.response_result(Protocol::MailboxV1, &Ok::<(), ()>(()));
-        assert_eq!(flushed(&mut summary, "trace"), "");
-    }
-
-    #[test]
-    fn each_protocol_gets_its_own_line_and_both_counts_share_it() {
-        let mut summary = DropSummary::new();
-        for _ in 0..3 {
-            summary.over_rate(Protocol::MailboxV1);
-        }
-        for _ in 0..5 {
-            summary.response_result(Protocol::MailboxV1, &Err::<(), ()>(()));
-        }
-        for _ in 0..7 {
-            summary.over_rate(Protocol::Directory);
-        }
-        let output = flushed(&mut summary, "info");
-        let mailbox: Vec<&str> = output
-            .lines()
-            .filter(|line| line.contains("mailbox/1"))
-            .collect();
-        let directory: Vec<&str> = output
-            .lines()
-            .filter(|line| line.contains("directory/0"))
-            .collect();
-        assert_eq!(lines(&output).len(), 2, "{output}");
-        assert_eq!(mailbox.len(), 1, "{output}");
-        assert!(mailbox[0].contains("dropped_over_rate=3"), "{output}");
-        assert!(mailbox[0].contains("responses_not_sent=5"), "{output}");
-        assert_eq!(directory.len(), 1, "{output}");
-        assert!(directory[0].contains("dropped_over_rate=7"), "{output}");
-        assert!(directory[0].contains("responses_not_sent=0"), "{output}");
     }
 
     #[test]

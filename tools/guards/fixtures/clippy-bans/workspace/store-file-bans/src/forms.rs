@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The planted uses of the file-ban block of `pigeon-store`: one function each, in the order of
-//! `store-file-bans-planted.txt`, each a call. The `rusqlite` plants call the stub `deps/rusqlite`.
+//! `store-file-bans-planted.txt`, each a call.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::path::Path;
@@ -33,10 +33,3 @@ pub fn unix_chown(p: &Path) { let _ = std::os::unix::fs::chown(p, None, None); }
 pub fn unix_lchown(p: &Path) { let _ = std::os::unix::fs::lchown(p, None, None); }
 pub fn unix_fchown(file: &File) { let _ = std::os::unix::fs::fchown(file, None, None); }
 pub fn process_command_new() { let _ = Command::new("mv"); }
-pub fn connection_open(p: &Path) { let _ = rusqlite::Connection::open(p); }
-pub fn connection_open_with_flags(p: &Path) { let _ = rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE); }
-pub fn connection_open_with_flags_and_vfs(p: &Path) { let _ = rusqlite::Connection::open_with_flags_and_vfs(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE, "unix"); }
-pub fn connection_open_in_memory() { let _ = rusqlite::Connection::open_in_memory(); }
-pub fn connection_open_in_memory_with_flags() { let _ = rusqlite::Connection::open_in_memory_with_flags(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE); }
-pub fn connection_open_in_memory_with_flags_and_vfs() { let _ = rusqlite::Connection::open_in_memory_with_flags_and_vfs(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE, "unix"); }
-pub fn connection_set_limit(c: &rusqlite::Connection) { let _ = c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0); }

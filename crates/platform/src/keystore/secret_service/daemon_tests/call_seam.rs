@@ -3,8 +3,9 @@
 //! pause for one method,
 //! and the seam of `Bus::call` runs it once, on the worker thread of the operation,
 //! right before the first call of that method is sent. A test can also record the
-//! methods of every call sent. Compiled only in this
-//! crate's tests; the product seam is an empty function.
+//! methods of every call sent. The hooks are installed into the call seam of
+//! `pigeon-secret-bus` (feature `test-support`, which no product build enables)
+//! when a test plants or records.
 //!
 //! A repeat of a first call on its race answer (ADR 0008 section 2.7 Create) is recorded apart,
 //! in the repeats, and prints one stderr line
@@ -40,9 +41,17 @@ thread_local! {
     static SENDING_A_REPEAT: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Installs the two hooks below into the call seam of the bus, once per process.
+fn install_the_hooks() {
+    pigeon_secret_bus::call_seam::install_for_a_test(
+        record_and_run_the_pause_before,
+        record_a_repeat_and_run_its_pause,
+    );
+}
+
 /// Records `method` if a test records, then runs the planted pause once, if a test
 /// planted one for `method`.
-pub(in crate::keystore::secret_service) fn record_and_run_the_pause_before(method: &str) {
+fn record_and_run_the_pause_before(method: &str) {
     if SENDING_A_REPEAT.replace(false) {
         return;
     }
@@ -58,7 +67,7 @@ pub(in crate::keystore::secret_service) fn record_and_run_the_pause_before(metho
 /// Prints the repeat line, records `method` as a repeat if a test records, runs the
 /// repeat pause once if a test planted one for `method`, and marks the send that
 /// follows as a repeat.
-pub(in crate::keystore::secret_service) fn record_a_repeat_and_run_its_pause(method: &str) {
+fn record_a_repeat_and_run_its_pause(method: &str) {
     eprintln!("{REPEAT_LINE} {method}");
     if let Some(repeats) = REPEATS.lock().expect("the repeat lock").as_mut() {
         repeats.push(method.to_owned());
@@ -87,6 +96,7 @@ fn take_the_pause_for(
 
 /// Plants `pause` for the next call of `method` in this process.
 pub(super) fn plant_pause_before(method: &'static str, pause: impl FnOnce() + Send + 'static) {
+    install_the_hooks();
     *PLANTED.lock().expect("the pause lock") = Some((method, Box::new(pause)));
 }
 
@@ -95,12 +105,14 @@ pub(super) fn plant_pause_before_the_repeat(
     method: &'static str,
     pause: impl FnOnce() + Send + 'static,
 ) {
+    install_the_hooks();
     *PLANTED_BEFORE_A_REPEAT.lock().expect("the pause lock") = Some((method, Box::new(pause)));
 }
 
 /// Records the method of every call and of every repeat from now on, from empty
 /// lists.
 pub(super) fn start_recording() {
+    install_the_hooks();
     *RECORDED.lock().expect("the record lock") = Some(Vec::new());
     *REPEATS.lock().expect("the repeat lock") = Some(Vec::new());
 }

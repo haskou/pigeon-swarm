@@ -1,0 +1,5 @@
+error[E0463]: can't find crate for `pigeon_node_charter`
+ --> tests/ui/fail/node_charter_is_not_reached_by_extern_crate.rs:5:1
+  |
+5 | extern crate pigeon_node_charter;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't find crate

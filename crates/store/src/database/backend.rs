@@ -14,51 +14,11 @@
 
 use std::any::Any;
 
-use zeroize::Zeroizing;
-
 use crate::error::StoreError;
 
-/// The width of a stored tag and of the sum of the head, in bytes.
-pub const TAG_LEN: usize = 32;
-
-/// One stored row: what the backend keeps under a name. The value stays in a
-/// zeroizing buffer (records may be secrets); no `Debug`, `Display` or
-/// serialization, so a row is never printed.
-pub struct RawRow {
-    /// The sequence number of the write that stored the row.
-    pub seq: u64,
-    /// The record tag over the name, the sequence number and the value.
-    pub tag: [u8; TAG_LEN],
-    /// The value.
-    pub value: Zeroizing<Vec<u8>>,
-}
-
-/// The head row: the write counter and the keyed sum of the tags of every
-/// row, both opaque to the backend.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct RawHead {
-    /// The sequence number of the last row write.
-    pub writes: u64,
-    /// The keyed sum over the tags of every row.
-    pub sum: [u8; TAG_LEN],
-}
-
-impl RawHead {
-    /// The head of the empty record set: no write, the sum of no tag.
-    pub const EMPTY: Self = Self {
-        writes: 0,
-        sum: [0; TAG_LEN],
-    };
-}
-
-/// The open check's view of the store, read from one snapshot: the head and
-/// the name and tag of every row in byte order of the name, never a value.
-pub struct SetScan {
-    /// The head row.
-    pub head: RawHead,
-    /// `(name, tag)` of every row, in the order the store keeps them.
-    pub rows: Vec<(Vec<u8>, [u8; TAG_LEN])>,
-}
+/// The rows a backend stores: the types of the `SQLCipher` backend, the one
+/// backend (`pigeon-sqlcipher`), whose public paths this module keeps.
+pub use pigeon_sqlcipher::{RawHead, RawRow, SetScan, TAG_LEN};
 
 /// The record key-value a [`super::Database`] is built on (ADR 0028 section
 /// 2.1, the table of the thirteen operations). `Send`, so a `Database` moves

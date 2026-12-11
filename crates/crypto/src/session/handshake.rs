@@ -10,6 +10,7 @@ use std::sync::Arc;
 use super::provenance::Provenance;
 use super::record::StoredSnapshot;
 use super::{GuardedSessions, Session};
+use crate::address::AccountAddresses;
 use crate::clock::Clock;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
@@ -116,6 +117,7 @@ impl Session {
                 registration_id,
                 remote.clone(),
                 expected,
+                &AccountAddresses,
             ),
             remote,
             clock,

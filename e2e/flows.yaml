@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pigeon Swarm: e2e flow registry (the flow table of e2e/README.md). One entry per flow
-# F01-F31 (F08 is split into F08a and F08b) plus `skeleton`. Checked by
+# F01-F32 (F08 is split into F08a and F08b, F22 into F22a and F22b) plus `skeleton`. Checked by
 # `tools/flows/check_flows.py` (see "Checker rules").
 # When the test of a flow is written, its entry replaces `test: pending` with
 # the identifier of that test.
 #
 # Fields of each flow
-#   id         F01..F31 with F08 split into F08a and F08b, or `skeleton`; unique. A flow id
-#              may carry one lower-case suffix letter (the F08 split); F08A is not an id.
+#   id         F01..F32 with F08 split into F08a and F08b and F22 into F22a and F22b, or `skeleton`; unique.
+#              A flow id may carry one lower-case suffix letter (the F08 and F22 splits); F08A is not an id.
 #   title      Title in English, identical to the flow table of e2e/README.md (the checker compares them).
 #   milestone  Milestone (M0..M5) whose gate requires the flow to have a test.
 #   card       Tracker id of the work item that delivers the test.
@@ -26,9 +26,9 @@
 #   f08a_* -> F08a).
 #
 # Checker rules (CI fails if)
-#   - e2e/README.md is missing (exit 2; `--no-spec` uses the built-in F01-F31 ids with F08a and F08b
+#   - e2e/README.md is missing (exit 2; `--no-spec` uses the built-in F01-F32 ids with F08a, F08b, F22a and F22b
 #     and skips the titles);
-#   - a flow of the flow table of e2e/README.md or `skeleton` is missing, there is one that is not in the table (e.g. a new F32
+#   - a flow of the flow table of e2e/README.md or `skeleton` is missing, there is one that is not in the table (e.g. a new F33
 #     in the table requires its entry here), an id is repeated, a field is missing, or the milestone is unknown;
 #   - the flow table of e2e/README.md cannot be read (no "v1 flows" section, no `| ID | Flow |` header or no `| F01 | title |` rows),
 #     repeats an id, or has a row whose first cell looks like a flow id (an `F` followed by a digit) but does
@@ -73,7 +73,7 @@ flows:
   - id: F03
     title: "Enter another node of the same network and see the same state"
     milestone: M2
-    card: PS-034
+    card: PS-909
     test: pending
   - id: F04
     title: "Unlock with password + factor; a wrong factor fails"
@@ -163,17 +163,22 @@ flows:
   - id: F20
     title: "Propagation by bridge node; with the bridge disabled, nothing propagates"
     milestone: M2
-    card: PS-036
+    card: PS-910
     test: pending
   - id: F21
     title: "Quota full: explicit rejection and retry on another node"
     milestone: M2
     card: PS-033
     test: pending
-  - id: F22
+  - id: F22a
     title: "A swarm node goes down and the swarm repairs itself"
     milestone: M2
-    card: PS-032
+    card: PS-905
+    test: pending
+  - id: F22b
+    title: "Every holder of an object is lost: clients detect it and recover what they hold"
+    milestone: M2
+    card: PS-1935
     test: pending
   - id: F23
     title: "A Node.js bot creates its identity, connects and receives events"
@@ -188,7 +193,7 @@ flows:
   - id: F25
     title: "A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay"
     milestone: M2
-    card: PS-031
+    card: PS-902
     test: pending
   - id: F26
     title: "A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache"
@@ -198,7 +203,7 @@ flows:
   - id: F27
     title: "The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them"
     milestone: M2
-    card: PS-030
+    card: PS-900
     test: pending
   - id: F28
     title: "The network switches from full replication to k copies as it grows, and back as it shrinks, without losing data (T reduced in the test configuration)"
@@ -220,3 +225,8 @@ flows:
     milestone: M1
     card: PS-158
     test: f31_publish_handle_states
+  - id: F32
+    title: "Seal an account: nodes and clients that have seen the seal refuse every later record of it, every contact and device is told, and the sealing device ends in the closing state"
+    milestone: M4
+    card: PS-548
+    test: pending

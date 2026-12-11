@@ -80,12 +80,7 @@ mod key_rows {
 
     fn plant(database: &Database, names: &[String]) {
         for name in names {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "reviewed site (ADR 0011 section 2.6): the one place the key-row tests plant hand-built session rows, which the generic writers refuse"
-            )]
-            let planted = plant_row_for_a_test(database, name, VALUE);
-            planted.unwrap();
+            plant_row_for_a_test(database, name, VALUE).unwrap();
         }
     }
 

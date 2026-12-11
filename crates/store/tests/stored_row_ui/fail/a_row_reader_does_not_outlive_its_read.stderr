@@ -1,0 +1,18 @@
+error[E0521]: borrowed data escapes outside of method
+  --> tests/stored_row_ui/fail/a_row_reader_does_not_outlive_its_read.rs:21:9
+   |
+19 |         reader: StoredRowReader<'_>,
+   |         ------
+   |         |
+   |         `reader` is a reference that is only valid in the method body
+   |         has type `StoredRowReader<'1>`
+20 |     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
+21 |         self.kept.replace(Some(reader));
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `reader` escapes the method body here
+   |         argument requires that `'1` must outlive `'static`
+   |
+   = note: requirement occurs because of the type `RefCell<Option<StoredRowReader<'_>>>`, which makes the generic argument `Option<StoredRowReader<'_>>` invariant
+   = note: the struct `RefCell<T>` is invariant over the parameter `T`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

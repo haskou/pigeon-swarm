@@ -24,7 +24,7 @@ pub(crate) fn t1_name(byte: u8) -> Vec<u8> {
 pub(crate) fn plant_t1_locator(database: &Path, name: &[u8]) {
     let mut bytes = vec![1, 0x10];
     bytes.extend_from_slice(name);
-    crate::test_files::write(locator_path(database, 0x10), bytes).unwrap();
+    pigeon_test_support::files::write(locator_path(database, 0x10), bytes).unwrap();
 }
 
 /// `<db>.t1-attempts`.

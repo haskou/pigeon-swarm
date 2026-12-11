@@ -107,7 +107,7 @@ fn the_attempt_list_has_one_encoding_and_a_size_bound() {
 fn a_list_file_above_the_bound_is_refused_before_parsing() {
     let (_directory, mut lock, list) = locked_profile();
     let oversized = vec![1_u8; ATTEMPT_LIST_MAX_LEN + 1];
-    crate::test_files::write(&list, &oversized).expect("plant");
+    pigeon_test_support::files::write(&list, &oversized).expect("plant");
 
     assert_eq!(record(&mut lock, 1), Err(RecordAttemptError::Malformed));
     assert_eq!(
@@ -128,7 +128,8 @@ fn a_failed_list_write_mints_no_attempt() {
     let before = fs::read(&list).expect("the list");
     let mut temporary = list.as_os_str().to_owned();
     temporary.push(".tmp");
-    crate::test_files::create_dir(PathBuf::from(temporary)).expect("a directory at the temporary");
+    pigeon_test_support::files::create_dir(PathBuf::from(temporary))
+        .expect("a directory at the temporary");
 
     let recorded = record_attempt(lock.sibling_target(SiblingFile::AttemptList), prepared(2));
 
@@ -206,7 +207,7 @@ fn a_prepared_name_outside_the_length_bound_is_refused_with_nothing_written() {
 fn a_malformed_attempt_list_is_refused_and_kept_byte_for_byte() {
     let (_directory, mut lock, list) = locked_profile();
     let malformed = encoded(1, 2, &[e(1, b"a"), e(1, b"a")]);
-    crate::test_files::write(&list, &malformed).expect("plant");
+    pigeon_test_support::files::write(&list, &malformed).expect("plant");
 
     assert_eq!(record(&mut lock, 1), Err(RecordAttemptError::Malformed));
     assert_eq!(fs::read(&list).expect("kept"), malformed);
@@ -279,7 +280,7 @@ fn retiring_the_last_entry_removes_the_file() {
     let mut temporary = list.as_os_str().to_owned();
     temporary.push(".tmp-3");
     let temporary = PathBuf::from(temporary);
-    crate::test_files::write(&temporary, b"left by a crash").expect("plant");
+    pigeon_test_support::files::write(&temporary, b"left by a crash").expect("plant");
 
     retire(&mut lock, &[name(2)]).expect("the last goes");
 

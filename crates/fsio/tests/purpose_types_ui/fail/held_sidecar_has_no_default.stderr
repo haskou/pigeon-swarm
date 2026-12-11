@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `HeldSidecar: Default` is not satisfied
+ --> tests/purpose_types_ui/fail/held_sidecar_has_no_default.rs:8:21
+  |
+8 |     needs_default::<HeldSidecar>();
+  |                     ^^^^^^^^^^^ the trait `Default` is not implemented for `HeldSidecar`
+  |
+note: required by a bound in `needs_default`
+ --> tests/purpose_types_ui/fail/held_sidecar_has_no_default.rs:5:21
+  |
+5 | fn needs_default<T: Default>() {}
+  |                     ^^^^^^^ required by this bound in `needs_default`

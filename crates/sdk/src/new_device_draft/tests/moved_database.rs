@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use pigeon_platform::keystore::Availability;
 use pigeon_store::key_files::PlatformFiles;
+use pigeon_test_support::files;
 
 use super::{
     Drafted,
@@ -25,7 +26,6 @@ use crate::{
         Profile,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
-    test_files,
 };
 
 /// The password of the profile whose database moved away.
@@ -59,7 +59,7 @@ fn plant_a_profile_whose_database_moved_away(
     });
     drop(made.unwrap());
     let moved = elsewhere.join("profile.db");
-    test_files::rename(database, &moved).unwrap();
+    files::rename(database, &moved).unwrap();
     moved
 }
 
@@ -109,7 +109,7 @@ fn an_activation_beside_a_key_file_whose_database_moved_away_keeps_every_file() 
         assert_eq!(files_of(directory.path()), before, "{tier}");
         assert_eq!(store.item_names(), items, "{tier}");
         assert_eq!(store.calls(), calls, "{tier}: the store was asked nothing");
-        test_files::rename(&moved, &database).unwrap();
+        files::rename(&moved, &database).unwrap();
         let reopened = with_key_store(&store, || {
             Profile::open_existing_in(&database, PASSWORD, &ProfileEnvironment::for_open())
         });

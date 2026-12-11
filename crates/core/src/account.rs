@@ -87,7 +87,7 @@ impl Account {
         seed: Seed,
         registration_id: RegistrationId,
     ) -> Result<Self, CoreError> {
-        let device_id = DeviceId::new(FIRST_DEVICE_ID)?;
+        let device_id = DeviceId::new(FIRST_DEVICE_ID).map_err(CryptoError::from)?;
         Ok(Self::for_device(seed, device_id, registration_id))
     }
 

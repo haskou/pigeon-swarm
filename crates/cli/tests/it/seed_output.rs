@@ -12,8 +12,8 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::test_files;
 use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_test_support::files;
 
 use std::{
     fs,
@@ -118,7 +118,7 @@ fn create_identity_refuses_a_standard_output_that_is_a_file_without_the_flag() {
     let output = create_identity(
         &profile,
         &[],
-        Stdio::from(test_files::create_file(&destination).unwrap()),
+        Stdio::from(files::create_file(&destination).unwrap()),
     );
 
     assert_refused_for_the_seed_destination(&output, directory.path());

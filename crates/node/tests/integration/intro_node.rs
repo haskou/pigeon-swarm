@@ -36,7 +36,7 @@ use pigeon_crypto::{
 use pigeon_node::{
     challenge::ChallengeBook,
     connection_gate::SourcePrefix,
-    directory::{Admitted, DirectoryStores},
+    directory::{Admitted, DirectoryStores, NodeGate},
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
         adapters::{
@@ -975,7 +975,7 @@ fn handle_setup(config: &pigeon_node::config::Config) -> HandleStoreSetup {
 fn handle_store(
     path: &std::path::Path,
     config: &pigeon_node::config::Config,
-    gate: &Arc<VerificationGate>,
+    gate: &NodeGate,
 ) -> Arc<SqliteHandleStore> {
     Arc::new(
         SqliteHandleStore::open(

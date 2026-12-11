@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reviewed macro crates: the rows of `[bans] allow` in the root `deny.toml` whose `reason` starts
 //! with `reviewed:` (what the macros convert, where the output goes). A row marked `listed-only:` or
-//! with no reason is in the closed package list but reviewed for nothing, so a macro of it that a
-//! member expands is refused. `just census` holds the two kinds of text against the packages that
-//! export a macro; this module reads them for the driver.
+//! with no reason is in the closed package list but reviewed for nothing, so a macro of it that expands in
+//! the key adapter is refused. `just census` holds the two kinds of text against the packages that
+//! export a macro, and judges the macros that members can invoke; this module reads them for the
+//! adapter check of the driver.
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Plants one use of every row of the file-ban block of the member configuration of `pigeon-sqlcipher`
+# (the `durability barrier file bans` block of `crates/sqlcipher`: the file rows of `pigeon-store` and
+# the four `rusqlite` openers the backend never calls); see
+# `every_sqlcipher_file_row_fires_exactly_once_on_its_planted_use` in tests/clippy_bans.rs. The
+# `rusqlite` rows are planted against the stub `deps/rusqlite`, whose library name is the real one.
+[package]
+name = "sqlcipher-file-bans"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sqlcipher-file-bans-rusqlite = { path = "../../deps/rusqlite" }

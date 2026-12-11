@@ -143,33 +143,44 @@ fn each_database_class_shows_a_fixed_text_that_names_no_backend() {
     }
 }
 
+/// Each class of the `SQLCipher` backend becomes the store class of the same
+/// meaning, with its pragma name or result code and nothing else: one case per
+/// arm of the conversion, so a swapped or merged arm fails here.
 #[test]
-fn a_driver_failure_keeps_its_result_code_and_drops_its_message() {
-    let message = "unable to open /home/someone/profile.db".to_owned();
-    let failure = rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
-        Some(message),
-    );
+fn each_backend_class_converts_into_the_store_class_of_the_same_meaning() {
+    use pigeon_crypto::error::LocalProtectionError;
+    use pigeon_sqlcipher::BackendError;
 
-    let error = StoreError::from(failure);
-
-    assert_eq!(
-        error,
-        StoreError::BackendFault(Some(rusqlite::ffi::SQLITE_CANTOPEN))
-    );
-    let shown = format!("{error} {error:?}");
-    assert!(!shown.contains('/'), "{shown}");
-    assert!(!shown.contains("profile.db"), "{shown}");
-}
-
-#[test]
-fn a_driver_failure_without_a_result_code_is_a_fault_with_no_code_and_no_value() {
-    let failure = rusqlite::Error::InvalidParameterName("/home/someone/secret".to_owned());
-
-    let error = StoreError::from(failure);
-
-    assert_eq!(error, StoreError::BackendFault(None));
-    let shown = format!("{error} {error:?}");
-    assert!(!shown.contains('/'), "{shown}");
-    assert!(!shown.contains("secret"), "{shown}");
+    let protection = LocalProtectionError::Malformed;
+    for (backend, store) in [
+        (BackendError::KeyRefused, StoreError::KeyRefused),
+        (
+            BackendError::ContainerAuthentication,
+            StoreError::ContainerAuthentication,
+        ),
+        (
+            BackendError::RecordAuthentication,
+            StoreError::RecordAuthentication,
+        ),
+        (
+            BackendError::RecordSetAuthentication,
+            StoreError::RecordSetAuthentication,
+        ),
+        (BackendError::NoEncryption, StoreError::NoEncryption),
+        (
+            BackendError::PolicyNotApplied("secure_delete"),
+            StoreError::BackendPolicyNotApplied("secure_delete"),
+        ),
+        (
+            BackendError::Fault(Some(14)),
+            StoreError::BackendFault(Some(14)),
+        ),
+        (BackendError::Fault(None), StoreError::BackendFault(None)),
+        (
+            BackendError::Protection(protection),
+            StoreError::Protection(protection),
+        ),
+    ] {
+        assert_eq!(StoreError::from(backend), store, "{backend:?}");
+    }
 }

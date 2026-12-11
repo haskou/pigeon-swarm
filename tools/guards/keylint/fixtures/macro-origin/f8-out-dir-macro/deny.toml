@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# The reviewed rows of the planted workspace: the driver reads them from the root of the workspace it judges.
-[bans]
-allow = [
-]

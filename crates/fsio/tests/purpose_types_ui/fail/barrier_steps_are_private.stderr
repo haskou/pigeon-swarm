@@ -1,0 +1,11 @@
+error[E0603]: struct `SystemBarrier` is private
+ --> tests/purpose_types_ui/fail/barrier_steps_are_private.rs:4:27
+  |
+4 | use pigeon_fsio::barrier::SystemBarrier;
+  |                           ^^^^^^^^^^^^^ private struct
+  |
+note: the struct `SystemBarrier` is defined here
+ --> src/barrier.rs
+  |
+  | pub(crate) struct SystemBarrier;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

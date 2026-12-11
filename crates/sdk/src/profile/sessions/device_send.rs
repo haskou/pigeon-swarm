@@ -25,10 +25,7 @@ use pigeon_crypto::{
     error::CryptoError,
     identity_records::device_list::RemoteDevice,
     session::{
-        Session,
-        peer::SessionPeer,
-        provenance::SessionProvenance,
-        record::{SessionRecordAddress, SessionRecordError, SessionRecordStore as _},
+        Session, peer::SessionPeer, provenance::SessionProvenance, record::SessionRecordError,
     },
 };
 use pigeon_store::sessions::SessionTable;
@@ -216,23 +213,20 @@ impl Profile {
         clock: &Arc<dyn Clock>,
     ) -> Result<Stored, SdkError> {
         let table = SessionTable::new(&self.database);
-        let Some(record) = table
-            .read_record(&SessionRecordAddress::of(remote.device())?)
-            .map_err(|_| CryptoError::SessionStoreFailed)?
-        else {
-            return Ok(Stored::Absent);
-        };
-        let session = match Session::import_record(
+        let session = match Session::import_stored(
+            &table,
             &account.identity()?,
             account.keys()?,
             account.device_id(),
             account.registration_id(),
             remote,
-            record,
             Arc::clone(clock),
         ) {
-            Ok(session) => session,
-            Err(SessionRecordError::Refused) => return Ok(Stored::Absent),
+            Ok(Some(session)) => session,
+            Ok(None) => return Ok(Stored::Absent),
+            Err(SessionRecordError::StoreFailed) => {
+                return Err(CryptoError::SessionStoreFailed.into());
+            }
             Err(other) => return Err(CoreError::from(other).into()),
         };
         match session.provenance() {

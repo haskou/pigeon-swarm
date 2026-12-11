@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `setpriv` (used at the end) only drops the user; the cache volumes must be re-owned first, in the same exec.
 # Runs as root inside the container, fixes ownership of the cache volumes, then
 # drops to DEV_UID:DEV_GID and execs the command. Used only via ./dev.
 set -eu

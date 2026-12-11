@@ -53,6 +53,29 @@ impl SeenBaseKey {
         }
     }
 
+    /// A seen base key for the tests of crates that cannot run a first message.
+    ///
+    /// The key is the public half of the scalar whose bytes 1 to 4 are `number`:
+    /// the same number gives the same key, nothing is drawn, no key bytes go in.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal cannot derive the public key.
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline(never)]
+    pub fn for_tests(
+        signed_prekey_id: u32,
+        kyber_prekey_id: u32,
+        number: u32,
+    ) -> Result<SeenBaseKey, CryptoError> {
+        use crate::keys::{CurvePrivateKey, PRIVATE_KEY_LEN};
+
+        let mut scalar = [0x11_u8; PRIVATE_KEY_LEN];
+        scalar[1..5].copy_from_slice(&number.to_be_bytes());
+        let public = CurvePrivateKey::from_bytes(&scalar).public_key()?;
+        Ok(Self::of_marked(signed_prekey_id, kyber_prekey_id, &public))
+    }
+
     /// The id of the signed prekey the first message was accepted with.
     #[must_use]
     pub const fn signed_prekey_id(&self) -> u32 {
@@ -111,11 +134,11 @@ pub(super) fn checked_kyber_pre_keys<'a>(
         marked: None,
         refusal: None,
     };
-    let records = prekeys
-        .held_static_pairs()
-        .map(|(_, kyber)| Ok((kyber.id(), kyber.to_record()?)))
-        .collect::<Result<Vec<_>, CryptoError>>()?;
-    Ok(HeldKyberPreKeys::new(records, check))
+    let mut store = HeldKyberPreKeys::new(check);
+    for (_, kyber) in prekeys.held_static_pairs() {
+        kyber.hold_in(&mut store)?;
+    }
+    Ok(store)
 }
 
 /// The seen-base-key check of one open. After libsignal returns,

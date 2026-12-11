@@ -20,8 +20,8 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_list::checkpoint;
 use pigeon_proto::identity_records::{checkpoint_is_paired, floor_covers};
 
-use super::revoked::KEY_LEN;
-use super::{ContactRecord, malformed};
+use super::revoked::{KEY_LEN, RevokedKey, RevokedKeys};
+use super::{ContactRecord, ReloadPair, malformed};
 #[cfg(doc)]
 use crate::error::ContactError;
 use crate::error::StoreError;
@@ -88,13 +88,26 @@ impl HeldCheckpoint {
     ///
     /// [`ContactError::ContactMalformed`] when a rule is broken.
     pub(super) fn check(&self, record: &ContactRecord) -> Result<(), StoreError> {
-        let counted = checkpoint_is_paired(self.floor, self.compacted_count);
-        let revoked = record.revoked_keys.as_slice();
         let pairs: Vec<_> = record
             .reload_guard
             .iter()
             .flat_map(|guard| guard.allowed().iter().chain(guard.pinned()))
             .collect();
+        self.check_held(record.revoked_keys.as_slice(), &pairs)
+    }
+
+    /// [`Self::check`] for the keys a holder names: its `revoked` keys and its
+    /// reload `pairs` (none, for a tombstone). The one body of the rules.
+    ///
+    /// # Errors
+    ///
+    /// [`ContactError::ContactMalformed`] when a rule is broken.
+    pub(super) fn check_held(
+        &self,
+        revoked: &[RevokedKey],
+        pairs: &[&ReloadPair],
+    ) -> Result<(), StoreError> {
+        let counted = checkpoint_is_paired(self.floor, self.compacted_count);
         let revoked_at_or_above_the_floor = revoked.iter().all(|(_, key)| {
             self.added_at(key)
                 .is_some_and(|at| !floor_covers(self.floor, at))
@@ -125,6 +138,20 @@ impl HeldCheckpoint {
             newer.floor,
             newer.compacted_count,
         )
+    }
+
+    /// Whether a holder of this checkpoint and of the `revoked` keys beside it goes forward to the
+    /// holder of `newer` and `newer_revoked`: the floor and the count never go lower, and every
+    /// revoked key is kept unless the floor of `newer` revokes it (row D22). The one body of the
+    /// rule for a replaced contact and for the contact that follows a tombstone.
+    pub(super) fn is_followed_by_keeping(
+        &self,
+        revoked: &RevokedKeys,
+        newer: &Self,
+        newer_revoked: &RevokedKeys,
+    ) -> bool {
+        self.is_followed_by(newer)
+            && revoked.is_kept_by(newer_revoked, |key| self.covers(newer, key))
     }
 
     /// Whether the floor of `newer` revokes `key`, a key this checkpoint holds:

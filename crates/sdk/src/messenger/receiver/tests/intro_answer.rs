@@ -61,8 +61,8 @@ use crate::{
     peer::fetch_verified_bundle,
     port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
-        Profile, ReceiveError, Received,
-        devices::grants::gate::{Held, IntroAnswer, delete_session_row, session_row},
+        Profile, ReceiveError, Received, Replies,
+        devices::grants::gate::{IntroAnswer, delete_session_row, session_row},
         test_hook,
     },
     scripted::MemoryDirectory,
@@ -335,6 +335,7 @@ impl Peer {
                 &peer,
                 SdkDeviceId::from_crypto(device_id),
                 text,
+                crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
                 SdkSizeClass::IntroQueue,
                 clock(),
@@ -483,14 +484,15 @@ impl Opens for Handing<'_> {
         opened
     }
 
-    fn take_held(&mut self) -> Option<Held> {
-        self.inner.take_held()
-    }
-
-    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
+    fn take_replies(&mut self) -> Replies {
         self.asked.set(self.asked.get() + 1);
         (self.before.borrow_mut())();
-        std::mem::take(&mut self.opened_from_intro).then(|| IntroAnswer::for_a_test(self.answers))
+        Replies {
+            held: self.inner.take_replies().held,
+            answer: std::mem::take(&mut self.opened_from_intro)
+                .then(|| IntroAnswer::for_a_test(self.answers)),
+            ..Replies::default()
+        }
     }
 }
 
@@ -710,7 +712,7 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
     let account = &scene.bob.account;
 
     let opened = opens.open(account, &scene.first, BlobSource::IntroQueue);
-    let token = opens.take_intro_answer();
+    let token = opens.take_replies().answer;
     assert!(opened.is_ok(), "{opened:?}");
     let token = token.expect(
         "the control: an accepted correspondent's message from the intro queue hands the answer",
@@ -720,9 +722,9 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
         "the answer is for the device the message was opened on"
     );
     let sibling_opened = opens.open(account, &from_sibling, BlobSource::IntroQueue);
-    let sibling_token = opens.take_intro_answer();
+    let sibling_token = opens.take_replies().answer;
     let stranger_opened = opens.open(account, &from_stranger, BlobSource::IntroQueue);
-    let stranger_token = opens.take_intro_answer();
+    let stranger_token = opens.take_replies().answer;
 
     assert!(
         sibling_opened.is_ok(),
@@ -750,7 +752,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
     opens
         .open(account, &scene.first, BlobSource::IntroQueue)
         .unwrap();
-    let control = opens.take_intro_answer();
+    let control = opens.take_replies().answer;
     let later = {
         let handle = scene.alice.profile.device_account().unwrap();
         let (peer, device_id) = (scene.bob.id(), scene.bob.account.device_id());
@@ -763,6 +765,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
                 &peer,
                 SdkDeviceId::from_crypto(device_id),
                 b"a later message",
+                crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
                 SdkSizeClass::MailboxPut,
                 clock(),
@@ -773,7 +776,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
     };
 
     let opened = opens.open(account, &later, BlobSource::Mailbox);
-    let token = opens.take_intro_answer();
+    let token = opens.take_replies().answer;
 
     assert!(
         control.is_some(),
@@ -969,5 +972,448 @@ async fn a_verified_correspondent_marked_changed_between_the_open_and_the_answer
         (run.puts, run.intros),
         (0, 0),
         "a changed contact gets nothing"
+    );
+}
+
+// The acknowledgement of a text: queued by the receiver through its directory
+// connection
+
+/// Bob's receiver over the production handler and a directory connection,
+/// polled once: Alice wrote with a grant of her mailbox, Bob accepted her and
+/// keeps that grant, so her text is acknowledged.
+#[tokio::test]
+async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_text() {
+    let mut scene = Scene::new().await;
+    let alice_device = scene.alice.remote();
+    scene
+        .alice
+        .profile
+        .create(&SdkNetworkId::from_proto(public()), &SystemClock)
+        .unwrap();
+    scene
+        .alice
+        .profile
+        .add_correspondent_crypto(&scene.bob.id())
+        .unwrap();
+    let handle = scene.alice.profile.device_account().unwrap();
+    let (peer, device_id) = (scene.bob.id(), scene.bob.account.device_id());
+    let text = scene
+        .alice
+        .profile
+        .seal_for_device(
+            &handle,
+            &mut scene.bob.served,
+            &peer,
+            SdkDeviceId::from_crypto(device_id),
+            b"hello bob, with my grant",
+            crate::test_network::SENT_MS,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
+            clock(),
+            None,
+        )
+        .await
+        .unwrap();
+    let node = Node::default();
+    node.put(BlobSource::Mailbox, text);
+    let mailbox = scene
+        .bob
+        .profile
+        .load(&SdkNetworkId::from_proto(public()))
+        .unwrap()
+        .unwrap();
+    let served = std::mem::replace(
+        &mut scene.alice.served,
+        DirectoryClient::new(MemoryDirectory::default()),
+    );
+    let mut receiver = Receiver::from_parts(
+        &scene.bob.profile,
+        Arc::new(scene.bob.profile.device_account().unwrap()),
+        OwnConnection(node.clone()),
+        Outbound {
+            named: NamedConnection(node.clone()),
+            sent: Arc::clone(&scene.sent),
+        },
+        Box::new(ProfileOpens::new(scene.bob.profile.inbox(clock()))),
+        mailbox,
+        scene.bob.profile.linking().clone(),
+    )
+    .with_clock(clock())
+    .with_directory(Box::new(served));
+
+    receiver.poll().await.unwrap();
+
+    assert!(
+        scene
+            .bob
+            .profile
+            .held_grant(&alice_device, &public())
+            .unwrap()
+            .is_some(),
+        "the control: Bob keeps Alice's grant, so a Put may reach her"
+    );
+    let address = pigeon_crypto::session::record::SessionRecordAddress::of(&alice_device).unwrap();
+    let copy = scene
+        .bob
+        .profile
+        .queue_head(&address)
+        .unwrap()
+        .expect("the acknowledgement is queued for Alice's device");
+    assert_eq!(
+        copy.attempt().kind(),
+        pigeon_core::outbox::state::CopyKind::Control
+    );
+    assert!(
+        copy.route()
+            == &pigeon_store::outbox::Route::Mailbox {
+                network: b"public".to_vec()
+            }
+    );
+}
+
+// The acknowledgements a receiver owes: what settles them and what hands them over
+
+/// A directory connection whose acknowledgements are counted, not queued: nothing is sealed, so
+/// every entry that was asked for stays owed.
+#[derive(Clone, Default)]
+struct CountedAcks(Arc<Mutex<Vec<AccountId>>>);
+
+impl CountedAcks {
+    fn asked(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+impl crate::own_recheck::OwnListLearner for CountedAcks {
+    fn learn_own_list<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+        _account: &'call Account,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>> {
+        Box::pin(ready(Ok(())))
+    }
+}
+
+impl crate::profile::ReceiverDirectory for CountedAcks {
+    fn acks(&mut self) -> Option<&mut dyn crate::profile::AckQueuer> {
+        Some(self)
+    }
+}
+
+impl crate::profile::AckQueuer for CountedAcks {
+    fn queue_ack<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+        _account: &'call crate::device_account::DeviceAccount,
+        _clock: &'call Arc<dyn Clock>,
+        due: crate::profile::AckDue,
+        _network: &'call NetworkId,
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = Option<pigeon_crypto::session::record::SessionRecordAddress>>
+                + 'call,
+        >,
+    > {
+        self.0.lock().unwrap().push(*due.sender().account_id());
+        Box::pin(ready(None))
+    }
+}
+
+/// Bob's receiver over `node`, on the production handler, with `directory` as its class N
+/// connection.
+fn bobs_receiver<'p>(
+    profile: &'p Profile,
+    sent: &Arc<Mutex<Sent>>,
+    node: &Node,
+    directory: Box<dyn crate::profile::ReceiverDirectory + 'p>,
+) -> Receiver<'p, OwnConnection, Outbound> {
+    let mailbox = profile
+        .load(&SdkNetworkId::from_proto(public()))
+        .unwrap()
+        .unwrap();
+    Receiver::from_parts(
+        profile,
+        Arc::new(profile.device_account().unwrap()),
+        OwnConnection(node.clone()),
+        Outbound {
+            named: NamedConnection(node.clone()),
+            sent: Arc::clone(sent),
+        },
+        Box::new(ProfileOpens::new(profile.inbox(clock()))),
+        mailbox,
+        profile.linking().clone(),
+    )
+    .with_clock(clock())
+    .with_directory(directory)
+}
+
+/// `alice` seals `text` for `device_id` of the account `peer`, which `served` answers for, by
+/// `Put`.
+async fn alice_seals(
+    alice: &Peer,
+    served: &mut DirectoryClient<MemoryDirectory>,
+    (peer, device_id): (AccountId, DeviceId),
+    text: &[u8],
+) -> Vec<u8> {
+    let handle = alice.profile.device_account().unwrap();
+    alice
+        .profile
+        .seal_for_device(
+            &handle,
+            served,
+            &peer,
+            SdkDeviceId::from_crypto(device_id),
+            text,
+            crate::test_network::SENT_MS,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
+            clock(),
+            None,
+        )
+        .await
+        .unwrap()
+}
+
+fn id_of(number: u8) -> pigeon_core::outbox::MessageId {
+    pigeon_core::outbox::MessageId::from_bytes([number; 16])
+}
+
+#[tokio::test]
+async fn the_grant_a_text_carries_settles_the_acknowledgement_owed_for_an_earlier_one() {
+    let mut scene = Scene::new().await;
+    let node = Node::default();
+    // The first text carries no grant: Alice has no mailbox yet and has not accepted Bob.
+    let bob_device = (scene.bob.id(), scene.bob.account.device_id());
+    let without = alice_seals(
+        &scene.alice,
+        &mut scene.bob.served,
+        bob_device,
+        b"no grant yet",
+    )
+    .await;
+    node.put(BlobSource::Mailbox, without);
+    let served = std::mem::replace(
+        &mut scene.alice.served,
+        DirectoryClient::new(MemoryDirectory::default()),
+    );
+    let mut receiver = bobs_receiver(&scene.bob.profile, &scene.sent, &node, Box::new(served));
+    receiver.poll().await.unwrap();
+    assert_eq!(
+        scene.bob.profile.owed_acks(None).len(),
+        1,
+        "no grant is held, so the acknowledgement is owed"
+    );
+
+    // The second text carries her grant: the commit that stores it settles what was owed.
+    scene
+        .alice
+        .profile
+        .create(&SdkNetworkId::from_proto(public()), &SystemClock)
+        .unwrap();
+    scene
+        .alice
+        .profile
+        .add_correspondent_crypto(&scene.bob.id())
+        .unwrap();
+    let with = alice_seals(
+        &scene.alice,
+        &mut scene.bob.served,
+        bob_device,
+        b"with a grant",
+    )
+    .await;
+    node.put(BlobSource::Mailbox, with);
+    receiver.poll().await.unwrap();
+
+    assert!(
+        scene.bob.profile.owed_acks(None).is_empty(),
+        "the grant settled the owed acknowledgement"
+    );
+}
+
+#[tokio::test]
+async fn a_drain_settles_what_is_owed_at_its_first_run_and_after_a_copy_that_ended() {
+    let scene = Scene::new().await;
+    let alice = scene.alice.id();
+    let device_id = scene.alice.account.device_id();
+    let recorder = CountedAcks::default();
+    let mut receiver = bobs_receiver(
+        &scene.bob.profile,
+        &scene.sent,
+        &Node::default(),
+        Box::new(recorder.clone()),
+    );
+    scene
+        .bob
+        .profile
+        .plant_owed_id_for_a_test(&alice, &id_of(1), device_id);
+
+    receiver.settle_owed_after_drain(false).await;
+    assert_eq!(recorder.asked(), 1, "the first drain of a receiver settles");
+    receiver.settle_owed_after_drain(false).await;
+    assert_eq!(
+        recorder.asked(),
+        1,
+        "a drain that ended no copy settles nothing more"
+    );
+    receiver.settle_owed_after_drain(true).await;
+    assert_eq!(
+        recorder.asked(),
+        2,
+        "a drain that ended a copy settles again"
+    );
+}
+
+#[tokio::test]
+async fn the_first_drain_that_ended_a_copy_settles_once_not_twice() {
+    let scene = Scene::new().await;
+    let recorder = CountedAcks::default();
+    let mut receiver = bobs_receiver(
+        &scene.bob.profile,
+        &scene.sent,
+        &Node::default(),
+        Box::new(recorder.clone()),
+    );
+    scene.bob.profile.plant_owed_id_for_a_test(
+        &scene.alice.id(),
+        &id_of(1),
+        scene.alice.account.device_id(),
+    );
+
+    receiver.settle_owed_after_drain(true).await;
+
+    assert_eq!(recorder.asked(), 1);
+}
+
+#[tokio::test]
+async fn the_settle_of_one_account_asks_for_the_entries_of_that_account_only() {
+    let scene = Scene::new().await;
+    let recorder = CountedAcks::default();
+    let mut receiver = bobs_receiver(
+        &scene.bob.profile,
+        &scene.sent,
+        &Node::default(),
+        Box::new(recorder.clone()),
+    );
+    scene.bob.profile.plant_owed_id_for_a_test(
+        &scene.alice.id(),
+        &id_of(1),
+        scene.alice.account.device_id(),
+    );
+
+    receiver.settle_owed_acks(Some(&scene.bob.id())).await;
+    assert_eq!(recorder.asked(), 0, "nothing is owed to the account named");
+    receiver.settle_owed_acks(Some(&scene.alice.id())).await;
+    assert_eq!(recorder.asked(), 1);
+}
+
+/// A connector that reaches no node: the drains below end before one is asked.
+struct Unreachable;
+
+impl crate::port::NodeConnector for Unreachable {
+    type Own = OwnConnection;
+    type Outbound = Outbound;
+
+    fn connect_own(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<OwnConnection, TransportError>> + Send {
+        ready(Err(TransportError::TimedOut))
+    }
+
+    fn connect_outbound(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<Outbound, TransportError>> + Send {
+        ready(Err(TransportError::TimedOut))
+    }
+}
+
+crate::scripted::impl_no_directory!(Unreachable);
+
+const CARD_NODE: &str =
+    "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+#[tokio::test]
+async fn a_resend_that_ended_no_copy_settles_the_owed_acknowledgements_at_its_first_run_only() {
+    let scene = Scene::new().await;
+    let recorder = CountedAcks::default();
+    let mut receiver = bobs_receiver(
+        &scene.bob.profile,
+        &scene.sent,
+        &Node::default(),
+        Box::new(recorder.clone()),
+    );
+    scene.bob.profile.plant_owed_id_for_a_test(
+        &scene.alice.id(),
+        &id_of(1),
+        scene.alice.account.device_id(),
+    );
+    let messenger =
+        crate::messenger::Messenger::new(Unreachable, &scene.bob.profile, clock()).unwrap();
+    let alice = crate::identifiers::AccountId::from_crypto(scene.alice.id());
+    let card = crate::contact_card::ContactCard::new(&alice, &[CARD_NODE.to_owned()]).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+
+    let first = messenger
+        .resend_queued(&mut receiver, &alice, &card, &network)
+        .await
+        .unwrap();
+    assert_eq!((first.sent(), first.failed(), first.dropped()), (0, 0, 0));
+    assert_eq!(recorder.asked(), 1, "the first drain settles what is owed");
+    messenger
+        .resend_queued(&mut receiver, &alice, &card, &network)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        recorder.asked(),
+        1,
+        "a drain that ended no copy settles nothing more"
+    );
+}
+
+#[tokio::test]
+async fn a_resend_that_ended_a_copy_settles_the_owed_acknowledgements_again() {
+    let scene = Scene::new().await;
+    let recorder = CountedAcks::default();
+    let mut receiver = bobs_receiver(
+        &scene.bob.profile,
+        &scene.sent,
+        &Node::default(),
+        Box::new(recorder.clone()),
+    );
+    let alice = crate::identifiers::AccountId::from_crypto(scene.alice.id());
+    let card = crate::contact_card::ContactCard::new(&alice, &[CARD_NODE.to_owned()]).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    scene.bob.profile.plant_owed_id_for_a_test(
+        &scene.alice.id(),
+        &id_of(1),
+        scene.alice.account.device_id(),
+    );
+    let now = crate::messenger::Messenger::new(Unreachable, &scene.bob.profile, clock()).unwrap();
+    now.resend_queued(&mut receiver, &alice, &card, &network)
+        .await
+        .unwrap();
+    assert_eq!(recorder.asked(), 1, "the first drain settles what is owed");
+    scene
+        .bob
+        .profile
+        .plant_queued_copy_for_tests(&scene.alice.remote(), id_of(2), 0);
+
+    let ended = now
+        .resend_queued(&mut receiver, &alice, &card, &network)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ended.failed(),
+        1,
+        "the queued copy is older than the age limit"
+    );
+    assert_eq!(
+        recorder.asked(),
+        2,
+        "a drain that ended a copy settles what is owed again"
     );
 }

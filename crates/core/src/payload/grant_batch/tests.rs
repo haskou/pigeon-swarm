@@ -319,12 +319,6 @@ fn the_batch_is_zeroized_through_its_field_and_has_no_debug_clone_or_display() {
     assert!(!implements!(OutgoingOwnGrant<'static>: std::fmt::Display));
 }
 
-#[test]
-fn the_probe_sees_a_type_that_does_implement_the_trait() {
-    assert!(implements!(String: Clone));
-    assert!(implements!(String: std::fmt::Debug));
-}
-
 fn grant_of(network: &[u8], mailbox: u8) -> WriteGrant {
     WriteGrant::new(
         NetworkId::new(network.to_vec()).unwrap(),

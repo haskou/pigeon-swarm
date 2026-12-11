@@ -16,17 +16,12 @@
 # `keylint_expected_count <stage> <keylint folder>`: prints `<key> <count>`, one line per key, for a stage that runs planted controls or
 # judges rows: what the stage must report in its marker, or nothing for another stage. The counts come from what the verdict functions
 # judged (a passing verdict counts itself, lib-verdicts.sh), never from the loops that call them, and are compared with:
-#   cargo-config    the two channels of the root (the stable and the pinned cargo) and the rows of the table of planted configurations;
 #   build           the three build runs (the held build, the held clippy and the test build) and the planted-crate runs (each row of
 #                   the table with mode `both` runs twice).
 keylint_expected_count () 
 { 
     local here=$2;
     case $1 in 
-        cargo-config)
-            printf 'root-config-channels 2\n';
-            printf 'planted-cargo-configurations %s\n' "$(awk -F'\t' '!/^#/ && NF { n++ } END { print n + 0 }' "$here/fixtures/cargo-config/cases.tsv")"
-        ;;
         build)
             printf 'build-runs 3\n';
             printf 'planted-crate-runs %s\n' "$(awk -F'\t' '!/^#/ && NF { n += ($3 == "both") ? 2 : 1 } END { print n + 0 }' "$here/fixtures/unstable-features/cases.tsv")"

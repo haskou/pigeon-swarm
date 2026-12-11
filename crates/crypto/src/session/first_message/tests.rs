@@ -5,7 +5,7 @@
 //! and prekeys as they were.
 
 use super::*;
-use crate::keys::test_support::{base_key_bytes, with_group_order_added};
+use crate::keys::test_support::with_group_order_added;
 use crate::mothers;
 use crate::prekeys::generate_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
@@ -589,6 +589,31 @@ fn a_ratchet_message_is_not_a_first_message() {
 }
 
 #[test]
+fn the_copies_refuse_a_ratchet_message_whatever_the_caller_checked() {
+    let (alice, bob) = alice_and_bob();
+    let published = bob.publish();
+    let mut at_alice = alice.initiate(&bob, &published, clock());
+    let first = alice.send_first(&mut at_alice, b"hello");
+    let mut at_bob = receive_first(&bob, &published.private, &alice, &Vec::new(), &first)
+        .unwrap()
+        .session;
+    let reply = at_bob.encrypt(b"hi").unwrap();
+    at_alice.decrypt(&reply).unwrap();
+    let ratchet = at_alice.encrypt(b"second").unwrap();
+    assert_eq!(ratchet[0], TAG_SIGNAL_MESSAGE);
+    let sender = alice.held_sender();
+    let refused = copies::open_on_copies(
+        bob.receiver(&published.private),
+        sender.address().unwrap(),
+        alice.public(),
+        None,
+        &ratchet,
+        &clock(),
+    );
+    assert_eq!(refused.err(), Some(CryptoError::MalformedMessage));
+}
+
+#[test]
 fn input_past_the_limit_or_that_does_not_parse_is_refused_before_any_work() {
     let (alice, bob) = alice_and_bob();
     let published = bob.publish();
@@ -681,7 +706,7 @@ fn every_session_starting_message_of_one_start_names_the_same_base_key() {
             &sealed,
         )
         .unwrap();
-        base_keys.push(base_key_bytes(&unbound.message));
+        base_keys.push(unbound.message.wire_base_key());
     }
     assert_eq!(base_keys[0], base_keys[1]);
     assert_eq!(base_keys[1], base_keys[2]);
@@ -755,7 +780,7 @@ fn two_accounts_sharing_a_classical_key_are_two_peers() {
         alice.peer().address().unwrap(),
         twin.peer().address().unwrap(),
     ];
-    assert_ne!(addresses[0], addresses[1]);
+    assert!(addresses[0] != addresses[1]);
 
     let published = bob.publish();
     for (sender, own, other) in [
@@ -767,7 +792,7 @@ fn two_accounts_sharing_a_classical_key_are_two_peers() {
         let at_bob = receive_first(&bob, &published.private, sender, &Vec::new(), &first)
             .unwrap()
             .session;
-        assert_eq!(&at_bob.remote, own);
+        assert!(&at_bob.remote == own);
         assert_eq!(at_bob.identity.expected_key(own), Some(&sender.public()));
         assert_eq!(at_bob.identity.expected_key(other), None);
     }

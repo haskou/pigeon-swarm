@@ -6,8 +6,8 @@
 //! none.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
+use super::Received;
 use super::{Profile, ProfileInbox, ReceiveError};
-use crate::profile::devices::grants::receive::Received;
 use crate::{
     device_account::DeviceAccount,
     linking::{InboxOutcome, LinkingError, MessageSender, OwnLinking},

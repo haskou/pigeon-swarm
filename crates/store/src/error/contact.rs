@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact records, the notices of removed contact devices, the accepted
+//! The contact records and their tombstones, the notices of removed contact devices, the accepted
 //! correspondents and the contact trust.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
@@ -21,7 +21,8 @@ pub enum ContactError {
     #[error("the contact would keep more revoked device keys than the cap allows")]
     ContactRevokedKeysFull,
     /// A contact was offered whose versions go below the stored ones, or whose
-    /// record differs from the stored one at an equal version.
+    /// record differs from the stored one at an equal version; or, for an account the user
+    /// deleted, whose versions, floor or revoked keys go below its tombstone.
     #[error("the contact record is not newer than the stored one")]
     ContactNotNewer,
     /// A contact was offered pinned to another identity key than the stored one.
@@ -31,6 +32,16 @@ pub enum ContactError {
     /// in between. Nothing was written; read it again and decide again.
     #[error("the stored contact changed since it was read")]
     ContactChanged,
+    /// A contact was asked for by an account the profile holds no contact of: it was never added,
+    /// or it was deleted and only its tombstone is left. Nothing was changed.
+    #[error("the profile holds no contact for this account")]
+    ContactUnknown,
+    /// A stored contact tombstone is not exactly what the store writes (length, format, canonical
+    /// keys, ascending order, the checkpoint rules), or an account holds a contact record and a
+    /// tombstone together. Never read as "no tombstone" nor rewritten (ADR 0011 section 2.6.7,
+    /// module notes of `contacts.rs`, "The tombstone").
+    #[error("the contact tombstone is malformed")]
+    ContactTombstoneMalformed,
     /// The stored notices of removed contact devices are not canonical, or one
     /// belongs to no stored contact (ADR 0011 section 2.6, point 6.6).
     #[error("the stored contact device notices are malformed")]

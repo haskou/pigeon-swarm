@@ -25,7 +25,7 @@ use pigeon_store::{
     key_files::{KeyFile, Locator},
 };
 
-use super::{super::Environment, super::ProfileError, plan::temporary};
+use super::{super::Environment, super::ProfileError, tier::temporary};
 
 /// Opens the root key of `key_file` with `password`, by its kind; `locator` is
 /// the one `read_for_unlock` returned with it (none for T2). Errors:

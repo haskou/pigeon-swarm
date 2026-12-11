@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Self-test of tools/dev/fuzz/checks.sh (docs/security/fuzzing.md, "Controls"), docker-free: the real
 # checks against the real lockfiles, then against planted copies and a fake cargo, each of which must
-# fail. Run by `just ci-selftest`; inside ./dev the live feature half of the parity check runs too.
+# fail. Run by `just ci-selftest`; inside ./dev the live feature half of the parity check runs too. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # `FUZZ_CHECKS` names another checks file (the red control: a copy whose checks pass everything must
 # make this self-test fail). Nothing here hides a command's stderr.
 #
-# Use: bash tools/dev/fuzz/selftest.sh
 
 set -euo pipefail
 

@@ -192,7 +192,7 @@ main() {
         echo "ci-submit: pushed to the open pull request $server/$repo/pulls/$existing"
     else
         push_both
-        body=$(python3 -I -c 'import json,sys; print(json.dumps({"title": sys.argv[1], "head": sys.argv[2], "base": sys.argv[3], "body": "Group run sent by ci-submit.sh. The verdict is the commit status of the job."}))' "$title" "run/$group" "$base_branch")
+        body=$(python3 -I -c 'import json,sys; print(json.dumps({"title": sys.argv[1], "head": sys.argv[2], "base": sys.argv[3], "body": "Gate run sent by ci-submit.sh. The verdict is the commit status of the job."}))' "$title" "run/$group" "$base_branch")
         number=$(api -X POST -d "$body" "$server/api/v1/repos/$repo/pulls" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["number"])')
         echo "ci-submit: opened $server/$repo/pulls/$number"
     fi

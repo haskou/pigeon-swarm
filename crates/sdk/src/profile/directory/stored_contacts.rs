@@ -78,6 +78,28 @@ impl Profile {
         Ok(Some(ReadContact { record, contact }))
     }
 
+    /// The revoked keys of the tombstone of `account_id` when the profile holds no contact for it
+    /// (`read` is `None`); empty for a held contact and for an account never deleted. They are
+    /// applied to the contact its records make (`StoredContact::with_deleted_revocations`), and
+    /// the store checks the rest of the tombstone in the transaction that writes the contact
+    /// (ADR 0011 section 2.6.7, "The re-add of a deleted account").
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] with `ContactTombstoneMalformed` for a tombstone that does not read
+    /// back, which is never taken for none.
+    pub(in crate::profile) fn deleted_contact_revocations(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+    ) -> Result<Vec<RevokedKey>, SdkError> {
+        if read.is_some() {
+            return Ok(Vec::new());
+        }
+        Ok(contacts::load_tombstone(&self.database, account_id)?
+            .map(|tombstone| tombstone.revoked_keys().to_vec())
+            .unwrap_or_default())
+    }
+
     /// Writes `contact` over the record `read` came from (`None`: none stored)
     /// in one compare-and-swap; equal bytes are rewritten, so it still fails if
     /// another handle changed them. Errors: `ContactMalformed` (the record
@@ -105,6 +127,23 @@ impl Profile {
         contact: &StoredContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<ReadContact, SdkError> {
+        self.store_contact_flagged(account_id, read, contact, |writes, _| {
+            also(writes).map_err(SdkError::from)
+        })
+    }
+
+    /// As [`Profile::store_contact_with`], for writes that fail with an error of their own and
+    /// need to know whether this write of the contact removed the tombstone of a deleted account
+    /// (the head of a message request keeps that flag, ADR 0011 section 2.6.7). `E` is the error
+    /// of the closure and of the transaction; the errors of the store and of the contact rules
+    /// convert into it.
+    pub(in crate::profile) fn store_contact_flagged<E: From<StoreError> + From<SdkError>>(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+        contact: &StoredContact,
+        also: impl FnOnce(&Transaction<'_>, bool) -> Result<(), E>,
+    ) -> Result<ReadContact, E> {
         let stored = ReadContact {
             record: contact.to_record()?,
             contact: contact.clone(),
@@ -136,8 +175,9 @@ impl Profile {
             Some(&basis.record),
             &basis.record,
             &newly_revoked,
-            also,
+            |writes, _| also(writes),
         )
+        .map_err(SdkError::from)
     }
 
     /// The transaction behind both: the swap of the contact, `also`, the
@@ -145,28 +185,34 @@ impl Profile {
     /// contact was stored before, one notice for each of those keys (those
     /// `record` does not hold as revoked are counted in the aggregate); the
     /// event goes out after the commit.
-    fn store_record_with(
+    fn store_record_with<E: From<StoreError>>(
         &self,
         account_id: &AccountId,
         expected: Option<&ContactRecord>,
         record: &ContactRecord,
         newly_revoked: &[RevokedKey],
-        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<(), SdkError> {
+        also: impl FnOnce(&Transaction<'_>, bool) -> Result<(), E>,
+    ) -> Result<(), E> {
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let queue = self.queue_drop();
-        let removed = self.database.transaction(|writes| {
+        let removed = self.database.transaction::<_, E>(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
             // the one read. Another handle may have stored a revocation in the
             // gap, and what `also` commits was decided against the older read.
-            contacts::replace_in(writes, account_id, expected, record)?;
-            also(writes)?;
+            let tombstone_removed = contacts::replace_in(writes, account_id, expected, record)?;
+            also(writes, tombstone_removed)?;
             revoked_rows::delete_rows(writes, account_id, &keys, &queue)?;
             // The notices come from the same diff, in the same transaction:
             // the revocation and its notice are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).
-            contact_device_notices::raise(writes, account_id, expected, record, newly_revoked)
+            Ok(contact_device_notices::raise(
+                writes,
+                account_id,
+                expected,
+                record,
+                newly_revoked,
+            )?)
         })?;
         // After the commit only: a rolled-back transaction announces nothing.
         self.contact_events.removed(removed);
@@ -275,6 +321,7 @@ impl Profile {
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
+            let deleted = self.deleted_contact_revocations(account_id, read.as_ref())?;
             let held = read.as_ref().map(|read| &read.contact);
             let trust = self.trust_before_acceptance(account_id, held)?;
             let known = KnownTrust::of(&trust);
@@ -291,7 +338,10 @@ impl Profile {
                 },
             };
             let (contact, refusal) = match folded {
-                Folded::Changed { contact, refusal } => (contact, refusal),
+                Folded::Changed { contact, refusal } => (
+                    Box::new(contact.with_deleted_revocations(&deleted)?),
+                    refusal,
+                ),
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
                     if when_accepted.is_none() && change.is_none() {

@@ -6,8 +6,17 @@
 
 use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::size_class::SizeClass as SdkSizeClass;
-use pigeon_core::inbox::{OpenOutcome, ReceivingDevice};
-use pigeon_crypto::session::{peer::SessionPeer, stored::StoredSessions};
+use pigeon_core::{
+    inbox::{OpenOutcome, ReceivingDevice},
+    outbound::{OutboundConversation, SendingDevice},
+    payload::OutgoingPayload,
+};
+use pigeon_crypto::session::{
+    Session,
+    peer::SessionPeer,
+    record::{SessionRecordAddress, SessionRecordStore as _},
+    stored::StoredSessions,
+};
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::observation::intended::ListIntent,
@@ -28,7 +37,7 @@ use super::{
     *,
 };
 use crate::{
-    identity::AccountCreation, own_list::RevocationWitness,
+    identity::AccountCreation, own_list::RevocationWitness, peer::fetch_verified_bundle,
     profile::directory::address::sender_address,
 };
 
@@ -233,6 +242,79 @@ pub(super) async fn sibling_send(from: &Party, to: &mut Party) -> Result<Vec<u8>
 /// `sibling` seals a first message for `to`, which `to.served` serves.
 pub(super) async fn first_message_to(sibling: &Party, to: &mut Party) -> Vec<u8> {
     sibling_send(sibling, to).await.unwrap()
+}
+
+/// A conversation of `from` that starts a new session with the device of `to`, which
+/// `to.served` serves: the first message of what a sibling that breaks a rule would send.
+pub(super) async fn fresh_conversation(from: &Party, to: &mut Party) -> OutboundConversation {
+    let keys = from.account.keys().unwrap();
+    let holder = from
+        .profile
+        .own_holder(to.account.device_id())
+        .unwrap()
+        .unwrap();
+    let fetched = fetch_verified_bundle(&mut to.served, &from.account_id(), keys, &holder)
+        .await
+        .unwrap();
+    OutboundConversation::start_to_device(
+        &from.account,
+        &holder,
+        &fetched.bundle,
+        fetched.one_time_prekey.as_ref(),
+        clock(),
+    )
+    .unwrap()
+}
+
+/// The conversation of `from` on the session it holds with the device of `to`.
+pub(super) fn stored_conversation(from: &Party, to: &Party) -> OutboundConversation {
+    let keys = from.account.keys().unwrap();
+    let holder = from
+        .profile
+        .own_holder(to.account.device_id())
+        .unwrap()
+        .unwrap();
+    let record = SessionTable::new(&from.profile.database)
+        .read_record(&SessionRecordAddress::of(&holder).unwrap())
+        .unwrap()
+        .expect("a session row");
+    let session = Session::import_record(
+        &from.account.identity().unwrap(),
+        keys,
+        from.account.device_id(),
+        from.account.registration_id(),
+        &SessionPeer::new(keys, &holder).unwrap(),
+        record,
+        clock(),
+    )
+    .unwrap();
+    OutboundConversation::resume(&from.account, session).unwrap()
+}
+
+/// `from` seals `payload` on `conversation` with its own records and device key,
+/// without writing the session: whatever the payload holds, however the product send
+/// would never build it.
+pub(super) fn seal_payload(
+    from: &Party,
+    conversation: &mut OutboundConversation,
+    payload: &OutgoingPayload<'_>,
+) -> Vec<u8> {
+    let records = from
+        .profile
+        .published_records_crypto(&from.account_id())
+        .unwrap()
+        .unwrap();
+    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
+    let sending = SendingDevice::new(
+        from.profile.device_key_for_test(),
+        records.device_list_crypto(),
+        identity_doc,
+        device_list,
+    )
+    .unwrap();
+    conversation
+        .seal_from_device(payload, SizeClass::MailboxPut, &sending)
+        .unwrap()
 }
 
 /// `receiver` opens the first message `blob` of its sibling `sender` through

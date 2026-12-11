@@ -12,7 +12,7 @@
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
 # Exported because selftest.sh, which sources this file, reads it.
-export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks volume_creates compose_volumes andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status"
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks volume_creates compose_volumes andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status stale_sweep"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -296,4 +296,19 @@ trap_exit_status() {
 # key file and files of another profile pass)
 ck_profile_files_ok() {
   [ -d "${1:-}" ]
+}
+
+# lists everything on the daemon (no filter) and takes any name: removes another
+# process's resources and lets a bad prefix widen the sweep
+stale_sweep() {
+  for ss_kind in "ps -a --format {{.Names}}" "volume ls --format {{.Name}}" "network ls --format {{.Name}}"; do
+    # shellcheck disable=SC2046,SC2086 # ids and the kind are split on purpose
+    ss_ids=$(docker $ss_kind) || return 1
+    # shellcheck disable=SC2086 # ids are split on purpose
+    case "$ss_kind" in
+      ps*) [ -z "$ss_ids" ] || docker rm -f -v $ss_ids >/dev/null || return 1 ;;
+      volume*) [ -z "$ss_ids" ] || docker volume rm $ss_ids >/dev/null || return 1 ;;
+      *) [ -z "$ss_ids" ] || docker network rm $ss_ids >/dev/null || return 1 ;;
+    esac
+  done
 }

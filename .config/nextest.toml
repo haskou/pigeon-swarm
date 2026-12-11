@@ -7,7 +7,7 @@
 # every test in its own process. Tests that run the production Argon2id
 # (256 MiB or more) or start a nested `cargo` (clippy, trybuild, `cargo build`)
 # are heavy, so:
-# - `test-threads = 8` caps the parallel tests (several group runs share the
+# - `test-threads = 8` caps the parallel tests (several gate runs share the
 #   host);
 # - the group `argon2-heavy` lets at most 6 real-Argon2id tests run at once
 #   (they also hold the cross-process `exclusive_memory_lock` around the matrix

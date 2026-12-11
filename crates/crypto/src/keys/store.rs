@@ -22,6 +22,7 @@ use libsignal_protocol::{
     SignalProtocolError,
 };
 
+use super::session_store::SignalAddress;
 use super::{CurvePrivateKey, CurvePublicKey};
 use crate::address::same_account;
 use crate::error::CryptoError;
@@ -41,7 +42,7 @@ fn identity_key_pair(
 pub(crate) struct LocalIdentityStore {
     private_key: IdentityPrivateKey,
     registration_id: u32,
-    expected: HashMap<ProtocolAddress, IdentityPublicKey>,
+    expected: HashMap<SignalAddress, IdentityPublicKey>,
 }
 
 impl LocalIdentityStore {
@@ -51,7 +52,7 @@ impl LocalIdentityStore {
     pub(crate) fn new(
         private_key: IdentityPrivateKey,
         registration_id: u32,
-        remote: ProtocolAddress,
+        remote: SignalAddress,
         expected: IdentityPublicKey,
     ) -> Self {
         Self {
@@ -70,8 +71,8 @@ impl LocalIdentityStore {
     pub(crate) fn copy_identity_from(
         &mut self,
         other: &Self,
-        from: &ProtocolAddress,
-        to: &ProtocolAddress,
+        from: &SignalAddress,
+        to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
         match other.expected.get(from) {
             Some(key) => self.carry(*key, from, to),
@@ -86,8 +87,8 @@ impl LocalIdentityStore {
     /// As [`Self::copy_identity_from`].
     pub(crate) fn move_identity(
         &mut self,
-        from: &ProtocolAddress,
-        to: &ProtocolAddress,
+        from: &SignalAddress,
+        to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
         match self.expected.get(from) {
             Some(key) => self.carry(*key, from, to),
@@ -100,8 +101,8 @@ impl LocalIdentityStore {
     fn carry(
         &mut self,
         key: IdentityPublicKey,
-        from: &ProtocolAddress,
-        to: &ProtocolAddress,
+        from: &SignalAddress,
+        to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
         if !same_account(from, to) {
             return Err(CryptoError::UntrustedIdentity);
@@ -114,7 +115,7 @@ impl LocalIdentityStore {
     }
 
     /// The identity key `address` expects, if any.
-    pub(crate) fn expected_key(&self, address: &ProtocolAddress) -> Option<&IdentityPublicKey> {
+    pub(crate) fn expected_key(&self, address: &SignalAddress) -> Option<&IdentityPublicKey> {
         self.expected.get(address)
     }
 
@@ -247,7 +248,7 @@ mod tests {
     }
 
     /// Device 1 of `account`, under the device form.
-    fn address_of(account: &AccountId) -> ProtocolAddress {
+    fn address_of(account: &AccountId) -> SignalAddress {
         device_address(account, &device_key(), DeviceId::new(1).expect("valid")).expect("ok")
     }
 

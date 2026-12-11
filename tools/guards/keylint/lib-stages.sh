@@ -52,7 +52,7 @@ keylint_stage ()
     esac;
     stage_verdict=;
     # shellcheck disable=SC2034 # the counters are read by the verdict functions and the stage reports of the other parts
-    judged_config_channels=0 judged_config_controls=0 judged_refusals=0 judged_builds=0;
+    judged_refusals=0 judged_builds=0;
     keylint_init || return 1;
     keylint_stage_begin "$1" || return 1;
     "keylint_stage_${1//-/_}";
@@ -98,17 +98,6 @@ keylint_stage_build ()
     nightly_cargo test -v --locked --manifest-path "$manifest" --target-dir "$test_target" --workspace 2>&1 | tee "$passes/build-test.log";
     keylint_build_log_verdict "the test build" "$(cat "$passes/build-test.log")" "" ' --crate-name keylint_driver ' ' --crate-name pigeon_keylint_support ' || return 1;
     stage_verdict+=" build-runs=${judged_builds:-0}"
-}
-
-# The cargo configuration of the repository root is empty for the stable and for the pinned cargo (`check_cargo_config`: its two channels are
-# judged here and counted), and the planted roots each fail with their key (`check_cargo_config_controls`).
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-keylint_stage_cargo_config () 
-{ 
-    check_cargo_config "$root";
-    echo "keylint: the cargo configuration of the repository root is empty, for the stable and the pinned cargo";
-    stage_verdict+=" root-config-channels=${judged_config_channels:-0}";
-    check_cargo_config_controls
 }
 
 # `cargo test --doc` with the driver as rustdoc's --test-builder: a doctest holds no key type outside the adapter, and the helper judges

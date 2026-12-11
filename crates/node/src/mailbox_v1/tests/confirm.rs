@@ -28,8 +28,9 @@ use super::*;
 use crate::{
     mailbox_v1::{
         ConfirmParts, ConfirmService,
-        replay::{CONFIRM_REPAIR_HORIZON_MS, ConfirmState as _, node_time_ms},
+        replay::{CONFIRM_REPAIR_HORIZON_MS, ConfirmState as _},
     },
+    millis::node_time_ms,
     store::SqliteMailboxStore,
 };
 

@@ -281,7 +281,10 @@ impl Profile {
 
     /// Whether `peer` is an accepted correspondent: the one reading of the
     /// set for every row (`pigeon_store::correspondents`).
-    fn is_accepted_correspondent(&self, peer: &AccountId) -> Result<bool, StoreError> {
+    pub(in crate::profile) fn is_accepted_correspondent(
+        &self,
+        peer: &AccountId,
+    ) -> Result<bool, StoreError> {
         correspondents::contains(&self.database, peer)
     }
 

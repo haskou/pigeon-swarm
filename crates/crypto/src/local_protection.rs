@@ -36,6 +36,7 @@ mod mode;
 #[cfg(test)]
 mod no_password_gate_tests;
 pub mod prekey_wrap;
+pub mod protection;
 pub mod record_tag;
 pub(crate) mod seal;
 pub mod seed_wrap;
@@ -55,6 +56,7 @@ use zeroize::ZeroizeOnDrop;
 use self::engine::{Secrets, Target};
 use self::format::Wrap;
 use self::key_material::{RootKeyBlock, SeedHedge};
+use self::protection::{ClaimedProtection, Protection};
 use crate::clock::Clock;
 use crate::error::LocalProtectionError;
 use crate::kdf::cost::KdfCost;
@@ -168,6 +170,14 @@ impl WrappedRootKey {
     pub const fn factor_kind_id(&self) -> u8 {
         self.0.kind.byte()
     }
+
+    /// The protection this wrap's cleartext header claims, read before any
+    /// unlock. Unauthenticated: it only labels the unlock screen (ADR 0008
+    /// section 2.9); only [`UnlockedKind::protection`] says what opened.
+    #[must_use]
+    pub const fn claimed_protection(&self) -> ClaimedProtection {
+        ClaimedProtection::of_header(&self.0)
+    }
 }
 
 /// Whether the factor kind id `kind_id` of ADR 0008 section 2.8 has a locator
@@ -244,6 +254,13 @@ impl UnlockedKind {
     pub fn names(&self, wrapped: &WrappedRootKey) -> bool {
         wrapped.0 == self.opened || self.raised == Some(wrapped.0)
     }
+
+    /// The protection of the wrap whose tag verified in this unlock; a raised
+    /// wrap keeps its mode and kind.
+    #[must_use]
+    pub const fn protection(self) -> Protection {
+        Protection::of_verified(&self.opened)
+    }
 }
 
 /// Creates a new root key protected by `password` alone (tier T2, ADR 0008
@@ -278,6 +295,8 @@ pub fn create_password_only(
 /// (account creation, restore, linking after provisioning): the root key is
 /// then hedged with the seed (ADR 0013 section 3.2, row 3), so it stays
 /// unpredictable to anyone without the seed even if the generator is weak.
+/// Also returns the [`Protection`] of the new wrap, which the writer sealed
+/// and opened again in this call.
 ///
 /// The hedge carries the process context of rows 26 and 27 (the process start
 /// time, read once from `clock`, then a counter of root keys): two root keys
@@ -294,16 +313,18 @@ pub fn create_password_only_with_seed(
     seed: &Seed,
     clock: &dyn Clock,
     environment: &UnlockEnvironment<'_>,
-) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> {
     let context = PROCESS
         .next_context(random::ROOT_KEY_DOMAIN, clock)
         .map_err(|_| LocalProtectionError::Internal)?;
-    engine::create_with(
+    let (root_key, wrapped) = engine::create_with(
         &Secrets::PasswordOnly { password },
         engine::kind_none(),
         Some(SeedHedge { seed, context }),
         environment,
-    )
+    )?;
+    let protection = Protection::of_verified(&wrapped.0);
+    Ok((root_key, wrapped, protection))
 }
 
 /// Unlocks a password-only wrap and raises its parameters when the machine
@@ -1357,7 +1378,7 @@ mod tests {
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
         let wall_clock = clock_at_millis(1_792_800_000_123);
         let r = counting::<32>(0xa0);
-        let (root_key, wrapped) = with_planted_r(r, || {
+        let (root_key, wrapped, created) = with_planted_r(r, || {
             create_password_only_with_seed(&password("seeded"), &seed, &wall_clock, &environment)
         })
         .expect("create");
@@ -1366,14 +1387,17 @@ mod tests {
             !root_key.same_as(&RootKey::from_test_bytes(empty_context)),
             "the root key is no longer the empty-context value (AUD-CRY L5)"
         );
-        let (opened, _) = unlock_password_only(
+        let unlocked = unlock_password_only(
             &wrapped,
             &password_for_unlock("seeded"),
             RamPolicy::Checked,
             &environment,
         )
-        .expect("unlock")
-        .into_parts();
+        .expect("unlock");
+        assert_eq!(created, unlocked.kind().protection());
+        assert_eq!(created.level(), protection::ProtectionLevel::PasswordOnly);
+        assert_eq!(created.mode(), protection::UnlockMode::Password);
+        let (opened, _) = unlocked.into_parts();
         assert!(opened.same_as(&root_key));
     }
 
@@ -1418,7 +1442,7 @@ mod tests {
                 &mut lock,
                 T1TestStore::recorded_name(),
             );
-            let (root_key, wrapped, returned) = create_with_os_keychain(
+            let (root_key, wrapped, created, returned) = create_with_os_keychain(
                 &password(typed),
                 store,
                 attempt,
@@ -1427,6 +1451,8 @@ mod tests {
                 environment,
             )
             .expect("set-up");
+            assert_eq!(created.level(), protection::ProtectionLevel::SystemLogin);
+            assert_eq!(created.mode(), protection::UnlockMode::Password);
             assert_eq!(
                 returned.locator().bytes(),
                 T1TestStore::recorded_name().bytes(),
@@ -1479,15 +1505,21 @@ mod tests {
             assert_eq!(wrapped.factor_kind_id(), 0x10);
             assert_eq!(locator.bytes(), T1TestStore::ITEM_NAME);
 
-            let (opened, _) = unlock_with_factor(
+            let unlocked = unlock_with_factor(
                 &wrapped,
                 Some(&password_for_unlock("a t1 set-up password")),
                 FactorAccess::new(&store, &locator),
                 RamPolicy::Checked,
                 &environment,
             )
-            .expect("unlock")
-            .into_parts();
+            .expect("unlock");
+            let opened_protection = unlocked.kind().protection();
+            assert_eq!(
+                opened_protection.level(),
+                protection::ProtectionLevel::SystemLogin
+            );
+            assert_eq!(opened_protection.mode(), protection::UnlockMode::Password);
+            let (opened, _) = unlocked.into_parts();
             assert!(opened.same_as(&root_key));
         }
 

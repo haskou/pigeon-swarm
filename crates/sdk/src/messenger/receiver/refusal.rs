@@ -62,7 +62,22 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // (spec section 3.10.4 point 4): the second result is final.
         | ReceiveError::OwnHolderNotKept
         // The envelope bytes alone name another account under the own key.
-        | ReceiveError::OwnKeyForeignClaim => Refusal::Permanent,
+        | ReceiveError::OwnKeyForeignClaim
+        // A copy of a message shown already: the sender resealed it, and no later
+        // read opens it to anything else.
+        | ReceiveError::AlreadyShown
+        // The sender time refusals are final for the blob, not for the copy: the blob must leave
+        // the mailbox and never wedge the read window of the intro queue (ADR 0021 section 2.6.2,
+        // "The sender-time refusals"); the sender seals the text again under a new blob.
+        | ReceiveError::SenderTimeAhead
+        | ReceiveError::AtOrBelowWatermark
+        // The limits of a message request and of the list of base keys of an account are decided
+        // by what the blob stores and by the requests of other strangers, never by a local
+        // fault: a blob kept for a retry would pin the read window while the limit stays (ADR
+        // 0014 section 2.6.2).
+        | ReceiveError::RequestCapFull
+        | ReceiveError::RequestSessionTooLarge
+        | ReceiveError::BaseKeysFull => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
         ReceiveError::Core(CoreCause(error)) => of_core_error(*error),
@@ -112,6 +127,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // The caps and the age limit of the own outbox: local state no blob byte can fill.
         | SdkError::OutboxFull(_)
         | SdkError::CopyExpired
+        // The local chat history of a send: no blob byte reaches it.
+        | SdkError::HistoryWrite(_)
         // The send gate of an identity change: a send-side refusal from the
         // local trust state, which no blob byte opens or refuses.
         | SdkError::VerifiedIdentityChanged
@@ -121,7 +138,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::ProfileRefused(_)
         | SdkError::ProfileStale
         | SdkError::ProfileAccountUnknown
-        | SdkError::ProfileNotAContact => Refusal::Retryable,
+        | SdkError::ProfileNotAContact
+        | SdkError::UnknownContact => Refusal::Retryable,
     }
 }
 
@@ -163,7 +181,7 @@ fn of_session_record_error(error: SessionRecordError) -> Refusal {
 
 /// The class of the error of the cryptographic layer. `Internal` is permanent
 /// on purpose: `pigeon-crypto` maps every libsignal variant it does not list to
-/// it (`crates/crypto/src/error/protocol.rs`), so bytes of a peer can reach it.
+/// it (`crates/crypto/src/keys/signal_error.rs`), so bytes of a peer can reach it.
 fn of_crypto_error(error: CryptoError) -> Refusal {
     match error {
         CryptoError::SessionStoreFailed

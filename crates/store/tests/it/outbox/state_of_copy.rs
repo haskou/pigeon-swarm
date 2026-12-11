@@ -3,6 +3,7 @@
 //! the key that held the device id was revoked or replaced, which the read by
 //! address cannot give.
 
+use pigeon_core::outbox::state::CopyKind;
 use pigeon_core::outbox::state::{DeliveryState, DropReason, Trigger};
 use pigeon_store::outbox::{
     delivery_state, drop_address_in, drop_key_in, finish_in, prune_terminal_in, state_of_copy,
@@ -25,7 +26,7 @@ fn a_queued_copy_reads_as_queued_and_an_unknown_id_reads_as_none() {
 
     assert_eq!(
         state_of_copy(&profile.database, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
     for unknown in [id(1, 1), id(0, 0), id(2, 0)] {
         assert_eq!(state_of_copy(&profile.database, &unknown).unwrap(), None);
@@ -94,7 +95,7 @@ fn a_copy_of_a_device_id_that_another_key_holds_now_reads_as_dropped() {
     );
     assert_eq!(
         state_of_copy(&profile.database, &id(2, 1)).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
 }
 
@@ -122,7 +123,7 @@ fn a_sent_copy_reads_as_sent_and_each_id_gets_its_own_record_among_two_accounts(
 
     assert_eq!(
         state_of_copy(&profile.database, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
     assert_eq!(
         state_of_copy(&profile.database, &id(1, 1)).unwrap(),

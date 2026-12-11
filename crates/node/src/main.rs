@@ -9,7 +9,11 @@
 //! same data directory is listening and its store is writable (see
 //! `pigeon_node::health`).
 
-mod startup;
+// A release build of this binary is compiled through `clippy-driver`
+// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-node`), so the shipped
+// program is the linted program. A plain release build stops here.
+#[cfg(all(not(clippy), not(debug_assertions)))]
+compile_error!("release build without clippy-driver: use product-artifact-check.sh build");
 
 use std::{process::ExitCode, sync::Arc};
 
@@ -28,7 +32,7 @@ use pigeon_node::{
     status_publisher::StatusPublisher,
     store::SqliteMailboxStore,
 };
-use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text};
+use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text, secure_process};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -42,9 +46,9 @@ const DB_FILE: &str = "mailboxes.db";
 struct StaleStatusError(#[source] std::io::Error);
 
 /// Not `#[tokio::main]`: the process guards run before the runtime starts its
-/// worker threads (see [`startup`]).
+/// worker threads (see [`secure_process`]).
 fn main() -> ExitCode {
-    let hardening = match startup::secure_process() {
+    let hardening = match secure_process(pigeon_crypto::random::check_generator) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-node: {}", chain_text(&err));

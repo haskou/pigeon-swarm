@@ -5,6 +5,7 @@
 //! restored file left behind. Real profiles of one account; a row or a grant is
 //! planted back only where the deletion already removed it.
 
+use pigeon_core::outbox::state::CopyKind;
 use pigeon_crypto::work_count;
 
 use pigeon_core::outbox::state::{DeliveryState, DropReason};
@@ -148,12 +149,7 @@ fn plant_copy(owner: &Party, to: &Party) -> QueueCopy {
     let now = owner.profile.outbox_now().unwrap();
     owner
         .profile
-        .database
-        .transaction(|transaction| {
-            owner
-                .profile
-                .enqueue_in(transaction, &to.remote(), &queue, &[9; 64], now)
-        })
+        .queue_copy_for_tests(&to.remote(), &queue, &[9; 64], now)
         .unwrap();
     queue
 }
@@ -168,7 +164,10 @@ async fn a_kept_revocation_of_a_sibling_drops_the_copies_queued_for_its_key() {
     let held = one_holding_what_device_two_gave().await;
     let Siblings { one, two } = &held.siblings;
     let copy = plant_copy(one, two);
-    assert_eq!(copy_state(one, two, &copy), Some(DeliveryState::Queued));
+    assert_eq!(
+        copy_state(one, two, &copy),
+        Some(DeliveryState::Queued(CopyKind::Control))
+    );
 
     keep_revoking(
         one,
@@ -220,7 +219,10 @@ async fn a_failing_observation_keeps_the_copies_queued_with_the_rows() {
     );
 
     assert!(refused.is_err(), "the step failed");
-    assert_eq!(copy_state(one, two, &copy), Some(DeliveryState::Queued));
+    assert_eq!(
+        copy_state(one, two, &copy),
+        Some(DeliveryState::Queued(CopyKind::Control))
+    );
 }
 
 #[tokio::test]

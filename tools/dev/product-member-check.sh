@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `cargo hack check --workspace --no-dev-deps` is the candidate replacement; cargo-hack is not in the ./dev image.
 # Checks every workspace member ALONE, with only its own normal features.
 #
 # Why: cargo unifies the features of every package one invocation selects, so

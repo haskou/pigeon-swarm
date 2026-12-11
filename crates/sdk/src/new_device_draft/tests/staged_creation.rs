@@ -32,7 +32,7 @@ use crate::{
     error::StoreCause,
     new_device_draft::{ActivationError, secrets::locked},
     profile::{
-        KeyProtection, Profile,
+        Profile, ProtectionLevel,
         environment::ProfileEnvironment,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
@@ -85,7 +85,7 @@ fn a_t1_activation_that_succeeds_leaves_the_database_beside_a_t1_key_file() {
 
     let profile = activated.unwrap();
 
-    assert_eq!(profile.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(profile.protection().level(), ProtectionLevel::SystemLogin);
     drop(profile);
     assert_eq!(
         of_the_creation(&directory),
@@ -103,8 +103,8 @@ fn the_selection_without_a_store_is_t2_and_the_staged_creation_is_the_same() {
     let activated = activate_on(&store, &drafted, &database_path(&directory), &PlatformFiles);
 
     assert_eq!(
-        activated.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
+        activated.unwrap().protection().level(),
+        ProtectionLevel::PasswordOnly
     );
 }
 
@@ -156,7 +156,7 @@ fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keep
     );
     let opened = open_with_the_password(&store, &database_path(&directory));
     assert_eq!(opened.device_id(), SdkDeviceId::from_crypto(device(DEVICE)));
-    assert_eq!(opened.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(opened.protection().level(), ProtectionLevel::SystemLogin);
 }
 
 /// Opens the profile at `database` with the password of the drafter.

@@ -19,7 +19,7 @@ use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_crypto::account::AccountId;
 
 use crate::contacts::{SignedRecord, account_hex};
-use crate::database::Database;
+use crate::database::{Database, Transaction};
 use crate::error::{ContactError, OwnRecordError, StoreError};
 
 /// The name of the own profile row.
@@ -193,6 +193,20 @@ pub fn load_contact(
         .get(&contact_name(account_id))?
         .map(|stored| read(&stored, FORMAT_CONTACT).ok_or_else(contact_malformed))
         .transpose()
+}
+
+/// Removes, inside `transaction`, the profile held for the contact `account_id` (name, bio and
+/// avatar bytes): nothing of a deleted contact stays. A row that is not canonical goes too.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn delete_contact_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<(), StoreError> {
+    transaction.delete(&contact_name(account_id))?;
+    Ok(())
 }
 
 /// Holds `new` as the profile of `account_id` if the held one is still `expected` (`None`: still

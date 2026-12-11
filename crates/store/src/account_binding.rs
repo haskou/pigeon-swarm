@@ -72,7 +72,19 @@ pub fn bind_with_sealed_seed(
 /// [`IdentityError::AccountRecordMalformed`] when the record is not 32 bytes,
 /// [`StoreError::BackendFault`].
 pub fn stored_account(database: &Database) -> Result<Option<[u8; ACCOUNT_ID_LEN]>, StoreError> {
-    let Some(stored) = database.get(RECORD_NAME)? else {
+    stored_account_on(database)
+}
+
+/// [`stored_account`] through `records`: the database itself, or the handle of an open
+/// transaction, so a decision made inside a commit reads the binding the commit sees.
+///
+/// # Errors
+///
+/// As [`stored_account`].
+pub(crate) fn stored_account_on(
+    records: &impl RawRecords,
+) -> Result<Option<[u8; ACCOUNT_ID_LEN]>, StoreError> {
+    let Some(stored) = records.get(RECORD_NAME)? else {
         return Ok(None);
     };
     <[u8; ACCOUNT_ID_LEN]>::try_from(stored.as_slice())

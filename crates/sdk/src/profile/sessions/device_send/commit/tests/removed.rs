@@ -63,7 +63,13 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
         .profile
         .seal_and_commit(
             &mut conversation,
-            &SendContent::text(b"text", &network(b"public"), SizeClass::MailboxPut),
+            &SendContent::text(
+                b"text",
+                pigeon_core::outbox::MessageId::from_bytes([0x4D; 16]),
+                1_700_000_000_000,
+                &network(b"public"),
+                SizeClass::MailboxPut,
+            ),
             &records,
             DeviceAndBasis {
                 basis: &basis,

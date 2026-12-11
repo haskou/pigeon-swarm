@@ -15,7 +15,6 @@
 //!
 //! Why random ids and the order: ADR 0014 section 2.6.3, `prekey_batch.rs`.
 
-use libsignal_protocol::PreKeyId;
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use pigeon_proto::directory::{DirectoryEncodingError, OneTimePrekey, PrekeyBatch};
 use rand09::Rng;
@@ -26,6 +25,7 @@ use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature};
 use crate::error::DirectoryError;
 use crate::identity_records::device_list::RemoteDevice;
+use crate::keys::ids::OneTimePrekeyId;
 use crate::keys::{CurvePublicKey, SIGNATURE_LEN, generate_pair};
 use crate::prekeys::{MAX_PREKEY_ID, OneTimePrekeySecret, PrivateOneTimePrekeys};
 use crate::random::AbortingRng;
@@ -75,7 +75,7 @@ pub fn generate_one_time_prekeys(
             public_key: public_key.serialize(),
         });
         private.push(OneTimePrekeySecret::new(
-            PreKeyId::from(id),
+            OneTimePrekeyId::from(id),
             public_key,
             private_key,
         ));

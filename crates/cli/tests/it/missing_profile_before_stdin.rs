@@ -59,6 +59,8 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
     ("change-password", &[]),
     ("verify", &["--card", CARD]),
     ("reconfirm", &["--card", CARD]),
+    ("delete-history", &["--to", CARD]),
+    ("history-retention", &["--off"]),
     ("devices", &[]),
     ("revoke-device", &["--node", NODE_ADDRESS, "--device", "2"]),
     ("publish-device-list", &["--node", NODE_ADDRESS]),

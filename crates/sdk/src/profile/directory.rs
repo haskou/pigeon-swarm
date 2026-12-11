@@ -18,6 +18,7 @@ pub mod contact_device_notices;
 pub(super) mod correspondents;
 pub(super) mod grantees;
 pub(in crate::profile) mod holder;
+pub(in crate::profile) mod queue_drop;
 pub(in crate::profile) mod revoked_rows;
 pub(super) mod stored_contacts;
 pub(super) mod trust;

@@ -17,10 +17,9 @@
 use std::{
     collections::HashMap,
     sync::{Mutex, PoisonError},
-    time::UNIX_EPOCH,
 };
 
-use pigeon_crypto::{clock::Clock, mailbox_write_proof::BlobDigest};
+use pigeon_crypto::mailbox_write_proof::BlobDigest;
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::MailboxBlobDigests};
 
 use crate::store::StoreError;
@@ -59,14 +58,6 @@ pub const CONFIRM_REPAIR_HORIZON_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// mailbox and the node total: the 32-byte digest and the 8-byte `confirm_ts`
 /// (ADR 0021 section 2.8, "Bounds": about 40 bytes per confirmed blob).
 pub const CONFIRMED_ENTRY_BYTES: u64 = 40;
-
-/// The node's time in milliseconds since the Unix epoch, read once per
-/// request. A clock before the epoch reads 0, which refuses every timestamp as
-/// too far ahead (fail closed).
-pub(crate) fn node_time_ms(clock: &dyn Clock) -> u64 {
-    let since_epoch = clock.now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
-}
 
 /// The replay window `W` of a node, validated: 1 to 300 seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

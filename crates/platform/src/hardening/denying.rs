@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test support: a closure run on a thread whose operating system refuses to
-//! change `RLIMIT_CORE`, so a test can watch a real process fail to disable
-//! core dumps.
+//! Test support: a closure run on a thread whose operating system refuses a
+//! call, so a test can watch a real process fail to disable core dumps
+//! ([`run_with_core_limit_denied`]) or meet a broken random generator
+//! ([`run_with_generator_failing`]).
 //!
-//! On Linux a dedicated scoped thread installs a seccomp filter (`seccompiler`)
-//! that answers `EPERM` to `prlimit64` and `setrlimit` when the resource is
-//! `RLIMIT_CORE` and allows every other call. The filter belongs to that thread
+//! On Linux a dedicated scoped thread installs a seccomp filter (`seccompiler`).
+//! The core-limit filter answers `EPERM` to `prlimit64` and `setrlimit` when
+//! the resource is `RLIMIT_CORE`; the generator filter answers `EIO` to every
+//! `getrandom`. Both allow every other call. The filter belongs to that thread
 //! and dies with it: it is never applied to the calling thread or to the other
 //! threads of the process. A child the closure starts inherits it, and cannot
 //! remove it. Compiled only with the `test-support` feature and in this crate's
 //! own tests. The contract and the errors: ADR 0004 decision 1.
 
-/// Why [`run_with_core_limit_denied`] could not run the closure: the caller says so and skips.
+/// Why a `run_with_*` function could not run the closure: the caller says so and skips.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Unavailable {
     /// Seccomp filters exist on Linux only.
@@ -22,6 +24,15 @@ pub enum Unavailable {
     UnsupportedArchitecture(String),
 }
 
+/// What the filter of a run refuses.
+#[derive(Debug, Clone, Copy)]
+enum Denial {
+    /// Every change of `RLIMIT_CORE`.
+    CoreLimit,
+    /// Every read of the operating-system generator.
+    Generator,
+}
+
 /// Runs `body` on a dedicated thread where changing `RLIMIT_CORE` fails.
 /// # Errors
 /// [`Unavailable`] off Linux or on an architecture `seccompiler` lacks.
@@ -30,13 +41,30 @@ pub enum Unavailable {
 pub fn run_with_core_limit_denied<T: Send>(
     body: impl FnOnce() -> T + Send,
 ) -> Result<T, Unavailable> {
+    run_denying(Denial::CoreLimit, body)
+}
+
+/// Runs `body` on a dedicated thread where every `getrandom` call fails with
+/// `EIO`: the failing mode of a broken generator. `EIO` and not `EPERM` or
+/// `ENOSYS`, which `getrandom` and `std` answer with a `/dev/urandom` fallback.
+/// # Errors
+/// [`Unavailable`] off Linux or on an architecture `seccompiler` lacks.
+/// # Panics
+/// On Linux, when the filter is not built or installed (never a skip).
+pub fn run_with_generator_failing<T: Send>(
+    body: impl FnOnce() -> T + Send,
+) -> Result<T, Unavailable> {
+    run_denying(Denial::Generator, body)
+}
+
+fn run_denying<T: Send>(denial: Denial, body: impl FnOnce() -> T + Send) -> Result<T, Unavailable> {
     #[cfg(target_os = "linux")]
     {
-        linux::run(body)
+        linux::run(denial, body)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        drop(body);
+        drop((denial, body));
         Err(Unavailable::NotLinux)
     }
 }
@@ -51,13 +79,16 @@ mod linux {
         SeccompFilter, SeccompRule, TargetArch,
     };
 
-    use super::Unavailable;
+    use super::{Denial, Unavailable};
 
-    /// The Linux half of [`super::run_with_core_limit_denied`]: the scoped thread and its filter.
-    pub(super) fn run<T: Send>(body: impl FnOnce() -> T + Send) -> Result<T, Unavailable> {
+    /// The Linux half of the `run_with_*` functions: the scoped thread and its filter.
+    pub(super) fn run<T: Send>(
+        denial: Denial,
+        body: impl FnOnce() -> T + Send,
+    ) -> Result<T, Unavailable> {
         let architecture = target_architecture(std::env::consts::ARCH)?;
-        let program = core_limit_program(architecture)
-            .unwrap_or_else(|error| panic!("the core-limit filter was not built: {error}"));
+        let program = program(denial, architecture)
+            .unwrap_or_else(|error| panic!("the {denial:?} filter was not built: {error}"));
         let outcome = std::thread::scope(|scope| {
             scope
                 .spawn(|| seccompiler::apply_filter(&program).map(|()| body()))
@@ -65,7 +96,7 @@ mod linux {
                 .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
         });
         Ok(outcome
-            .unwrap_or_else(|error| panic!("the core-limit filter was not installed: {error}")))
+            .unwrap_or_else(|error| panic!("the {denial:?} filter was not installed: {error}")))
     }
 
     /// The `seccompiler` name of an architecture, or why there is none.
@@ -76,8 +107,24 @@ mod linux {
     }
 
     #[inline(never)]
-    fn core_limit_program(architecture: TargetArch) -> Result<BpfProgram, BackendError> {
-        BpfProgram::try_from(core_limit_filter(architecture)?)
+    fn program(denial: Denial, architecture: TargetArch) -> Result<BpfProgram, BackendError> {
+        BpfProgram::try_from(match denial {
+            Denial::CoreLimit => core_limit_filter(architecture)?,
+            Denial::Generator => generator_filter(architecture)?,
+        })
+    }
+
+    /// `EIO` for every `getrandom`, whatever its arguments (an empty rule list matches
+    /// unconditionally); every other call is allowed.
+    pub(super) fn generator_filter(
+        architecture: TargetArch,
+    ) -> Result<SeccompFilter, BackendError> {
+        SeccompFilter::new(
+            BTreeMap::from([(libc::SYS_getrandom, Vec::new())]),
+            SeccompAction::Allow,
+            SeccompAction::Errno(libc::EIO.cast_unsigned()),
+            architecture,
+        )
     }
 
     /// `EPERM` for the two calls that set a limit when the resource is `RLIMIT_CORE`; every
@@ -194,6 +241,22 @@ mod linux_tests {
 
         assert_eq!(
             linux::core_limit_filter(host_architecture()).expect("the filter builds"),
+            expected
+        );
+    }
+
+    #[test]
+    fn the_generator_filter_answers_eio_to_every_getrandom_and_allows_the_rest() {
+        let expected = SeccompFilter::new(
+            BTreeMap::from([(libc::SYS_getrandom, Vec::new())]),
+            SeccompAction::Allow,
+            SeccompAction::Errno(5),
+            host_architecture(),
+        )
+        .expect("two different actions");
+
+        assert_eq!(
+            linux::generator_filter(host_architecture()).expect("the filter builds"),
             expected
         );
     }

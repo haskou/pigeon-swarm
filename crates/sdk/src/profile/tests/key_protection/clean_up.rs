@@ -300,10 +300,7 @@ fn a_t2_creation_asks_no_removal() {
 
     let created = create_on(&store, &path).unwrap();
 
-    assert_eq!(
-        created.key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
+    assert_eq!(created.protection().level(), ProtectionLevel::PasswordOnly);
     assert_eq!(store.calls(), vec![StoreCall::Available]);
 }
 
@@ -329,8 +326,8 @@ fn a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2() 
     ));
     assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
     assert_eq!(
-        chosen.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
+        chosen.unwrap().protection().level(),
+        ProtectionLevel::PasswordOnly
     );
     assert_eq!(listed(&path).map(|names| names.len()), Some(8));
 }

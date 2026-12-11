@@ -17,12 +17,9 @@
 
 use std::sync::Arc;
 
-use crate::profile::Profile;
-use crate::profile::devices::grants::{
-    gate::{Held, IntroAnswer},
-    receive::Received,
-};
+use crate::profile::devices::grants::gate::{Held, IntroAnswer};
 use crate::profile::transaction::SWAP_ROUNDS;
+use crate::profile::{AckDue, Profile};
 use pigeon_core::{
     account::Account,
     inbox::{
@@ -30,8 +27,9 @@ use pigeon_core::{
         route::{self, Route},
     },
     payload::BlobSource,
+    seen_messages::SenderTimeRefusal,
 };
-use pigeon_crypto::clock::Clock;
+use pigeon_crypto::{account::AccountId, clock::Clock};
 
 mod begin;
 mod commit;
@@ -39,16 +37,38 @@ mod contact;
 mod error;
 mod established;
 mod own_account;
+mod received;
 mod store;
 
 pub use error::ReceiveError;
 use error::contention;
+pub(crate) use received::{Received, ReceiverDirectory};
 
-/// What an open hands out: the text or control message, the grant held for the
-/// receiver's gate, and the token of the answer to an accepted correspondent's
-/// message from the intro queue (`devices/grants/gate/answer.rs`; the answer itself
-/// is `sessions/intro_answer.rs`).
-pub(crate) type Opened = (Received, Option<Held>, Option<IntroAnswer>);
+/// What an open hands out: the text or control message, and what the receiver
+/// does for it ([`Replies`]).
+pub(crate) type Opened = (Received, Replies);
+
+/// What an open hands the receiver, each taken out once: the grant held for its
+/// gate, and what it sends back to the device it bound: the token of the answer
+/// to an accepted correspondent's message from the intro queue
+/// (`devices/grants/gate/answer.rs`; the answer itself is
+/// `sessions/intro_answer.rs`), the acknowledgement due for an accepted
+/// correspondent's text (`sessions/delivery_ack.rs`), and the account of the
+/// sender when the message carried a grant, so the receiver can send what is
+/// owed that sender once the gate has kept the grant (`sessions/owed_acks.rs`).
+/// A message of the own account hands only the grant of a sibling.
+#[derive(Default)]
+pub(crate) struct Replies {
+    /// The grant held for the receive-side confirmation (spec section 3.11.4,
+    /// R3) or the keep of a sibling's.
+    pub(crate) held: Option<Held>,
+    /// The token of the answer to an intro-queue message.
+    pub(crate) answer: Option<IntroAnswer>,
+    /// The acknowledgement of a text.
+    pub(crate) ack: Option<AckDue>,
+    /// The account whose device sent a message that carried a write grant.
+    pub(crate) granted: Option<AccountId>,
+}
 
 /// The receiving side of a profile: the sessions of the senders that wrote to
 /// this device, and the profile's held prekeys behind them.
@@ -60,6 +80,9 @@ pub struct ProfileInbox<'profile> {
     /// `None` until the first open, and again after a failure that left it
     /// out of step with the store (see the module documentation).
     inbox: Option<Inbox>,
+    /// The acknowledgement the last open owed for a text it did not show again,
+    /// assigned by every open.
+    duplicate_ack: Option<AckDue>,
 }
 
 impl Profile {
@@ -72,6 +95,7 @@ impl Profile {
             profile: self,
             clock,
             inbox: None,
+            duplicate_ack: None,
         }
     }
 }
@@ -83,6 +107,12 @@ enum Failure {
     /// The inbox's prekeys may differ from the store's: it is dropped and
     /// rebuilt from the stored record at the next open.
     InboxStale(ReceiveError),
+    /// The message was opened and stored, its text was shown before: the inbox
+    /// is as the commit left it. The acknowledgement the copy is owed, if any.
+    AlreadyShown(Option<AckDue>),
+    /// The message was opened and stored, its sender time is refused (`seen_verdict.rs`): the
+    /// inbox is as the commit left it, and nothing is acknowledged.
+    Refused(SenderTimeRefusal),
 }
 
 impl<E: Into<ReceiveError>> From<E> for Failure {
@@ -127,11 +157,11 @@ impl ProfileInbox<'_> {
         source: BlobSource,
     ) -> Result<(Received, Option<Held>), ReceiveError> {
         self.open_handing(account, blob, source)
-            .map(|(received, held, _answer)| (received, held))
+            .map(|(received, replies)| (received, replies.held))
     }
 
-    /// [`ProfileInbox::open_from`] with the token of the answer the open
-    /// minted, for the receiver ([`Opened`]).
+    /// [`ProfileInbox::open_from`] with the replies the open minted, for the
+    /// receiver ([`Opened`]).
     pub(crate) fn open_handing(
         &mut self,
         account: &Account,
@@ -156,6 +186,7 @@ impl ProfileInbox<'_> {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Opened, ReceiveError> {
+        self.duplicate_ack = None;
         let claimed = Inbox::peek_sender(blob)?;
         // Before the ciphertext is read, the inbox built or any record looked
         // up: the own account has its own branch, and a foreign claim under
@@ -169,8 +200,16 @@ impl ProfileInbox<'_> {
             Some(inbox) if !starts_session => inbox,
             Some(_) | None => self.build_inbox()?,
         };
-        // A message of the own account hands no answer token.
-        let unanswered = |(received, held)| (received, held, None);
+        // A message of the own account hands no reply.
+        let unanswered = |(received, held)| {
+            (
+                received,
+                Replies {
+                    held,
+                    ..Replies::default()
+                },
+            )
+        };
         let opened = match (branch, starts_session) {
             (Route::Own, true) => self
                 .open_own_first_message(&mut inbox, account, blob, &claimed)
@@ -198,7 +237,24 @@ impl ProfileInbox<'_> {
                 Err(error)
             }
             Err(Failure::InboxStale(error)) => Err(error),
+            Err(Failure::Refused(refusal)) => {
+                self.inbox = Some(inbox);
+                Err(refusal.into())
+            }
+            Err(Failure::AlreadyShown(due)) => {
+                // The commit of the message went through, so what the inbox holds is
+                // what the store holds.
+                self.inbox = Some(inbox);
+                self.duplicate_ack = due;
+                Err(ReceiveError::AlreadyShown)
+            }
         }
+    }
+
+    /// The acknowledgement the last open owed for a copy it did not show again
+    /// ([`ReceiveError::AlreadyShown`]), taken out: `None` when it owed none.
+    pub(crate) fn take_duplicate_ack(&mut self) -> Option<AckDue> {
+        self.duplicate_ack.take()
     }
 
     /// An inbox over the record as it is now.

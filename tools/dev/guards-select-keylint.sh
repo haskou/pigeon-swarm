@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The stages of the key-type lint on the card tier, sourced by tools/dev/guards-select.sh (split out of it by
 # the size rule of code-style.md). Never run on its own: it defines functions only and reads what the selector defines
 # (gs_path_is_unreadable, gs_is_build_shape, gs_crypto_closure_path, gs_tree_members, GS_CRYPTO_CLOSURE_DIRS, GS_MEMBER_DIRS,
@@ -9,7 +10,7 @@
 # The family `keylint` is `just guards-keylint`: the stages of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh). Two of them
 # read inputs that a card rarely changes and cost most of the run, so a card runs them only when a changed path can turn them red:
 GS_KEYLINT_SELECTABLE="selftest audit"
-# The selectable set is closed. Every other stage (the toolchain, the cargo configuration, the build, the four workspace passes, the
+# The selectable set is closed. Every other stage (the toolchain, the build, the four workspace passes, the
 # doctests) runs on every card: the always-run stages are KEYLINT_ALL_STAGES minus the selectable set, computed
 # in `gs_keylint_select` and never kept as a second list, so a stage added to KEYLINT_ALL_STAGES runs on every card until a row below names it.
 # What each selectable stage reads (from its code in tools/guards/keylint/lib-stages.sh; never from traces):

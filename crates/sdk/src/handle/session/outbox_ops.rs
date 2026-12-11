@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands of the durable outbox: the state of one queued copy, read from the profile with no
-//! await, and the resend of the copies of one contact, which runs on the messenger.
+//! The commands of the durable outbox: the state of one queued copy and the states of a page of
+//! them, read from the profile with no await, and the resend of the copies of one contact, which runs on the messenger.
 
 use super::Session;
 use crate::{
     ContactCard, NetworkId,
-    handle::{command::Reply, interrupts::Care, receivers::ReceiverId, wire::Slot},
+    handle::{
+        command::Reply, error::HandleError, interrupts::Care, receivers::ReceiverId, wire::Slot,
+    },
     identifiers::AccountId,
     messenger::{DeliveryState, MessageId, ResendReport},
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
@@ -22,6 +24,25 @@ where
         reply: Reply<Option<DeliveryState>>,
     ) {
         reply.send_sdk(self.messenger.outbox_state(&id.into_inner()));
+    }
+
+    /// Reads where each copy of `ids` is in its life, in one batch: the messages of a history
+    /// page.
+    pub(super) fn outbox_states(
+        &mut self,
+        ids: Slot<Vec<MessageId>>,
+        reply: Reply<Vec<Result<Option<DeliveryState>, HandleError>>>,
+    ) {
+        reply.send_sdk(
+            self.messenger
+                .outbox_states(&ids.into_inner())
+                .map(|states| {
+                    states
+                        .into_iter()
+                        .map(|state| state.map_err(HandleError::Sdk))
+                        .collect()
+                }),
+        );
     }
 
     /// Sends again the queued copies of the contact of `card`: [`Messenger::resend_queued`].

@@ -236,7 +236,7 @@ f01_logged_account() {
 # with a hyphen, 30 characters in all. The prefix is part of container, volume
 # and network names (Docker's own charset is wider, but a name that is not
 # lower-case alphanumeric gets mangled in logs and filters), and it always
-# starts with `pigeon-` so a run can only ever touch names of the studio.
+# starts with `pigeon-` so a run can only ever touch names of this project.
 # Exit 1, with the reason on stderr, for anything else.
 f01_prefix_ok() {
   f01_p=${1:-}

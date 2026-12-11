@@ -1,0 +1,18 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/protection_from_claimed.rs:6:30
+  |
+6 |     let _ = Protection::from(claimed);
+  |             ---------------- ^^^^^^^ expected `Protection`, found `ClaimedProtection`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `Protection: From<ClaimedProtection>` is not satisfied
+ --> tests/ui/fail/protection_from_claimed.rs:7:33
+  |
+7 |     let _: Protection = claimed.into();
+  |                                 ^^^^ the trait `From<ClaimedProtection>` is not implemented for `Protection`
+  |
+  = note: required for `ClaimedProtection` to implement `Into<Protection>`

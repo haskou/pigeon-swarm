@@ -165,9 +165,7 @@ fn the_initiator_signs_the_binding_for_the_base_key_of_its_session_starting_stat
     let (alice, bob) = alice_and_bob();
     let mut session = alice.initiate(&bob, &bob.publish(), clock());
     let record = session.current_record().unwrap();
-    let base_key = CurvePublicKey::from_serialized(record.alice_base_key().unwrap())
-        .unwrap()
-        .serialize();
+    let base_key = record.alice_base_key().unwrap().unwrap().serialize();
 
     let pending = session
         .session_binding(&alice.device_key, &alice.list)
@@ -393,7 +391,7 @@ fn a_base_key_in_a_second_encoding_is_refused() {
     let (alice, bob) = alice_and_bob();
     let session = alice.initiate(&bob, &bob.publish(), clock());
     let record = session.current_record().unwrap();
-    let canonical: [u8; 33] = record.alice_base_key().unwrap().try_into().unwrap();
+    let canonical: [u8; 33] = record.alice_base_key().unwrap().unwrap().serialize();
     let mut second = canonical;
     second[32] ^= 0x80;
 
@@ -449,7 +447,7 @@ fn bound_to_bob() -> (Party, Party, SessionBinding, CurvePublicKey) {
     let (alice, bob) = alice_and_bob();
     let mut session = alice.initiate(&bob, &bob.publish(), clock());
     let record = session.current_record().unwrap();
-    let base_key = CurvePublicKey::from_serialized(record.alice_base_key().unwrap()).unwrap();
+    let base_key = record.alice_base_key().unwrap().unwrap();
     let binding = session
         .session_binding(&alice.device_key, &alice.list)
         .unwrap()

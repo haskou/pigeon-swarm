@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of the compiler oracle of the clippy stage, tools/dev/lint-oracle.sh (ADR 0029, rows 6 and 7).
+# Self-test of the compiler oracle of the clippy stage, tools/dev/lint-oracle.sh (ADR 0029, rows 6 and 7). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Needs cargo, just, python3 and the target components of the image: run it through ./dev
 # (`./dev bash tools/dev/lint-oracle-selftest.sh`, the step of `just ci-selftest`). A missing tool is a
 # failure, never a skipped case.

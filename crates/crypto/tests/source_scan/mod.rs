@@ -17,8 +17,7 @@
 //! names each control).
 //!
 //! Every way past a rule that a reviewer or this file found is a permanent
-//! fixture under `tests/fixtures/` (handbook: guards need adversarial
-//! fixtures).
+//! fixture under `tests/fixtures/`.
 
 pub mod capability;
 pub mod key_parse;

@@ -51,7 +51,7 @@ use pigeon_sdk::{
     directory::DirectoryClient,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
-    profile::{FirstRunChoice, KeyProtection},
+    profile::{FirstRunChoice, ProtectionLevel},
     recovery::{GateResult, RecoveryCandidate, begin_recovery, begin_recovery_in},
 };
 use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
@@ -174,10 +174,7 @@ fn contract(environment: fn() -> ProfileEnvironment) {
 
     let mut changing = Profile::open_existing_in(&database, PASSWORD, &environment()).unwrap();
     changing.change_password(PASSWORD, NEW_PASSWORD).unwrap();
-    assert_eq!(
-        changing.key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
+    assert_eq!(changing.protection().level(), ProtectionLevel::PasswordOnly);
     drop(changing);
     let old = Profile::open_existing_in(&database, PASSWORD, &environment());
     assert!(

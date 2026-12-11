@@ -50,10 +50,7 @@ fn a_raised_t1_wrap_stays_t1_and_reopens() {
     assert_ne!(wrap_after, wrap_before, "the open stored a raised wrap");
     assert_eq!(kind_on_disk(&path), T1_KIND);
 
-    assert_eq!(
-        reopened.key_protection().unwrap(),
-        KeyProtection::OsKeychain
-    );
+    assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);
     assert_eq!(t1_name_on_disk(&path), name, "the locator stays");
     assert_eq!(store.count(is_remove), 0);
 }

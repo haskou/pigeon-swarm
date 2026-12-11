@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: the oracle must share no code with the adapter, and `secret-tool` can neither start, lock nor unlock a keyring.
 """The oracle of the Secret Service tests: plants, locks and reads items past the adapter.
 
 Test tooling only, run inside the derived image (tools/dev/wasm/Dockerfile) in the session of

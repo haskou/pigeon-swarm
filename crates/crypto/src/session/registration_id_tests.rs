@@ -4,13 +4,12 @@
 //! bundles and sessions; the id is read back from the bytes libsignal built,
 //! not from the values passed in.
 
-use libsignal_protocol::CiphertextMessage;
-
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::keys::bundle;
 use crate::mothers::{self, Account};
 use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
@@ -33,10 +32,9 @@ fn registration_id(value: u32) -> RegistrationId {
 /// `sender` started, sends.
 fn announced_registration_id(session: &mut Session, sender: &DevicePeer) -> u32 {
     let first = sender.seal_first(session, b"hello");
-    match framing::unframe(&first).expect("frames") {
-        CiphertextMessage::PreKeySignalMessage(message) => message.registration_id(),
-        _ => panic!("the first message of a session is a session-starting message"),
-    }
+    SignalPreKeyMessage::of(framing::unframe(&first).expect("frames"))
+        .expect("the first message of a session is a session-starting message")
+        .registration_id()
 }
 
 #[test]
@@ -51,7 +49,10 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
             clock().as_ref(),
         )
         .expect("prekeys");
-        assert_eq!(public.bundle.registration_id().expect("id"), 4242);
+        assert_eq!(
+            bundle::read(&public.bundle).expect("parts").registration_id,
+            4242
+        );
         assert_eq!(private.registration_id, 4242);
     }
     let (with_one_time, private) = generate_prekeys_with_registration_id(
@@ -61,7 +62,12 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
         clock().as_ref(),
     )
     .expect("prekeys");
-    assert_eq!(with_one_time.bundle.registration_id().expect("id"), 4242);
+    assert_eq!(
+        bundle::read(&with_one_time.bundle)
+            .expect("parts")
+            .registration_id,
+        4242
+    );
     assert_eq!(private.registration_id, 4242);
 }
 

@@ -27,9 +27,8 @@ use pigeon_store::{
 };
 
 use super::own_records::{PublishedRecords, holder::revoked_own_keys};
-use crate::profile::{
-    directory::{address::sender_address, revoked_rows::delete_rows},
-    sessions::device_send::QueueDrop,
+use crate::profile::directory::{
+    address::sender_address, queue_drop::QueueDrop, revoked_rows::delete_rows,
 };
 
 /// Deletes, inside the keep `transaction` of a profile with no anchor, the rows

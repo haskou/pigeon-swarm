@@ -70,7 +70,7 @@ const WAVE: usize = 64;
 /// database, the code. A margin, not a measurement.
 const BASELINE: usize = 64 << 20;
 /// The credit `yamux` gives a stream, and the receive window of one.
-const STREAM_CREDIT: usize = 256 << 10;
+const STREAM_CREDIT: usize = pigeon_net::transport::STREAM_CREDIT_BYTES as usize;
 
 /// The peak resident memory of process `pid` in bytes (`VmHWM`).
 fn peak_resident_bytes(pid: u32) -> usize {

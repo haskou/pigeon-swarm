@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `token`
+ --> tests/request_eviction_ui/fail/eviction_token_applied_twice.rs:9:45
+  |
+7 | fn probe(transaction: &Transaction<'_>, settings: &OutboxSettings, token: EvictionToken) {
+  |                                                                    ----- move occurs because `token` has type `EvictionToken`, which does not implement the `Copy` trait
+8 |     let _ = evict_in(transaction, settings, token, 1);
+  |                                             ----- value moved here
+9 |     let _ = evict_in(transaction, settings, token, 1);
+  |                                             ^^^^^ value used here after move

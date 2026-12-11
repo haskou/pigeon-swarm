@@ -270,11 +270,11 @@ async fn a_served_list_drops_the_grant(
 
 #[tokio::test]
 async fn a_list_that_revokes_the_sender_drops_the_grant_and_deletes_its_row() {
-    let (n, bob) = a_served_list_drops_the_grant(|one, n| {
+    let (n, bob) = Box::pin(a_served_list_drops_the_grant(|one, n| {
         let mut devices = both(one, n);
         devices.revoke(&key_of(n)).unwrap();
         list_of(n, 3, &devices)
-    })
+    }))
     .await;
 
     assert!(
@@ -285,14 +285,14 @@ async fn a_list_that_revokes_the_sender_drops_the_grant_and_deletes_its_row() {
 
 #[tokio::test]
 async fn a_list_that_makes_the_sender_a_standby_key_drops_the_grant() {
-    let (n, bob) = a_served_list_drops_the_grant(|_, n| standby_list(n, 3)).await;
+    let (n, bob) = Box::pin(a_served_list_drops_the_grant(|_, n| standby_list(n, 3))).await;
 
     assert_eq!(bob.row_for(&n).unwrap()[0], BOUND_NOT_CONFIRMED);
 }
 
 #[tokio::test]
 async fn a_list_that_gives_the_id_to_another_key_drops_the_grant() {
-    let (_n, _bob) = a_served_list_drops_the_grant(|_, n| id_reuse_list(n, 3).0).await;
+    let (_n, _bob) = Box::pin(a_served_list_drops_the_grant(|_, n| id_reuse_list(n, 3).0)).await;
 }
 
 #[tokio::test]

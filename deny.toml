@@ -463,7 +463,7 @@ allow = [
     { name = "serde", version = "=1.0.229", reason = "listed-only: exports macro_rules __private_serialize, __require_serde_not_serde_core, __serialize_unimplemented, __serialize_unimplemented_helper, __serialize_unimplemented_method, forward_to_deserialize_any, forward_to_deserialize_any_helper, forward_to_deserialize_any_method" },
     { name = "serde_core", version = "=1.0.229", reason = "listed-only: exports macro_rules __private_serialize, __require_serde_not_serde_core, __serialize_unimplemented, __serialize_unimplemented_helper, __serialize_unimplemented_method, forward_to_deserialize_any, forward_to_deserialize_any_helper, forward_to_deserialize_any_method" },
     { name = "serde_derive", version = "=1.0.229", reason = "listed-only: proc-macro package" },
-    { name = "serde_json", version = "=1.0.154", reason = "listed-only: exports macro_rules json, json_expect_expr_comma, json_internal, json_internal_vec, json_unexpected" },
+    { name = "serde_json", version = "=1.0.157", reason = "listed-only: exports macro_rules json, json_expect_expr_comma, json_internal, json_internal_vec, json_unexpected" },
     { name = "serde_repr", version = "=0.1.21", reason = "listed-only: proc-macro package" },
     { name = "serde_spanned", version = "=1.1.2" },
     { name = "sha1", version = "=0.11.0" },

@@ -11,15 +11,9 @@ use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_proto::directory::PrekeyBatch;
 
 use super::{StoredLedger, refused};
-use crate::profile::{Profile, ProfileError, wall_clock::unix_seconds};
+use crate::profile::{Profile, ProfileError};
 
 impl Profile {
-    /// The Unix second on the wall clock of this profile, or 0 when it gives no
-    /// time: 0 stamps nothing and never makes a node silent.
-    pub(in crate::profile::pending_publication) fn custody_time(&self) -> u64 {
-        unix_seconds(&*self.wall_clock).unwrap_or(0)
-    }
-
     /// The ledger with `batch` added for `node_peer_id`, pruned to `keep`, and
     /// its encoding, which the writer puts in its own transaction; a batch of
     /// no keys has no entry. Errors: a stored ledger that is not exactly what
@@ -36,7 +30,7 @@ impl Profile {
             ledger = ledger
                 .with_batch(
                     node_peer_id,
-                    self.custody_time(),
+                    self.stamp_seconds(),
                     CustodyBatch {
                         sequence: batch.sequence,
                         ids: batch.one_time_prekeys.iter().map(|key| key.id).collect(),

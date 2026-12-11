@@ -3,7 +3,7 @@
 # (tools/guards/keylint) and the key recipes of the justfile. It adds, on top of the pinned ./dev toolchain
 # image, what rustdoc JSON needs: a pinned nightly toolchain (rustdoc JSON is unstable) and cargo-public-api,
 # and `jq` to read the JSON. The base image
-# is not edited, so nobody rebuilds the main image (CLAUDE.md, Toolchain).
+# is not edited, so nobody rebuilds the main image.
 # Built on first use by tools/refactor/public-api.sh and tools/guards/key-bans/recipe.sh, which pass BASE=$(./dev @image).
 ARG BASE
 FROM ${BASE}

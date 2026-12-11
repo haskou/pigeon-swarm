@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/request_eviction_ui/fail/eviction_token_cannot_be_cloned.rs:6:5
+  |
+5 | fn probe(token: &EvictionToken) -> EvictionToken {
+  |                                    ------------- expected `EvictionToken` because of return type
+6 |     token.clone()
+  |     ^^^^^^^^^^^^^ expected `EvictionToken`, found `&EvictionToken`
+  |
+note: `EvictionToken` does not implement `Clone`, so `&EvictionToken` was cloned instead
+ --> tests/request_eviction_ui/fail/eviction_token_cannot_be_cloned.rs:6:5
+  |
+6 |     token.clone()
+  |     ^^^^^

@@ -25,11 +25,8 @@ use crate::{
     error::{SdkError, TransportError},
     own_recheck::OwnListLearner,
     profile::{
-        Profile, ReceiveError,
-        devices::grants::{
-            gate::{Held, HeldOwnGrant},
-            receive::ReceiverDirectory,
-        },
+        Profile, ReceiveError, ReceiverDirectory,
+        devices::grants::gate::{Held, HeldOwnGrant},
     },
 };
 

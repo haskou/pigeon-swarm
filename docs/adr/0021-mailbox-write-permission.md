@@ -740,9 +740,11 @@ decision, not this module's.
 
 **Who writes.** Only a user action adds an account (a first message, a reply,
 an accepted request, a contact add); no receive path writes here, so a message
-that merely arrived never makes its sender a correspondent. Nothing removes an
-account: blocking is not this record (section 2.7, "A blocked contact
-gets no answer").
+that merely arrived never makes its sender a correspondent. Only the delete of a
+contact removes an account, with the rest of that contact (ADR 0011 section
+2.6.7, "The delete of a contact"), so no device linked later is sent a grant for
+it; blocking is not this record (section 2.7, "A blocked contact gets no
+answer").
 
 **Record name and layout.**
 
@@ -949,6 +951,11 @@ costs no key derivation and no seal; one at the held version costs one
 derivation of its public half and no seal; only a grant that is stored or
 replaces the held one is sealed. A peer that sends the same grant again and
 again makes this device do at most one derivation per message.
+
+**Deletes.** A grant leaves only with the key of its sender (`delete_sender_in`, the revocation of a
+device) or with the account of its sender (`delete_account_in`, a range on `grant.v1.<account id>.` over every
+device and network, in the transaction that deletes the contact; ADR 0011 section 2.6.7). Both are ranges on the
+primary key and read no value.
 
 **Module notes: `crates/crypto/src/intro_confirm_proof.rs`.**
 
@@ -1230,9 +1237,11 @@ Layout, version 1, every number big-endian, no protobuf and no varint:
 
 One value has one encoding: at least one entry; the last body ends exactly
 at the last byte; kinds strictly ascending, so there is at most one entry
-per kind and one order; every body has at least one byte (each planned
-body starts with a version or state byte of its own); lengths have a fixed
-width, so no padded form exists.
+per kind and one order; every body has at least one byte (a text or grant
+body starts with a version or state byte of its own; the message id and the
+acknowledgement bodies have one fixed length of 16 bytes, any other length
+refused before the body is read, and no version byte: a new layout is a new
+kind); lengths have a fixed width, so no padded form exists.
 
 Nothing here is signed or hashed. The envelope sits inside the padded
 Signal plaintext (the payload of the plain ratchet layout, ADR 0011 §2.6,
@@ -1245,13 +1254,18 @@ unassigned value is `PayloadEnvelopeError::UnknownKind`, and it is
 refused before its length is read (ADR 0011 §2.2, kind-byte rule 2). `0x00` is never
 a kind, so a zeroed buffer never parses. A reserved value that gets its
 meaning leaves the list and joins `PayloadKind`, and keeps that one
-meaning for good (row V21): `0x0D` did so for the own-device grant batch.
+meaning for good (row V21): `0x0D` did so for the own-device grant batch,
+`0x0E` for the message id, `0x0F` for the delivery acknowledgement and `0x10`
+for the sender time (section 2.6.2). `0x06` stays reserved for switchable read receipts; the
+acknowledgement is never switchable, so it has its own kind.
 
 **Text body (`text.rs`).**
 The body of kind `0x01` is `TEXT_BODY_VERSION` (`0x01`), then UTF-8 text of
-1 to `MAX_TEXT_BYTES` bytes (258 025: the 258 026 of `MAX_TEXT_BODY_BYTES` minus the
-version byte). A later body (a message id, a reply reference) is a new text
-version, not a new kind. `read_text_body` checks in this order: size
+1 to `MAX_TEXT_BYTES` bytes (257 991: the 257 992 of `MAX_TEXT_BODY_BYTES` minus the
+version byte; `MAX_TEXT_BODY_BYTES` leaves room for the message id entry and the
+sender time entry that every text carries, section 2.6.2). The message id is its own entry of kind
+`0x0E`, not part of the text body; a later text body (a reply reference) is a
+new text version, not a new kind. `read_text_body` checks in this order: size
 (`TextTooLarge`), version (`UnknownTextVersion`), empty (`EmptyText`), then one
 strict `std::str::from_utf8` scan (`NotUtf8`), which refuses overlong forms,
 surrogates, values above U+10FFFF and cut sequences. The bytes are the user's:
@@ -1381,6 +1395,7 @@ would also serve the blocked contact and the revoked device.
 | **Blocking a contact** | **Not built yet** (no client action blocks a contact or resets a mailbox, and no code makes a new write key for a block). The rotation that a block would run is the one of the own-device revoke below. A sender that is unwanted but not blocked stays on the intro path, where the client drops what it does not want (section 2.7.1). | — |
 | **A grantee leaks the write key**, or the user asks to reset the mailbox | **Not built yet** (as blocking; closing work in section 4). As blocking (the client sees, in v1 from the clear header, writes from senders it never granted) | As blocking |
 | **One of the account's own devices is revoked** (decided on 2026-10-30) | **Always a rotation, never conditional.** Every remaining device of the account, the one that signed the `DeviceList` included, rotates the write key of each of its own mailboxes (one per network), exactly as in blocking: one registration write per mailbox and one grant-only message per device of every accepted correspondent (section 2.5.1); the account's own remaining devices get the new key as a grant over the own-device session (Q13). It does not depend on a "stolen" mark or on any reason that was given. When it runs is set below ("When the rotation runs") | From the moment a node holds version + 1 of a mailbox, a `Put` signed with the write key that the revoked device holds is `DENIED` there. The revoked device gets no new grant (grants go only to active devices of a verified `DeviceList`). Its own mailboxes stay registered and readable (below). Its intro queue is purged and its intro reads are refused from the moment the node holds a list that revokes its key (ADR 0014 section 2.6) |
+| **A contact is deleted** | The client removes the contact's records, sessions, queued copies and history and keeps a tombstone (ADR 0011 section 2.6.7); it never rotates a write key. **Residual:** the deleted contact keeps the write grant it already holds until the next rotation of the key, and the client keeps no record that says it still holds one | None. The contact can still `Put` into the mailbox, up to the per-mailbox blob and byte caps (sections 2.0 and 2.14.1); the client no longer treats the account as a contact: a message of the deleted account is handled like one of a stranger, and a re-add of the account must go forward from the tombstone (ADR 0011 section 2.6.7, "The re-add of a deleted account"). The remedy is blocking the account: its rotation (milestone M2.7) takes an account that is no contact any more, including one that holds only a tombstone, and re-grants the rest |
 | **A correspondent's device is revoked** | **No automatic rotation.** The revoked device gets no later grant (grants go only to active devices of a verified `DeviceList`), so it is excluded at the next rotation. Received grants are account-wide (section 2.5.1): until then it keeps the ones it holds | None |
 
 **A node does not refuse a revoked device's reads.** A mailbox key is random, one per device and network, and only the device that reads the mailbox holds it, so the remaining devices can neither name nor remove the revoked device's mailboxes. The read model of section 2.2.1 and section 2.4.1 has no node-side refusal of a revoked device's reads (reason: section 2.6; rejected alternatives 1, 12 and 15).
@@ -1440,11 +1455,13 @@ sibling, through the intro queues, section 2.6.1). There is no grace period (rea
 #### 2.6.2 Durable outbox (sender side)
 
 Every sealed copy is stored in the profile store, in the transaction that stores the session row it belongs to, and is sent
-again until a node took it, it reached its age limit, or a drop ended it. The rules are in `pigeon-core` (`outbox`,
+again until a node took it, it reached its age limit, or a drop ended it. A copy of a text that a node took then awaits the
+end-to-end acknowledgement of the receiving device ("Acknowledgement" below). The rules are in `pigeon-core` (`outbox`,
 `OutboxSettings`, the state table), the rows and their range drops in `pigeon-store` (`outbox`), the drain in `pigeon-sdk`
 (`Messenger::resend_queued`; the commands `Handle::outbox_state` and `Handle::resend_queued`). What it closes is the SENDER
 side: a copy that no node took (transport error, no node answered, node down, a crash between the commit and the `Put`, a
-retryable refusal) is never lost silently, also after a restart. What it cannot close is stated at the end of this section.
+retryable refusal) is never lost silently, also after a restart. A text that cannot be sealed yet because no node gave the keys of
+its contact is kept too, as a pending row ("Pending" below). What it cannot close is stated at the end of this section.
 
 **Values.** All are fields of one validated type, `OutboxSettings`, built by a `new` that checks every range; `Default` gives the
 defaults and no other constant holds a value. Tests inject the draw and never use zero jitter.
@@ -1456,20 +1473,29 @@ defaults and no other constant holds a value. Tests inject the draw and never us
 | max delay | 16 min | first delay to 1 h | the commit-bucket refill (2.3) and the register retry cap |
 | jitter | 50 % | 10 % to 50 % | each wait is uniform in `[d x (1 - j), d]`, so clients do not retry together after a node returns; the draw is `UniformUse::OutboxRetryJitter` of `pigeon-crypto` (ADR 0013 row 36), a wait under 5 s is raised to 5 s |
 | queued copies per peer device address | 256 | 16 to 1024 | a busy day to one offline device; more is stale backlog |
-| queued copies per account | 512 | per-device cap to total / 2 | one contact, or the own account, never holds more than half of the outbox |
-| queued copies in total | 4096 | 2 x per-account cap to 16384 | bounds the open-time read and the name scans |
-| queued bytes in total | 64 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 008 to 512 MiB | the sum of the STORED value lengths (header plus blob) over the queued range only; accepted at queued + incoming = cap, refused at cap + 1 |
-| terminal records in total | 4096 | 256 to 16384 | status only; the oldest finished is pruned first |
+| queued copies per account | 512 | per-device cap to total / 2, at most 4096 | one contact, or the own account, never holds more than half of the outbox. The maximum follows the total: the sum of the open and the calls of a full profile at the range maximum took 1 017 ms with it at 8192 and the total at 16384, and 945 ms with the two at 4096 and 8192 (ADR 0028 section 2.10, "Lowered maximum") |
+| queued copies in total | 4096 | 2 x per-account cap to 8192 | bounds the open-time read and the name scans. The maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 017 ms; at 8192 it took 945 ms (ADR 0028 section 2.10, "Lowered maximum") |
+| queued bytes in total | 64 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 152 to 64 MiB | the sum of the STORED value lengths (header plus blob) over the queued and pending ranges; accepted at queued + incoming = cap, refused at cap + 1. The maximum is the default: the open of a full profile reads every page, about 2.6 ms for each MiB, and took 1.93 s with this cap at 512 MiB (ADR 0028 section 2.10, "Cost of the whole open") |
+| terminal records in total | 4096 | 256 to 4096 | status only; the oldest finished is pruned first. The maximum is the default: the maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 044 ms; it took 1 022 ms at 8192 and 1 017 ms at 4096, and 945 ms once the total and the per-account cap were lowered too (ADR 0028 section 2.10, "Lowered maximum") |
 | terminal record retention | 7 days | 1 h to 30 days | status only; pruning loses no message |
 | maximum age of a queued copy | 7 days | 1 h to 30 days | a message delivered a week late misleads, and a sealed copy should not sit at rest long; 30 days is the libsignal unacknowledged session age and the node's intro expiry |
+| texts awaiting their acknowledgement per account | 4096 | per-account queued cap to awaiting total / 2 | the awaiting records are never pruned, so they need their own bound; one contact never holds more than half of it. The cap refuses a new text copy; a queued text copy that a node takes is never refused, so the records of one account reach at most this cap - 1 + the per-account queued cap (4607 by default) |
+| texts awaiting their acknowledgement in total | 16384 | 2 x awaiting per-account cap to 16384 | bounds the name scans of the awaiting family; four times the queued total, because a text waits there for days while its receiver is offline. As above, the records reach at most this cap - 1 + the queued total (20479 by default, 24575 at the range maximum). The maximum was 65536 until the sum of the open and the calls of a full profile at the range maximum took 1 061 ms, then 32768 until the same sum took 1 095 ms with the message requests of the profile added (ADR 0028 section 2.10, "Cost of the whole open"); the awaiting per-account maximum is 8192, half of it |
+| queued copies an acknowledgement may join | total / 2 (2048) | derived, not a setting | an acknowledgement copy is queued only while the queued copies are fewer; a remote party decides when acknowledgements are due, so they never take the half of the outbox that stays for the user's own sends |
+| wait before a re-seal | 72 h | 1 h to 7 days | how long a copy a node took waits for its acknowledgement before it is sealed again, and again before it fails after that seal; an offline receiver comes back inside three days far more often than not, and a wait above a week would outlast the age limit of the text. No relation to another value: the age limit ends the first round only |
 
-`new` also refuses per-device above per-account, twice per-account above total, and first delay above max delay. The byte floor
-is one range check, not a second relation. `MAX_QUEUED_HEADER_BYTES` is 294 (format 1, id 16, sequence 8, enqueue time 8, route
-1, length 1, up to 255 bytes of custodian or network, blob length 4), `MAX_QUEUED_VALUE_BYTES` is 294 plus the largest blob.
+`new` also refuses per-device above per-account, twice per-account above total, awaiting per-account below per-account,
+twice awaiting per-account above awaiting total, and first delay above max delay. The wait before a re-seal is one validated field with its range and no relation; a value outside the range is refused at `new`. The byte floor is one range check, not a
+second relation. `MAX_QUEUED_HEADER_BYTES` is 303 (format 1, id 16, sequence 8, enqueue time 8, route 1, length 1, up to 255
+bytes of custodian or network, attempt 1, history index 8, blob length 4), `MAX_QUEUED_VALUE_BYTES` is 303 plus the largest blob.
 Age is the injected wall clock minus the enqueue time; a copy enqueued after now plus the max delay (the clock moved back, the
 age cannot be proven) ends as `Failed(Expired)`: fail closed, never kept forever.
 
-**A full cap refuses the new copy** (`SdkError::OutboxFull`, which = device, account, total or bytes), reported as a
+**A full cap refuses the new copy** (`SdkError::OutboxFull`, which = device, account, total, bytes, awaiting-account,
+awaiting-total or acknowledgement-share; the two awaiting caps refuse a new text only, never a control copy, a re-seal or the copy of the next route (a message
+that continues takes the queued caps only: it holds its awaiting room already); the
+acknowledgement share refuses an acknowledgement copy only, which is then dropped and owed, "What stays open" item 1, never a
+send of the user), reported as a
 `Delivery::Failed` for that device while the other devices of the send go on. A cheap check of the counts runs before the seal,
 so no ratchet step, bundle fetch or network work is spent on a refusal; the authoritative check runs again inside the commit
 transaction, and a refusal there rolls it back, so the ratchet does not move and no copy exists. Dropping the oldest copy is
@@ -1477,40 +1503,80 @@ refused by design: its ratchet step is committed, so it would be a silent loss, 
 away messages to everyone. A full outbox never blocks a drop.
 
 **Rows** (`crates/store/src/outbox.rs`, `outbox/`). The name prefix `outbox.` is reserved: the generic writers of `Database` and
-`Transaction` refuse it (as `session.v1.`), and only the outbox module writes it. Two families, so a count never reads a value:
+`Transaction` refuse it (as `session.v1.`), and only the outbox module writes it. Four families, so a count never reads a value:
 
 | Record | Name and value |
 |---|---|
-| queued copy | `outbox.q.v1.<session address>.<sequence>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the message id is 32 lower-case hex. Value, format `0x01`, no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length and the bytes it counts, blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01` (`Put`): the bytes are the id of the network whose grant the `Put` uses (1 to 255). Route `0x02` (intro): the bytes are the node peer id of the one custodian the copy was sealed for (1 to 255) |
-| terminal record | `outbox.t.v1.<session address>.<message id>`: exactly 27 bytes, format `0x01`, id (16), state, reason, finish time (8); never a blob. Closed pairs: Sent `0x02 0x00`; Failed `0x03` with Expired `0x01`, Unreachable `0x02` or Superseded `0x03`; Dropped `0x04` with Revoked `0x01`, AccountSealed `0x02`, DeviceNotActive `0x03` or ContactGone `0x04` |
+| queued copy | `outbox.q.v1.<session address>.<sequence>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the message id is 32 lower-case hex. Value, format `0x02` (no reader of format `0x01`), no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length and the bytes it counts, attempt (1), history index (8, big endian), blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01` (`Put`): the bytes are the id of the network whose grant the `Put` uses (1 to 255). Route `0x02` (intro): the bytes are the node peer id of the one custodian the copy was sealed for (1 to 255). Attempt `0x00`: a control copy (a grant-only answer, an acknowledgement), history index 0; `0x01`: the first seal of a text; `0x02`: a new seal of a text; for `0x01` and `0x02` the history index is the row of the text in the history of the conversation. Any other attempt, and a control copy with an index, is malformed |
+| pending text | `outbox.p.v1.<session address>.<sequence>.<message id>`: the sequence is 16 lower-case hex digits, assigned in the transaction of the keep (1 plus the largest pending sequence of the address, 0 for none; `u64::MAX` is refused as `SequenceExhausted`). Value, format `0x01`, no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds: the time of the history row of the text), history index (8, big endian), a one-byte length (1 to 255) and the network id of the send, 43 to 297 bytes. It holds no text and no blob: the text lives only in the history row (ADR 0028 section 2.10) and the row is read at the seal. The address is the one of the device the text is kept for, so a key that is revoked or a holder that changes takes its pending rows with it |
+| awaiting record | `outbox.s.v1.<session address>.<message id>`: a copy of a text a node took, awaiting its acknowledgement. Exactly 35 bytes, format `0x01`, id (16), attempt (1: the round of the copy, `0x01` for the first seal, `0x02` for the one re-seal), route byte (1), sent time (8, unix seconds), history index (8); never a blob. Never pruned: it ends only by a move of the state table |
+| terminal record | `outbox.t.v1.<session address>.<message id>`: exactly 27 bytes, format `0x01`, id (16), state, reason, finish time (8); never a blob. Closed pairs: Sent `0x02 0x00`; Failed `0x03` with Expired `0x01`, Unreachable `0x02`, Unacknowledged `0x04` or Unanswered `0x05` (reason `0x03` is retired: a record that carries it is malformed); Dropped `0x04` with Revoked `0x01`, AccountSealed `0x02`, DeviceNotActive `0x03`, ContactGone `0x04` or HistoryGone `0x05`; Acknowledged `0x05 0x00` |
 
 The sequence is assigned only inside the seal transaction (1 plus the largest of the address, 0 for none; `u64::MAX` is refused as
 `SequenceExhausted`, never wrapped), so sequence order is ratchet order. Names are computed from typed parts and compared, never
 parsed into a send target; the one part read back is the account, strict lower hex. A row is read only after its name is
 recomputed from its value, its format, id, route, lengths and states are checked, and a value above the maximum length is refused
 before a field is parsed. A malformed row is never sent: the drain deletes it. The identity of a copy is (address, message id),
-which exists at most once over every q name and the t name. `state_of_copy` reads the state of a copy by the id alone, over the names of every address, so a copy whose holder changed still reads as what ended it. The byte cap is a sum of stored value lengths read inside the commit
+which exists at most once over every q name, the s name and the t name. `state_of_copy` (one id) and `states_of_copies` (the ids of a history page) read the state of a copy by the id alone, over the names of every address, so a copy whose holder changed still reads as what ended it. The byte cap is a sum of stored value lengths read inside the commit
 transaction (`sum_value_lengths`, ADR 0028 section 2.1), never an in-memory tally. A copy type has no `Debug`, `Display` or
 `Serialize`; errors carry no name, address or blob; nothing is logged.
 
+**How the caps and the delivery states are read.** The counts and the byte sum of a send and the delivery states of a history
+page read the names of the outbox ranges, the stored length of each value and the value of the copy asked for, never the value
+of another queued copy, so their cost grows with the rows of the ranges (bounded by the count caps) and not with the queued
+bytes. They are derived from the rows: no counter and no index is stored. The records table has no rowid, so the b-tree that
+holds a row holds its whole value, and a comparison of a key with a row whose value has overflow pages loads that row with
+them; a range whose end the statement checks against each row (`name < ?2`) therefore loads every large queued copy it
+crosses. A range is read as one walk of the primary key from its lower bound (`SELECT name, length(value) FROM records WHERE
+name >= ?1 ORDER BY name`; `length()` of a blob reads no content), stopped in code at the first name outside the range:
+`names_with_prefix` and `sum_value_lengths` of ADR 0028 section 2.1, still a range on the key with no `LIKE` or `substr`. The
+delivery states of a page are one batched read, `states_of_copies`: one walk of each family (pending, queued, awaiting,
+finished) for every id of the call, then the value of each copy found, with for each id the answer `state_of_copy` gives
+for it alone (a malformed record is the error of that id only). Measured on 250 queued copies of 4 KiB and 250 of 256 KiB
+(release, the ignored test in `crates/store/src/outbox/read_cost_tests.rs`): the names of the queued range took 193 ms
+with the range end checked against each row and 0.37 ms walked, the byte sum 199 ms and 0.61 ms, and 50 delivery states
+read one by one 9.85 s, against 36 ms in one batch (the 50 ids were the 4 KiB copies). The cost of a page, a send and the check of
+a message copy on the full profiles, at the default caps and at the range maxima, is in the table of ADR 0028 section 2.10, "Cost
+of the whole open", whose threshold decides the maxima, in its order. A page of the 50 newest messages whose copies are still
+queued reads the value of each copy found, up to 50 x `MAX_QUEUED_VALUE_BYTES` (12.8 MiB), and that page is the one the table
+measures; one call asks for at most 100 ids, the width of a page. A stored counter and id index was the alternative; it adds state that every writer of the four
+ranges must keep in step and a fail-closed rule for a missing or disagreeing record, for calls the walk already keeps within
+the threshold at the default caps.
+
 **State table** (`pigeon_core::outbox::state`; the store enforces the same moves). Sent means a node took the `Put` or the intro
-blob. "Acknowledged" is not a state: no end-to-end acknowledgement exists.
+blob. A copy is queued as a text copy or as a control copy (its attempt byte); a text copy a node took is Sent and awaits its
+acknowledgement (`AwaitingAck`, the s record), a control copy a node took is Sent and finished (the t record). The client shows
+both as sent.
 
 | From | To | Trigger |
 |---|---|---|
 | none | Queued | the seal commits, inside the seal transaction with the session row; fresh message id, put-if-absent |
+| none | Pending | the keep ("Pending" below): one p row per device, with a fresh message id each, in the transaction that writes the history row of the text |
+| Pending | Queued | the seal of the device commits (`Sealed`): in the transaction that stores its session row, the p row is deleted and the q row of the copy is written under the same message id, history index and enqueue time (attempt `0x01`). The move changes no count: the awaiting caps are read from the names of their ranges ("How the caps and the delivery states are read" above), and the byte cap is checked as one value replaced by another |
+| Pending | Failed(Expired) | the age limit (7 days by default) counted from the enqueue time, checked before the send gate and before any node is asked, so a gate that never opens cannot keep a row for ever; an enqueue time beyond now plus the max delay ends it the same way |
+| Pending | Dropped(ContactGone, DeviceNotActive, HistoryGone, Revoked, AccountSealed) | the account has no stored contact (also in the transaction that deletes the contact); the device id has no active holder at the address of the row; the history row of the text is gone (a conversation delete, also in its own transaction); the key is revoked or the own device was removed ("Pending" below); the account is sealed |
 | Queued | Queued | a retryable outcome (transport error, no node answered, `QUOTA_EXCEEDED`, a full mailbox, `DENIED` after the recovery of 2.6.1 still failing; on a `Put` copy every error but `DeviceNotActive`); only the in-memory backoff of the address moves |
-| Queued | Sent | a node took it: one transaction deletes the q row and writes the t record |
+| Queued (control copy) | Sent | a node took it: one transaction deletes the q row and writes the t record |
+| Queued (text copy) | Sent, awaiting its acknowledgement | a node took it: one transaction deletes the q row and writes the s record with the sent time |
+| Sent, awaiting its acknowledgement | Acknowledged | an acknowledgement of its id opened on a session of exactly its address: one transaction deletes the s record and writes the t record `0x05 0x00` |
+| Sent, awaiting (first round) | Queued (re-sealed round) | the wait passed with no acknowledgement and every check of "Re-seal" below passed: one transaction deletes the s record and writes the q row of the new seal (attempt `0x02`, the same message id and history index) with its session row. Once per text: a copy of the re-sealed round has no such move |
+| Sent, awaiting (re-sealed round) | Sent, awaiting (re-sealed round) | a node took the new seal: the q row becomes an s record of attempt `0x02` |
+| Sent, awaiting (first round) | Failed(Expired) | the text is past the age limit when the wait passes; no node is asked |
+| Sent, awaiting | Failed(Unacknowledged) or Failed(Unanswered) | the re-sealed round got no acknowledgement within the wait too, or the queued room was full at the commit of the new seal. Unanswered only when the sender holds no received write grant of any device of the account in any network; a read that fails leaves the copy awaiting |
+| Sent, awaiting | Dropped(Revoked, AccountSealed, DeviceNotActive, ContactGone, HistoryGone) | the triggers of the Queued rows below, applied to the s records of the same range, the deletion of the contact (ContactGone, in the transaction of the delete: the s record goes and the t record `0x04 0x04` is written) and the deletion of the conversation (HistoryGone) |
 | Queued | Failed(Expired) | the age limit, or an enqueue time beyond now plus the max delay; checked for every copy of the account at the start of every resend, before any node is asked, under every address |
 | Queued | Failed(Unreachable) | an intro copy whose bound custodian refused for good (custody ended, ticket spent); never re-sealed for another custodian |
-| Queued | Failed(Superseded) | the route of the send moved on and the copy of the next route is stored (a `Put` copy the node refused with `DENIED` after the recovery, replaced by the intro copy; an intro copy replaced by the copy of the next intro node): no node refused it, and the message keeps one live copy. When the store cannot write this end, both copies stay queued; each is a separate seal, so the contact may get the message twice (delivery is at least once) |
+| Queued | Queued (next route) | the route of the send moved on (a `Put` copy the node refused with `DENIED` after the recovery, replaced by the intro copy; an intro copy replaced by the copy of the next intro node): the copy of the next route keeps the message id, the attempt, the history index and the enqueue time and replaces the old q row in the transaction that stores its session row, so the message keeps one live copy and no state ends. When that transaction fails, the old copy stays live |
 | Queued | Dropped(Revoked) | the revocation of the key is learned, in the transaction that deletes its session rows (2.6.1; own devices in the own-list path) |
 | Queued | Dropped(DeviceNotActive) | the active holder of the device id is not this address, or the id has no holder |
-| Queued | Dropped(AccountSealed) | `drop_queued_for_account` in the seal transaction (see "What stays open", item 3) |
-| Queued | Dropped(ContactGone) | the account of a queued copy has no stored contact and is not the own account |
+| Queued | Dropped(AccountSealed) | `drop_queued_for_account` in the seal transaction (see "What stays open", item 2) |
+| Queued | Dropped(ContactGone) | the account of a queued copy has no stored contact and is not the own account, or the contact was deleted (`drop_for_deleted_contact_in`, in the transaction of the delete) |
+| Queued (text copy) | Dropped(HistoryGone) | the conversation was deleted (`delete_conversation`, in its transaction): a control copy holds no text and stays |
 | terminal | deleted | retention passed, or the terminal cap reached (oldest finish time first) |
 
-Forward only: Queued moves to one terminal state, once; no terminal state moves on and nothing writes a q row from a t record. A
+Forward only: Pending moves to Queued or to one terminal state, and nothing moves to Pending but the keep. Queued moves to one terminal state, or a text copy to the awaiting state and from there to Acknowledged or to
+one terminal state; no terminal state moves on, and the one move from an s record back to a q row is the re-seal, once per
+text (`reseal_in`, never a retry). A
 crash after the node took a copy and before the Sent commit sends it once more; the receiver drops the replay
 (`DuplicatedMessage`). The delivery is at least once.
 
@@ -1529,39 +1595,352 @@ crash after the node took a copy and before the Sent commit sends it once more; 
    old copy.
 5. The send gate runs again before each send: a contact with a marked identity change keeps its copies queued until it is resolved
    or they expire.
-6. A route-`0x02` copy goes only to the custodian named in its row and is never re-sealed for another custodian: when the route of a send moves on, the next route seals a new copy, and the copy it replaces ends as `Failed(Superseded)` once the new one is stored, never before. A route-`0x01` copy goes only through the network named in its
+6. A route-`0x02` copy goes only to the custodian named in its row and is never sealed for another custodian by the drain: when the route of a send moves on, the next route seals a new copy that takes the place of the old one under the same id, in the transaction that stores it, never before. (The re-seal below is the one move to another custodian.) A route-`0x01` copy goes only through the network named in its
    row: a resend over another network leaves it queued and sends nothing.
 7. Retries go through the serial transport; no parallel burst.
+8. The pending rows are settled before the queued copies of their address are sent ("Pending" below).
 
 **Drops.** A revocation drops every q row of the key under every device id (a range on `outbox.q.v1.<key prefix>`), inside the
 transaction that stores the list and deletes the session rows, and in the start-up sweep there. A drop by account is
-`drop_queued_for_account(&Transaction, &AccountId)`, a range of `outbox.q.v1.<account hex>.`, which opens no transaction. Every drop
+`drop_queued_for_account(&Transaction, &AccountId)`, a range of `outbox.q.v1.<account hex>.`, which opens no transaction. The delete of a
+contact is `drop_for_deleted_contact_in(&Transaction, ...)`: that drop with `ContactGone`, and the same range logic over
+`outbox.s.v1.<account hex>.`, one t record per canonical s name. Every drop
 and every finish takes the closed reason and the injected `now`, lists the q names, deletes the range, writes one t record per
 canonical name and prunes the terminal records only above their cap; a malformed row is deleted with no t record. A drop removes the
-blob in the same transaction, so the ciphertext of a revoked device is not kept at rest. Expiry is the same range logic over the account
+blob in the same transaction, so the ciphertext of a revoked device is not kept at rest. The same drops end the awaiting records of
+the same names (a revoked key, a sealed account, a holder that changed, a contact that is gone), and the deletion of a conversation
+ends every text copy of the account, queued or awaiting, as `HistoryGone` in its own transaction, so a history index that restarts
+at 0 is never read for a copy of the old conversation; a control copy holds no text and stays. Expiry is the same range logic over the account
 range (`expire_account_in`), run before the contact is looked up, so the copies to a contact whose nodes are gone still end.
+The drop ranges above cover the p rows of their names too (`outbox.p.v1.`), and the deletion of a conversation ends them as
+`HistoryGone`. A p row is not in the range of `expire_account_in`, which reads q only: it ages out by the verdict of the
+Pending pass ("Pending" below). A device that learns that its own account removed it drops every pending row, queued copy and awaiting record of the
+profile as `Revoked` in one transaction (`drop_every_copy_in`; the history rows stay): none of them can be sent from a removed device.
 
-**What stays open.** Sending the same sealed bytes again cannot recover a message the receiver lost after a node took it: its
-ratchet already moved, so the copy is a replay (`DuplicatedMessage`, permanent). No encrypted delivery acknowledgement exists.
-1. A copy that a node took and the receiver then dropped, and an intro blob that its custodian took and lost with its custody:
-   closed in milestone M2.0a: the delivery receipts and the re-seal from the kept plaintext. Until then the sender resends by hand.
-2. A message that is not yet sealed: a first send whose bundle fetch fails (no node answers), and a send to a record that is not
-   confirmed (byte `0x01`) whose confirmation fails, seal nothing, so nothing is queued; the caller gets the typed error, keeps the message and retries. The outbox holds sealed copies only. Closed
-   in milestone M2.0a: a queue of unsealed messages. Pin:
-   `an_unconfirmed_record_whose_confirmation_fails_queues_nothing_and_stays_unconfirmed`
-   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox.rs`).
-3. The drop on an account seal exists as a function and a transaction test only (`cfg(test)`) until the seal path of milestone M2.9; the
-   copies to the contacts of a sealed own account stop only when that work makes the drain refuse to run. There is no contact removal
-   yet, so `Dropped(ContactGone)` fires only for a copy whose contact record is found missing at the resend.
+**Acknowledgement** (`crates/proto/src/payload_envelope.rs`, `crates/core/src/payload.rs`,
+`crates/sdk/src/profile/sessions/delivery_ack.rs`, `crates/sdk/src/messenger/receiver/ack.rs`). It travels inside the session
+encryption, in the payload envelope (ADR 0012 row V21):
 
-**Code anchors.** `crates/core/src/outbox.rs` (`outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
-`crates/store/src/outbox.rs` (`by_id.rs`, `copy.rs`, `ending.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
-`crates/sdk/src/profile/sessions/device_send/queue.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `copies.rs`, `routes.rs`),
-`crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`caps.rs`, `drops.rs`, `expiry.rs`,
-`forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`
+| Entry | Kind | Body |
+|---|---|---|
+| message id | `0x0E` | exactly 16 bytes: the id of the copy (ADR 0013 row 35); every 16-byte value is canonical |
+| delivery acknowledgement | `0x0F` | exactly 16 bytes: the id of the copy it acknowledges |
+| sender time | `0x10` | exactly 8 bytes: the milliseconds since 1970 UTC at which the text was sent, a `u64` in big-endian; every 8-byte value is canonical here, and its range is a rule of `pigeon-core` |
+
+Any other body length of these kinds is refused by the strict reader before the body is read
+(`PayloadEnvelopeError::BodyLengthNotFixed`); a second sender time is `KindOutOfOrder`. The composition rule, read in
+`pigeon_core::payload` beside the rule of kind `0x0D`: a payload carries a text if and only if it carries exactly one message id
+(`TextWithoutMessageId`, `MessageIdWithoutText`) and exactly one sender time (`TextWithoutSenderTime`, `SenderTimeWithoutText`),
+checked in that order; an acknowledgement goes alone or beside a text with its id and time, never beside a grant or the own-device
+grant batch (`AckBesideControl`); a grant-only answer carries no id and no time. The sender checks the same rule on the plan of its
+envelope (`OutgoingPayload::envelope_length`), so a payload the reader would refuse is never built. The time is the one `time_ms`
+of the history row of the send: every copy of the send carries it (each device copy, the new seal of a copy, the copy of the next
+route). The receiver never displays it and keeps it only in its seen message ids, for the eviction watermark ("Seen message ids
+(receiver)" below). An acknowledgement-only payload is padded as every payload of its size
+class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 991.
+
+- The receiver queues one acknowledgement-only copy for each text of an accepted correspondent's device it opens, after the
+  receive commit and the receive-side R3 of that blob: sealed on the session stored for that device (never on a new state, no
+  bundle is fetched), queued as a control copy in the commit of its session row, by a `Put` only, into the sender device's
+  mailbox in the network the text came in. With no grant of that mailbox held, nothing is queued. Its first try waits the
+  jittered first delay of the values above (`UniformUse::OutboxRetryJitter`, ADR 0013 row 36), so the moment a text is read is
+  not the moment of the `Put`. A later copy to the same device (a reply, a grant-only answer) goes behind it in the queue of
+  that device, so a held acknowledgement goes at once ahead of it: the sender learns only that the text was opened before
+  that send, which the send itself already shows. It is queued only while the queued copies are fewer than half the total
+  cap (the values above); otherwise it is owed, never dropped: the id is stored in the owed form and settles later
+  ("Seen message ids (receiver)", below).
+- A copy of a text whose id the receiver showed before (a re-seal, or the original arriving after it) is not shown. When it comes
+  from an accepted correspondent's device and the id is stored in the shown form, the receiver queues one more
+  acknowledgement-only copy for it, in the same way: the sender sealed again because no acknowledgement reached it, and without
+  this one the re-seal would end as `Unacknowledged` though the text was delivered. That is one acknowledgement for each copy that
+  decrypts, at most two for an id, because the session refuses to decrypt one ciphertext twice. An id stored in the owed form
+  is acknowledged by nothing more than its settling.
+- A message request (an intro message of a sender that is not an accepted correspondent) is acknowledged by nothing before the
+  user accepts it: an automatic acknowledgement would tell an unknown sender that the address is live and when it was online.
+- An acknowledgement read in a message of a contact's device ends only the awaiting copy of its id under the session address of
+  that device. An acknowledgement that is unknown, repeated, of another address, of a copy that is queued or finished, or that
+  arrives after the copy failed changes nothing, and it is never shown or written to the history. A message of the own account
+  that carries one is refused whole: the kind rule of the core inbox (ADR 0025 section 9.11, "Kind") allows a payload from the
+  own account only as exactly one own-device grant batch, so a message with any other entry is refused with
+  `PayloadEnvelopeError::OwnPayloadNotGrantBatch` before anything is stored, and no copy changes state. Pins:
+  `a_first_message_of_a_sibling_that_carries_an_acknowledgement_is_refused_whole` and
+  `an_established_message_of_a_sibling_that_carries_an_acknowledgement_is_refused_whole`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/own_acknowledgement.rs`).
+
+**Seen message ids (receiver)** (`crates/store/src/seen_messages.rs` and `seen_messages/`, the rules in
+`crates/core/src/seen_messages.rs`, the receive path in `crates/sdk/src/profile/sessions/owed_acks.rs`, the expiry sweep state in `seen_sweep.rs`). A text is shown once, by
+its message id (the `0x0E` entry above), whichever copy of it arrives first: the original after its re-seal, a re-seal after an
+original the receiver already opened, or a message request read and not yet accepted that is sealed again.
+
+- **Scope.** The key is the pair (the sender account of the bound record, the message id). The account is the account of the
+  stored record the session is bound to, never the clear header (a text whose sender is not confirmed is keyed the same way), so
+  the same id from another account never matches and no account can suppress an id of another. A payload with no text has no id
+  and never enters the set.
+- **Records.** The prefix `seen-message.` is reserved: the generic writers of the store refuse it and only this module writes it.
+  Names are computed from values in fixed-width lower-case hex (`seen-message.v1.s.<account 64 hex>.<id 32 hex>` and `.o.` for the
+  two forms, `seen-message.v1.n.<account 64 hex>` and `seen-message.v1.total`, and for the eviction watermark
+  `seen-message.v1.w.<account 64 hex>`, `seen-message.v1.g` and `seen-message.v1.wn`); a name is read back only through a parse that
+  recomputes the name from the account and id it carries and compares it with the stored one, so one record has one name. Values
+  are exactly the sizes below; any other length, format byte or count is `SeenMessageMalformed`. The entries `s` and `o` have
+  format byte `0x02` and carry the sender time of the copy; an entry of format `0x01` (9 or 42 bytes) is malformed: nothing reads
+  it and nothing migrates it. The counts and the watermark records have format byte `0x01`.
+
+  | Record | Value | Bytes |
+  |---|---|---|
+  | `s`, shown | format `0x02`, first-seen unix seconds `u64` big endian (the injected wall clock), sender time `u64` in unix milliseconds | 17 |
+  | `o`, acknowledgement owed | format `0x02`, first-seen `u64`, sender time `u64`, key hash of the sender device (32), device id (1, 1 to 127) | 50 |
+  | `n`, entries of one account | format, count `u16` big endian, 1 to 4 096 (0 is no record) | 3 |
+  | `total`, entries of the set | format, count `u32` big endian, 1 to 65 536 (0 is no record) | 5 |
+  | `w`, eviction watermark of one sender account | format, `M` `u64` in unix milliseconds, never 0 | 9 |
+  | `g`, floor of the set | format, `G` `u64` in unix milliseconds, never 0 | 9 |
+  | `wn`, watermarks held | format, count `u32` big endian, 1 to 65 536 (0 is no record) | 5 |
+
+  An id has one record, in one form: an id found in both forms is `SeenMessageMalformed`. A reader never reads damage as "not
+  seen": the transaction rolls back and the blob is kept and opens again once the row is repaired (a local cause, Retryable in the
+  table of `refusal.rs`). A range read of the set deletes an entry that is not exactly what the module writes, and in the
+  same transaction raises `G` to the repaired mark (the clock plus one hour), because the id that entry held may have been shown. A
+  mark is never deleted or lowered for being damaged: the first transaction of a sweep rewrites a `g` or a `w` that does not read
+  back as the repaired mark, before the expiry, so a damaged mark cannot stop it; a range read outside the sweep skips a damaged
+  `w` and counts it in `wn`, and a row whose name is none that the module writes is deleted. What the lost record could have
+  covered stays covered, at the cost of refusing the copies up to the repaired mark, visible at their senders; nothing is shown
+  twice. A count that is missing or damaged is rebuilt from the rows in the same transaction; an insert trusts a count that reads
+  back and the sweep checks it against the rows.
+  The two forms exist so that settling owed acknowledgements reads only owed names and never the values of the whole set; the
+  counts exist so that an insert reads two records and never counts a range.
+- **Check order.** After the payload opened and before any write that shows it, in the transaction of the ratchet step (for a
+  first message, the transaction that stores the contact, the spent one-time prekey, the seen base key and the session), in this
+  order: (1) a sender time above the clock of the profile plus one hour is refused as `SenderTimeAhead`, reading nothing from the
+  store; (2) two point reads (`s` and `o`), always both: a **hit** is a duplicate (below); (3) on a **miss**, two point reads (`w`
+  of the sender account and `g`): a sender time at or below the larger of the two is refused as `AtOrBelowWatermark`; an absent
+  record is no mark, so a sender time of 0 is admitted when no mark is held. The clock is the wall clock of the profile
+  (`unix_millis`, the clock that stamps the history time); a clock before 1970 at the verdict is a local cause, so the
+  transaction rolls back and the blob is kept. A damaged `w` or `g` is `SeenMessageMalformed` like a damaged entry. A **miss**
+  that passes both checks goes on as a normal receive; the entry is added put-if-absent in the
+  transaction of the history row, or in a transaction of its own for a payload that has no row (a message of a sender that is not
+  confirmed, a failed history write), so every text that is shown has its id in the set, with one exception: when that write
+  fails after the ratchet step committed (a fault of the local store, such as an I/O error or a full disk, or a clock before
+  1970 at the entry), the text is still shown, with its id unrecorded (`IdState::Unrecorded`), and is not acknowledged, because
+  withholding it would lose a text whose ratchet step is stored. The sender gets no acknowledgement and seals the copy again
+  once after its wait; that seal is a miss, so the text shows once more, at most one more display for each text (one re-seal
+  for each text). No message can cause the failure. Pin: `a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_nobody`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/seen_messages.rs`). That insert reads `w` and `g` again with
+  the entry: a copy that a cap eviction of another receiver of the profile covered between the two transactions is a duplicate
+  there, not shown and not acknowledged. **Every text that passes every receive check is first stored in the owed form `o`**, from
+  the mailbox or from the intro queue, whether its sender is an accepted correspondent or not, and also when the accepted state of
+  the sender cannot be read: acceptance, not the carrier, decides whether an acknowledgement is ever sent, and `s` would lose it.
+  The entry turns into `s` only when its acknowledgement was queued (by the receive or by a settle) or when a settle found that
+  the device that sent it was revoked or replaced. A **hit** is not shown: the
+  transaction commits what the open itself wrote (the session row, and for a first message the contact records the message
+  carried, the seen base key and the spent one-time prekey) and nothing else; no history row, grant or seen record is written. The
+  commit is the point: left uncommitted, the used message key would stay derivable (forward secrecy), a one-time prekey would stay
+  unspent, and the new state of a re-seal that the sender continues on would be lost; committed, a replay of the same blob is
+  refused by the session. The blob is then confirmed as a PERMANENT refusal (`ReceiveError::AlreadyShown`), like any blob that can
+  never open.
+- **The sender-time refusals.** Both refusals are handled like a hit as far as the store goes: the transaction commits what the
+  open itself wrote (the session row, and for a first message the contact records the message carried, the seen base key and the
+  spent one-time prekey) and nothing else (no history row, grant or seen record), and the blob is confirmed as a PERMANENT
+  refusal (`ReceiveError::SenderTimeAhead`, `ReceiveError::AtOrBelowWatermark`), so it leaves the mailbox and never wedges the
+  read window of the intro queue (section 2.7.1). **They are never acknowledged**, unlike a hit: an acknowledgement says "shown on
+  this device", and a refusal by the watermark cannot tell a replay of a copy that was shown from a late copy that never was;
+  acknowledging the second would turn a visible failure into a silent loss. Unacknowledged, the sender seals the copy again
+  once after its wait, the new seal carries the same id and the same time and is refused again, and the copy ends as
+  `Failed(Unacknowledged)` at its sender, who sees it and sends the text again by hand (the new history time is above the
+  watermark). A real replay needs no acknowledgement: its id was acknowledged when it was shown, or its entry left long ago.
+  The reason of a refusal is the only thing reported: no account, id, time or text goes to a log or an error.
+- **The eviction watermark.** A copy whose id left the set shows a second time unless the receiver remembers how new the entries
+  it gave up were. Every copy of one message carries one sender time (the history time of the send), so the receiver keeps, for
+  each sender account, the watermark `M`: the largest sender time of an entry that a cap gave up; and for the set the floor `G`:
+  the largest sender time of an entry that expired or of a watermark that was folded. The threshold of an account is the larger
+  of its `M` and `G`; a copy at or below it is refused (check order above). **Advance.** The eviction of a cap (the sender cap
+  or the fair share of the total, an `s` or an `o`) raises `M` of the account to the sender time of the entry it gave up, when
+  that is above the threshold, in the transaction of the eviction, so a miss always sees the raised mark. The expiry of an entry
+  raises `G` in the transaction of its sweep chunk. Neither goes down and neither is ever 0. **Fold.** The sweep folds every `w`
+  with `M` plus 90 days at or below `now` into `G` and deletes every `w` at or below `G`, in transactions of at most 100; the insert of
+  watermark number 65 537 folds the 4 096 smallest (ties by name) into `G` in its own transaction, so at most 65 536 are held. No
+  history delete, no removal of a contact and no revocation touches `w`, `g` or `wn`. **The ahead limit.** Nothing above the
+  clock plus one hour enters the set, so a mark is at most the largest first-seen time of an entry plus one hour: a sender, or a
+  stolen device of its account, cannot raise a mark beyond that, and can make only its own later texts at most an hour newer
+  than its evicted ones refused, visible at the sender. One hour derives from the clocks: two honest devices that each write
+  through the mailbox node of the receiver meet its write window of 300 seconds, so they differ by at most 600 seconds plus the skew
+  of the node; one hour is the largest clock skew any rule of Pigeon accepts (the skew range of the directory), six times that sum.
+  **The bound of the watermarks.** At most 65 536 watermarks are held, so a flood of message requests from more than 65 536 distinct
+  sender accounts that each lose an entry to a cap within 90 days fills the set; each fold then raises `G` to the 4 096th smallest
+  watermark, at most the clock plus one hour, and this receiver refuses every sender's texts up to that value and every delayed copy
+  older than it, visible at the senders; nothing is shown twice. The bound is that cap and the one-hour limit; one account alone
+  cannot affect another. A receiver clock set back refuses texts until it is fixed, and one that jumps forward expires entries and refuses the copies in
+  flight, both visible at their senders; neither shows a text twice. What is not covered is the rollback of the whole profile to
+  an older file (ADR 0002 R7).
+- **Caps.** At most 4 096 entries for one sender account and 65 536 in all. The total is 2^16, at least the 64 839 rows that a full
+  history of one-byte texts holds at its profile bound (ADR 0028 section 2.10), so a full history keeps every id it shows; the
+  sender cap is the default `awaiting_per_account` of the outbox and a sixteenth of the total, and it covers a miss that would
+  need more than 4 096 newer ids of one account between the first display and its re-seal (585 ids a day at the widest re-seal
+  wait of 7 days, 1 365 a day at 72 hours). An insert at a cap is never refused: a refused blob would stay in the oldest read
+  window of the intro queue and wedge every request behind it (section 2.7.1). At the sender cap the sender gives up its oldest shown
+  entry, else its oldest owed one (first-seen, then name); at the total, the same order from the account that holds the most
+  (a tie goes to the lowest account, so the choice reads no row of the tied accounts), so one account never loses an entry to an
+  account that holds fewer. The
+  cost of a range of at most 4 096 values is paid by the sender's own authenticated traffic. The set adds at most 65 536 entry
+  rows to the record-set check of every open (ADR 0002 section 2.12), plus one count record for each sender that holds an entry and
+  the total record. With the eviction watermark the set holds at most 65 536 entries, one `n` for each sender that holds an entry,
+  at most 65 536 `w`, and `total`, `g` and `wn`. The watermarks are bounded by the same total, because a `w` stands for at least
+  one entry that a cap gave up.
+- **Expiry and sweep.** An entry expires 90 days after its first-seen time (a first-seen time after `now` is kept until a cap
+  removes it). 90 days is at least the 67 days that a copy can stay on the way: the last `Put` of a copy comes at most 30 days
+  (the age limit) plus 7 days (the longest re-seal wait) after its history time, and an unreplicated intro blob lives 30 days
+  more; a test computes it from the maxima of the outbox settings. A sweep runs in the receive path once every receiver of the
+  open profile has read its mailbox and its intro queue with nothing new left (a blob already waiting is read first), then once every 24 hours of
+  an open profile; the state is in memory, so an open starts without a sweep, and a blob that waited while the receiver was
+  closed is read before the sweep moves the floor. It lists the expired names in one transaction
+  (reading at most as many values as the set may hold, about 0.23 s at the cap) and deletes them in transactions of at most
+  100 entries that read each value again, so an entry that changed after the listing is never deleted by a stale verdict; each
+  chunk raises `G` to the largest sender time it deleted, and the watermarks are folded and pruned after the entries ("The
+  eviction watermark" above). A sweep that fails is logged without ids and runs again later.
+- **Apart from the history.** The set is pruned on its own: no history delete (by the user, with the removal of a contact, or by
+  the retention of the history) removes a seen id, a watermark or the floor, and the sweep never removes a history row (section
+  2.10 of ADR 0028).
+- **Owed acknowledgements.** Every text is first owed ("Check order"): its id is stored in the owed form `o` and nothing is
+  dropped. A text of an accepted correspondent is acknowledged by the receive itself when the acknowledgement can be queued at once;
+  one that cannot (no grant of that device's mailbox held, the share of the queue full, no usable stored session, a seal or
+  store error), and every text of an account that was not accepted when it was read (a message request), stays owed. The entry
+  settles in the transaction that queues its acknowledgement
+  (`o` becomes `s` with the same first-seen time, sender time included), so the mark leaves exactly when the copy is queued.
+  Settling runs (a) in `Messenger::deliver` after the correspondent is added (an idempotent add), so on every send and accept to that
+  contact, for the entries of that account; there is no hook in a contact add or in the public `add_correspondent`, which queue
+  nothing by themselves and are settled by (b) or (c); (b) after the commit that stores a grant of that sender's device, and (c) at
+  the first drain after an open and at each drain that ended a copy; the receive itself queues the acknowledgement of a text of an
+  accepted correspondent when it can. A trigger reads the owed range of the one account it names, or of each accepted correspondent that
+  holds a contact (the one listing of the correspondent records that the grants use, one contact row each): one listing and one
+  owed range per accepted account, and neither the entries nor the contacts of strangers are read; an account whose state cannot be
+  read is skipped and its entries stay owed. Per accepted account, in name order (a random id, so the order says
+  nothing of the order in which texts were read). Under the route of the intro answer the sender's grant is not held at the
+  acceptance, so (a) mostly finds the entries still owed and the send comes from (b), when the answer of the sender brings its
+  grant; a grant of the sender stored while its account is not accepted sends nothing, and accepting one requester settles only
+  its own entries. For each entry the stored contact's active holder of the device id must still hold the
+  key hash the entry names, else the entry is settled with nothing sent (a revoked holder, or a new holder of a reused id, is never
+  sent to); a grant of that device must be held and the queue must have room, else the entry stays owed; the first try waits the
+  jittered first delay as every acknowledgement does; a settle seals only up to the room of the acknowledgements (a copy only while
+  the queued total is below half the total cap, and within the per-device and per-account caps), the rest stays owed and a later
+  drain sends it. An entry of an account that is not an accepted correspondent is never sent and ends with its expiry. A message
+  request that was read and not accepted is therefore stored owed and acknowledged by nothing, so its re-sealed copy is a hit on
+  `o`: not shown a second time, not acknowledged either, no entry added. Once the request is accepted and the grant of its
+  sender is held, the settle sends one acknowledgement for each id, and a later copy that decrypts finds the entry in the shown
+  form and gets the single re-acknowledgement of a duplicate, so at most two acknowledgements for an id. An acceptance made on
+  another device of the account settles nothing on this one (section 4).
+
+Pins: the store module in `crates/store/tests/it/seen_messages.rs` (`seen_messages/watermark.rs` for the marks) and its unit
+tests; the verdict rules in `crates/core/src/seen_messages/watermark/tests.rs`; the receive path in
+`crates/sdk/src/profile/sessions/first_message/tests/sessions/seen_messages.rs` (a hit commits the session step and writes nothing
+else, the malformed row rolls the step back, the same id from two senders is shown for each, an owed entry settles once and not
+again after a restart) and `.../sessions/watermark.rs` (both refusals on real profiles, the cap and the expiry, the clock); the sweep gate in `crates/sdk/src/messenger/receiver/tests/duplicate.rs`; and the real node in
+`crates/libp2p-client/tests/it/send/seen_message.rs`.
+
+**Re-seal** (`crates/core/src/outbox/reseal.rs` for the verdict, `crates/sdk/src/messenger/send/reseal.rs` for the pass,
+`crates/store/src/outbox/` for the rows). Sending the same sealed bytes again cannot recover a message the receiver lost after a
+node took it: its ratchet already moved, so the copy is a replay (`DuplicatedMessage`, permanent). A copy that a node took and that
+no acknowledgement answered within the re-seal wait of its sent time is therefore sealed once more, as a new copy of the same message:
+the same message id and history index, a new ratchet step, a new blob, and a new route (a `Put` where a grant is held, else the intro
+queue of any node of the card; the session is the stored one, so no bundle is fetched). The network of a re-seal is the network of the
+drain that runs it, as for a fresh send (the awaiting record keeps none): a copy first sent by `Put` in one network is sealed again by
+`Put` in another when the sender holds a grant of that device's mailbox there, else by the intro queue; pinned by
+`a_new_seal_goes_out_in_the_network_of_the_drain_by_the_grant_held_there`. The plaintext is read from the history row of the
+text (ADR 0028 section 2.10) at the moment of the seal and dropped with the copy: the outbox keeps sealed bytes only and no second
+plaintext exists. The checks run in this order, the first that fires decides, and nothing is sealed before every one has passed:
+
+1. The wait has not passed: nothing happens, and only the awaiting record is read.
+2. The account is no contact any more, or the device id has no active holder, or another key holds it than the one the copy was
+   sent to: the copy is dropped (`ContactGone`, `DeviceNotActive`). A copy never goes to a new holder of a device id.
+3. The history row of the text is gone: the copy is dropped (`HistoryGone`), nothing is sent.
+4. First round only: the text is past the age limit: `Failed(Expired)`. This runs before the send gate and before any node is
+   asked, so a gate that never opens and a contact whose nodes are gone still end it.
+5. The send gate is closed (a verified contact whose identity changed): the copy stays awaiting; step 4 ends it later.
+6. The list of the contact is fetched as in a send (rule R4 of ADR 0011): a key it revoked or a holder it changed drops the copy
+   before anything is sealed. One fetch serves every copy of the pass.
+7. The queued caps, one copy at a time (the caps of any copy, not the awaiting caps or the acknowledgement share): a full queue fails
+   the copy (`Failed(Unacknowledged)` or `Failed(Unanswered)`, below), so a burst of due copies takes at most the room the queue has
+   and fetches at most one bundle per address. The authoritative check runs again in the commit of the new seal; a refusal there
+   rolls the seal back, so the ratchet does not move, and ends the copy the same way.
+
+The copy then takes the route of a fresh send of the device. A failure of any step before the commit leaves the copy awaiting for the
+next resend, and the address waits (an address that waits is not flushed in the same pass).
+
+A copy of the re-sealed round has no later move than its failure: when its wait passes with no acknowledgement it ends as
+`Failed(Unacknowledged)` or `Failed(Unanswered)`, which the user sees and can resend by hand; one re-seal is the least that closes the
+loss, and each more would add one more blob to a mailbox that may be offline (its cap is 10 000). The reason is picked by one names-only
+read of the received write grants (`holds_any_of_account`, the range `grant.v1.<account hex>.`, which opens no key): `Unanswered` only
+when the sender holds no received grant of any device of the account in any network, because a device grants only an accepted
+correspondent, and `Unacknowledged` otherwise. A name in that range that is not a grant, and any failure of the read, leave the copy
+awaiting and the pass reports it as undecided: an error is never read as "no grant". A failing read does not hold a copy for ever:
+once the text is older than its age limit plus the re-seal wait (`OutboxSettings::is_past_lifetime`) the copy ends as
+`Failed(Unacknowledged)` without the read, the label that claims nothing about the receiver.
+
+The history row of a text is written in the commit transaction of the first copy of the send, with the session row and the q row, and
+every later copy of the send (another device, the next route) carries its index. A write error there fails the whole send with
+`SdkError::HistoryWrite` before any other device is routed: no copy of that send is queued for any device, no ratchet moves and no
+history row exists, so the caller keeps the text and retries. A later copy of the send finds the row by its index and commits only
+while that row still holds the text and the time of the send: a conversation delete (`Profile::delete_history`) that replaced the row
+in between refuses the commit of that copy the same way (`HistoryWriteError::Damaged`), the send fails with `SdkError::HistoryWrite`
+and no further device is routed, while an earlier copy of the send may already be committed (the delete ends it as `HistoryGone`).
+A re-seal reads the row by the index of its awaiting record.
+
+**Pending** (`crates/core/src/outbox/pending.rs` for the verdict, `crates/store/src/outbox/pending.rs` and `keep.rs` for the rows,
+`crates/sdk/src/messenger/send/pending.rs` for the keep and the drain, `crates/sdk/src/profile/sessions/device_send/queue/pending.rs`
+for the transaction). A text of a stored contact whose send fails before any seal, because the list or the bundle cannot be fetched
+(`SdkError::Transport`) or a bound session cannot be confirmed (`SdkError::SessionNotConfirmed`, rule R3 of ADR 0011), is kept
+instead of failing: one transaction on the contact it was decided on writes the history row of the text (or checks the row an
+earlier copy of the send wrote) and one p row per active device, each with its own message id, under the caps of the outbox
+(a p row counts as the queued copy it becomes) or none. A send reports each kept device as `Delivery::Queued`, names the id in
+`SendReport::copies`, and `Messenger::outbox_state` reads it as `DeliveryState::Pending`; the send is not delivered to every device.
+Nothing is kept for a message that is not a text (a grant-only answer, an acknowledgement), for a contact the profile does not
+hold, for an error of any other kind, for a device that already has a copy of the send, or when the send gate is not open: a
+contact whose identity is marked changed, verified or not, gets nothing kept, because a text kept now is sealed later with no
+report and must not carry a warning the user never saw. A failure before any device is routed keeps the text for every active device; a failure of the route of one device keeps it for that
+device alone. The text written to the history row is bounded as for any send (ADR 0028 section 2.10); a second
+device kept for the same text adds no row and no charge.
+
+The drain settles the pending rows of the contact before it sends any queued copy, in this order. (1) Own removal: a profile
+that learnt of its own removal wipes every row as `Revoked` and fails the call. (2) The account has no stored contact: the rows
+end as `ContactGone`. (3) The p and s rows of an address that is not the active holder of its device id end as `DeviceNotActive`
+(a device removed or re-keyed since the send gets no copy). (4) The verdict of `pigeon_core::outbox::pending::verdict` for each row:
+`HistoryGone` when the history row is not a sent text, `Expire` past the age limit, `Stay` while the send gate is closed, else
+`Move`. (5) For each device, the re-seal of its awaiting records, then the move of its pending rows, then the queued copies. A
+pending row moves as a send: the R3 fetch proves the card is of the account, the route is a `Put` where a grant is held, else the
+intro queue (the rule of 2.7), the seal reads the text from the history row, and the same transaction that stores the session row
+turns the p row into the q row. A failure of the seal leaves the row pending and the address waits (the backoff of the address);
+a refusal that cannot succeed later ends nothing before the age limit does. Order: texts of one send and of earlier sends go in
+the order they were kept: a new text for a contact that has a pending row is kept behind it, and a drain moves the pending rows
+first, so a text never overtakes an earlier one, with two exceptions: the order does not cover control copies, and a new text
+for a contact whose send gate warns (an identity change is marked, verified or not) is not kept
+and goes with its warning while the earlier row stays kept. The commit of the move reads the send gate again, so a mark stored
+after the drain read it stops the seal and the row stays kept. A device added to the contact after the
+keep gets no copy of the text.
+
+**What stays open.**
+1. A text a node took is recovered only when the receiver lost it or never answered: the re-seal above seals it again once and,
+   when nothing answers that either, the copy fails and the user sends it by hand. The receiver shows a text once, by its
+   message id, and owes an acknowledgement it could not queue ("Seen message ids (receiver)" above), so a re-sealed copy of a
+   text of an accepted correspondent is acknowledged and ends as acknowledged. A message request is acknowledged once the user
+   accepts it and the grant of its sender arrives, so its copy ends as acknowledged and not as failed. The move of an acknowledgement is its own transaction after
+   the ratchet commit of the blob that carried it: a store fault or a crash between the two loses the move, the blob is not
+   opened again, and the copy stays awaiting until its wait passes. The re-seal then recovers it (the receiver acknowledges the
+   new seal under the same id), and the failed move is logged without an id or an address. Pin:
+   `an_acknowledgement_whose_move_cannot_be_written_leaves_the_copy_awaiting`
+   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/delivery_ack.rs`).
+2. The drop on an account seal exists as a function and a transaction test only (`cfg(test)`) until the seal path of milestone M2.9; the
+   copies to the contacts of a sealed own account stop only when that work makes the drain refuse to run. `Dropped(ContactGone)` fires for every queued copy
+   and every copy awaiting its acknowledgement of a contact that is deleted, in the transaction of the delete, and for a queued copy whose
+   contact record is found missing at the resend.
+
+**Code anchors.** `crates/core/src/outbox.rs` (`outbox/attempt.rs`, `outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
+`outbox/reseal.rs` (the verdict of the re-seal and the checks it shares with the pending verdict), `outbox/pending.rs` (the verdict on a kept text), `crates/core/src/time.rs` (seconds and milliseconds),
+`crates/store/src/outbox.rs` (`address_rows.rs`, `awaiting.rs`, `awaiting_rows.rs`, `by_id.rs`, `contact_gone.rs`, `continuation.rs`, `copy.rs`, `drops.rs`, `ending.rs`, `held.rs`, `keep.rs`, `pending.rs`, `pruning.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
+`crates/store/src/received_grants/records.rs` (`holds_any_of_account`),
+`crates/sdk/src/profile/sessions/device_send/queue.rs` (`queue/copy.rs`, `queue/reseal.rs`), `crates/sdk/src/profile/sessions/device_send/grant_only.rs`, `crates/sdk/src/profile/directory/queue_drop.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `behind.rs`, `copies.rs`, `fanout.rs`, `pending.rs`, `report.rs`, `reseal.rs`, `routes.rs`), `crates/sdk/src/messenger/pacing.rs`,
+`crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`awaiting.rs`, `call_cost.rs`, `caps.rs`, `drops.rs`, `expiry.rs`,
+`forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `reseal.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`, `.../sessions/reseal.rs`, `crates/libp2p-client/tests/it/send/reseal.rs`
 (`an_over_age_copy_ends_as_expired_though_no_node_answers_the_list`,
 `a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits_for_nothing`),
-`crates/libp2p-client/tests/it/revocation/queued_copies.rs`.
+`crates/libp2p-client/tests/it/revocation/queued_copies.rs`; the acknowledgement:
+`crates/sdk/src/profile/sessions/first_message/tests/sessions/delivery_ack.rs`.
 
 #### 2.6.3 Module notes: the rotation schedule
 
@@ -1657,6 +2036,13 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   queue sits at the node that already holds the device's one-time prekeys and already learns, from each bundle fetch, who is about
   to contact that device (ADR 0014 section 2.11). It adds no new link. It is never replicated, like the pool, so that a ticket, which exists
   only at the node that issued it, can be checked.
+- **No acknowledgement of a message request before it is accepted.** A text that arrives in the intro queue from a sender that is
+  not an accepted correspondent is acknowledged by nothing while the user has not accepted the request (section 2.6.2,
+  "Acknowledgement"): an automatic acknowledgement would tell an unknown sender that the address is live and when its device was
+  online. A declined, unanswered or blocked request gets nothing back. The text is stored owed, and at the acceptance, once the
+  grant of the sender arrives through the intro answer, the settle sends one acknowledgement for each id (section 2.6.2, "Owed
+  acknowledgements"; built, pinned by the tests of `request_ack.rs` in `crates/sdk/src/profile/sessions/first_message/tests/sessions/`
+  and `crates/libp2p-client/tests/it/send/`).
 - **A budget of its own.** Intro blobs are counted against an intro storage budget per network, never drawn from the mailbox
   quota, so a flood of intro writes can fill only the intro budget and never refuses a contact's `Put` for lack of space.
 - **The 1 MiB floor of a queue** is four largest blobs: below a 64 MiB budget `budget / 64` would be smaller, and the per-prefix
@@ -1700,7 +2086,11 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   section 2.7.1.
 - **Every message through an intro queue is padded to at least the 16 KiB bucket**, so the custodian cannot tell a stranger's first
   message from a known correspondent's fallback by its size.
-- **After the first message** the recipient decrypts, verifies the records and shows a message request. The node cannot enforce a
+- **After the first message** the recipient decrypts, verifies the records and shows a message request. The profile holds at
+  most `REQUEST_CAP` requests (a contact written by a first message of an account that is no correspondent): at the cap
+  the commit of a new request evicts the one first seen longest ago, with the state kept for it, and never refuses the new
+  one, so a flood of strangers costs unread requests and never locks a new stranger out. One request holds at most
+  262 144 bytes of session rows and 64 live base keys, each refused for good above (ADR 0014 section 2.6.2). The node cannot enforce a
   block on the intro path without learning the sender, which sealed sender will hide; the client drops what it does not want
   (residual: section 4). A recipient with no send-ready session with the sender opens the first message on a `0x01` record,
   so it strips the sender's grant and stores nothing (section 2.5.1 accepts a grant only from a `0x02` record); its reply goes
@@ -1943,7 +2333,11 @@ KiB bucket too, so the custodian cannot tell a stranger's first message from a k
 size.
 
 **After the first message.** The recipient decrypts, verifies the records (decrypt-then-bind, §3.11.3) and
-shows a message request. If the user accepts, the device sends a grant-only message to every active device of the
+shows a message request. The request is a contact with a head record (when it was first seen) and a list of
+its base keys; the profile keeps at most `REQUEST_CAP` of them and evicts the oldest at the cap, in the transaction that
+stores the new one, so what a stranger can make the profile hold is bounded and the oldest unread request is the
+one that goes (a request survives at least `REQUEST_CAP` minus one strangers who arrive after it, 63 with the cap of 64). An evicted account that writes again is a new
+request. If the user accepts, the device sends a grant-only message to every active device of the
 sender (section 2.5.1) and the sender becomes a correspondent who writes to the contact mailbox; a reply on the bound session
 carries the grant as well. The sender's own first message carries the sender's grant, since the sender chose the
 recipient. A recipient that holds no send-ready session with the sender opens that message on a `0x01` record. From a
@@ -2058,7 +2452,18 @@ The rules are section 2.8.1.
   partition, a repair after an outage) is stored, so replication lag loses nothing. A confirmed blob that reaches a node
   by replication more than `max(3 W, H)` after its confirm is stored again; the reading device sees a duplicate (libsignal
   refuses a used message key and the client drops a digest it already processed), confirms it again, and the per-
-  mailbox cap bounds the cost. Senders keep their rule: a message without an encrypted acknowledgement is sent again.
+  mailbox cap bounds the cost. Senders keep their rule: a message without an encrypted acknowledgement is sealed again once
+  (2.6.2, "Re-seal"), under the same message id. **Pins:** an original and its re-sealed copy both reach the reading device,
+  which shows the text once, by its message id (2.6.2, "Seen message ids (receiver)"), and acknowledges each copy under the one id,
+  so the sender's copy ends as acknowledged once:
+  `the_original_and_the_new_seal_both_reach_bob_and_their_acknowledgements_end_the_one_copy`; the original that arrives after its
+  re-sealed copy is not shown again and is confirmed: `an_original_that_arrives_after_its_new_seal_is_not_shown_again_and_is_confirmed`;
+  the re-sealed copy of a message request that was read and not accepted is not shown again:
+  `the_new_seal_of_a_message_request_that_was_read_and_not_accepted_is_not_shown_again`; and the re-sealed copy of a text of an
+  accepted correspondent is acknowledged, so the copy ends as acknowledged and not as unacknowledged:
+  `the_new_seal_of_a_text_of_an_accepted_correspondent_is_acknowledged_and_the_copy_ends_acknowledged`
+  (`crates/libp2p-client/tests/it/send/reseal.rs` and `seen_message.rs`, real nodes)
+  (`crates/libp2p-client/tests/it/send/reseal.rs`). Showing the text once is the receiver's rule on the message id.
 - **Future timestamps.** Refused beyond `now + W` everywhere, so a writer cannot place a blob above every future floor.
 - **Bounds.** The floor and the eviction watermark are 16 bytes per mailbox; the confirmed set holds 40 bytes per blob
   confirmed in the last `max(3 W, H)`, at most `max_blobs_per_mailbox` entries per mailbox (about 400 KB at 10 000),
@@ -2380,25 +2785,27 @@ is decoded, stored or spawned.
 | decode and encode copies: a request being decoded exists twice, once in the read buffer (inside `RB`) and once decoded, and an answer being encoded exists twice until the `Response` is dropped; neither awaits, so at most one of each per runtime worker, `W x MAX_REQUEST_BYTES` | 256 KiB per worker, 16 MiB at 64 workers |
 | `RBd`: bytes read of `/pigeon/directory/0` requests, the same ledger type and rules as `RB` (`pigeon_net::budget`): `request_cap(first byte)` reserved after the first byte, held until the node drops the request | 32 MiB of reserve (`--directory-read-budget-mib`, 1 to 1024; 512 x `MAX_DIRECTORY_MESSAGE_BYTES`, as many as the 512 directory streams of 128 connections at 4 streams), up to 64 MiB of memory |
 | `SBd`: directory answers in flight, reserved on the loop after the job slot and before the spawn: `MAX_DIRECTORY_MESSAGE_BYTES` (64 KiB) for a record fetch, `MAX_FETCH_BUNDLE_RESPONSE_BYTES` for a bundle fetch, `MAX_SMALL_RESPONSE_BYTES` for the publishes; held until the write ends, one share of an eighth per source prefix (never under one 64 KiB answer), one shared bucket for callers without a prefix | 32 MiB (`--directory-response-budget-mib`, 1 to 1024) |
-| transport windows: yamux 0.14.1 credits `DEFAULT_CREDIT` (256 KiB, `W`) to every inbound stream it accepts before libp2p has negotiated a protocol on it, so the streams that are negotiating, queued or of another protocol count. The node sets `V = 2 x --max-streams-per-connection + 4` as the yamux stream limit (`set_max_num_streams`, `node/swarm.rs`, `transport_stream_limit`): the two request-response protocols at their cap and the four streams of `identify` (its request and its push, in each direction; the node opens no request stream and serves no `ping`). A peer that opens stream `V + 1` makes yamux terminate the connection. The library also stops negotiating more than `V` inbound streams at once (`with_max_negotiating_inbound_streams(V)`, whose default of 128 is under `V` at the largest cap of 99). `ping` is not served: its inbound stream would live for the whole connection and keep its credit when the peer withholds window. The vendored yamux (`vendor/yamux`, `PIGEON-PATCH.md`) coalesces the bodies of small frames and sets the connection window to `V x W`, so a stream holds at most `H = 3W + 14 880 B` (801 312 B, `f = H / W` about 3.06) whatever the frame size; without it 1-byte frames held about 64 `W` per stream. Held only while the node's write on that stream is blocked, because the peer lets its send credit run out and does not read: three hold classes, below the table | **Computed** at the defaults (`V` = 12, 128 connections, 16 per source prefix): `V x H` per connection: 12 x 801 312 B = 9 615 744 B = 9.17 MiB (3 MiB at `f = 1`); 202 x 801 312 B = 154 MiB at the largest cap. 128 connections at the default: 128 x 12 x 801 312 B = **1 230 815 232 B = 1.15 GiB** (384 MiB at `f = 1`); 16 connections of one source prefix 147 MiB (48 MiB at `f = 1`). The ceiling grows linearly with `--max-streams-per-connection` and `--max-incoming-connections` |
-| QUIC (off by default): `max_concurrent_stream_limit = V`, `max_stream_data = W`, `max_connection_data = V x W` (`quic_config`; `libp2p-quic` 0.14.0 `config.rs` maps them to `stream_receive_window` and `receive_window`, disables uni streams, `max_concurrent_uni_streams(0)`, and datagrams, `datagram_receive_buffer_size(None)`). Per stream the bound is derived from `quinn-proto` 0.11.19 `connection/assembler.rs`, see "QUIC bound" below: `H_q <= 2.5 W + chunk metadata` = 917 632 B (computed) | buffered bytes `V x W` per connection (flow control): 3 MiB at the default; memory `V x H_q` per connection: 12 x 917 632 B = 11 011 584 B = 10.5 MiB at the default (9.17 MiB with `H` for yamux); 128 connections: 1 409 482 752 B = **1.31 GiB** (computed) |
+| transport windows: yamux 0.14.1 credits `DEFAULT_CREDIT` (256 KiB, `W`) to every inbound stream it accepts before libp2p has negotiated a protocol on it, so the streams that are negotiating, queued or of another protocol count. The node sets `V = 2 x --max-streams-per-connection + 4` as the yamux stream limit (`set_max_num_streams`; `transport_stream_limit` and `yamux_config` of `pigeon_net::transport`, the one builder that the node and the `yamux_frames` fuzz target use): the two request-response protocols at their cap and the four streams of `identify` (its request and its push, in each direction; the node opens no request stream and serves no `ping`). yamux refuses stream `V + 1` and answers with a go-away: an honest peer closes the connection, and a peer that ignores the go-away keeps at most `V` streams (`fuzz/tests/yamux_frames.rs`). The library also stops negotiating more than `V` inbound streams at once (`with_max_negotiating_inbound_streams(V)`, whose default of 128 is under `V` at the largest cap of 99). `ping` is not served: its inbound stream would live for the whole connection and keep its credit when the peer withholds window. The vendored yamux (`vendor/yamux`, `PIGEON-PATCH.md`) coalesces the bodies of small frames and sets the connection window to `V x W`, so a stream holds at most `H = 3W + 14 880 B` (801 312 B, `f = H / W` about 3.06) whatever the frame size; without it 1-byte frames held about 64 `W` per stream. Held only while the node's write on that stream is blocked, because the peer lets its send credit run out and does not read: three hold classes, below the table | **Computed** at the defaults (`V` = 12, 128 connections, 16 per source prefix): `V x H` per connection: 12 x 801 312 B = 9 615 744 B = 9.17 MiB (3 MiB at `f = 1`); 202 x 801 312 B = 154 MiB at the largest cap. 128 connections at the default: 128 x 12 x 801 312 B = **1 230 815 232 B = 1.15 GiB** (384 MiB at `f = 1`); 16 connections of one source prefix 147 MiB (48 MiB at `f = 1`). The ceiling grows linearly with `--max-streams-per-connection` and `--max-incoming-connections` |
+| frame body: the vendored yamux reads the body of a data frame into one buffer of the length its header claims, up to `MAX_FRAME_BODY_LEN` (1 MiB, `src/frame/io.rs`; a longer claim is refused at the header), and checks the window of the stream only once the body is complete, so a peer that sends the header of a 1 MiB frame and then its body slowly holds that buffer outside `H`. A connection reads one frame at a time; a QUIC connection has no yamux buffer | **Computed**: `connections x 1 MiB` = 128 x 1 048 576 B = 134 217 728 B = **128 MiB** at the defaults, 1 MiB per connection beside its 9.17 MiB of windows |
+| QUIC (off by default): `max_concurrent_stream_limit = V`, `max_stream_data = W`, `max_connection_data = V x W` (`TransportWindows::quic` of `pigeon_net::transport`; `libp2p-quic` 0.14.0 `config.rs` maps them to `stream_receive_window` and `receive_window`, disables uni streams, `max_concurrent_uni_streams(0)`, and datagrams, `datagram_receive_buffer_size(None)`). Per stream the bound is derived from `quinn-proto` 0.11.19 `connection/assembler.rs`, see "QUIC bound" below: `H_q <= 2.5 W + chunk metadata` = 917 632 B (computed) | buffered bytes `V x W` per connection (flow control): 3 MiB at the default; memory `V x H_q` per connection: 12 x 917 632 B = 11 011 584 B = 10.5 MiB at the default (9.17 MiB with `H` for yamux); 128 connections: 1 409 482 752 B = **1.31 GiB** (computed) |
 
 `2 x RB + SB` is 384 MiB and `2 x RBd + SBd` is 96 MiB: that is what the four ledgers bound (480 MiB together).
 
 **The terms above fit a 2 GiB host with QUIC off (decision of 2026-11-22; computed).** The defaults are sized so
 that the sum of the terms above stays under 2 GiB: the four ledgers 480 MiB, the decode and encode copies 16 MiB (64 workers), the inline
-refusals 28 KiB, and the transport windows 1 230 815 232 B = 1 173.8 MiB (128 x 12 x 801 312 B). The sum is 1 669.8 MiB = **1.63 GiB**;
-with the 64 MiB baseline that the measurement tests add for the runtime, the database and the code it is 1 733.8 MiB = **1.69 GiB**,
+refusals 28 KiB, the transport windows 1 230 815 232 B = 1 173.8 MiB (128 x 12 x 801 312 B) and the frame bodies 128 MiB (128 x 1 MiB). The sum is 1 797.8 MiB = **1.76 GiB**;
+with the 64 MiB baseline that the measurement tests add for the runtime, the database and the code it is 1 861.8 MiB = **1.82 GiB**,
 under 2 048 MiB. With a QUIC listener on (off by default) the window term is 1.31 GiB (1 344 MiB) and the sum is 1 840 MiB = 1.80 GiB
 (1.86 GiB with the baseline), still under 2 GiB; the connection limit counts TCP and QUIC connections together, so the two window terms
-do not add. Not in the sum: the memory of the system itself, the 128 connections in their handshake, the connections the node dials to
-its `--peer` nodes (9.17 MiB of windows each, outside the incoming limit) and the node's bounded tables (read challenges, kept request
-buckets, caches), which no test measures at their full fill. A 2 GiB host with QUIC off leaves about 314 MiB for them: that is the host the
+do not add, and a QUIC connection (10.5 MiB) holds more than a TCP one with its frame body (9.17 + 1 MiB), so the frame-body term does not add either. Not in the sum: the memory of the system itself, the 128 connections in their handshake, the connections the node dials to
+its `--peer` nodes (9.17 MiB of windows and 1 MiB of frame body each, outside the incoming limit) and the node's bounded tables (read challenges, kept request
+buckets, caches), which no test measures at their full fill. A 2 GiB host with QUIC off leaves about 186 MiB for them: that is the host the
 defaults are sized for (not measured; the distributed DoS run measures it). With QUIC on a 2 GiB host leaves about 144 MiB, too little. A host with less
 memory, or with QUIC on at 2 GiB, lowers `--max-incoming-connections` and `--max-streams-per-connection` (the guide gives a line for the
 memory a host needs). The test
 `the_transport_window_term_at_the_defaults_is_1_230_815_232_bytes` (`crates/node/src/config/connection_defaults_tests.rs`) binds the
-window figure to the defaults. A directory request or answer that does not fit
+window figure to the defaults, `the_frame_body_term_at_the_defaults_is_134_217_728_bytes` the frame-body figure, and
+`a_frame_body_over_one_mebibyte_ends_the_connection_at_its_header` (`fuzz/tests/yamux_frames.rs`) the 1 MiB of the vendored yamux. A directory request or answer that does not fit
 is dropped unanswered at the first byte (never answered `INTERNAL`: the directory answers `INTERNAL` only for a fault of the
 node, never for a request), counted in the 60 s summary line of the
 protocol (`over_budget`), and the SDK reports a typed transport error and never retries on its own.
@@ -2436,7 +2843,7 @@ must send for each stream it holds, not the wire bytes of the frame headers:
   With class (a) alone, replaced every 10 s, the ceiling needs 128 x 12 x `W` / 10 s = 40.3 MB/s (322 Mbit/s), so (b) and (c)
   are the cheap classes. A longer `--request-timeout-secs` (at most 120) lowers the rate for class (c) in proportion.
 - What one 1 Gbit/s host (125 MB/s) reaches: the whole ceiling, 1.15 GiB, because the rate that holds it is 7.8 MB/s. That ceiling is
-  inside the 1.69 GiB sum above; that ceiling does not scale with the bandwidth of the
+  inside the 1.82 GiB sum above; that ceiling does not scale with the bandwidth of the
   attacker.
 
 Per peer a client reaches `4 connections x 4 streams x 262 312 B` = 4 196 992 B, about 4 MiB of `RB`; per
@@ -2459,6 +2866,47 @@ most twice that capacity, 229 488 B, and 16 B of allocator header for each of 2 
 (computed), about 3.5 `W`, against `H` = 801 312 B of yamux (3.06 `W`): the same order, 1.15 times `H`. Per connection the buffered
 bytes are at most `V x W` (`receive_window = max_connection_data`), the memory at most `V x H_q`; at 128 connections 128 x 12 x
 917 632 B = 1 409 482 752 B = 1.31 GiB (computed), against 1.15 GiB for TCP. The hold classes above apply to QUIC streams as to TCP ones: a blocked write belongs to the stream, not to the transport. QUIC stays off by default until the M5 distributed DoS run ([ADR 0003 section 6.1](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)): this bound is derived, the run measures it.
+
+*The client connection.* The client serves no protocol, listens nowhere and opens requests one at a time, so its stream limit
+is its own request streams plus the streams the node opens to it, and it replaces the `yamux` default of 512 streams and the QUIC
+default of 256. `Vc` = `Oc` + `Ic` = 2 + 2 = **4**, written as a constant (`CLIENT_STREAM_LIMIT` in `pigeon_net::transport`):
+- `Oc` = 2, the request streams. `Connection::request` takes `&mut self`, so a connection carries one request at a time, one
+  swarm holds one connection to one node, and the owner thread of the SDK runs one command at a time with no `select` or
+  timeout around a node request. A request that times out (30 s, `OPERATION_TIMEOUT`) leaves its stream until `libp2p` ends it,
+  at most 10 s of negotiation (`SubstreamProtocol`, `libp2p-request-response` 0.30 `handler.rs`) plus 30 s of I/O, 40 s from the
+  send, so the stream lingers at most 10 s after the timeout; the next request adds one, and a third would need a second timeout
+  30 s later, when the first stream is gone.
+- `Ic` = 2, the streams the node opens. The only behaviour of the node that opens a stream to a peer is `identify` (the mailbox
+  and directory protocols never send a request, the connection gate none): `libp2p-identify` 0.48 asks at connect and every five
+  minutes, and pushes only on a change of listen address (`push_listen_addr_updates`, off by default) or protocol set after an
+  identify, which a client that answers `na` never has. Two kinds of stream, the per-direction half of `IDENTIFY_STREAMS` = 4. A
+  behaviour of the node that opens streams to clients raises `Ic` in the same change.
+- `yamux` counts both directions in one table (`vendor/yamux` `connection.rs`: `poll_new_outbound` and the `SYN` branches), so
+  stream `Vc + 1` is refused at its 12-byte header with a go-away, before a stream exists (an honest peer closes the connection, one
+  that ignores it keeps `Vc` streams, as on the node), and a body claim over 1 MiB is refused at its header as on the node. `set_max_num_streams(4)` sets the connection window to 4 x `W` = **1 048 576 B** (rule Y-W) and the stream
+  window stays `W` = 256 KiB. QUIC (`TransportWindows::CLIENT.quic`): `max_concurrent_stream_limit` = `Ic` = 2 (`libp2p-quic` 0.14
+  maps it to the bidirectional streams the peer opens and disables the unidirectional ones), `max_stream_data` = `W`,
+  `max_connection_data` = `Vc` x `W` = 1 048 576 B. A third stream of the node is blocked by the stream credit, and the streams of
+  the client are its requests, at most `Oc`, so the total is at most `Vc` on both transports. Neither `with_max_negotiating_inbound_streams` nor any other limit is
+  set: `Vc` on `yamux` and `Ic` on QUIC bound the streams in negotiation.
+
+Memory a node the client dialed can make it hold (the threat model, section 2.9, "Residual, transport receive windows of the client
+connection"): per TCP connection `Vc` x `H` + 1 MiB of frame body = 3 205 248 + 1 048 576 = **4 253 824 B** (4.06 MiB), against
+512 x `H` + 1 MiB = 411 320 320 B (392.3 MiB) at the library default of 512 streams; per QUIC connection `Vc` x `H_q` = **3 670 528 B** (3.50 MiB), against 256
+streams and 15 MB at the QUIC default. A stream is held for the life of the connection, polled or not (`libp2p` drives each connection in a task of its own): 10 s for the streams the node opens (class (a), the
+client answers `na`) and 40 s for a request. The term is linear in the connections a client holds: a `Receiver` holds three (the
+class U mailbox, the intro queue, the class N directory node), the handle holds at most `MAX_NETWORKS` = 64 of them, and the one
+running command adds at most two live connections (a directory connection kept open while a class N connection is opened, in
+`profile/sibling_grant_send.rs` and `messenger/send/fanout.rs`), so 64 x 3 + 2 = 194 connections, 194 x 4 253 824 B = 825 241 856 B
+(787.0 MiB) on TCP and 712 082 432 B (679.1 MiB) on QUIC (computed). The connections of the own nodes reach that ceiling only when
+the user's own nodes are hostile; contact nodes are per command. A node that holds all `Vc` streams starves the client's request
+(`TooManyStreams`, returned as a typed `TransportError`, never retried by the SDK): availability against a node the client chose,
+which can refuse the request anyway. **Rule:** every transport the client builds, the relay circuit (M2.8) and the web transports
+(M4) included, takes `TransportWindows::CLIENT`; `crates/libp2p-client` builds `yamux` and QUIC from it and no `yamux::Config::default`
+is left in the client. The tests: `the_client_yamux_configuration_holds_four_streams_and_one_mebibyte` and
+`the_client_quic_configuration_holds_two_inbound_streams_and_one_mebibyte` (`crates/net/src/transport.rs`), and
+`a_client_connection_accepts_four_node_streams_and_refuses_a_fifth` and
+`a_client_opens_two_requests_beside_two_node_streams_and_the_next_node_stream_is_refused` (`fuzz/tests/yamux_frames.rs`).
 
 **Residual, read budget held by eight source prefixes: the directory ledger.** `RBd` has no per-prefix share either (the codec has
 no peer and no address). One source prefix reaches 16 connections x 4 streams x 65 536 B
@@ -2641,7 +3089,7 @@ The `QUOTA_EXCEEDED` refusal costs the accepted work without the write and no sc
 
 | Topic | Decision |
 |---|---|
-| Node: defaults sized so the admitted worst case fits a 2 GiB host (decided on 2026-11-22) | `--max-streams-per-connection` defaults to **4** (`V` = 12; range 1 to 99), `--max-incoming-connections` to **128**, and `--request-timeout-secs` is validated to **1 to 120** (121 stops the node at start, naming the flag; default 30). Reason: at 512 connections and `V` = 36 the transport window term alone would be 13.8 GiB, which fits no real host (about 5 source prefixes held 2 GiB), and each memory kill is a restart that gives every source prefix 256 KiB more intro allowance; the SDK sends one request at a time per connection, so 16 streams buy nothing in M1. **Computed** at the new defaults: window term 128 x 12 x 801 312 B = 1 230 815 232 B (9.17 MiB per connection, 147 MiB per source prefix, QUIC 1.31 GiB); the terms of section 2.14 sum to 1.63 GiB (1.69 GiB with the 64 MiB baseline, 1.86 GiB with QUIC on), under 2 GiB, with the system, the handshake connections, the dialed `--peer` connections and the bounded tables outside the sum (the target is a 2 GiB host with QUIC off; QUIC on at 2 GiB is too little); the mailbox and directory read budgets need 8 source prefixes (all 128 established slots), and the established slots need 8 IPv4 addresses (the signed handshake-pool figure). The residual is stated in the threat model, section 2.9 ("Residual, half-open and established connections"). The guide says the memory a node needs |
+| Node: defaults sized so the admitted worst case fits a 2 GiB host (decided on 2026-11-22) | `--max-streams-per-connection` defaults to **4** (`V` = 12; range 1 to 99), `--max-incoming-connections` to **128**, and `--request-timeout-secs` is validated to **1 to 120** (121 stops the node at start, naming the flag; default 30). Reason: at 512 connections and `V` = 36 the transport window term alone would be 13.8 GiB, which fits no real host (about 5 source prefixes held 2 GiB), and each memory kill is a restart that gives every source prefix 256 KiB more intro allowance; the SDK sends one request at a time per connection, so 16 streams buy nothing in M1. **Computed** at the new defaults: window term 128 x 12 x 801 312 B = 1 230 815 232 B (9.17 MiB per connection, 147 MiB per source prefix, QUIC 1.31 GiB); the terms of section 2.14 sum to 1.76 GiB (1.82 GiB with the 64 MiB baseline, 1.86 GiB with QUIC on), under 2 GiB, with the system, the handshake connections, the dialed `--peer` connections and the bounded tables outside the sum (the target is a 2 GiB host with QUIC off; QUIC on at 2 GiB is too little); the mailbox and directory read budgets need 8 source prefixes (all 128 established slots), and the established slots need 8 IPv4 addresses (the signed handshake-pool figure). The residual is stated in the threat model, section 2.9 ("Residual, half-open and established connections"). The guide says the memory a node needs |
 
 ### 2.15 Module notes: `crates/sdk`
 
@@ -2953,26 +3401,33 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   (`crates/sdk/src/messenger/receiver/tests/refusal.rs`). That no one
   can attribute the garbage is a consequence of the design: the alternative, one write key per grantee, would give
   nodes a stable pseudonym per sender (section 5). **Closed in milestone M2.7** (blocking a contact rotates the write key and re-grants the rest, so an identified spammer loses the key), before Gate M2. Accepted 2026-11-22.
-- **No automatic resend after the node took the blob (residual, closed in milestone M2.0a; the sender side is built).**
+- **No automatic resend after the node took the blob (built, milestone M2.0a).**
   The receiver treats a refusal that a peer can
   cause and that cannot be told apart from a lost or forged message (the ambiguous variants of the table, for example a
   ratchet message that does not decrypt) as PERMANENT: it confirms and deletes the blob. The same holds for the F2 bound:
   the receiver confirms a blob only after the caller has the text, but the ratchet state is committed when the blob
   opens, so a crash between that commit and the caller showing the text loses the message: the blob is still on the node,
   and the next read of it is a replay of a committed state, which is PERMANENT and is confirmed and deleted.
-  **Built for the sender side (2.6.2):** the durable outbox keeps every sealed copy in the profile store, in the transaction
+  **Built (2.6.2):** the durable outbox keeps every sealed copy in the profile store, in the transaction
   that stores the session row it belongs to, and sends a copy again (also after a restart) until a node took it, it
   reached its age limit of 7 days (checked at every resend, also for a contact whose nodes no longer answer), or a revocation
-  dropped it. The drop on an account seal exists as a test-only function until the seal path of milestone M2.9, and no contact
-  removal exists yet. A copy that sealed and that no node took is never lost silently. **What stays open:** (a) a copy that a
-  node took and the receiver then dropped. Sending
-  the same sealed bytes again is a replay for the receiver (its ratchet already moved), so the sender cannot recover
-  that message without an encrypted delivery acknowledgement and a new seal from the kept plaintext, which the Phase 2
-  delivery receipts (milestone M2.0a) build. Until then the sender recovers by a manual resend. (b) A message that is not sealed yet:
-  a first send whose bundle fetch fails (no node answers), and a send to a record that is not confirmed whose confirmation fails,
-  seal nothing, so nothing is queued and the caller keeps the message (the outbox holds sealed copies only); **closed in milestone M2.0a** (a queue of unsealed messages), pinned
-  until then by `an_unconfirmed_record_whose_confirmation_fails_queues_nothing_and_stays_unconfirmed`
-  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox.rs`). Pinned by
+  dropped it. A copy that sealed and that no node took is never lost silently. A copy that a node took waits for the
+  end-to-end acknowledgement of the receiving device; when none arrives within the re-seal wait (72 hours by default) the sender
+  seals the text again once, from its history row, under the same message id, and when that gets no acknowledgement either the
+  copy ends as failed (`Unacknowledged` when the sender holds a write grant of the account, else `Unanswered`), which the user sees
+  and can resend by hand. The drop on an account seal exists as a test-only function until the seal path of milestone M2.9. The delete of a
+  contact ends every queued copy and every copy awaiting its acknowledgement of the account as `Dropped(ContactGone)`, in the
+  transaction of the delete. **A message that is not sealed yet** (a first send whose bundle fetch fails because no node answers, or a
+  send to a record that is not confirmed whose confirmation fails) is kept as a pending row and sealed once its keys arrive
+  (milestone M2.0a, "Pending" in 2.6.2): it ends as `Failed(Expired)` at the age limit when no node ever serves them. Pins:
+  `a_text_sent_while_no_node_answers_is_kept_and_sealed_once_a_node_does`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/pending.rs`) and
+  `a_first_text_kept_while_no_node_of_the_card_answers_is_sealed_and_read_once_when_one_does`
+  (`crates/libp2p-client/tests/it/send/pending.rs`, real node). **Pins:**
+  `a_copy_a_node_took_and_the_receiver_lost_reaches_it_once_through_a_new_seal`,
+  `a_copy_that_nothing_acknowledges_in_two_waits_ends_as_unacknowledged_and_is_never_sent_again` and
+  `a_copy_to_an_account_that_never_answered_ends_as_unanswered`
+  (`crates/libp2p-client/tests/it/send/reseal.rs`, real nodes),
   `every_receive_refusal_has_the_class_of_the_holder_table` (`crates/sdk/src/messenger/receiver/tests/refusal.rs`),
   `a_delivered_blob_read_again_after_a_restart_is_confirmed_and_shows_nothing`
   (`crates/sdk/src/messenger/receiver/tests/restart.rs`) and, for the sender side,
@@ -2980,7 +3435,10 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_queued_intro_copy_is_sent_by_the_resend_once_and_ends_as_sent`
   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_resend.rs`).
 - **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
-  kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
+  kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss, and the sender
+  seals the text again once after the wait (2.6.2, "Re-seal"). **Pin of the recovery:**
+  `a_copy_a_node_took_and_the_receiver_lost_reaches_it_once_through_a_new_seal`
+  (`crates/libp2p-client/tests/it/send/reseal.rs`).
   A rotation past `MAILBOX_COMMIT_BURST` (16) accepted commits of one mailbox within its refill time (16 min, one
   commit a minute) waits one refill (60 s) plus the owner's retry: the node answers `QUOTA_EXCEEDED` (2.3), the owner
   waits and retries later with its newest version (the 60 s retry, doubling up to 16 min, of the rotation retry, which the contact-blocking work reuses;
@@ -3012,6 +3470,28 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_put_after_the_horizon_of_a_confirmed_digest_is_stored_again` (`crates/node/src/store/sqlite/confirm/tests.rs`,
   `crates/node/src/mailbox_v1/tests/write.rs`). The replication that brings a late blob belongs to the replication work and the swarm
   work (2.11), which carry the test of the replicated case. **Closed in milestone M2.5b** (replica semantics and the replicated intake bound), before Gate M2. Accepted 2026-11-22.
+- **A copy released after its id left the set (closed).** A node that withholds one ciphertext of a message, or its
+  acknowledgement so that the sender seals again, and releases the other after the entry left the seen set (90 days, or the
+  eviction of a cap), cannot make the text show a second time: the copy carries the sender time of the message, and a sender
+  time at or below the eviction watermark of its sender or the floor is refused (2.6.2, "Seen message ids (receiver)"): not
+  shown, confirmed as a permanent refusal, never acknowledged. A late copy that was never shown is refused the same way and ends
+  as `Failed(Unacknowledged)` at its sender, who sees it. Pinned by
+  `a_copy_re_delivered_after_the_cap_gave_its_entry_up_is_refused` and
+  `a_copy_re_delivered_after_the_ninety_day_expiry_is_refused_and_a_newer_one_is_shown`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/watermark.rs`). The residual is the rollback of the whole profile
+  to an older file, which loses the marks with the rest (ADR 0002 R7, accepted).
+- **A contact or its stolen device sets a future or past sender time (closed).** A sender time above the clock of the receiver
+  plus one hour is refused before any store read, so no mark rises beyond the largest first-seen time of an entry plus one hour
+  and a stolen device can make only its own account's next texts, at most an hour newer than its evicted ones, refused at this
+  receiver, visible at the sender. A past time (a sender clock at 1970) refuses only the texts of its own account once a mark
+  is set. Pinned by `a_sender_time_of_now_plus_one_hour_is_admitted_and_one_millisecond_more_is_ahead`
+  (`crates/core/src/seen_messages/watermark/tests.rs`), `a_sender_time_ahead_is_refused_before_the_seen_ids_are_read` and
+  `a_future_dated_copy_leaves_no_mark_and_the_floor_never_passes_now_plus_one_hour` (`crates/sdk/src/profile/sessions/first_message/tests/sessions/watermark.rs`).
+- **A request accepted on another device of the account (stated residual).** The acknowledgement of a message request is sent by
+  the device that read it, after that device accepted the sender and holds its grant. An acceptance made on another device of
+  the account settles nothing on this one until the accepted correspondents are synchronised between the devices, so the
+  sender may show `Failed(Unanswered)` after two waits, which hides no loss and offers a resend by hand. **Closing work:** the
+  sync of accepted correspondents between the devices of an account, **closed in milestone M2.10**, before Gate M2.
 - **A reader clock behind by about `H` (low).** The set's retention is keyed on the signed `confirm_ts`, so a reader whose
   clock is behind by about `H` confirms entries that are already expired: the blobs are deleted and the floor still rises,
   but no entry is kept, and that reader loses its own late-duplicate protection. The harm is duplicates to that reader only,
@@ -3038,8 +3518,20 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   is refused and spent. **Built for the sender side:** an intro copy is sealed with the bundle of the one custodian it
   is sent to (2.7.1), so the outbox queues it with that custodian and sends it only there; a custodian that refuses it
   for good ends the copy as failed, and the message goes out again as a new copy sealed for the next custodian. The
-  sender keeps its copy until the custodian took it. **What stays open:** an intro blob the custodian took and then lost
-  with its custody, which only an encrypted delivery acknowledgement and a new seal can recover. **Pins:**
+  sender keeps its copy until the custodian took it. An intro blob the custodian took and then lost with its custody is
+  recovered by the re-seal (2.6.2): when no acknowledgement answers within the wait, the text is sealed again once for the
+  intro queue of a node of the contact's current card. The re-seal seals on the stored session after the list of the contact was
+  fetched again as in a send (rule R4 of ADR 0011): no bundle is fetched, and while the first message of the session is
+  unacknowledged the new seal carries the prekey message of the bundle of the first custodian. It opens through any custodian
+  because the receiving device keeps the private prekeys of a bundle for at least 30 days after they left the pool
+  (`RETIRED_STATIC_PREKEY_GRACE`, section 2.6.1 of ADR 0014), and a first-round re-seal happens only while the text is younger than
+  its age limit, at most 30 days (`LONGEST_AGE`); a compile-time check and
+  `the_longest_age_limit_is_inside_the_grace_of_a_retired_prekey` (`crates/core/src/outbox/settings/tests.rs`) pin that relation.
+  **Pins:**
+  `an_intro_copy_its_custodian_took_and_lost_is_sealed_again_and_read_once`
+  (`crates/libp2p-client/tests/it/send/reseal.rs`, real nodes) and
+  `an_intro_copy_is_sealed_again_for_the_custodian_the_card_names_now`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/reseal.rs`, the node double),
   `a_put_after_the_custody_ended_is_denied_and_spends_the_ticket` (`crates/node/tests/integration/intro_tickets.rs`),
   `an_intro_copy_goes_only_to_the_custodian_it_was_sealed_for`
   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_resend.rs`).

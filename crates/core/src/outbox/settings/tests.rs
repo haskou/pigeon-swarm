@@ -28,6 +28,16 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
     assert_eq!(defaults.terminal_total(), 4096);
     assert_eq!(defaults.terminal_retention(), Duration::from_hours(7 * 24));
     assert_eq!(defaults.max_age(), Duration::from_hours(7 * 24));
+    assert_eq!(defaults.awaiting_per_account(), 4096);
+    assert_eq!(defaults.awaiting_total(), 16_384);
+    assert_eq!(defaults.acknowledgement_share(), 2048);
+    assert_eq!(defaults.reseal_wait(), Duration::from_hours(72));
+}
+
+#[test]
+fn the_acknowledgement_share_is_half_the_total_cap_rounded_down() {
+    let odd = settings(|values| values.total = 4097).unwrap();
+    assert_eq!(odd.acknowledgement_share(), 2048);
 }
 
 #[test]
@@ -118,8 +128,8 @@ fn the_per_account_cap_runs_from_the_per_device_cap_to_half_the_total() {
     assert!(settings(|v| v.per_account = v.total / 2).is_ok());
     assert!(
         settings(|v| {
-            v.per_account = 8192;
-            v.total = 16_384;
+            v.per_account = 4096;
+            v.total = 8192;
         })
         .is_ok()
     );
@@ -128,17 +138,17 @@ fn the_per_account_cap_runs_from_the_per_device_cap_to_half_the_total() {
         out_of_range(OutboxValue::PerAccount)
     );
     assert_eq!(
-        settings(|v| v.per_account = 8193),
+        settings(|v| v.per_account = 4097),
         out_of_range(OutboxValue::PerAccount)
     );
 }
 
 #[test]
-fn the_total_runs_from_twice_the_per_account_cap_to_16384() {
+fn the_total_runs_from_twice_the_per_account_cap_to_8192() {
     assert!(settings(|v| v.total = 2 * v.per_account).is_ok());
-    assert!(settings(|v| v.total = 16_384).is_ok());
+    assert!(settings(|v| v.total = 8192).is_ok());
     assert_eq!(
-        settings(|v| v.total = 16_385),
+        settings(|v| v.total = 8193),
         out_of_range(OutboxValue::Total)
     );
     assert_eq!(settings(|v| v.total = 31), out_of_range(OutboxValue::Total));
@@ -146,29 +156,29 @@ fn the_total_runs_from_twice_the_per_account_cap_to_16384() {
 
 /// The floor is sixteen of the largest stored copies, written as a number.
 #[test]
-fn the_byte_cap_is_between_sixteen_largest_copies_and_512_mib() {
-    assert!(settings(|v| v.bytes = 4_199_008).is_ok());
+fn the_byte_cap_is_between_sixteen_largest_copies_and_64_mib() {
+    assert!(settings(|v| v.bytes = 4_199_152).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 4_199_007),
+        settings(|v| v.bytes = 4_199_151),
         out_of_range(OutboxValue::Bytes)
     );
-    assert!(settings(|v| v.bytes = 512 * 1024 * 1024).is_ok());
+    assert!(settings(|v| v.bytes = 64 * 1024 * 1024).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 512 * 1024 * 1024 + 1),
+        settings(|v| v.bytes = 64 * 1024 * 1024 + 1),
         out_of_range(OutboxValue::Bytes)
     );
 }
 
 #[test]
-fn the_terminal_total_is_between_256_and_16384() {
+fn the_terminal_total_is_between_256_and_4096() {
     assert!(settings(|v| v.terminal_total = 256).is_ok());
-    assert!(settings(|v| v.terminal_total = 16_384).is_ok());
+    assert!(settings(|v| v.terminal_total = 4096).is_ok());
     assert_eq!(
         settings(|v| v.terminal_total = 255),
         out_of_range(OutboxValue::TerminalTotal)
     );
     assert_eq!(
-        settings(|v| v.terminal_total = 16_385),
+        settings(|v| v.terminal_total = 4097),
         out_of_range(OutboxValue::TerminalTotal)
     );
 }
@@ -238,4 +248,98 @@ fn a_first_delay_above_the_longest_delay_is_refused() {
             OutboxRelation::FirstDelayAboveMaxDelay
         ))
     );
+}
+
+#[test]
+fn the_awaiting_per_account_cap_runs_from_the_queued_per_account_cap_to_half_the_awaiting_total() {
+    assert!(settings(|v| v.awaiting_per_account = v.per_account).is_ok());
+    assert!(settings(|v| v.awaiting_per_account = v.awaiting_total / 2).is_ok());
+    assert_eq!(
+        settings(|v| v.awaiting_per_account = v.per_account - 1),
+        Err(OutboxSettingsError::Relation(
+            OutboxRelation::AwaitingPerAccountBelowPerAccount
+        ))
+    );
+    assert_eq!(
+        settings(|v| {
+            v.awaiting_total = 8000;
+            v.awaiting_per_account = v.awaiting_total / 2 + 1;
+        }),
+        Err(OutboxSettingsError::Relation(
+            OutboxRelation::AwaitingPerAccountAboveHalfTotal
+        ))
+    );
+    assert_eq!(
+        settings(|v| v.awaiting_per_account = 15),
+        out_of_range(OutboxValue::AwaitingPerAccount)
+    );
+    assert_eq!(
+        settings(|v| {
+            v.awaiting_per_account = 8193;
+            v.awaiting_total = 16_384;
+        }),
+        out_of_range(OutboxValue::AwaitingPerAccount)
+    );
+    assert!(
+        settings(|v| {
+            v.awaiting_per_account = 8192;
+            v.awaiting_total = 16_384;
+        })
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_awaiting_total_runs_from_twice_the_awaiting_per_account_cap_to_16384() {
+    assert!(settings(|v| v.awaiting_total = 2 * v.awaiting_per_account).is_ok());
+    assert!(settings(|v| v.awaiting_total = 16_384).is_ok());
+    assert_eq!(
+        settings(|v| v.awaiting_total = 16_385),
+        out_of_range(OutboxValue::AwaitingTotal)
+    );
+    assert_eq!(
+        settings(|v| v.awaiting_total = 31),
+        out_of_range(OutboxValue::AwaitingTotal)
+    );
+    assert_eq!(
+        settings(|v| v.awaiting_total = 2 * v.awaiting_per_account - 1),
+        Err(OutboxSettingsError::Relation(
+            OutboxRelation::AwaitingPerAccountAboveHalfTotal
+        ))
+    );
+}
+
+#[test]
+fn the_reseal_wait_is_between_1_hour_and_7_days() {
+    assert!(settings(|v| v.reseal_wait = Duration::from_hours(1)).is_ok());
+    assert!(settings(|v| v.reseal_wait = Duration::from_hours(7 * 24)).is_ok());
+    assert_eq!(
+        settings(|v| v.reseal_wait = Duration::from_secs(3599)),
+        out_of_range(OutboxValue::ResealWait)
+    );
+    assert_eq!(
+        settings(|v| v.reseal_wait = Duration::from_secs(7 * 24 * 3600 + 1)),
+        out_of_range(OutboxValue::ResealWait)
+    );
+    assert_eq!(
+        settings(|v| v.reseal_wait = Duration::ZERO),
+        out_of_range(OutboxValue::ResealWait)
+    );
+}
+
+#[test]
+fn the_reseal_wait_has_no_relation_to_another_value() {
+    let widest_other = settings(|v| {
+        v.max_delay = Duration::from_hours(1);
+        v.reseal_wait = Duration::from_hours(1);
+        v.max_age = Duration::from_hours(1);
+    });
+    assert!(widest_other.is_ok());
+}
+
+#[test]
+fn the_longest_age_limit_is_inside_the_grace_of_a_retired_prekey() {
+    assert!(LONGEST_AGE <= RETIRED_STATIC_PREKEY_GRACE);
+    assert!(settings(|v| v.max_age = LONGEST_AGE).is_ok());
+    assert!(settings(|v| v.max_age = LONGEST_AGE + Duration::from_secs(1)).is_err());
 }

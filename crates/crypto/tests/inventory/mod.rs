@@ -11,8 +11,8 @@
 //! (ADR 0004 section 4 re-exports `pigeon_platform::clock::Clock`). The source
 //! is resolved through every `use` alias of the crate, private ones included,
 //! and through `self::`, `super::` and `crate::` (`scope`), so
-//! `use libsignal_protocol as lp; pub use self::lp::Timestamp;` is listed as a
-//! re-export of `libsignal_protocol::Timestamp` and refused. The line pins only
+//! `use libsignal as lp; pub use self::lp::Timestamp;` is listed as a
+//! re-export of `libsignal::Timestamp` and refused. The line pins only
 //! the name and where it comes from; the signature of a re-exported item is
 //! defined in the other crate, so `tests/it/public_surface.rs` binds it. Every path
 //! in a public signature is resolved the same way and may not reach libsignal;
@@ -47,6 +47,7 @@
 //! and a `#[cfg_attr(..)]` that switches anything but lint attributes. Items under `#[cfg(test)]` are not part of the
 //! shipped surface and are skipped.
 
+pub mod libsignal_crates;
 mod scope;
 mod text;
 mod walker;
@@ -54,6 +55,7 @@ mod walker;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use libsignal_crates::names_libsignal;
 use walker::Walker;
 
 /// Identifiers that must not appear in a public line: libsignal types.
@@ -132,14 +134,15 @@ pub fn parse_list(text: &str) -> Result<Vec<String>, String> {
     Ok(seen.into_iter().collect())
 }
 
-/// No public line may name a libsignal type or crate.
+/// No public line may name a libsignal type or crate (a crate of
+/// `tests/fixtures/libsignal_crates.txt`, or any name containing `libsignal`).
 ///
 /// # Errors
 ///
 /// The first offending line.
 pub fn check_no_libsignal_types(lines: &[String]) -> Result<(), String> {
     for line in lines {
-        if line.contains("libsignal") {
+        if names_libsignal(line) {
             return Err(format!("mentions libsignal: {line}"));
         }
         let hit = line

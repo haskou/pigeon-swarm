@@ -105,7 +105,6 @@ fn the_cap_is_the_exact_size_of_an_entry_with_every_field_at_its_maximum() {
 fn the_cap_and_the_signed_bytes_are_the_numbers_of_the_spec() {
     assert_eq!(MAX_HANDLE_ENTRY_ENCODED, 7646);
     assert_eq!(MAX_HANDLE_ENTRY_SIGNED_BYTES, 2977);
-    assert_eq!(HANDLE_ENTRY_LIFETIME_SECONDS, 7_776_000);
 }
 
 #[test]

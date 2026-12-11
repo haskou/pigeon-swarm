@@ -74,20 +74,16 @@ const READ_RANGE: &str =
 /// `LIKE` or a `substr` would scan the table.
 pub(super) const DELETE_NAME_RANGE: &str = "DELETE FROM records WHERE name >= ?1 AND name < ?2";
 
-/// The sum of the stored value lengths of a range, on the same bounds as
-/// [`READ_RANGE`]; `length()` of a blob is its byte count.
-pub(super) const SUM_VALUE_LENGTHS: &str =
-    "SELECT COALESCE(SUM(length(value)), 0) FROM records WHERE name >= ?1 AND name < ?2";
-
-/// The names under a prefix, in name order, as the range from the prefix to
-/// [`prefix_end`] on the primary key, like [`READ_RANGE`]; a `LIKE` or a
-/// `substr` would scan the table.
-pub(super) const NAMES_IN_PREFIX_RANGE: &str =
-    "SELECT name FROM records WHERE name >= ?1 AND name < ?2 ORDER BY name";
-
-/// Every name from a bound on, for a prefix with no end ([`prefix_end`] is
-/// `None`): the empty prefix.
-const NAMES_FROM: &str = "SELECT name FROM records WHERE name >= ?1 ORDER BY name";
+/// The walk of a range: every name from a lower bound on, in name order, with
+/// the stored length of its value (`length()` of a blob is its byte count and
+/// reads no content). One search on the primary key from the lower bound and
+/// no upper bound in the statement: the caller stops the walk in code at the
+/// first name outside its range. A bound in the statement (`name < ?2`) would
+/// compile to a comparison of the whole row at each step, and the records table
+/// keeps no rowid, so that comparison loads every overflow page of a large value
+/// the range crosses (ADR 0021 section 2.6.2). A `LIKE` or a `substr` would scan
+/// the table.
+const NAMES_FROM: &str = "SELECT name, length(value) FROM records WHERE name >= ?1 ORDER BY name";
 
 /// The first string after every string that starts with `prefix`: the prefix
 /// with its last character replaced by the next one (a trailing largest
@@ -232,24 +228,31 @@ impl RecordBackend for SqlCipherBackend {
 
     fn sum_value_lengths(&self, first: &str, end: &str) -> Result<u64, StoreError> {
         self.checked.run(|connection| {
-            let sum: i64 =
-                connection.query_row(SUM_VALUE_LENGTHS, [first, end], |row| row.get(0))?;
-            u64::try_from(sum).map_err(|_| StoreError::RecordSetAuthentication)
+            let mut sum = 0_u64;
+            walk_names(connection, first, |name, length| {
+                // Byte order of the text, as the `BINARY` collation of the key.
+                if name >= end {
+                    return Ok(Walk::Stop);
+                }
+                sum = sum
+                    .checked_add(length)
+                    .ok_or(StoreError::RecordSetAuthentication)?;
+                Ok(Walk::Continue)
+            })?;
+            Ok(sum)
         })
     }
 
     fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         self.checked.run(|connection| {
-            let names = match prefix_end(prefix) {
-                Some(end) => connection
-                    .prepare(NAMES_IN_PREFIX_RANGE)?
-                    .query_map([prefix, end.as_str()], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?,
-                None => connection
-                    .prepare(NAMES_FROM)?
-                    .query_map([prefix], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?,
-            };
+            let mut names = Vec::new();
+            walk_names(connection, prefix, |name, _length| {
+                if !name.starts_with(prefix) {
+                    return Ok(Walk::Stop);
+                }
+                names.push(name.to_owned());
+                Ok(Walk::Continue)
+            })?;
             Ok(names)
         })
     }
@@ -321,6 +324,34 @@ impl RecordBackend for SqlCipherBackend {
             }
         })
     }
+}
+
+/// What a visitor of [`walk_names`] asks for next.
+enum Walk {
+    Continue,
+    Stop,
+}
+
+/// Steps [`NAMES_FROM`] from `first` and gives `visit` each name and the length
+/// of its value, until `visit` answers [`Walk::Stop`]. A negative length is not
+/// a length the store wrote: [`StoreError::RecordSetAuthentication`].
+fn walk_names(
+    connection: &Connection,
+    first: &str,
+    mut visit: impl FnMut(&str, u64) -> Result<Walk, StoreError>,
+) -> Result<(), StoreError> {
+    let mut statement = connection.prepare(NAMES_FROM)?;
+    let mut rows = statement.query([first])?;
+    while let Some(row) = rows.next()? {
+        let name = row.get::<_, String>(0)?;
+        let length = u64::try_from(row.get::<_, i64>(1)?)
+            .map_err(|_| StoreError::RecordSetAuthentication)?;
+        match visit(&name, length)? {
+            Walk::Continue => {}
+            Walk::Stop => break,
+        }
+    }
+    Ok(())
 }
 
 /// A row as read: a sequence number that is not a `u64` or a tag of another

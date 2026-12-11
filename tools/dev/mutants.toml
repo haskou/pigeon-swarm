@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# cargo-mutants configuration of the group run (docs/dev.md, "Group-run mutants"). `just mutants` passes it to cargo-mutants with `--config tools/dev/mutants.toml`
+# cargo-mutants configuration of the gate run (docs/dev.md, "Group-run mutants"). `just mutants` passes it to cargo-mutants with `--config tools/dev/mutants.toml`
 # (the recipe never passes `--no-config`). It lives here and not in `.cargo/` because the clippy-cfg guard refuses every entry of a `.cargo` folder.
 # `tools/` is a gate path (.forgejo/gate-paths.txt): an exclusion shrinks what is proved, so a change of this file is reviewed like a change of the gate.
 #

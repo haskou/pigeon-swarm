@@ -4,8 +4,12 @@
 //! [`VerifiedHandleEntry`], so no bytes reach the table that did not pass both
 //! signatures; the removal of an account is the owner's act (the same helper as
 //! the removal of its `IdentityDoc`). No other function of this crate runs an
-//! `INSERT`, an `UPDATE` or a `DELETE` on the table
-//! (`write_path_tests::the_handle_table_has_one_write_function`).
+//! `INSERT`, an `UPDATE` or a `DELETE` on the table; review holds that. What
+//! the types hold: [`apply`] and [`HandleChange`] are `pub(super)`, so only the
+//! handle store calls them, and a put needs a [`VerifiedHandleEntry`]. A delete
+//! or a key change outside a removal or purge helper is refused by the delete
+//! guard triggers. The guard of the write path is a required method of
+//! `Publication`, and `write_path::publish` calls it before every store.
 //!
 //! A put is an upsert, never a delete and an insert: a replacement under the
 //! same key keeps its row. Expiry is applied here too, on a bounded number of

@@ -51,6 +51,10 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
     RUSTUP_AUTO_INSTALL=0 \
     RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
 
+# `clippy-driver` compiles the product (tools/dev/product-artifact-check.sh build): the
+# base image has no clippy. The component is the one of the pinned toolchain.
+RUN rustup component add clippy
+
 WORKDIR /build
 # Only what cargo needs; everything else is excluded by .dockerignore.
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
@@ -77,6 +81,8 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
 # features of pigeon-crypto and pigeon-platform into the binary. The checker
 # runs that build and fails the image build if any workspace crate was built
 # with `test-support` or a test-only name is in a built file (tools/dev/product-artifact-check.sh).
+# The same step compiles the workspace crates through `clippy-driver` with `-Dwarnings`; a plain
+# release build of the binary is a compile error.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-node-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-node-git \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-node \

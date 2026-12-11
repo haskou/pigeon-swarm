@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the wasm stage's checks.
+# Docker-free self-test of the wasm stage's checks. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/wasm/selftest.sh   (exit 0 = every check holds)
 #
 # Every assertion runs against the real checks and against planted-bug copies

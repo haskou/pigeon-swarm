@@ -16,6 +16,7 @@
 mod call;
 mod classes;
 mod command;
+mod contact_calls;
 mod delivery;
 mod error;
 mod history;
@@ -25,6 +26,7 @@ mod limits;
 mod linking;
 mod outbox;
 mod owner;
+mod paper_check_calls;
 mod payload;
 mod profile_calls;
 mod receivers;
@@ -34,6 +36,8 @@ mod shared;
 mod tests;
 mod trust_calls;
 mod typed_number;
+mod typed_seed;
+mod typed_text;
 mod username_calls;
 mod username_command;
 mod username_status;
@@ -55,9 +59,11 @@ pub use self::linking::{
     CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, LinkConfirmation,
     LinkedView, LinkingCodeText, LinkingCodeTextError, OfferId, OfferStarted,
 };
+pub use self::paper_check_calls::PaperSeedCheck;
 pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
 pub use self::receivers::ReceiverId;
-pub use self::typed_number::TypedSafetyNumber;
+pub use self::typed_number::{TypedSafetyNumber, TypedSafetyNumberError};
+pub use self::typed_seed::{TypedSeed, TypedSeedError};
 pub use self::username_status::UsernameStatus;
 use self::{
     call::{Back, Call, Taking},
@@ -78,6 +84,9 @@ use crate::{
     profile::{Profile, ProfileError},
 };
 pub use pigeon_core::handle_publication::PublicationState;
+pub use pigeon_core::history::retention::{
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
+};
 pub use pigeon_crypto::handle::index_key::HandleSuffix;
 
 /// The name of the owner thread: fixed, so no profile detail shows in a process listing.

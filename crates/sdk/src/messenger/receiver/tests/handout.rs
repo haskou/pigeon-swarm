@@ -28,7 +28,7 @@ use crate::{
     linking::InboxOutcome,
     messenger::receiver::{Opened, cursor::SourceCursor},
     own_recheck::OwnListLearner,
-    profile::{Profile, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, ReceiverDirectory},
 };
 
 /// Longer than any read of a double: a read that is still waiting then waits for ever.

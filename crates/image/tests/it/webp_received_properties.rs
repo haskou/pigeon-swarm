@@ -25,7 +25,7 @@ fn config() -> ProptestConfig {
     ProptestConfig {
         cases: 512,
         // A failing case is reported in the test output; nothing is written
-        // into the repository (handbook, toolchain notes).
+        // into the repository.
         failure_persistence: None,
         ..ProptestConfig::default()
     }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo cannot report which features a finished artifact was built with; no standard tool proves a shipped build carries no `test-support` code.
 # Proves that a product build carries no `test-support` code.
 #
 # Why: `pigeon-crypto` and `pigeon-platform` have a `test-support` feature that
@@ -51,8 +52,8 @@
 #           `crate::kdf_timing::<hook>(<plain arguments>);` and
 #           `crate::argon2_group::<hook>();` with no argument;
 #   build   [cargo build args...]            runs `cargo build --locked
-#           --message-format=json-render-diagnostics <args>` and then `check` on
-#           its log with the packages of PAC_REQUIRED (default
+#           --message-format=json-render-diagnostics <args>` through clippy-driver with
+#           `CLIPPY_ARGS=-Dwarnings` and then `check` on its log with the packages of PAC_REQUIRED (default
 #           `pigeon-crypto pigeon-platform`). The negative control passes
 #           `--all-targets` here and expects exit 1;
 #   notices write|check [root]               the third-party notices of `pigeon-node`
@@ -431,6 +432,7 @@ PAC_DOCKERFILE_RUN_PATTERNS=(
     # The build: the checker with `--release -p <package>`, then the copy out of
     # the cache-mounted target directory, joined by `&&` and nothing else.
     '^bash tools/dev/product-artifact-check\.sh build --release -p [a-z-]+ && install -D -m 0755 target/release/[a-z-]+ /out/[a-z-]+$'
+    '^rustup component add clippy$'
     '^install -d -m 0700 -o 65532 -g 65532 /out/[a-z]+$'
     '^apt-get update && apt-get install -y --no-install-recommends [a-z0-9 .+-]+ && rm -rf /var/lib/apt/lists/\*$'
 )
@@ -957,12 +959,16 @@ pac_sync_markers() {
     return "$status"
 }
 
-# pac_run_build [cargo build args...]: builds, then checks the log.
+# pac_run_build [cargo build args...]: builds through clippy-driver (every workspace unit is linted by the
+# compiler that builds it, so a `cfg(not(clippy))` split cannot ship), then checks the log. The wrapper and
+# `-Dwarnings` (no space: `-D warnings` is an unknown lint, clippy exits 0) are set here and nowhere else;
+# registry crates and the vendored `yamux` are built by plain `rustc`.
 pac_run_build() {
     local log status=0
     log=$(mktemp "${TMPDIR:-/tmp}/product-artifact-build.XXXXXX") || return 1
     # The JSON goes to the log, rendered diagnostics to stderr (visible, not hidden).
-    if ! cargo build --locked --message-format=json-render-diagnostics "$@" >"$log"; then
+    if ! RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-Dwarnings \
+        cargo build --locked --message-format=json-render-diagnostics "$@" >"$log"; then
         pac_say "FAIL: cargo build $* failed"
         rm -f "$log"
         return 1

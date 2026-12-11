@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! libsignal's prekey records, built from the key newtypes. The
 //! records keep the private key in a plain `Vec<u8>` that is not wiped on
-//! drop, so they are built at accept only and nowhere else in the crate.
+//! drop, so they are built by the prekey stores of the adapter at accept only
+//! and never leave the adapter.
 
 use libsignal_protocol::{
-    GenericSignedPreKey as _, KeyPair, KyberPreKeyId, KyberPreKeyRecord, PreKeyId, PreKeyRecord,
-    SignedPreKeyId, SignedPreKeyRecord, Timestamp, kem,
+    GenericSignedPreKey as _, KeyPair, KyberPreKeyRecord, PreKeyRecord, SignedPreKeyRecord, kem,
 };
 
+use super::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
 use super::{CurvePrivateKey, CurvePublicKey, KemPublicKey, KemSecretKey, SIGNATURE_LEN};
 use crate::error::{CryptoError, internal};
 
@@ -16,12 +17,15 @@ use crate::error::{CryptoError, internal};
 /// # Errors
 ///
 /// [`CryptoError::Internal`] if libsignal refuses a key.
-pub(crate) fn pre_key_record(
-    id: PreKeyId,
+pub(super) fn pre_key_record(
+    id: OneTimePrekeyId,
     public: &CurvePublicKey,
     private: &CurvePrivateKey,
 ) -> Result<PreKeyRecord, CryptoError> {
-    Ok(PreKeyRecord::new(id, &curve_pair(public, private)?))
+    Ok(PreKeyRecord::new(
+        id.to_libsignal(),
+        &curve_pair(public, private)?,
+    ))
 }
 
 /// The signed prekey record for `id`, created at `created`, with the identity
@@ -30,16 +34,16 @@ pub(crate) fn pre_key_record(
 /// # Errors
 ///
 /// [`CryptoError::Internal`] if libsignal refuses a key.
-pub(crate) fn signed_pre_key_record(
-    id: SignedPreKeyId,
-    created: Timestamp,
+pub(super) fn signed_pre_key_record(
+    id: SignedPrekeyId,
+    created: PrekeyTimestamp,
     public: &CurvePublicKey,
     private: &CurvePrivateKey,
     signature: &[u8; SIGNATURE_LEN],
 ) -> Result<SignedPreKeyRecord, CryptoError> {
     Ok(SignedPreKeyRecord::new(
-        id,
-        created,
+        id.to_libsignal(),
+        created.to_libsignal(),
         &curve_pair(public, private)?,
         signature,
     ))
@@ -51,16 +55,21 @@ pub(crate) fn signed_pre_key_record(
 /// # Errors
 ///
 /// [`CryptoError::Internal`] if libsignal refuses a key.
-pub(crate) fn kyber_pre_key_record(
-    id: KyberPreKeyId,
-    created: Timestamp,
+pub(super) fn kyber_pre_key_record(
+    id: KyberPrekeyId,
+    created: PrekeyTimestamp,
     public: &KemPublicKey,
     secret: &KemSecretKey,
     signature: &[u8; SIGNATURE_LEN],
 ) -> Result<KyberPreKeyRecord, CryptoError> {
     let pair = kem::KeyPair::from_public_and_private(public.as_bytes(), secret.expose())
         .map_err(internal)?;
-    Ok(KyberPreKeyRecord::new(id, created, &pair, signature))
+    Ok(KyberPreKeyRecord::new(
+        id.to_libsignal(),
+        created.to_libsignal(),
+        &pair,
+        signature,
+    ))
 }
 
 /// libsignal's pair of two halves, which `from_public_and_private` pairs with

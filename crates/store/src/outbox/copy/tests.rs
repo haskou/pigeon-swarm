@@ -13,6 +13,9 @@ fn mailbox_copy() -> QueuedCopy {
         Route::Mailbox {
             network: vec![0xAB, 0xCD],
         },
+        Attempt::First {
+            history_index: 0x0B0C_0D0E_0F10_1112,
+        },
         vec![9, 8, 7],
     )
     .unwrap()
@@ -25,31 +28,57 @@ fn intro_copy() -> QueuedCopy {
         Route::Intro {
             custodian: vec![0xC0, 0xC1],
         },
+        Attempt::Control,
         vec![1],
     )
     .unwrap()
 }
 
+/// Where the attempt byte of a stored mailbox or intro copy with a two-byte
+/// route is: format, id, sequence, time, route byte, length, two bytes.
+const ATTEMPT_AT: usize = 1 + 16 + 8 + 8 + 1 + 1 + 2;
+
+/// Where the four-byte blob length of such a copy is.
+const BLOB_LENGTH_AT: usize = ATTEMPT_AT + 1 + 8;
+
 #[test]
-fn a_mailbox_copy_carries_its_network_behind_a_one_byte_length_in_format_one() {
-    let mut expected = vec![1];
+fn a_mailbox_copy_carries_its_network_its_attempt_and_its_history_index_in_format_two() {
+    let mut expected = vec![2];
     expected.extend_from_slice(&ID);
     expected.extend_from_slice(&[0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8]);
     expected.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
     expected.extend_from_slice(&[0x01, 2, 0xAB, 0xCD]);
+    expected.push(0x01);
+    expected.extend_from_slice(&[0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12]);
     expected.extend_from_slice(&[0, 0, 0, 3, 9, 8, 7]);
     assert_eq!(mailbox_copy().encode_at(0xA1A2_A3A4_A5A6_A7A8), expected);
 }
 
 #[test]
-fn an_intro_copy_carries_its_custodian_behind_a_one_byte_length() {
-    let mut expected = vec![1];
+fn an_intro_control_copy_carries_its_custodian_and_the_control_attempt_with_index_zero() {
+    let mut expected = vec![2];
     expected.extend_from_slice(&ID);
     expected.extend_from_slice(&7_u64.to_be_bytes());
     expected.extend_from_slice(&5_u64.to_be_bytes());
     expected.extend_from_slice(&[0x02, 2, 0xC0, 0xC1]);
+    expected.push(0x00);
+    expected.extend_from_slice(&[0; 8]);
     expected.extend_from_slice(&[0, 0, 0, 1, 1]);
     assert_eq!(intro_copy().encode_at(7), expected);
+}
+
+#[test]
+fn a_reseal_copy_reads_back_with_its_attempt_and_history_index() {
+    let copy = QueuedCopy::new(
+        MessageId::from_bytes(ID),
+        1,
+        Route::Mailbox { network: vec![1] },
+        Attempt::Reseal { history_index: 42 },
+        vec![1],
+    )
+    .unwrap();
+    let read = QueuedCopy::decode(&copy.encode_at(0)).expect("reads");
+    assert_eq!(read.attempt(), Attempt::Reseal { history_index: 42 });
 }
 
 #[test]
@@ -84,6 +113,12 @@ fn the_accessors_give_back_what_the_copy_was_made_with_and_what_was_read() {
                 }
         );
         assert_eq!(copy.blob(), [9, 8, 7]);
+        assert_eq!(
+            copy.attempt(),
+            Attempt::First {
+                history_index: 0x0B0C_0D0E_0F10_1112
+            }
+        );
     }
     let intro = intro_copy();
     assert_eq!(intro.enqueued_at(), 5);
@@ -104,6 +139,9 @@ fn the_largest_copy_is_stored_and_read_at_the_value_limit() {
         Route::Intro {
             custodian: vec![7; MAX_NODE_PEER_ID_BYTES],
         },
+        Attempt::Reseal {
+            history_index: u64::MAX,
+        },
         vec![0; MAX_BLOB_BYTES],
     )
     .unwrap();
@@ -118,7 +156,7 @@ fn the_largest_copy_is_stored_and_read_at_the_value_limit() {
 #[test]
 fn a_copy_that_no_reader_would_accept_is_not_made() {
     let invalid = |route, blob| {
-        QueuedCopy::new(MessageId::from_bytes(ID), 1, route, blob).err()
+        QueuedCopy::new(MessageId::from_bytes(ID), 1, route, Attempt::Control, blob).err()
             == Some(OutboxError::CopyInvalid.into())
     };
     let mailbox = |network| Route::Mailbox { network };
@@ -144,9 +182,19 @@ fn a_copy_that_no_reader_would_accept_is_not_made() {
 fn every_malformed_form_reads_as_no_copy() {
     let good = mailbox_copy().encode_at(0);
     let mut forms: Vec<(&str, Vec<u8>)> = vec![("empty", Vec::new())];
-    let mut bad_format = good.clone();
-    bad_format[0] = 2;
-    forms.push(("another format byte", bad_format));
+    for format in [0_u8, 1, 3] {
+        let mut bad_format = good.clone();
+        bad_format[0] = format;
+        forms.push(("another format byte, the first format included", bad_format));
+    }
+    for byte in [0x03_u8, 0xFF] {
+        let mut bad_attempt = good.clone();
+        bad_attempt[ATTEMPT_AT] = byte;
+        forms.push(("an unknown attempt byte", bad_attempt));
+    }
+    let mut indexed_control = intro_copy().encode_at(0);
+    indexed_control[ATTEMPT_AT + 8] = 1;
+    forms.push(("a control copy with a history index", indexed_control));
     let mut trailing = good.clone();
     trailing.push(0);
     forms.push(("a trailing byte", trailing));
@@ -166,15 +214,14 @@ fn every_malformed_form_reads_as_no_copy() {
     intro_without_custodian.drain(1 + 16 + 16 + 2..1 + 16 + 16 + 4);
     forms.push(("an intro route with no custodian", intro_without_custodian));
     let mut short_blob = good.clone();
-    short_blob[1 + 16 + 16 + 2 + 2 + 3] = 2;
+    short_blob[BLOB_LENGTH_AT + 3] = 2;
     forms.push(("a blob length below the bytes left", short_blob));
     let mut zero_blob = good.clone();
-    zero_blob.truncate(1 + 16 + 16 + 2 + 2);
+    zero_blob.truncate(BLOB_LENGTH_AT);
     zero_blob.extend_from_slice(&[0, 0, 0, 0]);
     forms.push(("an empty blob", zero_blob));
     let mut huge_blob = good;
-    huge_blob[1 + 16 + 16 + 2 + 2..1 + 16 + 16 + 2 + 2 + 4]
-        .copy_from_slice(&u32::MAX.to_be_bytes());
+    huge_blob[BLOB_LENGTH_AT..BLOB_LENGTH_AT + 4].copy_from_slice(&u32::MAX.to_be_bytes());
     forms.push(("a blob length past the limit", huge_blob));
     for (what, value) in forms {
         assert!(QueuedCopy::decode(&value).is_none(), "{what}");

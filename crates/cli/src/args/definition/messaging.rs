@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The builders of the messaging commands: `send`, `resend` and `receive`.
+//! The builders of the messaging commands: `send`, `resend` and `receive`, and of the two that
+//! bound what they keep, `delete-history` and `history-retention`.
 
-use clap::{Arg, ArgAction, Command, value_parser};
+use clap::{Arg, ArgAction, ArgGroup, Command, value_parser};
+use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionSetting};
 
-use super::{id, node_list, path_arg, single_network_id, with_profile};
+use super::{id, node_list, path_arg, single_network_id, with_held_contact_card, with_profile};
 
 pub(super) fn send() -> Command {
     with_profile(Command::new("send"))
@@ -126,4 +128,70 @@ pub(super) fn receive() -> Command {
                  message from another sender, or whose sender is not confirmed, fails with \
                  nothing on standard output",
         ))
+}
+
+/// `delete-history`: the whole local conversation with a held contact, by its card.
+pub(super) fn delete_history() -> Command {
+    with_held_contact_card(Command::new("delete-history"), id::TO, "to", "TO")
+        .about(
+            "Delete the whole local chat history with a contact: its messages and the queued \
+             copies that carry their texts",
+        )
+        .long_about(
+            "Delete the whole local chat history with a contact: its messages and the queued \
+             copies that carry their texts.\n\n\
+             The contact is the one the profile holds for the account of `--to`; no node is \
+             asked and nothing is sent. The contact and its trust state stay. Standard input is \
+             the password line (unless `--password-file` supplies it). It cannot be undone.",
+        )
+}
+
+/// `history-retention`: keep the newest rows of every conversation, or keep them all.
+pub(super) fn history_retention() -> Command {
+    with_profile(Command::new("history-retention"))
+        .about(
+            "Keep only the newest rows of every conversation (`--keep`), or keep them all again \
+             (`--off`)",
+        )
+        .long_about(
+            "Keep only the newest rows of every conversation (`--keep`), or keep them all again \
+             (`--off`).\n\n\
+             The older rows are deleted when the setting is stored and again while `receive` \
+             runs (after its first round, then once a day); a conversation with a queued copy is \
+             left alone until the copy is settled. It frees room only in a conversation that \
+             holds more rows than the count. No node is asked.",
+        )
+        .group(
+            ArgGroup::new("RetentionArgs")
+                .args([id::KEEP, id::OFF])
+                .required(true)
+                .multiple(false),
+        )
+        .arg(
+            Arg::new(id::KEEP)
+                .long("keep")
+                .value_name("ROWS")
+                .help(format!(
+                    "Rows of each conversation to keep, from {MIN_RETENTION_ROWS} to \
+                     {MAX_RETENTION_ROWS}"
+                ))
+                .value_parser(keep_rows),
+        )
+        .arg(
+            Arg::new(id::OFF)
+                .long("off")
+                .help("Keep every row again; rows already deleted do not come back")
+                .action(ArgAction::SetTrue),
+        )
+}
+
+/// Why a `--keep` value is refused. Carries no value.
+#[derive(Debug, thiserror::Error)]
+#[error("must be a whole number from {MIN_RETENTION_ROWS} to {MAX_RETENTION_ROWS}")]
+struct KeepRowsError;
+
+/// Reads the count of `--keep`: a whole number in the range the SDK accepts, never clamped.
+fn keep_rows(text: &str) -> Result<RetentionSetting, KeepRowsError> {
+    let rows = text.parse::<u32>().map_err(|_| KeepRowsError)?;
+    RetentionSetting::new(rows).map_err(|_| KeepRowsError)
 }

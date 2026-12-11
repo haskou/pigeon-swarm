@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile: every stage of the group run gets its nextest
-# test threads from the one table tools/dev/nextest-threads.conf (one default value and the daemon value), prints the value and records it.
+# Docker-free self-test of tools/dev/nextest-threads.sh and of its wiring in the justfile: every stage of the gate run gets its nextest
+# test threads from the one table tools/dev/nextest-threads.conf (one default value and the daemon value), prints the value and records it. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/nextest-threads-selftest.sh   (needs bash, python3 and grep)
 #
 # Part 1, the classes (one case each; the table is the real one or a fixture):
 #   th1  `default` gives the default row, `daemon` the daemon row, `check` prints nothing
 #   th2  no environment variable changes the value (NEXTEST_TEST_THREADS=4 outside)
-#   th3  the real table holds exactly the default 8 and the daemon 1
+#   th3  the real table holds exactly the default 16 and the daemon 1
 #   th4  every fault of the table or of the call is refused with exit 2 and a message (a dropped value, a repeated row, a value outside
 #        the grammar, an unknown word such as the old `other` and `crate` rows, a bad mode, an old package argument)
 # Part 2, the negative controls: each rule is broken in a copy of the script (a planted bug) and the case that holds it must turn red.
@@ -73,7 +73,7 @@ cases() {
     # th2: the outside variable is not read.
     run env_ignored "$script"
     # th3: the real table.
-    run want "$script" "$real_table" 8 default
+    run want "$script" "$real_table" 16 default
     run want "$script" "$real_table" 1 daemon
     run want "$script" "$real_table" "" check
     run real_table_is_default_and_daemon
@@ -115,7 +115,7 @@ env_ignored() { # th2
 real_table_is_default_and_daemon() { # th3: the real table has these two rows and no other
     local got
     got=$(grep -vE '^(#.*)?$' "$real_table" | LC_ALL=C sort | tr '\n' ';')
-    [[ $got == "daemon 1;default 8;" ]] || { echo "th3: the table holds '$got', want 'daemon 1;default 8;'"; return 1; }
+    [[ $got == "daemon 1;default 16;" ]] || { echo "th3: the table holds '$got', want 'daemon 1;default 16;'"; return 1; }
 }
 
 # --- part 1: the real script ---
@@ -178,7 +178,7 @@ wiring_problems() {
     done
     # The table is the one place of a thread number.
     ! grep -nE 'NEXTEST_TEST_THREADS=[0-9]|--test-threads[ =][0-9]|threads=[0-9]' <<<"$live" || echo "a live line holds a thread number: the table tools/dev/nextest-threads.conf is the one place"
-    # No outside value: no `env -i` kept list names the variable, and there are three such lists (ci, _card-tier, group run).
+    # No outside value: no `env -i` kept list names the variable, and there are three such lists (ci, _card-tier, gate run).
     kept_lines=$(grep -E 'for name in PATH HOME ' <<<"$live" || true)
     [[ $(grep -c . <<<"$kept_lines" || true) -eq 3 ]] || echo "the justfile must hold exactly three env -i kept lists"
     ! grep -qF NEXTEST_TEST_THREADS <<<"$kept_lines" || echo "a kept list names NEXTEST_TEST_THREADS: an outside value would reach the stages"

@@ -1,0 +1,11 @@
+error[E0451]: fields `victim`, `head` and `count` of struct `EvictionToken` are private
+  --> tests/request_eviction_ui/fail/store_cannot_make_an_eviction_token.rs:9:9
+   |
+ 8 |     let token = EvictionToken {
+   |                 ------------- in this type
+ 9 |         victim: [0; 32],
+   |         ^^^^^^ private field
+10 |         head: Vec::new(),
+   |         ^^^^ private field
+11 |         count: 0,
+   |         ^^^^^ private field

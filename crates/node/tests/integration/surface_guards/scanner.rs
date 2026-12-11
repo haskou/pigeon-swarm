@@ -9,7 +9,7 @@
 //! name inside a macro body, a pattern, a generic argument or an attribute is a
 //! token like any other, so it always counts. Every `syn::Item` variant is
 //! handled or refused with an error; there is no arm that passes an unknown
-//! item silently (handbook: guards and source rules).
+//! item silently.
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::ToTokens;

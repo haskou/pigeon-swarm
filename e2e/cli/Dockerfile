@@ -33,6 +33,10 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
     RUSTUP_AUTO_INSTALL=0 \
     RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
 
+# `clippy-driver` compiles the product (tools/dev/product-artifact-check.sh build): the
+# base image has no clippy. The component is the one of the pinned toolchain.
+RUN rustup component add clippy
+
 WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -51,7 +55,7 @@ COPY tools/dev/product-artifact-check.sh ./tools/dev/product-artifact-check.sh
 # the sources layer changes. The build is
 # `cargo build --locked --release -p pigeon-cli` run by the checker, which fails
 # the image build if a `test-support` feature reached it (same step as
-# the node image).
+# the node image), through `clippy-driver` like the node image.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-cli-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-cli-git \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli \

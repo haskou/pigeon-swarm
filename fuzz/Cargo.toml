@@ -49,6 +49,9 @@ pigeon-store = { path = "../crates/store" }
 # The request-response codec trait of the two stream codecs of `pigeon-net`, and its in-memory stream;
 # the features unify with the product set `pigeon-net` names (root `Cargo.toml`).
 libp2p = { version = "=0.57.1", default-features = false, features = ["request-response"] }
+# The vendored `yamux` the node links (the patch below), driven directly by the `yamux_frames`
+# target: the exact version of the product lock.
+yamux = "=0.14.1"
 # The protobuf runtime of `pigeon-proto`, for the seeds built from its public `wire` types.
 prost = "0.14.4"
 # The wiped buffer the in-memory sessions table of the `opened_payload` target keeps its records in,
@@ -170,6 +173,15 @@ bench = false
 [[bin]]
 name = "opened_payload"
 path = "fuzz_targets/opened_payload.rs"
+test = false
+doc = false
+bench = false
+
+# The frame decoder of the vendored `yamux` under the configuration of a node connection
+# (docs/security/fuzzing.md, "Decoder targets", family F12).
+[[bin]]
+name = "yamux_frames"
+path = "fuzz_targets/yamux_frames.rs"
 test = false
 doc = false
 bench = false

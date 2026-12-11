@@ -26,6 +26,8 @@ esac
 . "$HERE/checks.sh"
 # shellcheck source=canary.sh
 . "$HERE/canary.sh"
+# shellcheck source=stale.sh
+. "$HERE/stale.sh"
 if [ "$CONTROL" = 1 ]; then
   # shellcheck source=checks-buggy.sh
   . "$HERE/checks-buggy.sh" || { echo "selftest: cannot load checks-buggy.sh" >&2; exit 2; }
@@ -61,6 +63,13 @@ expect_fail() {
 }
 nl='
 '
+# expect_rc <name> <exit code> <cmd...>: exactly that exit code (expect_fail takes any non-zero).
+expect_rc() {
+  er_n=$1; er_want=$2; shift 2
+  er_got=0
+  "$@" || er_got=$?
+  if [ "$er_got" -eq "$er_want" ]; then PASSED=$((PASSED + 1)); else bad "$er_n: exit $er_got, expected $er_want"; fi
+}
 
 grp user
 expect_ok   "user 65532:65532" ck_user_ok "65532:65532"
@@ -841,6 +850,74 @@ for f in "$HERE"/../flows/*/*.sh; do
 done
 if [ "$flow_scripts" -lt 9 ]; then bad "andor scan: only $flow_scripts flow scripts found, expected at least 9"; fi
 
+# stale_sweep: what a killed run left is removed by the harness's own project
+# label and name prefixes, and nothing else. `docker` is a function that records
+# every call and answers each list from canned ids; a list WITHOUT --filter
+# answers FOREIGN (another process's resource), which must never be removed.
+STALE_CALLS="$CAN_TMP/stale-calls"
+# shellcheck disable=SC2329 # called by stale_sweep
+log() { echo "$*" >>"$CAN_TMP/stale-log"; }
+# shellcheck disable=SC2329 # called by stale_sweep
+docker() {
+  echo "$*" >>"$STALE_CALLS"
+  if [ "${STALE_FAIL:-0}" = 1 ]; then return 1; fi
+  case "$*" in
+    "ps -a --format"*|"volume ls --format"*|"network ls --format"*)
+      case "$*" in
+        *"--filter label="*) echo "${STALE_BY_LABEL:-}" ;;
+        *"--filter name=^"*) echo "${STALE_BY_NAME:-}" ;;
+        *) echo FOREIGN ;;
+      esac ;;
+  esac
+  return 0
+}
+# shellcheck disable=SC2329 # run through expect_ok
+stale_run() { : >"$STALE_CALLS"; stale_sweep "$@"; }
+# shellcheck disable=SC2329 # run through expect_ok
+stale_std() { stale_run pigeon-e2e pigeon-e2e pigeon-f01 pigeon-skeleton; }
+# shellcheck disable=SC2329 # run through expect_ok
+stale_called() { grep -q -x -F -- "$1" "$STALE_CALLS"; }
+stale_line() { grep -n -F -- "$1" "$STALE_CALLS" | head -n 1 | cut -d: -f1; }
+stale_count() { grep -c -F -- "$1" "$STALE_CALLS" || true; }
+grp stale_sweep
+# nothing of ours exists: lists only, no removal
+STALE_BY_LABEL="" STALE_BY_NAME=""
+expect_ok   "stale: nothing to remove succeeds"            stale_std
+expect_ok   "stale: nothing to remove removes nothing"     test "$(grep -c -E '^(rm|volume rm|network rm)' "$STALE_CALLS" || true)" = 0
+# every list carries the project label or a name prefix, one call each
+expect_ok   "stale: containers listed by project label"    stale_called "ps -a --format {{.Names}} --filter label=com.docker.compose.project=pigeon-e2e"
+expect_ok   "stale: containers listed by name prefix"      stale_called "ps -a --format {{.Names}} --filter name=^pigeon-skeleton-"
+expect_ok   "stale: volumes listed by name prefix"         stale_called "volume ls --format {{.Name}} --filter name=^pigeon-f01-"
+expect_ok   "stale: networks listed by project label"      stale_called "network ls --format {{.Name}} --filter label=com.docker.compose.project=pigeon-e2e"
+expect_ok   "stale: 3 lists x 4 filters, no unfiltered list" test "$(grep -c -E '^(ps -a|volume ls|network ls) --format [{.A-Za-z}]* --filter ' "$STALE_CALLS")" = 12
+# found by label and by name: removed once each, containers before networks
+STALE_BY_LABEL="c1 c2" STALE_BY_NAME="c2"
+expect_ok   "stale: matches are removed"                   stale_std
+expect_ok   "stale: a container listed twice is removed once" test "$(stale_count 'rm -f -v c1 c2')" = 1
+expect_ok   "stale: volumes are removed"                   stale_called "volume rm c1 c2"
+expect_ok   "stale: networks are removed"                  stale_called "network rm c1 c2"
+expect_ok   "stale: containers go before networks"         test "$(stale_line 'rm -f')" -lt "$(stale_line 'network rm')"
+expect_fail "stale: a foreign resource is never removed"   grep -q FOREIGN "$STALE_CALLS"
+expect_ok   "stale: removals are logged by name"           grep -q "removing containers: c1 c2" "$CAN_TMP/stale-log"
+# no project: only the prefixes
+expect_ok   "stale: no project, prefixes only"             stale_run - pigeon-f01
+expect_fail "stale: no project, no label filter"           grep -q "label=" "$STALE_CALLS"
+expect_ok   "stale: no project, no prefix, lists nothing"  stale_run -
+expect_ok   "stale: no filter, no docker call"             test ! -s "$STALE_CALLS"
+# a bad name is refused before docker is touched: it must not widen a filter
+for st_bad in "" pigeon- pigeon pigeon-A pigeon-a_b "pigeon-a b" "pigeon-a*" "pigeon-.*" "pigeon-a.b"; do
+  expect_rc   "stale: refuses prefix '$st_bad'"            2 stale_run pigeon-e2e "$st_bad"
+  expect_ok   "stale: refused prefix '$st_bad' touches no docker" test ! -s "$STALE_CALLS"
+done
+expect_rc   "stale: refuses a bad project"                 2 stale_run "pigeon-x y" pigeon-f01
+expect_rc   "stale: refuses - as a prefix"                 2 stale_run pigeon-e2e -
+# docker failing is an error, not a clean run, and removes nothing
+STALE_FAIL=1
+expect_rc   "stale: a failing docker exits 1"              1 stale_std
+STALE_FAIL=0
+unset STALE_BY_LABEL STALE_BY_NAME
+unset -f docker log
+
 # EXIT trap status: an unbound-variable abort must not exit 0.
 # trap_exit_status maps the trap's $? to the exit status. The end-to-end cases
 # run real scripts with `set -u` and an unbound variable under every shell
@@ -910,13 +987,6 @@ trap_want() {
     [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) echo "$tw_raw" ;;
     *) return 1 ;;
   esac
-}
-# expect_rc <name> <exit code> <cmd...>: exactly that exit code (expect_fail takes any non-zero).
-expect_rc() {
-  er_n=$1; er_want=$2; shift 2
-  er_got=0
-  "$@" || er_got=$?
-  if [ "$er_got" -eq "$er_want" ]; then PASSED=$((PASSED + 1)); else bad "$er_n: exit $er_got, expected $er_want"; fi
 }
 trap_files="$HERE/checks.sh"
 if [ "$CONTROL" = 1 ]; then trap_files="$HERE/checks.sh $HERE/checks-buggy.sh"; fi

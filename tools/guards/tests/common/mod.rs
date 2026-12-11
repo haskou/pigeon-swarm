@@ -2,8 +2,7 @@
 //! Helpers shared by the fixture-driven test files: the fixture list of a
 //! test is derived from the directory and compared with its expectations in
 //! both directions, so a fixture can neither be forgotten nor be listed
-//! without existing (handbook, "Fixture lists in tests are derived from the
-//! directory").
+//! without existing.
 
 use std::collections::BTreeSet;
 use std::path::Path;

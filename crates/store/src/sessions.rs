@@ -203,6 +203,44 @@ pub fn delete_key_rows_in(
     transaction.delete_name_range(&first, &end)
 }
 
+/// Removes every session row of every device of `account_id` inside `transaction`, and returns
+/// how many were there: a deleted contact keeps no ratchet state (ADR 0011 section 2.6.7, "The
+/// tombstone"). A range on the primary key over `session.v1.<account>.`, which holds no row of
+/// another account.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn delete_account_rows_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<usize, StoreError> {
+    let (first, end) = account_range(account_id);
+    transaction.delete_name_range(&first, &end)
+}
+
+/// The bytes of every session row of every device of `account_id`, as the backend sums the
+/// stored value lengths over the one range of `session.v1.<account>.`: what a stranger's
+/// session state costs the profile (ADR 0014 section 2.6.2). Nothing is read into memory.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn account_bytes_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<u64, StoreError> {
+    let (first, end) = account_range(account_id);
+    RawRecords::sum_value_lengths(transaction, &first, &end)
+}
+
+/// The names of the rows of `account_id` lie at or above the first name and below the end: the
+/// prefix `session.v1.<account>.` holds no row of another account.
+fn account_range(account_id: &AccountId) -> (String, String) {
+    let account_part = StoredAddressKey::account_part_of(account_id);
+    range_of_prefix(&format!("{NAME_PREFIX}{account_part}."))
+}
+
 /// Which accounts and which device keys hold at least one session row, read from
 /// the row names in one pass ([`held_session_keys`]). It is a view of names: no
 /// row value is read, and it names a contact's devices, so it has no `Debug`. The
@@ -259,3 +297,6 @@ impl HeldSessionKeys {
         self.keys.contains(prefix.as_str())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: no standard tool checks that every flow of e2e/flows.yaml has its e2e script and every script has a flow (a JSON schema cannot read the file tree).
 """Verifier for e2e/flows.yaml: every flow has its e2e test and every e2e test has a flow.
 
 Python 3.9+, standard library only. Rules and conventions are documented in the header

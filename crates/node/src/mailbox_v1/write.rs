@@ -28,9 +28,10 @@ use pigeon_proto::mailbox_v1::{ErrorCode, Put, Response};
 
 use super::{
     denied,
-    replay::{ConfirmHorizon, ConfirmState, ReplayWindow, node_time_ms},
+    replay::{ConfirmHorizon, ConfirmState, ReplayWindow},
 };
 use crate::{
+    millis::node_time_ms,
     registry::MailboxRegistry,
     store::{MailboxStore, ProvenBlob, PutOutcome, PutRules, StoreError},
 };

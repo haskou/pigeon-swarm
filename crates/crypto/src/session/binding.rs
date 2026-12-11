@@ -16,27 +16,24 @@
 
 use std::fmt;
 
-use libsignal_protocol::{
-    CiphertextMessage, InMemSessionStore, SessionRecord, SessionStore, SessionUsabilityRequirements,
-};
 use pigeon_proto::session_binding::{
     BASE_KEY_BYTES, SESSION_BINDING_SIGNED_BYTES, SessionBindingFields,
     session_binding_signed_bytes,
 };
 use thiserror::Error;
-use zeroize::Zeroizing;
 
+use super::addressing::GuardedSessions;
 use super::{MAX_PLAINTEXT_BYTES, Session};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
-use crate::error::{CryptoError, internal, map_protocol_error};
+use crate::error::{CryptoError, internal};
 use crate::framing;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
-use crate::keys::{CurvePublicKey, message as key_message, signature_scalar_is_canonical};
-use crate::random::AbortingRng;
-use crate::ready::run_ready;
+use crate::keys::session_cipher;
+use crate::keys::session_record::{NOT_STALE, SenderChain, SignalSessionRecord};
+use crate::keys::{CurvePublicKey, signature_scalar_is_canonical};
 
 /// Why a session binding was not made or was refused (ADR 0011 section 2.6,
 /// "Failure modes"). Carries no key, signature or plaintext.
@@ -274,12 +271,10 @@ impl Session {
         let record = self.current_record()?;
         // I1: libsignal sets the pending Kyber ciphertext when it starts the
         // state and clears it when the state decrypts a reply.
-        if record.get_kyber_ciphertext().map_err(internal)?.is_none() {
+        if !record.has_pending_kyber_ciphertext()? {
             return Err(BindingError::NotSessionStarting);
         }
-        let usable = record
-            .has_usable_sender_chain(self.clock.now(), SessionUsabilityRequirements::NotStale)
-            .map_err(internal)?;
+        let usable = record.usable_sender_chain(self.clock.now(), NOT_STALE)?;
         if !usable {
             return Err(BindingError::StaleStart);
         }
@@ -292,8 +287,10 @@ impl Session {
         }
         // The record's own base key is canonical when libsignal generated it;
         // the same check as V2 (ADR 0001 section 2.9) guards the signed value.
-        let base_key = CurvePublicKey::from_serialized(record.alice_base_key().map_err(internal)?)
+        let base_key = record
+            .alice_base_key()
             .map_err(internal)?
+            .ok_or(CryptoError::Internal)?
             .serialize();
         let bytes = statement(&Parties {
             initiator_account: &initiation.own_account,
@@ -313,9 +310,9 @@ impl Session {
     }
 
     /// The stored record for the remote device, if any.
-    fn current_record(&self) -> Result<SessionRecord, BindingError> {
-        run_ready(self.sessions.load_session(&self.remote))?
-            .map_err(internal)?
+    fn current_record(&self) -> Result<SignalSessionRecord, BindingError> {
+        self.sessions
+            .load_record(&self.remote)?
             .ok_or(BindingError::NotSessionStarting)
     }
 }
@@ -349,39 +346,34 @@ impl PendingBinding<'_> {
             return Err(CryptoError::MessageTooLarge.into());
         }
         let session = self.session;
-        let mut copy = InMemSessionStore::new();
+        let mut copy = GuardedSessions::new();
         let stored = session.current_record()?;
-        let serialized = Zeroizing::new(stored.serialize().map_err(internal)?);
-        let duplicate = SessionRecord::deserialize(&serialized).map_err(internal)?;
-        run_ready(copy.store_session(&session.remote, &duplicate))?.map_err(internal)?;
+        let duplicate =
+            SignalSessionRecord::from_serialized(&stored.serialize()?).map_err(internal)?;
+        copy.store_record(&session.remote, &duplicate)?;
         let now = session.clock.now();
-        let mut rng = AbortingRng;
         // The record is a copy, the identity store is the session's own:
-        // `message_encrypt` calls `save_identity` on it with the key already
+        // libsignal's encrypt calls `save_identity` on it with the key already
         // pinned for this remote, which changes nothing, also when the base-key
         // check below refuses the message.
-        let message = run_ready(libsignal_protocol::message_encrypt(
+        let message = session_cipher::encrypt(
             plaintext,
             &session.remote,
             &session.local,
             &mut copy,
             &mut session.identity,
             now,
-            &mut rng,
-        ))?
-        .map_err(|error| map_protocol_error(&error))?;
-        let names_signed_base_key = matches!(
-            &message,
-            CiphertextMessage::PreKeySignalMessage(prekey)
-                if key_message::base_key(prekey).is_ok_and(|key| key.serialize() == self.base_key)
-        );
+        )?;
+        let names_signed_base_key = message
+            .session_starting_base_key()
+            .is_some_and(|key| key.is_ok_and(|key| key.serialize() == self.base_key));
         if !names_signed_base_key {
             return Err(BindingError::BaseKeyMismatch);
         }
-        let sealed = run_ready(copy.load_session(&session.remote))?
-            .map_err(internal)?
+        let sealed = copy
+            .load_record(&session.remote)?
             .ok_or(CryptoError::Internal)?;
-        run_ready(session.sessions.store_session(&session.remote, &sealed))?.map_err(internal)?;
+        session.sessions.store_record(&session.remote, &sealed)?;
         Ok(framing::frame(&message)?)
     }
 }

@@ -86,7 +86,7 @@ async fn a_rename_keeps_the_verified_state_and_withdraws_the_old_name() {
     );
     let digits = of_alice.safety_number().digits().to_owned();
     bob.handle
-        .verify_contact(&alice.id, TypedSafetyNumber::new(&digits))
+        .verify_contact(&alice.id, TypedSafetyNumber::new(&digits).unwrap())
         .await
         .unwrap();
     bob.handle.add_contact(&carol.card).await.unwrap();

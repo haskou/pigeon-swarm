@@ -73,6 +73,18 @@ fn account_id_v2_matches_the_python_oracle() {
     }
 }
 
+/// `Seed::account_id` is the one derivation of an account from a seed: it gives
+/// the oracle's account for each vector seed, and three seeds give three accounts.
+#[test]
+fn seed_account_id_matches_the_python_oracle() {
+    let accounts: Vec<String> = vector_seeds()
+        .iter()
+        .map(|seed| hex(seed.account_id().expect("account").as_bytes()))
+        .collect();
+    let expected: Vec<&str> = VECTORS.iter().map(|(_, account_id)| *account_id).collect();
+    assert_eq!(accounts, expected);
+}
+
 /// Only the classical half differs: the identity key must be in the input.
 #[test]
 fn accounts_with_the_same_pq_key_hash_and_different_classical_keys_differ() {

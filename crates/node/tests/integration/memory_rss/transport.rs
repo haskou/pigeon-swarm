@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pigeon_node::node::transport_stream_limit;
+use pigeon_net::transport::transport_stream_limit;
 use pigeon_platform::data_dir::private_tempdir;
 use tokio::{sync::mpsc, task::JoinSet};
 

@@ -252,6 +252,24 @@ impl<'a> CardNodes<'a> {
             intro: intro.unwrap_or(addresses),
         })
     }
+
+    /// The peer id bytes of the node a card address names: the custodian an
+    /// intro copy is bound to. `None` for an address that is not a canonical
+    /// node address ending in `/p2p/<peer id>`.
+    pub(crate) fn peer_id_bytes(address: &str) -> Option<Vec<u8>> {
+        crate::linking_code::check_node_address(address)
+            .ok()
+            .map(|(_address, peer)| peer.to_bytes())
+    }
+
+    /// The address, among the intro nodes of the card, of the node whose peer
+    /// id is `custodian`.
+    pub(crate) fn custodian_address(&self, custodian: &[u8]) -> Option<&'a str> {
+        self.intro
+            .iter()
+            .copied()
+            .find(|address| Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian))
+    }
 }
 
 #[cfg(test)]

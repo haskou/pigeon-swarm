@@ -9,15 +9,12 @@
 //! bundle, a verified linking target or a stored byte. The same visibility
 //! pattern holds the addressing form (`addressing.rs`).
 
-use libsignal_protocol::SessionStore;
-
 use super::Session;
 use super::peer::SessionPeer;
 use super::record::SessionRecordError;
 use crate::device_bundle::VerifiedDeviceBundle;
-use crate::error::{CryptoError, internal};
+use crate::error::{CryptoError, IdentityKeyError};
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
-use crate::ready::run_ready;
 
 /// The stored byte of [`SessionProvenance::BoundNotConfirmed`] (ADR 0011
 /// section 2.6, R2).
@@ -132,16 +129,16 @@ impl Session {
         if peer.address()? != self.remote {
             return Err(SessionRecordError::DeviceMismatch);
         }
-        let record = run_ready(self.sessions.load_session(&self.remote))
-            .map_err(SessionRecordError::Crypto)?
-            .map_err(internal)?
+        let record = self
+            .sessions
+            .load_record(&self.remote)?
             .ok_or(SessionRecordError::NoSessionState)?;
-        let identity = record
-            .remote_identity_key_bytes()
-            .map_err(|_| SessionRecordError::NoSessionState)?
-            .ok_or(SessionRecordError::NoSessionState)?;
-        if identity.as_slice() != peer.identity_key().serialize().as_slice() {
-            return Err(SessionRecordError::DeviceMismatch);
+        match record.remote_identity_key() {
+            Ok(Some(identity)) if identity == *peer.identity_key() => {}
+            Ok(Some(_)) | Err(IdentityKeyError::NotCanonical) => {
+                return Err(SessionRecordError::DeviceMismatch);
+            }
+            Ok(None) | Err(_) => return Err(SessionRecordError::NoSessionState),
         }
         self.provenance.0 = SessionProvenance::SendReady;
         Ok(())

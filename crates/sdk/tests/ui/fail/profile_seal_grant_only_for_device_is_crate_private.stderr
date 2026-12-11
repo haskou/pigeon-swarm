@@ -4,7 +4,7 @@ error[E0624]: method `seal_grant_only_for_device` is private
 6 |       let _ = Profile::seal_grant_only_for_device::<N>;
   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^ private method
   |
- ::: src/profile/devices/grants/send.rs
+ ::: src/profile/sessions/device_send/grant_only.rs
   |
   | /     pub(crate) async fn seal_grant_only_for_device<N: DirectoryNode>(
   | |         &self,

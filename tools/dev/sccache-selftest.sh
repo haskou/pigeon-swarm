@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the compiler-cache wiring.
-# Run: bash tools/dev/sccache-selftest.sh
+# Docker-free self-test of the compiler-cache wiring. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # A stub `docker` on PATH records every call; the real ./dev runs against it.
 # The assertions require:

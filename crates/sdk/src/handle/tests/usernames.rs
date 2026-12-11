@@ -49,7 +49,7 @@ const BOTH: IndexKeys = IndexKeys {
 };
 
 /// A scene whose handle reaches the username node.
-async fn scene() -> LinkScene {
+pub(super) async fn scene() -> LinkScene {
     let scene = LinkScene::ready().await;
     scene.script.serve_names();
     scene
@@ -100,7 +100,7 @@ fn plant_entry(script: &Script, peer: &Peer, text: &str) {
     script.names.plant(HandleIndexKind::Name, by_name, record);
 }
 
-fn bob() -> Peer {
+pub(super) fn bob() -> Peer {
     Peer::new(pigeon_crypto::mothers::provisioning_b())
 }
 
@@ -314,7 +314,7 @@ async fn a_removed_device_publishes_nothing_and_dials_no_node() {
 }
 
 /// The entry of Bob found by his handle, and the records the node serves for his account.
-async fn found_bob(scene: &LinkScene, serving: &Peer) -> AccountHandle {
+pub(super) async fn found_bob(scene: &LinkScene, serving: &Peer) -> AccountHandle {
     let bob = bob();
     plant_entry(&scene.script, &bob, "bobby");
     let served = serving.served(1);

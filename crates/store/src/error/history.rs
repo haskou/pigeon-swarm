@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The local chat history: its rows, its counter and its page reads.
+//! The local chat history: its rows, its counters, its bounds and its page reads.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
 //! carry no message text, account, record name or index.
 
+use pigeon_core::history::charge::Scope;
 use thiserror::Error;
 
 /// The local chat history.
@@ -18,6 +19,11 @@ pub enum HistoryError {
     /// or a text the store would not write was offered. Nothing was written.
     #[error("a chat history record is malformed")]
     HistoryMalformed,
+    /// A row would pass the bound of the conversation or of the profile, so
+    /// nothing was written; the scope says which bound. Nothing is deleted to
+    /// make room.
+    #[error("the chat history is full")]
+    HistoryFull(Scope),
     /// The cursor of a page read lies above the end of the conversation.
     #[error("the history cursor is above the end of the conversation")]
     CursorOutOfRange,

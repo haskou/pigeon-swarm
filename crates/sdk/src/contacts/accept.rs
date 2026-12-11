@@ -10,7 +10,9 @@
 //! the mark of an identity change ([`super::conflict`]), and what it proved
 //! leaves with the decision on every exit ([`Accepted`]).
 
-use pigeon_crypto::{account::AccountId, error::RecordError};
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError,
+};
 
 use super::{
     StoredContact,
@@ -62,6 +64,24 @@ pub(crate) struct Acceptance {
     /// the `DeviceList` of the same answer taught. The caller stores `contact`
     /// and then reports this error.
     pub(crate) refusal: Option<SdkError>,
+}
+
+impl Acceptance {
+    /// This acceptance with the revoked keys `deleted` of a deleted contact applied to its
+    /// contact (`StoredContact::with_deleted_revocations`).
+    ///
+    /// # Errors
+    ///
+    /// As `StoredContact::with_deleted_revocations`.
+    pub(crate) fn with_deleted_revocations(
+        self,
+        deleted: &[(DeviceId, DeviceAuthPublicKey)],
+    ) -> Result<Self, SdkError> {
+        Ok(Self {
+            contact: self.contact.with_deleted_revocations(deleted)?,
+            ..self
+        })
+    }
 }
 
 /// The decision of [`accept_from`] and the identity change the refused

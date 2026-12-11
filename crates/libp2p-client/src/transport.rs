@@ -18,10 +18,11 @@ use libp2p::{
     noise,
     request_response::{self, OutboundRequestId, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp,
 };
 
 use pigeon_crypto::clock::timeout;
+use pigeon_net::transport::TransportWindows;
 use pigeon_platform::timer::TokioTimer;
 
 use pigeon_sdk::error::TransportError;
@@ -167,19 +168,20 @@ fn settled_by<C: ClientCodec>(
 }
 
 /// Builds a swarm with a fresh identity that speaks one request-response
-/// protocol over TCP or QUIC.
+/// protocol over TCP or QUIC. Both transports take the windows of a client
+/// connection from `pigeon_net::transport` (ADR 0021 section 2.14, "The client
+/// connection"), so that a node cannot make the client hold more than four
+/// streams of 256 KiB, whichever transport it dials.
 fn build_swarm<C: ClientCodec>(
     protocol: StreamProtocol,
 ) -> Result<Swarm<request_response::Behaviour<C>>, TransportError> {
     let swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            noise::Config::new,
-            yamux::Config::default,
-        )
+        .with_tcp(tcp::Config::default(), noise::Config::new, || {
+            TransportWindows::CLIENT.yamux()
+        })
         .map_err(TransportError::build)?
-        .with_quic()
+        .with_quic_config(|config| TransportWindows::CLIENT.quic(config))
         .with_behaviour(|_| {
             request_response::Behaviour::new(
                 [(protocol, ProtocolSupport::Outbound)],

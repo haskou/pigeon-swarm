@@ -4,7 +4,7 @@
 # and its use in ./dev. Run: bash tools/dev/keylint-image-selftest.sh   (exit 0 = every check holds)
 #
 # A fake `docker` answers `image inspect` from a file. Every check also runs against a planted copy
-# of the selection that always says yes, and the control section requires the check to reject it.
+# of the selection that always says yes, and the control section requires the check to reject it. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)

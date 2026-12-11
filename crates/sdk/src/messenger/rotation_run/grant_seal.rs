@@ -130,7 +130,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 }
 
 /// Whether `error` says that the stored contact of a grantee can no longer be
-/// read: a record that no longer verifies, or one the store cannot decode. The
+/// read: a record that no longer verifies, one the store cannot decode, or one
+/// that stands beside a tombstone (the store refuses it at every load). The
 /// round passes such a grantee over and counts it (local damage must not hold
 /// the rotation of a mailbox); any other failure of the store stops the run.
 const fn is_unreadable_contact(error: &SdkError) -> bool {
@@ -138,7 +139,7 @@ const fn is_unreadable_contact(error: &SdkError) -> bool {
         error,
         SdkError::PeerRecord(_)
             | SdkError::Store(StoreCause(StoreError::Contact(
-                ContactError::ContactMalformed
+                ContactError::ContactMalformed | ContactError::ContactTombstoneMalformed
             )))
     )
 }
@@ -156,6 +157,9 @@ mod tests {
             SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)),
             SdkError::Store(StoreCause(StoreError::Contact(
                 ContactError::ContactMalformed,
+            ))),
+            SdkError::Store(StoreCause(StoreError::Contact(
+                ContactError::ContactTombstoneMalformed,
             ))),
         ];
         let others = [

@@ -157,7 +157,9 @@ impl MemoryDrafter {
             reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers"
         )]
         let made = draft_root_key(&password, seed, self.environment());
-        let (root_key, wrapped_root_key) = made.map_err(|_| DraftError)?;
+        // The draft's protection is not kept: the activation opens the
+        // profile through an unlock, whose token gives it.
+        let (root_key, wrapped_root_key, _protection) = made.map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =
             create_database_key(&root_key).map_err(|_| DraftError)?;
         // Hedged: the profile is unlocked here, so `HK` is in hand, and the

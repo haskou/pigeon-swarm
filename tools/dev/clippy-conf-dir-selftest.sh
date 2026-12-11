@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test checks for the clippy configuration directory variable.
+# Self-test checks for the clippy configuration directory variable. Why not a standard tool: plain bash with planted-bug
+# copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # Run by `just ci-selftest` (see below). It is the only
 # file under tools/ that may spell the variable: the guard (tools/guards,

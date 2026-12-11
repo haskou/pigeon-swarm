@@ -8,7 +8,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod bound;
 mod deletion;
 mod paging;
+mod retention;
 mod support;
 mod unlock;

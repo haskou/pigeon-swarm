@@ -7,15 +7,39 @@
 //! `::` follows it (a lint or tool path: `allow(clippy::x)`, `#[clippy::msrv = ".."]`). The lexer
 //! reports `r#clippy` as `clippy`, so the raw form counts too. A macro that takes the name from its
 //! arguments or a path, and bang substitution, are row 6 of ADR 0029.
+//!
+//! One shape is excused, in the files of [`RELEASE_GUARD_FILES`] only: [`RELEASE_GUARD`], the
+//! attribute `cfg(all(not(clippy), not(debug_assertions)))` directly followed by `compile_error!("..");`,
+//! which fails a release build that did not run through `clippy-driver`. A file that defines its own
+//! `macro_rules! compile_error` gets no exception.
 
 use super::Finding;
-use crate::lexer::Token;
+use crate::lexer::{Token, TokenKind};
 
 /// The macros whose arguments hold a cfg predicate.
 const CFG_MACROS: [&str; 3] = ["cfg", "cfg_select", "cfg_if"];
 
-/// Every `clippy` token of `tokens` that stands in an attribute or a cfg macro and names no path.
-pub(super) fn findings(tokens: &[Token]) -> Vec<Finding> {
+/// The `(crate, file)` pairs whose every release build goes through the product artifact checker.
+const RELEASE_GUARD_FILES: [(&str, &str); 2] = [
+    ("pigeon-node", "src/main.rs"),
+    ("pigeon-cli", "src/main.rs"),
+];
+
+/// The excused tokens, split at spaces (a string literal stands as `""`); the atom is token 8.
+const RELEASE_GUARD: &str =
+    "# [ cfg ( all ( not ( clippy ) , not ( debug_assertions ) ) ) ] compile_error ! ( \"\" ) ;";
+const RELEASE_GUARD_ATOM: usize = 8;
+
+/// Whether `relative_path` of `crate_name` is a file that may carry the release guard.
+pub(super) fn is_release_guard_file(crate_name: &str, relative_path: &str) -> bool {
+    RELEASE_GUARD_FILES.contains(&(crate_name, relative_path))
+}
+
+/// Every `clippy` token of `tokens` that stands in an attribute or a cfg macro and names no path,
+/// except the atom of the release guard when `release_guard_file` is set.
+pub(super) fn findings(tokens: &[Token], release_guard_file: bool) -> Vec<Finding> {
+    // No file that may carry the guard, no excused token: the search runs over nothing.
+    let excused = release_guard_atoms(if release_guard_file { tokens } else { &[] });
     // One flag per open group: the group lies inside an attribute or a cfg macro call.
     let mut watched: Vec<bool> = Vec::new();
     let mut found = Vec::new();
@@ -28,6 +52,7 @@ pub(super) fn findings(tokens: &[Token]) -> Vec<Finding> {
         } else if token.ident() == Some("clippy")
             && watched.last().copied().unwrap_or(false)
             && !starts_path(tokens, index)
+            && !excused.contains(&index)
         {
             found.push(Finding {
                 line: token.line,
@@ -37,6 +62,33 @@ pub(super) fn findings(tokens: &[Token]) -> Vec<Finding> {
         }
     }
     found
+}
+
+/// The token index of the atom in every release guard of `tokens`; none when the file defines its
+/// own `macro_rules! compile_error`.
+fn release_guard_atoms(tokens: &[Token]) -> Vec<usize> {
+    let text: Vec<String> = tokens
+        .iter()
+        .map(|token| match &token.kind {
+            TokenKind::Ident { name, raw: false } => name.clone(),
+            TokenKind::Ident { name, raw: true } => format!("r#{name}"),
+            TokenKind::Str(_) => "\"\"".to_owned(),
+            TokenKind::Punct(character) => character.to_string(),
+            TokenKind::OtherLiteral | TokenKind::Lifetime => "?".to_owned(),
+        })
+        .collect();
+    if text
+        .windows(3)
+        .any(|three| three == ["macro_rules", "!", "compile_error"])
+    {
+        return Vec::new();
+    }
+    let shape: Vec<&str> = RELEASE_GUARD.split(' ').collect();
+    text.windows(shape.len())
+        .enumerate()
+        .filter(|(_, window)| window.iter().zip(&shape).all(|(have, want)| have == want))
+        .map(|(start, _)| start + RELEASE_GUARD_ATOM)
+        .collect()
 }
 
 /// Whether the group opened at `open` is an attribute bracket (`#[` or `#![`) or the arguments of

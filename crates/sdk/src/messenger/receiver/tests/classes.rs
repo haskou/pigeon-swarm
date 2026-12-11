@@ -11,7 +11,7 @@ use pigeon_crypto::{
     identity_records::AccountKeys, registration_id::RegistrationId,
     session::record::SessionRecordError,
 };
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 use super::doubles::{Class, Confirm, Fixture, Node, ScriptedOpens, Step, digest_of, text_of};
 use crate::error::{CoreCause, StoreCause};
@@ -117,6 +117,43 @@ async fn a_blob_refused_for_good_is_given_to_the_handler_once_even_when_its_conf
 
 /// A refusal named for its failure message.
 type NamedRefusal = (&'static str, fn() -> ReceiveError);
+
+/// The refusals that are the state of one account that no retry repairs: a contact held beside
+/// its tombstone (or a tombstone that does not read back), and no contact for the sender.
+fn contact_state_refusals() -> Vec<NamedRefusal> {
+    vec![
+        ("Store(ContactTombstoneMalformed)", || {
+            ReceiveError::Store(StoreCause(StoreError::Contact(
+                ContactError::ContactTombstoneMalformed,
+            )))
+        }),
+        ("Store(ContactUnknown)", || {
+            ReceiveError::Store(StoreCause(StoreError::Contact(
+                ContactError::ContactUnknown,
+            )))
+        }),
+    ]
+}
+
+#[tokio::test]
+async fn a_blob_of_an_account_whose_contact_state_cannot_be_repaired_is_confirmed_and_deleted() {
+    for source in [BlobSource::Mailbox, BlobSource::IntroQueue] {
+        for (name, refusal) in contact_state_refusals() {
+            let fixture = Fixture::new();
+            let node = Node::default();
+            let blob = format!("a message refused as {name}").into_bytes();
+            node.put(source, blob.clone());
+            let opens = ScriptedOpens::default();
+            opens.script(&blob, &[Step::Refuses(refusal)]);
+            let mut receiver = fixture.receiver_opening(&node, Box::new(opens));
+
+            let outcome = receiver.poll().await.unwrap();
+
+            assert!(outcome.is_none(), "{name}: refused");
+            confirmed_once(&node, source, &blob);
+        }
+    }
+}
 
 /// The refusals a local cause makes: the receiver keeps the blob.
 fn retryable_refusals() -> Vec<NamedRefusal> {

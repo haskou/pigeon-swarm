@@ -10,8 +10,6 @@
 //! the account of a device the caller holds. The own account comes only from
 //! the own [`AccountKeys`], checked against the own private key.
 
-use libsignal_protocol::ProtocolAddress;
-
 use crate::account::AccountId;
 use crate::account::claim::ClaimedPqKeyHash;
 use crate::address::device_address;
@@ -19,6 +17,7 @@ use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
+use crate::keys::session_store::SignalAddress;
 
 /// A remote device and the classical identity key of its account, paired by
 /// verified state. Public data.
@@ -89,7 +88,7 @@ impl SessionPeer {
     }
 
     /// The libsignal address of the device (decision S2).
-    pub(crate) fn address(&self) -> Result<ProtocolAddress, CryptoError> {
+    pub(crate) fn address(&self) -> Result<SignalAddress, CryptoError> {
         device_address(
             self.device.account_id(),
             self.device.key(),

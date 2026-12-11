@@ -109,8 +109,13 @@ impl World {
             .accept(&mut second_inbox, &contact_card, &network())
             .await
             .unwrap();
-        control_of(&mut contact_inbox).await;
-        control_of(&mut contact_inbox).await;
+        // Both devices held the contact as an accepted correspondent before
+        // the first message (the world accepts it on the first device and the
+        // linking carries it), so each acknowledges that message ahead of its
+        // grant: four control messages.
+        for _ in 0..4 {
+            control_of(&mut contact_inbox).await;
+        }
 
         // 3. The second message: `Put` where a grant is held.
         let again = contact_m

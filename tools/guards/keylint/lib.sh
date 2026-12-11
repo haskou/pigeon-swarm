@@ -24,7 +24,7 @@ KEYLINT_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 # The stages, in the order they run. `merge` judges every pass of the run once, after the last stage that runs a pass (the workspace
 # passes and the doctests).
-KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace audit doctests merge"
+KEYLINT_ALL_STAGES="selftest toolchain build workspace audit doctests merge"
 
 # The stage list a run asked for must name only known stages and at least one: a typo that selects no
 # stage would otherwise run nothing and report success.
@@ -193,8 +193,8 @@ keylint_die() { echo "keylint: $*" >&2; exit 1; }
 # KEYLINT_TEST_TARGET (the build folder of the driver's own tests, default /target/keylint-test; it must differ from KEYLINT_TARGET),
 # KEYLINT_WS_TARGET (workspace analysis folder, default /target/keylint-ws), KEYLINT_PASSES (what the passes of a run file, default
 # /target/keylint-passes; the name of the folder ends in keylint-passes), KEYLINT_ROOT (the repository to analyse, default this one).
-# Every cargo command of a stage runs from the repository root: cargo reads its configuration from the working directory and its ancestors,
-# and the cargo-config stage asks cargo what it reads there. KEYLINT_SCOPE (set by `keylint_sequence`, even empty) is the normalised package
+# Every cargo command of a stage runs from the repository root: cargo reads its configuration from the working directory and its ancestors
+# (the clippy-cfg rule of tools/guards asks cargo what it reads there). KEYLINT_SCOPE (set by `keylint_sequence`, even empty) is the normalised package
 # list of a card run; it is read here and removed, so no child of a stage (cargo, the driver) sees it and runs as a card run.
 keylint_init() {
   local pin_text
@@ -220,11 +220,9 @@ keylint_init() {
   stable_target=${CARGO_TARGET_DIR:-$root/target}
   # Feature unification of a package subset: `cargo check -p` unifies the features over the selected packages alone, so a feature that
   # an unselected member turns on in a shared dependency would be off in the subset. With these flags cargo unifies over the whole
-  # workspace, as `--workspace` does; they go on the command line of the pinned nightly cargo only (the cargo-config stage keeps the
+  # workspace, as `--workspace` does; they go on the command line of the pinned nightly cargo only (the clippy-cfg rule of tools/guards keeps the
   # configuration files empty).
   feature_unification=(-Zfeature-unification --config 'resolver.feature-unification="workspace"')
-  cargo_config_reviewed='{}'
-  cargo_config_marker=PLANTED_VALUE_MARKER
   selected_text=
   subset_run=0
   selected_packages=()

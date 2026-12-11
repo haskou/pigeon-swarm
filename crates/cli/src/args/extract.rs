@@ -10,13 +10,14 @@ use std::{any::Any, path::PathBuf};
 
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_platform::error_chain::chain_text;
-use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
+use pigeon_sdk::{DeviceId, NoticeAnswer, RetentionSetting, profile::FirstRunChoice};
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
-    CreateIdentityArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs, LinkDeviceArgs, NetworkIdBytes,
-    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
-    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
+    CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs,
+    HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, ProfileArgs, PublishDeviceListArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, RevokeDeviceArgs, SendArgs, TrustArgs,
+    UnlockArgs,
     definition::{self, id},
 };
 
@@ -88,6 +89,8 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "add-contact" => add_contact(&mut matches).map(Command::AddContact),
         "verify" => trust(&mut matches).map(Command::Verify),
         "reconfirm" => trust(&mut matches).map(Command::Reconfirm),
+        "delete-history" => delete_history(&mut matches).map(Command::DeleteHistory),
+        "history-retention" => history_retention(&mut matches).map(Command::HistoryRetention),
         "create-identity" => create_identity(&mut matches).map(Command::CreateIdentity),
         "recover" => recover(&mut matches).map(Command::Recover),
         "answer-change" => answer_change(&mut matches).map(Command::AnswerChange),
@@ -171,6 +174,26 @@ fn trust(matches: &mut ArgMatches) -> Result<TrustArgs, ExtractError> {
     Ok(TrustArgs {
         profile: profile(matches)?,
         card: required::<PathBuf>(matches, id::CARD)?,
+    })
+}
+
+fn delete_history(matches: &mut ArgMatches) -> Result<DeleteHistoryArgs, ExtractError> {
+    Ok(DeleteHistoryArgs {
+        profile: profile(matches)?,
+        to: required::<PathBuf>(matches, id::TO)?,
+    })
+}
+
+/// `--keep` or `--off`: the definition requires exactly one of them, so neither is a miss
+/// of the definition.
+fn history_retention(matches: &mut ArgMatches) -> Result<HistoryRetentionArgs, ExtractError> {
+    let keep = optional::<RetentionSetting>(matches, id::KEEP)?;
+    if keep.is_none() && !switch(matches, id::OFF)? {
+        return Err(ExtractError::Missing(id::KEEP));
+    }
+    Ok(HistoryRetentionArgs {
+        profile: profile(matches)?,
+        keep,
     })
 }
 

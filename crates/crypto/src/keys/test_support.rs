@@ -2,10 +2,24 @@
 //! Test helpers that need libsignal's key types, so no test outside `keys`
 //! names them. Compiled under `cfg(test)` only.
 
-use libsignal_protocol::KeyPair;
+use libsignal_protocol::{
+    CiphertextMessage, GenericSignedPreKey as _, KeyPair, KyberPreKeyStore as _, PreKeyBundle,
+    PreKeyStore as _, SignedPreKeyStore as _,
+};
 
+use super::bundle::SignalPreKeyBundle;
 use super::curve::{CurvePublicKey, GROUP_ORDER_LE, SIGNATURE_LEN};
+use super::kyber_store::{HeldKyberPreKeys, MarkCheck};
+use super::message::SignalCiphertext;
+use super::session_store::{SessionPreKeys, SessionSignedPreKeys};
+use crate::error::IdentityKeyError;
+use crate::prekeys::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
 use crate::random::AbortingRng;
+use crate::ready::run_ready;
+
+/// The crate of libsignal's AES-256-GCM as a path names it, for the text scans
+/// of tests outside the adapter.
+pub(crate) const AEAD_CRATE: &str = "signal_crypto";
 
 /// The same signature with `s + L` in place of `s` (the sign bit kept): the
 /// second encoding libsignal alone accepts. `s < L < 2^253`, so the sum stays
@@ -70,39 +84,82 @@ pub(crate) fn clamped_scalar(scalar: &[u8]) -> [u8; 32] {
     <[u8; 32]>::try_from(private.serialize().as_slice()).expect("32 bytes")
 }
 
-/// The public and private halves a one-time prekey record holds.
-pub(crate) fn one_time_record_halves(
-    record: &libsignal_protocol::PreKeyRecord,
-) -> ([u8; 33], [u8; 32]) {
-    let pair = record.key_pair().expect("key pair");
-    (
-        <[u8; 33]>::try_from(&*pair.public_key.serialize()).expect("33 bytes"),
-        <[u8; 32]>::try_from(pair.private_key.serialize().as_slice()).expect("32 bytes"),
-    )
+/// What a prekey record holds, as libsignal reads it back: id, creation time
+/// (`0` for a one-time prekey, whose record has none), signature (empty for a
+/// one-time prekey), public and private halves.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RecordView {
+    pub(crate) id: u32,
+    pub(crate) created_millis: u64,
+    pub(crate) signature: Vec<u8>,
+    pub(crate) public: Vec<u8>,
+    pub(crate) private: Vec<u8>,
 }
 
-/// The public and private halves a signed prekey record holds.
-pub(crate) fn signed_record_halves(
-    record: &libsignal_protocol::SignedPreKeyRecord,
-) -> ([u8; 33], [u8; 32]) {
-    use libsignal_protocol::GenericSignedPreKey as _;
+/// The record the session's prekey store builds from `secret`.
+pub(crate) fn one_time_record(secret: &OneTimePrekeySecret) -> RecordView {
+    let mut store = SessionPreKeys::default();
+    secret.save_to(&mut store).expect("saved");
+    let record = run_ready(store.get_pre_key(secret.id().to_libsignal()))
+        .expect("ready")
+        .expect("held");
     let pair = record.key_pair().expect("key pair");
-    (
-        <[u8; 33]>::try_from(&*pair.public_key.serialize()).expect("33 bytes"),
-        <[u8; 32]>::try_from(pair.private_key.serialize().as_slice()).expect("32 bytes"),
-    )
+    RecordView {
+        id: u32::from(record.id().expect("id")),
+        created_millis: 0,
+        signature: Vec::new(),
+        public: pair.public_key.serialize().to_vec(),
+        private: pair.private_key.serialize(),
+    }
 }
 
-/// The public and secret halves a Kyber prekey record holds, serialized.
-pub(crate) fn kyber_record_halves(
-    record: &libsignal_protocol::KyberPreKeyRecord,
-) -> (Vec<u8>, Vec<u8>) {
-    use libsignal_protocol::GenericSignedPreKey as _;
+/// The record the session's signed prekey store builds from `secret`.
+pub(crate) fn signed_record(secret: &SignedPrekeySecret) -> RecordView {
+    let mut store = SessionSignedPreKeys::default();
+    secret.save_to(&mut store).expect("saved");
+    let record = run_ready(store.get_signed_pre_key(secret.id().to_libsignal()))
+        .expect("ready")
+        .expect("held");
     let pair = record.key_pair().expect("key pair");
-    (
-        pair.public_key.serialize().to_vec(),
-        pair.secret_key.serialize().to_vec(),
-    )
+    RecordView {
+        id: u32::from(record.id().expect("id")),
+        created_millis: record.timestamp().expect("timestamp").epoch_millis(),
+        signature: record.signature().expect("signature"),
+        public: pair.public_key.serialize().to_vec(),
+        private: pair.private_key.serialize(),
+    }
+}
+
+/// A Kyber store check that refuses every mark: the record reads below never
+/// mark.
+struct NoMark;
+
+impl MarkCheck for NoMark {
+    fn accept(
+        &mut self,
+        _signed_prekey_id: u32,
+        _kyber_prekey_id: u32,
+        _base_key: Result<CurvePublicKey, IdentityKeyError>,
+    ) -> bool {
+        false
+    }
+}
+
+/// The record the Kyber store of a first-message open builds from `secret`.
+pub(crate) fn kyber_record(secret: &KyberPrekeySecret) -> RecordView {
+    let mut store = HeldKyberPreKeys::new(NoMark);
+    secret.hold_in(&mut store).expect("held");
+    let record = run_ready(store.get_kyber_pre_key(secret.id().to_libsignal()))
+        .expect("ready")
+        .expect("held");
+    let pair = record.key_pair().expect("key pair");
+    RecordView {
+        id: u32::from(record.id().expect("id")),
+        created_millis: record.timestamp().expect("timestamp").epoch_millis(),
+        signature: record.signature().expect("signature"),
+        public: pair.public_key.serialize().to_vec(),
+        private: pair.secret_key.serialize().to_vec(),
+    }
 }
 
 /// The serialized private scalar of a freshly generated Curve25519 pair.
@@ -157,4 +214,16 @@ pub(crate) fn libsignal_reads_and_verifies(
     libsignal_protocol::PublicKey::deserialize(key)
         .expect("libsignal reads it")
         .verify_signature(message, signature)
+}
+
+/// libsignal's bundle inside `bundle`, for the floor tests of the session
+/// module, which start a state on a store without the gate.
+pub(crate) const fn libsignal_bundle(bundle: &SignalPreKeyBundle) -> &PreKeyBundle {
+    &bundle.0
+}
+
+/// `message` as the crate's ciphertext, for the floor tests of the session
+/// module, which frame a message the pinned libsignal parsed.
+pub(crate) const fn ciphertext_of(message: CiphertextMessage) -> SignalCiphertext {
+    SignalCiphertext(message)
 }

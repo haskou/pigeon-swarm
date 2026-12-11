@@ -15,7 +15,7 @@
 # `just census` judges the product graph (deny.toml, the crypto rows) and the guard and key-lint graphs (tools/guards/deny.toml
 # serves both, so its list is the union); `just census selftest` runs the planted controls of tools/guards/fixtures/census;
 # `just census due <base>` exits 0 when Cargo.lock, a deny.toml, clippy-bans.toml, the crypto clippy.toml, the fixtures,
-# the justfile or this script differs from <base>: the group run runs the census then (plan N6). Standard tools only: no standard tool lists
+# the justfile or this script differs from <base>: the gate run runs the census then (plan N6). Standard tools only: no standard tool lists
 # the exporters or the unmatched rows, so this is `cargo metadata`, jq, GNU grep and comm over two sorted lists.
 set -euo pipefail
 mode=${1:-run}

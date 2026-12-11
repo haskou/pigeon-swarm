@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/base_key_room_ui/fail/base_key_room_cannot_be_cloned.rs:6:5
+  |
+5 | fn probe(room: &BaseKeyRoom) -> BaseKeyRoom {
+  |                                 ----------- expected `BaseKeyRoom` because of return type
+6 |     room.clone()
+  |     ^^^^^^^^^^^^ expected `BaseKeyRoom`, found `&BaseKeyRoom`
+  |
+note: `BaseKeyRoom` does not implement `Clone`, so `&BaseKeyRoom` was cloned instead
+ --> tests/base_key_room_ui/fail/base_key_room_cannot_be_cloned.rs:6:5
+  |
+6 |     room.clone()
+  |     ^^^^

@@ -41,10 +41,17 @@ impl Profile {
         // Destructured with a rename: reading `_lock` trips `used_underscore_binding`.
         let Self {
             database_path,
+            protection,
             _lock: lock,
             ..
         } = self;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
-        key_protection::change_password(&files, lock, &PasswordChange { current, new }, environment)
+        key_protection::change_password(
+            &files,
+            lock,
+            &PasswordChange { current, new },
+            *protection,
+            environment,
+        )
     }
 }

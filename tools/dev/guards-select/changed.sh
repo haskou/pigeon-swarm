@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The changed set of the card tier: the closed git calls, the card base and the paths a card changed,
 # sourced by tools/dev/guards-select.sh.
-# Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
-# variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
-# nothing when sourced and reads at call time what the other files of the selector define.
+# Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # Sets GS_CARD_BASE to `branch.<branch>.pigeonBase` of the branch HEAD is on, or sets GS_FAIL_REASON
 # and returns 1: HEAD detached, the key unset, set twice, or not a full commit id. The reasons are fixed

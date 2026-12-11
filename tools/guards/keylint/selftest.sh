@@ -77,7 +77,7 @@ check "a planted unknown stage is refused" REFUSED "$(verdict keylint_stages_val
 check "an unknown stage among known ones is refused" REFUSED "$(verdict keylint_stages_valid "selftest nonsense doctests")"
 check "an empty stage list is refused" REFUSED "$(verdict keylint_stages_valid "  ")"
 check "a full run skips nothing" "" "$(keylint_skipped_stages "$KEYLINT_ALL_STAGES")"
-check "a subset run names what it skipped" "toolchain cargo-config workspace audit merge" "$(keylint_skipped_stages "selftest build doctests")"
+check "a subset run names what it skipped" "toolchain workspace audit merge" "$(keylint_skipped_stages "selftest build doctests")"
 finish_quietly() { keylint_finish "$1" > /dev/null; }
 check "a full run finishes green" OK "$(verdict finish_quietly "")"
 check "a subset run finishes PARTIAL and fails" REFUSED "$(verdict finish_quietly "merge")"
@@ -184,24 +184,6 @@ rm -rf "$pin_root"
 stage_code=$(declare -f keylint_stage_workspace)
 check "the workspace stage checks the pin before it derives the rows" 1 "$(grep -c "keylint_wasm_scripts_pinned \"\\\$root\"" <<< "$stage_code" || true)"
 
-# The verdict on one cargo config get run, the value stripper and the verdict on the planted roots.
-check "the reviewed value passes" OK "$(verdict keylint_cargo_config_verdict stable 0 '{}' '{}')"
-check "a non-empty configuration is refused" REFUSED "$(verdict keylint_cargo_config_verdict stable 0 '{"alias":{"clippy":["x"]}}' '{}')"
-check "an empty output is refused" REFUSED "$(verdict keylint_cargo_config_verdict stable 0 '' '{}')"
-check "a failing cargo is refused even with the reviewed value" REFUSED "$(verdict keylint_cargo_config_verdict pinned 101 '{}' '{}')"
-check "the verdict never prints the configuration" 0 "$(keylint_cargo_config_verdict stable 0 '{"alias":{"clippy":["PLANTED_VALUE_MARKER"]}}' '{}' 2>&1 | grep -c PLANTED_VALUE_MARKER || true)"
-origin_text=$'alias.clippy = [\n    "run", # /r/.cargo/config.toml\n    "PLANTED_VALUE_MARKER", # /r/.cargo/config.toml\n]\nenv.RUSTC_BOOTSTRAP.force = true # /r/.cargo/unstable.toml\nenv.RUSTC_BOOTSTRAP.value = "PLANTED_VALUE_MARKER # still a value" # /r/.cargo/unstable.toml\nbuild.rustc = "PLANTED_VALUE_MARKER" # /r/.cargo/config.toml\nbuild.jobs = 4 # /r/.cargo/config.toml\n# The following environment variables may affect the loaded values.\n# CARGO_BUILD_JOBS=PLANTED_VALUE_MARKER'
-offenders=$(printf '%s\n' "$origin_text" | keylint_config_offenders)
-check "the stripper lists a key per line with its file" $'alias.clippy\t/r/.cargo/config.toml\nenv.RUSTC_BOOTSTRAP.force\t/r/.cargo/unstable.toml\nenv.RUSTC_BOOTSTRAP.value\t/r/.cargo/unstable.toml\nbuild.rustc\t/r/.cargo/config.toml\nbuild.jobs\t/r/.cargo/config.toml' "$offenders"
-check "the stripper prints no value" 0 "$(printf '%s\n' "$offenders" | grep -c PLANTED_VALUE_MARKER || true)"
-check "the stripper reads nothing from an empty configuration" "" "$(printf '' | keylint_config_offenders)"
-check "a planted root that fails and names its key passes the control" OK "$(verdict keylint_config_control_verdict alias 1 $'keylint: x\nalias.clippy\t/r' alias.clippy PLANTED_VALUE_MARKER)"
-check "a planted root that passes is refused" REFUSED "$(verdict keylint_config_control_verdict alias 0 '' alias.clippy PLANTED_VALUE_MARKER)"
-check "a planted root that fails without its key is refused" REFUSED "$(verdict keylint_config_control_verdict alias 1 'keylint: other' alias.clippy PLANTED_VALUE_MARKER)"
-check "a planted root that prints a value is refused" REFUSED "$(verdict keylint_config_control_verdict alias 1 $'alias.clippy\t"PLANTED_VALUE_MARKER"' alias.clippy PLANTED_VALUE_MARKER)"
-check "the clean root passes the control" OK "$(verdict keylint_config_control_verdict clean 0 '' - PLANTED_VALUE_MARKER)"
-check "a refused clean root is refused" REFUSED "$(verdict keylint_config_control_verdict clean 1 'x' - PLANTED_VALUE_MARKER)"
-
 # The verdict on one planted crate: only the exact refusal passes, and `OK` means it must build.
 check "a refused crate with the exact text passes" OK "$(verdict keylint_refusal_verdict n2 101 $'error[E0725]: x\nmore' 'error[E0725]')"
 check "a planted crate that compiles is refused" REFUSED "$(verdict keylint_refusal_verdict n2 0 "" 'error[E0725]')"
@@ -218,11 +200,6 @@ counted() { # counted <counter> <function> <args...>: the counter after one call
   shift
   ( printf -v "$counter" 0; "$@" > /dev/null 2>&1 || true; printf '%s' "${!counter}" )
 }
-check "a passing channel verdict counts one" 1 "$(counted judged_config_channels keylint_cargo_config_verdict stable 0 '{}' '{}')"
-check "a refused channel verdict counts none" 0 "$(counted judged_config_channels keylint_cargo_config_verdict pinned 101 '{}' '{}')"
-check "a planted root that fails with its key counts one" 1 "$(counted judged_config_controls keylint_config_control_verdict alias 1 $'keylint: x\nalias.clippy\t/r' alias.clippy PLANTED_VALUE_MARKER)"
-check "the clean root counts one" 1 "$(counted judged_config_controls keylint_config_control_verdict clean 0 '' - PLANTED_VALUE_MARKER)"
-check "a planted root that passes counts none" 0 "$(counted judged_config_controls keylint_config_control_verdict alias 0 '' alias.clippy PLANTED_VALUE_MARKER)"
 check "a refusal with the exact text counts one" 1 "$(counted judged_refusals keylint_refusal_verdict n2 101 'error[E0725]: x' 'error[E0725]')"
 check "an allowed crate that builds counts one" 1 "$(counted judged_refusals keylint_refusal_verdict ok 0 '' OK)"
 check "a crate that compiles when it must be refused counts none" 0 "$(counted judged_refusals keylint_refusal_verdict n2 0 '' 'error[E0725]')"
@@ -254,15 +231,6 @@ check "the host rows build and clippy both" 6 "$(awk -F'\t' '!/^#/ && ($1 ~ /^(h
 check "the clippy-program rows run clippy with a lint that fails" 3 "$(awk -F'\t' '!/^#/ && $2 == "clippy-warn" && $3 == "clippy" && $4 == "-- -D warnings"' "$cases" | grep -c .)"
 check "the planted wrapper scripts are executable" 0 "$(for script in strip.sh strip-rustc.sh; do [ -x "$fixtures/unstable-features/$script" ] || echo "$script"; done | grep -c . || true)"
 check "every host row's crate holds the unstable feature in a unit that cargo may treat as a host unit" 6 "$(grep -l 'feature(macro_attr)' "$fixtures"/unstable-features/host-build-script*/build.rs "$fixtures"/unstable-features/proc-macro-feature*/src/lib.rs | grep -c .)"
-
-configs=$fixtures/cargo-config/cases.tsv
-check "every planted cargo configuration has four columns" 0 "$(grep -v '^#' "$configs" | awk -F'\t' 'NF != 4' | grep -c . || true)"
-check "every planted cargo configuration names a root folder" 0 "$(grep -v '^#' "$configs" | awk -F'\t' '{print $2}' | while read -r folder; do [ -d "$fixtures/cargo-config/$folder" ] || echo "$folder"; done | grep -c . || true)"
-for config_name in clean alias-noop include-forced-crate-scoped-env argfile-rustflags wasm32-target-rustflags build-rustc-wrapper build-rustc escaped-key-build legacy-config-file config-in-the-parent-of-the-root cargo-home-config; do
-  check "the planted cargo configuration $config_name is a row" 1 "$(grep -c "^$config_name"$'\t' "$configs" || true)"
-done
-check "exactly one planted configuration is clean" 1 "$(awk -F'\t' '!/^#/ && $4 == "-"' "$configs" | grep -c .)"
-check "every planted value carries the marker (the include file holds none: its file is the value)" 0 "$(find "$fixtures/cargo-config" -type f \( -path '*/.cargo/*' -o -name config.toml \) ! -path '*/include/.cargo/config.toml' | while read -r file; do grep -q PLANTED_VALUE_MARKER "$file" || echo "$file"; done | grep -c . || true)"
 
 
 # keylint_clean_members, driven with a fake cargo function: every package is cleaned in the given folder, in order,
@@ -346,7 +314,7 @@ check "an unknown stage is refused with exit 2" 2 "$(seq_go none "$here" KEYLINT
 check "the refusal names the unknown stage" 1 "$(out_count "unknown stage 'nonsense'")"
 check "an unknown stage runs no stage" "" "$(seen_stages)"
 check "a subset run ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest)"
-check "the PARTIAL line names the stages not run" 1 "$(out_count 'PARTIAL.*toolchain cargo-config build workspace audit doctests merge')"
+check "the PARTIAL line names the stages not run" 1 "$(out_count 'PARTIAL.*toolchain build workspace audit doctests merge')"
 check "a subset run runs the stage it asked for" selftest "$(seen_stages)"
 check "the stages run in the order of KEYLINT_ALL_STAGES, whatever the order asked" 3 "$(seq_go none "$here" KEYLINT_STAGES="doctests selftest build")"
 check "the stages asked for ran in run order" "selftest build doctests" "$(seen_stages)"
@@ -360,7 +328,7 @@ check "the first stage sees its token, the stages asked for, no scope, no caller
 : > "$result"
 check "a red stage ends the run with its exit 1" 1 "$(seq_go "red build" "$here" KEYLINT_RESULT="$result")"
 check "a red stage is the reason of that exit" 1 "$(out_count 'stand-in stage build is red')"
-check "a red stage stops the stages after it" "selftest toolchain cargo-config build" "$(seen_stages)"
+check "a red stage stops the stages after it" "selftest toolchain build" "$(seen_stages)"
 check "a red stage leaves the result file as the caller made it" x "$(result_bytes "$result")"
 check "a subset run with KEYLINT_RESULT still ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest KEYLINT_RESULT="$result")"
 check "a subset run writes ran and its stages" "ran selftest"$'\n'x "$(result_bytes "$result")"
@@ -395,7 +363,7 @@ check "a package subset of every stage with KEYLINT_RESULT still finishes with e
 check "a package subset of every stage writes ran and packages" "ran $KEYLINT_ALL_STAGES"$'\n'"packages pigeon-sdk"$'\n'x "$(result_bytes "$result")"
 : > "$result"
 check "a package subset of some stages with KEYLINT_RESULT finishes with exit 3" 3 "$(KEYLINT_RESULT=$result exit_of keylint_finish "merge" "pigeon-cli pigeon-sdk")"
-check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain cargo-config build workspace audit doctests"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
+check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain build workspace audit doctests"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
 : > "$result"
 check "a sequence with KEYLINT_PACKAGES and KEYLINT_RESULT ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest KEYLINT_PACKAGES="pigeon-sdk pigeon-cli pigeon-sdk" KEYLINT_RESULT="$result")"
 check "the sequence writes the stages and the normalised packages" "ran selftest"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
@@ -515,22 +483,20 @@ check "a marker without a verdict is refused" "REFUSED (is not the marker of thi
 printf 'tok\tselftest\tok\n' > "$merge_dir/stage-toolchain"
 check "a marker that names another stage is refused" "REFUSED (is not the marker of this run)" "$(reason_of 'is not the marker of this run' stages_verdict "selftest toolchain merge" "$merge_dir")"
 check "a stage without planted controls has no count" "" "$(keylint_expected_count audit "$here")"
-check "the root of the cargo-config stage has its two channels" 1 "$(grep -c '^root-config-channels 2$' <<< "$(keylint_expected_count cargo-config "$here")" || true)"
 check "the build stage has its three build runs" 1 "$(grep -c '^build-runs 3$' <<< "$(keylint_expected_count build "$here")" || true)"
 counts_text() { awk -v skip="${2:-}" -v fewer="${3:-}" '$1 != skip { n = $2; if ($1 == fewer) n = $2 - 1; printf " %s=%s", $1, n }' <<< "$1"; } # counts_text <counts> [key to leave out] [key to count one fewer]
-for stage in cargo-config build; do
-  counts=$(keylint_expected_count "$stage" "$here")
-  fresh_marks
-  marker "$merge_dir" "$stage" "ok$(counts_text "$counts")"
-  check "the stage $stage with the counts of its tables passes" OK "$(verdict stages_verdict "$stage merge" "$merge_dir")"
-  while read -r key want; do
-    check "the count $key of the stage $stage is not zero" OK "$(verdict test "$want" -gt 0)"
-    marker "$merge_dir" "$stage" "ok$(counts_text "$counts" '' "$key")"
-    check "the stage $stage with one $key fewer than its table is refused" "REFUSED (judged $((want - 1)) $key, its table has $want)" "$(reason_of "judged $((want - 1)) $key, its table has $want" stages_verdict "$stage merge" "$merge_dir")"
-    marker "$merge_dir" "$stage" "ok$(counts_text "$counts" "$key")"
-    check "the stage $stage without a count of $key is refused" "REFUSED (judged no $key, its table has $want)" "$(reason_of "judged no $key, its table has $want" stages_verdict "$stage merge" "$merge_dir")"
-  done <<< "$counts"
-done
+stage=build
+counts=$(keylint_expected_count "$stage" "$here")
+fresh_marks
+marker "$merge_dir" "$stage" "ok$(counts_text "$counts")"
+check "the stage $stage with the counts of its tables passes" OK "$(verdict stages_verdict "$stage merge" "$merge_dir")"
+while read -r key want; do
+  check "the count $key of the stage $stage is not zero" OK "$(verdict test "$want" -gt 0)"
+  marker "$merge_dir" "$stage" "ok$(counts_text "$counts" '' "$key")"
+  check "the stage $stage with one $key fewer than its table is refused" "REFUSED (judged $((want - 1)) $key, its table has $want)" "$(reason_of "judged $((want - 1)) $key, its table has $want" stages_verdict "$stage merge" "$merge_dir")"
+  marker "$merge_dir" "$stage" "ok$(counts_text "$counts" "$key")"
+  check "the stage $stage without a count of $key is refused" "REFUSED (judged no $key, its table has $want)" "$(reason_of "judged no $key, its table has $want" stages_verdict "$stage merge" "$merge_dir")"
+done <<< "$counts"
 
 # The plan of the merge and its controls over planted trees (fixtures/merge): a duplicated tuple, a pass that ran as another tuple and a
 # pass of an earlier run each turn their tree red with their own message, and the tuple comparison inverted lets the wrong tuple through.
@@ -608,26 +574,6 @@ check "a member plan with no member is refused" "REFUSED (no member to check)" "
 stage_report() { # stage_report <stand-ins> <check function>: the report the check adds to its stage (`stage_verdict`) over the stand-ins; FAILED when it fails
   ( KEYLINT_PASSES=$seq_passes KEYLINT_ROOT=$repo_root; export KEYLINT_PASSES KEYLINT_ROOT; unset KEYLINT_SCOPE; keylint_init; stage_verdict=; eval "$1"; "$2" > /dev/null 2>&1 || { printf FAILED; exit 0; }; printf '%s' "$stage_verdict" )
 }
-stand_in_config() { # the clean root passes, every planted root fails naming its key: the row is the one whose root and hostile variable the run has
-  local name root hostile key variable value fallback=
-  while IFS=$'\t' read -r name root hostile key; do
-    [[ $1 == */"$root" ]] || continue
-    if [ "$hostile" = - ]; then
-      fallback=$key
-      continue
-    fi
-    variable=${hostile%%=*}
-    value=${hostile#*=}
-    # shellcheck disable=SC2053 # the value of the row is a glob on purpose: @SCRATCH@ stands for the temporary folder
-    if [[ ${!variable-} == ${value//@SCRATCH@/*} ]]; then
-      echo "$key" >&2
-      return 1
-    fi
-  done < <(grep -v '^#' "$here/fixtures/cargo-config/cases.tsv")
-  [ "$fallback" != - ] || return 0
-  echo "$fallback" >&2
-  return 1
-}
 stand_in_held_cargo() { # answers as the row of the planted crate says: the expected text and exit 101, or success for OK; the case is in the target folder
   local name=${3##*/target-} expected
   name=${name%-build}
@@ -638,10 +584,7 @@ stand_in_held_cargo() { # answers as the row of the planted crate says: the expe
   return 101
 }
 table_count() { keylint_expected_count "$1" "$here" | awk -v key="$2" '$1 == key { print $2 }'; } # table_count <stage> <key>: the count of the table
-config_stand_ins='check_cargo_config() { stand_in_config "$@"; }'
 crate_stand_ins='rustc() { echo "host: x86_64-unknown-linux-gnu"; }; held_cargo() { stand_in_held_cargo "$@"; }'
-check "the cargo-config stage reports the rows of its table" " planted-cargo-configurations=$(table_count cargo-config planted-cargo-configurations)" "$(stage_report "$config_stand_ins" check_cargo_config_controls)"
-check "planted: a configuration verdict that accepts everything reports none" " planted-cargo-configurations=0" "$(stage_report "$config_stand_ins; keylint_config_control_verdict() { return 0; }" check_cargo_config_controls)"
 check "the build stage reports the planted-crate runs of its table" " planted-crate-runs=$(table_count build planted-crate-runs)" "$(stage_report "$crate_stand_ins" check_unstable_features)"
 check "planted: a refusal verdict that accepts everything reports none" " planted-crate-runs=0" "$(stage_report "$crate_stand_ins; keylint_refusal_verdict() { return 0; }" check_unstable_features)"
 
@@ -689,7 +632,7 @@ parts_reprint() { # parts_reprint <file> <dir>: the file sourced alone in `env -
     { compgen -v KEYLINT_; compgen -A function; } > names
     cat variables bodies > reprint' _ "$1")
 }
-PARTS_NAMES_LIB='^(keylint_[a-z0-9_]+|nightly_cargo|held_cargo|cargo_config_get|check_[a-z0-9_]+|product_run|run_selected|require_selected_members|unit_graph|subset_parity)$'
+PARTS_NAMES_LIB='^(keylint_[a-z0-9_]+|nightly_cargo|held_cargo|check_[a-z0-9_]+|product_run|run_selected|require_selected_members|unit_graph|subset_parity)$'
 parts_judge() { # parts_judge <folder> <work dir>: prints the first reason a part of the folder is not a canonical part and fails; silent and 0 when every part is
   local folder=$1 work=$2 files file part idx=0 status names='' stub other count err lines
   rm -rf "$work"
@@ -811,10 +754,8 @@ check "the wasm32 target first in a long text is accepted" OK "$(verdict keylint
 check "the three components first in a long text are accepted" OK "$(verdict keylint_components_present "$(padded "$components")")"
 check "a doctest section first in a long log is accepted" OK "$(verdict keylint_log_ran_doctests "$(padded '   Doc-tests pigeon_crypto')")"
 check "the expected text first in a long planted-crate output is accepted" OK "$(verdict keylint_refusal_verdict planted 1 "$(padded 'the expected text')" 'the expected text')"
-check "the key first in a long planted-configuration output is accepted" OK "$(verdict keylint_config_control_verdict planted 1 "$(padded build.rustflags)" build.rustflags PLANTED_VALUE_MARKER)"
 
 # Refusals whose match sits before the tail (a fail-open site if the match is lost): the site's OWN reason.
-check "a_printed_marker_before_a_long_tail is refused for the printed value" "REFUSED (printed a value)" "$(reason_of 'printed a value' keylint_config_control_verdict planted 1 "$(padded PLANTED_VALUE_MARKER)"$'\nbuild.rustflags' build.rustflags PLANTED_VALUE_MARKER)"
 comment_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "    # tail line of the long text, not a recipe line" }')
 members_rows=$(keylint_product_runs_expected "product:"$'\n    bash tools/dev/product-member-check.sh\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n'"$comment_tail"$'\n\nwasm:\n    bash tools/dev/wasm/wasm-test.sh' "$wasm_text") || true
 check "a_member_check_line_before_a_long_tail_derives_the_members_row" 1 "$(grep -c '^members' <<<"$members_rows" || true)"

@@ -13,7 +13,7 @@
 use std::{io::Write, path::Path};
 
 use pigeon_platform::terminal::{Echo, SecretLines};
-use pigeon_sdk::{Profile, profile::KeyProtection};
+use pigeon_sdk::{Profile, profile::ProtectionLevel};
 use zeroize::Zeroizing;
 
 use super::{
@@ -34,20 +34,21 @@ pub const UNLOCKED_OS_KEYCHAIN: &str = "profile unlocked: key protection os-keyc
 /// password alone (tier T2).
 pub const UNLOCKED_PASSWORD_ONLY: &str = "profile unlocked: key protection password-only";
 
-/// The line `unlock` prints for a tier this build has no name for.
+/// The line `unlock` prints for a level this build has no name for: it never
+/// claims more than the named levels.
 pub const UNLOCKED_OTHER: &str = "profile unlocked: key protection of another kind";
 
 /// The line `change-password` prints on standard output once the new wrap is
 /// stored.
 pub const PASSWORD_CHANGED: &str = "password changed";
 
-/// The line `unlock` prints for a profile protected as `protection`, as its key
-/// file names it.
+/// The line `unlock` prints for a profile whose unlock verified a wrap of
+/// protection `level`.
 #[must_use]
-pub const fn unlocked_line(protection: KeyProtection) -> &'static str {
-    match protection {
-        KeyProtection::OsKeychain => UNLOCKED_OS_KEYCHAIN,
-        KeyProtection::PasswordOnly => UNLOCKED_PASSWORD_ONLY,
+pub const fn unlocked_line(level: ProtectionLevel) -> &'static str {
+    match level {
+        ProtectionLevel::SystemLogin => UNLOCKED_OS_KEYCHAIN,
+        ProtectionLevel::PasswordOnly => UNLOCKED_PASSWORD_ONLY,
         _ => UNLOCKED_OTHER,
     }
 }
@@ -76,7 +77,7 @@ pub fn unlock_command(
     let profile = super::unlock_profile(args, &mut input)?;
     let mut notices = notice_reporter(&profile)?;
     notices.report();
-    Ok(unlocked_line(profile.key_protection()?))
+    Ok(unlocked_line(profile.protection().level()))
 }
 
 /// Refuses the profile path `path` when no profile is made there, by the key

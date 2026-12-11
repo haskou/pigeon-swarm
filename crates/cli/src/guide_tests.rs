@@ -168,6 +168,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "add-contact",
             "verify",
             "reconfirm",
+            "delete-history",
+            "history-retention",
             "devices",
             "revoke-device",
             "publish-device-list",
@@ -189,11 +191,16 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(recover.contains("--node"), "{recover:?}");
     assert!(!recover.contains("--network"), "{recover:?}");
     assert!(sections[0].flags.contains("--version"));
-    let link = &sections[15].flags;
+    let link = &sections[17].flags;
     assert!(link.contains("--password-only"), "{link:?}");
-    let approve = &sections[16].flags;
+    let approve = &sections[18].flags;
     assert!(approve.contains("--network"), "{approve:?}");
     assert!(!approve.contains("--password-only"), "{approve:?}");
+    let retention = &sections[13].flags;
+    assert!(
+        retention.contains("--keep") && retention.contains("--off"),
+        "{retention:?}"
+    );
 }
 
 #[test]

@@ -40,7 +40,7 @@ async fn a_dropped_copy_of_an_account_that_is_no_contact_reads_as_dropped_not_as
         });
         scene
             .profile
-            .queue_copy_for_test(&device, &copy, &[7; 100], queued_at)
+            .queue_copy_for_tests(&device, &copy, &[7; 100], queued_at)
             .unwrap();
         let address = SessionRecordAddress::of(&device).unwrap();
         scene

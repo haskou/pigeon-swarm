@@ -1812,38 +1812,38 @@ reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix
 [[unreachable]]
 member = "pigeon-client"
 unit = "bin:pigeon-client"
-path = "rand_core::OsRng"
-reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "lib:pigeon_client"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-client"
+unit = "test:process_guards"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
 member = "pigeon-client"
 unit = "bin:pigeon-client"
-path = "rustix::rand::getrandom"
-reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
 member = "pigeon-client"
 unit = "lib:pigeon_client"
-path = "rand_core::OsRng"
-reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
-
-[[unreachable]]
-member = "pigeon-client"
-unit = "lib:pigeon_client"
-path = "rustix::rand::getrandom"
-reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
 member = "pigeon-client"
 unit = "test:process_guards"
-path = "rand_core::OsRng"
-reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
-
-[[unreachable]]
-member = "pigeon-client"
-unit = "test:process_guards"
-path = "rustix::rand::getrandom"
-reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
 member = "pigeon-core"

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/mutants-evidence.py, the one implementation of the kill rule of a generated mutant scope (docs/dev.md, "Group-run mutants").
-# Run: bash tools/dev/mutants-evidence-selftest.sh
+# Docker-free self-test of tools/dev/mutants-evidence.py, the one implementation of the kill rule of a generated mutant scope (docs/dev.md, "Group-run mutants"). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # Each case (`case_ev0` to `case_ev8`, named after the rule it holds) builds a `mutants.out` folder (outcomes.json and log/*) in a temporary directory, with
 # nextest line formats, and compares the whole output of the script with the lines it must print, and its exit status: 0 when it read everything and found no

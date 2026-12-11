@@ -7,7 +7,8 @@
 //! and `error`, no cycle); [`identity_records`], the records of spec section
 //! 3.1, their domains and signed bytes; [`handle_entry`], the username record
 //! of spec section 3.6.4; [`directory`], `/pigeon/directory/0`
-//! (ADR 0014); [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
+//! (ADR 0014); [`intro`], the intro queue bounds a node and a client share;
+//! [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
 //! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
 //! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
 //! 2.6); [`payload_envelope`] (ADR 0012 section 10.2 row V21); and
@@ -22,6 +23,7 @@ pub mod directory;
 mod error;
 pub mod handle_entry;
 pub mod identity_records;
+pub mod intro;
 mod limits;
 pub mod mailbox_id;
 pub mod mailbox_v1;

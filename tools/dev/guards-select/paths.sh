@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The path tables of the card tier: which paths a family, the fuzz run, the cross-namespace reminder and the compile-fail run of the secret types read,
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
-# Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
-# variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
-# nothing when sourced and reads at call time what the other files of the selector define.
+# Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: platform and
 # proto on the Linux run target, win32 with `--target all`), the crate itself first. One list for every rule that reads "the crypto

@@ -128,7 +128,7 @@ fn set_up_with_attempt(
         &clock_at_millis(1_792_800_000_123),
         &environment,
     )
-    .map(|(root_key, wrapped, attempt)| (root_key, wrapped, attempt.locator().clone()))
+    .map(|(root_key, wrapped, _protection, attempt)| (root_key, wrapped, attempt.locator().clone()))
 }
 
 fn new_password() -> Password {

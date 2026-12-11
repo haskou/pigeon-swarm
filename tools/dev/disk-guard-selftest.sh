@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the free-disk guard.
-# Run: bash tools/dev/disk-guard-selftest.sh
+# Docker-free self-test of the free-disk guard. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # The assertions run against the real guard (tools/dev/disk-guard.sh) and then
 # against a planted-bug guard that always passes; the control requires the
 # assertions to catch it. Fake `df -Pk` output stands in for the Docker VM.
@@ -52,7 +51,7 @@ check_evaluator() {
   expect_refuse "one KiB under the threshold" 10 "$(fake_df $(($(gib 10) - 1)))" "nearly full" 1
   expect_refuse "no space at all" 10 "$(fake_df 0)" "0 GiB free" 1
   expect_refuse "message names the next step" 10 "$(fake_df "$(gib 3)")" "docker volume rm" 1
-  expect_refuse "message names the Done cards" 10 "$(fake_df "$(gib 3)")" "./kw list --status done" 1
+  expect_refuse "message protects other volumes" 10 "$(fake_df "$(gib 3)")" "never someone else's" 1
   expect_refuse "message states the free figure" 10 "$(fake_df "$(gib 3)")" "3 GiB free" 1
   expect_refuse "message states the threshold" 10 "$(fake_df "$(gib 3)")" "at least 10 GiB" 1
   expect_refuse "message forbids the shared clean" 10 "$(fake_df "$(gib 3)")" "@clean --all" 1

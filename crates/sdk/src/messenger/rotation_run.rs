@@ -36,11 +36,9 @@ use crate::{
 mod driver;
 mod grant_queue;
 mod grant_seal;
-mod pacing;
 
 pub use self::driver::ROTATION_TICK;
 pub use self::grant_queue::{GrantQueue, RotationGrantDelivery, RotationGrantMessage};
-pub(super) use self::pacing::RotationPacing;
 
 /// Where a round stopped before it completed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +153,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 RoundReport::before_the_messages(network, REGISTRATION_PENDING)
             } else if let Some(step) = self.rotation.parked(&round) {
                 // Pending until the next open (row W8): no request, not on
-                // every tick (module `pacing`).
+                // every tick (`RotationPacing`).
                 RoundReport::before_the_messages(network, RoundOutcome::Pending(step))
             } else {
                 self.run_round(roles, queue, round).await?

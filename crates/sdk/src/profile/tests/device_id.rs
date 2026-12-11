@@ -211,7 +211,7 @@ fn create_database_as(
         clippy::disallowed_methods,
         reason = "lifecycle set: the creation returns the root key, dropped here (ADR 0028 section 2.5.5, holder 2)"
     )]
-    let (_root_key, database) = create(
+    let (_root_key, database, _protection) = create(
         files,
         lock,
         password,

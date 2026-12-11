@@ -33,7 +33,7 @@ use crate::{
     messenger::{MIN_RECEIVE_POLL_INTERVAL, Messenger, Opens, ProfileOpens, Receiver},
     node_roles::NodeRoles,
     port::{IntroNode, NodeConnector, OwnMailboxNode},
-    profile::{Profile, ReceiveError, Received},
+    profile::{Profile, ReceiveError, Received, Replies},
     scripted::{NoOutbound, RefusingIntro, ServedIntro},
 };
 
@@ -102,6 +102,10 @@ impl Opens for OpensEverything {
         Ok(Received::Unconfirmed(Zeroizing::new(
             b"opened by the normal handler".to_vec(),
         )))
+    }
+
+    fn take_replies(&mut self) -> Replies {
+        Replies::default()
     }
 }
 
@@ -667,6 +671,10 @@ impl Opens for RecordsSources {
     ) -> Result<Received, ReceiveError> {
         self.0.lock().unwrap().push(source);
         Ok(Received::Control)
+    }
+
+    fn take_replies(&mut self) -> Replies {
+        Replies::default()
     }
 }
 

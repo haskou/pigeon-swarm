@@ -48,7 +48,7 @@ impl Profile {
     /// Errors: damaged records, a held set another handle kept changing, the
     /// store's.
     pub(super) fn stamp_silent_prekeys(&self, network: &[u8]) -> Result<(), RefillError> {
-        let now = self.custody_time();
+        let now = self.stamp_seconds();
         match State::read(self) {
             Err(RefillError::NoHeldPrekeys) => return Ok(()),
             Err(error) => return Err(error),

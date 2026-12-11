@@ -10,12 +10,8 @@
 //! real inbox would open. The production handler is
 //! [`ProfileOpens`], over `ProfileInbox::open`.
 
+use crate::profile::{ProfileInbox, ReceiveError, Received, Replies};
 use pigeon_core::{account::Account, payload::BlobSource};
-
-use crate::profile::{
-    ProfileInbox, ReceiveError, Received,
-    devices::grants::gate::{Held, IntroAnswer},
-};
 
 /// Opens one blob of `source` as a message.
 pub(crate) trait Opens {
@@ -30,39 +26,27 @@ pub(crate) trait Opens {
         source: BlobSource,
     ) -> Result<Received, ReceiveError>;
 
-    /// The grant the last [`Opens::open`] held for its gate (`Held`: the
-    /// receive-side R3 of a correspondent, the keep of a sibling), taken out:
-    /// `None` when it held none, and for a handler that never holds one.
-    fn take_held(&mut self) -> Option<Held> {
-        None
-    }
-
-    /// The answer the last [`Opens::open`] of a blob from the intro queue handed
-    /// the receiver (an accepted correspondent's message, spec section 4.5.5,
-    /// way 2, third bullet), taken out: `None` when it handed none, and for a
-    /// handler that never hands one.
-    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
-        None
-    }
+    /// What the last [`Opens::open`] handed the receiver, taken out ([`Replies`]:
+    /// the grant held for its gate, the answer to an intro, the acknowledgement of
+    /// a text, the account of a grant): empty when it handed nothing. No default:
+    /// a handler says what it hands, so none drops a reply by forgetting it.
+    fn take_replies(&mut self) -> Replies;
 }
 
 /// The production handler: the inbox of the profile.
 pub(crate) struct ProfileOpens<'profile> {
     inbox: ProfileInbox<'profile>,
-    /// What the last open held, assigned (never kept from an earlier open) by
-    /// every open.
-    held: Option<Held>,
-    /// The answer token the last open minted, assigned the same way.
-    answer: Option<IntroAnswer>,
+    /// What the last open handed the receiver, assigned (never kept from an
+    /// earlier open) by every open.
+    replies: Replies,
 }
 
 impl<'profile> ProfileOpens<'profile> {
     /// A handler over `inbox`.
-    pub(crate) const fn new(inbox: ProfileInbox<'profile>) -> Self {
+    pub(crate) fn new(inbox: ProfileInbox<'profile>) -> Self {
         Self {
             inbox,
-            held: None,
-            answer: None,
+            replies: Replies::default(),
         }
     }
 }
@@ -74,21 +58,24 @@ impl Opens for ProfileOpens<'_> {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Received, ReceiveError> {
-        let opened = self.inbox.open_handing(account, blob, source);
-        let (received, held, answer) = match opened {
-            Ok((received, held, answer)) => (Ok(received), held, answer),
-            Err(error) => (Err(error), None, None),
+        let (received, replies) = match self.inbox.open_handing(account, blob, source) {
+            Ok((received, replies)) => (Ok(received), replies),
+            // A copy of a text shown before is refused, and still owed an acknowledgement
+            // when it comes from an accepted correspondent.
+            Err(ReceiveError::AlreadyShown) => (
+                Err(ReceiveError::AlreadyShown),
+                Replies {
+                    ack: self.inbox.take_duplicate_ack(),
+                    ..Replies::default()
+                },
+            ),
+            Err(error) => (Err(error), Replies::default()),
         };
-        self.held = held;
-        self.answer = answer;
+        self.replies = replies;
         received
     }
 
-    fn take_held(&mut self) -> Option<Held> {
-        self.held.take()
-    }
-
-    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
-        self.answer.take()
+    fn take_replies(&mut self) -> Replies {
+        std::mem::take(&mut self.replies)
     }
 }

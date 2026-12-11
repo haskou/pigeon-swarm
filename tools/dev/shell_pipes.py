@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: shellcheck has no rule for a reader that stops early under `pipefail` (SIGPIPE); this scan finds that shape.
 """Text scan of shell scripts for the broken-pipe shapes (called by shell_pipes_scan in tools/dev/shell-pipes.sh).
 
 The scripts under tools/ run with `set -o pipefail`. A reader that stops before the end of its input closes

@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::super::libsignal_crates::names_libsignal;
 use super::super::scope::Target;
 use super::super::text::{WrittenPath, macro_in, mentions_any, paths_in};
 use super::{TraitImpl, Walker};
@@ -114,7 +115,7 @@ impl Walker {
     }
 
     /// Every path in a public signature is resolved; one that reaches a
-    /// libsignal crate (`lp::Timestamp` after `use libsignal_protocol as lp;`),
+    /// libsignal crate (`lp::Timestamp` after `use libsignal as lp;`),
     /// also through a type alias of any visibility or through the impls of a
     /// private type the signature names, fails, and one that cannot be
     /// resolved fails too.
@@ -164,7 +165,7 @@ impl Walker {
         trail: &mut Trail,
     ) -> Result<(), String> {
         match target {
-            Target::External(text) if text.contains("libsignal") => Err(format!(
+            Target::External(text) if names_libsignal(text) => Err(format!(
                 "names libsignal through `{}` -> {text}",
                 path.text()
             )),

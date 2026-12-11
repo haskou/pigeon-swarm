@@ -108,8 +108,10 @@ stored record costs one XEdDSA and one ML-DSA-87 check.
   about to answer `IdentityLimitReached` or `ShareFull` deletes such rows, a batch at a time, and decides again.
 - **One write function.** Every change of the table is a `HandleChange` given to one function, which takes a
   `VerifiedHandleEntry` for a put; the one guard of the write path decides the same rules again inside the write
-  transaction, so a count that another writer moved cannot be overrun. A test reads the sources and fails if a second
-  function writes the table.
+  transaction, so a count that another writer moved cannot be overrun. `apply` and `HandleChange` are `pub(super)` in
+  the handle store, and a put takes a `VerifiedHandleEntry`, so no bytes reach the table that did not pass both
+  signatures. A delete or a key change outside a removal or purge helper is refused by the delete guard triggers. No other
+  statement writes the table; that is held by review, since SQL text is no Rust item.
 - **Clock skew** is a node setting with a range of 60 to 3 600 seconds (59 and 3 601 are refused), default 300. The
   boundary window `W` of the rendezvous epochs is not a setting yet; the top of the range equals the recommended `W` of one
   hour, so the rule `W` at least the skew holds for every accepted value.

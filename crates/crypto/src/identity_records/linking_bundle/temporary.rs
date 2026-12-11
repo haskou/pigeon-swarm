@@ -15,7 +15,6 @@
 //! values cannot be wiped (ADR 0001 \[A1\], \[A15\]). Notes: ADR 0025 section
 //! 2.8.8, `linking_bundle/temporary.rs`.
 
-use libsignal_protocol::{KyberPreKeyId, SignedPreKeyId, Timestamp};
 use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
@@ -33,6 +32,7 @@ use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::intro_queue_key::intro_queue_key;
 use crate::intro_read_proof::IntroReadProof;
+use crate::keys::ids::{KyberPrekeyId, PrekeyTimestamp, SignedPrekeyId};
 use crate::keys::{
     CurvePrivateKey, CurvePublicKey, KemPublicKey, SIGNATURE_LEN, generate_kem_pair, generate_pair,
 };
@@ -337,9 +337,9 @@ pub fn sign_linking_bundle(
 }
 
 /// The time that stamps the prekey records, from the injected clock.
-fn creation_timestamp(clock: &dyn Clock) -> Result<Timestamp, LinkingBundleError> {
+fn creation_timestamp(clock: &dyn Clock) -> Result<PrekeyTimestamp, LinkingBundleError> {
     epoch_millis(clock)
-        .map(Timestamp::from_epoch_millis)
+        .map(PrekeyTimestamp::from_epoch_millis)
         .map_err(|error| match error {
             CryptoError::ClockBeforeEpoch => LinkingBundleError::ClockBeforeEpoch,
             _ => LinkingBundleError::Internal,
@@ -352,23 +352,26 @@ fn creation_timestamp(clock: &dyn Clock) -> Result<Timestamp, LinkingBundleError
 struct NewPrekeys {
     signed_public: CurvePublicKey,
     signed_signature: [u8; SIGNATURE_LEN],
-    signed_id: SignedPreKeyId,
+    signed_id: SignedPrekeyId,
     signed_secret: SignedPrekeySecret,
     kyber_public: KemPublicKey,
     kyber_signature: [u8; SIGNATURE_LEN],
-    kyber_id: KyberPreKeyId,
+    kyber_id: KyberPrekeyId,
     kyber_secret: KyberPrekeySecret,
 }
 
 impl NewPrekeys {
-    fn sign_with(signer: &CurvePrivateKey, created: Timestamp) -> Result<Self, LinkingBundleError> {
+    fn sign_with(
+        signer: &CurvePrivateKey,
+        created: PrekeyTimestamp,
+    ) -> Result<Self, LinkingBundleError> {
         let mut rng = AbortingRng;
         let (signed_public, signed_private) = generate_pair().map_err(internal)?;
         let (kyber_public, kyber_private) = generate_kem_pair().map_err(internal)?;
         let signed_signature = signer.sign(signed_public.as_bytes()).map_err(internal)?;
         let kyber_signature = signer.sign(kyber_public.as_bytes()).map_err(internal)?;
-        let signed_id = SignedPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
-        let kyber_id = KyberPreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
+        let signed_id = SignedPrekeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
+        let kyber_id = KyberPrekeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
         Ok(Self {
             signed_public,
             signed_signature,

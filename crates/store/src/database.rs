@@ -27,7 +27,7 @@ use crate::error::StoreError;
 
 mod backend;
 #[cfg(test)]
-mod conformance;
+pub(crate) mod conformance;
 mod profile_format;
 mod record_set;
 mod reserved;

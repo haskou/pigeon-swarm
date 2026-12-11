@@ -4,17 +4,18 @@
 //! `[A15]`).
 //!
 //! libsignal's prekey records keep the private key in a plain `Vec<u8>`, so
-//! the records are built from these types at accept only.
+//! the prekey stores of the key adapter build them from these types at accept
+//! only, and the records never leave the adapter.
 
-use libsignal_protocol::{
-    KyberPreKeyId, KyberPreKeyRecord, PreKeyId, PreKeyRecord, SignedPreKeyId, SignedPreKeyRecord,
-    Timestamp,
-};
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::CryptoError;
 use crate::keys::bundle::{KyberPart, SignedPart};
-use crate::keys::records::{kyber_pre_key_record, pre_key_record, signed_pre_key_record};
+use crate::keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use crate::keys::kyber_store::HeldKyberPreKeys;
+#[cfg(test)]
+use crate::keys::session_store::SessionKyberPreKeys;
+use crate::keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
 use crate::keys::{
     CurvePrivateKey, CurvePublicKey, KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey,
     PRIVATE_KEY_LEN, SIGNATURE_LEN,
@@ -27,11 +28,11 @@ pub(super) mod codec;
 /// libsignal's `PreKeyRecord` keeps the private key in a plain `Vec<u8>` that
 /// is not wiped on drop and is `Clone` and `Debug`, and its `KeyPair` and
 /// `PrivateKey` are `Copy`. So this crate builds the record only at the moment
-/// a first message is opened (`Session::accept_at`, `to_record`); until then
+/// a first message is opened (`Session::accept_at`, `save_to`); until then
 /// the secret exists only here. What libsignal holds from that point on is a
 /// residual risk (ADR 0001 section 3).
 pub(crate) struct OneTimePrekeySecret {
-    id: PreKeyId,
+    id: OneTimePrekeyId,
     /// Not secret; kept so the record can be rebuilt without a derivation.
     public_key: CurvePublicKey,
     private_key: CurvePrivateKey,
@@ -43,7 +44,7 @@ const ONE_TIME_PRIVATE_KEY_LEN: usize = PRIVATE_KEY_LEN;
 impl OneTimePrekeySecret {
     /// Moves a generated pair into a wiped block under `id`.
     pub(crate) const fn new(
-        id: PreKeyId,
+        id: OneTimePrekeyId,
         public_key: CurvePublicKey,
         private_key: CurvePrivateKey,
     ) -> Self {
@@ -55,7 +56,7 @@ impl OneTimePrekeySecret {
     }
 
     /// The prekey id.
-    pub(crate) const fn id(&self) -> PreKeyId {
+    pub(crate) const fn id(&self) -> OneTimePrekeyId {
         self.id
     }
 
@@ -64,11 +65,16 @@ impl OneTimePrekeySecret {
         &self.public_key
     }
 
-    /// The libsignal record to hand to the session's prekey store.
+    /// Hands the key to the session's prekey store, which builds the libsignal
+    /// record.
     ///
     /// Called at accept only: the record is a plain, unwiped copy.
-    pub(crate) fn to_record(&self) -> Result<PreKeyRecord, CryptoError> {
-        pre_key_record(self.id, &self.public_key, &self.private_key)
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses the key.
+    pub(crate) fn save_to(&self, store: &mut SessionPreKeys) -> Result<(), CryptoError> {
+        store.save(self.id, &self.public_key, &self.private_key)
     }
 }
 
@@ -79,10 +85,10 @@ impl ZeroizeOnDrop for OneTimePrekeySecret {}
 ///
 /// As [`OneTimePrekeySecret`]: libsignal's `SignedPreKeyRecord` keeps the
 /// private key in a plain `Vec<u8>`, so the record is built only at accept
-/// (`to_record`).
+/// (`save_to`).
 pub(crate) struct SignedPrekeySecret {
-    id: SignedPreKeyId,
-    created: Timestamp,
+    id: SignedPrekeyId,
+    created: PrekeyTimestamp,
     /// Not secret; kept so the record can be rebuilt without a derivation.
     public_key: CurvePublicKey,
     /// Not secret: the identity key's signature over `public_key`.
@@ -96,8 +102,8 @@ const SIGNED_PRIVATE_KEY_LEN: usize = PRIVATE_KEY_LEN;
 impl SignedPrekeySecret {
     /// Moves a generated pair into a wiped block under `id`.
     pub(crate) const fn new(
-        id: SignedPreKeyId,
-        created: Timestamp,
+        id: SignedPrekeyId,
+        created: PrekeyTimestamp,
         public_key: CurvePublicKey,
         private_key: CurvePrivateKey,
         signature: [u8; SIGNATURE_LEN],
@@ -112,7 +118,7 @@ impl SignedPrekeySecret {
     }
 
     /// The prekey id.
-    pub(crate) const fn id(&self) -> SignedPreKeyId {
+    pub(crate) const fn id(&self) -> SignedPrekeyId {
         self.id
     }
 
@@ -131,11 +137,16 @@ impl SignedPrekeySecret {
         }
     }
 
-    /// The libsignal record to hand to the session's signed prekey store.
+    /// Hands the key to the session's signed prekey store, which builds the
+    /// libsignal record.
     ///
     /// Called at accept only: the record is a plain, unwiped copy.
-    pub(crate) fn to_record(&self) -> Result<SignedPreKeyRecord, CryptoError> {
-        signed_pre_key_record(
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses the key.
+    pub(crate) fn save_to(&self, store: &mut SessionSignedPreKeys) -> Result<(), CryptoError> {
+        store.save(
             self.id,
             self.created,
             &self.public_key,
@@ -153,8 +164,8 @@ impl ZeroizeOnDrop for SignedPrekeySecret {}
 /// As [`OneTimePrekeySecret`]: libsignal's `KyberPreKeyRecord` keeps the
 /// secret key in a plain `Vec<u8>`, so the record is built only at accept.
 pub(crate) struct KyberPrekeySecret {
-    id: KyberPreKeyId,
-    created: Timestamp,
+    id: KyberPrekeyId,
+    created: PrekeyTimestamp,
     /// Not secret; kept so the record can be rebuilt without a derivation.
     public_key: KemPublicKey,
     /// Not secret: the identity key's signature over `public_key`.
@@ -168,8 +179,8 @@ const KYBER_SERIALIZED_SECRET_KEY_LEN: usize = KEM_SECRET_KEY_LEN;
 impl KyberPrekeySecret {
     /// Moves a generated pair into a wiped block under `id`.
     pub(crate) const fn new(
-        id: KyberPreKeyId,
-        created: Timestamp,
+        id: KyberPrekeyId,
+        created: PrekeyTimestamp,
         public_key: KemPublicKey,
         private_key: KemSecretKey,
         signature: [u8; SIGNATURE_LEN],
@@ -184,7 +195,7 @@ impl KyberPrekeySecret {
     }
 
     /// The prekey id.
-    pub(crate) const fn id(&self) -> KyberPreKeyId {
+    pub(crate) const fn id(&self) -> KyberPrekeyId {
         self.id
     }
 
@@ -197,11 +208,29 @@ impl KyberPrekeySecret {
         }
     }
 
-    /// The libsignal record to hand to the session's Kyber prekey store.
+    /// Hands the key to the Kyber prekey store of a first-message open, which
+    /// builds the libsignal record.
     ///
     /// Called at accept only: the record is a plain, unwiped copy.
-    pub(crate) fn to_record(&self) -> Result<KyberPreKeyRecord, CryptoError> {
-        kyber_pre_key_record(
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses the key.
+    pub(crate) fn hold_in<C>(&self, store: &mut HeldKyberPreKeys<C>) -> Result<(), CryptoError> {
+        store.hold(
+            self.id,
+            self.created,
+            &self.public_key,
+            &self.private_key,
+            &self.signature,
+        )
+    }
+
+    /// Hands the key to the session's own Kyber store, for the test sessions
+    /// that open a first message without the checked store.
+    #[cfg(test)]
+    pub(crate) fn save_to(&self, store: &mut SessionKyberPreKeys) -> Result<(), CryptoError> {
+        store.save(
             self.id,
             self.created,
             &self.public_key,
@@ -215,11 +244,10 @@ impl ZeroizeOnDrop for KyberPrekeySecret {}
 
 #[cfg(test)]
 mod tests {
-    use libsignal_protocol::GenericSignedPreKey as _;
-
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::device::DeviceId;
+    use crate::keys::test_support::{RecordView, kyber_record, one_time_record, signed_record};
     use crate::keys::{generate_kem_pair, generate_pair};
     use crate::prekeys::{
         PrivateOneTimePrekeys, PrivatePrekeys, generate_prekeys_with_registration_id,
@@ -293,24 +321,25 @@ mod tests {
     #[test]
     fn the_signed_record_built_at_accept_holds_the_generated_key_pair() {
         let (public, private) = generate_pair().expect("pair");
-        let created = Timestamp::from_epoch_millis(42);
         let signature = [7_u8; 64];
         let secret = SignedPrekeySecret::new(
-            SignedPreKeyId::from(5),
-            created,
+            SignedPrekeyId::from(5),
+            PrekeyTimestamp::from_epoch_millis(42),
             public,
             generate_pair_with(&private),
             signature,
         );
-        assert_eq!(secret.id(), SignedPreKeyId::from(5));
-        let record = secret.to_record().expect("record");
-        assert_eq!(record.id().expect("id"), SignedPreKeyId::from(5));
-        assert_eq!(record.timestamp().expect("timestamp"), created);
-        assert_eq!(record.signature().expect("signature"), signature);
-        let (record_public, record_private) =
-            crate::keys::test_support::signed_record_halves(&record);
-        assert_eq!(record_public, public.serialize());
-        assert_eq!(&record_private, private.expose());
+        assert_eq!(secret.id(), SignedPrekeyId::from(5));
+        assert_eq!(
+            signed_record(&secret),
+            RecordView {
+                id: 5,
+                created_millis: 42,
+                signature: signature.to_vec(),
+                public: public.serialize().to_vec(),
+                private: private.expose().to_vec(),
+            }
+        );
     }
 
     /// A second block with the bytes of `private`, so the test keeps one to
@@ -324,19 +353,21 @@ mod tests {
         let (public, secret) = generate_kem_pair().expect("pair");
         let secret_bytes = *secret.expose();
         let public_bytes = *public.as_bytes();
-        let created = Timestamp::from_epoch_millis(43);
+        let created = PrekeyTimestamp::from_epoch_millis(43);
         let signature = [9_u8; 64];
         let holder =
-            KyberPrekeySecret::new(KyberPreKeyId::from(6), created, public, secret, signature);
-        assert_eq!(holder.id(), KyberPreKeyId::from(6));
-        let record = holder.to_record().expect("record");
-        assert_eq!(record.id().expect("id"), KyberPreKeyId::from(6));
-        assert_eq!(record.timestamp().expect("timestamp"), created);
-        assert_eq!(record.signature().expect("signature"), signature);
-        let (record_public, record_secret) =
-            crate::keys::test_support::kyber_record_halves(&record);
-        assert_eq!(record_public, public_bytes.to_vec());
-        assert_eq!(record_secret, secret_bytes.to_vec());
+            KyberPrekeySecret::new(KyberPrekeyId::from(6), created, public, secret, signature);
+        assert_eq!(holder.id(), KyberPrekeyId::from(6));
+        assert_eq!(
+            kyber_record(&holder),
+            RecordView {
+                id: 6,
+                created_millis: 43,
+                signature: signature.to_vec(),
+                public: public_bytes.to_vec(),
+                private: secret_bytes.to_vec(),
+            }
+        );
     }
 
     #[test]
@@ -364,9 +395,10 @@ mod tests {
         )
         .expect("ok");
         assert_eq!(private.one_time.len(), 1);
+        let parts = crate::keys::bundle::read(&public.bundle).expect("parts");
         assert_eq!(
-            public.bundle.pre_key_id().expect("id"),
-            Some(private.one_time[0].id())
+            parts.one_time.map(|part| part.id),
+            Some(u32::from(private.one_time[0].id()))
         );
     }
 
@@ -374,14 +406,18 @@ mod tests {
     fn the_record_built_at_accept_holds_the_generated_key_pair() {
         let (public, private) = generate_pair().expect("pair");
         let private_bytes = *private.expose();
-        let secret = OneTimePrekeySecret::new(PreKeyId::from(9), public, private);
-        assert_eq!(secret.id(), PreKeyId::from(9));
-        let record = secret.to_record().expect("record");
-        assert_eq!(record.id().expect("id"), PreKeyId::from(9));
-        let (record_public, record_private) =
-            crate::keys::test_support::one_time_record_halves(&record);
-        assert_eq!(record_public, public.serialize());
-        assert_eq!(record_private, private_bytes);
+        let secret = OneTimePrekeySecret::new(OneTimePrekeyId::from(9), public, private);
+        assert_eq!(secret.id(), OneTimePrekeyId::from(9));
+        assert_eq!(
+            one_time_record(&secret),
+            RecordView {
+                id: 9,
+                created_millis: 0,
+                signature: Vec::new(),
+                public: public.serialize().to_vec(),
+                private: private_bytes.to_vec(),
+            }
+        );
     }
 
     fn identity() -> crate::identity::IdentityPrivateKey {

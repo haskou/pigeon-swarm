@@ -21,8 +21,15 @@ use pigeon_core::{
 };
 use pigeon_crypto::session::peer::SessionPeer;
 
-use super::{Failure, Opened, ProfileInbox, ReceiveError, commit::BoundAttached};
-use crate::profile::devices::grants::gate::{GrantSource, Held};
+use super::{
+    Failure, Opened, ProfileInbox, ReceiveError,
+    commit::BoundAttached,
+    established::{Arrival, Established},
+    store::Committed,
+};
+use crate::profile::{
+    AckDue, devices::grants::gate::GrantSource, sessions::seen_verdict::SeenVerdict,
+};
 
 impl ProfileInbox<'_> {
     /// A message that is not session-starting, on the stored record of a sender
@@ -48,13 +55,30 @@ impl ProfileInbox<'_> {
         let sender = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &holder)
             .map_err(CoreError::from)?;
         // A contact's message has no guard of its own inside the transaction.
-        let (opened, standing) =
-            self.open_established_with(inbox, account, blob, source, &sender, || Ok(()))?;
+        let Established {
+            outcome: opened,
+            standing,
+            verdict,
+        } = self.open_established_checking(
+            inbox,
+            account,
+            Arrival { blob, source },
+            &sender,
+            || Ok(()),
+            Some(holder.account_id()),
+        )?;
+        match verdict {
+            SeenVerdict::Unseen => {}
+            SeenVerdict::Shown(seen) => {
+                let ack = AckDue::again(self.profile, &holder, opened.message_id(), &seen);
+                return Err(Failure::AlreadyShown(ack));
+            }
+            SeenVerdict::Refused(refusal) => return Err(Failure::Refused(refusal)),
+        }
         let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
-        let (message, held, answer) = self
-            .profile
-            .received_holding(opened, &bound, source, standing);
-        Ok((message, held.map(Held::Correspondent), answer))
+        self.profile
+            .received_holding(opened, &bound, source, standing)
+            .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 
     /// A session-starting message: steps 1 to 6 of the decrypt-then-bind list
@@ -83,14 +107,24 @@ impl ProfileInbox<'_> {
             provisional.as_ref(),
             |pending| self.bind_attached(pending, claimed, read.as_ref()),
         )?;
-        let outcome = self.commit_keeping_what_was_learned(
+        let Committed { outcome, verdict } = self.commit_keeping_what_was_learned(
             inbox,
-            &claimed.account_id,
+            sender.account_id(),
             read.as_ref(),
             &acceptance,
             records.as_ref(),
             bound,
         )?;
+        // The commit stored the contact, the spent prekey, the base key and the session;
+        // a text shown before, or whose sender time is refused, is not shown.
+        match verdict {
+            SeenVerdict::Unseen => {}
+            SeenVerdict::Shown(seen) => {
+                let ack = AckDue::again(self.profile, &sender, outcome.message_id(), &seen);
+                return Err(Failure::AlreadyShown(ack));
+            }
+            SeenVerdict::Refused(refusal) => return Err(Failure::Refused(refusal)),
+        }
         // The attached list bound the message but confirms nothing: only a list
         // served in this open does (`pigeon_core::send::fetched_lists`, the receive side).
         let standing = self.profile.lists_fetched.confirm(&sender);
@@ -99,9 +133,8 @@ impl ProfileInbox<'_> {
             &sender,
             &acceptance.acceptance.contact,
         );
-        let (message, held, answer) = self
-            .profile
-            .received_holding(outcome, &bound, source, standing);
-        Ok((message, held.map(Held::Correspondent), answer))
+        self.profile
+            .received_holding(outcome, &bound, source, standing)
+            .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 }

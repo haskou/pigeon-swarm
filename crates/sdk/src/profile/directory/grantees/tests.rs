@@ -125,3 +125,19 @@ fn a_damaged_contact_or_correspondent_record_is_no_grantee_and_is_counted() {
     assert_eq!(accounts, vec![sound]);
     assert_eq!(skipped, 2, "each damaged record is counted, never silent");
 }
+
+#[test]
+fn the_contact_of_a_stranger_is_never_read_so_a_damaged_one_is_not_counted() {
+    let owner = Owner::new();
+    let sound = owner.correspondent(mothers::provisioning_b());
+    let stranger = owner.contact(mothers::provisioning_c());
+    owner.profile.damage_contact_record_for_tests(&stranger);
+
+    let (accounts, skipped) = owner.grantees();
+
+    assert_eq!(accounts, vec![sound]);
+    assert_eq!(
+        skipped, 0,
+        "a contact no correspondent record names is not read"
+    );
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Self-test of the `shellcheck-scan` recipe of the justfile (the scan of `just shellcheck`): runs it on a scratch git repository with a
 # bad script planted in each place the scan must read or leave alone. Run in the ./dev image: ./dev bash tools/dev/shellcheck-selftest.sh
 set -euo pipefail; export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1

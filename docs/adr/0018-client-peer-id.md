@@ -3,10 +3,12 @@
 
 - Status: **Proposed** (2026-10-24). A design note. Decided on 2026-10-30 (section 11):
   - option A, a fresh random key per connection (built: `crates/libp2p-client/src/transport.rs`);
-  - no proof of work for client `PeerId`s (Q1, answered);
+  - no proof of work for client `PeerId`s (Q1, answered; this supersedes decision (11) of 2026-10-24, which asked a
+    proof of work for every `PeerId`, clients included);
   - at most 16 open challenges per source prefix (not built yet; open point O5, milestone M2.1).
 
-  Everything else in sections 3 and 5 is proposed until this ADR is accepted (planned for milestone M2.0c). Section 4
+  Still proposed: rules 3.2 and 3.3, and every row of section 5 but the challenge row; they stay proposed until this ADR
+  is accepted (planned for milestone M2.0c). Section 4
   (what each choice lets a node link) is analysis and needs no decision. No code follows from it except what section 11
   says is built and the follow-ups of section 8.
 - Date: 2026-10-24
@@ -32,6 +34,7 @@ Amended 2026-11-07: status wording of ADR 0021 section 2.13.1.
 Amended 2026-11-16: standard form; the code references of 1.1 follow the code; open point O9.
 Amended 2026-11-23: section 11: the decision "No proof of work for client `PeerId`s".
 Amended 2026-12-05: the status says what is decided (section 11) and what is built; open point O1 follows it; open point O9 is closed (the status and section 11 now agree); no value changed.
+Amended 2026-12-10: Q1 supersedes decision (11) of 2026-10-24 (a proof of work for every `PeerId`, clients included); the status says which rules are still proposed; the challenge row of section 5 states what the node counts today and names its closer (open point O5, milestone M2.1); no value changed.
 
 ## 1. Context
 
@@ -140,7 +143,7 @@ this ADR amended.
 
 ### 3.4 Open question: proof of work
 
-**Q1 (proof of work). Answered on 2026-10-30: no proof of work for client `PeerId`s (section 11).** The proof of work
+**Q1 (proof of work). Answered on 2026-10-30: no proof of work for client `PeerId`s (section 11), which supersedes decision (11) of 2026-10-24 (a proof of work for every `PeerId`, clients included).** The proof of work
 of the public network is a rule for nodes that join the DHT (the Sybil defence of the routing table), not for a client
 that only dials a gateway; node `PeerId`s keep it (not built yet). Had gateways asked a client `PeerId` for a proof of
 work too, A would cost one proof per connection and B one per process, and the recommendation would have moved to B (with
@@ -224,7 +227,7 @@ ADR turns that argument into a rule.
 | Limit | Keyed by | Under free `PeerId`s | Change (the challenge row is decided, not built: O5, milestone M2.1; the others are proposed) |
 |---|---|---|---|
 | 4 established connections per peer | `PeerId` | An attacker mints a `PeerId` per connection and the cap does nothing. The real bound is 16 per source prefix and 128 in total (the defaults of ADR 0021 section 10, row "Node connection and request limits", and section 2.14.2) | Keep as a backstop and document it as such; no bound may count on it |
-| 16 open challenges per requesting peer, fair-share eviction | `PeerId` | Each connection is a new "peer", so per-peer fairness protects an attacker's connections as much as an honest one's. The bound of ADR 0021 section 2.0 already assumes `C - 1` distinct identities and is carried by the prefix request rate | Count open challenges **per source prefix** (same IPv4 /32 and IPv6 /56 as the connection limits) and evict from the prefix that holds the most. A prefix with `k` slots and 16 per peer holds `16 k` with its connections kept open, and up to `k x (burst + rate x T)` today (5120 at the defaults) when each connection asks under a fresh `PeerId` and closes (`crates/node/src/request_limiter.rs`); keyed by prefix it holds at most the prefix share. The value, 16 per prefix like the connection limit, was decided on 2026-10-30 (section 11). **Two costs:** a prefix is not unforgeable (3.2), and a co-tenant of a shared prefix (one NAT, one VPN exit) can now evict the others' challenges, where today it evicts only its own. **Only the count and the eviction move; the redemption binding below does not** |
+| 16 open challenges per requesting peer, fair-share eviction | `PeerId` | Each connection is a new "peer", so per-peer fairness protects an attacker's connections as much as an honest one's. The bound of ADR 0021 section 2.0 already assumes `C - 1` distinct identities and is carried by the prefix request rate | Count open challenges **per source prefix** (same IPv4 /32 and IPv6 /56 as the connection limits) and evict from the prefix that holds the most. A prefix with `k` slots and 16 per peer holds `16 k` with its connections kept open, and up to `k x (burst + rate x T)` today (5120 at the defaults) when each connection asks under a fresh `PeerId` and closes (`crates/node/src/request_limiter.rs`); keyed by prefix it holds at most the prefix share. The value, 16 per prefix like the connection limit, was decided on 2026-10-30 (section 11). **Not built:** today the node counts 16 open challenges per requesting peer (`crates/node/src/challenge.rs`), so a prefix is bounded only by its request rate; the closer is open point O5 (milestone M2.1). **Two costs:** a prefix is not unforgeable (3.2), and a co-tenant of a shared prefix (one NAT, one VPN exit) can now evict the others' challenges, where today it evicts only its own. **Only the count and the eviction move; the redemption binding below does not** |
 | Redemption of a challenge (mailbox and signal listen) | handshake-authenticated `PeerId` | Sound with free `PeerId`s: it is authentication, and an attacker can pick his own key but not the victim's | **Unchanged.** It stays on the `PeerId`, never on the prefix: keyed by prefix, a thief behind the same NAT or VPN prefix could redeem or burn a leaked nonce. Rule 3.2 does not apply to it. O5 must keep it |
 | Configured-peer exemption from the request rate | node `PeerId` in `--peer` | Unchanged: it names nodes, whose `PeerId` is stable and authenticated | None. A client `PeerId` must never be added to `--peer` |
 | Request rate | connection, banked under the source prefix | Already free of `PeerId` | None |
@@ -278,7 +281,7 @@ actor can learn (threat model section 2).
 
 | # | Point |
 |---|---|
-| O1 | A and Q1 are decided (2026-10-30). Rules 3.2 and 3.3 stay proposed until the ADR is accepted (planned for milestone M2.0c) |
+| O1 | A, Q1 and the count of 16 open challenges per source prefix are decided (2026-10-30; the count is not built yet, O5). Rules 3.2 and 3.3 stay proposed until the ADR is accepted (planned for milestone M2.0c) |
 | O2 | Test in `crates/libp2p-client`: two `connect`s to one node present two different client `PeerId`s, the node sees no `PeerId` of a previous connection, and a request after an idle close of the connection builds a new `Libp2pNode` with a new `PeerId` instead of redialling in the old swarm (3.1 item 4). Planned for milestone M2.2. |
 | O3 | Guard with a negative control in `tools/guards`: no `with_existing_identity`, `ed25519_from_bytes`, `Keypair::from_protobuf_encoding` or file/keystore write of a libp2p key in `sdk`, `cli`, `sdk-node` and `apps/client`. Planned for milestone M2.2. |
 | O4 | Test: the client swarm's behaviour set is `request_response` only (no Identify, no Kademlia server), so 3.3 cannot regress silently. Planned for milestone M2.2. |

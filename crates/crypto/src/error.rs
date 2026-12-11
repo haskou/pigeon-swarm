@@ -4,7 +4,8 @@
 //! No variant carries key bytes, plaintext, an input character or a libsignal
 //! value (ADR 0001 section 2.7 rule 7), and no libsignal type appears here
 //! (rule 1). The mapping from libsignal's own error is the crate-private
-//! `map_protocol_error`, so the public surface does not mention it.
+//! `keys::signal_error::map_protocol_error`, so the public surface does not
+//! mention it.
 
 use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
@@ -14,9 +15,11 @@ use crate::factor::FactorError;
 use crate::kdf::KdfError;
 use crate::seed::SeedGroups;
 
-mod protocol;
-
-pub(crate) use protocol::{internal, map_protocol_error, session_below_floor};
+/// Maps any lower-level failure that has no finer meaning to [`CryptoError::Internal`],
+/// for `map_err(internal)`. The cause is dropped on purpose: it may name keys.
+pub(crate) fn internal<E>(_cause: E) -> CryptoError {
+    CryptoError::Internal
+}
 
 /// Why a curve public key was refused (ADR 0001 section 2.9).
 ///

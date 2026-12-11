@@ -87,6 +87,7 @@ pub(super) async fn send_through<N: DirectoryNode>(
             &to.account_id(),
             SdkDeviceId::from_crypto(to.account.device_id()),
             plaintext,
+            crate::test_network::SENT_MS,
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             clock(),

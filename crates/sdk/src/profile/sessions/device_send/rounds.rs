@@ -61,8 +61,9 @@ pub(in crate::profile) enum Sealed {
 }
 
 impl Profile {
-    /// [`Profile::seal_for_device`] for any content: a text, or nothing for a
-    /// grant-only message. Its rounds refuse the own account first.
+    /// [`Profile::seal_for_device`] for any content: a text, nothing for a
+    /// grant-only message, or an acknowledgement. Its rounds refuse the own
+    /// account first.
     pub(in crate::profile) async fn seal_content_for_device<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,
@@ -91,7 +92,10 @@ impl Profile {
     /// [`Profile::seal_content_for_device`] for `holder` only, on the session
     /// stored for it and never on a new state ([`NewState::Refuse`]). A round
     /// that finds another active holder of the id refuses the send
-    /// ([`SdkError::PeerBundle`] with `DeviceNotActive`). Errors: The errors of
+    /// ([`SdkError::PeerBundle`] with `DeviceNotActive`). With a `queue` the
+    /// blob is stored as that queued copy in the commit of its session row
+    /// (an acknowledgement); without one it is only returned (the answer to a
+    /// message request, sent in the same call). Errors: The errors of
     /// [`Profile::seal_for_device`] except those of a resolution.
     pub(in crate::profile) async fn seal_on_stored_session<N: DirectoryNode>(
         &self,
@@ -100,17 +104,16 @@ impl Profile {
         holder: &RemoteDevice,
         content: &SendContent<'_>,
         clock: Arc<dyn Clock>,
+        queue: Option<&QueueCopy>,
     ) -> Result<Sealed, SdkError> {
         let device = PeerDevice {
             peer: holder.account_id(),
             device_id: holder.device_id(),
         };
-        // The answer to a message request is not kept: it is sealed on the
-        // session of its sender and sent in the same call.
         let plan = SendPlan {
             content,
             new_state: NewState::Refuse,
-            queue: None,
+            queue,
         };
         self.seal_in_rounds(account, directory, device, Some(*holder), &plan, clock)
             .await

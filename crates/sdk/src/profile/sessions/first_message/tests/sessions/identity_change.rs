@@ -37,7 +37,7 @@ fn foreign_pq() -> IdentityPqKey {
 /// The conflict `IdentityDoc` (mode (a)) of `of`'s account at version
 /// `FIRST_VERSION`: its account id and identity key, signed by that key, with
 /// [`foreign_pq`]: an identity change of `of`.
-fn conflicting_doc(of: &Party) -> Vec<u8> {
+pub(super) fn conflicting_doc(of: &Party) -> Vec<u8> {
     RecordSigner::conflicting_identity_doc_for_tests(
         &of.account.identity().unwrap(),
         of.account.keys().unwrap(),
@@ -210,6 +210,7 @@ async fn the_gate_hashes_no_byte() {
                 &peer,
                 SdkDeviceId::from_crypto(device_id),
                 b"never sealed",
+                crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),

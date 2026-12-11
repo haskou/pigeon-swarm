@@ -1,0 +1,8 @@
+error[E0639]: cannot create non-exhaustive struct using struct expression
+  --> tests/ui/fail/protection_struct_literal.rs:8:5
+   |
+ 8 | /     Protection {
+ 9 | |         level: ProtectionLevel::Hardware,
+10 | |         mode: UnlockMode::NoPassword,
+11 | |     }
+   | |_____^

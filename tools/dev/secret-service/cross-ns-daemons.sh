@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: the bus side of cross-ns.sh, for the same reason.
 # The bus side of cross-ns.sh (`docs/dev.md`, "The cross-namespace test"): runs in the daemon container, under the caller's uid, a
 # `dbus-daemon` that listens on the socket file <bus directory>/bus of the shared volume and a `gnome-keyring-daemon` with
 # an unlocked login collection (control.py start-keyring), then marks <bus directory>/ready and waits on the bus. Home,

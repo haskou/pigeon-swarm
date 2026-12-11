@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `room`
+  --> tests/base_key_room_ui/fail/base_key_room_applied_twice.rs:10:43
+   |
+ 8 | fn probe(transaction: &Transaction<'_>, room: BaseKeyRoom, key: &BaseKeyEntry) {
+   |                                         ---- move occurs because `room` has type `BaseKeyRoom`, which does not implement the `Copy` trait
+ 9 |     let _ = insert_listed_in(transaction, room, key);
+   |                                           ---- value moved here
+10 |     let _ = insert_listed_in(transaction, room, key);
+   |                                           ^^^^ value used here after move

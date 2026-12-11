@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use zeroize::Zeroizing;
 
 use super::memory::MemoryBackend;
-use super::recording::Recording;
+use super::recording::{CallLog, Recording};
 use super::suite::CASES;
 use super::{MemoryStore, Planting, failing_cases, run_all};
 use crate::database::{Database, RawHead, RawRow, RecordBackend, SetScan, TAG_LEN, Tables};
@@ -25,7 +25,7 @@ fn the_memory_backend_passes_the_conformance_suite() {
 /// A memory store whose handles log every operation into one log.
 struct Logged {
     store: MemoryStore,
-    log: Arc<Mutex<Vec<&'static str>>>,
+    log: CallLog,
 }
 
 impl Planting for Logged {

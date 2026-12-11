@@ -3,7 +3,7 @@
 # Self-test of the clippy rows of `just clippy` (spec section 2.2, ADR 0004 section 8): the one reviewed
 # table of the eleven rows (`CLIPPY_ROWS`), its comparison with the justfile, the red-row and oracle-order
 # checks of the recipe, and the probe workspace that runs every row against code planted where only that
-# row can see it.
+# row can see it. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # It is one of the two files that hold the clippy proofs, one job each. The other,
 # tools/dev/clippy-conf-dir-selftest.sh, proves that the clippy configuration directory variable never

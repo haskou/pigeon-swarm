@@ -10,11 +10,14 @@
 //! together. The draw is the caller's (`pigeon-crypto` only); a wait below
 //! [`MIN_ATTEMPT_DELAY`] is raised to it, so no setting hammers a node. A copy
 //! whose enqueue time is later than the clock plus the longest delay has an
-//! age that cannot be proven; it expires at once.
+//! age that cannot be proven; it expires at once. The wait before a copy a node
+//! took is sealed again ([`OutboxSettings::is_reseal_due`]) follows the same
+//! rule for a sent time in the future: it counts as passed.
 
 use std::time::Duration;
 
 use super::settings::OutboxSettings;
+use crate::time::duration_ms;
 
 /// The shortest wait between two attempts on one address, and the lowest first
 /// delay a setting may have: nodes rate-limit per source prefix.
@@ -31,7 +34,7 @@ impl OutboxSettings {
     pub fn next_attempt(&self, attempt: u32, draw_below: impl FnOnce(u64) -> u64) -> Duration {
         let unjittered = self.unjittered_delay(attempt);
         // The delay is at most one hour (validated), so no product overflows.
-        let milliseconds = u64::try_from(unjittered.as_millis()).unwrap_or(u64::MAX);
+        let milliseconds = duration_ms(unjittered);
         let kept = milliseconds.saturating_mul(100 - u64::from(self.jitter_percent())) / 100;
         let width = milliseconds - kept;
         let drawn = draw_below(width + 1).min(width);
@@ -59,6 +62,33 @@ impl OutboxSettings {
             return true;
         }
         now.saturating_sub(enqueued_at) >= self.max_age().as_secs()
+    }
+
+    /// Whether a copy a node took at `sent_at` (unix seconds) has waited its
+    /// `reseal_wait` for an acknowledgement at `now`: the wait is over, or the
+    /// copy was taken later than `now` plus the longest delay, a clock that
+    /// moved back, whose wait cannot be proven and counts as passed.
+    #[must_use]
+    pub fn is_reseal_due(&self, sent_at: u64, now: u64) -> bool {
+        if sent_at > now.saturating_add(self.max_delay().as_secs()) {
+            return true;
+        }
+        now.saturating_sub(sent_at) >= self.reseal_wait().as_secs()
+    }
+
+    /// Whether a text written at `written_at` (unix seconds) is older at `now` than any of its
+    /// copies can wait: the age limit of its first round plus the wait of its re-sealed round.
+    /// A written time beyond the clock plus the longest delay counts as past it.
+    #[must_use]
+    pub fn is_past_lifetime(&self, written_at: u64, now: u64) -> bool {
+        if written_at > now.saturating_add(self.max_delay().as_secs()) {
+            return true;
+        }
+        let bound = self
+            .max_age()
+            .as_secs()
+            .saturating_add(self.reseal_wait().as_secs());
+        now.saturating_sub(written_at) >= bound
     }
 }
 

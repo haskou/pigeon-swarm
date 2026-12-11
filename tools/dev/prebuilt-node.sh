@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: no standard tool decides whether a cargo-mutants scope can reach the prebuilt binary, or proves that binary unmutated.
 # The prebuilt node of a generated mutant scope (`just mutants`; docs/dev.md, "Group-run mutants"): when does
 # the scope keep `/target/prebuilt/pigeon-node`, and how is the kept binary proved unmutated. Sourced by the recipe, which
 # calls `pn_decide` after the sweep and `pn_check_unchanged` after the node step and after cargo-mutants. This file is the one
@@ -18,7 +19,7 @@
 # Otherwise the recipe removes the node, and a killer that drives it fails the baseline, a red stage and never a false kill.
 # The kept node is built here from the swept tree, never inherited from the volume, and its sha256 is compared after the
 # node step and after cargo-mutants (exit 67): proof that nothing replaced it.
-# bash only. Exit statuses: 0 keep, 1 remove (`pn_decide`), 66 the decision cannot be made (never 0, 2, 3 or 4: the group run
+# bash only. Exit statuses: 0 keep, 1 remove (`pn_decide`), 66 the decision cannot be made (never 0, 2, 3 or 4: the gate run
 # reads evidence on 0, 2 and 3), 67 the kept node changed (`pn_check_unchanged`).
 
 pn_node_package=pigeon-node

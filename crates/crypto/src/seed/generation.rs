@@ -1,42 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Generation of a new seed through libsignal (ADR 0001 section 2.6).
 //!
-//! `AccountEntropyPool` is neither `Zeroize` nor wiped on drop, and
-//! `generate` returns it by value, so it may leave un-wiped stack copies of the
-//! 64 characters that cannot be removed from outside (amendment A1). The mitigation of
-//! section 2.6: the generation, the `Display` sink and the drop of the pool
-//! live in one small `#[inline(never)]` function with nothing else in it (no
-//! logging, no other secret, no `.await`), so the frame holding the copies is
-//! short-lived and overwritten by the next calls. The characters go straight
-//! into the caller's zeroizing block through a `core::fmt::Write` sink: no heap
+//! The pool itself is generated, written and dropped inside the key adapter
+//! (`keys::entropy_pool`), whose one `#[inline(never)]` function is the
+//! mitigation of section 2.6 (amendment A1). The characters go straight into
+//! the caller's zeroizing block through a `core::fmt::Write` sink: no heap
 //! `String` (test `generate_into_zeroizing_buffer_without_heap_string`).
 
-use core::fmt::{self, Write as _};
+use core::fmt;
 
-use libsignal_account_keys::AccountEntropyPool;
 use rand09::CryptoRng;
 
 use super::SEED_LEN;
 use crate::error::CryptoError;
+use crate::keys::entropy_pool;
 
 /// Generates a pool with `rng` and writes its 64 characters into `buffer`.
 ///
 /// # Errors
 ///
 /// [`CryptoError::Internal`] if the pool's text is not exactly 64 bytes long.
-#[inline(never)]
 pub(super) fn write_new_pool<R: CryptoRng + ?Sized>(
     rng: &mut R,
     buffer: &mut [u8; SEED_LEN],
 ) -> Result<(), CryptoError> {
-    // The pool ends with this block. It has no `Drop` to call (and wipes
-    // nothing), so the scope is the whole mitigation: nothing else lives here.
-    let (result, written) = {
-        let pool = AccountEntropyPool::generate(rng);
-        let mut sink = BufferSink { buffer, written: 0 };
-        (write!(sink, "{pool}"), sink.written)
-    };
-    let complete = written == SEED_LEN;
+    let mut sink = BufferSink { buffer, written: 0 };
+    let result = entropy_pool::write_new_pool(rng, &mut sink);
+    let complete = sink.written == SEED_LEN;
     match (result, complete) {
         (Ok(()), true) => Ok(()),
         _ => Err(CryptoError::Internal),
@@ -61,6 +51,8 @@ impl fmt::Write for BufferSink<'_> {
 
 #[cfg(test)]
 mod tests {
+    use core::fmt::Write as _;
+
     use super::*;
     use crate::random::AbortingRng;
     use crate::secret::Secret;

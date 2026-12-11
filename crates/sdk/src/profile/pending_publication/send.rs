@@ -16,9 +16,8 @@ use pigeon_crypto::{clock::Clock, identity_records::AccountKeys};
 use super::{
     PendingPublication, RECORD_NAME,
     exits::{self, DeviceNotListed},
-    first_refusal,
+    first_refusal, publication_stamp_seconds,
     retired::StoredRetired,
-    stamp_seconds,
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
@@ -100,7 +99,7 @@ where
     // Confirmed before the record is deleted: a stop in between sends the same
     // bytes again, which the node answers as applied.
     profile.confirm_published_batch(&pending.node_peer_id, &pending.batch, receipt)?;
-    let finished_at = stamp_seconds(clock)?;
+    let finished_at = publication_stamp_seconds(clock)?;
     profile.finish_publication(finished_at)?;
     Ok(Sent { receipt })
 }

@@ -47,6 +47,8 @@ export E2E_F01_PREFIX
 . e2e/flows/f08a_recover_identity/parse.sh
 # shellcheck source=flow.sh
 . e2e/flows/f08a_recover_identity/flow.sh
+# shellcheck source=../../harness/stale.sh
+. e2e/harness/stale.sh
 
 MODE=real
 FAILS=0
@@ -74,11 +76,13 @@ teardown() {
   rc=$(trap_exit_status "$rc")
   f08_remove_late
   f01_cleanup
+  stale_sweep - "$F01_PREFIX" || log "F08a: the sweep left resources (reason above)"
   exit "$rc"
 }
 trap teardown EXIT
 trap 'exit 130' INT TERM
 
+stale_sweep - "$F01_PREFIX" || die "F08a: could not remove what an earlier run left (reason above)"
 f01_preflight
 f01_images_prepare
 f08_run

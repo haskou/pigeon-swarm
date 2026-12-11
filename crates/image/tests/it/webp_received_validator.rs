@@ -135,6 +135,9 @@ fn a_second_vp8_chunk_is_refused() {
     assert!(matches!(refusal(&file, ORIGINAL), Error::TrailingBytes(_)));
 }
 
+/// Also the canonical-padding case of an even chunk (IC4): a pad byte exists
+/// only after an odd chunk, so a zero byte after the even 20-byte payload is
+/// one trailing byte, whether the RIFF size counts it or not.
 #[test]
 fn a_byte_after_a_consistent_riff_size_is_refused_as_trailing() {
     let mut file = simple_lossy(8, 8, 20);
@@ -217,14 +220,6 @@ fn an_odd_chunk_whose_riff_size_leaves_out_the_pad_byte_is_refused() {
         refusal(&file, ORIGINAL),
         Error::RiffSizeMismatch { .. }
     ));
-}
-
-#[test]
-fn an_even_chunk_followed_by_a_pad_byte_is_refused() {
-    let mut file = simple_lossy(8, 8, 20);
-    file.push(0);
-    fix_riff_size(&mut file);
-    assert_eq!(refusal(&file, ORIGINAL), Error::TrailingBytes(1));
 }
 
 // ---- container identity ----

@@ -47,7 +47,7 @@ use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::AccountId;
 use pigeon_sdk::RecordKind;
-use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
+use pigeon_sdk::profile::{KeyStoreClass, ProtectionLevel};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, PublishRequest,
     directory::{DirectoryClient, FetchKind},
@@ -173,7 +173,7 @@ fn a_profile_on_a_real_keyring_is_t1_and_reopens_after_a_keyring_restart() {
 
     let created = create(&database).expect("a T1 profile");
     let registration = created.device_account().unwrap().registration_id();
-    assert_eq!(created.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(created.protection().level(), ProtectionLevel::SystemLogin);
     drop(created);
     let name = name_on_disk(&database);
     control(&["stop-keyring"]);
@@ -280,10 +280,7 @@ impl Drop for BusWithoutASecretService {
 /// Service: the child run of [`no_secret_service_at_first_run_is_t2`].
 fn create_in_a_process_without_a_secret_service(database: &Path) {
     let created = create(database).expect("a T2 profile");
-    assert_eq!(
-        created.key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
+    assert_eq!(created.protection().level(), ProtectionLevel::PasswordOnly);
     assert!(!sibling(database, ".locator-10").exists());
 }
 
@@ -331,10 +328,7 @@ fn no_secret_service_at_first_run_is_t2() {
     );
     assert!(!sibling(&database, ".locator-10").exists());
     let reopened = open(&database).expect("the T2 profile reopens");
-    assert_eq!(
-        reopened.key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
+    assert_eq!(reopened.protection().level(), ProtectionLevel::PasswordOnly);
 }
 
 #[test]
@@ -586,7 +580,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     assert_eq!(linked.device_id(), sdk_device(DeviceId::new(2).unwrap()));
     let path = directory.join("new-device.db");
     let profile = tokio::task::block_in_place(|| drafter.activate(&linked, &path)).unwrap();
-    assert_eq!(profile.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(profile.protection().level(), ProtectionLevel::SystemLogin);
     path
 }
 

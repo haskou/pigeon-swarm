@@ -93,7 +93,7 @@ fn a_committed_database_file_opens_and_reads_its_records() {
 fn regenerate_the_frozen_database() {
     let password = Password::for_set(PASSWORD).unwrap();
     let seed = mothers::seed_a().unwrap();
-    let (root_key, wrapped_root) = with_environment(|environment| {
+    let (root_key, wrapped_root, _protection) = with_environment(|environment| {
         create_password_only_with_seed(&password, &seed, &FixedClock, environment).unwrap()
     });
     let (database_key, wrapped_database) = create_database_key(&root_key).unwrap();

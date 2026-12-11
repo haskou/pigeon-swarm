@@ -12,13 +12,13 @@ use super::{
 };
 use crate::{
     ContactTrust,
-    error::{SdkError, TransportError, TrustError},
-    handle::{Handle, HandleError, ReceiverId, TypedSafetyNumber},
+    error::{SdkError, SeedCause, TransportError, TrustError},
+    handle::{Handle, HandleError, PaperSeedCheck, ReceiverId, TypedSafetyNumber, TypedSeed},
     identifiers::AccountId,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, RotationRunReport},
     test_profile_net::{Peer, Served},
 };
-use pigeon_crypto::mailbox_write_proof::BlobDigest;
+use pigeon_crypto::{error::SeedError, mailbox_write_proof::BlobDigest, mothers};
 
 const A_SHORT_WAIT: Duration = Duration::from_millis(50);
 
@@ -310,7 +310,7 @@ async fn each_trust_command_gives_what_the_direct_call_of_the_profile_gives() {
         let number = within(handle.contact_safety_number(&direct.account))
             .await
             .unwrap();
-        let reconfirm = within(handle.reconfirm_contact(&direct.account, TypedSafetyNumber::new("0")))
+        let reconfirm = within(handle.reconfirm_contact(&direct.account, TypedSafetyNumber::new("0").unwrap()))
             .await;
 
         assert_eq!(trust, direct.trust);
@@ -335,11 +335,12 @@ async fn the_number_typed_back_verifies_the_contact_and_a_wrong_one_writes_nothi
         wrong.push(if last == '0' { '1' } else { '0' });
 
         let refused =
-            within(handle.verify_contact(&direct.account, TypedSafetyNumber::new(&wrong))).await;
+            within(handle.verify_contact(&direct.account, TypedSafetyNumber::new(&wrong).unwrap()))
+                .await;
         let after_refusal = within(handle.contact_trust(&direct.account)).await.unwrap();
         within(handle.verify_contact(
             &direct.account,
-            TypedSafetyNumber::new(&direct.number.to_string()),
+            TypedSafetyNumber::new(&direct.number.to_string()).unwrap(),
         ))
         .await
         .unwrap();
@@ -369,7 +370,7 @@ async fn an_account_that_is_no_contact_has_no_number_and_no_trust_to_write() {
         let (home, script) = (Home::new(), Script::new());
         let handle = start(&home, &script).await;
         let stranger = AccountId::from_crypto(bob().account_id());
-        let typed = || TypedSafetyNumber::new("0");
+        let typed = || TypedSafetyNumber::new("0").unwrap();
 
         let number = within(handle.contact_safety_number(&stranger)).await;
         let verified = within(handle.verify_contact(&stranger, typed())).await;
@@ -383,6 +384,54 @@ async fn an_account_that_is_no_contact_has_no_number_and_no_trust_to_write() {
             );
         }
         assert_eq!(trust.unwrap(), ContactTrust::default());
+    })
+    .await;
+}
+
+/// The seed of `provisioning` as a user types it, each group of 4 followed by `letter` when one
+/// is given.
+fn typed_seed(provisioning: &[u8; 64], letter: Option<u8>) -> TypedSeed {
+    let text: String = provisioning
+        .chunks(4)
+        .flat_map(|group| group.iter().copied().chain(letter))
+        .map(char::from)
+        .collect();
+    TypedSeed::new(&text).unwrap()
+}
+
+#[tokio::test]
+async fn a_paper_copy_check_compares_the_typed_seed_with_the_account_of_the_profile() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+
+        let own =
+            within(handle.check_paper_seed(typed_seed(mothers::provisioning_a(), None))).await;
+        let other =
+            within(handle.check_paper_seed(typed_seed(mothers::provisioning_b(), None))).await;
+        let short = within(handle.check_paper_seed(TypedSeed::new("abcd efgh").unwrap())).await;
+        // The letter of group 15 of seed A, counted from 1, is `a` and no other is (`v1.checked` of
+        // `crates/crypto/tests/vectors/seed_check_letters.txt`).
+        let lettered =
+            within(handle.check_paper_seed(typed_seed(mothers::provisioning_a(), Some(b'a'))))
+                .await;
+
+        assert_eq!(own.unwrap(), PaperSeedCheck::Match);
+        assert_eq!(other.unwrap(), PaperSeedCheck::NoMatch);
+        assert_eq!(
+            short.unwrap(),
+            PaperSeedCheck::NotASeed(SeedCause(SeedError::TooShort))
+        );
+        let every_group_but_15: Vec<usize> = (1..=16).filter(|group| *group != 15).collect();
+        assert_eq!(
+            lettered.unwrap(),
+            PaperSeedCheck::RetypeGroups(every_group_but_15)
+        );
+        assert_eq!(
+            Script::count(&script.directory_connects),
+            0,
+            "no node asked"
+        );
     })
     .await;
 }

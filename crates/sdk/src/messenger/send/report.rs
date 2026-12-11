@@ -4,7 +4,7 @@
 use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
 use super::copies::QueuedCopyRef;
-use crate::{error::SdkError, identifiers::DeviceId, profile::HistoryWriteError};
+use crate::{error::SdkError, identifiers::DeviceId};
 
 /// No card node of the card took the message for this device: its intro queue
 /// could not be written at any of them. It carries no cause: a node answers one
@@ -32,10 +32,13 @@ pub enum Delivery {
     Put,
     /// Left in the intro queue of the device.
     Intro,
-    /// Sealed and stored in the outbox, and not taken by a node yet: its `Put` failed on the
-    /// wire, no intro node answered, or an earlier copy of the device is queued ahead of it. The
-    /// outbox sends it again ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also
-    /// after a restart, and [`SendReport::copies`] names it.
+    /// Stored in the outbox, and not taken by a node yet. Either it is sealed and its `Put`
+    /// failed on the wire, no intro node answered, or an earlier copy of the device is queued
+    /// ahead of it; or it is pending until its keys arrive: the list or the bundle of the contact
+    /// could not be fetched, so the text waits under local protection and is sealed later
+    /// ([`DeliveryState::Pending`](crate::DeliveryState::Pending)). The outbox sends it again
+    /// ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also after a restart, and
+    /// [`SendReport::copies`] names it.
     Queued,
     /// No card node took the intro blob, and at least one refused it.
     Unreachable(DeviceUnreachable),
@@ -54,26 +57,22 @@ impl Delivery {
     }
 }
 
-/// What a send did, for each active device of the recipient, in device-id order,
-/// whether it went to a contact whose identity is marked changed, and why the
-/// message has no row in the local chat history when it has none.
+/// What a send did, for each active device of the recipient, in device-id order, and
+/// whether it went to a contact whose identity is marked changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendReport {
     devices: Vec<(DeviceId, Delivery)>,
     copies: Vec<QueuedCopyRef>,
     identity_changed: bool,
-    history: Option<HistoryWriteError>,
 }
 
 impl SendReport {
     /// The report of a send that handled `devices`, in device-id order, and
-    /// queued `copies`; `identity_changed` is the warning of the send gate and
-    /// `history` the failure of the history write that followed the send.
+    /// queued `copies`; `identity_changed` is the warning of the send gate.
     pub(super) fn new(
         devices: Vec<(CryptoDeviceId, Delivery)>,
         copies: Vec<QueuedCopyRef>,
         identity_changed: bool,
-        history: Option<HistoryWriteError>,
     ) -> Self {
         Self {
             devices: devices
@@ -82,17 +81,7 @@ impl SendReport {
                 .collect(),
             copies,
             identity_changed,
-            history,
         }
-    }
-
-    /// Why the message is not in the local chat history, `None` when it is (and
-    /// for a send that writes none: a grant-only answer, or a text that no
-    /// device took). The send itself happened: never send the text again for
-    /// this error, or the contact gets it twice.
-    #[must_use]
-    pub const fn history_error(&self) -> Option<HistoryWriteError> {
-        self.history
     }
 
     /// The warning of spec section 3.2, "Verification": the recipient's
@@ -127,12 +116,73 @@ impl SendReport {
     }
 }
 
+/// What one [`Messenger::resend_queued`] did, in counts only: it names no
+/// account, device, message or network.
+///
+/// [`Messenger::resend_queued`]: crate::Messenger::resend_queued
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResendReport {
+    pub(super) sent: usize,
+    pub(super) still_queued: usize,
+    pub(super) failed: usize,
+    pub(super) dropped: usize,
+    pub(super) undecided: usize,
+}
+
+impl ResendReport {
+    /// The copies a node took in this run, a copy sealed again included.
+    #[must_use]
+    pub const fn sent(&self) -> usize {
+        self.sent
+    }
+
+    /// The copies of the devices this run tried that are still queued: a node
+    /// did not answer, a grant is missing, or an earlier copy of the device is.
+    #[must_use]
+    pub const fn still_queued(&self) -> usize {
+        self.still_queued
+    }
+
+    /// The copies that ended as `Failed` in this run: past their age limit at
+    /// its start (every address of the account, before any node is asked),
+    /// refused for good by the node they were bound to, or sent and never
+    /// acknowledged (the re-sealed round, or a re-seal that found no queued
+    /// room). A copy that crossed its age limit while the run was sending ends
+    /// too and shows in `outbox_state`, but is not counted here.
+    #[must_use]
+    pub const fn failed(&self) -> usize {
+        self.failed
+    }
+
+    /// The copies this run itself ended as `Dropped`: their device has no
+    /// active holder in the list this run fetched, their account is no contact,
+    /// or the text they carry is gone from the chat history. The copies of a
+    /// key that the fetched list shows revoked are dropped inside the store of
+    /// that list, before the run counts, and are not counted here
+    /// ([`Messenger::outbox_state`] reads them).
+    ///
+    /// [`Messenger::outbox_state`]: crate::Messenger::outbox_state
+    #[must_use]
+    pub const fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    /// The copies awaiting their acknowledgement whose end this run could not
+    /// decide because the store could not say whether the contact ever granted
+    /// this device a write grant. They stay awaiting and the next run reads
+    /// again.
+    #[must_use]
+    pub const fn undecided(&self) -> usize {
+        self.undecided
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
-    use super::{Delivery, DeviceUnreachable, SendReport};
-    use crate::{error::SdkError, identifiers::DeviceId, profile::HistoryWriteError};
+    use super::{Delivery, DeviceUnreachable, ResendReport, SendReport};
+    use crate::{error::SdkError, identifiers::DeviceId};
 
     #[test]
     fn only_a_put_and_an_intro_blob_count_as_a_device_that_took_the_message() {
@@ -149,7 +199,7 @@ mod tests {
         let device = |id| CryptoDeviceId::new(id).unwrap();
         let report = |deliveries: Vec<Delivery>| {
             let devices = (1..).map(device).zip(deliveries).collect();
-            SendReport::new(devices, Vec::new(), false, None).delivered_to_all()
+            SendReport::new(devices, Vec::new(), false).delivered_to_all()
         };
         assert!(report(vec![Delivery::Put, Delivery::Intro]));
         assert!(!report(vec![
@@ -167,27 +217,22 @@ mod tests {
 
     #[test]
     fn the_report_carries_the_warning_of_the_gate() {
-        assert!(SendReport::new(Vec::new(), Vec::new(), true, None).identity_changed());
-        assert!(!SendReport::new(Vec::new(), Vec::new(), false, None).identity_changed());
+        assert!(SendReport::new(Vec::new(), Vec::new(), true).identity_changed());
+        assert!(!SendReport::new(Vec::new(), Vec::new(), false).identity_changed());
     }
 
     #[test]
-    fn the_report_carries_the_failure_of_the_history_write_and_nothing_else_changes() {
-        let failed = SendReport::new(
-            Vec::new(),
-            Vec::new(),
-            false,
-            Some(HistoryWriteError::Unavailable),
-        );
-        assert_eq!(failed.history_error(), Some(HistoryWriteError::Unavailable));
+    fn a_fresh_report_counts_nothing() {
+        let report = ResendReport::default();
+
         assert_eq!(
-            SendReport::new(Vec::new(), Vec::new(), false, None).history_error(),
-            None
-        );
-        assert!(!failed.identity_changed());
-        assert!(
-            failed.delivered_to_all(),
-            "no device was asked, none failed"
+            (
+                report.sent(),
+                report.still_queued(),
+                report.failed(),
+                report.dropped()
+            ),
+            (0, 0, 0, 0)
         );
     }
 }

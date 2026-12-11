@@ -16,32 +16,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+#[path = "support/clippy_cargo.rs"]
+mod clippy_cargo;
+use clippy_cargo::cargo_command;
 
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// Every `cargo` this file starts. The variable that points clippy at a configuration
-/// directory is removed: from a setup script or the caller's shell it would make the probe be
-/// judged by another configuration file (ADR 0004 section 8).
-fn cargo_command() -> Command {
-    let mut command = Command::new(env!("CARGO"));
-    command.env_remove("CLIPPY_CONF_DIR");
-    command
-}
-
-#[test]
-fn every_cargo_command_of_the_probe_drops_the_clippy_configuration_directory() {
-    let dropped = cargo_command()
-        .get_envs()
-        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
-    assert!(
-        dropped,
-        "the variable must be removed from the child environment"
-    );
 }
 
 /// The `[lints.*]` tables of the leaf manifest, verbatim: from `[lints.rust]` up to the first

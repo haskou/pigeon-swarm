@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
 # The e2e host step of the card tier: the runner order, the closure of the shipped binaries and the trigger of the host step,
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
-# Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
-# variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
-# nothing when sourced and reads at call time what the other files of the selector define.
+# Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # --- the e2e host step --------------------
 # Every Docker flow of `e2e/` (the harness: skeleton, F01, F08a; then F04, F05, F06, F08a, F09 by their own runner) drives
 # the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-libp2p-client` example and F06 the `pigeon-libp2p-client` test. The closures
 # coincide up to members that another row already selects, so one union trigger serves every flow: a per-flow split saves
-# nothing and one missed run is a shipped binary whose output no canary scan has read. A group run that selects the host
+# nothing and one missed run is a shipped binary whose output no canary scan has read. A gate run that selects the host
 # step ends `HOST-STEP-PENDING` and is not green until the host step has run on the tree it tested (docs/dev.md, "Group run").
 
 # The workspace members of the closure, as `crates/<dir>` or `apps/<dir>` (GS_E2E_CLOSURE), and 1 in GS_E2E_CLOSURE_KNOWN
@@ -144,7 +143,7 @@ gs_e2e_parse_tree ()
 
 # gs_e2e_runner_order <runner path>...: prints the runners given, one per line, each once, in the order given except that the runner
 # of the folder `f06_link_device` comes last. Why: F06 builds on the group volume, so it waits
-# until the group run has left it, and every other runner (F08a and F09 take about 4.5 minutes) runs while the group run is still
+# until the gate run has left it, and every other runner (F08a and F09 take about 4.5 minutes) runs while the gate run is still
 # going. The runner set is the caller's glob (`e2e/harness/run.sh e2e/flows/*/run.sh`, docs/dev.md "The e2e host step"): there is no
 # name list and no skip list here, and a set without an F06 runner is not an error. Pure: it reads nothing.
 gs_e2e_runner_order () 

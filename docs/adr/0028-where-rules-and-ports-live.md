@@ -72,7 +72,7 @@ operations and 3 control steps [A1, A2]); each of them is composed of these 13, 
 |---|---|---|
 | 1 | `read_row(name)` | The row `(seq, tag, value)` or none, the value in a zeroizing buffer. Authenticated by the container (rule 2, layer 1). The backend does not check the tag. |
 | 2 | `rows_in_range(first, end)` | The rows with `first <= name < end`, in byte order, values included; as a range on the key, never a scan of the table. `Database` checks every tag before it removes a range. |
-| 3 | `names_with_prefix(prefix)` | The names that start with `prefix`, in byte order. Names only. |
+| 3 | `names_with_prefix(prefix)` | The names that start with `prefix`, in byte order. Names only. The `SQLCipher` backend walks the primary key from `prefix` and stops at the first name that does not start with it, so a large value that the range crosses is never loaded (ADR 0021 section 2.6.2, "How the caps and the delivery states are read"). |
 | 4 | `scan_set()` | From one snapshot, the head and the `(name, tag)` of every row in byte order of the name, never a value. The open check of ADR 0002 section 2.12 rule 3 uses it. A commit of another handle cannot split the snapshot. |
 | 5 | `read_head()` | The head `(writes, sum)`. |
 | 6 | `write_row(name, row)` | Stores or replaces the row. |
@@ -82,7 +82,7 @@ operations and 3 control steps [A1, A2]); each of them is composed of these 13, 
 | 10 | `begin` | Opens the one write transaction and takes the write lock at once, so a read, a comparison and a write inside it cannot be split by another writer (rule 5). |
 | 11 | `commit` | All or nothing: the rows and the head of the transaction commit together. |
 | 12 | `rollback` | Drops every write of the transaction. |
-| 13 | `sum_value_lengths(first, end)` | The sum of the stored value lengths, in bytes, of the rows with `first <= name < end`, as a range on the key; 0 for an empty range. The outbox byte cap reads it inside the commit transaction, so two handles on one store cannot drift past the cap. |
+| 13 | `sum_value_lengths(first, end)` | The sum of the stored value lengths, in bytes, of the rows with `first <= name < end`, as a range on the key; 0 for an empty range. The `SQLCipher` backend walks the key from `first` and stops at the first name at or above `end`, reading the length of each value and no content. The outbox byte cap reads it inside the commit transaction, so two handles on one store cannot drift past the cap. |
 
 Every operation outside a transaction is one transaction of its own. A read inside a transaction sees its own writes,
 so `delete_if_present` removes a record only while its required record is stored, also when `required` was written
@@ -926,7 +926,12 @@ state tables to its function). A module of a domain imports its own domain and t
 `directory` imports neither `devices` nor `sessions`, and `devices` does not import `sessions`. What two domains share
 lives in the lowest domain that needs it (the sender address of a grant in `directory/address.rs`), and a rule that
 reads a higher domain is in that domain (the own half of the deletion of revoked rows, `devices/own_revoked_rows.rs`;
-the answer to an intro message, `sessions/intro_answer.rs`). Test support that more than one domain needs is at the
+the answer to an intro message, `sessions/intro_answer.rs`). The order is held by review: no guard or test checks it. The files that carry what the domains share
+upward are `directory/address.rs`, `directory/queue_drop.rs` (the drop of the queued copies that rides on the deletion of
+session rows) and `devices/grants/receive.rs` (the duties of the receiving connection that the grants own), and the files
+that sit in `sessions` because they call the domain below are `sessions/first_message/received.rs` (the choke of the receive
+path, `Profile::received_holding`) and `sessions/device_send/grant_only.rs` (the grant-only message, sealed through the one
+send path). A search of the product files of `directory` and `devices` for `profile::sessions`, `super::sessions` and every item that the `use self::sessions::` lines of `profile.rs` re-export at the profile root (such as `AckDue`, `Replies`, `Received` and `QueueCopy`) finds nothing. Test support that more than one domain needs is at the
 profile level (`test_mailboxes.rs`). `key_protection`, `pending_publication` and `prekeys` stand outside that order: they import no
 domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) and no domain imports them (a search of the `super::` and `crate::profile::` imports of the product files finds none).
 
@@ -1105,6 +1110,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `username_status` | `Profile::own_username` reduced to a `UsernameStatus` (name, state, the time from which a rename is allowed, the time from which the name is renewed, whether a signed step is still to send); it reads the store and asks no node |
 | `find_username`, `search_usernames` | `Profile::lookup_handle` and `Profile::search_handles` over the same node; reads, so they may be cut short (`Care::Interruptible`); each record is verified before it is shown, a search reads at most four pages |
 | `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit |
+| `check_paper_seed` | `check_paper_seed` of `pigeon_crypto` (ADR 0001 section 2.5.2) with the `AccountId` the profile was bound to at open; the seed of the profile is not unsealed and no node is asked. The typed seed is a `TypedSeed`, a `wire_secret` type handed by value, so its one copy is wiped on every answer; the answer `PaperSeedCheck` is a match, no match, the groups to retype (numbered from 1) or a format error, and never names a character |
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
 | `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names; the plaintext is passed as a slice, never copied |
 | `run_due_rotations` | `Messenger::run_due_rotations` with the grant queue that belongs to the thread (a `GrantQueue` is not `Send`, so it is not a parameter) |
@@ -1118,7 +1124,11 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT` |
 | `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
 | `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
+| `set_history_retention`, `history_retention` | `Profile::set_history_retention` and `Profile::history_retention` (section 2.10, "Retention"): one store transaction that writes or removes the setting record, or one point read; the first runs the prune at once when it turns retention on or lowers the count, in transactions of its own, with no node. The value is a core `RetentionSetting` (`wire_public`: a count, no account), refused outside 100 to 100 000 when it is made, so a bad count never reaches the thread. The getter answers `HandleError::HistoryDamaged` for a record that is not in the shape the store writes |
+| `history_usage` | `Profile::history_usage` (section 2.10): the charged bytes of one conversation and of the profile with the two bounds, from two point reads (the counter of the conversation and the total; the counter range only when the total is missing or below the counter), no node; the answer is an sdk-owned `HistoryUsage`, public data that names no account |
+| `delete_contact` | `Profile::delete_contact`: one store transaction (`pigeon_store::contact_removal::delete_contact_in`) that removes every record of the contact, ends its queued copies, deletes its history and writes its tombstone (ADR 0011 section 2.6.7), then, after the commit, forgets the lists fetched and the answers sent for the account in this open; no node, and the write grant the contact holds at a node is not touched. An account with no contact is `SdkError::UnknownContact` |
 | `outbox_state` | `Messenger::outbox_state`: the state of one queued copy of the durable outbox (ADR 0021 section 2.6.2), read from the profile with no node; the answer is an sdk-owned `DeliveryState`, public data |
+| `outbox_states` | `Messenger::outbox_states`: the states of the copies of one history page, each as `outbox_state` gives it and in the order asked, from one batched read of the profile (ADR 0021 section 2.6.2, "How the caps and the delivery states are read"), never one read for each message; the error of one record is the answer of that message alone |
 | `resend_queued` | `Messenger::resend_queued` on the receiver the id names: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
 The two rotation drivers that take a future (`run_rotations_while_unlocked` and `run_with_rotation`) are not commands:
@@ -1199,14 +1209,14 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 |---|---|
 | Command queue | 32 by default, `HandleLimits` accepts 1 to 256 and refuses the rest; `mpsc::channel(0)` would panic, and 256 bounds the plaintext in flight at about 66 MB |
 | A full queue | `HandleError::Busy`; the call enqueues when it is made (`try_send`), so nothing is queued and the payload is dropped, which zeroizes it |
-| Worst case in the queue | 32 commands of at most 258 025 bytes (the largest text) is about 8.3 MB |
+| Worst case in the queue | 32 commands of at most 257 991 bytes (the largest text) is about 8.3 MB |
 | Receivers per network | 1, not configurable: it is rule A1, enforced by `ReceiverExists` |
 | Live receivers per handle | at most `MAX_NETWORKS` (64, `pigeon_proto`), enforced by `ReceiverLimit` |
-| Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (258 025 bytes: the 258 032 of `MAX_RATCHET_PAYLOAD_BYTES` minus the envelope version, one entry header and the text version byte): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
-| Largest linking code or check code text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new` and `CheckCodeText::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
+| Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (257 991 bytes: the 258 032 of `MAX_RATCHET_PAYLOAD_BYTES` minus the envelope version, one entry header and the text version byte, the message id entry of 21 bytes and the sender time entry of 13 bytes that every text carries): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
+| Largest linking code, check code, typed seed or typed safety number text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new`, `CheckCodeText::new`, `TypedSeed::new` and `TypedSafetyNumber::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
 | Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
 | Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
-| History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 258 025 bytes of text, about 25.8 MB (section 2.10) |
+| History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 257 991 bytes of text, about 25.8 MB (section 2.10) |
 | History delete chunk | 100 rows per `delete_name_range` (the page maximum), so a delete never loads more than 100 values at once (section 2.10) |
 | Shutdown | its own signal in the shared state; it never waits behind the queue |
 | Username configuration | `UsernameConfig` (the reserved names, the clock skew and the renewal age; values in ADR 0030 sections 1 to 3), set with `HandleLimits::with_usernames`; without it `UsernameConfig::standard` applies. It is built once, at spawn, and a standard configuration that is not valid is `HandleError::UsernameConfig` |
@@ -1222,10 +1232,10 @@ its future or when the handle shuts down. A rotation run that is cut resumes at 
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
 `confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `publish_own_profile`, `contact_profile`, `contact_trust`,
-`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `rotation_status`, `start_own_list_recheck`,
+`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `outbox_state` and `resend_queued`: 30, as the
+`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `outbox_state`, `outbox_states` and `resend_queued`: 36, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1291,14 +1301,14 @@ cannot ride the channel without a line in `handle/classes.rs`. `wire_public!(T)`
 ambiguity trick, that `T` has neither `Debug` nor `Display`. The type's own derives decide, so a class cannot disagree with
 them, and a secret type that gains `Debug` stops compiling. `OutgoingText`, `InboxOutcome` and `HistoryPage` are secret classes:
 message plaintext, in `Zeroizing` buffers, in both directions and in the pages read back from the history; `LinkingCodeText` and `GatePassword` are two more (see
-"Linking"), and `TypedSafetyNumber`, the number a user typed, is another; `Handed` (an outcome with its ticket) and `Ticket` are secret
+"Linking"), `TypedSafetyNumber`, the number a user typed, and `TypedSeed`, the seed a user typed for the paper-copy check, are secret as well; `Handed` (an outcome with its ticket) and `Ticket` are secret
 too, so the return path holds nothing that prints. Never `Wire`: key types, `Profile`,
 `Messenger`, `Receiver`, `AcceptedReply`, `RotationGrantMessage` and every write grant, `LinkingOffer`, `ConfirmedOffer`,
 `UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`, `LinkingCode`, `PermittedSigner`,
 `DeviceSigner`, `IntroSigner` and `SendPermit`. `Password` (the crypto type) is never `Wire`; `GatePassword` is
 `wire_secret`, spent by one `link_send`. `sdk` has no `serde`
 dependency outside its tests, so `Serialize` cannot be named in product code; unit tests with the `implements!` probe
-(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `LinkingCodeText`, `GatePassword` and `TypedSafetyNumber` to none of
+(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `LinkingCodeText`, `GatePassword`, `TypedSafetyNumber` and `TypedSeed` to none of
 `Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
 holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
 public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside needs a
@@ -1349,12 +1359,21 @@ A conversation with a contact is kept on the device, in the profile store and no
 sum of ADR 0002 section 2.12 and inside `SQLCipher` like every other record. No new table, no new key and no new
 construction: the `HistoryKey` of ADR 0019 is for swarm objects and is not used.
 
-**Layout** (`crates/store/src/history.rs`, `history/`):
+**Layout** (`crates/store/src/history.rs`, `history/`; the bounds are pure rules in `crates/core/src/history/`):
 
 | Record | Value |
 |---|---|
-| `history.v1.<account hex>.m.<index 16 hex>` | one message, written once (`put_if_absent`; a row already there is `HistoryDamaged`): format `0x01`, direction (`0x01` sent, `0x02` received), the local time in milliseconds as `u64` big endian, then the text (1 to `MAX_TEXT_BYTES` = 258 025 bytes of strict UTF-8, the text rule of `pigeon_proto::payload_envelope`; 11 to 258 035 bytes in all) |
-| `history.v1.<account hex>.n` | the index the next message takes, 8 bytes, `u64` big endian |
+| `history.v1.<account hex>.m.<index 16 hex>` | one message, written once (`put_if_absent`; a row already there is `HistoryDamaged`): format `0x01`, direction (`0x01` sent, `0x02` received), the local time in milliseconds as `u64` big endian, then the text (1 to `MAX_TEXT_BYTES` = 257 991 bytes of strict UTF-8, the text rule of `pigeon_proto::payload_envelope`; 11 to 258 001 bytes in all) |
+| `history.v1.n.<account hex>` | the counter of the conversation (`history/counter.rs`): format `0x02`, `low` (the lowest live index), `next` (the index the next message takes) and the sum of the stored value lengths of its rows, each a `u64` big endian; 25 bytes. The rows are `low..next`, so their number is `next - low`; `low` is 0 until a retention prune moves it, and a prune never moves `next`, so an index is never used twice |
+| `history.v1.total` | the total of the profile (`history/total.rs`): format `0x01`, the number of rows as `u64` big endian (the sum of `next - low` over every conversation), then the sum of the stored value lengths as `u64` big endian; 17 bytes |
+| `history.v1.retention` | the retention setting (`history/retention.rs`): format `0x01`, then the number of rows to keep as `u32` big endian; 5 bytes; no record is retention off |
+
+A counter or a total is never stored with 0 rows: absence is the one encoding of an empty conversation and of an empty
+history. The reader refuses (`HistoryMalformed`) every other length and format byte (a counter does not read the form of a
+total, nor the other way round), a counter with `low >= next`, a total with a row count of 0, and a value sum outside
+`rows x 11` to `rows x 258 001` (one message is 11 to 258 001 bytes, `rows` being `next - low` for a counter), so a value the
+writer would not write is never believed. The names `history.v1.n.`, `history.v1.total` and `history.v1.retention` cannot meet a message name:
+`n`, `t` and `r` are not hex digits, and none starts with `history.v1.n.` but the counters.
 
 The names use lower-case hex of a fixed width and are computed, never parsed back, so one message has one name. The prefix
 `history.` is reserved: the generic writers and deleters of `Database` and `Transaction` refuse it
@@ -1364,13 +1383,17 @@ ciphertext, blob, session or ratchet state, grant, prekey, key or sender device 
 
 **Absence rule** (section 2.5.9). A missing counter is a conversation with no message yet: the first write creates it with
 0. A missing counter while row 0 exists is not read as "empty": the write-once insert of row 0 fails and the write is
-`HistoryDamaged`. The rows of a conversation are contiguous `0..n`, so a page read that does not find exactly the names it
+`HistoryDamaged`. The rows of a conversation are contiguous `low..next`, so a page read that does not find exactly the names it
 expects, in order, is `HistoryDamaged` too. A stored row or counter that is not exactly what the writer writes is
 `HistoryMalformed` and fails the whole page read. A delete is the way out of a damaged conversation: it removes whatever
-exists in the chunks of `0..n` and the one bounded chunk `[n, n + 100)` past the counter (where a stray row that blocks the
-next write would sit), then the counter, and returns `Ok`. A gap cannot be planted from outside (row tag and keyed set sum, checked at
-every open), so a damaged conversation comes only from a defect of the module. A counter that is not 8 bytes stays
-`HistoryMalformed` for a delete too, and only removing the profile clears it.
+exists in the chunks of `low..next` and the one bounded chunk `[next, next + 100)` past the counter (where a stray row that blocks the
+next write would sit), then the counter, and returns `Ok`. A row below `low` cannot exist: each prune chunk is one transaction, and a row planted from outside fails its tag and the set sum. A gap cannot be planted from outside (row tag and keyed set sum, checked at
+every open), so a damaged conversation comes only from a defect of the module. A counter that the writer would not write stays
+`HistoryMalformed` for a delete too, and only removing the profile clears it (a delete rebuilds the total from every counter and
+fails closed on a malformed one, writing nothing). The total is derived: a total that is missing while a counter exists, or that is below the
+counter being written, is rebuilt from the range `history.v1.n.` in the same transaction, and a delete always rebuilds it
+(never reads the stored one), so a delete also repairs a malformed or drifted total, and removes it when no row is left. A
+malformed total refuses every append and every read of the usage until a delete repairs it.
 
 **Who is the contact.** The key of a conversation is the `AccountId`. A received message is written with the account of the
 `ConfirmedSender` that `core` mints (section 2.6): the session authenticated it and a fetched `DeviceList` confirmed it, so
@@ -1381,46 +1404,213 @@ a clear header, the identity key alone or a device id.
 **What is written, and when.** One row per received message, written in `Profile::received_holding` (the one choke that
 every caller reaches, after the ratchet commit) only when the outcome is a `Received::Message` of a confirmed sender: a refused
 blob, a control message, a linking message, a message of an own device (a sibling) and an unconfirmed message
-(`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) are never stored. One row per send, written once after
-the device loop of `Messenger::deliver`, only for a text and only when the enqueue transaction of some device committed (a copy is queued,
-whether a node has taken it yet or not; the durable outbox sends it again until one does); a send that
-queued nothing writes nothing, and a grant-only `accept` writes nothing. The write is a transaction of its own and is not atomic
-with the ratchet step, so a failed write never loses the text and never fails the send: the text is handed out as before, with
-a typed `HistoryWriteError` (`Damaged` or `Unavailable`) beside it (`MessageSender::history_error` on a received message,
-`SendReport::history_error` on a send), logged without text, account or index. There is no retry: a second write for one
-opened blob would break "once per blob".
+(`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) are never stored. One row per send, written in the commit transaction of the
+first copy of the send (the transaction that stores its session row and its q row, `Profile::enqueue_in`, or the transaction of the
+keep that stores its p rows, `Profile::keep_pending`), only for a text: a send
+that queued or kept nothing writes nothing, and a grant-only `accept` writes nothing. Every later copy of the send (another device, the copy of
+the next route) carries the index of that row, and a re-seal or the seal of a pending row reads the text by it (ADR 0021 section 2.6.2, "Re-seal" and "Pending"): a pending row
+holds that index and never the text. A write that
+fails fails the whole send with `SdkError::HistoryWrite` (`HistoryWriteError`: `Damaged`, `Unavailable`, `ConversationFull` or `ProfileFull`) before any other device is
+routed: the transaction rolls back, so no ratchet moves, no copy is queued for any device and no row exists, and the caller keeps the
+text and retries. A later copy of the send commits only while the row its index names still holds the text and the time of the send: a
+conversation delete (`Profile::delete_history`) that replaced the row in between refuses that commit the same way, the send fails and no
+further device is routed, while an earlier copy of the send may already be committed. A received message keeps its own rule: the text
+is handed out as before with `MessageSender::history_error` beside it, logged without text, account or index, and there is no retry: a
+second write for one opened blob would break "once per blob".
 
-**Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `n`, write row
-`n`, write `n + 1`), so the order is the order of local commits; the time is for display only (the wire carries no sender time,
-and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes
-`[max(0, c - k), c)` newest first, where `c` is the cursor or `n` for the first page, read with one `read_name_range` over at most
-`k` names. The next cursor is the lowest index returned if it is above 0, else none. A cursor above `n` is
-`CursorOutOfRange` before any row is read, and cursor 0 is an empty page. The cursor is a `u64` newtype that the sdk never
-computes with. The counter is incremented with `checked_add` (`HistoryCounterOverflow`).
+The seen message ids of ADR 0021 section 2.6.2 are pruned apart from the history: no history delete, by the user, with a contact removal or by retention, removes a seen id, an eviction watermark or the floor of the set, and the expiry sweep of the seen ids never removes a history row.
+
+**Size bound.** The history is bounded in charged bytes, never in rows (`crates/core/src/history/`): checking every page at
+the open of the profile costs about 3 ms per MiB of value and about 3 us per row, and 10 000 rows hold anywhere from 110 KB to
+2.58 GB of values, so a count of rows bounds nothing. A row is charged its stored value length (11 to 258 001 bytes) plus
+`ROW_OVERHEAD`, 1 024 bytes for its name, tag and record cell: a one-byte text is charged 1 035 bytes and the longest text,
+257 991 bytes, 259 025. Two bounds, both validated by `HistorySettings::new` and never clamped or derived from each other:
+
+| Bound | Default | Range |
+|---|---|---|
+| The whole profile | 64 MiB | 4 MiB to 64 MiB |
+| One conversation | 32 MiB | 1 MiB to 32 MiB, and at most half the profile bound (else the relation error `ConversationAboveHalfProfile`) |
+
+The profile bound caps the unlock cost; the conversation bound, at most half of it, lets no one contact fill the profile or
+block the history of another. The worst shape at the default is 64 839 rows of one byte, so `seen_messages::TOTAL_CAP` (65 536)
+is above the rows a full history shows (a const assert in the core tests). The bounds are held in memory by the profile
+(`Profile::history_settings`, the defaults at every open), like the outbox settings; lowering one deletes nothing. The one history setting that is persisted is the retention count (below).
+
+The rule is one pure function, `pigeon_core::history::charge::admit`: it takes the usage of the conversation and of the profile
+(rows and value bytes, from the two records above) and the value length of the new row, checks the conversation first and gives
+`Room::Fits` or `Room::Full(Scope)`; a total equal to the bound fits and one byte more is full, and an overflow of the sums is
+full, never a wrap. The store runs it in the one append behind `record_sent` and `record_received`, inside the transaction,
+after its two reads and before any write, so a refusal leaves every name and value as it was. The sdk asks the same rule
+read-only before it does anything else for a send (`Profile::check_history_room`, two point reads before the contact is
+resolved, a bundle fetched or a text sealed) and again in the transaction of the first copy. A bound never deletes to make room,
+whether the history reaches a bound or a bound is lowered; the user deletes a conversation, or turns on the retention below, which is a
+setting of the user and not a reaction to a bound.
+
+At a bound: a send is refused with `SdkError::HistoryWrite(HistoryWriteError::ConversationFull)` or `ProfileFull`, nothing is
+sent, sealed or kept and the caller keeps the text; a refusal in the transaction of the first copy rolls the whole send back like
+any other write error. Only the first copy of a send is charged: a later copy of the same send carries the index of the row.
+A text received at a bound is handed out once with the same error beside it and is not stored; its message id is recorded as seen
+in a transaction of its own and the blob is acknowledged and confirmed as for any other text. Only text rows are bounded: a full
+history never stops an acknowledgement, an accept or a control copy, none of which writes a history row. The handle command
+`history_usage` answers with the charged bytes of one conversation and of the profile and the two bounds (public data, no
+account in the reply). The seen-set rows of ADR 0021 section 2.6.2 (their entries, the counters and the total, and the
+watermark records) are a second family that the open also checks; the history threshold below is the history family alone, with every
+other family empty, and "Cost of the whole open" after it is the sum of all of them.
+
+**Order and cursor.** The index is a per-conversation counter given out inside the write transaction (read `next`, write row
+`next`, write `next + 1`), so the order is the order of local commits; the time is for display only (the wire carries the same time as a sender time entry, kind `0x10`, that the history neither
+stores nor displays; only the eviction watermark of the seen ids reads it, and keeps it in its seen ids (ADR 0021 section 2.6.2), and the clock can step back; a clock before 1970 reads 0 and never fails the write). A page is the indexes
+`[max(low, c - k), c)` newest first, where `c` is the cursor or `next` for the first page, read with one `read_name_range` over at most
+`k` names. The next cursor is the lowest index returned if it is above `low`, else none. A cursor above `next` is
+`CursorOutOfRange` before any row is read, and a cursor at or below `low` is an empty page. The cursor is a `u64` newtype that the sdk never
+computes with. The counters are incremented with `checked_add` (`HistoryCounterOverflow`).
 
 **Values.** Page size: 50 by default, 1 to 100 (`HistoryPageSize`, refused at the call before it is queued); the worst page is 100 x
-258 035 bytes, about 25.8 MB. Delete chunk: 100 rows (`MAX_PAGE_ROWS`). A conversation is deleted in one transaction, walking the
-indexes in chunks of 100 with `delete_name_range` and then removing the counter, never one range over the whole conversation
+258 001 bytes, about 25.8 MB. Delete chunk: 100 rows (`MAX_PAGE_ROWS`). A conversation is deleted in one transaction, walking the
+indexes from `low` in chunks of 100 with `delete_name_range` and then removing the counter, never one range over the whole conversation
 (`delete_name_range` loads and tags every value it removes). Removing the profile removes the database file and so the
 history. The history is read by the owner thread through `history_page` and `delete_conversation` (section 2.9); `HistoryPage` is a
 secret-class wire type: no `Debug`, `Display`, `Clone` or `Serialize`, and the text is in `Zeroizing` buffers from the row to the
 caller.
 
-**Cost at the unlock (measured).** `Database::open` reads and checks every row (ADR 0002 section 2.12), so the time of an unlock grows
-with the size of the history. `crates/store/tests/it/history/unlock.rs` (ignored, run by hand with `--run-ignored only
---no-capture`) writes 10 000 messages of one conversation and reopens the file; the time is printed, never asserted. Machine class:
-AMD Ryzen 7 7800X3D, 8 cores and 16 threads, 32 GB, Linux, inside the Docker image of the repository. It is the time of
-`Database::open` only: the key derivation of the unlock (Argon2id) is not in it.
+**Cost at the unlock (measured).** `Database::open` reads and checks every row (ADR 0002 section 2.12), so the time of an unlock
+grows with the size of the history, and the size bound above is what limits it. `crates/store/tests/it/history/unlock.rs` (three
+ignored tests, run by hand in the release profile with `--release --run-ignored only --no-capture --test-threads=1`) fills two
+conversations to the conversation bound (texts of one length, then one-byte texts until the bound refuses one more), reopens the file five times
+and prints the median; the time is printed, never asserted. Reference box: AMD Ryzen 7 7800X3D, 8 cores and 16 threads, 32 GB,
+Linux, inside the Docker image of the repository. It is the time of `Database::open` only: the key derivation of the unlock
+(Argon2id) is not in it. The threshold is 300 ms for the default bound on this box; a measurement above it lowers the default and the
+maximum of the profile bound (64, then 48, then 32 MiB).
 
-| Rows in one conversation | File | Open, dev profile | Open, release profile | Same open, no history (dev) |
+| Full history at the default bound (64 MiB, charged) | Rows | File | Open, release profile (median of 5) | Same open, no history |
 |---|---|---|---|---|
-| 10 000 of 256 bytes of text | 5.1 MB | 41 ms | 45 ms | 1.1 ms |
-| 10 000 of 4 KiB of text | 46.8 MB | 900 ms | 171 ms | 1.1 ms |
+| Texts of 1 byte | 64 838 | 11.6 MB | 89 ms | 1.0 ms |
+| Texts of 4 KiB | 13 088 | 60.9 MB | 148 ms | 0.8 ms |
+| Texts of 257 991 bytes (the longest) | 528 | 68.9 MB | 135 ms | 0.8 ms |
 
-There is no automatic limit on the size of a history (a silent deletion is a loss of data); the bound of the open time and the
-retention are planned for milestone M2.0a (a bound on the open-check cost and a retention rule for the 1:1 history).
+All three are below the threshold. A bound never deletes old rows by itself: a full history
+refuses new texts, and the user deletes a conversation to make room. The retention below makes room only when the conversation
+holds more rows than its count N; a count above the rows a full conversation can hold never does.
 
-**Not here.** Deleting a contact (it calls `delete_conversation` in its own transaction; M2.0a), a retention cap, the history of
+**Retention** (`pigeon_core::history::retention`, `crates/store/src/history/retention.rs`,
+`crates/sdk/src/profile/history/retention.rs`). Retention is a choice of the user to delete the oldest rows of every 1:1
+conversation, and it is off unless set. When on it keeps the newest `N` rows of each conversation, `N` from 100 to 100 000
+(`RetentionSetting::new`, which refuses a value outside the range and never clamps it). The value is persisted in the record
+`history.v1.retention` (above), because a setting that is reset to off at every open would silently stop a rule the user chose,
+and because a value under the record tag and the set sum cannot be planted by an attacker with the disk, which a file outside
+the store could (a planted small `N` would delete history). Off is the absence of the record; `N = 0` is never stored. The reader
+refuses another length, another format byte and a count outside the range with `HistoryMalformed`: the getter reports it to the
+user, the prune treats it as off and never deletes on a damaged record, and a new setting replaces it. `delete_conversation`
+and the removal of a contact never remove the record; removing the profile does, with the database file.
+
+The prune is a sequence of chunks, each one transaction of at most 100 rows (`MAX_PAGE_ROWS`, the width of a page). A chunk
+reads the setting, the counter, the outbox rows of the account and the lowest history index of the account's awaiting rows,
+asks the pure verdict `prune_verdict(low, next, N, floor, unfinished copy)`, and only then deletes the rows `[low, end)` and
+writes the counter (a new `low`) and the total in the same transaction. No fact is carried from one chunk to the next, so a
+send or a keep between two chunks makes the next one skip, and the store writer is free between chunks. The verdict, in this
+order: skip when the account has a queued (`q`) or a pending (`p`) outbox row, or an awaiting row that is not a record the
+writer writes; skip when `next - low <= N`; otherwise delete `[low, min(low + 100, next - N, floor))`, where `floor` is the lowest history
+index of the account's awaiting (`s`) rows (none: no limit), and skip when that range is empty. A conversation with a copy that is
+not yet taken or not yet acknowledged therefore keeps every row it may still read for a new seal (section 2.6.2 of ADR 0021).
+A chunk whose range is not exactly the rows the counter says is `HistoryDamaged` and changes nothing. A prune moves `low`
+only: `next` and every index stay, so no index is used twice, a page and a delete work from `low`, and a text that was pruned
+cannot come back from a replay, because no seen message id and no eviction watermark is ever removed by a prune.
+
+The sdk runs the prune over every stored contact, chunk by chunk until a chunk deletes nothing: after the first receive round of
+each open (the round that reads the mailbox and the intro queue with nothing new left, `Receiver::poll`), then once every 24 hours
+(`pigeon_core::schedule::period_elapsed`, the one due rule that the sweep of the seen ids shares), and at once when `set_history_retention` turns retention on or lowers the count, in the owner thread, so
+a large first prune delays the next command by the time of its chunks. A run never fails its caller; when a store fails it logs the error chain of that error, and nothing else (no count, no account, no text).
+
+**Cost of the whole open.** The threshold above is the history family alone. `Database::open` reads and checks every row
+of every family (ADR 0002 section 2.12), so the time of an unlock is the sum of all of them, and the threshold of the whole
+is **1 000 ms** for `Database::open` of a profile whose capped families are all full: release profile, median of 5
+reopens, the key derivation (Argon2id) not included, on the reference box above. It is the unlock budget of ADR 0002
+section 2.5.1 (1 000 ms of key derivation time by default), so at the default budget the check of the records at most
+doubles the time of an unlock. A smaller value is not chosen because the history and the seen message ids alone already take about 0.43 s at the
+default caps (measured), and those caps carry security properties (ADR 0021 section 2.6.2, "Seen message ids
+(receiver)"), so a lower threshold would force lowering them. It holds at the default caps and at the range maximum of every outbox cap (ADR 0021 section 2.6.2, "Values"); a
+cap is set only in tests today, but the ranges are the promise for any setter. No seen-id cap and no history bound is
+lowered by it.
+
+*Covered families* (every one filled to its cap through the public writers of `pigeon-store`): the history rows with their
+counters and total; the outbox queued rows (`outbox.q.`) to the count and the byte cap, the pending texts (`p`), the
+awaiting records (`s`), filled to the most the caps let a profile hold (the awaiting cap less one, plus the queued total,
+ADR 0021 section 2.6.2, "Values"), and the finished records (`t`); the seen message ids: 65 536 entries in the owed form
+(50 bytes, the largest form the cap counts), their 65 536 counters, the total, 65 536 eviction watermarks and the floor;
+the message requests: `N` = `REQUEST_CAP` = 64 worst requests, each from an account of its own, and one accepted account
+at `C` seen base keys. The fill of the awaiting records reaches one row fewer than that count (20 478 at the default caps,
+24 574 at the range maximum, as the table shows), because the queue of the fill keeps one slot free for the timed send; one
+row costs about 0.6 microseconds, so the medians stand.
+
+*Message requests* (ADR 0014 section 2.6.2, ADR 0021 section 2.7). One worst request stores `W` = 510 555 bytes in names and
+values (measured from the rows of one request, printed by the delta test): its contact record at the codec maximum (176 683
+bytes: both signed records at 65 520 bytes, the pin, 1 024 entries of 42 bytes and a reload guard), the session rows of its 127
+devices, `X` = `SESSION_BYTES_BOUND` = 262 144 bytes in all, its device notices at their maximum (44 048 bytes: 1 024 notices
+and the aggregate), its head (10 bytes) and a list of `L` = 64 seen base keys (2 626 bytes) with their 64 rows. Each request
+adds about 2.0 ms to the open (the median of 5 opens of a profile holding only 64 worst requests, 128.8 ms, minus the empty
+profile, 0.8 ms, over 64). The count `N` is the first of 1 024, 512, 256, 128 and 64 whose open and sum at the default caps
+stay within the threshold: the delta predicted 2 667 ms of open for 1 024, 1 643 ms for 512 and 1 131 ms for 256, and those
+counts were skipped (a prediction wrong by a factor of two cannot make them pass); 128 gave an open of 977 ms and a sum of
+1 172 ms, over the threshold, and 64 gave 746 ms and 910 ms. `N` is never lowered for a maximum of the outbox.
+
+The accepted account at `C` = 254 seen base keys (its correspondent record, its list of 10 416 bytes and 254 rows) adds
+0.333 ms to the open (the median of 5 opens of a profile holding only it, minus the empty profile), under the ceiling of 10 ms
+(1 % of the threshold); `C` is never lowered silently, because it carries the property that an honest device always opens its
+sessions.
+
+*Covered by a cap, and filled in the measurement:* the seen base key rows, each listed under its sender account in one list (ADR 0014 section 2.6.2, "The per-account list"): at most `L` = 64 live entries with each message request and `C` = 254 (two fresh states for each of the 127 device ids) for each accepted or own account, a fresh state past the cap refused for good and no kept row evicted. The contact, session and notice rows that a first message from a new account creates are held to the message requests: at most `REQUEST_CAP` requests, each with at most `SESSION_BYTES_BOUND` bytes of session rows (ADR 0014 section 2.6.2, ADR 0021 section 2.7).
+
+*Families grown only by the user's own actions* (not in the measurement, no sender can add to them): the rows the user's own actions create (correspondents, received grants, own records), and the seen base keys and list of each account the user accepted, so the open time of the base keys grows with the number of accepted accounts times the cost of one at `C` (0.333 ms); the user decides that number.
+
+*Lowered maximum.* The queued-bytes maximum of the outbox is 64 MiB, its default (range `16 x MAX_QUEUED_VALUE_BYTES` to
+64 MiB). At the former maximum of 512 MiB the open of a full profile took 1.93 s: the open reads and authenticates every
+page, about 2.6 ms for each MiB of queued bytes. The maximum of `awaiting_total` is 16 384, its default: at 65 536 (and
+81 918 awaiting records) the open took 803 ms and, with the 50 delivery states of the worst page and the larger send, the
+sum took 1 061 ms; at 32 768 with the 64 worst message requests added the open took 862 ms and the sum 1 095 ms; at 16 384
+(with `awaiting_per_account` at most 8 192, half of it) 828 ms and 1 044 ms. The maximum of `terminal_total` is 4 096, its
+default: 16 384 gave the sum 1 044 ms, 8 192 gave 806 ms and 1 022 ms, and 4 096 gave 806 ms and 1 017 ms. The maxima of
+`total` and `per_account` are 8 192 and 4 096 (the relation `OutboxSettings::new` keeps, twice `per_account` at most `total`):
+the range maximum then holds 6 207 queued, 1 984 pending, 24 574 awaiting and 4 096 finished records and took an open of
+764 ms and a sum of 945 ms. The order, when a measurement is over the threshold: queued bytes (512, 256, 128, 64 MiB), then
+`awaiting_total` (65 536, 32 768, 16 384), `terminal_total` (16 384, 8 192, 4 096), `total` (16 384, 8 192, 4 096), each
+never below its default and with the relations of `OutboxSettings::new` following. The test files that measure it are
+`crates/store/tests/it/open_cost.rs` (three ignored tests: the delta of a request and of an accepted account, and one fill
+for each row) and, for the history alone, `history/unlock.rs`. A profile of this size takes about 40 minutes to fill (the
+65 536 watermarks need 32 rounds of 2 048 accounts each: a full set gives up one entry per insert and a sweep empties it
+again), so the run is by hand, with the profile files in memory (a commit on disk waits for a sync and is ten times slower)
+and with `cargo test` (the `slow-timeout` of nextest ends a test after 120 s); `OPEN_COST_REQUESTS` sets the number of
+requests of a fill (unset: `REQUEST_CAP`; `OPEN_COST_BASELINE_OPEN_MS` and `OPEN_COST_BASELINE_SUM_MS` give the delta test
+the open and the sum of the default fill that it predicts from):
+
+```
+DEV_DOCKER_ARGS='--tmpfs /scratch:size=14g,mode=1777 -e TMPDIR=/scratch' ./dev cargo test --release -p pigeon-store \
+  --test it -- --ignored --nocapture --test-threads=1 open_cost::
+```
+
+The figure is the median of hot reopens of a profile in memory; an on-disk profile is read from the page cache the same way
+(the method of the history row). Each row comes from one run on a quiet box (no other build or test, one-minute load
+average below 1.0 at the start, the last column), the profile in memory (`tmpfs`), with the 64 worst message requests and the
+accepted account at `C` added after the seen message ids. Without them the same fills took an open of 619 ms and a sum of
+779 ms at the default caps. The range maximum was measured again after each lowering above; the row is the last run.
+
+| Full profile (every capped family, 64 worst message requests and one accepted account) | Rows (history, queued, pending, awaiting, finished, seen entries, counters, watermarks) | Rows of the requests and the accepted account (contacts, session rows, device notices, heads, lists, seen base keys, correspondents) | File | Open, release (median of 5, range) | 50 delivery states (one batch, worst page) | One send (check, enqueue) | Check of a message copy | Open + states + larger send | Load at start |
+|---|---|---|---|---|---|---|---|---|---|
+| Default caps | 13 091, 3 135, 960, 20 478, 4 096, 65 536, 65 536, 65 536 | 64, 8 128, 64, 64, 65, 4 350, 1 | 228 777 984 B | 746 ms (745 to 747 ms) | 152 ms (finished records: 26 ms) | 11.2 ms (3.5, 7.6) | 3.5 ms | 910 ms | 0.90 |
+| Range maximum of every outbox cap (queued bytes 64 MiB, awaiting total 16 384, total 8 192) | 13 091, 6 207, 1 984, 24 574, 4 096, 65 536, 65 536, 65 536 | 64, 8 128, 64, 64, 65, 4 350, 1 | 231 145 472 B | 764 ms (762 to 766 ms) | 156 ms (finished records: 32 ms) | 24.9 ms (7.0, 17.9) | 6.7 ms | 945 ms | 0.85 |
+
+*Calls after the open.* The call rows are printed and never asserted. The sum rule: the open, plus the delivery states of one
+default history page (50 messages, read with `states_of_copies` in one call, never 50 single reads), taken as the worst page: the
+50 newest messages whose copies are still queued at the largest stored size, which read about 12.8 MiB of values (a page of finished
+records is printed beside it), plus the more costly of
+one send (`check_room` and `enqueue_in` of a control copy) and the check of a text copy (`check_room`, which reads every
+awaiting name), is at most 1 000 ms on the same terms as the open, with the same maxima lowered in the same order when it is
+over. The calls read the names and the stored value lengths of the outbox ranges and the value of the copies they ask for, never
+the value of another queued copy, so they do not grow with the queued bytes; they grow with the rows of the ranges, which the
+count caps bound (ADR 0021 section 2.6.2, "How the caps and the delivery states are read"). A range read whose end is
+compared with each row would load the overflow pages of every large queued copy: on a loaded box that took about 13 s for 50
+single reads and 0.74 s for one send at the default caps.
+
+**Not here.** The history of
 the own account, attachments, search and a second index.
 
 ## 3. Consequences

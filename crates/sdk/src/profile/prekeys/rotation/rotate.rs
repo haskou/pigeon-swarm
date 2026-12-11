@@ -23,8 +23,8 @@ use crate::{
     profile::{
         Profile, ProfileError,
         pending_publication::{
-            exits::publication_changed, new_batch::directory_error, signed_floor::StoredFloor,
-            stamp_seconds,
+            exits::publication_changed, new_batch::directory_error, publication_stamp_seconds,
+            signed_floor::StoredFloor,
         },
     },
 };
@@ -47,7 +47,7 @@ impl Profile {
             sealed,
             mut prekeys,
         } = held;
-        let rotated_at = stamp_seconds(&*self.wall_clock)?;
+        let rotated_at = publication_stamp_seconds(&*self.wall_clock)?;
         let bundle = self.sign_rotated_bundle(&mut prekeys, version)?;
         let record = RotationRecord::new(rotated_at, bundle);
         let encoded = record.encode()?;

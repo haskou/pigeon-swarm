@@ -3,31 +3,32 @@
 //! of building or starting it.
 //!
 //! **The transport receive windows are bounded here** (ADR 0021 section
-//! 2.14). `yamux` credits [`STREAM_CREDIT_BYTES`]
-//! to every inbound stream it accepts before `libp2p` has negotiated a protocol
-//! on it, so the memory a connection can make the node hold in receive windows is
-//! its stream count times that credit. The stream count is [`transport_stream_limit`]
-//! (`V`), a function of `--max-streams-per-connection`: the node opens no request
-//! stream of its own, so `V` is what the two protocols can hold at their caps and
-//! the few streams of `identify`. A peer that opens stream `V + 1` is closed by
-//! `yamux` (the whole connection, which only an attacker causes), the library
-//! stops negotiating more than `V` inbound streams at once, `ping` is not
-//! served (its stream would be held open for the whole connection by a peer that
-//! withholds window), and QUIC gets the same windows.
+//! 2.14). `yamux` credits `STREAM_CREDIT_BYTES` (256 KiB) to every inbound
+//! stream it accepts before `libp2p` has negotiated a protocol on it, so the
+//! memory a connection can make the node hold in receive windows is its stream
+//! count times that credit. The stream count is `transport_stream_limit` (`V`),
+//! a function of `--max-streams-per-connection`, and `TransportWindows::node`
+//! sets it for `yamux` and for QUIC; all of them live in `pigeon_net::transport`.
+//! `yamux` refuses stream `V + 1` with a go-away (an honest peer closes the
+//! connection, one that ignores it keeps `V` streams), the library stops
+//! negotiating more than `V` inbound streams at once, `ping` is not served (its
+//! stream would be held open for the whole connection by a peer that withholds
+//! window), and QUIC gets the same windows.
 
 use std::{sync::Arc, time::Duration};
 
 use libp2p::{
     Multiaddr, Swarm, SwarmBuilder, identify,
     identity::Keypair,
-    noise, quic,
+    noise,
     request_response::{self, ProtocolSupport},
-    tcp, yamux,
+    tcp,
 };
 use pigeon_net::{
     budget::ByteBudget,
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
     mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
+    transport::{TransportWindows, transport_stream_limit},
 };
 
 use crate::{
@@ -37,54 +38,6 @@ use crate::{
 
 /// Protocol version announced by `identify`.
 const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";
-
-/// The bytes `yamux` credits to every stream it accepts: 256 KiB, the initial
-/// window of the `yamux` specification (`yamux::DEFAULT_CREDIT`), which the
-/// vendored `yamux` also keeps as the most a stream window can reach
-/// (`vendor/yamux/PIGEON-PATCH.md`, rule Y-W). QUIC gets the same figure for a
-/// stream and for each stream of its connection window.
-pub const STREAM_CREDIT_BYTES: u32 = 256 * 1024;
-
-/// Streams of one connection that are not request streams of the two protocols:
-/// the request `identify` sends the peer, the push it sends, and the same two
-/// that the peer sends to the node (the node opens no request stream, and `ping`
-/// is not served).
-const IDENTIFY_STREAMS: usize = 4;
-
-/// The most streams one connection may hold, `V`:
-/// `--max-streams-per-connection` for each of the two request-response
-/// protocols and `IDENTIFY_STREAMS`. 12 at the default of 4, 36 at 16, 202 at the
-/// largest cap of 99. `yamux` closes a connection that opens stream `V + 1`,
-/// and `V x` [`STREAM_CREDIT_BYTES`] is the most receive window a connection
-/// holds.
-#[must_use]
-pub const fn transport_stream_limit(max_streams_per_connection: usize) -> usize {
-    max_streams_per_connection
-        .saturating_mul(2)
-        .saturating_add(IDENTIFY_STREAMS)
-}
-
-/// The `yamux` configuration of the node: `stream_limit` streams, and with the
-/// vendored `yamux` a connection window of `stream_limit x` [`STREAM_CREDIT_BYTES`],
-/// which `set_max_num_streams` sets itself (the window follows the count, so no
-/// window is set here and the order of the two calls cannot panic).
-fn yamux_config(stream_limit: usize) -> yamux::Config {
-    let mut config = yamux::Config::default();
-    config.set_max_num_streams(stream_limit);
-    config
-}
-
-/// `config` with the windows of the node: `stream_limit` concurrent streams, the
-/// credit of `yamux` for each of them and for the connection `stream_limit`
-/// credits. QUIC is off by default; an owner who
-/// turns it on gets the same bound as TCP.
-fn quic_config(mut config: quic::Config, stream_limit: usize) -> quic::Config {
-    let limit = u32::try_from(stream_limit).unwrap_or(u32::MAX);
-    config.max_concurrent_stream_limit = limit;
-    config.max_stream_data = STREAM_CREDIT_BYTES;
-    config.max_connection_data = limit.saturating_mul(STREAM_CREDIT_BYTES);
-    config
-}
 
 /// Failure to build or start the node.
 #[derive(Debug, thiserror::Error)]
@@ -167,7 +120,7 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 /// bytes in flight that the codecs reserve from after the first byte of a
 /// request (ADR 0021 section 2.14); they come from
 /// `--mailbox-read-budget-mib` and `--directory-read-budget-mib`. The same cap
-/// sets the transport stream limit ([`transport_stream_limit`]).
+/// sets the transport stream limit (`pigeon_net::transport::transport_stream_limit`).
 ///
 /// # Errors
 /// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
@@ -228,13 +181,14 @@ pub fn build_swarm_with_identity(
             .with_max_concurrent_streams(max_streams_per_connection)
     };
     let stream_limit = transport_stream_limit(max_streams_per_connection);
+    let windows = TransportWindows::node(max_streams_per_connection);
     let swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, move || {
-            yamux_config(stream_limit)
+            windows.yamux()
         })
         .map_err(NodeError::build)?
-        .with_quic_config(move |config| quic_config(config, stream_limit))
+        .with_quic_config(move |config| windows.quic(config))
         .with_behaviour(|key| Behaviour {
             gate: ConnectionGate::new(gate_limits),
             // `with_codec`, not `new`: the mailbox codec has no `Default`, so a
@@ -345,54 +299,5 @@ mod tests {
             NodeError::StreamCap { cap: 100 }.to_string(),
             "the cap on request streams per connection must be 1 to 99, not 100"
         );
-    }
-
-    #[test]
-    fn the_stream_limit_follows_the_stream_cap() {
-        // Two protocols at the cap, and the four streams of `identify`.
-        assert_eq!(transport_stream_limit(16), 36);
-        assert_eq!(transport_stream_limit(99), 202);
-        assert_eq!(transport_stream_limit(1), 6);
-        // Saturating, never wrapping: a value no validated cap reaches.
-        assert_eq!(transport_stream_limit(usize::MAX), usize::MAX);
-    }
-
-    #[test]
-    fn the_yamux_configuration_builds_for_every_cap_in_the_order_that_cannot_panic() {
-        // `set_max_num_streams` sets the connection window with the count, so
-        // there is no second call to put in the wrong order; a panic here would be
-        // the window below the credits of the streams (`vendor/yamux`, rule Y-W).
-        for cap in 1..=99 {
-            let _ = yamux_config(transport_stream_limit(cap));
-        }
-    }
-
-    #[test]
-    fn the_stream_credit_is_the_yamux_default() {
-        assert_eq!(
-            u64::from(STREAM_CREDIT_BYTES),
-            u64::from(::yamux::DEFAULT_CREDIT)
-        );
-    }
-
-    #[test]
-    fn the_quic_windows_follow_the_stream_limit() {
-        let keypair = Keypair::generate_ed25519();
-        for cap in [1, 16, 99] {
-            let limit = transport_stream_limit(cap);
-            let config = quic_config(quic::Config::new(&keypair), limit);
-            let limit = u32::try_from(limit).unwrap();
-            assert_eq!(config.max_concurrent_stream_limit, limit, "cap {cap}");
-            assert_eq!(config.max_stream_data, 256 * 1024, "cap {cap}");
-            assert_eq!(
-                config.max_connection_data,
-                limit * 256 * 1024,
-                "cap {cap}: the connection window is the stream limit times the credit"
-            );
-        }
-        // At the largest cap the connection window is 202 x 256 KiB, 50.5 MiB,
-        // against the 15 MB and 256 streams of the library default.
-        let largest = quic_config(quic::Config::new(&keypair), transport_stream_limit(99));
-        assert_eq!(largest.max_connection_data, 202 * 256 * 1024);
     }
 }

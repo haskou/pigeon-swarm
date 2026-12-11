@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo tree and cargo metadata give the data, but no standard tool compares the resolved packages, versions and features of two workspaces.
 # The checks of the fuzz harness (docs/security/fuzzing.md), sourced by run.sh, check.sh and selftest.sh.
 #
 # Parity: the parser under test must be the shipped one, so
@@ -23,7 +24,7 @@
 FUZZ_TARGETS=(
     zbus_message secret_service_reply canary
     mailbox_wire directory_wire identity_records message_layers grants_and_proofs
-    linking contact_card webp_image session_message opened_payload key_files
+    linking contact_card webp_image session_message opened_payload key_files yamux_frames
 )
 
 # The product-only features (`<package>:<feature>`): what the product workspace resolves and the fuzz

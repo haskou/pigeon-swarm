@@ -45,10 +45,10 @@
 # fails on any difference. To update after a security review of the change:
 #   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/message_id.rs src/random/uniform.rs src/session/decrypt.rs src/canary_bytes.rs src/local_protection/record_tag.rs
 706380e0a477c4af1c34314d5a1b90f90ed89e15836efe6bfb5d7edc10837ad9  src/creation.rs
-2a0eaee1d09319c794bc076259360a9875a22f64f609750dbd8d8ced2b49731c  src/seed.rs
+71b5db5c56215cdad31dcabdefa9b04a084a90491280ff85bcb1c9c675dc5421  src/seed.rs
 3ffe2f545dcd793b262a0da24fa0dea3f7f5542cd8fb039d7b2a45587e839d64  src/seed/block.rs
-c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs
-395f8b1c09077e911ed51e949a69bfe713b200092752d40d59d8bb13350cd89f  src/local_protection/seed_wrap.rs
+767b71c378bd49fe4350e8b5c0f5e477adee942070932fa614d6c509efea2f8f  src/seed/generation.rs
+3082a4ef4b4a3c4a690f5af290b68459082257550fdf7608cc3329e91fdb16ff  src/local_protection/seed_wrap.rs
 77a65ba5780b8f2ea9dd015b8c729423441b3bbec19087530d022099e2d5eeba  src/device_auth.rs
 07c22b5dec08ad2fa368e83023bf1963786a52f161baa824cf90a07c7d73aebb  src/local_protection/seal.rs
 09e1704214ffb3f5bafff5abb7917d8a36112257aebc8d633b1dee74c97b32c7  src/mailbox_key.rs

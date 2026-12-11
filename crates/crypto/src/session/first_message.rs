@@ -19,7 +19,6 @@ mod copies;
 
 use std::sync::Arc;
 
-use libsignal_protocol::{CiphertextMessage, PreKeySignalMessage};
 use zeroize::Zeroizing;
 
 use self::copies::{OpenedCopy, open_on_copies};
@@ -38,7 +37,7 @@ use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
-use crate::keys::message as key_message;
+use crate::keys::message::SignalPreKeyMessage;
 use crate::prekeys::PrivatePrekeys;
 
 /// The sessions a caller holds, looked up by the device they are with. The
@@ -198,7 +197,9 @@ pub struct UnboundFirstMessage<'a> {
     receiver: ReceiverDevice<'a>,
     held: &'a dyn HeldSessions,
     sender: ProvisionalSender,
-    message: PreKeySignalMessage,
+    /// The framed first message, opened again on another record by `bind`.
+    ciphertext: Vec<u8>,
+    message: SignalPreKeyMessage,
     clock: Arc<dyn Clock>,
     opened: Session,
     /// Whether the first open found a held record for the provisional holder:
@@ -281,9 +282,8 @@ impl<'a> UnboundFirstMessage<'a> {
         if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
             return Err(CryptoError::MessageTooLarge);
         }
-        let CiphertextMessage::PreKeySignalMessage(message) = framing::unframe(ciphertext)? else {
-            return Err(CryptoError::MalformedMessage);
-        };
+        let message = SignalPreKeyMessage::of(framing::unframe(ciphertext)?)
+            .ok_or(CryptoError::MalformedMessage)?;
         let held_record = sender.held_session(held)?;
         let OpenedCopy {
             session: opened,
@@ -294,15 +294,17 @@ impl<'a> UnboundFirstMessage<'a> {
             sender.address()?,
             sender.identity,
             held_record,
-            &message,
+            ciphertext,
             &clock,
         )?;
-        let sender_identity =
-            key_message::identity_key(&message).map_err(|_| CryptoError::UntrustedIdentity)?;
+        let sender_identity = message
+            .identity_key()
+            .map_err(|_| CryptoError::UntrustedIdentity)?;
         Ok(Self {
             receiver,
             held,
             sender: *sender,
+            ciphertext: ciphertext.to_vec(),
             message,
             clock,
             opened,
@@ -372,14 +374,13 @@ impl<'a> UnboundFirstMessage<'a> {
             &self.receiver.party,
             self.receiver.prekeys.device_id,
             &self.receiver.device_key,
-            &key_message::base_key(&self.message).map_err(|_| BindingError::Invalid)?,
+            &self.message.base_key().map_err(|_| BindingError::Invalid)?,
         )?;
         let address = remote.address()?;
         // Only a prekey the receiver holds can be spent by this open.
         let named_prekey_id = self
             .message
             .pre_key_id()
-            .map(u32::from)
             .filter(|id| self.receiver.prekeys.one_time_prekey_ids().contains(id));
         let OpenedCopy {
             mut session,

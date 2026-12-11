@@ -13,9 +13,9 @@
 #   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (advisory fetch, then
 #      `just group-run` in the network-less container);
 #   5. runs the host steps that the summary names (e2e, cross-namespace) on the same tree hash: the e2e step beside
-#      the group run once the card tier is green, else after it (when the group run ends red, no further runner starts
+#      the gate run once the card tier is green, else after it (when the gate run ends red, no further runner starts
 #      and the job waits, bounded, for the running one to end with its teardown), and the cross-namespace step after the
-#      group run;
+#      gate run;
 #   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
 #      reads the changed files from Forgejo itself and then asks for a gate approve that names those files.
 #
@@ -27,7 +27,7 @@
 # the census step and the e2e step. The tree hash is compared at every step boundary. GREEN only when all six exit 0. This mode never ends GATE-CHANGE.
 #
 # Verdicts (the last line of the job log): CI-VERDICT GREEN | RED | GATE-CHANGE | REFUSED.
-# A group run of several cards also prints one CI-CARD line per card (GREEN, or RED with the stages that name or implicate it) before the verdict.
+# A gate run of several cards also prints one CI-CARD line per card (GREEN, or RED with the stages that name or implicate it) before the verdict.
 set -uo pipefail
 
 say() { printf 'ci-job: %s\n' "$*"; }
@@ -143,7 +143,7 @@ scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no .
 out=$scratch/e2e-$ps
 mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
 tree() { h=$(python3 -I tools/dev/tree-hash.py "$PWD" "$out/tree-$1.txt") || return 1; echo "e2e host step: tree hash at $1: $h"; [ "$h" = "$hash" ]; }
-tree start || { echo "e2e host step: VOID, the tree is not the one the group run tested"; exit 1; }
+tree start || { echo "e2e host step: VOID, the tree is not the one the gate run tested"; exit 1; }
 keep=(PATH="$PATH" HOME="$HOME")
 for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS DEV_SCCACHE; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
 source tools/dev/guards-select.sh || { echo "e2e host step: refused, cannot read tools/dev/guards-select.sh"; exit 1; }
@@ -184,7 +184,7 @@ group_run() {
     read -r -a cards <<<"${CI_TITLE#group-run }"
     local first=${cards[0]}
     # PS-<n> -> ps<n>ci: the name of the group's volumes, images and containers. The `ci` suffix keeps them apart from
-    # the volumes of a group run started by hand (pigeon-target-ps<n>), so the two never share a cargo target.
+    # the volumes of a gate run started by hand (pigeon-target-ps<n>), so the two never share a cargo target.
     local ps=ps${first#PS-}ci
 
     take_lock "$ps"
@@ -211,7 +211,7 @@ group_run() {
     mkdir -p "$scratch/advisory-db-$ps" "$scratch/mutants"
     local log=$scratch/ci-$ps-group-run.log code run_pid
     local run_dir summary hash
-    say "group run starts, log $log"
+    say "gate run starts, log $log"
     # Emptied here, before the fork: the poll below must never read the log of an earlier run of this group.
     : >"$log" || verdict REFUSED "cannot truncate $log"
     { DEV_VOL_TARGET=pigeon-target-$ps DEV_DOCKER_ARGS="-v $scratch/advisory-db-$ps:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
@@ -221,9 +221,9 @@ group_run() {
       ./dev just group-run "${cards[@]}"; } >"$log" 2>&1 &
     run_pid=$!
 
-    # The e2e host step runs beside the group run, as the summary asks ("start it now, beside this run"): its F06 runner
+    # The e2e host step runs beside the gate run, as the summary asks ("start it now, beside this run"): its F06 runner
     # comes last and waits for the group volume by itself (tools/dev/guards-select/e2e.sh). It starts once the summary
-    # shows the card tier green, so a run that is red in its first minutes starts no e2e step. When the group run ends
+    # shows the card tier green, so a run that is red in its first minutes starts no e2e step. When the gate run ends
     # red (exit not 0 and not a pending-only run: a `group-run: RED` line, a crash, a missing summary), the runner loop is stopped: TERM to the step's subshell, its flock and
     # the loop shell only, never to a runner, so no further runner starts and the running one ends with its own
     # teardown and leak check. The job waits for that runner (bounded, 15 min) and for the step before any verdict;
@@ -237,7 +237,7 @@ group_run() {
                 && grep -qE '^PASS +card-tier ' "$summary"; then
                 hash=$(grep -oE '^tree hash at start: [0-9a-f]{64}' "$summary" | awk '{print $5}')
                 if [[ -n $hash ]]; then
-                    say "e2e host step starts beside the group run, log $e2e_log"
+                    say "e2e host step starts beside the gate run, log $e2e_log"
                     run_e2e_host_step "$ps" "$hash" >"$e2e_log" 2>&1 &
                     e2e_pid=$! e2e_hash=$hash
                 fi
@@ -252,7 +252,7 @@ group_run() {
         local stopped=0
         local -a e2e_tree=() e2e_loop=()
         if [[ $code -ne 0 ]] && kill -0 "$e2e_pid" 2>/dev/null && ! summary_is_pending_only "${summary:-}" "${cards[@]}"; then
-            say "the group run is red (exit $code): the e2e runner loop is stopped, the running runner ends with its teardown"
+            say "the gate run is red (exit $code): the e2e runner loop is stopped, the running runner ends with its teardown"
             # Every process of the step, for the wait below (breadth first).
             e2e_tree=("$e2e_pid")
             local i=0
@@ -288,7 +288,7 @@ group_run() {
     fi
 
     run_dir=$(grep -oE 'run directory /runs/[^ ;]+' "$log" | head -n 1 | sed 's|run directory /runs/||')
-    [[ -n $run_dir && -f $scratch/group-runs/$run_dir/summary.txt ]] || verdict RED "the group run wrote no summary (exit $code)"
+    [[ -n $run_dir && -f $scratch/group-runs/$run_dir/summary.txt ]] || verdict RED "the gate run wrote no summary (exit $code)"
     summary=$scratch/group-runs/$run_dir/summary.txt
     say "run directory $scratch/group-runs/$run_dir, exit $code"
     # The verdict of each card of a run of several cards: the lines `card PS-NNN: GREEN|RED: <stages>` of the summary, one
@@ -302,7 +302,7 @@ group_run() {
     local host_rc=0 now
     if grep -q '^HOST-STEP-PENDING: the cross-namespace' "$summary"; then
         now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-cross.txt")
-        if [[ $now != "$hash" ]]; then say "cross-ns: VOID, the tree is not the one the group run tested"; host_rc=1
+        if [[ $now != "$hash" ]]; then say "cross-ns: VOID, the tree is not the one the gate run tested"; host_rc=1
         else run_cross_ns "$ps" "pigeon-target-$ps" "$scratch/ci-$ps-cross-ns.log" || host_rc=1
         fi
     fi
@@ -313,7 +313,7 @@ group_run() {
     fi
 
     now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-key.txt")
-    if [[ $now != "$hash" ]]; then say "key-recipes: VOID, the tree is not the one the group run tested"; host_rc=1
+    if [[ $now != "$hash" ]]; then say "key-recipes: VOID, the tree is not the one the gate run tested"; host_rc=1
     else
         run_key_recipes "$merge_base" "$ps" "$scratch/ci-$ps-key-recipes" "pigeon-target-$ps" || host_rc=1
         run_census "$merge_base" "$ps" "$scratch/ci-$ps-census" || host_rc=1
@@ -322,7 +322,7 @@ group_run() {
     fi
 
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
-    if [[ $code -ne 0 ]] && ! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED "the group run exited $code without a pending host step and a green line for every card"; fi
+    if [[ $code -ne 0 ]] && ! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED "the gate run exited $code without a pending host step and a green line for every card"; fi
     [[ -z $gate_change ]] || verdict GATE-CHANGE "green, but the diff touches gate paths:$gate_change"
     verdict GREEN "run $run_dir, tree $hash"
 }
@@ -356,13 +356,13 @@ check_gate_binding() {
     tree=$head_tree
 }
 
-# Refuses a ./dev that would mount studio paths into the CI tree or names another volume, then a CI tree that holds
+# Refuses a ./dev that would mount tooling paths into the CI tree or names another volume, then a CI tree that holds
 # anything but the files of the commit. ./dev is head-tree code, so it runs first: whatever it writes shows in the status.
 check_gate_tree_is_clean() {
     local status where
     where=$("${gate_env[@]}" ./dev @where) || verdict REFUSED "./dev @where failed"
     grep -qxF "target_volume=$volume" <<<"$where" || verdict REFUSED "./dev does not name the target volume $volume"
-    ! grep -q '^studio_mount=' <<<"$where" || verdict REFUSED "./dev mounts studio paths into the CI tree"
+    ! grep -q '^studio_mount=' <<<"$where" || verdict REFUSED "./dev mounts tooling paths into the CI tree"
     [[ $(git rev-parse HEAD) == "$CI_HEAD_SHA" ]] || verdict REFUSED "the CI tree is not at the head commit"
     status=$(git status --porcelain=v1 --ignored=matching --untracked-files=all) || verdict REFUSED "git status failed in the CI tree"
     [[ -z $status ]] || verdict REFUSED "the CI tree holds more than the commit: $(printf '%s' "$status" | head -n 3 | tr '\n' ' ')"

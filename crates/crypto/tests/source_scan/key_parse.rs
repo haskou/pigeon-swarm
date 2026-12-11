@@ -64,7 +64,7 @@
 //! the stored scalar, and a test pins that the rule sees that file.
 //!
 //! A path that names a watched type is found however it is written: with any
-//! prefix in front (`libsignal_protocol::`, `crate::`, `super::`, `self::`, a
+//! prefix in front (`libsignal::`, `crate::`, `super::`, `self::`, a
 //! leading `::`); through `use ... as Alias` (also in a group, inside a function
 //! body, an alias of an alias, and an alias declared in another file, which a
 //! glob import reaches); through `type Alias = ...;`; as `<T>::f`,

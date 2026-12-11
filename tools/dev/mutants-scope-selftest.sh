@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of tools/dev/mutants-scope.sh and of its wiring in the justfile: the generated mutant scope is computed from the
 # diff (every changed `.rs` file of a workspace crate, grouped by package), the exclusions are read from tools/dev/mutants.toml under a
-# closed grammar, and a missed or timed-out row is red with no way to mark it as killed by inspection (docs/dev.md, "Group-run mutants").
+# closed grammar, and a missed or timed-out row is red with no way to mark it as killed by inspection (docs/dev.md, "Group-run mutants"). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/mutants-scope-selftest.sh   (needs bash, git, python3 and grep)
 #
 # Part 1, the classes (one case each; fixtures are built here, the real files only where named):
@@ -23,18 +23,18 @@
 #   ms10 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate root, a file
 #        outside `src/` or a deleted file; a name that is not a plain module path, an unsafe directory or a missing diff are refused
 #   ms11 the mutants whose build a signal ended (`ms_signal_deaths`): an Unviable row whose build log (the layout of cargo-mutants 27.1.0) holds cargo's named or unnamed
-#        signal text, the linker's, the C driver's two forms or nextest's `command ... exited` with no code is listed (status 1); a plain compile error, a caught row
-#        with that text in its test output and that text in the mutation diff or the scenario line are not; an unreadable folder is status 2
+#        signal text, the linker's, the C driver's two forms, nextest's `command ... exited` with no code or a compiler crash (its four texts) is listed (status 1); a plain compile
+#        error, a caught row with that text in its test output and that text in the mutation diff or the scenario line are not; an unreadable folder is status 2
 #   ms12 the test mount used as TMPDIR (`ms_tmp_mount_check`): only a tmpfs mount point owned by root with mode exactly 1777 passes; anything else is refused (status 1)
 #   ms13 the OOM-kill counter of a cgroup (`ms_oom_kills`): the value of the line `oom_kill` only; a file with no counter or that is not there is refused (status 1)
 # Every failure message of a case starts with its class (`ms1` to `ms13`).
 # Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text that the plant names.
 # Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only test package,
 # runs no filter of a card, has no flag or word that would mark a row killed by inspection or set a timeout, runs the passes of a daemon card on one diff, turns a
-# mutant that no pass killed red, drops no package quietly, passes the node-test priority override to every pass, never names `iterate` or `incremental` outside
-# the recipe `mutants`, and stops the later scopes after a stage that ends red with no verdict; each needle is dropped in turn and the check must name it.
+# mutant that no pass killed red, drops no package quietly, passes the node-test priority override to every pass, never names `iterate` outside
+# the recipe `mutants`, runs the scopes beside each other only in their own build directory with the test mount shared, and stops the later scopes after a stage that ends red with no verdict; each needle is dropped in turn and the check must name it.
 # Part 4, the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants, what the status, the test mount, the OOM-kill counter and the options
-# (`iterate`, `incremental`) decide; each rule of the recipe is broken in turn.
+# (`iterate`, the shared test mount) decide and that every pass builds with `CARGO_INCREMENTAL=1`; each rule of the recipe is broken in turn.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -311,6 +311,8 @@ logs = {"fail": " FAIL [   0.1s] t::a\n", "none": "all fine\n", "timeout": " TIM
         "ldkill": build_log("collect2: fatal error: ld terminated with signal 9 [Killed]"),
         "cckill": build_log("gcc: fatal error: Killed signal terminated program cc1"),
         "nocode": build_log("error: command `/usr/local/bin/cargo test --no-run --message-format json-render-diagnostics` exited"),
+        "icerr": build_log("error: internal compiler error: no errors encountered"), "icepanic": build_log("thread 'rustc' panicked at graph.rs:1:1:"),
+        "icefp": build_log("error: found unstable fingerprints for type_of(DefId)"), "icequery": build_log("note: query stack during panic:\n#0 [mir_built]"),
         "compile": build_log(compile_error),
         "diffsig": build_log(compile_error, context=" // (signal: 9, SIGKILL: kill) ` exited\n fn f() {}"),
         "scenariosig": build_log(compile_error, scenario="a.rs:1:1: replace signal terminated program with ()"),
@@ -341,7 +343,7 @@ case_join() {
     # One pass: a kill is a caught row with a FAIL line and no TIMEOUT line; everything else is red.
     mk_pass "$j/a/default" "$killed" 'u.rs:3:3: replace h with 2=Unviable=none'
     got=$(joined "$lib" "$j/a/default"); expect_status 0 "$got" "" "ms5 join: a pass of kills and an unviable mutant" || return 1
-    # Importing the kill rule must leave no bytecode in the tree (a group run checks the hash of the tree at its end).
+    # Importing the kill rule must leave no bytecode in the tree (a gate run checks the hash of the tree at its end).
     [[ ! -e $(dirname "$lib")/__pycache__ ]] || { echo "ms5 join: the join leaves a __pycache__ beside the library"; return 1; }
     mk_pass "$j/b/default" "$killed" "$missed"
     got=$(joined "$lib" "$j/b/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a missed mutant is red" || return 1
@@ -414,6 +416,8 @@ case_signal_deaths() {
     got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/d/mutants.out"); expect_status 0 "$got" "" "ms11 signal deaths: a signal text in the mutation diff only" || return 1
     mk_pass "$j/d2" 'a.rs:1:1: x=Unviable=scenariosig'
     got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/d2/mutants.out"); expect_status 0 "$got" "" "ms11 signal deaths: a signal text in the scenario line only" || return 1
+    mk_pass "$j/i" 'a.rs:1:1: x=Unviable=icerr' 'b.rs:1:1: y=Unviable=icepanic' 'c.rs:1:1: z=Unviable=icefp' 'd.rs:1:1: w=Unviable=icequery' 'e.rs:1:1: v=CaughtMutant=fail'
+    got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/i/mutants.out"); expect_status 1 "$got" $'log/m0.log\nlog/m1.log\nlog/m2.log\nlog/m3.log' "ms11 signal deaths: the four texts of a compiler crash in an unviable mutant" || return 1
     mk_pass "$j/e" 'a.rs:1:1: x=Unviable=sigbare'
     got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/e/mutants.out"); expect_status 1 "$got" "log/m0.log" "ms11 signal deaths: a log with no mutation diff section is searched whole" || return 1
     got=$(in_repo "$work" "$lib" ms_signal_deaths "$j/absent/mutants.out") || true; refused_empty "$got" 2 "cannot read the outcomes" "ms11 signal deaths: a folder that is not there" || return 1
@@ -747,6 +751,10 @@ signal-link-text-dropped	ms11 signal deaths: the three signal texts	failed: sign
 signal-ld-text-dropped	ms11 signal deaths: the three signal texts	|terminated with signal \d+	
 signal-cc1-text-dropped	ms11 signal deaths: the C driver's killed cc1	|signal terminated program	
 signal-no-code-form-dropped	ms11 signal deaths: a killed inner cargo prints no exit code	|` exited$	
+signal-ice-text-dropped	ms11 signal deaths: the four texts of a compiler crash	|internal compiler error	
+signal-ice-panic-dropped	ms11 signal deaths: the four texts of a compiler crash	|thread 'rustc' panicked	
+signal-ice-fingerprint-dropped	ms11 signal deaths: the four texts of a compiler crash	|unstable fingerprint	
+signal-ice-query-dropped	ms11 signal deaths: the four texts of a compiler crash	|query stack during panic	
 signal-no-code-anywhere	ms11 signal deaths: the three signal texts	` exited$	` exited
 signal-any-summary	ms11 signal deaths: a caught row with a signal text	item.get("summary") == "Unviable" and 	
 signal-diff-searched	ms11 signal deaths: a signal text in the mutation diff only	sections[diff_at[0] + 1:]	sections
@@ -837,6 +845,14 @@ mapfile -t wiring_rows <<'ROWS'
 1	cat "$survivors"; exit "$join_status"
 1	elif [[ $line =~ $daemon_re ]]; then daemon_rows=$((daemon_rows + 1)); daemon_cards+=("$card")
 1	if [[ $((none_rows + daemon_rows)) -ne 1 ]]; then bad
+1	run_stage mutant "sweep-$tag" "CARGO_TARGET_DIR=$scope_target" -- "${just_cmd[@]}" ci-crate-clean-only "$scope_target"
+1	scope_env+=("CARGO_TARGET_DIR=$scope_target"); [[ $beside -eq 0 ]] || scope_env+=(MUTANTS_TMP_SHARED=1)
+1	if [[ $beside -gt 0 ]]; then threads=$((threads / beside > 0 ? threads / beside : 1)); fi
+1	run_scope "$package" "$testpkgs" "$target/mut-$package" "${#batch[@]}" &
+1	run_scope "$package" "$testpkgs" "$target" 0
+1	run_stage mutant tmp-tests-before -- bash -c 'find /tmp-tests -mindepth 1 -delete
+1	run_stage mutant tmp-tests-after -- bash -c "$tmp_after"
+1	wait "${pids[$index]}" || record mutant "${names[$index]}:process" 1 0
 ROWS
 # Flags and words that would shrink the scope, set a timeout or mark a row as killed by inspection: no live line holds one (`--config-file` would replace `.config/nextest.toml`; `--tool-config-file` is the layered one).
 forbidden_re='--test-workspace|--test-package|--minimum-test-timeout|--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
@@ -849,7 +865,7 @@ wiring_problems() {
         [[ $(grep -cF -- "$needle" <<<"$live" || true) -eq $count ]] || echo "$count live line(s) must hold: $needle"
     done
     ! grep -nE -- "$forbidden_re" <<<"${live//iterate=(--iterate)/}" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
-    [[ $(awk '/^mutants package / { in_recipe = 1; next } in_recipe && /^[^ \t#]/ { in_recipe = 0 } !in_recipe' <<<"$live" | grep -ciE 'iterate|(^|[^A-Za-z_])incremental' || true) -eq 0 ]] || echo "a live line outside the recipe mutants names iterate or incremental: the group run never passes them"
+    [[ $(awk '/^mutants package / { in_recipe = 1; next } in_recipe && /^[^ \t#]/ { in_recipe = 0 } !in_recipe' <<<"$live" | grep -ciE 'iterate' || true) -eq 0 ]] || echo "a live line outside the recipe mutants names iterate: the gate run never passes it"
     # The short forms (-e, -f, -F, -E, -t) are cargo-mutants flags only before the `--` of its call; after it, `-E` is the nextest filter and no scope flag.
     local call
     # shellcheck disable=SC2016 # the patterns are text of the justfile, not expanded here
@@ -954,7 +970,7 @@ open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
 [[ -n $(wiring_problems "$work/list-after-env.justfile") ]] || fail "a list-only branch behind the daemon environment checks passes the wiring check"
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/' 's/ mutants "\$package" "\$mode"$/& iterate/' 's/ mutants "\$package" "\$mode"$/& incremental/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default incremental/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/' 's/^\( *no_verdict_stop() {.*\)$/\1\n    no_verdict_stop() { :; }/'; do
+for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/' 's/ mutants "\$package" "\$mode"$/& iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default incremental/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/' 's/^\( *no_verdict_stop() {.*\)$/\1\n    no_verdict_stop() { :; }/'; do
     sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/textplant.justfile"
     cmp -s "$JUSTFILE_UNDER_TEST" "$work/textplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
     [[ -n $(wiring_problems "$work/textplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
@@ -1110,11 +1126,8 @@ stub_run() {
     [[ " $* " != *" STALE=1 "* ]] || { head -c 4096 /dev/zero >"$stub/tmp-tests/stale.bin" && head -c 4096 /dev/zero >"$stub/tmp-tests/.hidden-stale"; }
     [[ " $* " != *" UNREMOVABLE=1 "* ]] || { mkdir -p "$stub/tmp-tests/locked" && : >"$stub/tmp-tests/locked/file" && chmod 0500 "$stub/tmp-tests/locked"; }
     printf -- '--- a/crates/%s/src/kdf.rs\n+++ b/crates/%s/src/kdf.rs\n@@ -1 +1 @@\n+fn f() {}\n' "${package#pigeon-}" "${package#pigeon-}" >"$stub/target/mut/$package.diff"
-    if [[ $option == iterate || " $* " == *" MARK=1 "* ]]; then env STUB_CALLS=/dev/null "$@" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true; fi
-    # MARK=1: the folder of an incremental run (its mutants.out is made above). The cgroup file holds oom_kill 7 among lines that must not count; NO_COUNTER=1: no counter, NO_CGROUP=1: no file.
-    [[ " $* " != *" MARK=1 "* ]] || { mkdir -p "$stub/target/mut/$package/$mode" && echo x >"$stub/target/mut/$package/$mode/incremental"; }
-    # LOCKED=1: the incremental folder holds a subfolder that cannot be emptied (mode 0500 with a file in it).
-    [[ " $* " != *" LOCKED=1 "* ]] || { mkdir -p "$stub/target/mut/$package/$mode/mutants.out/locked" && : >"$stub/target/mut/$package/$mode/mutants.out/locked/file" && chmod 0500 "$stub/target/mut/$package/$mode/mutants.out/locked"; }
+    if [[ $option == iterate ]]; then env STUB_CALLS=/dev/null "$@" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true; fi
+    # The cgroup file holds oom_kill 7 among lines that must not count; NO_COUNTER=1: no counter, NO_CGROUP=1: no file.
     printf 'oom 0\nx_oom_kill 5\noom_kill 7\noom_group_kill 3\n' >"$stub/memory.events"
     [[ " $* " != *" NO_COUNTER=1 "* ]] || printf 'oom 0\noom_group_kill 3\n' >"$stub/memory.events"
     [[ " $* " != *" NO_CGROUP=1 "* ]] || rm "$stub/memory.events"
@@ -1148,16 +1161,12 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     [[ $cm == *" -- -E not ("*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
     stub_run "$r" pigeon-crypto OPTION=iterate
     expect_stub "the iterate option" 0 "--iterate --output" "mutants: iterate: on"; [[ $(grep -m1 '^cargo-mutants' "$stub/calls" | sed 's/ --iterate//') == "$cm" ]] || echo "recipe, iterate: the call differs from a pass by more than --iterate"
-    stub_run "$r" pigeon-crypto OPTION=bogus; expect_stub "an unknown third argument" 2 "or 'incremental'" "!cargo-mutants mutants"
+    stub_run "$r" pigeon-crypto OPTION=bogus; expect_stub "an unknown third argument" 2 "'list' or 'iterate'" "!cargo-mutants mutants"
     for assignment in STUB_SIGNAL=cargo STUB_LINE= STUB_LINE=$' FAIL [  0.1s] t::a\n TIMEOUT [  20s] t::b' STUB_SIGNAL=full STUB_COMP= STUB_NO_OUT=1; do stub_run "$r" pigeon-crypto OPTION=iterate "$assignment"; expect_stub "iterate after $assignment" 2 "run the full scope" "!cargo-mutants mutants"; done
-    # Incremental builds: the argument is the only switch, never the environment (the image sets CARGO_INCREMENTAL=1); the mark is printed and written, iterate refuses a folder that holds it, a full run removes it.
-    mark=$stub/target/mut/pigeon-crypto/default/incremental
-    stub_run "$r" pigeon-crypto CARGO_INCREMENTAL=1; expect_stub "CARGO_INCREMENTAL=1 in the environment" 0 "CARGO_INCREMENTAL=0" "!incremental: on"; [[ ! -e $mark ]] || echo "recipe, CARGO_INCREMENTAL=1 in the environment: the mark is written"
-    stub_run "$r" pigeon-crypto OPTION=incremental; expect_stub "the incremental option" 0 "CARGO_INCREMENTAL=1" "incremental: on (owner pre-check only, never evidence)"; [[ -s $mark ]] || echo "recipe, the incremental option: no mark in the output folder"
-    stub_run "$r" pigeon-crypto OPTION=iterate MARK=1; expect_stub "iterate after an incremental run" 2 "incremental run" "!cargo-mutants mutants"
-    stub_run "$r" pigeon-crypto MARK=1; expect_stub "a full run after an incremental one" 0; [[ ! -e $mark ]] || echo "recipe, a full run after an incremental one: the mark stays"
-    stub_run "$r" pigeon-crypto MARK=1 STUB_COUNT=0; expect_stub "a full run that ends early after an incremental one" 65 "NO-MUTANTS"; [[ -e $mark || ! -e ${mark%incremental}mutants.out ]] || echo "recipe, a full run that ends early: the mark is gone and the incremental folder stays"
-    stub_run "$r" pigeon-crypto MARK=1 LOCKED=1; expect_stub "a full run that cannot remove the incremental folder" 2 "cannot remove the folder" "!cargo-mutants mutants"; [[ -e $mark ]] || echo "recipe, a full run that cannot remove the incremental folder: the mark is gone while the folder stays"; chmod -R u+w "$stub/target"
+    stub_run "$r" pigeon-crypto CARGO_INCREMENTAL=0; expect_stub "CARGO_INCREMENTAL=0 in the environment (every pass builds incrementally)" 0 "CARGO_INCREMENTAL=1" "!CARGO_INCREMENTAL=0"
+    # Scopes beside each other share the test mount: with MUTANTS_TMP_SHARED=1 the recipe keeps TMPDIR=/tmp-tests but neither empties it nor counts its bytes (the gate run does, once); any other value is refused.
+    stub_run "$r" pigeon-crypto MUTANTS_TMP_SHARED=1 STALE=1; expect_stub "a shared test mount" 0 "tmpdir at start: .hidden-stale stale.bin" "env TMPDIR=$dir" "!bytes in the files of" "!DISK-FULL-RISK"; [[ -e $dir/stale.bin ]] || echo "recipe, a shared test mount: the recipe emptied it"
+    stub_run "$r" pigeon-crypto MUTANTS_TMP_SHARED=2; expect_stub "MUTANTS_TMP_SHARED=2" 2 "MUTANTS_TMP_SHARED is empty or 1" "!cargo-mutants mutants"
     # The OOM killer: a rise of the oom_kill counter over the pass is exit 28 whatever the status of cargo-mutants; a counter that cannot be read, before or after, is no pass.
     stub_run "$r" pigeon-crypto STUB_OOM=rise; expect_stub "an OOM kill during the pass" 28 "OOM-KILL: oom_kill rose from 7 to 8"
     stub_run "$r" pigeon-crypto STUB_OOM=rise STUB_CM_EXIT=4; expect_stub "an OOM kill beside a failed baseline" 28 "OOM-KILL"
@@ -1238,7 +1247,7 @@ for program in 's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/'
     's/else filter_args=(-E "not (\$node_set)"); fi/else filter_args=(); fi/' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
     's/-mindepth 1 -delete || fail "cannot empty/-mindepth 1 -delete || echo "cannot empty/' 's/^ *find [^ ]*tmp-tests -mindepth 1 -delete || fail "cannot empty [^ ]*"$/true/' 's/^ *ms_tmp_mount_check .*$/true/' 's/^ *tmpdir=\(.*\)tmp-tests$/    tmpdir=\1tmp-tests\/x/' '\#"\$kept" | sed -n#d' 's/ --fail-fast "\${extra\[@\]}" || mutants_status/ --fail-fast || mutants_status/' \
     '/^ *oom_before=/d' 's/ || { echo "mutants: the OOM-kill counter[^}]*exit 28; }/ || oom_before=0/' 's/no pass without it" >&2; exit 28; }/no pass without it" >\&2; exit 2; }/' 's/\[\[ \$oom_after -eq \$oom_before \]\]/true/' 's/oom_after=\$(ms_oom_kills \([^)]*\)) || exit 28/oom_after=$(ms_oom_kills \1) || oom_after=$oom_before/' 's/run again" >&2; exit 28; }$/run again" >\&2; exit 1; }/' \
-    '/^ *export CARGO_INCREMENTAL=0$/d' 's/\[\[ \$option != incremental \]\] || export CARGO_INCREMENTAL=1/true/' '/^ *\[\[ ! -e \$mark \]\] || fail /d' 's/; then rm -rf "[^"]*\/mutants.out" || fail "[^"]*"; rm -f "\$mark"; fi/; then :; fi/' 's/rm -rf "[^"]*\/mutants.out" || fail "[^"]*"; rm -f "\$mark"/rm -f "$mark"/' 's/ | tee "\$mark"//' \
+    '/^ *export CARGO_INCREMENTAL=1$/d' 's/export CARGO_INCREMENTAL=1/export CARGO_INCREMENTAL=0/' 's/MUTANTS_TMP_SHARED:-} == 1 \]\]; then/MUTANTS_TMP_SHARED:-} == 2 ]]; then/' '/MUTANTS_TMP_SHARED == 1 \]\] || fail/d' \
     's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'; do
     sed "$program" "$stub/recipe.sh" >"$stub/planted.sh"
     if cmp -s "$stub/recipe.sh" "$stub/planted.sh"; then fail "the recipe plant '$program' changes nothing"; continue; fi

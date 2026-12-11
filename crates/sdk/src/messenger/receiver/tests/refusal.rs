@@ -9,6 +9,7 @@ use pigeon_core::{
     envelope::EnvelopeError,
     error::CoreError,
     frame::FrameError,
+    history::charge::Scope,
     outbox::{
         settings::CapKind,
         state::{TransitionRefused, Trigger},
@@ -27,8 +28,8 @@ use pigeon_crypto::{
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, HistoryError, IdentityError, KeyFileError, MailboxError,
-    OutboxError, OwnDeviceError, OwnRecordError, PrekeyError, ProfileFormatError, SessionError,
-    StoreError,
+    MessageRequestError, OutboxError, OwnDeviceError, OwnRecordError, PrekeyError,
+    ProfileFormatError, SeenMessageError, SessionError, StoreError,
 };
 
 use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
@@ -54,8 +55,14 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::Contended, RETRYABLE);
     receive_row(&ReceiveError::NoHeldPrekeys, RETRYABLE);
     receive_row(&ReceiveError::PrekeyAlreadySpent, PERMANENT);
+    receive_row(&ReceiveError::AlreadyShown, PERMANENT);
+    receive_row(&ReceiveError::SenderTimeAhead, PERMANENT);
+    receive_row(&ReceiveError::AtOrBelowWatermark, PERMANENT);
     receive_row(&ReceiveError::NoActiveHolder, PERMANENT);
     receive_row(&ReceiveError::OwnHolderNotKept, PERMANENT);
+    receive_row(&ReceiveError::RequestCapFull, PERMANENT);
+    receive_row(&ReceiveError::RequestSessionTooLarge, PERMANENT);
+    receive_row(&ReceiveError::BaseKeysFull, PERMANENT);
 }
 
 #[test]
@@ -249,6 +256,13 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
 /// of `every_store_refusal_is_classed_as_the_holder_table_says`).
 const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::ReservedRecordName,
+    StoreError::SeenMessage(SeenMessageError::SeenMessageMalformed),
+    StoreError::SeenMessage(SeenMessageError::SeenMessageNotOwed),
+    StoreError::MessageRequest(MessageRequestError::RequestChanged),
+    StoreError::MessageRequest(MessageRequestError::RequestAccepted),
+    StoreError::Session(SessionError::BaseKeyListChanged),
+    StoreError::Session(SessionError::BaseKeyOwnerChanged),
+    StoreError::MessageRequest(MessageRequestError::RequestUnreadable),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),
@@ -309,6 +323,8 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::History(HistoryError::HistoryMalformed),
     StoreError::History(HistoryError::CursorOutOfRange),
     StoreError::History(HistoryError::HistoryCounterOverflow),
+    StoreError::History(HistoryError::HistoryFull(Scope::Conversation)),
+    StoreError::History(HistoryError::HistoryFull(Scope::Profile)),
     StoreError::History(HistoryError::PageSizeOutOfRange),
     StoreError::Outbox(OutboxError::OutboxFull(CapKind::Device)),
     StoreError::Outbox(OutboxError::CopyInvalid),
@@ -361,8 +377,12 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::Contact(ContactError::ContactRevokedKeysFull),
         StoreError::Contact(ContactError::ContactNotNewer),
         StoreError::Contact(ContactError::ContactPinChanged),
+        StoreError::Contact(ContactError::ContactTombstoneMalformed),
+        StoreError::Contact(ContactError::ContactUnknown),
         StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange),
         StoreError::Session(SessionError::SessionRecordNotWritten),
+        StoreError::MessageRequest(MessageRequestError::RequestMalformed),
+        StoreError::Session(SessionError::BaseKeyListMalformed),
     ];
     for error in permanent {
         receive_row(&ReceiveError::Store(StoreCause(error)), PERMANENT);

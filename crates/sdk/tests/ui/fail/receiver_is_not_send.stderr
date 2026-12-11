@@ -19,17 +19,17 @@ note: required by a bound in `assert_send`
  7 | fn assert_send<T: Send>() {}
    |                   ^^^^ required by this bound in `assert_send`
 
-error[E0277]: `(dyn profile::devices::grants::receive::ReceiverDirectory + 'static)` cannot be sent between threads safely
+error[E0277]: `(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)` cannot be sent between threads safely
   --> tests/ui/fail/receiver_is_not_send.rs:11:19
    |
 11 |     assert_send::<Receiver<'static, C::Own, C::Outbound>>();
-   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(dyn profile::devices::grants::receive::ReceiverDirectory + 'static)` cannot be sent between threads safely
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)` cannot be sent between threads safely
    |
-   = help: the trait `std::marker::Send` is not implemented for `(dyn profile::devices::grants::receive::ReceiverDirectory + 'static)`
-   = note: required for `std::ptr::Unique<(dyn profile::devices::grants::receive::ReceiverDirectory + 'static)>` to implement `std::marker::Send`
-note: required because it appears within the type `Box<(dyn profile::devices::grants::receive::ReceiverDirectory + 'static)>`
+   = help: the trait `std::marker::Send` is not implemented for `(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)`
+   = note: required for `std::ptr::Unique<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>` to implement `std::marker::Send`
+note: required because it appears within the type `Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>`
   --> $RUST/alloc/src/boxed.rs
-note: required because it appears within the type `Option<Box<(dyn profile::devices::grants::receive::ReceiverDirectory + 'static)>>`
+note: required because it appears within the type `Option<Box<(dyn profile::sessions::first_message::received::ReceiverDirectory + 'static)>>`
   --> $RUST/core/src/option.rs
 note: required because it appears within the type `pigeon_sdk::Receiver<'static, <C as NodeConnector>::Own, <C as NodeConnector>::Outbound>`
   --> src/messenger/receiver.rs

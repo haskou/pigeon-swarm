@@ -38,6 +38,7 @@ use crate::{
     envelope::Envelope,
     error::CoreError,
     frame::{self, FrameError},
+    outbox::MessageId,
     payload::{OutgoingPayload, SizeClass},
 };
 
@@ -130,7 +131,9 @@ impl OutboundConversation {
         Self::of_session(account, session)
     }
 
-    /// Seals `plaintext` as the text entry of a payload envelope, pads it,
+    /// Seals `plaintext` as the text entry of a payload envelope, with `id` as
+    /// its message id entry and `sent_ms` (milliseconds since 1970) as its
+    /// sender time entry (ADR 0021 section 2.6.2), pads it,
     /// encrypts it and wraps the ciphertext in an envelope: the stored blob of
     /// the [`SizeClass::MailboxPut`] class.
     ///
@@ -151,9 +154,17 @@ impl OutboundConversation {
     /// [`CoreError::Padding`] past `MAX_RATCHET_PAYLOAD_BYTES`;
     /// [`CoreError::PayloadEnvelope`] for an empty text; [`CoreError::Crypto`]
     /// if the session fails.
-    pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
+    pub fn seal(
+        &mut self,
+        plaintext: &[u8],
+        id: &MessageId,
+        sent_ms: u64,
+    ) -> Result<Vec<u8>, CoreError> {
         self.refuse_unless_send_ready()?;
-        self.seal_ratchet(&OutgoingPayload::text(plaintext), SizeClass::MailboxPut)
+        self.seal_ratchet(
+            &OutgoingPayload::text(plaintext, id, sent_ms),
+            SizeClass::MailboxPut,
+        )
     }
 
     /// Seals `payload` on a device-bound conversation, for a blob of `class`.

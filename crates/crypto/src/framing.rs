@@ -12,11 +12,11 @@
 //! ```
 //!
 //! The tags are libsignal's `CiphertextMessageType` numbers. Anything else is
-//! refused, and the size limit is checked by the caller before this runs.
-
-use libsignal_protocol::{CiphertextMessage, PreKeySignalMessage, SignalMessage};
+//! refused, and the size limit is checked by the caller before this runs. The
+//! body is parsed and serialized by the key adapter (`keys::message`).
 
 use crate::error::CryptoError;
+use crate::keys::message::{CiphertextKind, SignalCiphertext};
 
 /// Tag of a ratchet message (libsignal `CiphertextMessageType::Whisper`).
 const TAG_SIGNAL_MESSAGE: u8 = 2;
@@ -29,13 +29,13 @@ const TAG_PREKEY_MESSAGE: u8 = 3;
 ///
 /// [`CryptoError::Internal`] if libsignal produced a message type a session
 /// never produces (sender key or plaintext content).
-pub(crate) fn frame(message: &CiphertextMessage) -> Result<Vec<u8>, CryptoError> {
-    let tag = match message {
-        CiphertextMessage::SignalMessage(_) => TAG_SIGNAL_MESSAGE,
-        CiphertextMessage::PreKeySignalMessage(_) => TAG_PREKEY_MESSAGE,
-        _ => return Err(CryptoError::Internal),
+pub(crate) fn frame(message: &SignalCiphertext) -> Result<Vec<u8>, CryptoError> {
+    let tag = match message.kind() {
+        Some(CiphertextKind::Ratchet) => TAG_SIGNAL_MESSAGE,
+        Some(CiphertextKind::SessionStart) => TAG_PREKEY_MESSAGE,
+        None => return Err(CryptoError::Internal),
     };
-    let body = message.serialize();
+    let body = message.body();
     let mut out = Vec::with_capacity(1 + body.len());
     out.push(tag);
     out.extend_from_slice(body);
@@ -48,17 +48,14 @@ pub(crate) fn frame(message: &CiphertextMessage) -> Result<Vec<u8>, CryptoError>
 ///
 /// [`CryptoError::MalformedMessage`] for an empty input, an unknown tag or a
 /// body libsignal cannot parse.
-pub(crate) fn unframe(input: &[u8]) -> Result<CiphertextMessage, CryptoError> {
+pub(crate) fn unframe(input: &[u8]) -> Result<SignalCiphertext, CryptoError> {
     let (tag, body) = input.split_first().ok_or(CryptoError::MalformedMessage)?;
-    match *tag {
-        TAG_SIGNAL_MESSAGE => SignalMessage::try_from(body)
-            .map(CiphertextMessage::SignalMessage)
-            .map_err(|_| CryptoError::MalformedMessage),
-        TAG_PREKEY_MESSAGE => PreKeySignalMessage::try_from(body)
-            .map(CiphertextMessage::PreKeySignalMessage)
-            .map_err(|_| CryptoError::MalformedMessage),
-        _ => Err(CryptoError::MalformedMessage),
-    }
+    let kind = match *tag {
+        TAG_SIGNAL_MESSAGE => CiphertextKind::Ratchet,
+        TAG_PREKEY_MESSAGE => CiphertextKind::SessionStart,
+        _ => return Err(CryptoError::MalformedMessage),
+    };
+    SignalCiphertext::parse(kind, body)
 }
 
 #[cfg(test)]
@@ -128,15 +125,13 @@ mod tests {
         let reply = at_bob.encrypt_unguarded_for_test(b"reply");
 
         assert_eq!(first[0], PRE_KEY);
-        assert!(matches!(
-            unframe(&first),
-            Ok(CiphertextMessage::PreKeySignalMessage(_))
-        ));
+        let first_message = unframe(&first).expect("unframes");
+        assert_eq!(first_message.kind(), Some(CiphertextKind::SessionStart));
+        assert_eq!(frame(&first_message).expect("frames"), first);
         assert_eq!(reply[0], WHISPER);
-        assert!(matches!(
-            unframe(&reply),
-            Ok(CiphertextMessage::SignalMessage(_))
-        ));
+        let reply_message = unframe(&reply).expect("unframes");
+        assert_eq!(reply_message.kind(), Some(CiphertextKind::Ratchet));
+        assert_eq!(frame(&reply_message).expect("frames"), reply);
     }
 
     #[test]

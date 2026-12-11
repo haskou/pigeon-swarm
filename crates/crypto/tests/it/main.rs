@@ -28,11 +28,18 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+/// The file list of the key adapter digest (`keys_digest`) and of the adapter
+/// boundary check (`keys_boundary`), loaded once for both.
+#[path = "../keys_inputs/mod.rs"]
+mod keys_inputs;
+
 /// The frozen vector files, read at compile time. They are named here and only
-/// here so that the one `..` path of this binary (with the `support` path above)
-/// is in this file, so a scan of the sources for such includes finds it once; the modules use `crate::vector_files::<NAME>`. The folders stay in
-/// `tests/vectors` and `tests/fixtures` because the separate binaries, the
-/// oracle scripts and the unit tests of `src/` read them there.
+/// here so that every `..` path of this binary (this one and the `support` and
+/// `keys_inputs` paths above) is in this file, so a scan of the sources for such
+/// includes finds them once; the modules use `crate::vector_files::<NAME>`.
+/// The folders stay in `tests/vectors` and `tests/fixtures` because the
+/// separate binaries, the oracle scripts and the unit tests of `src/` read them
+/// there.
 mod vector_files {
     /// `tests/vectors/directory.txt`.
     pub const DIRECTORY: &str = include_str!("../vectors/directory.txt");
@@ -79,6 +86,7 @@ mod identity_records_merge;
 mod identity_vectors;
 mod intro_queue_key_vectors;
 mod kdf_test_cost;
+mod keys_boundary;
 mod keys_digest;
 mod linking_bundle;
 mod linking_bundle_vectors;

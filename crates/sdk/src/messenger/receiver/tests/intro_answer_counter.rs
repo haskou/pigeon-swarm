@@ -52,14 +52,11 @@ use crate::{
     identity::AccountCreation,
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
-    messenger::{Opens, ProfileOpens, Receiver},
+    messenger::{Opens, ProfileOpens, Receiver, pacing::OutboxPacing, receiver::ReceiverParts},
     port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
-        Profile, ReceiveError, Received,
-        devices::grants::{
-            gate::{Held, IntroAnswer},
-            receive::ReceiverDirectory,
-        },
+        Profile, ReceiveError, Received, ReceiverDirectory, Replies,
+        devices::grants::gate::IntroAnswer,
     },
     scripted::MemoryDirectory,
     test_signing,
@@ -214,6 +211,7 @@ impl Peer {
                 &to.id(),
                 SdkDeviceId::from_crypto(to.account.device_id()),
                 text,
+                crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),
@@ -383,18 +381,19 @@ fn receiver_of<'p>(
         .unwrap()
         .unwrap();
     let directory: Box<dyn ReceiverDirectory + 'p> = Box::new(DirectoryClient::new(directory));
-    Receiver::over(
-        owner,
-        Arc::new(owner.device_account().unwrap()),
-        clock(),
-        OwnConnection(node.clone()),
-        Outbound {
+    Receiver::over(ReceiverParts {
+        profile: owner,
+        account: Arc::new(owner.device_account().unwrap()),
+        clock: clock(),
+        mailbox_node: OwnConnection(node.clone()),
+        intro_node: Outbound {
             named: NamedConnection(node.clone()),
             sends: sends.clone(),
         },
         mailbox,
-        Some(directory),
-    )
+        directory: Some(directory),
+        pacing: Arc::new(OutboxPacing::new()),
+    })
 }
 
 /// The poll gave a message to show: the blob opened.
@@ -575,12 +574,10 @@ impl Opens for LeavesAToken<'_> {
         opened
     }
 
-    fn take_held(&mut self) -> Option<Held> {
-        self.inner.take_held()
-    }
-
-    fn take_intro_answer(&mut self) -> Option<IntroAnswer> {
-        self.inner.take_intro_answer().or_else(|| self.left.take())
+    fn take_replies(&mut self) -> Replies {
+        let mut replies = self.inner.take_replies();
+        replies.answer = replies.answer.or_else(|| self.left.take());
+        replies
     }
 }
 
@@ -602,7 +599,7 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
         .open(&bob.account, &first, BlobSource::IntroQueue)
         .unwrap();
     assert!(
-        direct.take_intro_answer().is_some(),
+        direct.take_replies().answer.is_some(),
         "the open made the token; it is dropped here, so nothing answered Alice"
     );
     let (carol, _to_carol) = peer(mothers::provisioning_c()).await;

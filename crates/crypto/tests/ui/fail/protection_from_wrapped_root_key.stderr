@@ -1,0 +1,18 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/protection_from_wrapped_root_key.rs:8:30
+  |
+8 |     let _ = Protection::from(wrapped.clone());
+  |             ---------------- ^^^^^^^^^^^^^^^ expected `Protection`, found `WrappedRootKey`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0277]: the trait bound `Protection: From<WrappedRootKey>` is not satisfied
+ --> tests/ui/fail/protection_from_wrapped_root_key.rs:9:33
+  |
+9 |     let _: Protection = wrapped.into();
+  |                                 ^^^^ the trait `From<WrappedRootKey>` is not implemented for `Protection`
+  |
+  = note: required for `WrappedRootKey` to implement `Into<Protection>`

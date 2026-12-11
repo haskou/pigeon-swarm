@@ -19,6 +19,8 @@ Commands:
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
+  history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
@@ -53,6 +55,8 @@ Commands:
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
+  history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
@@ -90,6 +94,8 @@ Commands:
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
+  history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
@@ -142,6 +148,8 @@ Commands:
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
+  delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
+  history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
@@ -1387,6 +1395,197 @@ Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
 For more information, try '--help'.
 
 --- end ---
+=== pigeon-cli delete-history
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --to <TO>
+
+Usage: pigeon-cli delete-history --profile <PROFILE> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli delete-history --help
+exit: 0
+--- stdout ---
+Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts.
+
+The contact is the one the profile holds for the account of `--to`; no node is asked and nothing is sent. The contact and its trust state stay. Standard input is the password line (unless `--password-file` supplies it). It cannot be undone.
+
+Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --to <TO>
+          Contact card of the contact: only the account it names is read, and the contact must be one the profile holds
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli delete-history -h
+exit: 0
+--- stdout ---
+Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
+
+Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --to <TO>                        Contact card of the contact: only the account it names is read, and the contact must be one the profile holds
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help delete-history
+exit: 0
+--- stdout ---
+Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts.
+
+The contact is the one the profile holds for the account of `--to`; no node is asked and nothing is sent. The contact and its trust state stay. Standard input is the password line (unless `--password-file` supplies it). It cannot be undone.
+
+Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --to <TO>
+          Contact card of the contact: only the account it names is read, and the contact must be one the profile holds
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli delete-history --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  <--keep <ROWS>|--off>
+
+Usage: pigeon-cli history-retention --profile <PROFILE> <--keep <ROWS>|--off>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention --help
+exit: 0
+--- stdout ---
+Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`).
+
+The older rows are deleted when the setting is stored and again while `receive` runs (after its first round, then once a day); a conversation with a queued copy is left alone until the copy is settled. It frees room only in a conversation that holds more rows than the count. No node is asked.
+
+Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --keep <ROWS>
+          Rows of each conversation to keep, from 100 to 100000
+
+      --off
+          Keep every row again; rows already deleted do not come back
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli history-retention -h
+exit: 0
+--- stdout ---
+Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
+
+Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --keep <ROWS>                    Rows of each conversation to keep, from 100 to 100000
+      --off                            Keep every row again; rows already deleted do not come back
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help history-retention
+exit: 0
+--- stdout ---
+Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`).
+
+The older rows are deleted when the setting is stored and again while `receive` runs (after its first round, then once a day); a conversation with a queued copy is left alone until the copy is settled. It frees room only in a conversation that holds more rows than the count. No node is asked.
+
+Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --keep <ROWS>
+          Rows of each conversation to keep, from 100 to 100000
+
+      --off
+          Keep every row again; rows already deleted do not come back
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli history-retention --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
+
+For more information, try '--help'.
+
+--- end ---
 === pigeon-cli send --profile p --network zz --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
 exit: 2
 --- stdout ---
@@ -1976,6 +2175,86 @@ exit: 2
 error: the argument '--profile <PROFILE>' cannot be used multiple times
 
 Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli delete-history --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --to <TO>
+
+Usage: pigeon-cli delete-history --profile <PROFILE> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli delete-history --profile p --card c
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--card' found
+
+Usage: pigeon-cli delete-history --profile <PROFILE> --to <TO>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  <--keep <ROWS>|--off>
+
+Usage: pigeon-cli history-retention --profile <PROFILE> <--keep <ROWS>|--off>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention --profile p --keep 99
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '99' for '--keep <ROWS>': must be a whole number from 100 to 100000
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention --profile p --keep 100001
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '100001' for '--keep <ROWS>': must be a whole number from 100 to 100000
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention --profile p --keep many
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'many' for '--keep <ROWS>': must be a whole number from 100 to 100000
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli history-retention --profile p --keep 100 --off
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the argument '--keep <ROWS>' cannot be used with '--off'
+
+Usage: pigeon-cli history-retention --profile <PROFILE> <--keep <ROWS>|--off>
 
 For more information, try '--help'.
 

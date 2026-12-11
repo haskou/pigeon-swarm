@@ -5,23 +5,42 @@
 //! libsignal refuses a replay only while the session record of the sender holds the state the
 //! message started, and a record can be lost; this set makes that check durable. `pigeon-crypto`
 //! asks it through its `SeenBaseKeys` port ([`SeenBaseKeyTable`], read only); the receiver stores
-//! the key with [`insert_in`] in the transaction that stores the session, the contact and the
-//! prekey record, so the key is stored with the session or not at all. Row
+//! the key with [`insert_listed_in`] in the transaction that stores the session, the contact and
+//! the prekey record, so the key is stored with the session or not at all. Row
 //! `seen-base-key.v1.<signed prekey id>.<Kyber prekey id>.<base key, 66 hex>`, value one format
 //! byte. The name comes from a [`SeenBaseKey`] built after the canonical check of the 33-byte key
 //! (ADR 0001 section 2.9), so one key has one name. Any other value is refused whole
-//! ([`SessionError::SeenBaseKeyMalformed`]), never read as "not seen". The rows of a retired pair
-//! go only with its private keys (`delete_pair_in`, called by
-//! [`crate::private_prekeys::drop_retired`]). Growth and reasons: ADR 0014 section 2.6.2,
-//! `seen_base_keys.rs`.
+//! ([`SessionError::SeenBaseKeyMalformed`]), never read as "not seen".
+//!
+//! Every row a first-message commit stores is listed under its sender account in one list per
+//! account (`list.rs`, row `seen-base-key.list.v1.<account, 64 hex>`), for a message request, an
+//! accepted correspondent and the own account alike. The list has owner states: a request (no
+//! correspondent record), an accepted correspondent and the own account. Accepting a request
+//! keeps its list; the delete of a contact removes the list without reading it and keeps the
+//! rows; the eviction of a request removes the list and the rows it names. The only other way a
+//! row goes is the wipe of its retired prekey pair (`delete_pair_in`, called by
+//! [`crate::private_prekeys::drop_retired`]). The prefix `seen-base-key.` is closed to the
+//! generic writers and deleters. Growth and reasons: ADR 0014 section 2.6.2.
 
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::hex;
 use pigeon_crypto::prekeys::StaticPrekeyIds;
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
+#[cfg(test)]
+pub(crate) use self::list::list_name;
+pub use self::list::{BaseKeyEntry, ENTRY_LEN, KeyList, insert_listed_in, read_list_in};
+pub(crate) use self::list::{delete_list_in, list_in};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{SessionError, StoreError};
+
+mod list;
+
+/// The namespace of the seen base keys, closed to the generic writers and deleters: a row deleted
+/// from outside reopens the replay of its first message, and a list written from outside passes
+/// the room rule. Only this module writes and removes these names, through `RawRecords`. The
+/// comparison is byte-exact.
+pub(crate) const RESERVED_PREFIX: &str = "seen-base-key.";
 
 /// The prefix of a seen-base-key record name; the prekey pair and the base key
 /// follow.
@@ -67,22 +86,21 @@ pub fn contains(database: &Database, base_key: &SeenBaseKey) -> Result<bool, Sto
     contains_named(database, &record_name(base_key))
 }
 
-/// Stores `base_key` inside `transaction`, with the other writes of the
-/// transaction or not at all. Returns `true` when this call stored it and
-/// `false` when it was already stored (by an earlier commit, or by another
-/// handle or process since the caller opened the message): the caller then
-/// refuses the message and rolls the whole transaction back. A stored record
-/// is never written over.
+/// Stores the row `entry` names inside `transaction`, with the other writes of the transaction
+/// or not at all. Returns `true` when this call stored it and `false` when it was already stored
+/// (by an earlier commit, or by another handle or process since the caller opened the message): the
+/// caller then refuses the message and rolls the whole transaction back. A stored record is never
+/// written over. Crate-private: a row is stored only with its list, by [`insert_listed_in`].
 ///
 /// # Errors
 ///
 /// [`SessionError::SeenBaseKeyMalformed`] when the stored record is not the one
 /// this module writes; [`StoreError::BackendFault`].
-pub fn insert_in(
+pub(crate) fn insert_in(
     transaction: &Transaction<'_>,
-    base_key: &SeenBaseKey,
+    entry: &BaseKeyEntry,
 ) -> Result<bool, StoreError> {
-    insert_named(transaction, &record_name(base_key))
+    insert_named(transaction, &record_name_of_entry(entry))
 }
 
 /// Deletes every seen base key of the prekey pair `pair` inside `transaction`
@@ -99,6 +117,39 @@ pub(crate) fn delete_pair_in(
     pair: StaticPrekeyIds,
 ) -> Result<usize, StoreError> {
     delete_pair_named(transaction, pair.signed_prekey_id(), pair.kyber_prekey_id())
+}
+
+/// Whether the row of `entry` is stored, read in the transaction that decides on it.
+///
+/// # Errors
+///
+/// As [`contains`].
+pub(crate) fn contains_in(
+    transaction: &Transaction<'_>,
+    entry: &BaseKeyEntry,
+) -> Result<bool, StoreError> {
+    contains_named(transaction, &record_name_of_entry(entry))
+}
+
+/// Deletes the rows `entries` name, one point delete each, and returns how many were there: a
+/// row already gone with its prekey pair is nothing to delete. Crate-private: only the eviction
+/// of a message request, which holds the list of the rows its commits stored, calls it.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
+/// [`StoreError::RecordAuthentication`].
+pub(crate) fn delete_listed_in(
+    transaction: &Transaction<'_>,
+    entries: &[BaseKeyEntry],
+) -> Result<usize, StoreError> {
+    let mut deleted = 0;
+    for entry in entries {
+        if RawRecords::delete(transaction, &record_name_of_entry(entry))? {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
 }
 
 /// Deletes the rows of the pair (`signed_prekey_id`, `kyber_prekey_id`).
@@ -160,6 +211,15 @@ fn record_name(base_key: &SeenBaseKey) -> String {
         base_key.signed_prekey_id(),
         base_key.kyber_prekey_id(),
         base_key.base_key(),
+    )
+}
+
+/// The name of the row a list entry names.
+fn record_name_of_entry(entry: &BaseKeyEntry) -> String {
+    record_name_of(
+        entry.signed_prekey_id(),
+        entry.kyber_prekey_id(),
+        entry.base_key(),
     )
 }
 

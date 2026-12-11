@@ -17,7 +17,7 @@
 use std::sync::Mutex;
 
 use pigeon_crypto::account::AccountId;
-use pigeon_platform::clock::{Clock, SystemClock};
+use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     contact_device_notices::{
         self, ContactDeviceNotice as StoreContactDeviceNotice,
@@ -32,7 +32,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::error::SdkError;
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::identifiers::{DeviceAuthPublicKey, DeviceId};
-use crate::profile::{Profile, wall_clock::unix_seconds};
+use crate::profile::{Profile, wall_clock::seconds_or_zero};
 
 /// One pending notice that names a removed device of a contact. Public data.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -203,15 +203,6 @@ impl ContactEventHub {
     }
 }
 
-/// The local time of a notice, in Unix seconds, read from `clock`: display
-/// only, never a decision (ADR 0027 section 2.4). A clock before 1970 reads as
-/// 0 though `unix_seconds` refuses it: a skewed clock must not refuse an
-/// observation. It lives here because `devices` may import `directory` and not
-/// the reverse.
-pub(in crate::profile) fn notice_seconds(clock: &dyn Clock) -> u64 {
-    unix_seconds(clock).unwrap_or(0)
-}
-
 /// Raises, inside `transaction`, the notices of the `entries` that `record`,
 /// replacing `held`, newly revokes, and counts in the aggregate every notice of
 /// a key `record` does not hold as revoked; nothing when no contact was stored
@@ -232,7 +223,7 @@ pub(in crate::profile) fn raise(
         account_id,
         record,
         entries,
-        notice_seconds(&SystemClock),
+        seconds_or_zero(&SystemClock),
     )
 }
 
@@ -308,6 +299,3 @@ impl Profile {
         )?)
     }
 }
-
-#[cfg(test)]
-mod tests;

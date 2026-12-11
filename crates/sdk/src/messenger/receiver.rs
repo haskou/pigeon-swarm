@@ -24,14 +24,16 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
+use super::pacing::OutboxPacing;
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OutboundNode, OwnMailboxNode},
-    profile::{Profile, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, ReceiverDirectory, SweepSeat},
 };
 
+mod ack;
 mod answer;
 mod confirm;
 mod cursor;
@@ -103,6 +105,28 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     last_errors: LastErrors,
     /// The prekey step ran (`prekeys`): it runs once per receiver.
     prekeys_kept: bool,
+    /// The owed acknowledgements were tried at a drain once (`ack`).
+    owed_settled: bool,
+    /// This receiver's place in the sweep state of the profile: the expired seen message ids are
+    /// swept once every receiver has caught up (`Profile::sweep_seen_ids`).
+    seat: SweepSeat<'profile>,
+    /// The waits of the outbox of the messenger that made this receiver: an
+    /// acknowledgement this receiver queues holds its address back (`ack`).
+    pacing: Arc<OutboxPacing>,
+}
+
+/// What a [`Receiver`] is made of, named: the profile, account and clock, the
+/// two connections, the mailbox, the directory connection and the waits of the
+/// outbox the messenger shares.
+pub(super) struct ReceiverParts<'profile, N, I> {
+    pub(super) profile: &'profile Profile,
+    pub(super) account: Arc<DeviceAccount>,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) mailbox_node: N,
+    pub(super) intro_node: I,
+    pub(super) mailbox: OwnMailbox,
+    pub(super) directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    pub(super) pacing: Arc<OutboxPacing>,
 }
 
 /// An outcome that waits for the next [`Receiver::poll`], with the source and
@@ -140,37 +164,17 @@ enum Read {
 }
 
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
-    /// The receiver of `profile`: its inbox opens the blobs and its one linking
+    /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
-    pub(super) fn over(
-        profile: &'profile Profile,
-        account: Arc<DeviceAccount>,
-        clock: Arc<dyn Clock>,
-        mailbox_node: N,
-        intro_node: I,
-        mailbox: OwnMailbox,
-        directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
-    ) -> Self
+    pub(super) fn over(parts: ReceiverParts<'profile, N, I>) -> Self
     where
         I: OutboundNode,
     {
-        Self {
-            mailbox_node,
-            intro_node,
-            put: Some(put_on::<I>),
-            account,
-            clock: Arc::clone(&clock),
-            profile,
-            opens: Box::new(ProfileOpens::new(profile.inbox(clock))),
-            directory,
-            mailbox,
-            linking: profile.linking().clone(),
-            mailbox_cursor: SourceCursor::default(),
-            intro_cursor: SourceCursor::default(),
-            opened_early: VecDeque::new(),
-            last_errors: LastErrors::default(),
-            prekeys_kept: false,
-        }
+        let opens = Box::new(ProfileOpens::new(
+            parts.profile.inbox(Arc::clone(&parts.clock)),
+        ));
+        let linking = parts.profile.linking().clone();
+        Self::assemble(parts, Some(put_on::<I>), opens, linking)
     }
 
     /// A receiver over the given parts, for the tests that play the two sources
@@ -186,15 +190,46 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         mailbox: OwnMailbox,
         linking: OwnLinking,
     ) -> Self {
+        let parts = ReceiverParts {
+            profile,
+            account,
+            clock: Arc::new(pigeon_platform::clock::SystemClock),
+            mailbox_node,
+            intro_node,
+            mailbox,
+            directory: None,
+            pacing: Arc::new(OutboxPacing::new()),
+        };
+        Self::assemble(parts, None, opens, linking)
+    }
+
+    /// The receiver of `parts` with its writer, its handler and its linking
+    /// state given: every cursor and flag starts empty.
+    fn assemble(
+        parts: ReceiverParts<'profile, N, I>,
+        put: Option<PutOn<I>>,
+        opens: Box<dyn Opens + 'profile>,
+        linking: OwnLinking,
+    ) -> Self {
+        let ReceiverParts {
+            profile,
+            account,
+            clock,
+            mailbox_node,
+            intro_node,
+            mailbox,
+            directory,
+            pacing,
+        } = parts;
         Self {
             mailbox_node,
             intro_node,
-            put: None,
+            put,
             account,
-            clock: Arc::new(pigeon_platform::clock::SystemClock),
+            clock,
             profile,
             opens,
-            directory: None,
+            directory,
             mailbox,
             linking,
             mailbox_cursor: SourceCursor::default(),
@@ -202,6 +237,9 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
             prekeys_kept: false,
+            owed_settled: false,
+            seat: profile.seen_sweep().seat(),
+            pacing,
         }
     }
 
@@ -312,9 +350,16 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             return Ok(Some(outcome));
         }
         // Both sources were read and neither gave a blob to handle: only now
-        // may a key be wiped, and only a round that opens blobs counts.
+        // may a key be wiped, and only a round that opens blobs counts. The same
+        // round is the first one over every page waiting at its start, after
+        // which the expired seen message ids may be swept.
         if take == Take::Everything {
             self.keep_prekeys_after_reads().await;
+            if matches!((&mailbox, &intro), (Read::Nothing, Read::Nothing)) {
+                self.seat.caught_up();
+                self.profile.sweep_seen_ids();
+                self.profile.prune_history_when_due();
+            }
         }
         match (mailbox, intro) {
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),

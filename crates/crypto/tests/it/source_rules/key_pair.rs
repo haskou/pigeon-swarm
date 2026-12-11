@@ -111,7 +111,7 @@ fn the_derivation_of_an_identity_key_pair_from_a_scalar_is_reported_in_its_funct
 /// import of the module that declares it.
 #[test]
 fn an_alias_of_the_identity_key_pair_in_another_file_is_followed() {
-    let declares = "pub type Pair = libsignal_protocol::IdentityKeyPair;";
+    let declares = "pub type Pair = libsignal::IdentityKeyPair;";
     let uses_by_glob = "use crate::aliases::*;\nfn other(b: &[u8]) { let _ = Pair::try_from(b); }";
     let uses = key_parse::uses_of(
         &files(&[("aliases.rs", declares), ("session.rs", uses_by_glob)]),

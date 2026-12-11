@@ -139,14 +139,23 @@ fn device(seed: &[u8; 64]) -> Device {
     }
 }
 
-/// `text` as the one text entry of a payload envelope of version 1, the
-/// payload every device-bound message carries (`crate::payload`): the text
-/// body is the text version byte, then the text.
+/// The sender time, in milliseconds, of every `text_envelope`.
+const TEXT_SENT_MS: u64 = 1_700_000_123_456;
+
+/// `text` as the text entry of a payload envelope of version 1, with the
+/// message id and sender time entries every text carries, the payload every
+/// device-bound message carries (`crate::payload`): the text body is the text
+/// version byte, then the text; the id is 16 bytes of `0x1D`, the time
+/// `TEXT_SENT_MS`.
 fn text_envelope(text: &[u8]) -> Vec<u8> {
     let mut envelope = vec![1, 0x01];
     envelope.extend_from_slice(&u32::try_from(1 + text.len()).unwrap().to_be_bytes());
     envelope.push(0x01);
     envelope.extend_from_slice(text);
+    envelope.extend_from_slice(&[0x0E, 0, 0, 0, 16]);
+    envelope.extend_from_slice(&[0x1D; 16]);
+    envelope.extend_from_slice(&[0x10, 0, 0, 0, 8]);
+    envelope.extend_from_slice(&TEXT_SENT_MS.to_be_bytes());
     envelope
 }
 
@@ -272,6 +281,64 @@ fn established_between(
     (alice, bob, inbox, sessions, at_alice)
 }
 
+/// Bob binds the first message `first` of Alice and hands back what the bound message says of its
+/// id before the commit, and what the outcome says after it.
+fn bound_message_ids(first_payload: &[u8]) -> (Option<MessageId>, Option<MessageId>) {
+    let alice = device(ALICE_SEED);
+    let mut bob = device(BOB_SEED);
+    let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
+    let mut sessions = MemorySessions::default();
+    let seen = MemorySeen::default();
+    let (_, first) = first_message_with(&alice, &bob, first_payload);
+    let identity = bob.account.identity().unwrap();
+    let held = StoredSessions::new(
+        &identity,
+        bob.account.keys().unwrap(),
+        bob.account.device_id(),
+        bob.account.registration_id(),
+        &sessions,
+        clock(),
+    );
+    let bound = inbox
+        .begin_first_message(
+            &ReceivingDevice::new(
+                &identity,
+                bob.account.keys().unwrap(),
+                bob.auth_key.public_key().unwrap(),
+            ),
+            &first,
+            None,
+            &held,
+            &seen,
+        )
+        .unwrap()
+        .bind(&alice.peer)
+        .unwrap();
+    let before = bound.message_id().copied();
+    drop(held);
+    let after = bound.commit(&mut sessions).unwrap().message_id().copied();
+    (before, after)
+}
+
+#[test]
+fn a_bound_first_message_names_the_id_of_its_text_before_it_commits() {
+    let (before, after) = bound_message_ids(&text_envelope(b"first"));
+
+    assert_eq!(before, Some(MessageId::from_bytes([0x1D; 16])));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_bound_first_message_without_a_text_names_no_id() {
+    let mut payload = vec![1, 0x0F, 0, 0, 0, 16];
+    payload.extend_from_slice(&[0x2E; 16]);
+
+    let (before, after) = bound_message_ids(&payload);
+
+    assert_eq!(before, None);
+    assert_eq!(after, None);
+}
+
 #[test]
 fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
@@ -294,6 +361,42 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     assert_eq!(opened.spent_one_time_prekey, None);
     assert!(!opened.is_control());
     assert_eq!(opened.provenance(), SessionProvenance::BoundNotConfirmed);
+    assert_eq!(
+        opened.message_id(),
+        Some(&crate::outbox::MessageId::from_bytes([0x1D; 16]))
+    );
+    assert_eq!(opened.sender_time_ms(), Some(TEXT_SENT_MS));
+    assert_eq!(opened.delivery_ack(), None);
+}
+
+#[test]
+fn an_acknowledgement_only_message_hands_out_the_id_it_acknowledges_and_no_text() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let mut payload = vec![1, 0x0F, 0, 0, 0, 16];
+    payload.extend_from_slice(&[0x2E; 16]);
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(&payload).unwrap())
+        .unwrap();
+    let sealed = envelope_of(&alice, ciphertext);
+
+    let opened = inbox
+        .open_established(
+            &bob.account,
+            &sealed,
+            &alice.peer,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
+        .unwrap();
+
+    assert!(opened.is_control());
+    assert!(opened.plaintext.is_empty());
+    assert_eq!(opened.message_id(), None);
+    assert_eq!(opened.sender_time_ms(), None);
+    assert_eq!(
+        opened.delivery_ack(),
+        Some(&crate::outbox::MessageId::from_bytes([0x2E; 16]))
+    );
 }
 
 #[test]

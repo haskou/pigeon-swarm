@@ -16,11 +16,11 @@ use crate::device::DeviceId;
 use crate::error::CryptoError;
 use crate::identity::IdentityPublicKey;
 use crate::keys::bundle::{
-    BundleParts, KyberPart, OneTimePart, SignedPart, build as build_bundle, read as read_bundle,
+    BundleParts, KyberPart, OneTimePart, SignalPreKeyBundle, SignedPart, build as build_bundle,
+    read as read_bundle,
 };
 use crate::keys::kem::KEM_PUBLIC_KEY_LEN;
 use crate::keys::{CurvePublicKey, KemPublicKey, PUBLIC_KEY_LEN};
-use libsignal_protocol::PreKeyBundle;
 
 /// Format version byte.
 const WIRE_VERSION: u8 = 2;
@@ -47,13 +47,13 @@ pub(crate) const WIRE_LEN_WITH_ONE_TIME: usize = WIRE_LEN_WITHOUT_ONE_TIME + ONE
 
 /// A bundle read from bytes, with its identity key already validated.
 pub(crate) struct DecodedBundle {
-    pub(crate) bundle: PreKeyBundle,
+    pub(crate) bundle: SignalPreKeyBundle,
     pub(crate) identity: IdentityPublicKey,
     pub(crate) device_id: DeviceId,
 }
 
 /// Serializes `bundle` in the fixed layout.
-pub(crate) fn encode(bundle: &PreKeyBundle) -> Result<Vec<u8>, CryptoError> {
+pub(crate) fn encode(bundle: &SignalPreKeyBundle) -> Result<Vec<u8>, CryptoError> {
     let parts = read_bundle(bundle)?;
     let mut out = Vec::with_capacity(WIRE_LEN_WITH_ONE_TIME);
     out.push(WIRE_VERSION);

@@ -1,13 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
+# Why not a standard tool: no standard tool refuses a cargo or just run on the free space of the Docker VM disk before the container starts.
 # Sourced by ./dev (POSIX sh) and by tools/dev/disk-guard-selftest.sh.
 #
-# Refuses a cargo or just command when the Docker VM disk is nearly full. The
-# VM has one disk; the target volumes, the cargo volumes, images and the build
-# cache all live on it. When it fills up, a build dies in the middle with
-# ENOSPC or "tar: No space left on device" and can leave a half-written
-# target directory behind. A refusal up front costs well under a second.
+# Refuses a cargo or just command when the Docker disk is nearly full: the target volumes, the
+# cargo volumes, images and the build cache all live on it, and a build that fills it dies in the
+# middle with ENOSPC and can leave a half-written target directory behind.
 #
 # Functions:
 #   disk_guard_wanted <args...>        true when the ./dev command line is a cargo or just run
@@ -18,13 +17,9 @@
 #   disk_guard_run <image> <volume> [docker run flags...]       measure and evaluate
 # Env: DEV_MIN_FREE_GB overrides the threshold; 0 switches the check off.
 
-# Default threshold in GiB. Why 10: the Docker VM disk is about 80 GiB shared by
-# every parallel build; one cold workspace build (libp2p, libsignal, tests, wasm) writes
-# 3 to 6 GiB into its target volume, and the linker needs a few GiB of
-# temporary room on top. 10 GiB leaves one full cold build of headroom plus
-# the slack of a second one that is already running, and it still passes on a
-# disk that has been cleaned of finished worktrees' volumes. Raise it with
-# DEV_MIN_FREE_GB when the disk is shared by more parallel builds.
+# Default threshold in GiB: one cold workspace build writes 3 to 6 GiB into its target volume and
+# the linker needs a few GiB more; 10 GiB leaves that headroom plus the slack of a build already
+# running. Raise it with DEV_MIN_FREE_GB when more builds share the disk.
 DISK_GUARD_DEFAULT_MIN_FREE_GB=10
 
 # True (0) when some word of the command line is `cargo` or `just` (also a path
@@ -94,11 +89,10 @@ dev: the Docker disk is nearly full: ${_dg_free_gib} GiB free, at least ${_dg_mi
      A build now would die half way with "No space left on device".
      Free space, then run the command again:
        1. List the target volumes:   docker volume ls -q --filter name=pigeon-target
-       2. Find which cards are Done: ./kw list --status done
-       3. Remove only the volumes of YOUR finished cards (never someone else's):
-            docker volume rm pigeon-target-<your-card>
+       2. Remove only the volumes of work you have finished (never someone else's):
+            docker volume rm pigeon-target-<name>
      This command would use the volume ${_dg_volume}; do not remove it if it is shared.
-     Never run ./dev @clean --all or docker system prune: they hit other agents.
+     Never run ./dev @clean --all or docker system prune: they hit every other build on this host.
      Threshold: DEV_MIN_FREE_GB (default ${DISK_GUARD_DEFAULT_MIN_FREE_GB}); 0 turns the check off. See docs/dev.md.
 EOF
   return 1

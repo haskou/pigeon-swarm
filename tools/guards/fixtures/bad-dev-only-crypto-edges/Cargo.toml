@@ -10,5 +10,5 @@ members = [
     "crates/crypto",
     "crates/cli",
     "crates/sdk",
-    "crates/client",
+    "crates/sdk-node",
 ]

@@ -2,10 +2,13 @@
 //! The one place the unit tests of the SDK turn a network name into a
 //! [`NetworkId`]: a test names a network by its bytes (`b"public"`) and takes
 //! the id from [`network`], so no test module keeps its own copy of the
-//! conversion, and the one place they take a fixed node peer id from.
+//! conversion, and the one place they take a fixed node peer id and the send time of a text from.
 
 use libp2p_identity::PeerId;
 use pigeon_proto::identity_records::NetworkId;
+
+/// The send time of every test text, in milliseconds since 1970.
+pub(crate) const SENT_MS: u64 = 1_700_000_000_000;
 
 /// The id of the network called `name`.
 ///

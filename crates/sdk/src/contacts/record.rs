@@ -130,6 +130,23 @@ impl StoredContact {
         Ok(record)
     }
 
+    /// This contact, first seen again after the user deleted it, with the revoked keys `deleted`
+    /// of its tombstone applied to its list: revocation wins over what the received list says
+    /// (ADR 0011 section 2.6.7, "The re-add of a deleted account"), so a message bound to such a
+    /// key finds no active holder.
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::PeerRecord`] when the keys do not fit next to the list (the contact is then
+    /// refused).
+    pub(crate) fn with_deleted_revocations(
+        mut self,
+        deleted: &[(DeviceId, DeviceAuthPublicKey)],
+    ) -> Result<Self, SdkError> {
+        self.device_list = revoked::with_deleted_contact_revocations(self.device_list, deleted)?;
+        Ok(self)
+    }
+
     /// The keys `held`, the contact this one replaces, holds live (active,
     /// standby or pinned) that this contact's joined list no longer holds, each
     /// under the id `held` gives it: the revocations a floor implied in the

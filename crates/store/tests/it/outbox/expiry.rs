@@ -4,7 +4,8 @@
 //! address of its range, and the room it held is free again.
 
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
-use pigeon_core::outbox::state::{DeliveryState, FailureReason};
+use pigeon_core::outbox::state::CopyKind;
+use pigeon_core::outbox::state::{Admission, DeliveryState, FailureReason};
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{check_room, delivery_state, expire_account_in};
 
@@ -64,12 +65,12 @@ fn every_over_age_copy_of_the_account_ends_under_every_address_and_no_other_copy
     }
     assert_eq!(
         delivery_state(&profile.database, &one, &id(1, 1)).unwrap(),
-        Some(DeliveryState::Queued),
+        Some(DeliveryState::Queued(CopyKind::Control)),
         "a copy inside its age stays"
     );
     assert_eq!(
         delivery_state(&profile.database, &other_account, &id(4, 0)).unwrap(),
-        Some(DeliveryState::Queued),
+        Some(DeliveryState::Queued(CopyKind::Control)),
         "another account is not touched"
     );
     assert_eq!(
@@ -110,7 +111,7 @@ fn a_copy_one_second_inside_its_age_limit_stays_and_one_at_the_limit_ends() {
     assert_eq!(expired, 1);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 1)).unwrap(),
@@ -132,7 +133,7 @@ fn contacts_whose_copies_expired_no_longer_fill_the_total_cap() {
     }
     let third = address(SEED_C, 1, key());
     assert_eq!(
-        check_room(&profile.database, &caps, &third),
+        check_room(&profile.database, &caps, &third, Admission::Control),
         Err(StoreError::Outbox(OutboxError::OutboxFull(CapKind::Total)))
     );
 
@@ -143,7 +144,10 @@ fn contacts_whose_copies_expired_no_longer_fill_the_total_cap() {
             .unwrap();
     }
 
-    assert_eq!(check_room(&profile.database, &caps, &third), Ok(()));
+    assert_eq!(
+        check_room(&profile.database, &caps, &third, Admission::Control),
+        Ok(())
+    );
     enqueue(&profile.database, &caps, &third, &copy(id(9, 0), NOW)).unwrap();
     assert_eq!(queued_rows(&profile.database), 1);
 }

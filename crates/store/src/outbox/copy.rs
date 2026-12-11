@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The queued copy and its stored value.
 //!
-//! Format 1, exact, no trailing byte: the format byte, the message id (16), the
+//! Format 2, exact, no trailing byte: the format byte, the message id (16), the
 //! sequence (`u64` big-endian: the place of the copy in the queue of its
-//! address, assigned only by `enqueue_in`), the enqueue time (`u64` big-endian, unix seconds), the route byte (`0x01`
-//! mailbox put, `0x02` intro), then behind a one-byte length (1 to 255) the network id of a
-//! mailbox put or the custodian node peer id of an intro, then the blob behind a
-//! four-byte length (1 to `MAX_BLOB_BYTES`). A value longer than
+//! address, assigned only by `enqueue_in`), the enqueue time (`u64` big-endian,
+//! unix seconds), the route byte (`0x01` mailbox put, `0x02` intro), then
+//! behind a one-byte length (1 to 255) the network id of a mailbox put or the
+//! custodian node peer id of an intro, the attempt byte (`0x00` control,
+//! `0x01` first, `0x02` re-seal) and the history index (`u64` big-endian, 0
+//! for a control copy), then the blob behind a four-byte length (1 to
+//! `MAX_BLOB_BYTES`). Format 1 has no reader. A value longer than
 //! `MAX_QUEUED_VALUE_BYTES` is refused before a field is read. The blob is
 //! ciphertext, but it names a contact's device: the type has no `Debug`,
-//! `Display`, `Clone` or serialization.
+//! `Display`, `Clone` or serialization. Layout: ADR 0021 section 2.6.2.
 
-use pigeon_core::outbox::{MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId};
+use pigeon_core::outbox::{MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId, attempt::Attempt};
 use pigeon_core::record::{RecordReader, RecordWriter, require_canonical};
 use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
 use pigeon_proto::identity_records::MAX_NETWORK_ID_BYTES;
@@ -20,13 +23,13 @@ use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 use crate::error::{OutboxError, StoreError};
 
 /// The format byte of the one layout this version writes and reads.
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
 
 /// The route byte of a mailbox put.
-const ROUTE_MAILBOX: u8 = 0x01;
+pub(super) const ROUTE_MAILBOX: u8 = 0x01;
 
 /// The route byte of an intro blob, sent only to the custodian it names.
-const ROUTE_INTRO: u8 = 0x02;
+pub(super) const ROUTE_INTRO: u8 = 0x02;
 
 /// Where a queued copy goes.
 #[derive(PartialEq, Eq)]
@@ -46,19 +49,31 @@ pub enum Route {
     },
 }
 
+impl Route {
+    /// The route byte of this route.
+    pub(super) const fn byte(&self) -> u8 {
+        match self {
+            Self::Mailbox { .. } => ROUTE_MAILBOX,
+            Self::Intro { .. } => ROUTE_INTRO,
+        }
+    }
+}
+
 /// One sealed copy, ready to be sent: its identity, the time it was queued,
-/// its route and the blob.
+/// its route, its attempt and the blob.
 #[derive(PartialEq, Eq)]
 pub struct QueuedCopy {
     id: MessageId,
     sequence: u64,
     enqueued_at: u64,
     route: Route,
+    attempt: Attempt,
     blob: Vec<u8>,
 }
 
 impl QueuedCopy {
-    /// The copy `blob` of message `id`, queued at `enqueued_at` (unix seconds).
+    /// The copy `blob` of message `id`, queued at `enqueued_at` (unix seconds),
+    /// as `attempt` of its message.
     ///
     /// # Errors
     /// [`OutboxError::CopyInvalid`] for an empty blob, a blob above
@@ -69,6 +84,7 @@ impl QueuedCopy {
         id: MessageId,
         enqueued_at: u64,
         route: Route,
+        attempt: Attempt,
         blob: Vec<u8>,
     ) -> Result<Self, StoreError> {
         let route_fits = match &route {
@@ -83,6 +99,7 @@ impl QueuedCopy {
             sequence: 0,
             enqueued_at,
             route,
+            attempt,
             blob,
         })
     }
@@ -115,6 +132,13 @@ impl QueuedCopy {
         &self.route
     }
 
+    /// Which attempt of its message the copy is, with the history row of a
+    /// text copy.
+    #[must_use]
+    pub const fn attempt(&self) -> Attempt {
+        self.attempt
+    }
+
     /// The sealed blob.
     #[must_use]
     pub fn blob(&self) -> &[u8] {
@@ -128,20 +152,16 @@ impl QueuedCopy {
         out.put(self.id.as_bytes());
         out.put_u64(sequence);
         out.put_u64(self.enqueued_at);
-        match &self.route {
-            Route::Mailbox { network } => {
-                out.put_u8(ROUTE_MAILBOX);
-                // `new` bounds the network id to the one-byte length.
-                out.put_u8(u8::try_from(network.len()).unwrap_or(u8::MAX));
-                out.put(network);
-            }
-            Route::Intro { custodian } => {
-                out.put_u8(ROUTE_INTRO);
-                // `new` bounds the custodian to the one-byte length.
-                out.put_u8(u8::try_from(custodian.len()).unwrap_or(u8::MAX));
-                out.put(custodian);
-            }
-        }
+        let bound = match &self.route {
+            Route::Mailbox { network } => network,
+            Route::Intro { custodian } => custodian,
+        };
+        out.put_u8(self.route.byte());
+        // `new` bounds the network id and the custodian to the one-byte length.
+        out.put_u8(u8::try_from(bound.len()).unwrap_or(u8::MAX));
+        out.put(bound);
+        out.put_u8(self.attempt.as_byte());
+        out.put_u64(self.attempt.history_index());
         out.put_u32(u32::try_from(self.blob.len()).unwrap_or(u32::MAX));
         out.put(&self.blob);
         out.finish()
@@ -166,11 +186,13 @@ impl QueuedCopy {
             },
             _ => return None,
         };
+        let attempt_byte = reader.u8().ok()?;
+        let attempt = Attempt::from_parts(attempt_byte, reader.u64().ok()?)?;
         let blob = reader.prefixed_u32().ok()?.to_vec();
         reader.finish().ok()?;
         let copy = Self {
             sequence,
-            ..Self::new(id, enqueued_at, route, blob).ok()?
+            ..Self::new(id, enqueued_at, route, attempt, blob).ok()?
         };
         require_canonical(value, &copy.encode_at(sequence)).ok()?;
         Some(copy)
@@ -181,7 +203,7 @@ impl QueuedCopy {
 // largest value from.
 const _: () = assert!(MAX_NETWORK_ID_BYTES == MAX_NODE_PEER_ID_BYTES);
 const _: () = assert!(
-    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 4 + MAX_BLOB_BYTES
+    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 1 + 8 + 4 + MAX_BLOB_BYTES
         == MAX_QUEUED_VALUE_BYTES
 );
 

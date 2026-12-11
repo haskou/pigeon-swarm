@@ -8,12 +8,16 @@
 //! (Argon2id at 256 MiB, a `SQLCipher` file). The signed record bytes are
 //! opaque to the store, which verifies nothing, so the tests use plain bytes
 //! for them; the verification of real signed records is in `pigeon-sdk`.
+//! The delete of a contact and its tombstone are in `removal`; the first write of a deleted
+//! account again is in `readd`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod checkpoint;
 mod malformed;
 mod pins;
+mod readd;
+mod removal;
 mod replacement;
 mod revoked_keys;
 mod stored_account_ids;

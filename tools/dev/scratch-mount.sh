@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
+# Why not a standard tool: `docker -v` accepts any path; no standard tool refuses a scratch directory inside the repository or with a `:` or `,` in its name.
 # Sourced by ./dev (POSIX sh) and by tools/dev/scratch-mount-selftest.sh.
 # Validates DEV_SCRATCH, the optional read-only probe directory that ./dev
 # mounts at /scratch. The mount is always `:ro`; there is no read-write mode.

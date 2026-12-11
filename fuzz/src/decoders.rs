@@ -6,7 +6,7 @@
 //! the input that decoder reads. Each decoder must
 //! - never panic, on any input (any panic aborts under libFuzzer and writes the artifact);
 //! - re-encode an input it accepts to the same bytes with the product's own encoder (oracle C1):
-//!   one value, one encoding (handbook rule on canonical form);
+//!   one value, one encoding;
 //! - read no more of a stream than the largest message its family may read, by the cap of the
 //!   first byte where the codec's caps are public, and one byte more (oracle C2), and hand back
 //!   every byte of a read budget once the value it read is dropped (oracle C3);
@@ -49,6 +49,7 @@ pub mod message_layers;
 pub mod opened_payload;
 pub mod session_message;
 pub mod webp_image;
+pub mod yamux_frames;
 
 /// What one input did: the decoder byte 0 picked, and whether it accepted the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

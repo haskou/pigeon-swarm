@@ -77,7 +77,7 @@ fn the_fixture_signature_verifies() {
 
 proptest! {
     // No regression file is written into the repository: a failure prints its
-    // seed instead (handbook: no scratch files in the tree).
+    // seed instead, so the tree holds no scratch files.
     #![proptest_config(ProptestConfig {
         failure_persistence: Some(Box::new(FileFailurePersistence::Off)),
         ..ProptestConfig::default()

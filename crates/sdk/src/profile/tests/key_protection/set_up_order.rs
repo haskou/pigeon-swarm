@@ -88,10 +88,7 @@ fn a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call() {
     );
     let reopened = open_on(&store, &path).unwrap();
 
-    assert_eq!(
-        reopened.key_protection().unwrap(),
-        KeyProtection::OsKeychain
-    );
+    assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);
     assert_eq!(
         store.count(is_remove),
         0,

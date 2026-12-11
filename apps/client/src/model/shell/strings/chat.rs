@@ -89,8 +89,9 @@ pub const fn history_fault(fault: HistoryFault) -> Notice {
     }
 }
 
-/// Writing to a contact held with no card it issued: the account library
-/// has no messaging target of a held contact yet.
+/// Writing to a contact held with no card it issued: the composer for it is
+/// not designed yet, though the runtime can send through the introduction
+/// queue.
 pub const HELD_ONLY: NotBuilt = NotBuilt {
     what: "Writing to a contact added by username (the messaging target of a held contact)",
 };

@@ -2,14 +2,15 @@
 //! The calls of the chat port that talk: a page of the history and a send,
 //! and the two steps of the tick that follow the sends of this run.
 //!
-//! A send goes only to a card the contact issued itself and the person
-//! pasted in this session: a target made of a held contact would
-//! name a node the contact did not name, so none is handed to a send or to a
-//! resend. A contact held without its own card is refused here, before any
-//! call of the library, as the shell refuses it before.
+//! A send goes to a target of one of two kinds. A contact whose own card the
+//! person pasted in this session is written to at that card. Any other
+//! contact is written to at the target the library makes of a held contact
+//! (`target_of_contact`): it names no node of the contact's mailbox, so the
+//! library sends through the introduction queue and never writes a mailbox at
+//! a node the contact did not name. The client builds no card itself.
 //!
 //! This file is the only one that calls `send` and `resend_queued`, and each
-//! takes a [`ContactCard`] from the cards the contacts issued.
+//! takes a [`MessagingTarget`] made by [`target_for`].
 //!
 //! - The history is the one source of stored text. A row sits at the place
 //!   the library gives it: the returned cursor of its page, plus its rank.
@@ -42,10 +43,12 @@ use std::collections::{HashMap, HashSet};
 use pigeon_sdk::handle::{HistoryCursor, HistoryDirection, HistoryPage, HistoryPageSize};
 use pigeon_sdk::messenger::Delivery as Took;
 use pigeon_sdk::{
-    AccountId, ContactCard, Handle, HandleError, MessageId, NetworkId, OutgoingText, ReceiverId,
+    AccountId, ContactCard, Handle, HandleError, MessageId, MessagingTarget, NetworkId,
+    OutgoingText, ReceiverId,
 };
 
 use super::super::connector;
+use super::calls::roles_of;
 use super::mapping::{
     Copy, copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault, settled,
 };
@@ -63,16 +66,28 @@ fn page_size() -> Option<HistoryPageSize> {
     HistoryPageSize::new(HISTORY_PAGE_ROWS).ok()
 }
 
-/// The card a message to `key` goes to: the one the contact issued itself,
-/// or why none.
+/// The target a message to the contact `account` goes to: the card the
+/// contact issued itself when the person pasted one this session, else the
+/// target the library makes of the held contact at `node`, the node of this
+/// account. The library reads its store only; no node is asked.
 ///
 /// # Errors
-/// [`SendFault::HeldOnly`] when the runtime holds no card of the contact.
-pub(super) fn card_for_send<C>(
-    cards: &HashMap<AccountKey, C>,
-    key: AccountKey,
-) -> Result<&C, SendFault> {
-    cards.get(&key).ok_or(SendFault::HeldOnly)
+/// [`SendFault::Unclassified`] when `node` is no node address, or the fault
+/// of the library when it makes no target: the account is no contact.
+pub(super) async fn target_for(
+    handle: &Handle,
+    account: &AccountId,
+    card: Option<ContactCard>,
+    node: &str,
+) -> Result<MessagingTarget, SendFault> {
+    if let Some(card) = card {
+        return Ok(MessagingTarget::from(card));
+    }
+    let roles = roles_of(node).ok_or(SendFault::Unclassified)?;
+    handle
+        .target_of_contact(account, &roles)
+        .await
+        .map_err(|error| send_fault(&error))
 }
 
 /// The places of the `count` rows of a page whose returned cursor is
@@ -229,8 +244,8 @@ struct Talk {
     rid: ReceiverId,
     /// The account of the contact.
     account: AccountId,
-    /// The card the contact issued.
-    card: ContactCard,
+    /// Where the message goes.
+    target: MessagingTarget,
     /// One send at a time.
     lock: std::rc::Rc<tokio::sync::Mutex<()>>,
     /// The gate of the inbox loop.
@@ -238,19 +253,28 @@ struct Talk {
 }
 
 /// What a send to `key` needs, or why it cannot go.
-fn talk_of(shared: &SharedState, key: AccountKey) -> Result<Talk, SendFault> {
-    let state = shared.borrow();
-    let session = state.session.as_ref().ok_or(SendFault::Closed)?;
-    let card = card_for_send(&session.cards, key)?.clone();
-    let account = *session.accounts.get(&key).ok_or(SendFault::Unclassified)?;
-    let rid = session.rid.ok_or(SendFault::Unclassified)?;
+async fn talk_of(shared: &SharedState, key: AccountKey) -> Result<Talk, SendFault> {
+    let (handle, rid, account, card, node, lock, gate) = {
+        let state = shared.borrow();
+        let session = state.session.as_ref().ok_or(SendFault::Closed)?;
+        (
+            session.handle.clone(),
+            session.rid.ok_or(SendFault::Unclassified)?,
+            *session.accounts.get(&key).ok_or(SendFault::Unclassified)?,
+            session.cards.get(&key).cloned(),
+            session.node.clone(),
+            std::rc::Rc::clone(&session.send_lock),
+            std::rc::Rc::clone(&session.loop_gate),
+        )
+    };
+    let target = target_for(&handle, &account, card, &node).await?;
     Ok(Talk {
-        handle: session.handle.clone(),
+        handle,
         rid,
         account,
-        card,
-        lock: std::rc::Rc::clone(&session.send_lock),
-        gate: std::rc::Rc::clone(&session.loop_gate),
+        target,
+        lock,
+        gate,
     })
 }
 
@@ -274,7 +298,7 @@ pub(super) async fn send(
     key: AccountKey,
     text: MessageText,
 ) -> Result<SendOutcome, SendFault> {
-    let talk = talk_of(shared, key)?;
+    let talk = talk_of(shared, key).await?;
     let network = connector::public_network().ok_or(SendFault::Unclassified)?;
     let size = page_size().ok_or(SendFault::Unclassified)?;
     let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec()).map_err(outgoing_fault)?;
@@ -308,13 +332,9 @@ async fn send_held(
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         mark_due(&mut session.resend_due, key);
     }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "ruling G1: the one send, to the card the contact issued (card_for_send)"
-    )]
     let report = talk
         .handle
-        .send(talk.rid, &talk.card, network, outgoing)
+        .send(talk.rid, &talk.target, network, outgoing)
         .await
         .map_err(|error| send_fault(&error))?;
     let devices: Vec<Took> = report
@@ -410,21 +430,16 @@ async fn end_of(handle: &Handle, account: &AccountId) -> Option<u64> {
     Some(page.next_cursor().map_or(0, HistoryCursor::value) + count)
 }
 
-/// Sends again the copies for `account` that no node took, to the card the
-/// contact issued.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "ruling G1: the one resend, to the card the contact issued (card_for_send)"
-)]
+/// Sends again the copies for `account` that no node took, to `target`.
 async fn resend(
     handle: &Handle,
     rid: ReceiverId,
     account: &AccountId,
-    card: &ContactCard,
+    target: &MessagingTarget,
     network: &NetworkId,
 ) -> Result<(), HandleError> {
     handle
-        .resend_queued(rid, account, card, network)
+        .resend_queued(rid, account, target, network)
         .await
         .map(|_| ())
 }
@@ -472,14 +487,18 @@ pub(super) fn resend_keys(
     keys
 }
 
+/// A contact the tick sends again: its key, the inbox to write from, its
+/// account and the card it issued itself, if the person pasted one.
+type Due = (AccountKey, ReceiverId, AccountId, Option<ContactCard>);
+
 /// A step of the tick: the copies of every contact of [`resend_keys`] go
-/// out again, to the card the contact issued. A contact whose resend went
-/// through is no longer due.
+/// out again, each to its target (see [`target_for`]). A contact whose resend
+/// went through is no longer due.
 pub(super) async fn resend_waiting(shared: &SharedState, handle: &Handle) {
     let Some(network) = connector::public_network() else {
         return;
     };
-    let waiting: Vec<(AccountKey, ReceiverId, AccountId, ContactCard)> = {
+    let (waiting, node): (Vec<Due>, String) = {
         let state = shared.borrow();
         let Some(session) = state.session.as_ref() else {
             return;
@@ -487,19 +506,24 @@ pub(super) async fn resend_waiting(shared: &SharedState, handle: &Handle) {
         let Some(rid) = session.rid else {
             return;
         };
-        resend_keys(&session.sends, &session.resend_due)
+        let waiting = resend_keys(&session.sends, &session.resend_due)
             .into_iter()
             .filter_map(|key| {
-                let card = card_for_send(&session.cards, key).ok()?.clone();
                 let account = *session.accounts.get(&key)?;
-                Some((key, rid, account, card))
+                Some((key, rid, account, session.cards.get(&key).cloned()))
             })
-            .collect()
+            .collect();
+        (waiting, session.node.clone())
     };
     for (key, rid, account, card) in waiting {
-        // A resend that fails leaves its copies, and the contact due, for
-        // the next tick.
-        let went = resend(handle, rid, &account, &card, &network).await.is_ok();
+        // A contact with no target, or a resend that fails, leaves its
+        // copies, and the contact due, for the next tick.
+        let went = match target_for(handle, &account, card, &node).await {
+            Ok(target) => resend(handle, rid, &account, &target, &network)
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
         if let Some(session) = shared.borrow_mut().session.as_mut() {
             resend_done(&mut session.resend_due, key, went);
         }

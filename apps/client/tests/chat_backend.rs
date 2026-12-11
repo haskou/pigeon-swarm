@@ -27,7 +27,7 @@ use pigeon_client::backend::{self, Backends};
 use pigeon_client::port::chat::{
     AccountKey, AddFault, ChatBackend, ChatEvent, Delivery, Direction, FindFault, Findable,
     LinkState, ListFault, MessageText, NumberFault, PasteFault, PastedCard, Route, SearchText,
-    SendFault, StartFault, Trust, TypedNumber,
+    StartFault, Trust, TypedNumber,
 };
 use pigeon_client::port::first_run::{
     DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, OpenAppFault,
@@ -544,13 +544,43 @@ fn history(backends: &Backends, with: AccountKey) -> Vec<(Direction, String)> {
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() {
+    let node = node_address();
+    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+
+    // Bruno holds Ada by name: no card she issued, so the library makes the
+    // target and the message goes through her introduction queue, never to a
+    // mailbox node nobody named.
+    let ada_key = add_by_name(&bruno, &ada_name);
+    assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
+    let sent = match block_on(
+        bruno
+            .chat
+            .send(ada_key, MessageText::new("before the card".to_owned())),
+    ) {
+        Ok(sent) => sent,
+        Err(fault) => panic!("the message to a contact held by name was not sent: {fault:?}"),
+    };
+    assert!(
+        matches!(sent.delivery, Delivery::Sent | Delivery::Waiting),
+        "{sent:?}"
+    );
+    assert_eq!(
+        history(&bruno, ada_key),
+        [(Direction::Sent, "before the card".to_owned())]
+    );
+    drop(ada);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
 fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
     let node = node_address();
     let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
 
-    // Bruno finds Ada by name first: held with no card she issued, so the
-    // client refuses to write to her and sends nothing.
+    // Bruno finds Ada by name first: held with no card she issued.
     let found = match block_on(bruno.chat.search(&SearchText::new(ada_name.clone()))) {
         Ok(found) => found,
         Err(fault) => panic!("the search failed: {fault:?}"),
@@ -562,12 +592,6 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
     let ada_key = one.account;
     assert!(block_on(bruno.chat.add_found(ada_key)).is_ok());
     assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
-    let refused = block_on(
-        bruno
-            .chat
-            .send(ada_key, MessageText::new("before the card".to_owned())),
-    );
-    assert_eq!(refused.err(), Some(SendFault::HeldOnly));
     assert_eq!(history(&bruno, ada_key), Vec::<(Direction, String)>::new());
 
     // They exchange the cards they issued themselves.

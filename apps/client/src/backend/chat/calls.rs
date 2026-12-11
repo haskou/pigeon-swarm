@@ -10,10 +10,9 @@
 //!
 //! The target of a confirm is the card the contact issued itself, when the
 //! person added it from a pasted card in this session. The client builds no
-//! contact card, and the library makes no target of a held contact yet: a
-//! contact with no card of its own, one added by name or listed from an
-//! earlier session, is held only. It is not confirmed and its profile is not
-//! fetched.
+//! contact card. A contact with no card of its own, one added by name or
+//! listed from an earlier session, is not confirmed and its profile is not
+//! fetched: only the send path makes a target of a held contact.
 
 use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles};
 
@@ -78,9 +77,8 @@ pub(super) enum Confirm {
     /// The node proved another account than the one asked for: the contact is
     /// not shown, and nothing is recorded under its key.
     OtherAccount,
-    /// The contact has no card of its own this session holds, and the library
-    /// makes no target of a held contact yet: nothing was asked, and the tick
-    /// has nothing to try.
+    /// The contact has no card of its own this session holds: nothing was
+    /// asked, and the tick has nothing to try.
     NoTarget,
 }
 

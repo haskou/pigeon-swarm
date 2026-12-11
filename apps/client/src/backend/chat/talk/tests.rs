@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The parts of a send and of a page that need no account: where each row of
-//! a page sits, and which contacts a message can go to.
+//! a page sits, the one send at a time and the state kept between ticks.
 
 use std::collections::HashMap;
 
@@ -13,8 +13,8 @@ use tokio::sync::Mutex;
 use tokio::task::{LocalSet, spawn_local};
 
 use super::{
-    card_for_send, end_for_send, end_of_slice, keep_or_forget_end, mark_due, one_send, places,
-    resend_done, resend_keys, row_of_send, stored_row, unsent,
+    end_for_send, end_of_slice, keep_or_forget_end, mark_due, one_send, places, resend_done,
+    resend_keys, row_of_send, stored_row, unsent,
 };
 use crate::backend::chat::session::SendTrack;
 use crate::port::chat::{
@@ -30,15 +30,6 @@ fn the_rows_of_a_page_sit_from_the_place_the_page_returns() {
     // The first page of a history: from 0.
     assert_eq!(places(None, 2), [0, 1]);
     assert_eq!(places(None, 0), Vec::<u64>::new());
-}
-
-#[test]
-fn a_message_goes_only_to_a_contact_whose_own_card_is_held() {
-    let ada = AccountKey::new([1; 32]);
-    let cy = AccountKey::new([3; 32]);
-    let cards = HashMap::from([(ada, "the card Ada issued")]);
-    assert_eq!(card_for_send(&cards, ada), Ok(&"the card Ada issued"));
-    assert_eq!(card_for_send(&cards, cy), Err(SendFault::HeldOnly));
 }
 
 #[test]

@@ -412,16 +412,23 @@ fn a_page_of_the_stored_contact_list_is_read_in_the_backend_and_nowhere_else() {
 }
 
 #[test]
-fn no_card_is_made_of_a_contact_and_a_held_contact_waits_for_its_target() {
+fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target() {
     // A card made on this device from a contact never reaches send, accept or
-    // resend_queued. The library makes no target of a held contact yet: no source
-    // names one, and the confirm and the profile fetch of a contact with no card it issued
-    // carry a not-built comment. The conversation sends and resends in one place, only
-    // with a card the contact issued itself, read from a pasted card and kept by the add
-    // flow.
+    // resend_queued. A contact held without a card it issued is written to at the target
+    // the library makes of it, asked for in one place, the send file; the confirm and the
+    // profile fetch of such a contact still carry a not-built comment. The conversation
+    // sends and resends in one place, to a card the contact issued itself (read from a
+    // pasted card and kept by the add flow) or to that target.
     let sources = sources();
-    let found = offenders(&sources, |source| source.code.contains("target_of_contact"));
+    let talk = "backend/chat/talk.rs";
+    let found = offenders(&sources, |source| {
+        source.code.contains("target_of_contact") && source.path != talk
+    });
     assert!(found.is_empty(), "target_of_contact is named in {found:?}");
+    let found = offenders(&sources, |source| {
+        source.code.contains("MessagingTarget") && source.path != talk
+    });
+    assert!(found.is_empty(), "a messaging target is named in {found:?}");
     let calls = sources
         .iter()
         .find(|source| source.path == "backend/chat/calls.rs")
@@ -442,7 +449,6 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_waits_for_its_target() {
         });
         assert!(found.is_empty(), "{call} is called in {found:?}");
     }
-    let talk = "backend/chat/talk.rs";
     for call in ["handle.send(", ".resend_queued("] {
         let found = offenders(&sources, |source| {
             squeezed(&source.code).contains(call) && source.path != talk
@@ -469,18 +475,18 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_waits_for_its_target() {
             || panic!("{talk} is missing"),
             |source| squeezed(&source.code),
         );
-    for name in [
-        "target_of_contact",
-        "MessagingTarget",
-        "ContactCard::new(",
-        "ContactCard::decode(",
-    ] {
+    for name in ["ContactCard::new(", "ContactCard::decode("] {
         assert!(!talk_code.contains(name), "{talk} names {name}");
     }
-    assert!(
-        talk_code.contains("card_for_send(&session.cards,"),
-        "{talk} takes its card elsewhere than the cards the contacts issued"
-    );
+    // A card is a target only when the contact issued it; any other contact has the target
+    // the library makes of it.
+    for name in [
+        "session.cards.get(&key).cloned()",
+        "MessagingTarget::from(card)",
+        ".target_of_contact(account,&roles)",
+    ] {
+        assert!(talk_code.contains(name), "{talk} lacks {name}");
+    }
     // The cards the contacts issued are kept by the add flow alone.
     let found = offenders(&sources, |source| {
         squeezed(&source.code).contains("cards.insert(") && source.path != "backend/chat/adding.rs"
@@ -965,45 +971,21 @@ fn crate_bans() -> Vec<String> {
 }
 
 #[test]
-fn the_calls_that_need_a_card_the_contact_issued_are_banned_by_path_and_allowed_at_each_reviewed_call()
- {
-    // The send path, by the resolved path, so a rebound handle or a call in the form
-    // `Handle::send(&handle, ..)` cannot slip past a text pattern: send, accept and
-    // resend_queued take only a card the contact issued. The library makes no target of a
-    // held contact yet, so no ban names one: a ban of a path that does not resolve
-    // is a clippy warning.
+fn the_card_constructor_is_banned_by_path_and_no_call_is_allowed_by_a_suppression() {
+    // The client builds no contact card, by the resolved path, so a rebound name or a call
+    // in the form `ContactCard::new(..)` of another path cannot slip past a text pattern.
+    // The send family takes a typed target, so no call of it needs a suppression either.
     let bans = crate_bans();
-    for path in [
-        "pigeon_sdk::handle::Handle::send",
-        "pigeon_sdk::handle::Handle::accept",
-        "pigeon_sdk::handle::Handle::resend_queued",
-    ] {
-        assert!(bans.iter().any(|ban| ban == path), "{path} is not banned");
-    }
     assert!(
-        !bans.iter().any(|ban| ban.contains("target_of_contact")),
-        "a ban names the target of a held contact, which the library does not make"
+        bans.iter()
+            .any(|ban| ban == "pigeon_sdk::contact_card::ContactCard::new"),
+        "ContactCard::new is not banned"
     );
-    // Each allowed call carries one expect naming the ruling, in the one reviewed file.
     let sources = sources();
-    let expect = "expect(clippy::disallowed_methods,reason=\"rulingG1";
-    let count = |path: &str| {
-        sources
-            .iter()
-            .filter(|source| source.path == path)
-            .map(|source| squeezed(&source.code).matches(expect).count())
-            .sum::<usize>()
-    };
-    assert_eq!(count("backend/chat/talk.rs"), 2, "send and resend_queued");
-    assert_eq!(
-        count("backend/chat/calls.rs"),
-        0,
-        "no target of a held contact is asked for"
-    );
     let found = offenders(&sources, |source| {
-        squeezed(&source.code).contains(expect) && source.path != "backend/chat/talk.rs"
+        squeezed(&source.code).contains("clippy::disallowed_methods")
     });
-    assert!(found.is_empty(), "a G1 call is allowed in {found:?}");
+    assert!(found.is_empty(), "a banned call is allowed in {found:?}");
 }
 
 #[test]

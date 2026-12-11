@@ -204,11 +204,11 @@ impl fmt::Debug for Me {
 
 /// Whether a message can go to a contact.
 ///
-/// A send goes only to the nodes of a contact card the contact issued itself
-/// and the person pasted in this session. A contact held without one (added
-/// by username, or by a card in an earlier run) can write to this device, but
-/// the account library has no way yet to write to it without naming a node
-/// the contact did not name: the shell refuses the send.
+/// A contact whose own card the person pasted in this session is written to at
+/// the nodes of that card. A contact held without one (added by username, or
+/// by a card in an earlier run) is written to by the runtime through the
+/// introduction queue, at the target the library makes of it; the shell does
+/// not offer the composer for it yet, and refuses the send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// The card the contact issued is held in this session.

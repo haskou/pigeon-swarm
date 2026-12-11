@@ -274,8 +274,9 @@ pub(super) fn key_of(account: &AccountId) -> AccountKey {
     AccountKey::new(*account.as_bytes())
 }
 
-/// Whether a message can go to the contact `key`: only when the runtime
-/// holds the card the contact issued.
+/// Whether the contact `key` has a card it issued itself in this session
+/// (the nodes of the card are written to), or is held without one (the
+/// shell offers no composer).
 pub(super) fn route_of(shared: &SharedState, key: AccountKey) -> Route {
     let held = shared
         .borrow()

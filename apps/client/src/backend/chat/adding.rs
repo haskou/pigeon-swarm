@@ -12,8 +12,9 @@
 //!
 //! The card a contact issued itself is kept in memory for the session, for
 //! the confirm and the fetch of the profile. A contact added by name has no
-//! card: it is not confirmed and its profile is not fetched until the library
-//! makes a target of a held contact, and nothing here sends to it.
+//! card: it is not confirmed and its profile is not fetched, and nothing here
+//! sends to it; the send path writes to it at the target the library makes of
+//! it.
 
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::AccountHandle;

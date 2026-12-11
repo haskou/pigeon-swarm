@@ -29,7 +29,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pigeon_secret_bus::OPERATION_DEADLINE;
+use pigeon_secret_bus::{CALL_BOUND, OPERATION_DEADLINE};
 use rustix::fd::OwnedFd;
 use rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, connect, listen, socket_with,
@@ -70,12 +70,6 @@ const MARKER_VALUE: [u8; T1Value::LEN] = [
 
 /// The largest time a port call may take: the deadline plus scheduling slack.
 const BOUND: Duration = OPERATION_DEADLINE.saturating_add(Duration::from_secs(2));
-
-/// The bound of one call: the deadline is five of them (spec section 3.15.5, Bounds;
-/// pinned by `the_deadline_is_five_call_bounds`).
-const CALL_BOUND: Duration = OPERATION_DEADLINE
-    .checked_div(5)
-    .expect("a nonzero divisor");
 
 fn t1_value(bytes: [u8; T1Value::LEN]) -> T1Value {
     let mut value = T1Value::zeroed();

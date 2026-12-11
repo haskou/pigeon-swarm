@@ -28,7 +28,6 @@ use super::service_calls::{
     ATTRIBUTES, ITEM_INTERFACE, NewItem, SERVICE_ATTRIBUTE, create_new_item, default_collection,
     open_plain_session, property, search_by,
 };
-use crate::keystore::{FactorSourceError, TemporaryReason};
 
 /// The `service` value of a mark: not the one of a T1 item, so no item search of
 /// the adapter ever matches a mark.
@@ -41,13 +40,9 @@ const MARK_LABEL: &str = "Pigeon Swarm store mark";
 /// The most marks a store may hold before `prepare` refuses (spec section 3.15.5,
 /// Prepare and the store mark). Derived from the five call bounds of an operation
 /// (spec section 3.15.5, Bounds): the handshake and the mark search leave three
-/// calls to read the tags of the marks. A test in `bus` pins it to the deadline.
+/// calls to read the tags of the marks. The test of this module pins it to the
+/// deadline.
 pub(super) const STORE_MARK_CAP: usize = 3;
-
-const STORE_LOCKED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::StoreLocked));
-const UNCLASSIFIED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::Unclassified));
 
 /// The attributes that find every mark.
 fn every_mark() -> HashMap<&'static str, &'static str> {
@@ -93,7 +88,11 @@ pub(super) async fn search_the_mark_of(bus: &Bus, tag: &StoreTag) -> Result<Mark
 /// in another store, so a mark that is not here is unclassified and no `CreateItem`
 /// is sent.
 pub(super) const fn mark_required(here: bool) -> Result<(), BusFailure> {
-    if here { Ok(()) } else { Err(UNCLASSIFIED) }
+    if here {
+        Ok(())
+    } else {
+        Err(BusFailure::UNCLASSIFIED)
+    }
 }
 
 /// The answer of the exact mark search: here when unlocked; only locked is the
@@ -101,7 +100,7 @@ pub(super) const fn mark_required(here: bool) -> Result<(), BusFailure> {
 pub(super) const fn presence_of_a_mark(unlocked: usize, locked: usize) -> Result<bool, BusFailure> {
     match (unlocked, locked) {
         (0, 0) => Ok(false),
-        (0, _) => Err(STORE_LOCKED),
+        (0, _) => Err(BusFailure::STORE_LOCKED),
         _ => Ok(true),
     }
 }
@@ -122,10 +121,10 @@ async fn marks_of_this_store(bus: &Bus) -> Result<Vec<StoreTag>, BusFailure> {
 /// store locked.
 const fn check_mark_counts(unlocked: usize, locked: usize) -> Result<(), BusFailure> {
     if unlocked.saturating_add(locked) > STORE_MARK_CAP {
-        return Err(UNCLASSIFIED);
+        return Err(BusFailure::UNCLASSIFIED);
     }
     if unlocked == 0 && locked > 0 {
-        return Err(STORE_LOCKED);
+        return Err(BusFailure::STORE_LOCKED);
     }
     Ok(())
 }
@@ -135,14 +134,16 @@ const fn check_mark_counts(unlocked: usize, locked: usize) -> Result<(), BusFail
 async fn tag_of(bus: &Bus, mark: &OwnedObjectPath) -> Result<StoreTag, BusFailure> {
     let reply = property(bus, mark.as_str(), ITEM_INTERFACE, ATTRIBUTES).await?;
     let body = reply.body();
-    let attributes: Variant<'_> = body.deserialize().map_err(|_| BusFailure::Unclassified)?;
+    let attributes: Variant<'_> = body
+        .deserialize()
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     let attributes: HashMap<String, String> = attributes
         .downcast()
-        .map_err(|_| BusFailure::Unclassified)?;
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     attributes
         .get(STORE_ATTRIBUTE)
         .and_then(|text| StoreTag::from_attribute(text))
-        .ok_or(UNCLASSIFIED)
+        .ok_or(BusFailure::UNCLASSIFIED)
 }
 
 /// Creates the mark tagged `tag` in the default collection, with an empty secret.
@@ -175,22 +176,31 @@ mod tests {
     fn the_mark_counts_are_capped_before_any_mark_is_read() {
         assert_eq!(check_mark_counts(0, 0), Ok(()));
         assert_eq!(check_mark_counts(STORE_MARK_CAP, 0), Ok(()));
-        assert_eq!(check_mark_counts(STORE_MARK_CAP + 1, 0), Err(UNCLASSIFIED));
-        assert_eq!(check_mark_counts(STORE_MARK_CAP, 1), Err(UNCLASSIFIED));
-        assert_eq!(check_mark_counts(usize::MAX, usize::MAX), Err(UNCLASSIFIED));
+        assert_eq!(
+            check_mark_counts(STORE_MARK_CAP + 1, 0),
+            Err(BusFailure::UNCLASSIFIED)
+        );
+        assert_eq!(
+            check_mark_counts(STORE_MARK_CAP, 1),
+            Err(BusFailure::UNCLASSIFIED)
+        );
+        assert_eq!(
+            check_mark_counts(usize::MAX, usize::MAX),
+            Err(BusFailure::UNCLASSIFIED)
+        );
     }
 
     #[test]
     fn marks_only_in_the_locked_list_are_store_locked() {
-        assert_eq!(check_mark_counts(0, 1), Err(STORE_LOCKED));
+        assert_eq!(check_mark_counts(0, 1), Err(BusFailure::STORE_LOCKED));
         assert_eq!(check_mark_counts(1, 1), Ok(()));
-        assert_eq!(presence_of_a_mark(0, 1), Err(STORE_LOCKED));
+        assert_eq!(presence_of_a_mark(0, 1), Err(BusFailure::STORE_LOCKED));
     }
 
     #[test]
     fn a_create_needs_the_mark_of_its_name_here() {
         assert_eq!(mark_required(true), Ok(()));
-        assert_eq!(mark_required(false), Err(UNCLASSIFIED));
+        assert_eq!(mark_required(false), Err(BusFailure::UNCLASSIFIED));
     }
 
     #[test]

@@ -81,8 +81,9 @@ async fn read_value(
 /// written to the output or dropped there, never copied.
 pub(super) fn secret_value_of(reply: &Message) -> Result<Zeroizing<Vec<u8>>, BusFailure> {
     let body = reply.body();
-    let (_, _, value, _): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-        body.deserialize().map_err(|_| BusFailure::Unclassified)?;
+    let (_, _, value, _): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = body
+        .deserialize()
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     Ok(Zeroizing::new(value))
 }
 

@@ -317,7 +317,7 @@ Rules:
   (`/proc/sys/kernel/overflowuid`) accepts no peer: an unmapped peer of a foreign user namespace reads as that uid, so
   a uid match proves nothing for it. The file is read once per port call, before any socket, up to 16 bytes, and must be
   one decimal `u32` (digits and at most one trailing newline); a file that cannot be read or does not parse refuses the
-  bus the same way (`BusFailure::PeerUncheckable`). Only the uid is compared and the pid is never read: a
+  bus the same way (`BusError::PeerUncheckable`). Only the uid is compared and the pid is never read: a
   peer in another pid namespace (Flatpak, bubblewrap, firejail, a container without a shared pid namespace) has pid 0
   in `SO_PEERCRED` and the same uid, and is accepted on the uid alone. The credentials are read through `nix`
   `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.5 `socket_peercred` and `zbus`

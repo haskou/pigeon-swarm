@@ -248,10 +248,9 @@ impl Bus {
 mod tests {
     use super::super::CALL_BOUND;
     use super::*;
+    use crate::error::{NAME_HAS_NO_OWNER, SERVICE_UNKNOWN};
 
     const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
-    const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
-    const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
     const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
     const COLLECTION_PATH: &str = "/org/freedesktop/secrets/collection/login";
     const ITEM_PATH: &str = "/org/freedesktop/secrets/collection/login/1";

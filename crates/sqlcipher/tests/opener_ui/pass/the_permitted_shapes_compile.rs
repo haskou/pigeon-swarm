@@ -19,8 +19,8 @@ fn class(error: BackendError) -> &'static str {
     match error {
         BackendError::KeyRefused => "key refused",
         BackendError::ContainerAuthentication => "page authentication",
-        BackendError::RecordAuthentication => "row not representable",
-        BackendError::RecordSetAuthentication => "head or scan not representable",
+        BackendError::RowNotRepresentable => "row not representable",
+        BackendError::SetNotRepresentable => "head or scan not representable",
         BackendError::NoEncryption => "no encryption",
         BackendError::PolicyNotApplied(pragma) => {
             let pragma: &'static str = pragma;

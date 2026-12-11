@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `CheckedBusStream: From<OwnedFd>` is not satisfied
+ --> tests/checked_stream_ui/fail/checked_stream_is_not_from_an_owned_fd.rs:9:12
+  |
+9 |     socket.into()
+  |            ^^^^ the trait `From<OwnedFd>` is not implemented for `CheckedBusStream`
+  |
+  = note: required for `OwnedFd` to implement `Into<CheckedBusStream>`

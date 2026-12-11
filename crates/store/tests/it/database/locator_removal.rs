@@ -25,7 +25,7 @@ fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
-    crate::test_files::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
     plant_t1_locator(&database, &t1_name(1));
 
     files
@@ -54,7 +54,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
             Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
         )
         .unwrap();
-    crate::test_files::write(locator_path(&database, 0x10), b"left by a crash").unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x10), b"left by a crash").unwrap();
     let (_, _, other_profile) = real_keys();
 
     assert_eq!(
@@ -83,7 +83,8 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
     for stray in [0x01, 0x10] {
-        crate::test_files::write(locator_path(&database, stray), b"left by a crash").unwrap();
+        pigeon_test_support::files::write(locator_path(&database, stray), b"left by a crash")
+            .unwrap();
     }
     let (_, _, other_profile) = real_keys();
     let token = unlocked_kind_of(&other_profile);
@@ -111,7 +112,8 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
     for stray in [0x01, 0x10] {
-        crate::test_files::write(locator_path(&database, stray), b"left by a crash").unwrap();
+        pigeon_test_support::files::write(locator_path(&database, stray), b"left by a crash")
+            .unwrap();
     }
     let token = unlocked_kind_of(&key_file);
     let old = Password::for_unlock("store test password").unwrap();
@@ -151,7 +153,7 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
         .unwrap();
     drop(lock_of_two);
     for stray in [0x01, 0x10] {
-        crate::test_files::write(locator_path(&two, stray), b"left by a crash").unwrap();
+        pigeon_test_support::files::write(locator_path(&two, stray), b"left by a crash").unwrap();
     }
     let token = unlocked_kind_of(&key_file);
     let mut lock_of_one = ProfileLock::acquire(&one).unwrap();

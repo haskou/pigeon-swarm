@@ -6,7 +6,8 @@
 //! section 2.7 rule 1, spec 3.13.5 rule 1). `public_items.txt`
 //! (`tests/it/public_inventory.rs`) pins every public item,
 //! `tests/it/public_surface.rs` binds the re-exports by compile; test-support
-//! modules are pinned by the inventory only.
+//! modules are pinned by the inventory only, except `work_count`, a re-export
+//! of `pigeon-crypto-base` that `public_surface.rs` binds as well.
 //!
 //! The secret types (spec 3.4 invariant 3, spec 3.13.5) zeroize on drop, are
 //! filled only in place, have no `Debug`, `Display`, `Serialize`,
@@ -99,7 +100,8 @@ mod key_probes;
 mod keys;
 mod mailbox_scalar;
 mod ready;
-mod secret;
+// `crate::secret`: the heap block of every secret type (pigeon-crypto-base, ADR 0004 section 3).
+use pigeon_crypto_base::secret;
 #[cfg(test)]
 mod test_directory;
 #[cfg(test)]

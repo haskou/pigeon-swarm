@@ -60,6 +60,7 @@ use pigeon_crypto::session::Session;
 use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordStore, SessionStoreFailure,
+    StoredRowReader,
 };
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_crypto::session::stored::StoredSessions;
@@ -111,11 +112,12 @@ impl SessionRecordStore for Table {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
         Ok(self
             .0
             .get(address.as_str())
-            .map(|bytes| ExportedSessionRecord::from_stored_bytes(bytes.clone())))
+            .map(|bytes| reader.record(bytes.clone())))
     }
 
     fn write_record(
@@ -389,25 +391,19 @@ impl Pairs {
         let account = &sender.device.account;
         let identity = step(account.identity(), "the sender identity");
         let keys = step(account.keys(), "the sender keys");
-        let address = step(
-            SessionRecordAddress::of(self.receiver.peer.device()),
-            "the address of the receiver",
-        );
-        let Ok(Some(record)) = sender.table.read_record(&address) else {
-            harness_fault("the sender holds no record of the receiver");
-        };
         let mut session = step(
-            Session::import_record(
+            Session::import_stored(
+                &sender.table,
                 &identity,
                 keys,
                 account.device_id(),
                 account.registration_id(),
                 &self.receiver.peer,
-                record,
                 Arc::clone(&self.clock),
             ),
             "the import of the sender's record",
-        );
+        )
+        .unwrap_or_else(|| harness_fault("the sender holds no record of the receiver"));
         let ciphertext = step(session.encrypt(padded), "the seal of the input");
         Envelope {
             sender_identity: *keys.identity_public_key(),

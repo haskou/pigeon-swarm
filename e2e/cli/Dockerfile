@@ -33,12 +33,12 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
     RUSTUP_AUTO_INSTALL=0 \
     RUSTFLAGS="--remap-path-prefix=/build=/src --remap-path-prefix=/usr/local/cargo=/cargo"
 
-# `clippy-driver` compiles the product (tools/dev/product-artifact-check.sh build): the
-# base image has no clippy. The component is the one of the pinned toolchain.
-RUN rustup component add clippy
-
 WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+# `clippy-driver` compiles the product (tools/dev/product-artifact-check.sh build): the base
+# image has no clippy. This installs what rust-toolchain.toml names for its pinned channel
+# (clippy and rustfmt) and nothing else; `--no-self-update` keeps rustup itself at the base image.
+RUN rustup toolchain install --no-self-update
 COPY crates ./crates
 COPY apps ./apps
 # The vendored `yamux` of the `[patch.crates-io]` entry: cargo refuses the

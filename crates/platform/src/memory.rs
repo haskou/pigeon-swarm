@@ -282,8 +282,9 @@ mod tests {
     }
 
     fn write(path: &std::path::Path, text: &str) {
-        crate::test_files::create_dir_all(path.parent().expect("has a parent")).expect("mkdir");
-        crate::test_files::write(path, text).expect("write");
+        pigeon_test_support::files::create_dir_all(path.parent().expect("has a parent"))
+            .expect("mkdir");
+        pigeon_test_support::files::write(path, text).expect("write");
     }
 
     #[test]
@@ -373,8 +374,9 @@ mod tests {
         assert_eq!(clamp_by_cgroup_limits(reading, &limits).available, 0);
         assert_eq!(clamp_by_cgroup_limits(reading, &limits).total, 10_000);
         // A memory.max that exists but is not readable as a file (a directory).
-        crate::test_files::remove_file(root.path().join("box/memory.max")).expect("remove");
-        crate::test_files::create_dir(root.path().join("box/memory.max")).expect("dir");
+        pigeon_test_support::files::remove_file(root.path().join("box/memory.max"))
+            .expect("remove");
+        pigeon_test_support::files::create_dir(root.path().join("box/memory.max")).expect("dir");
         let limits = read_cgroup_limits(root.path(), "/box");
         assert_eq!(clamp_by_cgroup_limits(reading, &limits).available, 0);
     }

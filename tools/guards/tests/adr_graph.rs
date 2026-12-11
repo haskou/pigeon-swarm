@@ -232,6 +232,13 @@ fn a_missing_or_extra_edge_makes_the_graphs_differ() {
         .unwrap()
         .insert("pigeon-crypto".to_owned());
     assert_ne!(adr, rules);
+    // The real ADR text with a `core -> crypto-base` row: only `crypto` may name the base crate.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/adr/0004-crate-graph.md");
+    let row = "| `pigeon-core` | `pigeon-crypto` |";
+    let plant = format!("| `pigeon-core` | `pigeon-crypto-base` | planted |\n{row}");
+    let text = std::fs::read_to_string(path).unwrap();
+    let planted = text.replacen(row, &plant, 1);
+    assert_ne!(parse_graph(&planted).unwrap(), rules_graph());
 }
 
 const DEV_BEGIN: &str = "<!-- crate-graph-dev-only:begin -->";

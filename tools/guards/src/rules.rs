@@ -10,29 +10,29 @@
 /// names the `rand` 0.9 series.
 pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 
-/// The only crate (with [`WIN32_CRATE`]) allowed to contain platform `cfg` in its sources and
-/// build script. Every other workspace member is scanned (spec §2.2; ADR 0004: only `platform` may hold platform `cfg`).
+/// The crate of the operating-system services, the one with platform `cfg` beside its leaves.
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
-/// The one crate that holds every Win32 `unsafe` call (ADR 0004 section 11): with
-/// [`PLATFORM_CRATE`], the only one that may carry platform `cfg`.
+/// The one crate that holds every Win32 `unsafe` call (ADR 0004 section 11).
 pub const WIN32_CRATE: &str = "pigeon-win32";
 
+/// The file and clock leaf of [`PLATFORM_CRATE`] (ADR 0004 section 3).
+const FSIO_CRATE: &str = "pigeon-fsio";
+
+/// The Secret Service bus leaf of [`PLATFORM_CRATE`] (ADR 0004 section 3).
+const SECRET_BUS_CRATE: &str = "pigeon-secret-bus";
+
 /// Whether `name` may contain platform `cfg` (sources and build script): [`PLATFORM_CRATE`] and
-/// [`WIN32_CRATE`], whose Windows half only exists under `cfg(windows)`.
+/// its three leaves [`WIN32_CRATE`], [`FSIO_CRATE`] and [`SECRET_BUS_CRATE`]. Every other member is
+/// scanned (spec §2.2; ADR 0004 section 3).
 #[must_use]
 pub fn may_have_platform_cfg(name: &str) -> bool {
-    name == PLATFORM_CRATE || name == WIN32_CRATE
+    [PLATFORM_CRATE, WIN32_CRATE, FSIO_CRATE, SECRET_BUS_CRATE].contains(&name)
 }
 
-/// The feature of each guarded crate of `testsupport` ([`PLATFORM_CRATE`],
-/// [`CRYPTO_CRATE`], [`SDK_CRATE`]) that exposes its test-only items; only
+/// The feature of every crate that exposes test-only items (`testsupport`); only
 /// `[dev-dependencies]` may enable it (`[features]` of the crate).
 pub const TEST_SUPPORT_FEATURE: &str = "test-support";
-
-/// The crate of `Profile::device_key_for_test`, the device signing key of the
-/// integration tests.
-pub const SDK_CRATE: &str = "pigeon-sdk";
 
 /// The source of every crates.io package in `Cargo.lock`.
 pub const CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -242,8 +242,9 @@ mod tests {
     };
 
     #[test]
-    fn only_platform_and_win32_may_have_platform_cfg() {
+    fn only_platform_and_its_leaves_may_have_platform_cfg() {
         assert!(may_have_platform_cfg(PLATFORM_CRATE) && may_have_platform_cfg(WIN32_CRATE));
+        assert!(may_have_platform_cfg("pigeon-fsio") && may_have_platform_cfg("pigeon-secret-bus"));
         for name in ["pigeon-core", "pigeon-crypto", "pigeon-node", "pigeon-sdk"] {
             assert!(!may_have_platform_cfg(name), "{name}");
         }

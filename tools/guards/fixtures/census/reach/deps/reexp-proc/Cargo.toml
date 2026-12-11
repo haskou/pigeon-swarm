@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted direct dependency that re-exports a derive of another package.
+[package]
+name = "reexp-proc"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pm-unrev = { path = "../pm-unrev" }

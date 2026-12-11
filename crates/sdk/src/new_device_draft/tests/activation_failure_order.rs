@@ -16,6 +16,7 @@ use pigeon_store::{
     error::{KeyFileError, MailboxError, StoreError},
     key_files::{FileSystem as _, PlatformFiles},
 };
+use pigeon_test_support::files;
 
 use super::{
     Drafted,
@@ -31,7 +32,6 @@ use crate::{
     new_device_draft::{ActivationError, activate::Ports, secrets::locked},
     profile::{Profile, environment::ProfileEnvironment},
     test_file_system::{FileOverrides, Forwarding},
-    test_files,
     test_network::network,
     test_seed::NEW_DEVICE_PASSWORD as PASSWORD,
 };
@@ -149,7 +149,7 @@ fn a_rename_that_fails_removes_the_key_file_and_the_staging_file() {
     // A directory at the database path that the stat does not see (it appears
     // between the stat and the rename): the rename onto it fails after the
     // staging database and the key file are made.
-    test_files::create_dir(&database).unwrap();
+    files::create_dir(&database).unwrap();
     let drafted = drafted();
 
     let result = activate_through(

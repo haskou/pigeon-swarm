@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `stream`
+ --> tests/checked_stream_ui/fail/checked_stream_opens_one_bus.rs:8:24
+  |
+6 | fn probe(stream: CheckedBusStream) {
+  |          ------ move occurs because `stream` has type `CheckedBusStream`, which does not implement the `Copy` trait
+7 |     let _ = run_on_bus(stream, |_bus| async { Ok::<(), BusError>(()) });
+  |                        ------ value moved here
+8 |     let _ = run_on_bus(stream, |_bus| async { Ok::<(), BusError>(()) });
+  |                        ^^^^^^ value used here after move

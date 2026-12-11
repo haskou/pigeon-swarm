@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted identifier joiner that a member could reach.
+[package]
+name = "paste"
+version = "1.0.0"
+edition = "2021"
+publish = false

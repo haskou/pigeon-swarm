@@ -3,10 +3,11 @@
 //! that the node refuses at its most expensive point, with the symbols of the ADR (`t_dec(B)`,
 //! `t_sha(B)`, `t_xv`), and the worst case per second that the formula gives at the connection
 //! limits. It prints numbers; run it on demand, in release mode, on the machine whose figures
-//! you want:
+//! you want, through `clippy-driver` (a plain release build of the node binary is a compile
+//! error):
 //!
-//! `./dev cargo test --release -p pigeon-node --test integration -- write_cost:: --ignored
-//! --nocapture`
+//! `./dev bash tools/dev/product-artifact-check.sh wrap cargo test --release -p pigeon-node
+//! --test integration -- write_cost:: --ignored --nocapture`
 //!
 //! The figures that the ADR records come from this test. A second test, not ignored, runs each
 //! measured operation once so the measurement cannot rot.

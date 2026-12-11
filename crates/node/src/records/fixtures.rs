@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::directory::NodeGate;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::mothers;
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, Signed};
 use rusqlite::Connection;
 
@@ -131,7 +131,7 @@ pub(super) struct Directory {
     pub(super) lists: SqliteDeviceListStore,
     pub(super) path: PathBuf,
     /// The one verification gate of this node's stores.
-    pub(super) gate: Arc<VerificationGate>,
+    pub(super) gate: NodeGate,
     _files: tempfile::TempDir,
 }
 
@@ -151,7 +151,7 @@ impl Directory {
     /// As [`with_admission`](Self::with_admission), with the verification `gate`
     /// that every store of the node shares: a test that fills the gate passes
     /// its own.
-    pub(super) fn with_gate(admission: IdentityAdmission, gate: Arc<VerificationGate>) -> Self {
+    pub(super) fn with_gate(admission: IdentityAdmission, gate: NodeGate) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
         let docs = Arc::new(

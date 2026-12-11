@@ -40,11 +40,11 @@ fn a_creation_with_the_lock_of_another_database_is_refused_before_any_file_opera
 /// `SQLite` sidecars, and a stray locator of T0 a crashed kind change left.
 fn profile_with_every_file(database: &Path) {
     create(database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    crate::test_files::write(database, b"database").unwrap();
+    pigeon_test_support::files::write(database, b"database").unwrap();
     for suffix in ["-wal", "-shm", "-journal"] {
-        crate::test_files::write(sibling(database, suffix), b"sidecar").unwrap();
+        pigeon_test_support::files::write(sibling(database, suffix), b"sidecar").unwrap();
     }
-    crate::test_files::write(locator_path(database, 0x01), [1, 0x01, 7]).unwrap();
+    pigeon_test_support::files::write(locator_path(database, 0x01), [1, 0x01, 7]).unwrap();
 }
 
 /// The removal takes the database, its
@@ -232,7 +232,7 @@ fn both_spellings_of_a_symlinked_database_name_one_key_file() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let link = directory.path().join("link.db");
-    crate::test_files::write(&database, b"database").unwrap();
+    pigeon_test_support::files::write(&database, b"database").unwrap();
     if !symlink("profile.db", &link) {
         // No links on this platform: one spelling only.
         return;
@@ -309,8 +309,9 @@ fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
-    crate::test_files::write(&database, b"database").unwrap();
+    pigeon_test_support::files::write(sibling(&database, ".creating"), b"a half-written database")
+        .unwrap();
+    pigeon_test_support::files::write(&database, b"database").unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
 
@@ -322,7 +323,7 @@ fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
     assert!(locator_path(&database, 0x10).exists());
     assert!(sibling(&database, ".creating").exists());
 
-    crate::test_files::remove_file(&database).unwrap();
+    pigeon_test_support::files::remove_file(&database).unwrap();
     files.clear_incomplete_creation(&mut profile_lock).unwrap();
     // The name of the T1 locator is listed before its file goes.
     assert_eq!(files_left(&database), [".lock", ".t1-attempts"]);
@@ -335,7 +336,8 @@ fn an_incomplete_creation_with_the_lock_of_another_database_is_refused_before_an
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("two.db");
     create(&database, &key_file(0x20), None).unwrap();
-    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
+    pigeon_test_support::files::write(sibling(&database, ".creating"), b"a half-written database")
+        .unwrap();
     let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
     let counting = CountingFiles::default();
 
@@ -358,8 +360,9 @@ fn an_incomplete_creation_beside_a_directory_of_the_database_name_is_removed() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     create(&database, &key_file(0x20), None).unwrap();
-    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
-    crate::test_files::create_dir(&database).unwrap();
+    pigeon_test_support::files::write(sibling(&database, ".creating"), b"a half-written database")
+        .unwrap();
+    pigeon_test_support::files::create_dir(&database).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
 
     KeyFiles::new(&database, &PlatformFiles)

@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn a_target_minted_through_a_symlinked_file_names_the_files_of_its_target() {
         let directory = tempfile::tempdir().expect("tempdir");
-        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        pigeon_test_support::files::write(database_in(&directory), b"").expect("database file");
         crate::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
         let mut lock = ProfileLock::acquire(&directory.path().join("link.db")).expect("lock");

@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `temporary`
+ --> tests/purpose_types_ui/fail/synced_temporary_is_not_committed_after_its_removal.rs:8:21
+  |
+6 | fn probe(temporary: SyncedTemporary, key_file: &Path) {
+  |          --------- move occurs because `temporary` has type `SyncedTemporary`, which does not implement the `Copy` trait
+7 |     let _ = temporary.remove();
+  |                       -------- `temporary` moved due to this method call
+8 |     let _ = replace(temporary, key_file);
+  |                     ^^^^^^^^^ value used here after move
+  |
+note: `pigeon_fsio::barrier::SyncedTemporary::remove` takes ownership of the receiver `self`, which moves `temporary`
+ --> src/barrier.rs
+  |
+  |     pub fn remove(self) -> io::Result<()> {
+  |                   ^^^^

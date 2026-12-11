@@ -55,7 +55,7 @@ yamux = "=0.14.1"
 # The protobuf runtime of `pigeon-proto`, for the seeds built from its public `wire` types.
 prost = "0.14.4"
 # The wiped buffer the in-memory sessions table of the `opened_payload` target keeps its records in,
-# the type `ExportedSessionRecord::from_stored_bytes` takes (the product's own version).
+# the type `StoredRowReader::record` takes (the product's own version).
 zeroize = "1.9.1"
 
 # The product patch of `yamux` (root `Cargo.toml`, `vendor/yamux/PIGEON-PATCH.md`): `pigeon-net` and

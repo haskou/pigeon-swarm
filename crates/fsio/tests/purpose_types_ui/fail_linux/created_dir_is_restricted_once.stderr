@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `created`
+ --> tests/purpose_types_ui/fail_linux/created_dir_is_restricted_once.rs:8:34
+  |
+6 | fn probe(created: CreatedDir) {
+  |          ------- move occurs because `created` has type `CreatedDir`, which does not implement the `Copy` trait
+7 |     let _ = restrict_created_dir(created);
+  |                                  ------- value moved here
+8 |     let _ = restrict_created_dir(created);
+  |                                  ^^^^^^^ value used here after move

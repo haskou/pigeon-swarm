@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Secret Service adapter of the T1 tier on Linux (ADR 0008 sections 2.3,
 //! 2.7 and 2.10; spec section 3.15.5): it stores the 32-byte value `crypto`
-//! made in the default collection and returns it, over `zbus`
-//! ([`service_calls`], [`item_ops`]). Nothing here derives or encrypts (ADR
-//! 0004 section 2 rule 2). The session is `plain`, the signed residual (ADR
-//! 0008 section 2.3 rule 7 (b)): the address must be local ([`address`]) and
-//! the bus peer this user ([`bus`]).
+//! made in the default collection and returns it, over the checked bus of
+//! `pigeon-secret-bus` ([`service_calls`], [`item_ops`]). Nothing here derives
+//! or encrypts (ADR 0004 section 2 rule 2). The session is `plain`, the signed
+//! residual (ADR 0008 section 2.3 rule 7 (b)): the leaf takes only a local
+//! address and a bus peer of this user, and makes the one connection.
 //!
 //! Every check that needs no bus runs first. A T1 item is stored only under a
 //! name [`prepare_locator`] wrote and the caller recorded durably; the name
@@ -15,9 +15,7 @@
 //! ([`witness`]), so a replaced or older store is temporary. Notes: ADR 0008
 //! section 2.10.2, `keystore/secret_service.rs`.
 
-mod address;
 mod boot;
-mod bus;
 mod classify;
 mod item_ops;
 mod locator;
@@ -31,11 +29,13 @@ mod daemon_tests;
 #[cfg(test)]
 mod pure_tests;
 
-use self::address::BusEnvironment;
+use std::future::Future;
+
+use pigeon_secret_bus::{Bus, BusEnvironment, open_checked_stream};
+
 use self::boot::BootTag;
 pub(super) use self::boot::boot_of_t1_name;
-use self::bus::run_on_bus;
-use self::classify::{availability_of, store_error_of};
+use self::classify::{BusFailure, availability_of, store_error_of};
 use self::locator::ItemName;
 use super::{
     Availability, FactorSourceError, HardwareInput, KeyLocator, KeyLossReason, PreparedLocator,
@@ -77,6 +77,24 @@ pub(super) fn raw_output(
     out: &mut RawOutput,
 ) -> Result<usize, FactorSourceError> {
     raw_output_on(&BusEnvironment::of_process(), locator, input, out)
+}
+
+/// Runs `operation` on a fresh checked bus of `environment` (ADR 0008 section
+/// 2.7, "The bus"): every operation of the adapter goes through here.
+///
+/// # Errors
+///
+/// The failure of the checked stream, of the bus or of `operation`.
+fn run_on_bus<Answer, Operation, Pending>(
+    environment: &BusEnvironment,
+    operation: Operation,
+) -> Result<Answer, BusFailure>
+where
+    Answer: Send,
+    Operation: FnOnce(Bus) -> Pending + Send,
+    Pending: Future<Output = Result<Answer, BusFailure>>,
+{
+    pigeon_secret_bus::run_on_bus(open_checked_stream(environment)?, operation)
 }
 
 fn available_on(environment: &BusEnvironment) -> Availability {

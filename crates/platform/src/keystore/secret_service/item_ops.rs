@@ -14,11 +14,11 @@
 //! The value leaves only `GetSecret`, as a [`Zeroizing`] local that reaches `out`
 //! only once the closing mark read agreed (ADR 0008 section 2.3 rule 7 (a)).
 
+use pigeon_secret_bus::Bus;
 use zbus::{Message, ObjectPath, OwnedObjectPath};
 use zeroize::Zeroizing;
 
 use super::boot::BootTag;
-use super::bus::Bus;
 use super::classify::{BusFailure, delete_outcome_of};
 use super::locator::ItemName;
 use super::mark_window;
@@ -155,7 +155,7 @@ async fn delete_the_item(
             refuse_a_prompt(&prompt).map(|()| Removal::Deleted)
         }
         Err(failure) => {
-            delete_outcome_of(&failure)?;
+            delete_outcome_of(&failure.into())?;
             let (unlocked, locked) = search(bus, name).await?;
             removal_of_an_object_that_is_gone(&unlocked, &locked)
         }

@@ -146,7 +146,7 @@ const FOREIGN_ROW_LINE: usize = 0;
 /// their target, read from the recipe (a dev row and a release row of one target share an entry): the
 /// table holds no copy of a row.
 struct ForeignRow {
-    /// `-p <package>` of the row.
+    /// One `-p <package>` of the row; a row may name several packages.
     package: &'static str,
     /// `--target <triple>` of the row.
     target: &'static str,
@@ -154,94 +154,73 @@ struct ForeignRow {
     unreachable: &'static [(&'static str, &'static str, &'static str)],
 }
 
+/// The units and the reasons of the rows of [`FOREIGN_ROWS`]; a test unit loads `std` and `libc`
+/// like the library of its package.
+const PLATFORM_LIB: &str = "lib:pigeon_platform";
+const SEAL_UI: &str = "test:factor_source_seal_ui";
+const FSIO_LIB: &str = "lib:pigeon_fsio";
+const TYPES_UI: &str = "test:purpose_types_ui";
+const NO_UNIX: &str = "no `std::os::unix` on this target";
+const NO_SYS_RNG: &str = "`getrandom` has no `SysRng` on this target";
+const NO_LIBC_GETRANDOM: &str = "`libc` has no `getrandom` on this target";
+const NO_LIBC_GETENTROPY: &str = "`libc` has no `getentropy` on this target";
+const NO_RUSTIX_CALL: &str = "rustix has no such call on this target";
+
 /// The rows that report such paths. The paths named here are reachable on the host
 /// workspace row, where the first test above holds their spelling.
-const FOREIGN_ROWS: [ForeignRow; 4] = [
+const FOREIGN_ROWS: [ForeignRow; 7] = [
     ForeignRow {
         package: "pigeon-platform",
         target: "wasm32-unknown-unknown",
         unreachable: &[
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::symlink",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::chown",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::lchown",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::fchown",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "libc::getrandom",
-                "`libc` has no `getrandom` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "libc::getentropy",
-                "`libc` has no `getentropy` on this target",
-            ),
+            (PLATFORM_LIB, "std::os::unix::fs::symlink", NO_UNIX),
+            (PLATFORM_LIB, "std::os::unix::fs::chown", NO_UNIX),
+            (PLATFORM_LIB, "std::os::unix::fs::lchown", NO_UNIX),
+            (PLATFORM_LIB, "std::os::unix::fs::fchown", NO_UNIX),
+            (PLATFORM_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (PLATFORM_LIB, "libc::getentropy", NO_LIBC_GETENTROPY),
+        ],
+    },
+    ForeignRow {
+        package: "pigeon-fsio",
+        target: "wasm32-unknown-unknown",
+        unreachable: &[
+            (FSIO_LIB, "std::os::unix::fs::symlink", NO_UNIX),
+            (FSIO_LIB, "std::os::unix::fs::chown", NO_UNIX),
+            (FSIO_LIB, "std::os::unix::fs::lchown", NO_UNIX),
+            (FSIO_LIB, "std::os::unix::fs::fchown", NO_UNIX),
+            (FSIO_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (FSIO_LIB, "libc::getentropy", NO_LIBC_GETENTROPY),
         ],
     },
     ForeignRow {
         package: "pigeon-platform",
         target: "x86_64-pc-windows-msvc",
         unreachable: &[
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::symlink",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::chown",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::lchown",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "std::os::unix::fs::fchown",
-                "no `std::os::unix` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "getrandom::SysRng",
-                "`getrandom` has no `SysRng` on this target",
-            ),
-            (
-                "test:factor_source_seal_ui",
-                "std::os::unix::fs::symlink",
-                "no `std::os::unix` on this target (the integration test loads `std` too)",
-            ),
-            (
-                "test:factor_source_seal_ui",
-                "std::os::unix::fs::chown",
-                "no `std::os::unix` on this target (the integration test loads `std` too)",
-            ),
-            (
-                "test:factor_source_seal_ui",
-                "std::os::unix::fs::lchown",
-                "no `std::os::unix` on this target (the integration test loads `std` too)",
-            ),
-            (
-                "test:factor_source_seal_ui",
-                "std::os::unix::fs::fchown",
-                "no `std::os::unix` on this target (the integration test loads `std` too)",
-            ),
+            (PLATFORM_LIB, "std::os::unix::fs::symlink", NO_UNIX),
+            (PLATFORM_LIB, "std::os::unix::fs::chown", NO_UNIX),
+            (PLATFORM_LIB, "std::os::unix::fs::lchown", NO_UNIX),
+            (PLATFORM_LIB, "std::os::unix::fs::fchown", NO_UNIX),
+            (PLATFORM_LIB, "getrandom::SysRng", NO_SYS_RNG),
+            (SEAL_UI, "std::os::unix::fs::symlink", NO_UNIX),
+            (SEAL_UI, "std::os::unix::fs::chown", NO_UNIX),
+            (SEAL_UI, "std::os::unix::fs::lchown", NO_UNIX),
+            (SEAL_UI, "std::os::unix::fs::fchown", NO_UNIX),
+        ],
+    },
+    ForeignRow {
+        package: "pigeon-fsio",
+        target: "x86_64-pc-windows-msvc",
+        unreachable: &[
+            (FSIO_LIB, "std::os::unix::fs::symlink", NO_UNIX),
+            (FSIO_LIB, "std::os::unix::fs::chown", NO_UNIX),
+            (FSIO_LIB, "std::os::unix::fs::lchown", NO_UNIX),
+            (FSIO_LIB, "std::os::unix::fs::fchown", NO_UNIX),
+            (FSIO_LIB, "getrandom::SysRng", NO_SYS_RNG),
+            (TYPES_UI, "std::os::unix::fs::symlink", NO_UNIX),
+            (TYPES_UI, "std::os::unix::fs::chown", NO_UNIX),
+            (TYPES_UI, "std::os::unix::fs::lchown", NO_UNIX),
+            (TYPES_UI, "std::os::unix::fs::fchown", NO_UNIX),
         ],
     },
     ForeignRow {
@@ -249,60 +228,40 @@ const FOREIGN_ROWS: [ForeignRow; 4] = [
         target: "aarch64-apple-darwin",
         unreachable: &[
             (
-                "lib:pigeon_platform",
+                PLATFORM_LIB,
                 "rustix::net::sockopt::socket_peercred",
-                "rustix has no peer credential read on this target",
+                NO_RUSTIX_CALL,
             ),
             (
-                "lib:pigeon_platform",
+                PLATFORM_LIB,
                 "rustix::net::sockopt::set_socket_passcred",
-                "rustix has no `SO_PASSCRED` switch on this target",
+                NO_RUSTIX_CALL,
             ),
-            (
-                "lib:pigeon_platform",
-                "rustix::net::recvmsg",
-                "rustix has no `recvmsg` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "rustix::fs::openat2",
-                "rustix has no `openat2` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "rustix::fs::mknodat",
-                "rustix has no `mknodat` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "rustix::fs::mkfifoat",
-                "rustix has no `mkfifoat` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "getrandom::SysRng",
-                "`getrandom` has no `SysRng` on this target",
-            ),
-            (
-                "lib:pigeon_platform",
-                "libc::getrandom",
-                "`libc` has no `getrandom` on this target",
-            ),
-            (
-                "test:factor_source_seal_ui",
-                "libc::getrandom",
-                "`libc` has no `getrandom` on this target (the integration test loads `libc` too)",
-            ),
+            (PLATFORM_LIB, "rustix::net::recvmsg", NO_RUSTIX_CALL),
+            (PLATFORM_LIB, "rustix::fs::openat2", NO_RUSTIX_CALL),
+            (PLATFORM_LIB, "rustix::fs::mknodat", NO_RUSTIX_CALL),
+            (PLATFORM_LIB, "rustix::fs::mkfifoat", NO_RUSTIX_CALL),
+            (PLATFORM_LIB, "getrandom::SysRng", NO_SYS_RNG),
+            (PLATFORM_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (SEAL_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
+        ],
+    },
+    ForeignRow {
+        package: "pigeon-fsio",
+        target: "aarch64-apple-darwin",
+        unreachable: &[
+            (FSIO_LIB, "rustix::fs::openat2", NO_RUSTIX_CALL),
+            (FSIO_LIB, "rustix::fs::mknodat", NO_RUSTIX_CALL),
+            (FSIO_LIB, "rustix::fs::mkfifoat", NO_RUSTIX_CALL),
+            (FSIO_LIB, "getrandom::SysRng", NO_SYS_RNG),
+            (FSIO_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (TYPES_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
         ],
     },
     ForeignRow {
         package: "pigeon-win32",
         target: "x86_64-pc-windows-msvc",
-        unreachable: &[(
-            "lib:pigeon_win32",
-            "getrandom::SysRng",
-            "`getrandom` has no `SysRng` on this target",
-        )],
+        unreachable: &[("lib:pigeon_win32", "getrandom::SysRng", NO_SYS_RNG)],
     },
 ];
 
@@ -343,9 +302,10 @@ fn value_of<'a>(row: &'a [String], flag: &str) -> Option<&'a str> {
     row.get(at + 1).map(String::as_str)
 }
 
-/// True when `foreign` is the table entry of `row`: the same package and the same target.
+/// True when `foreign` is a table entry of `row`: a package of the row and the same target.
 fn is_row_of(foreign: &ForeignRow, row: &[String]) -> bool {
-    value_of(row, "-p") == Some(foreign.package)
+    row.windows(2)
+        .any(|pair| pair[0] == "-p" && pair[1] == foreign.package)
         && value_of(row, "--target") == Some(foreign.target)
 }
 
@@ -391,13 +351,17 @@ fn every_recipe_row_has_no_unexpected_configuration_warning() {
     let stale = foreign_row_problems(&FOREIGN_ROWS, &rows);
     assert!(stale.is_empty(), "{}", stale.join("\n"));
     for row in rows.iter().filter(|row| value_of(row, "-p").is_some()) {
-        let package = value_of(row, "-p").expect("a package row");
         let own: Vec<ExpectedUnreachable> = FOREIGN_ROWS
             .iter()
             .filter(|foreign| is_row_of(foreign, row))
-            .flat_map(|foreign| foreign.unreachable)
-            .map(|(unit, path, reason)| ExpectedUnreachable {
-                member: package.to_owned(),
+            .flat_map(|foreign| {
+                foreign
+                    .unreachable
+                    .iter()
+                    .map(move |entry| (foreign, entry))
+            })
+            .map(|(foreign, (unit, path, reason))| ExpectedUnreachable {
+                member: foreign.package.to_owned(),
                 unit: (*unit).to_owned(),
                 path: (*path).to_owned(),
                 reason: (*reason).to_owned(),
@@ -427,11 +391,13 @@ fn a_table_entry_that_matches_no_recipe_row_is_named() {
         .cloned()
         .collect();
     let problems = foreign_row_problems(&FOREIGN_ROWS, &without_windows);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(
-        problems[0].contains("x86_64-pc-windows-msvc"),
-        "{problems:?}"
-    );
+    assert_eq!(problems.len(), 2, "platform and fsio: {problems:?}");
+    for (problem, package) in problems.iter().zip(["pigeon-platform", "pigeon-fsio"]) {
+        assert!(
+            problem.contains(&format!("({package}, x86_64-pc-windows-msvc)")),
+            "{problems:?}"
+        );
+    }
 }
 
 #[test]
@@ -465,9 +431,11 @@ fn a_target_with_a_dev_row_and_a_release_row_keeps_its_entry_until_both_rows_are
         .cloned()
         .collect();
     let problems = foreign_row_problems(&FOREIGN_ROWS, &neither);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(
-        problems[0].contains("wasm32-unknown-unknown"),
-        "{problems:?}"
-    );
+    assert_eq!(problems.len(), 2, "platform and fsio: {problems:?}");
+    for (problem, package) in problems.iter().zip(["pigeon-platform", "pigeon-fsio"]) {
+        assert!(
+            problem.contains(&format!("({package}, wasm32-unknown-unknown)")),
+            "{problems:?}"
+        );
+    }
 }

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted dependency of the second member that exports a declarative macro.
+[package]
+name = "second-only"
+version = "1.0.0"
+edition = "2021"
+publish = false

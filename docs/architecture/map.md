@@ -28,7 +28,7 @@ Find your topic or flow, then open the three places of its row. This page holds 
 | 3.3 Device keys | [§3.2](v1-design.md#32-devices), [§3.13.8](v1-design.md#3138-short-device-fingerprint-a28-adr-0001-210), [§3.10.5](v1-design.md#3105-the-device-address) | [3.3](how-it-works.md#33-device-keys) | `crates/crypto/src/device_auth`, `crates/crypto/src/prekeys`, `crates/store/src/prekey_ids`, `crates/core/src/device_id`, `crates/core/src/registration` |
 | 3.4 Randomness | [§3.16](v1-design.md#316-randomness-the-generator-the-hedged-derivation-the-inventory-and-generator-failure-adr-0013) | [3.4](how-it-works.md#34-randomness) | `crates/crypto/src/random` |
 | 3.5 Password and root key | [§3.3](v1-design.md#33-local-key-protection), [§3.15](v1-design.md#315-keystore-second-factor-kinds-port-locator-file-and-t1-store-adr-0008) | [3.5](how-it-works.md#35-the-password-and-the-root-key) | `crates/crypto/src/password`, `crates/crypto/src/kdf`, `crates/crypto/src/local_protection`, `crates/platform/src/keystore` |
-| 3.6 On disk (storage) | [§3.3.10](v1-design.md#3310-the-sqlcipher-database-settings), [§3.4](v1-design.md#34-invariants-on-secrets), [§3.15.7](v1-design.md#3157-the-locator-file-and-the-attempt-list) | [3.6](how-it-works.md#36-what-is-on-disk-and-how-it-is-protected) | `crates/store/src/database`, `crates/store/src/key_files`, `crates/platform/src/key_files`, `crates/crypto/src/secret` |
+| 3.6 On disk (storage) | [§3.3.10](v1-design.md#3310-the-sqlcipher-database-settings), [§3.4](v1-design.md#34-invariants-on-secrets), [§3.15.7](v1-design.md#3157-the-locator-file-and-the-attempt-list) | [3.6](how-it-works.md#36-what-is-on-disk-and-how-it-is-protected) | `crates/store/src/database`, `crates/store/src/key_files`, `crates/platform/src/key_files`, `crates/fsio/src`, `crates/crypto-base/src/secret` |
 | 4.1 The three identity records | [§3.10.1](v1-design.md#3101-signed-bytes-wire-form-and-the-receiver-order), [§3.10.3](v1-design.md#3103-fields-and-caps) | [4.1](how-it-works.md#41-the-three-identity-records) | `crates/proto/src/identity_records`, `crates/crypto/src/identity_records` |
 | 4.2 Canonical encoding | [§3.10.1](v1-design.md#3101-signed-bytes-wire-form-and-the-receiver-order), [§3.13.7](v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29) | [4.2](how-it-works.md#42-the-canonical-encoding-rule) | `crates/proto/src/one_body`, `crates/proto/src/identity_records/codec` |
 | 4.3 Verifying a record | [§3.10.2](v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule), [§3.10.4](v1-design.md#3104-devicelist-keys-ids-and-the-merge), [§4.9.5](v1-design.md#495-order-of-checks) | [4.3](how-it-works.md#43-how-a-client-and-a-node-verify-a-record) | `crates/crypto/src/identity_records`, `crates/node/src/records`, `crates/sdk/src/contacts`, `crates/core/src/held_record` |
@@ -50,9 +50,9 @@ Find your topic or flow, then open the three places of its row. This page holds 
 | 7.4 Revoking a device | [§4.5.7](v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation), [§3.2](v1-design.md#32-devices) | [7.4](how-it-works.md#74-revoking-a-device) | `crates/sdk/src/revocation`, `crates/core/src/rotation`, `crates/core/src/registration` |
 | 8 Not built yet | [§8](v1-design.md#8-phases) | [8](how-it-works.md#8-what-is-not-built-yet) | none |
 
-## Flows F01-F31
+## Flows F01-F32
 
-The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-its-e2e-test-in-e2eflowsyaml), which links the table in [e2e/README.md](../../e2e/README.md). F08 is split into F08a and F08b.
+The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-its-e2e-test-in-e2eflowsyaml), which links the table in [e2e/README.md](../../e2e/README.md). F08 is split into F08a and F08b, and F22 into F22a and F22b.
 
 | Flow | Design | How it works | Code and test |
 |---|---|---|---|
@@ -78,7 +78,8 @@ The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-
 | F19 | [§4.7](v1-design.md#47-identity-propagation-between-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F20 | [§4.7](v1-design.md#47-identity-propagation-between-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F21 | [§4.4](v1-design.md#44-swarms), [§4.5.13](v1-design.md#4513-caps-on-the-node-the-byte-cap-of-a-mailbox-the-commit-time) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
-| F22 | [§4.4](v1-design.md#44-swarms) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
+| F22a | [§4.4](v1-design.md#44-swarms) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
+| F22b | [§4.4](v1-design.md#44-swarms) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F23 | [§5](v1-design.md#5-sdk-binding-and-cli) | [8](how-it-works.md#8-what-is-not-built-yet) | not built (`crates/sdk-node` is a stub) |
 | F24 | [§2.2.2](v1-design.md#222-web-client-the-gates-and-the-wasm-settings-of-adr-0005), [§6.3](v1-design.md#63-v1-screens) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F25 | [§4.3.2](v1-design.md#432-data-plane-block-protocol-configuration-conditions-of-the-s7-verdict-and-the-e1-values-adr-0009) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
@@ -88,3 +89,4 @@ The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-
 | F29 | [§3.6.4](v1-design.md#364-binding-to-the-accountid-and-publication-per-network), [§3.13.9](v1-design.md#3139-account-safety-number-a31-adr-0001-211), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames), [5.6](how-it-works.md#56-verifying-a-contact) | `crates/sdk/src/profile/username`, `crates/sdk/src/contacts`, `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs`, `e2e/flows/f29_add_contact_by_handle` |
 | F30 | [§3.6.5](v1-design.md#365-rename-release-and-expiry), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames) | `crates/core/src/handle_publication`, `crates/sdk/src/profile/username`, `crates/libp2p-client/tests/it/f30_rename_handle.rs`, `e2e/flows/f30_rename_handle` |
 | F31 | [§3.6.4](v1-design.md#364-binding-to-the-accountid-and-publication-per-network), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames) | `crates/core/src/handle_publication`, `crates/node/src/records/handle_entry`, `crates/libp2p-client/tests/it/f31_publish_handle_states.rs`, `e2e/flows/f31_publish_handle_states` |
+| F32 | [§3.7](v1-design.md#37-account-seal) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |

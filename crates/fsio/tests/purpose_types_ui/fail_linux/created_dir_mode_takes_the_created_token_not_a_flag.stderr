@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/purpose_types_ui/fail_linux/created_dir_mode_takes_the_created_token_not_a_flag.rs:8:34
+  |
+8 |     let _ = restrict_created_dir(true);
+  |             -------------------- ^^^^ expected `CreatedDir`, found `bool`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: function defined here
+ --> src/data_dir.rs
+  |
+  | pub fn restrict_created_dir(created: CreatedDir) -> io::Result<OwnedFd> {
+  |        ^^^^^^^^^^^^^^^^^^^^

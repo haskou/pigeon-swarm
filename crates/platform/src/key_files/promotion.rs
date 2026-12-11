@@ -11,9 +11,9 @@
 //!
 //! **The barrier (unix).** [`promote_staging`] makes the rename durable before it reports success,
 //! in this order: the staging name is looked at (a regular file only, a link is not followed), then
-//! the move commit of the one barrier of the crate (module `barrier`): the staging file is synced,
-//! it is renamed onto the database path, and the directory is synced. Every failure is returned,
-//! and none removes the staging file. The reasons, and Windows: ADR 0008 section 2.10.
+//! the move commit of the one barrier (`pigeon_fsio::barrier::move_onto`): the staging file is
+//! synced, it is renamed onto the database path, and the directory is synced. Every failure is
+//! returned, and none removes the staging file. The reasons, and Windows: ADR 0008 section 2.10.
 
 use std::fmt;
 use std::io;
@@ -22,8 +22,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::SiblingFile;
-#[cfg(unix)]
-use super::barrier::{BarrierSteps, SystemBarrier, move_through};
 use crate::profile_lock::ProfileLock;
 
 /// The rename of the staging database of a profile onto its database path,
@@ -91,9 +89,13 @@ pub fn promote_staging(promotion: StagingPromotion<'_>) -> io::Result<()> {
     promote(&staging, &database)
 }
 
+/// The unix promotion: look, then the move commit of the barrier (sync the
+/// file, rename, sync the directory); the first failure stops it and is
+/// returned, and the staging file stays where it was.
 #[cfg(unix)]
 fn promote(staging: &Path, database: &Path) -> io::Result<()> {
-    promote_through(&SystemBarrier, staging, database)
+    look_at_staging(staging)?;
+    pigeon_fsio::barrier::move_onto(staging, database)
 }
 
 #[cfg(windows)]
@@ -128,32 +130,6 @@ fn look_at_staging(staging: &Path) -> io::Result<()> {
     }
 }
 
-/// The steps of a promotion on unix: the look at the staging name, then the
-/// steps of the barrier. A seam so the unit tests can see their order and fail
-/// each one; [`SystemBarrier`] is the one product implementation.
-#[cfg(unix)]
-trait Steps: BarrierSteps {
-    /// [`look_at_staging`].
-    fn look_at_staging(&self, staging: &Path) -> io::Result<()>;
-}
-
-/// The look on the real file system; the other steps are the barrier's.
-#[cfg(unix)]
-impl Steps for SystemBarrier {
-    fn look_at_staging(&self, staging: &Path) -> io::Result<()> {
-        look_at_staging(staging)
-    }
-}
-
-/// The unix promotion: look, then the move commit of the barrier (sync the
-/// file, rename, sync the directory); the first failure stops it and is
-/// returned, and the staging file stays where it was.
-#[cfg(unix)]
-fn promote_through(steps: &impl Steps, staging: &Path, database: &Path) -> io::Result<()> {
-    steps.look_at_staging(staging)?;
-    move_through(steps, staging, database)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,19 +144,11 @@ mod tests {
         ProfileLock::acquire(&directory.path().join("profile.db")).expect("lock")
     }
 
-    /// `<canonical directory>/<name>`.
-    #[cfg(unix)]
-    fn canonical(directory: &tempfile::TempDir, name: &str) -> PathBuf {
-        fs::canonicalize(directory.path())
-            .expect("canonical directory")
-            .join(name)
-    }
-
     /// A staging file of `bytes`, owner-only, as the store creates it.
     #[cfg(any(unix, windows))]
     fn plant_staging(path: &Path, bytes: &[u8]) {
         use std::io::Write as _;
-        let mut file = create_new_private(path).expect("staging file");
+        let mut file = create_new_private(path).expect("staging file").into_file();
         file.write_all(bytes).expect("staging bytes");
     }
 
@@ -196,160 +164,6 @@ mod tests {
         assert!(
             !shown.contains(&*directory.path().to_string_lossy()),
             "{shown}"
-        );
-    }
-
-    /// A step of the unix barrier, as the spy records it.
-    #[cfg(unix)]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Step {
-        Look,
-        SyncFile,
-        Rename,
-        HardLink,
-        RemoveFile,
-        SyncDirectory,
-    }
-
-    /// The kind every failing step of the spy returns: one no real step of
-    /// these tests returns, so a kind that passes through is the spy's.
-    #[cfg(unix)]
-    const FAILURE: io::ErrorKind = io::ErrorKind::StorageFull;
-
-    /// Records every step with its paths and fails the one it is told to;
-    /// touches no file.
-    #[cfg(unix)]
-    struct Spy {
-        failing: Option<Step>,
-        seen: std::cell::RefCell<Vec<(Step, Vec<PathBuf>)>>,
-    }
-
-    #[cfg(unix)]
-    impl Spy {
-        fn failing_at(failing: Option<Step>) -> Self {
-            Self {
-                failing,
-                seen: std::cell::RefCell::new(Vec::new()),
-            }
-        }
-
-        fn record(&self, step: Step, paths: &[&Path]) -> io::Result<()> {
-            let paths = paths.iter().map(|path| path.to_path_buf()).collect();
-            self.seen.borrow_mut().push((step, paths));
-            if self.failing == Some(step) {
-                Err(io::Error::from(FAILURE))
-            } else {
-                Ok(())
-            }
-        }
-
-        fn steps(&self) -> Vec<Step> {
-            self.seen.borrow().iter().map(|(step, _)| *step).collect()
-        }
-    }
-
-    #[cfg(unix)]
-    impl Steps for Spy {
-        fn look_at_staging(&self, staging: &Path) -> io::Result<()> {
-            self.record(Step::Look, &[staging])
-        }
-    }
-
-    /// Every step is recorded, also the two a promotion never takes, so an
-    /// exact list of steps fails on either.
-    #[cfg(unix)]
-    impl BarrierSteps for Spy {
-        fn sync_file(&self, path: &Path) -> io::Result<()> {
-            self.record(Step::SyncFile, &[path])
-        }
-
-        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-            self.record(Step::Rename, &[from, to])
-        }
-
-        fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
-            self.record(Step::HardLink, &[from, to])
-        }
-
-        fn remove_file(&self, path: &Path) -> io::Result<()> {
-            self.record(Step::RemoveFile, &[path])
-        }
-
-        fn sync_directory(&self, database: &Path) -> io::Result<()> {
-            self.record(Step::SyncDirectory, &[database])
-        }
-    }
-
-    /// The barrier of a promotion minted in `directory`, through `spy`.
-    #[cfg(unix)]
-    fn promote_with_spy(directory: &tempfile::TempDir, spy: &Spy) -> io::Result<()> {
-        let mut lock = lock_in(directory);
-        let (staging, database) = lock.staging_promotion().into_paths();
-        promote_through(spy, &staging, &database)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_promotion_syncs_the_staging_file_then_renames_then_syncs_the_directory() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let spy = Spy::failing_at(None);
-
-        promote_with_spy(&directory, &spy).expect("promoted");
-
-        let staging = canonical(&directory, "profile.db.creating");
-        let database = canonical(&directory, "profile.db");
-        assert_eq!(
-            *spy.seen.borrow(),
-            vec![
-                (Step::Look, vec![staging.clone()]),
-                (Step::SyncFile, vec![staging.clone()]),
-                (Step::Rename, vec![staging, database.clone()]),
-                (Step::SyncDirectory, vec![database]),
-            ]
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_file_sync_that_fails_renames_nothing() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let spy = Spy::failing_at(Some(Step::SyncFile));
-
-        let error = promote_with_spy(&directory, &spy).expect_err("the sync failed");
-
-        assert_eq!(error.kind(), FAILURE);
-        assert_eq!(spy.steps(), [Step::Look, Step::SyncFile]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_rename_that_fails_syncs_no_directory_and_returns_its_error() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let spy = Spy::failing_at(Some(Step::Rename));
-
-        let error = promote_with_spy(&directory, &spy).expect_err("the rename failed");
-
-        assert_eq!(error.kind(), FAILURE);
-        assert_eq!(spy.steps(), [Step::Look, Step::SyncFile, Step::Rename]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_directory_sync_that_fails_after_the_rename_is_an_error() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let spy = Spy::failing_at(Some(Step::SyncDirectory));
-
-        let error = promote_with_spy(&directory, &spy).expect_err("the sync failed");
-
-        assert_eq!(error.kind(), FAILURE);
-        assert_eq!(
-            spy.steps(),
-            [
-                Step::Look,
-                Step::SyncFile,
-                Step::Rename,
-                Step::SyncDirectory
-            ]
         );
     }
 
@@ -392,7 +206,7 @@ mod tests {
     fn a_directory_at_the_staging_name_is_refused_and_stays() {
         let directory = tempfile::tempdir().expect("tempdir");
         let staging = directory.path().join("profile.db.creating");
-        crate::test_files::create_dir(&staging).expect("directory at the staging name");
+        pigeon_test_support::files::create_dir(&staging).expect("directory at the staging name");
 
         let error = refused_promotion(&directory);
 
@@ -405,8 +219,11 @@ mod tests {
     fn a_symlink_at_the_staging_name_is_refused_and_stays() {
         let directory = tempfile::tempdir().expect("tempdir");
         let staging = directory.path().join("profile.db.creating");
-        crate::test_files::write(directory.path().join("elsewhere"), b"not a staging file")
-            .expect("file");
+        pigeon_test_support::files::write(
+            directory.path().join("elsewhere"),
+            b"not a staging file",
+        )
+        .expect("file");
         crate::test_files::symlink("elsewhere", &staging).expect("symlink");
 
         let error = refused_promotion(&directory);
@@ -430,48 +247,12 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
-    /// `/dev/null` takes no `fsync` on Linux (`EINVAL`): a step that drops the
-    /// sync would return `Ok` here.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_file_sync_reports_the_failure_of_the_system_call() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let regular = directory.path().join("regular");
-        crate::test_files::write(&regular, b"x").expect("file");
-
-        let error = SystemBarrier
-            .sync_file(Path::new("/dev/null"))
-            .expect_err("no fsync on /dev/null");
-
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        SystemBarrier
-            .sync_file(&regular)
-            .expect("a regular file syncs");
-    }
-
-    /// `/proc` takes no `fsync` on Linux (`EINVAL`): the directory of `/proc/x`
-    /// is `/proc`.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_directory_sync_reports_the_failure_of_the_system_call() {
-        let directory = tempfile::tempdir().expect("tempdir");
-
-        let error = SystemBarrier
-            .sync_directory(Path::new("/proc/x"))
-            .expect_err("no fsync on /proc");
-
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        SystemBarrier
-            .sync_directory(&directory.path().join("x"))
-            .expect("a temporary directory syncs");
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_promotion_minted_through_a_linked_directory_moves_the_files_of_the_canonical_database() {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        crate::test_files::create_dir(&real).expect("real directory");
+        pigeon_test_support::files::create_dir(&real).expect("real directory");
         crate::test_files::symlink("real", directory.path().join("linked")).expect("symlink");
         plant_staging(&real.join("profile.db.creating"), b"staged");
         let mut lock =
@@ -495,7 +276,8 @@ mod tests {
         for tail in tails {
             for temporary in ["", ".tmp", ".tmp-7"] {
                 let name = format!("profilex{tail}{temporary}");
-                crate::test_files::write(directory.join(name), b"victim").expect("victim file");
+                pigeon_test_support::files::write(directory.join(name), b"victim")
+                    .expect("victim file");
             }
         }
     }
@@ -546,7 +328,7 @@ mod tests {
         let staging = directory.path().join("profile.db.creating");
         let database = directory.path().join("profile.db");
         plant_staging(&staging, b"staged");
-        crate::test_files::write(&database, b"the live database").expect("database");
+        pigeon_test_support::files::write(&database, b"the live database").expect("database");
         let mut lock = lock_in(&directory);
 
         let error = promote_staging(lock.staging_promotion()).expect_err("never replaced");

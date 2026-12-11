@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted dependency that compiles, but not under rustdoc.
+[package]
+name = "doc-fails"
+version = "1.0.0"
+edition = "2021"
+publish = false

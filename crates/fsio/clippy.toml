@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-fsio` (ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml`: test code may unwrap and expect.
+#
+# This crate is where the raw file and clock calls of `pigeon-platform` are made,
+# so the rows of the durability block of `crates/platform/clippy.toml` that name
+# a call made here are not repeated. Every other row of that block is, with no
+# allowed site: a new kind of file call is a new public purpose of the crate.
+# The `SystemTime::now` row has one allowed site, the `expect` of
+# `clock::system_time`, which is its negative control.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+  { path = "getrandom::fill", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::fill_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u32", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u64", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "rand_core::SeedableRng::from_seed", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::seed_from_u64", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rustix::rand::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  # ---- crate-specific entries: edit only below this line ----
+  { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; the one read of the wall clock is `clock::system_time`, whose expect is the control of this row (ADR 0004 section 4)" },
+  { path = "std::fs::write", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::copy", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::soft_link", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::remove_dir", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::remove_dir_all", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::create_dir", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::create_dir_all", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::File::create", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::File::create_new", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::fs::File::set_permissions", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::symlink", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::chown", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::lchown", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::fchown", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "std::process::Command::new", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::openat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::openat2", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::chmod", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::chmodat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::chown", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::chownat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::fchown", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::rename", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::renameat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::renameat_with", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::unlink", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::unlinkat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::rmdir", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::link", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::linkat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::symlink", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::symlinkat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::mkdir", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::mkdirat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::mknodat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::mkfifoat", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::ftruncate", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+  { path = "rustix::fs::fallocate", reason = "a file call the barrier and the owner-only functions of this crate never make; a new one is a new public purpose, reviewed with the public API (spec section 3.15.7)" },
+]
+disallowed-types = [
+  { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
+  { path = "getrandom::SysRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
+  # ---- crate-specific entries: edit only below this line ----
+]

@@ -229,9 +229,6 @@ pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> Outcome {
     } else {
         suppressions::run(tcx, settings, unit, &mut reporter)
     };
-    if settings.build_kind != BuildKind::Fixture {
-        expansions::check_members(tcx, settings, &mut reporter);
-    }
     let (key_violations, adapter) = key_rules(tcx, settings, unit, reporter);
     Outcome {
         violations: key_violations,

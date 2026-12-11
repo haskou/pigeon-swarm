@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-sqlcipher"
+description = "The SQLCipher backend of pigeon-store: its only openers return a connection that can attach no database, and its public API names no SQLite driver item."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The planting hooks of the tests of `pigeon-store` (module `test_hooks`). Enabled only by
+# the `[dev-dependencies]` of `pigeon-store`; `tools/dev/product-artifact-check.sh` looks
+# for the module in the product binaries.
+test-support = []
+
+[dependencies]
+# The database key comes from the crypto facade; the backend lends its key
+# statement to the connection and keeps no copy (ADR 0028 section 2.1, rule 6).
+pigeon-crypto = { workspace = true }
+# SQLCipher, built from the bundled sources with a vendored OpenSSL, so the
+# `./dev` image needs no system library: the one entry of this crate in
+# `tools/guards/crypto-exceptions.txt` (ADR 0004 section 13.2). The workspace
+# entry adds `bundled`; the SQLCipher feature wins in `libsqlite3-sys` (ADR 0006
+# section 2.3), and the tests pin that with a non-empty `cipher_version`.
+# `limits` gives `Connection::set_limit`: every connection sets
+# `SQLITE_LIMIT_ATTACHED` to 0 before any SQL, so no SQL text attaches or
+# vacuums into a file (spec section 3.15.7); it adds no native code.
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl", "limits"] }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
+# feature outside crypto's own unit tests: this entry compiles it into every test
+# build of this package, so a test that derives outside the nextest group
+# `argon2-heavy` fails. Never under `[dependencies]` (`tools/guards` rule
+# `crypto-test-support`; `tools/dev/nextest-groups-check.py` requires this entry).
+pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The unit tests connect with a real database key of the password chain: its unlock
+# environment takes the memory probe and the stepping monotonic clock of `pigeon-platform`,
+# whose test clock exists only under `test-support`. A dev-only edge (ADR 0004 section 9),
+# never under `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-platform = { workspace = true, features = ["test-support"] }
+# The file helpers of the tests: a dev-only edge (ADR 0004 section 9), never under
+# `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
+tempfile = { workspace = true }
+# The compile-fail probes of the openers and of the public surface (`tests/opener_ui.rs`).
+trybuild = { workspace = true }

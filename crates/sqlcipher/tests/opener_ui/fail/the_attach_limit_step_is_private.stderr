@@ -1,0 +1,11 @@
+error[E0603]: module `limited` is private
+ --> tests/opener_ui/fail/the_attach_limit_step_is_private.rs:5:23
+  |
+5 | use pigeon_sqlcipher::limited::refuse_attached_databases;
+  |                       ^^^^^^^ private module
+  |
+note: the module `limited` is defined here
+ --> src/lib.rs
+  |
+  | mod limited;
+  | ^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error[E0277]: the trait bound `NodeCharter: Clone` is not satisfied
+ --> tests/ui/fail/node_charter_is_not_clone.rs:7:6
+  |
+7 |     <NodeCharter as Clone>::clone(charter)
+  |      ^^^^^^^^^^^ the trait `Clone` is not implemented for `NodeCharter`

@@ -3,6 +3,8 @@
 //! subset, hence the `dead_code` allowance.
 #![allow(dead_code, reason = "each integration test uses a different subset")]
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,6 +33,10 @@ use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
 use pigeon_crypto::session::peer::SessionPeer;
+use pigeon_crypto::session::record::{
+    ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordStore,
+    SessionStoreFailure, StoredRowReader,
+};
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
@@ -434,4 +440,93 @@ fn open_first_seeing(
     )?;
     let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
     unbound.bind(&SessionPeer::new(initiator_keys, initiator)?, &binding)
+}
+
+/// The sessions table of one device as a map: one row per address (R1), the port
+/// `pigeon-store` implements for `SQLCipher`. `reads` counts the reads; `fail_reads`
+/// and `fail_writes` make the store fail.
+#[derive(Default)]
+pub struct StoredRows {
+    pub rows: HashMap<String, Vec<u8>>,
+    pub fail_reads: Cell<bool>,
+    pub fail_writes: bool,
+    pub reads: Cell<usize>,
+}
+
+impl SessionRecordStore for StoredRows {
+    fn read_record(
+        &self,
+        address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
+    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
+        self.reads.set(self.reads.get() + 1);
+        if self.fail_reads.get() {
+            return Err(SessionStoreFailure);
+        }
+        Ok(self
+            .rows
+            .get(address.as_str())
+            .map(|bytes| reader.record(zeroize::Zeroizing::new(bytes.clone()))))
+    }
+
+    fn write_record(
+        &mut self,
+        address: &SessionRecordAddress,
+        record: &[u8],
+    ) -> Result<(), SessionStoreFailure> {
+        if self.fail_writes {
+            return Err(SessionStoreFailure);
+        }
+        self.rows
+            .insert(address.as_str().to_owned(), record.to_vec());
+        Ok(())
+    }
+}
+
+impl StoredRows {
+    /// The row stored for `device`.
+    pub fn row_of(&self, device: &Peer) -> Vec<u8> {
+        self.rows[SessionRecordAddress::of(&device.contact)
+            .expect("address")
+            .as_str()]
+        .clone()
+    }
+
+    /// Stores `bytes` as the row of `device`.
+    pub fn put_row_of(&mut self, device: &Peer, bytes: Vec<u8>) {
+        let address = SessionRecordAddress::of(&device.contact).expect("address");
+        self.rows.insert(address.as_str().to_owned(), bytes);
+    }
+
+    /// Removes the row of `device`.
+    pub fn delete_row_of(&mut self, device: &Peer) {
+        let address = SessionRecordAddress::of(&device.contact).expect("address");
+        self.rows.remove(address.as_str());
+    }
+}
+
+/// `owner` imports the row `table` holds for `peer`'s device.
+pub fn import_row(
+    table: &StoredRows,
+    owner: &Peer,
+    peer: &Peer,
+) -> Result<Option<Session>, SessionRecordError> {
+    Session::import_stored(
+        table,
+        &owner.identity,
+        &owner.keys,
+        owner.device_id,
+        RegistrationId::generate(),
+        &peer.peer(),
+        clock(),
+    )
+}
+
+/// `owner` imports `bytes` as the row of `peer`: a table that holds only that row.
+/// A row the import refuses is [`SessionRecordError::Refused`] here, though
+/// `import_stored` answers it as no session.
+pub fn import(owner: &Peer, peer: &Peer, bytes: &[u8]) -> Result<Session, SessionRecordError> {
+    let mut table = StoredRows::default();
+    table.put_row_of(peer, bytes.to_vec());
+    import_row(&table, owner, peer)?.ok_or(SessionRecordError::Refused)
 }

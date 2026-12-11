@@ -36,7 +36,7 @@ pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// AES-256-CBC of one page by `openssl enc`, outside `SQLCipher`.
 pub(crate) fn openssl_decrypt(key_hex: &str, iv: &[u8], ciphertext: &[u8]) -> Vec<u8> {
-    let mut child = crate::test_files::command("openssl")
+    let mut child = pigeon_test_support::files::command("openssl")
         .args([
             "enc",
             "-d",

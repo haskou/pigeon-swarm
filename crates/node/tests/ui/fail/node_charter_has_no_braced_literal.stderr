@@ -1,0 +1,5 @@
+error[E0451]: field `0` of struct `NodeCharter` is private
+ --> tests/ui/fail/node_charter_has_no_braced_literal.rs:5:48
+  |
+5 |     let _ = pigeon_node_charter::NodeCharter { 0: () };
+  |                                                ^ private field

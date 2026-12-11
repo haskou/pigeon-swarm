@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `from_stored_bytes` found for struct `ExportedSessionRecord` in the current scope
+ --> tests/stored_row_ui/fail/a_record_is_not_made_from_bytes_outside_a_read.rs:9:28
+  |
+9 |     ExportedSessionRecord::from_stored_bytes(Zeroizing::new(vec![2_u8]))
+  |                            ^^^^^^^^^^^^^^^^^ associated function or constant not found in `ExportedSessionRecord`

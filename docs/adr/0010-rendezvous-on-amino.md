@@ -1,18 +1,25 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0010 — Rendezvous on Amino: provider records for the public network, sealed IPNS records for private ones
 
-- Status: **Accepted** (after a security review of the private construction) for 2.1, 2.2 and 2.3 with 2.3.1,
+- Status: **Accepted** for 2.1, 2.2 and 2.3 with 2.3.1,
   2.3.9, 2.3.10, 2.3.12, 2.5 and 2.6, and for
   the rendezvous rules that carry them (the design of the sealed record, not published yet). **2.3.2 stays Proposed:**
   O6 is open (2.4). The mechanism (2.1, 2.2) is forced by the S8 evidence and keeps the properties the design already
   states. The sealed-record construction for private networks (2.3) is a custom construction (threat model section 3);
-  the blockers R1 to R7 that the first security review found in it are resolved by the rules that the table of 2.3
+  the blockers R1 to R7 listed in 2.3 are resolved by the rules that the table of 2.3
   summarizes, and O1 to O5 are decided or escalated in 2.4. The values that 2.4 lists as open (epoch length, slot count,
   republish interval and the other O1 parameters) are parameters that the implementation fixes inside the bounds of those
   rules; the security argument does not depend on their exact value, and none of them changes who sees what. Any change
   to the construction needs a new security review. Nothing is implemented yet: the sealed-record construction of 2.3 (in
   `crypto`, `proto`, `net` and `node`), the public provider record of 2.2 and the Kademlia settings are not built yet;
   the work is planned for milestone M2.
+- Amended 2026-12-10: 2.3.1 reopened for two changes only, both inside blob version 1 before its first release: the
+  envelope gains the 132-byte capacity declaration of [ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.3
+  after `client_addresses`, and the padded plaintext is 8 192 bytes (sealed value 8 221 bytes, AES-256-GCM open of
+  8 208 bytes in 2.3.12, largest IPNS record 8 386 bytes, derived from S8-5 (10 240)). The envelope cap is 8 190 bytes (8 192 minus
+  the 2-byte length prefix). The other fields of blob version 1 at their caps take 2 447 bytes and 4 627 bytes are kept
+  for an ML-DSA-87 signature ([ADR 0012](0012-crypto-agility-and-pq-roadmap.md) section 3.4), which leaves 1 116 bytes for the
+  capacity fields (design section 4.3.3.5, not published yet).
 - Spec: the values and rules of this ADR are not built yet and their design is not published yet. Related: threat model
   section 3.1 (the rendezvous residual), flows F26 and F27 in `e2e/flows.yaml`.
 - Inputs: spike S8 report (not in the public tree), the isolation of private networks (a private instance never joins
@@ -77,7 +84,8 @@ Not built yet. The design of the public provider record is not published yet; th
 - **Names:** for each epoch and each of K slots, an Ed25519 name key derived from the network key (not built yet); the
   name `/ipns/<hash of the public key>` changes every epoch and whenever the network key rotates. Without the network
   key a name cannot be tied to a network, to another epoch or to another slot.
-- **Value:** the node's signed envelope `{node_key, issued_at, ttl, addresses, capabilities, client_addresses}`
+- **Value:** the node's signed envelope
+  `{node_key, issued_at, ttl, addresses, capabilities, client_addresses, capacity_declaration}`
   (not built yet), signed by the node's per-network key and bound to the name and the IPNS sequence
   number, padded to a fixed size and sealed with AES-256-GCM under a per-epoch key from the network key, with a hedged
   nonce and an AAD that binds the format version, the name and the sequence number (not built yet). It travels inside a
@@ -250,12 +258,12 @@ records; all hold.
 
 | Item | Finding |
 |---|---|
-| DoS cost paid before rejection | Without the network key: one parse of at most the largest valid record (not built yet) and one Ed25519 verification per record. A member: at most two verifications, one AES-256-GCM open of 4 112 bytes and 32 multiaddr decodes per record. The bound per lookup is part of the read rules (not published yet). Every count and length is checked before allocation; the fixed value length is checked before AEAD |
+| DoS cost paid before rejection | Without the network key: one parse of at most the largest valid record (not built yet) and one Ed25519 verification per record. A member: at most three verifications (the name, the envelope and its capacity declaration), one AES-256-GCM open of 8 208 bytes and 32 multiaddr decodes per record. The bound per lookup is part of the read rules (not published yet). Every count and length is checked before allocation; the fixed value length is checked before AEAD |
 | Bypass paths | Other transports and relays: the record only lists addresses; every dial still goes through the gate (gate rule 4, ADR 0003 section 3.3: only `PeerId`s in `M`; rendezvous never adds to `M`); no relayed member address (not built yet). Clients: 2.3.2 (Proposed); a gateway applies these checks before it answers. Outbound side: the Amino session is a separate swarm without the per-network key, so an Amino peer reaches no private-network handler (2.3.9). Another backend (plan B, not built yet) runs the same checks |
 | Revocation and expiry timing | A revoked member's records are skipped (`SignerNotMember`) from the moment the revocation is in the reader's log; from the moment a key rotation is final for a node (governance K2, ADR 0024) it neither reads nor writes the old names (R7); a record ends at its `Validity`, at most `end(e) + W`, and Amino drops it after 48 h |
 | Bootstrap and stale-state recovery | A new member derives the names from the key it receives with its certificate (not built yet); a node back after any absence computes the epoch from its clock; a clock wrong by more than `W + skew` reads the wrong epoch, finds nothing and falls back to the other layers (no security failure); a stale key: R7 (what a stale node still sees is part of the rotation rules, not published yet) |
 | Secrets reaching env, disk or logs | `PRK`, the name keys, the seal and nonce keys and `R` are secret types in `crates/crypto`: zeroized on drop; no `Clone`, `Debug`, `Display`, `Serialize` or bytes getter; a compile-fail (`trybuild`) test bound to their field types, not a hand-written `ZeroizeOnDrop` marker. They are derived on demand and never stored: the network key is the only stored input, in `SQLCipher` with the governance state. `EnvelopeError` has no field; logs carry the variant and the slot index only, never an address. The Amino session key is never written |
-| Canonical form of every hashed or signed input | HKDF `info` = label, `0x00`, fixed-width fields; the name is a fixed-length multihash; IPNS `data` is strict DAG-CBOR, verified over the received bytes; the AAD, the nonce IKM and the nonce `info` have fixed lengths (not built yet); the signed message has a fixed-width prefix and a body whose canonical form is checked after the signature over the received bytes; `node_key` is a canonical point; every address re-encodes to the identical bytes |
+| Canonical form of every hashed or signed input | HKDF `info` = label, `0x00`, fixed-width fields; the name is a fixed-length multihash; IPNS `data` is strict DAG-CBOR, verified over the received bytes; the AAD, the nonce IKM and the nonce `info` have fixed lengths (not built yet); the signed message has a fixed-width prefix and a body whose canonical form is checked after the signature over the received bytes; `node_key` is a canonical point; every address re-encodes to the identical bytes; the capacity declaration has a fixed 132 bytes, every bounded byte in range, and its own Ed25519 signature over domain \|\| body (ADR 0033 section 2.3) |
 
 ### 2.4 Open points and their status
 

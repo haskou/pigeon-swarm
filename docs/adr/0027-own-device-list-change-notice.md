@@ -745,7 +745,7 @@ ADR 0001 section 2.1.1, ADR 0001 section 2.5.2, section 8 (O1); section 10 of th
 
 ## 10. Values and stored forms of the notice
 
-The limits and stored forms of the own-device notice. The rules that raise a notice, and the reasons, are in sections 2 to 4; the values below are not repeated there.
+The limits and stored forms of the own-device notice. The rules that raise a notice, and the reasons, are in sections 2 to 4; the values below are not repeated there. The cap of the observed set follows the `DeviceList` cap, which [ADR 0032](0032-device-auth-pq-signature.md) lowers with the per-device ML-DSA-87 key (milestone M2.6a, not built).
 
 - **Observed set (section 2.1).** For every device authentication key that any verified `DeviceList` of the account has ever shown to the device: the key, the smallest device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**. The mark is defined in section 2.1. The set has at most 1 024 entries, the cap of the `DeviceList` (ADR 0011), and keeps the highest floor it observed: a commit that raises it drops every key but the own key that the set holds as revoked with an `added_at` below it (section 2.10, point 2), so the cap holds per floor, not over the life of the account.
 - **Cost of a lower id (section 2.2 step 2).** Device ids run from 1 to 127 (ADR 0011) and a held key's id only moves down, so lists that lower ids can make the device verify at most 126 lists per held key, about 129 000 over the life of the set and not per fetch; a displacing entry of rule (a) or (c) costs at most one verification per key (its mark), and one of rule (b) at most one per device id of the own key, 126 in all.

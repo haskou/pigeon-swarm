@@ -19,6 +19,7 @@ use pigeon_proto::{
 use super::{IntroBlob, IntroService, PutOutcome, QueueKind, ReadOutcome, Requester};
 use crate::{
     intro::{blob_name::intro_blob_name, store::IntroStoreError},
+    millis::unix_secs_signed,
     store::lock,
 };
 
@@ -87,7 +88,7 @@ impl IntroService {
         }
         let id = state
             .store
-            .insert(&queue, kind, Self::unix_seconds(now), &request.blob)?;
+            .insert(&queue, kind, unix_secs_signed(now), &request.blob)?;
         state
             .ledger
             .record(id, &queue, kind, requester.prefix, size);

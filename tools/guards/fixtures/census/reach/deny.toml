@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted policy of the reachability fixture. The controls delete one row at a time: the green twin keeps them all.
+[bans]
+allow = [
+    { name = "member" },
+    { name = "second" },
+    { name = "second-only", reason = "reviewed: planted exporter of the second member" },
+    { name = "unrev-macro", reason = "reviewed: planted exporter" },
+    { name = "pm-unrev", reason = "reviewed: planted proc-macro package" },
+    { name = "reexp-proc" },
+    { name = "reviewed-macro", reason = "reviewed: planted exporter" },
+    { name = "hidden-macro", reason = "reviewed: planted hidden exporter" },
+    { name = "pm-glob", reason = "reviewed: planted proc-macro package" },
+    { name = "glob-proc" },
+    { name = "outdir-macro", reason = "reviewed: planted exporter that a build script writes" },
+    { name = "dev-only", reason = "reviewed: planted dev-only exporter" },
+    { name = "wasm-only", reason = "reviewed: planted wasm32-only exporter" },
+    { name = "shapes" },
+    { name = "hidden-target", reason = "reviewed: planted exporter behind a hidden module" },
+    { name = "inline-target", reason = "reviewed: planted exporter behind #[doc(inline)]" },
+    { name = "extern-target", reason = "reviewed: planted exporter behind pub extern crate" },
+    { name = "undoc", reason = "reviewed: planted exporter that rustdoc does not show" },
+]

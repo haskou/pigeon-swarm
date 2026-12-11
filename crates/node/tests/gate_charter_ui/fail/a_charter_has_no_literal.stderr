@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/gate_charter_ui/fail/a_charter_has_no_literal.rs:8:20
+  |
+8 |     let _charter = DirectoryCharter(());
+  |                    ^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `DirectoryCharter` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/directory/stores/gate.rs
+  |
+  | pub struct DirectoryCharter(());
+  |                             ^^ private field

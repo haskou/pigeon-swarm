@@ -51,7 +51,7 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(20);
 #[tokio::test(flavor = "multi_thread")]
 async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_correspondent_keeps_its_grant()
  {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
@@ -171,7 +171,7 @@ async fn run_outcomes<C: NodeConnector + DirectoryConnector>(
 /// version 3. A restart after that signs nothing more.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart_signs_no_other() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
@@ -281,7 +281,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
 /// 60 seconds.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no_further_version() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
@@ -363,7 +363,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
 /// bytes, `DENIED`, and rotate the write key for nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_bytes() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let plan = FaultPlan::new([]);

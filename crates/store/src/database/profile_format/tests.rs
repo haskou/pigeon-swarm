@@ -9,7 +9,6 @@ use std::path::PathBuf;
 
 use super::{CURRENT_FORMAT, RECORD_NAME};
 use crate::database::Database;
-use crate::database::sqlcipher::read_head;
 use crate::error::{ProfileFormatError, StoreError};
 use crate::test_fixture::real_keys;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
@@ -75,7 +74,7 @@ fn a_created_profile_holds_the_current_format_byte_and_opens() {
 fn the_creation_writes_the_format_record_as_its_first_and_only_write() {
     let profile = profile();
     let database = profile.open().expect("open");
-    let head = read_head(database.connection()).expect("head");
+    let head = database.sqlcipher().read_head().expect("head");
     assert_eq!(head.writes, 1);
     let names = database.names_with_prefix("").expect("names");
     assert_eq!(names, [RECORD_NAME]);

@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use pigeon_secret_bus::OPERATION_DEADLINE;
 use tempfile::TempDir;
 
-use super::super::bus::OPERATION_DEADLINE;
 use super::super::locator::{ItemName, StoreTag};
 use super::harness::{SESSION, require_the_session, stop_every_keyring_process};
 use super::witness::witnesses_of;
@@ -179,7 +179,7 @@ impl Databases {
             next_second: lead.as_secs(),
             switches: Vec::new(),
         };
-        crate::test_files::copy(
+        pigeon_test_support::files::copy(
             database_file_in(other_home.path()),
             databases.saved_file(Database::Other),
         )
@@ -200,7 +200,7 @@ impl Databases {
     /// sees of it.
     fn save_the_live_database_as(&mut self, database: Database) {
         let fingerprint = fingerprint_of_the_live_database();
-        crate::test_files::copy(self.live_file(), self.saved_file(database))
+        pigeon_test_support::files::copy(self.live_file(), self.saved_file(database))
             .expect("the live database file is saved");
         self.fingerprints.insert(database, fingerprint);
     }
@@ -228,9 +228,10 @@ impl Databases {
         );
         let live = self.live_file();
         let swap = live.with_file_name(".swap");
-        crate::test_files::copy(self.saved_file(target), &swap)
+        pigeon_test_support::files::copy(self.saved_file(target), &swap)
             .expect("the target database is copied");
-        crate::test_files::rename(&swap, &live).expect("the target database replaces the live one");
+        pigeon_test_support::files::rename(&swap, &live)
+            .expect("the target database replaces the live one");
         let second = self.fresh_second();
         let folder = live.parent().expect("the keyrings folder");
         for path in [live.as_path(), folder] {

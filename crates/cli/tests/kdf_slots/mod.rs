@@ -98,8 +98,10 @@ fn try_take(file: &File) -> Option<KdfSlot> {
 /// The slot file `index` of `dir`. A test passes a directory of its own so it
 /// can hold both slots on one thread without waiting on the shared files.
 fn slot_file_in(dir: &Path, index: usize) -> File {
-    crate::test_files::open_lock_file(dir.join(format!("pigeon-cli-argon2-slot-{index}.lock")))
-        .unwrap()
+    pigeon_test_support::files::open_lock_file(
+        dir.join(format!("pigeon-cli-argon2-slot-{index}.lock")),
+    )
+    .unwrap()
 }
 
 /// Takes a free slot among the files of `dir` without waiting and without the

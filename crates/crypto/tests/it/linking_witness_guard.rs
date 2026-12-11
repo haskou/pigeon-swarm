@@ -137,7 +137,9 @@ fn violations(list: &str) -> Vec<String> {
         .collect();
     let mut found = Vec::new();
     for line in &lines {
+        // An `impl<O:Bound>` line of a generic type starts with its kind, then the generics.
         let first = line.split_whitespace().next().unwrap_or_default();
+        let first = first.split('<').next().unwrap_or_default();
         if !KINDS.contains(&first) {
             found.push(format!("unknown kind of line: {line}"));
         }

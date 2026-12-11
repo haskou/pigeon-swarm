@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The repeat of the first call of an operation on the first-call race answer
+//! (ADR 0008 section 2.7, The bus and Create): `gnome-keyring` 42.1 records a
+//! caller from an idle callback, and a handler that runs first answers
+//! `ReadAlias` with `/` and `Service.SearchItems` with `UnknownMethod`.
+//!
+//! - Only the two calls of [`FirstCall`] are repeated, only on their race
+//!   answer ([`is_a_race_answer`]), and neither carries a value.
+//! - At most [`RACE_REPEATS`] repeats, each after [`RACE_PAUSE`], under the
+//!   unchanged call bound and deadline.
+//! - The race error pins no sender (`zbus` keeps none); the first reply that is
+//!   not a race answer pins it. Nothing of a race answer is ever used.
+//!
+//! Notes: ADR 0008 section 2.10.2, `crates/secret-bus/src/bus/first_call.rs`.
+
+use std::collections::HashMap;
+use std::thread;
+use std::time::Duration;
+
+use zbus::{Message, OwnedObjectPath};
+
+use super::{Bus, NO_OBJECT, SERVICE_INTERFACE, SERVICE_PATH};
+use crate::error::{BusError, UNKNOWN_METHOD, failure_of_a_pinned_call};
+
+/// The most repeats of one first call: three sends in all. The second repeat covers a second
+/// race inside one load spike.
+pub(super) const RACE_REPEATS: u32 = 2;
+
+/// The pause before each repeat: about fifty
+/// times the race window measured in the daemon log, and above the scheduler
+/// latency under the load of the pair, so the daemon runs its pending idle first.
+pub(super) const RACE_PAUSE: Duration = Duration::from_millis(50);
+
+/// The alias `ReadAlias` asks for: the collection the adapter writes into;
+/// never created by it.
+const DEFAULT_ALIAS: &str = "default";
+/// The method of [`FirstCall::DefaultAlias`].
+const READ_ALIAS: &str = "ReadAlias";
+/// The method of [`FirstCall::ServiceSearch`].
+const SEARCH_ITEMS: &str = "SearchItems";
+
+/// A first call of an operation that may be sent again. Its object path, interface,
+/// method and body all come from the variant, so no other call can be repeated.
+#[derive(Clone, Copy)]
+pub enum FirstCall<'a> {
+    /// `ReadAlias("default")` on the Service object.
+    DefaultAlias,
+    /// `Service.SearchItems` with these attributes.
+    ServiceSearch(&'a HashMap<&'a str, &'a str>),
+}
+
+impl FirstCall<'_> {
+    /// The kind of this call, without its body.
+    pub(super) const fn kind(self) -> FirstCallKind {
+        match self {
+            Self::DefaultAlias => FirstCallKind::DefaultAlias,
+            Self::ServiceSearch(_) => FirstCallKind::ServiceSearch,
+        }
+    }
+}
+
+/// The kind of a [`FirstCall`]: what the owner pin is armed for before a send.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FirstCallKind {
+    /// `ReadAlias("default")`.
+    DefaultAlias,
+    /// `Service.SearchItems`.
+    ServiceSearch,
+}
+
+impl FirstCallKind {
+    /// Where a call of this kind goes and what it asks.
+    pub(super) const fn target(self) -> CallTarget {
+        let method = match self {
+            Self::DefaultAlias => READ_ALIAS,
+            Self::ServiceSearch => SEARCH_ITEMS,
+        };
+        CallTarget {
+            path: SERVICE_PATH,
+            interface: SERVICE_INTERFACE,
+            method,
+        }
+    }
+
+    /// The kind whose calls go to `target`, if any.
+    fn of(target: CallTarget) -> Option<Self> {
+        [Self::DefaultAlias, Self::ServiceSearch]
+            .into_iter()
+            .find(|kind| kind.target() == target)
+    }
+}
+
+/// The object path, interface and method of one call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct CallTarget {
+    /// The object path the call goes to.
+    pub(super) path: &'static str,
+    /// The interface of the method.
+    pub(super) interface: &'static str,
+    /// The method.
+    pub(super) method: &'static str,
+}
+
+/// Whether `answer` to a call of `target` is the first-call race answer:
+/// `ReadAlias("default")` returning the object path `/`, or
+/// `Service.SearchItems` failing with `UnknownMethod`. Every other answer, and every
+/// other call, is not. `zbus` keeps no sender of that error, so none is checked.
+pub(super) fn is_a_race_answer(target: CallTarget, answer: &Result<Message, BusError>) -> bool {
+    match (FirstCallKind::of(target), answer) {
+        (Some(FirstCallKind::DefaultAlias), Ok(reply)) => names_no_object(reply),
+        (Some(FirstCallKind::ServiceSearch), Err(BusError::Named(name))) => name == UNKNOWN_METHOD,
+        _ => false,
+    }
+}
+
+/// Whether the body of `reply` is the object path `/`.
+fn names_no_object(reply: &Message) -> bool {
+    reply
+        .body()
+        .deserialize::<OwnedObjectPath>()
+        .is_ok_and(|path| path.as_str() == NO_OBJECT)
+}
+
+/// Whether a repeat is left after attempt `attempt` (attempt 0 is the first send).
+/// The one source of the bound: [`step`] and the arming of the owner pin both read
+/// it, so the last attempt is never armed and its race error pins nothing more.
+pub(super) const fn repeat_left(attempt: u32) -> bool {
+    attempt < RACE_REPEATS
+}
+
+/// What follows attempt `attempt` of a first call.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Send the call again after [`RACE_PAUSE`].
+    Repeat,
+    /// Return the answer of this attempt.
+    Stop,
+}
+
+/// A race answer with a repeat left is sent again; anything else stops.
+pub(super) const fn step(attempt: u32, race: bool) -> Step {
+    if race && repeat_left(attempt) {
+        Step::Repeat
+    } else {
+        Step::Stop
+    }
+}
+
+/// The answer of attempt `attempt`. A repeat follows a race answer, so an owner was
+/// there a call ago: a missing service on a repeat is an owner that left, never
+/// `Absent` (ADR 0008 section 2.3 rule 3).
+pub(super) fn answer_of_an_attempt(
+    attempt: u32,
+    answer: Result<Message, BusError>,
+) -> Result<Message, BusError> {
+    if attempt == 0 {
+        answer
+    } else {
+        answer.map_err(failure_of_a_pinned_call)
+    }
+}
+
+/// The answer of a first call once it stops: a `SearchItems` race error left after
+/// the repeats becomes [`BusError::SearchRaceExhausted`], which no caller can read
+/// as a deleted item; every other answer, a `ReadAlias` `/` included, is
+/// returned as it is.
+pub(super) fn final_answer(
+    kind: FirstCallKind,
+    answer: Result<Message, BusError>,
+) -> Result<Message, BusError> {
+    if kind == FirstCallKind::ServiceSearch && is_a_race_answer(kind.target(), &answer) {
+        Err(BusError::SearchRaceExhausted)
+    } else {
+        answer
+    }
+}
+
+/// The repeating entry of the bus: every send still goes through [`Bus::call`], the
+/// one send.
+impl Bus {
+    /// The first `ReadAlias("default")` or `Service.SearchItems` of an operation,
+    /// sent again on its first-call race answer (ADR 0008 section 2.7 Create): at most
+    /// `RACE_REPEATS` times, each after `RACE_PAUSE` on the worker
+    /// thread of the operation, where nothing else is in flight. A `ReadAlias`
+    /// repeat goes to the owner its `/` reply pinned; a `SearchItems` repeat goes to
+    /// the well-known name, since its race error pinned nothing. The same call later
+    /// in the operation is sent once.
+    ///
+    /// The loop bounds the sends at `RACE_REPEATS + 1` by itself: the attempts with
+    /// a repeat left run in it and the last attempt runs after it, so a fault in
+    /// `step` can never send the call without end.
+    ///
+    /// # Errors
+    ///
+    /// [`BusError::SearchRaceExhausted`] for a `SearchItems` race error left after
+    /// the repeats, [`BusError::OwnerLeft`] for a missing service on a repeat, the
+    /// failure of [`Bus::call`] otherwise.
+    pub async fn call_first(&self, first: FirstCall<'_>) -> Result<Message, BusError> {
+        // Read once, before the first send: a `ReadAlias` `/` pins its sender, and
+        // its repeats must still follow.
+        if self.service_owner.holds_a_first_answer() {
+            return self.send_once(first).await;
+        }
+        let kind = first.kind();
+        for attempt in 0..RACE_REPEATS {
+            let answer = self.send_attempt(first, attempt).await;
+            let race = is_a_race_answer(kind.target(), &answer);
+            if step(attempt, race) == Step::Stop {
+                return final_answer(kind, answer);
+            }
+            thread::sleep(RACE_PAUSE);
+            #[cfg(feature = "test-support")]
+            crate::call_seam::before_a_repeat(kind.target().method);
+        }
+        let last = self.send_attempt(first, RACE_REPEATS).await;
+        final_answer(kind, last)
+    }
+
+    /// Attempt `attempt` of `first`: the owner pin is armed for it while a repeat is
+    /// left ([`repeat_left`]) and disarmed once its answer is in.
+    async fn send_attempt(&self, first: FirstCall<'_>, attempt: u32) -> Result<Message, BusError> {
+        if repeat_left(attempt) {
+            self.service_owner.arm(first.kind());
+        }
+        let answer = self.send_once(first).await;
+        self.service_owner.disarm();
+        answer_of_an_attempt(attempt, answer)
+    }
+
+    /// One send of `first` through [`Self::call`]: its target and body come from
+    /// the variant.
+    async fn send_once(&self, first: FirstCall<'_>) -> Result<Message, BusError> {
+        let CallTarget {
+            path,
+            interface,
+            method,
+        } = first.kind().target();
+        match first {
+            FirstCall::DefaultAlias => self.call(path, interface, method, &DEFAULT_ALIAS).await,
+            FirstCall::ServiceSearch(attributes) => {
+                self.call(path, interface, method, attributes).await
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::CALL_BOUND;
+    use super::*;
+
+    const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
+    const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
+    const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
+    const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
+    const COLLECTION_PATH: &str = "/org/freedesktop/secrets/collection/login";
+    const ITEM_PATH: &str = "/org/freedesktop/secrets/collection/login/1";
+    const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
+    const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
+    const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
+
+    fn a_call() -> Message {
+        Message::method_call(SERVICE_PATH, "Probe")
+            .destination(":1.2")
+            .build(&())
+            .expect("a valid message")
+    }
+
+    /// A method return from a unique name, holding `body`.
+    fn a_reply_holding<Body>(body: &Body) -> Message
+    where
+        Body: serde::Serialize + zbus::DynamicType,
+    {
+        Message::method_return(&a_call().header())
+            .sender(":1.7")
+            .build(body)
+            .expect("a valid reply")
+    }
+
+    fn a_path_reply(path: &str) -> Message {
+        a_reply_holding(&OwnedObjectPath::try_from(path).expect("a valid object path"))
+    }
+
+    /// An error reply named `name` from a unique name, through the conversion the
+    /// `zbus` socket reader applies to every error reply.
+    fn an_error_reply(name: &str) -> Result<Message, BusError> {
+        let reply = Message::error(&a_call().header(), name)
+            .sender(":1.7")
+            .build(&("detail that must not travel",))
+            .expect("a valid reply");
+        Err(BusError::of_zbus_error(&zbus::Error::from(reply)))
+    }
+
+    fn target(path: &'static str, interface: &'static str, method: &'static str) -> CallTarget {
+        CallTarget {
+            path,
+            interface,
+            method,
+        }
+    }
+
+    const DEFAULT_ALIAS: CallTarget = FirstCallKind::DefaultAlias.target();
+    const SERVICE_SEARCH: CallTarget = FirstCallKind::ServiceSearch.target();
+
+    #[test]
+    fn a_race_error_arrives_as_its_name() {
+        assert_eq!(
+            an_error_reply(UNKNOWN_METHOD).err(),
+            Some(BusError::Named(UNKNOWN_METHOD.to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_race_answer_is_only_the_two_rows() {
+        assert!(is_a_race_answer(
+            DEFAULT_ALIAS,
+            &Ok(a_path_reply(NO_OBJECT))
+        ));
+        assert!(is_a_race_answer(
+            SERVICE_SEARCH,
+            &an_error_reply(UNKNOWN_METHOD)
+        ));
+        let not_an_alias_race = [
+            Ok(a_path_reply(COLLECTION_PATH)),
+            Ok(a_reply_holding(&("/",))),
+            an_error_reply(UNKNOWN_METHOD),
+            Err(BusError::Stalled),
+        ];
+        for (row, answer) in not_an_alias_race.iter().enumerate() {
+            assert!(!is_a_race_answer(DEFAULT_ALIAS, answer), "alias row {row}");
+        }
+        let not_a_search_race = [
+            Ok(a_reply_holding(&(
+                Vec::<OwnedObjectPath>::new(),
+                Vec::<OwnedObjectPath>::new(),
+            ))),
+            Ok(a_path_reply(NO_OBJECT)),
+            an_error_reply(IS_LOCKED),
+            an_error_reply(SERVICE_UNKNOWN),
+            an_error_reply(NAME_HAS_NO_OWNER),
+            an_error_reply(NO_REPLY),
+            Err(BusError::Stalled),
+            Err(BusError::Unclassified),
+            Err(BusError::OwnerLeft),
+            Err(BusError::NoBus),
+        ];
+        for (row, answer) in not_a_search_race.iter().enumerate() {
+            assert!(
+                !is_a_race_answer(SERVICE_SEARCH, answer),
+                "search row {row}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_other_call_has_a_race_answer() {
+        let other_calls = [
+            target(SERVICE_PATH, SERVICE_INTERFACE, "OpenSession"),
+            target(COLLECTION_PATH, COLLECTION_INTERFACE, "CreateItem"),
+            target(ITEM_PATH, ITEM_INTERFACE, "Delete"),
+            target(ITEM_PATH, ITEM_INTERFACE, "GetSecret"),
+            target(SERVICE_PATH, PROPERTIES_INTERFACE, "Get"),
+            target(COLLECTION_PATH, COLLECTION_INTERFACE, SEARCH_ITEMS),
+            target(SERVICE_PATH, PROPERTIES_INTERFACE, SEARCH_ITEMS),
+            target(COLLECTION_PATH, SERVICE_INTERFACE, READ_ALIAS),
+        ];
+        for other in other_calls {
+            for answer in [an_error_reply(UNKNOWN_METHOD), Ok(a_path_reply(NO_OBJECT))] {
+                assert!(!is_a_race_answer(other, &answer), "{}", other.method);
+            }
+        }
+    }
+
+    #[test]
+    fn the_steps_repeat_a_race_answer_at_most_twice() {
+        assert!(repeat_left(0));
+        assert!(repeat_left(1));
+        assert!(!repeat_left(2));
+        assert_eq!(step(0, true), Step::Repeat);
+        assert_eq!(step(1, true), Step::Repeat);
+        assert_eq!(step(2, true), Step::Stop);
+        assert_eq!(step(3, true), Step::Stop);
+        for attempt in 0..=3 {
+            assert_eq!(step(attempt, false), Step::Stop, "attempt {attempt}");
+        }
+    }
+
+    #[test]
+    fn the_race_repeats_and_pause_are_the_adr_0008_values() {
+        assert_eq!(RACE_REPEATS, 2);
+        assert_eq!(RACE_PAUSE, Duration::from_millis(50));
+        assert!(RACE_PAUSE * RACE_REPEATS < CALL_BOUND);
+    }
+
+    #[test]
+    fn an_exhausted_search_race_is_its_own_error() {
+        assert_eq!(
+            final_answer(FirstCallKind::ServiceSearch, an_error_reply(UNKNOWN_METHOD)).err(),
+            Some(BusError::SearchRaceExhausted)
+        );
+    }
+
+    #[test]
+    fn a_final_answer_other_than_the_search_race_is_kept() {
+        let alias = final_answer(FirstCallKind::DefaultAlias, Ok(a_path_reply(NO_OBJECT)))
+            .expect("the alias / is returned as it is");
+        assert!(names_no_object(&alias));
+        assert_eq!(
+            final_answer(FirstCallKind::ServiceSearch, an_error_reply(IS_LOCKED)).err(),
+            Some(BusError::Named(IS_LOCKED.to_owned()))
+        );
+        assert_eq!(
+            final_answer(FirstCallKind::DefaultAlias, an_error_reply(UNKNOWN_METHOD)).err(),
+            Some(BusError::Named(UNKNOWN_METHOD.to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_repeat_that_finds_no_owner_is_owner_left() {
+        for name in [SERVICE_UNKNOWN, NAME_HAS_NO_OWNER] {
+            let missing = BusError::Named(name.to_owned());
+            for attempt in [1, 2] {
+                assert_eq!(
+                    answer_of_an_attempt(attempt, Err(missing.clone())).err(),
+                    Some(BusError::OwnerLeft),
+                    "{name} at attempt {attempt}"
+                );
+            }
+            assert_eq!(
+                answer_of_an_attempt(0, Err(missing.clone())).err(),
+                Some(missing),
+                "the first send keeps {name}"
+            );
+        }
+        assert_eq!(
+            answer_of_an_attempt(1, Err(BusError::Stalled)).err(),
+            Some(BusError::Stalled)
+        );
+    }
+}

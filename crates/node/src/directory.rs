@@ -11,7 +11,8 @@
 //!   a request selects it.
 //! - [`answer`]: one function per kind of store outcome, each variant to one answer.
 //! - [`publish_shares`]: the share of publishes one source prefix may have in flight.
-//! - [`stores`]: opens the four stores on the one database file.
+//! - [`stores`]: opens the four stores on the one database file, with the one verification
+//!   gate of the node (owner, charter and gate type).
 
 pub mod answer;
 pub mod publish_shares;
@@ -40,4 +41,7 @@ pub use publish_shares::{
     ShareHold, publish_share,
 };
 pub use service::{DirectoryService, Requester};
-pub use stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};
+pub use stores::{
+    DIRECTORY_DB_FILE, DirectoryCharter, DirectoryGate, DirectoryOpenError, DirectoryStores,
+    NodeGate,
+};

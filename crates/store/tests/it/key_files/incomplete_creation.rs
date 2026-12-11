@@ -55,7 +55,7 @@ fn snapshot(directory: &Path) -> Vec<(String, Option<Vec<u8>>)> {
 /// kind change left. No database and no staging database.
 fn plant_a_profile_whose_database_moved_away(database: &Path) {
     create(database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    crate::test_files::write(locator_path(database, 0x01), b"a hardware locator").unwrap();
+    pigeon_test_support::files::write(locator_path(database, 0x01), b"a hardware locator").unwrap();
     let mut lock = ProfileLock::acquire(database).unwrap();
     let pending = PreparedLocator::for_tests(KeyLocator::new(PENDING_NAME.to_vec()));
     let attempt = KeyFiles::new(database, &PlatformFiles)
@@ -69,8 +69,10 @@ fn plant_a_profile_whose_database_moved_away(database: &Path) {
 /// `<db>.creating` and `<db>.creating-journal`, the staging database of a
 /// creation that did not finish and its journal.
 fn leave_staging_files(database: &Path) {
-    crate::test_files::write(sibling(database, ".creating"), b"a half-written database").unwrap();
-    crate::test_files::write(sibling(database, ".creating-journal"), b"its journal").unwrap();
+    pigeon_test_support::files::write(sibling(database, ".creating"), b"a half-written database")
+        .unwrap();
+    pigeon_test_support::files::write(sibling(database, ".creating-journal"), b"its journal")
+        .unwrap();
 }
 
 /// Clears what a creation left at `database` over `files`, under its lock.
@@ -117,7 +119,7 @@ fn clearing_beside_a_malformed_or_oversized_key_file_without_its_staging_databas
     ] {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("profile.db");
-        crate::test_files::write(key_file_path(&database), &bytes).unwrap();
+        pigeon_test_support::files::write(key_file_path(&database), &bytes).unwrap();
         drop(ProfileLock::acquire(&database).unwrap());
         let before = snapshot(directory.path());
 
@@ -140,7 +142,7 @@ fn clearing_with_a_directory_at_the_staging_name_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     plant_a_profile_whose_database_moved_away(&database);
-    crate::test_files::create_dir(sibling(&database, ".creating")).unwrap();
+    pigeon_test_support::files::create_dir(sibling(&database, ".creating")).unwrap();
     drop(ProfileLock::acquire(&database).unwrap());
     let before = snapshot(directory.path());
 
@@ -160,7 +162,8 @@ fn clearing_with_only_the_staging_journal_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     plant_a_profile_whose_database_moved_away(&database);
-    crate::test_files::write(sibling(&database, ".creating-journal"), b"its journal").unwrap();
+    pigeon_test_support::files::write(sibling(&database, ".creating-journal"), b"its journal")
+        .unwrap();
     drop(ProfileLock::acquire(&database).unwrap());
     let before = snapshot(directory.path());
 
@@ -236,7 +239,9 @@ fn a_staging_database_is_never_created_beside_a_key_file() {
         let database = directory.path().join("profile.db");
         match &planted {
             None => create(&database, &key_file(0x20), None).unwrap(),
-            Some(bytes) => crate::test_files::write(key_file_path(&database), bytes).unwrap(),
+            Some(bytes) => {
+                pigeon_test_support::files::write(key_file_path(&database), bytes).unwrap();
+            }
         }
         let mut lock = ProfileLock::acquire(&database).unwrap();
         let before = snapshot(directory.path());
@@ -292,9 +297,9 @@ fn the_incomplete_creation_file_names_are_the_files_the_clearing_removes() {
 fn the_incomplete_creation_names_and_directory_follow_the_canonical_database_path() {
     let directory = tempfile::tempdir().unwrap();
     let (spelled, target) = (directory.path().join("a"), directory.path().join("b"));
-    crate::test_files::create_dir(&spelled).unwrap();
-    crate::test_files::create_dir(&target).unwrap();
-    crate::test_files::write(target.join("x"), b"").unwrap();
+    pigeon_test_support::files::create_dir(&spelled).unwrap();
+    pigeon_test_support::files::create_dir(&target).unwrap();
+    pigeon_test_support::files::write(target.join("x"), b"").unwrap();
     if !symlink(target.join("x").to_str().unwrap(), &spelled.join("new.db")) {
         return;
     }

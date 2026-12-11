@@ -4,9 +4,9 @@
 //! `IdentityKey` it takes.
 
 use libsignal_protocol::{Fingerprint, IdentityKey};
+use pigeon_crypto_base::account::ACCOUNT_ID_LEN;
 
 use super::CurvePublicKey;
-use crate::account::ACCOUNT_ID_LEN;
 use crate::error::{CryptoError, internal};
 
 /// One side of the number: a canonical identity key and the 32 raw bytes of its `AccountId`.

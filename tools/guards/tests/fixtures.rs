@@ -74,16 +74,16 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 15);
+    assert_eq!(report.members.len(), 16);
     // One file per crate, plus proto's build.rs and `#[path]` module,
-    // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
+    // crypto's `kdf` and `kdf/derivation` and platform's `test_files` module, the Win32
     // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
     // `nonce_source`, which is no draw site any more.
     // Proto's build script is the one the generated-code rule lists.
-    assert_eq!(report.files_scanned, 22);
-    // The workspace manifest and the 15 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 23);
+    // The workspace manifest and the 16 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 16);
+    assert_eq!(report.lint_files_checked, 17);
 }
 
 #[test]
@@ -134,83 +134,6 @@ fn sources_outside_crate_dir_fail() {
     }
     // The target outside the crate holds no scanned source.
     assert!(!text.contains("cli_main.rs:"), "{text}");
-}
-
-#[test]
-fn platform_test_support_outside_dev_dependencies_fails() {
-    let report = run("bad-platform-test-support");
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![
-            (Rule::PlatformTestSupport, "pigeon-net"),
-            (Rule::PlatformTestSupport, "pigeon-net"),
-            (Rule::PlatformTestSupport, "pigeon-sdk"),
-            (Rule::PlatformTestSupport, "pigeon-store"),
-            (Rule::PlatformTestSupport, "pigeon-store"),
-        ],
-        "{text}"
-    );
-    for needle in [
-        // `[dependencies]` entry naming the feature.
-        "pigeon-store: Cargo.toml: enables pigeon-platform feature `test-support` (normal)",
-        // `[build-dependencies]` entry inheriting it from `[workspace.dependencies]`.
-        "pigeon-store: Cargo.toml: enables pigeon-platform feature `test-support` (build)",
-        // Renamed entry reaching it through the platform feature `sim`.
-        "pigeon-net: Cargo.toml: enables pigeon-platform feature `sim` (normal)",
-        // Feature forward through the rename.
-        "pigeon-net: Cargo.toml: feature `fast` forwards `clock/test-support`",
-        // Target-specific `[dependencies]` table.
-        "pigeon-sdk: Cargo.toml: enables pigeon-platform feature `test-support` (normal under [target.'cfg(unix)'])",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // The dev-dependency of apps/client enables the same feature and passes.
-    assert!(!text.contains("pigeon-client"), "{text}");
-}
-
-#[test]
-fn crypto_test_support_outside_dev_dependencies_fails() {
-    let report = run("bad-crypto-test-support");
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::CryptoTestSupport, "pigeon-core"); 2],
-        "{text}"
-    );
-    for needle in [
-        // `[dependencies]` entry naming the feature.
-        "pigeon-core: Cargo.toml: enables pigeon-crypto feature `test-support` (normal)",
-        // Feature forward of the same feature.
-        "pigeon-core: Cargo.toml: feature `fast` forwards `pigeon-crypto/test-support`",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    // The dev-dependency of pigeon-sdk enables the same feature and passes.
-    assert!(!text.contains("pigeon-sdk"), "{text}");
-}
-
-#[test]
-fn sdk_test_support_outside_dev_dependencies_fails() {
-    // Negative control of the device-key accessor of `pigeon-sdk`: a normal
-    // entry and a feature forward enable it; the self dev edge of the sdk and
-    // the dev entry of apps/client pass.
-    let report = run("bad-sdk-test-support");
-    let (pairs, text) = summary(&report);
-    assert_eq!(
-        pairs,
-        vec![(Rule::SdkTestSupport, "pigeon-libp2p-client"); 2],
-        "{text}"
-    );
-    for needle in [
-        // `[dependencies]` entry naming the feature.
-        "pigeon-libp2p-client: Cargo.toml: enables pigeon-sdk feature `test-support` (normal)",
-        // Feature forward of the same feature.
-        "pigeon-libp2p-client: Cargo.toml: feature `fast` forwards `pigeon-sdk/test-support`",
-    ] {
-        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
-    }
-    assert!(!text.contains("pigeon-client"), "{text}");
 }
 
 #[test]
@@ -392,17 +315,17 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/outside.rs:38: `allow(style)`",
         "pigeon-crypto: src/outside.rs:41: `allow(all)`",
         "pigeon-crypto: src/outside.rs:44: `expect(style)`",
-        // pigeon-platform may expect `disallowed_methods` in clock.rs only.
-        "pigeon-platform: src/clock.rs:11: `allow(clippy::disallowed_types)`",
+        // pigeon-platform may expect `disallowed_methods` in test_files.rs only.
+        "pigeon-platform: src/test_files.rs:11: `allow(clippy::disallowed_types)`",
         "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // Must-pass lines: the exceptions of kdf/derivation.rs and clock.rs, and a `deny`
+    // Must-pass lines: the exceptions of kdf/derivation.rs and test_files.rs, and a `deny`
     // of a guarded lint in a lints table (workspace and crate).
     for allowed in [
         "src/kdf/derivation.rs:5:",
-        "src/clock.rs:5:",
+        "src/test_files.rs:5:",
         "pigeon-platform: crates/platform/Cargo.toml",
         "disallowed_methods` is set",
     ] {
@@ -479,9 +402,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-macro-rng", "macro-rng"),
     passes("pass-generated-code"),
     fails_with("bad-generated-code", "generated-code"),
-    fails_with("bad-platform-test-support", "platform-test-support"),
-    fails_with("bad-crypto-test-support", "crypto-test-support"),
-    fails_with("bad-sdk-test-support", "sdk-test-support"),
+    fails_with("bad-test-support", "zeta-test-support"),
     passes("pass-dev-only-crypto-edges"),
     fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),

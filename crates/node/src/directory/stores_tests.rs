@@ -8,9 +8,10 @@ use libp2p::PeerId;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode, RecordKind};
 
 use super::stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};
-use super::test_support::{Account, answer, publish};
+use super::test_support::{Account, Device, Fixture, answer, open_admission, publish};
 use crate::config::{Config, IdentityAdmissionError};
 use crate::directory::Requester;
+use crate::records::gate_tests::support::{Saturated, gate_of};
 
 fn config(data_dir: &std::path::Path, flags: &[&str]) -> Config {
     let mut args = vec!["pigeon-node", "--data-dir", data_dir.to_str().unwrap()];
@@ -194,4 +195,25 @@ fn the_existence_query_tells_a_stored_identity_from_an_unknown_one() {
             .has_identity_doc(&alice.account_id_bytes())
             .unwrap()
     );
+}
+
+/// The stores a node opens take one gate between them (spec 4.5): the permits
+/// that one verification holds are not there for a publish through any other store.
+#[test]
+fn every_store_of_a_node_draws_on_the_one_gate() {
+    let gate = gate_of(1, 1);
+    let node = Fixture::with_gate(open_admission(10), gate.clone());
+    let alice = Account::alice();
+    node.admit(&alice);
+    let saturated = Saturated::of(&gate, 1, 1, alice.keys(), &alice.profile(1, "holder"));
+
+    let dropped = [
+        (RecordKind::IdentityDoc, alice.doc(2, &["public"])),
+        (RecordKind::DeviceList, alice.list(1, &[&Device::new(1)])),
+        (RecordKind::Profile, alice.profile(1, "Alice")),
+    ]
+    .map(|(kind, record)| node.try_send(publish(kind, record)));
+
+    assert_eq!(dropped, [None, None, None]);
+    drop(saturated);
 }

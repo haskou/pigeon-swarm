@@ -18,7 +18,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 use libp2p::PeerId;
@@ -37,7 +37,9 @@ use super::{
     },
     store::{IntroBlobId, IntroStore, IntroStoreError, Removed},
 };
-use crate::{challenge::ChallengeBook, connection_gate::SourcePrefix, store::lock};
+use crate::{
+    challenge::ChallengeBook, connection_gate::SourcePrefix, millis::unix_secs_signed, store::lock,
+};
 
 mod data_path;
 mod housekeeping;
@@ -256,17 +258,9 @@ impl IntroService {
         self.clock.now()
     }
 
-    /// Seconds since the Unix epoch, saturating at zero for a clock before it.
-    fn unix_seconds(now: SystemTime) -> i64 {
-        now.duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
-            .unwrap_or(0)
-    }
-
     fn oldest_unexpired(&self, now: SystemTime) -> i64 {
         let expiry = i64::try_from(self.limits.expiry().as_secs()).unwrap_or(i64::MAX);
-        Self::unix_seconds(now).saturating_sub(expiry)
+        unix_secs_signed(now).saturating_sub(expiry)
     }
 
     /// The device key allowed to read `queue`: the key a temporary linking

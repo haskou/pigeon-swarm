@@ -20,9 +20,10 @@ use crate::lexer::{Token, TokenKind};
 const CFG_MACROS: [&str; 3] = ["cfg", "cfg_select", "cfg_if"];
 
 /// The `(crate, file)` pairs whose every release build goes through the product artifact checker.
-const RELEASE_GUARD_FILES: [(&str, &str); 2] = [
+const RELEASE_GUARD_FILES: [(&str, &str); 3] = [
     ("pigeon-node", "src/main.rs"),
     ("pigeon-cli", "src/main.rs"),
+    ("pigeon-client", "src/main.rs"),
 ];
 
 /// The excused tokens, split at spaces (a string literal stands as `""`); the atom is token 8.

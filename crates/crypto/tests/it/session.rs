@@ -17,7 +17,7 @@ use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
 };
 use pigeon_proto::directory::DeviceBundle;
-use support::{Peer, Published, SEED_V1, SEED_V2, SEED_V3, clock, payload_of};
+use support::{Peer, Published, SEED_V1, SEED_V2, SEED_V3, StoredRows, clock, payload_of};
 
 /// Framing tags of `framing.rs`: a ratchet message and a session-starting message.
 const TAG_RATCHET_MESSAGE: u8 = 2;
@@ -538,17 +538,19 @@ fn a_full_mlkem1024_session_runs_pqxdh_and_first_messages() {
     assert_eq!(&*at_bob.decrypt(&next).expect("bob reads"), b"second");
 
     // The PQ-2 floor (PQXDH and SPQR): the import refuses a record below it.
-    for (owner, peer, session) in [(&bob, &alice, &at_bob), (&alice, &bob, &at_alice)] {
-        let record = session.export_record().expect("exports");
-        Session::import_record(
+    for (owner, peer, session) in [(&bob, &alice, &mut at_bob), (&alice, &bob, &mut at_alice)] {
+        let mut table = StoredRows::default();
+        session.commit_record(&mut table).expect("commits");
+        Session::import_stored(
+            &table,
             &owner.identity,
             &owner.keys,
             owner.device_id,
             RegistrationId::generate(),
             &peer.peer(),
-            record,
             clock(),
         )
+        .expect("the record is read")
         .expect("the record meets the session floor");
     }
 }

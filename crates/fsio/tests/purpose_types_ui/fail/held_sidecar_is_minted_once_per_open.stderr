@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `sidecar`
+ --> tests/purpose_types_ui/fail/held_sidecar_is_minted_once_per_open.rs:8:13
+  |
+6 | fn probe(sidecar: LockSidecar) {
+  |          ------- move occurs because `sidecar` has type `LockSidecar`, which does not implement the `Copy` trait
+7 |     let _ = sidecar.try_lock();
+  |                     ---------- `sidecar` moved due to this method call
+8 |     let _ = sidecar.try_lock();
+  |             ^^^^^^^ value used here after move
+  |
+note: `pigeon_fsio::lock::LockSidecar::try_lock` takes ownership of the receiver `self`, which moves `sidecar`
+ --> src/lock.rs
+  |
+  |     pub fn try_lock(self) -> Result<HeldSidecar, TryLockError> {
+  |                     ^^^^

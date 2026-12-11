@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::directory::NodeGate;
 use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
@@ -19,7 +20,6 @@ use pigeon_crypto::prekey_batch::{
 };
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
@@ -248,7 +248,7 @@ pub(crate) struct Fixture {
     pub(crate) peer: PeerId,
     pub(crate) path: PathBuf,
     /// The one verification gate of this node's stores.
-    pub(crate) gate: Arc<VerificationGate>,
+    pub(crate) gate: NodeGate,
     _files: tempfile::TempDir,
 }
 
@@ -262,7 +262,7 @@ impl Fixture {
 
     /// As [`new`](Self::new), over the verification `gate` that every store of
     /// the node shares: a test that fills the gate passes its own.
-    pub(crate) fn with_gate(admission: IdentityAdmission, gate: Arc<VerificationGate>) -> Self {
+    pub(crate) fn with_gate(admission: IdentityAdmission, gate: NodeGate) -> Self {
         Self::with_gate_and_share(admission, gate, ROOMY_SHARE)
     }
 
@@ -271,7 +271,7 @@ impl Fixture {
     /// own.
     pub(crate) fn with_gate_and_share(
         admission: IdentityAdmission,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
         publishes_per_prefix: NonZeroUsize,
     ) -> Self {
         let files = tempfile::tempdir().unwrap();

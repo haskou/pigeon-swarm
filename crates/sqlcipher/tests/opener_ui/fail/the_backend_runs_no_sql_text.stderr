@@ -1,0 +1,5 @@
+error[E0599]: no method named `execute_batch` found for reference `&SqlCipherBackend` in the current scope
+ --> tests/opener_ui/fail/the_backend_runs_no_sql_text.rs:7:21
+  |
+7 |     let _ = backend.execute_batch("ATTACH DATABASE 'plain.db' AS plain KEY ''");
+  |                     ^^^^^^^^^^^^^ method not found in `&SqlCipherBackend`

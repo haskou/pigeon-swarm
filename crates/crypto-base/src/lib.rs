@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The items that `pigeon-crypto` and its key adapter both need, in a crate
+//! below both: the zeroizing heap block of the secret types ([`secret`]), the
+//! device id ([`device`]), the length of an account id ([`account`]), the
+//! error of these items ([`error`]) and, for tests only, the operation counts
+//! of the constant-work checks (`work_count`).
+//!
+//! What may live here: plain types and constants with no cryptographic act.
+//! The crate has no edge to a cryptographic library, to `rand`, `rand_core` or
+//! `getrandom`, or to any other member (ADR 0004 section 3; `[crypto]` and
+//! `[direction]` of `tools/guards/metadata_check.py`); `pigeon-crypto` is its
+//! only dependent and keeps the public paths of these items.
+#![deny(clippy::pub_use, unreachable_pub, missing_docs)]
+
+pub mod account;
+pub mod device;
+pub mod error;
+pub mod secret;
+// The operation counts of the constant-work tests; absent from a product build
+// (`tools/dev/product-artifact-check.sh`, `PAC_MARKERS`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod work_count;

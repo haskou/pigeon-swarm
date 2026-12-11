@@ -250,7 +250,7 @@ async fn wait_until(what: &str, condition: impl Fn() -> bool) {
 /// A node over `gate` that takes the account of alice, with a share of
 /// `share` publishes per prefix, and jobs that serve it.
 fn node_with_share(
-    gate: &std::sync::Arc<pigeon_crypto::signature_gate::VerificationGate>,
+    gate: &crate::directory::NodeGate,
     share: usize,
     bound: usize,
 ) -> (Fixture, DirectoryJobs<()>, Account) {
@@ -259,7 +259,7 @@ fn node_with_share(
 
 /// As [`node_with_share`], with the byte budgets `budgets`.
 fn node_with_budgets(
-    gate: &std::sync::Arc<pigeon_crypto::signature_gate::VerificationGate>,
+    gate: &crate::directory::NodeGate,
     share: usize,
     bound: usize,
     budgets: &DirectoryBudgets,

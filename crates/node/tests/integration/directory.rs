@@ -29,6 +29,7 @@ use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
+use pigeon_node::directory::NodeGate;
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -498,7 +499,7 @@ impl FullGate {
     /// The longest a wait for the gate's counts lasts; it only stops a hang.
     const HANG_GUARD: Duration = Duration::from_secs(30);
 
-    fn fill(gate: &Arc<VerificationGate>, account: &Account) -> Self {
+    fn fill(gate: &NodeGate, account: &Account) -> Self {
         let mut full = Self {
             releases: Vec::new(),
             threads: Vec::new(),
@@ -510,7 +511,7 @@ impl FullGate {
         full
     }
 
-    fn hold(&mut self, gate: &Arc<VerificationGate>, account: &Account) {
+    fn hold(&mut self, gate: &NodeGate, account: &Account) {
         let (release, released) = std::sync::mpsc::channel::<()>();
         let (gate, keys, record) = (
             gate.clone(),
@@ -547,7 +548,7 @@ impl Drop for FullGate {
 /// An in-process node that serves the directory over `gate`, which the test
 /// holds: a node of the product builds its own from its flags and has nothing a
 /// test could fill.
-async fn serve_directory_over(gate: &Arc<VerificationGate>) -> Served {
+async fn serve_directory_over(gate: &NodeGate) -> Served {
     let data = private_tempdir().unwrap();
     let config = Config::try_parse_from([
         "pigeon-node",

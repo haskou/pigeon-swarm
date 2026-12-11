@@ -43,4 +43,7 @@ pigeon-platform = { workspace = true, features = ["test-support"] }
 # a dev-only edge (ADR 0004 section 9), never under `[dependencies]` (`tools/guards` rule
 # `sdk-test-support`).
 pigeon-sdk = { workspace = true, features = ["test-support"] }
+# The file and process helpers of the tests: a dev-only edge (ADR 0004 section 9), never under
+# `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
 tempfile = { workspace = true }

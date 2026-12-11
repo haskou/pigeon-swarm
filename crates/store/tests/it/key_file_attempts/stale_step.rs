@@ -29,7 +29,7 @@ fn unusable_t1_locators() -> Vec<Vec<u8>> {
 #[test]
 fn a_record_over_a_stale_t1_locator_without_a_key_file_lists_it_first() {
     let profile = Profile::new();
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
     )
@@ -64,7 +64,7 @@ fn a_record_over_a_stale_t1_locator_without_a_key_file_lists_it_first() {
 fn a_record_over_an_unusable_stale_t1_locator_writes_nothing() {
     for unusable in unusable_t1_locators() {
         let profile = Profile::new();
-        crate::test_files::write(t1_locator_path(&profile.database), &unusable).unwrap();
+        pigeon_test_support::files::write(t1_locator_path(&profile.database), &unusable).unwrap();
         let steps = Steps::recording();
         let mut lock = profile.lock();
         let shown = &unusable[..unusable.len().min(3)];
@@ -100,12 +100,12 @@ fn a_record_whose_stale_name_cannot_be_listed_writes_nothing() {
                 StoreError::KeyFile(KeyFileError::AttemptListFull)
             }
             1 => {
-                crate::test_files::write(list_path(&profile.database), [1, 0]).unwrap();
+                pigeon_test_support::files::write(list_path(&profile.database), [1, 0]).unwrap();
                 StoreError::KeyFile(KeyFileError::AttemptListMalformed)
             }
             _ => StoreError::Io(io::ErrorKind::Other),
         };
-        crate::test_files::write(
+        pigeon_test_support::files::write(
             t1_locator_path(&profile.database),
             t1_locator_bytes(&name(0)),
         )
@@ -143,7 +143,7 @@ fn a_record_whose_stale_name_cannot_be_listed_writes_nothing() {
 fn a_record_with_seven_entries_and_a_stale_name_lists_it_and_refuses_the_attempt() {
     let profile = Profile::new();
     profile.record(&[2, 3, 4, 5, 6, 7, 8]);
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
     )
@@ -172,7 +172,7 @@ fn a_record_with_seven_entries_and_a_stale_name_lists_it_and_refuses_the_attempt
 #[test]
 fn a_t1_creation_over_a_listed_stale_locator_writes_the_list_once() {
     let profile = Profile::new();
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
     )
@@ -215,7 +215,7 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
     let files = profile.files(&steps);
     let mut lock = profile.lock();
     let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
     )
@@ -244,7 +244,7 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
     let files = profile.files(&steps);
     let mut lock = profile.lock();
     let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
     )
@@ -272,7 +272,8 @@ fn a_record_on_a_profile_of_another_kind_with_an_unusable_t1_locator_writes_noth
     for kind in [0x20, 0x01] {
         let profile = Profile::new();
         profile.profile_of_kind(kind);
-        crate::test_files::write(t1_locator_path(&profile.database), b"left by a crash").unwrap();
+        pigeon_test_support::files::write(t1_locator_path(&profile.database), b"left by a crash")
+            .unwrap();
         let steps = Steps::recording();
         let mut lock = profile.lock();
 
@@ -297,7 +298,7 @@ fn a_record_on_a_profile_of_another_kind_with_an_unusable_t1_locator_writes_noth
 fn a_record_on_a_profile_of_another_kind_lists_no_stale_name() {
     let profile = Profile::new();
     profile.profile_of_kind(0x20);
-    crate::test_files::write(
+    pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(7)),
     )

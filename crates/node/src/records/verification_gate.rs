@@ -3,12 +3,12 @@
 //! "Verification limit and its wait queue"): its validated sizes and the one function
 //! that builds the gate.
 //!
-//! **One gate per node.** Every record store takes the same `Arc<VerificationGate>` at
-//! open, so a publish through any of them draws on one limit. A store that built its
-//! own gate would have its own limit, so `VerificationGate::new` is banned in this
-//! crate (`clippy.toml`) and `DirectoryStores::open_for` is its one call, built from
-//! the validated [`VerificationLimits::limit`] and [`VerificationLimits::queue`].
-//! Tests use `VerificationGate::for_tests`, which a product build does not have.
+//! **One gate per node.** Every record store takes the same `NodeGate` at
+//! open, so a publish through any of them draws on one limit. A gate is built from
+//! the `DirectoryCharter` that only `DirectoryStores::open_for` makes, with the
+//! validated [`VerificationLimits::limit`] and [`VerificationLimits::queue`], so a
+//! store cannot build a gate of its own. Tests use `VerificationGate::for_tests`,
+//! which a product build does not have.
 //!
 //! **The values** are configuration (`crate::config`): the limit of concurrent
 //! verifications, the size of the wait queue and the bound of directory jobs per
@@ -26,6 +26,8 @@ use pigeon_crypto::signature_gate::VerificationGate;
 use super::RecordStoreError;
 #[cfg(test)]
 use super::device_list::AccountKeyLookup;
+#[cfg(test)]
+use crate::directory::NodeGate;
 use crate::flag_range::{OutOfRange, nonzero_usize};
 #[cfg(test)]
 use pigeon_crypto::identity_records::AccountKeys;
@@ -208,7 +210,7 @@ pub(super) fn refused_or_busy<E>(gated: Gated<E>) -> Result<E, RecordStoreError>
 /// 64 waiting places. `VerificationGate::for_tests` is the test-only
 /// constructor; a product build does not have it.
 #[cfg(test)]
-pub(crate) fn roomy_gate_for_tests() -> Arc<VerificationGate> {
+pub(crate) fn roomy_gate_for_tests() -> NodeGate {
     let sixty_four = NonZeroUsize::MIN.saturating_add(63);
     Arc::new(VerificationGate::for_tests(sixty_four, sixty_four))
 }

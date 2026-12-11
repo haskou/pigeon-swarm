@@ -17,9 +17,9 @@
 
 use std::collections::HashMap;
 
+use pigeon_secret_bus::Bus;
 use zbus::OwnedObjectPath;
 
-use super::bus::Bus;
 use super::classify::BusFailure;
 use super::locator::ItemName;
 use super::service_calls::{

@@ -372,11 +372,15 @@ Node.js binding for bots is empty.
 | Crate | What it holds today |
 | --- | --- |
 | `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
+| `pigeon-crypto-base` | The plain items that `pigeon-crypto` and its key adapter both need: the zeroizing heap block of the secret types, `DeviceId`, the account id length and their error. No cryptographic library; only `pigeon-crypto` depends on it and keeps their public paths. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
 | `pigeon-core` | Domain logic with no I/O: accounts, envelopes, padding, the first-message frame, the receiving state machine, the rules of the own device list and of write grants. |
 | `pigeon-store` | The client's encrypted local storage: a record backend behind a port, with `SQLCipher` as its one implementation, and the key files next to it. |
+| `pigeon-sqlcipher` | The `SQLCipher` backend of that port: the only openers of the database; only `pigeon-store` uses it. |
 | `pigeon-net` | The `libp2p` codecs of the two node protocols, shared by node and client. |
-| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. |
+| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. Its raw file and clock calls are in the leaf `pigeon-fsio`, its Secret Service bus in the leaf `pigeon-secret-bus`. |
+| `pigeon-fsio` | The raw file and clock calls of `pigeon-platform`, behind functions whose argument types carry the policy (owner-only create, the durability barrier, the lock sidecar, the data directory); only `pigeon-platform` uses it. |
+| `pigeon-secret-bus` | The checked D-Bus connection of the Secret Service adapter (Linux only); only `pigeon-platform` uses it. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec: the check and decode of a received lossy WebP picture. Only `pigeon-core` may depend on it, and it does, to check the thumbnails of a `Profile`. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
@@ -384,7 +388,9 @@ Node.js binding for bots is empty.
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
 | `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
+| `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge. |
 | `pigeon-sdk-node` | Empty. |
+| `pigeon-test-support` | The file and process helpers of the tests of other crates; a dev-dependency only, so no product build contains it. |
 | `apps/client` | A binary that runs the start-up guards and exits. |
 
 ```mermaid

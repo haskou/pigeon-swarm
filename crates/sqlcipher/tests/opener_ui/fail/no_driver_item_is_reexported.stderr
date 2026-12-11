@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `pigeon_sqlcipher::rusqlite`
+ --> tests/opener_ui/fail/no_driver_item_is_reexported.rs:4:5
+  |
+4 | use pigeon_sqlcipher::rusqlite;
+  |     ^^^^^^^^^^^^^^^^^^--------
+  |                       |
+  |                       no `rusqlite` in the root

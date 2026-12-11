@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `SyncedTemporary: Default` is not satisfied
+ --> tests/purpose_types_ui/fail/synced_temporary_has_no_default.rs:8:21
+  |
+8 |     needs_default::<SyncedTemporary>();
+  |                     ^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `SyncedTemporary`
+  |
+note: required by a bound in `needs_default`
+ --> tests/purpose_types_ui/fail/synced_temporary_has_no_default.rs:5:21
+  |
+5 | fn needs_default<T: Default>() {}
+  |                     ^^^^^^^ required by this bound in `needs_default`

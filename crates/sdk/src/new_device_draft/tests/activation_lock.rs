@@ -11,7 +11,7 @@
 //! description, `pigeon_platform::profile_lock`). Real profiles, real
 //! Argon2id, real `SQLCipher` databases, real key files.
 
-use crate::test_files;
+use pigeon_test_support::files;
 use std::{
     cell::{Cell, RefCell},
     fs,
@@ -167,13 +167,13 @@ fn lock_sidecar(database: &Path) -> PathBuf {
 /// path can succeed, so a drop followed at once by a new acquire, which no
 /// probe in one thread can catch between the two, fails the activation.
 fn only_the_held_lock_stays_usable(database: &Path) {
-    test_files::rename(lock_sidecar(database), moved_lock_sidecar(database)).unwrap();
-    test_files::create_dir(lock_sidecar(database)).unwrap();
+    files::rename(lock_sidecar(database), moved_lock_sidecar(database)).unwrap();
+    files::create_dir(lock_sidecar(database)).unwrap();
 }
 
 fn put_the_lock_sidecar_back(database: &Path) {
-    test_files::remove_dir(lock_sidecar(database)).unwrap();
-    test_files::rename(moved_lock_sidecar(database), lock_sidecar(database)).unwrap();
+    files::remove_dir(lock_sidecar(database)).unwrap();
+    files::rename(moved_lock_sidecar(database), lock_sidecar(database)).unwrap();
 }
 
 /// The handover: the one lock that the second look at the path runs under is
@@ -228,8 +228,8 @@ fn the_lock_of_the_write_is_the_lock_of_the_opened_profile_with_no_new_acquire()
 fn a_database_that_appears_before_the_lock_is_taken_is_refused_under_it() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    test_files::write(&database, b"the database of another creator").unwrap();
-    test_files::write(key_file_path(&database), b"their key file").unwrap();
+    files::write(&database, b"the database of another creator").unwrap();
+    files::write(key_file_path(&database), b"their key file").unwrap();
     let drafted = drafted();
     let looks = Cell::new(0_u32);
     let first_look_sees_nothing = |path: &Path| {

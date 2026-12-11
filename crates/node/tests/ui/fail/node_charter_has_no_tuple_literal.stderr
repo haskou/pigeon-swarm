@@ -1,0 +1,16 @@
+error[E0603]: tuple struct constructor `NodeCharter` is private
+ --> tests/ui/fail/node_charter_has_no_tuple_literal.rs:6:34
+  |
+6 |     let _ = pigeon_node_charter::NodeCharter(());
+  |                                  ^^^^^^^^^^^ private tuple struct constructor
+  |
+ ::: $WORKSPACE/crates/node-charter/src/lib.rs
+  |
+  | pub struct NodeCharter(());
+  |                        -- a constructor is private if any of the fields is private
+  |
+note: the tuple struct constructor `NodeCharter` is defined here
+ --> $WORKSPACE/crates/node-charter/src/lib.rs
+  |
+  | pub struct NodeCharter(());
+  | ^^^^^^^^^^^^^^^^^^^^^^

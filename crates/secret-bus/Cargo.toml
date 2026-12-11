@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-secret-bus"
+description = "The checked session bus of the Secret Service adapter: one connection per operation, over a socket whose peer uid is checked before the first byte; a leaf."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The call seam of the daemon tests of `pigeon-platform` (`call_seam`) exists only
+# with this feature, which only the dev-dependency lines of `pigeon-platform` and of
+# this crate enable.
+[features]
+test-support = []
+
+# ADR 0004 section 3: a leaf whose only dependent is `pigeon-platform`, under the
+# platform cfg rule (ADR 0008 section 2.6: the Secret Service is Linux-only, and `nix`
+# and `zbus` do not build on Windows). `zbus` is the root pin with `default-rt` only;
+# `rustix` with `net` (no new crate) opens the socket; `nix` with `socket` reads the
+# peer uid before the first byte, as a plain `ucred` in which pid 0 is a valid value
+# (ADR 0008 section 2.7), so this crate keeps `unsafe_code = "forbid"`. `serde` gives
+# the `Serialize` bound of the body of `Bus::call`; no type of this crate derives it.
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true }
+rustix = { workspace = true, features = ["net"] }
+serde = { workspace = true }
+zbus = { workspace = true }
+
+[dev-dependencies]
+# The call seam, for this crate's own tests of it.
+pigeon-secret-bus = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+trybuild = { workspace = true }

@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `charter`
+ --> tests/ui/fail/node_charter_is_not_copy.rs:8:17
+  |
+6 |     let charter = NodeCharter::mint();
+  |         ------- move occurs because `charter` has type `NodeCharter`, which does not implement the `Copy` trait
+7 |     let moved = charter;
+  |                 ------- value moved here
+8 |     let again = charter;
+  |                 ^^^^^^^ value used here after move

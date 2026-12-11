@@ -2963,6 +2963,8 @@ dependencies = [
  "libsignal-protocol",
  "ml-dsa",
  "p256",
+ "pigeon-crypto-base",
+ "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "rand 0.9.5",
@@ -2973,6 +2975,22 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
  "zeroize",
+]
+
+[[package]]
+name = "pigeon-crypto-base"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "pigeon-fsio"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -3025,14 +3043,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-node-charter"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 dependencies = [
  "js-sys",
  "nix",
+ "pigeon-fsio",
+ "pigeon-secret-bus",
  "pigeon-win32",
  "rustix 1.1.6",
- "serde",
  "thiserror 2.0.21",
  "tokio",
  "zbus",
@@ -3067,6 +3090,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-secret-bus"
+version = "0.0.0"
+dependencies = [
+ "nix",
+ "rustix 1.1.6",
+ "serde",
+ "zbus",
+]
+
+[[package]]
+name = "pigeon-sqlcipher"
+version = "0.0.0"
+dependencies = [
+ "pigeon-crypto",
+ "rusqlite",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-store"
 version = "0.0.0"
 dependencies = [
@@ -3074,7 +3117,7 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
- "rusqlite",
+ "pigeon-sqlcipher",
  "thiserror 2.0.21",
  "zeroize",
 ]

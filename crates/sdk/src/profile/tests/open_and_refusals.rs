@@ -144,7 +144,7 @@ fn a_seed_that_is_not_canonical_is_refused_before_any_file_is_written() {
 fn a_database_file_without_a_key_file_is_refused_and_no_key_file_is_written() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(&path, b"someone else's file").unwrap();
+    files::write(&path, b"someone else's file").unwrap();
 
     let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED)
         .err()
@@ -175,7 +175,7 @@ fn a_missing_database_file_is_refused_and_not_silently_recreated() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    test_files::remove_file(&path).unwrap();
+    files::remove_file(&path).unwrap();
 
     let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED)
         .err()
@@ -240,7 +240,7 @@ fn a_new_profile_is_not_checked_over_an_existing_one() {
 fn a_database_file_alone_stops_the_check_of_a_new_profile() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(&path, b"someone else's file").unwrap();
+    files::write(&path, b"someone else's file").unwrap();
 
     let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         .err()

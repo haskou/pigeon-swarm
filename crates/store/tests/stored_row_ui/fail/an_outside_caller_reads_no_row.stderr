@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+ --> tests/stored_row_ui/fail/an_outside_caller_reads_no_row.rs:8:19
+  |
+8 |     let _ = store.read_record(address);
+  |                   ^^^^^^^^^^^--------- argument #2 of type `StoredRowReader<'_>` is missing
+  |
+note: method defined here
+ --> $WORKSPACE/crates/crypto/src/session/record.rs
+  |
+  |     fn read_record(
+  |        ^^^^^^^^^^^
+help: provide the argument
+  |
+8 |     let _ = store.read_record(address, /* StoredRowReader<'_> */);
+  |                                      +++++++++++++++++++++++++++

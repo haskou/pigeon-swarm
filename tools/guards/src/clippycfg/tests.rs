@@ -1092,12 +1092,14 @@ fn violations_in(crate_name: &str, path: &str, src: &str) -> usize {
 const GUARD: &str = "#[cfg(all(not(clippy), not(debug_assertions)))]\ncompile_error!(\"x\");\n";
 
 #[test]
-fn the_release_guard_passes_only_in_the_two_product_main_files() {
+fn the_release_guard_passes_only_in_the_three_product_main_files() {
     for (name, path, expected) in [
         ("pigeon-node", "src/main.rs", 0),
         ("pigeon-cli", "src/main.rs", 0),
+        ("pigeon-client", "src/main.rs", 0),
         ("pigeon-sdk-node", "src/main.rs", 1),
         ("pigeon-node", "src/lib.rs", 1),
+        ("pigeon-client", "src/lib.rs", 1),
         ("pigeon-node", "src/bin/other.rs", 1),
         ("(tooling)", "src/main.rs", 1),
     ] {

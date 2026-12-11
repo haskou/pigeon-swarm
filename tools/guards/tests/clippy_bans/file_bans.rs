@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The file-ban rows of the member configuration files read verbatim against fixture members: the
 //! first segment of every path names a known crate, the file bans of the sdk and every spelling of a
-//! file mutator are reported exactly once, and so are the barrier file bans of the platform and
-//! store crates.
+//! file mutator are reported exactly once, and so are the barrier file bans of the platform, store
+//! and `SQLCipher` backend crates.
 
 use crate::fixture::{
     Rows, Scratch, cargo_command, fixture_root, member_configuration, member_configuration_name,
@@ -277,7 +277,7 @@ fn every_spelling_of_a_file_mutator_is_reported() {
     }
 }
 
-// ---- the barrier file bans of pigeon-platform and pigeon-store ----
+// ---- the barrier file bans of pigeon-platform, pigeon-store and pigeon-sqlcipher ----
 
 /// The line that opens the block of barrier file bans in the member configuration of a crate that
 /// writes profile files.
@@ -376,4 +376,9 @@ fn every_platform_file_row_fires_exactly_once_on_its_planted_use() {
 #[test]
 fn every_store_file_row_fires_exactly_once_on_its_planted_use() {
     assert_every_barrier_row_fires_once("crates/store", "store-file-bans");
+}
+
+#[test]
+fn every_sqlcipher_file_row_fires_exactly_once_on_its_planted_use() {
+    assert_every_barrier_row_fires_once("crates/sqlcipher", "sqlcipher-file-bans");
 }

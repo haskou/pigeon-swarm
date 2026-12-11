@@ -9,11 +9,11 @@
 //! challenge and never goes on after a failed draw. The port still returns an
 //! error, so a test can inject a source that fails or repeats.
 //!
-//! This file holds the one reviewed call of `node_challenge_nonce`: every other
-//! call in the workspace is a `clippy::disallowed_methods` error (the shared
-//! list `tools/guards/clippy-bans.toml`), and its `expect` is the one row of
-//! `tools/guards/keylint/suppression-sites.txt` for this file.
+//! The draw takes a `NodeCharter` of `pigeon-node-charter`, a leaf that only
+//! `pigeon-crypto` and this crate may depend on (ADR 0004 section 3), so no
+//! other member can call it.
 
+use pigeon_node_charter::NodeCharter;
 use pigeon_proto::challenge::CHALLENGE_NONCE_BYTES;
 
 /// The random source failed. Only a source injected by a test can return it:
@@ -39,12 +39,7 @@ pub struct SystemNonceSource;
 
 impl NonceSource for SystemNonceSource {
     fn fill(&self, bytes: &mut [u8; CHALLENGE_NONCE_BYTES]) -> Result<(), NonceSourceError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the one call of the challenge nonce draw: the aborting path of pigeon-crypto (ADR 0013 section 3.6, row 12)"
-        )]
-        let nonce = pigeon_crypto::random::node_challenge_nonce();
-        *bytes = nonce;
+        *bytes = pigeon_crypto::random::node_challenge_nonce(&NodeCharter::mint());
         Ok(())
     }
 }

@@ -23,8 +23,9 @@ path = "src/main.rs"
 # `libp2p` behaviours stay here, and `libp2p` is still a direct dependency
 # because only `pigeon-node` and `pigeon-sdk` may sit below the `libp2p`
 # facade (ADR 0004 section 6). Challenge nonces come from
-# `pigeon_crypto::random::node_challenge_nonce` (ADR 0013 row 12); the node
-# names no random-number crate.
+# `pigeon_crypto::random::node_challenge_nonce` (ADR 0013 row 12), which takes
+# the `NodeCharter` of `pigeon-node-charter`, a leaf only `pigeon-crypto` and
+# this crate may depend on; the node names no random-number crate.
 # `pigeon-platform` (ADR 0004 decision 3): `harden_process` and the
 # `SSLKEYLOGFILE` refusal run first in `main` (ADR 0001 section 2.7.2 item 4).
 [dependencies]
@@ -32,6 +33,7 @@ clap = { workspace = true }
 libp2p = { workspace = true }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
+pigeon-node-charter = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-proto = { workspace = true }
 rusqlite = { workspace = true, features = ["hooks"] }

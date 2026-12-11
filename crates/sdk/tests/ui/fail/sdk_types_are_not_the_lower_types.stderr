@@ -172,8 +172,8 @@ note: `pigeon_sdk::DeviceId` is defined in crate `pigeon_sdk`
    |
    | pub struct DeviceId(CryptoDeviceId);
    | ^^^^^^^^^^^^^^^^^^^
-note: `pigeon_crypto::device::DeviceId` is defined in crate `pigeon_crypto`
-  --> $WORKSPACE/crates/crypto/src/device.rs
+note: `pigeon_crypto::device::DeviceId` is defined in crate `pigeon_crypto_base`
+  --> $WORKSPACE/crates/crypto-base/src/device.rs
    |
    | pub struct DeviceId(u8);
    | ^^^^^^^^^^^^^^^^^^^

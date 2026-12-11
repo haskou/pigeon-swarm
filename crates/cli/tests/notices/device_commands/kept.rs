@@ -37,7 +37,6 @@ use crate::{
     notice_support::{
         new_identity, node_process::node_binary, observe_served_list, recovery_of, reopen,
     },
-    test_files,
 };
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 
@@ -55,6 +54,7 @@ use pigeon_crypto::{
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{PublishRequest, directory::DirectoryClient, port::DirectoryConnector};
+use pigeon_test_support::files;
 
 /// The line the command writes to standard error before it asks for the
 /// password (spec section 3.2, "A revocation that no node confirmed").
@@ -285,12 +285,12 @@ fn copy_directory(from: &Path, to: &Path) {
         let target = to.join(entry.file_name());
         let permissions = entry.metadata().unwrap().permissions();
         if entry.file_type().unwrap().is_dir() {
-            test_files::create_dir_all(&target).unwrap();
-            test_files::set_permissions(&target, permissions).unwrap();
+            files::create_dir_all(&target).unwrap();
+            files::set_permissions(&target, permissions).unwrap();
             copy_directory(&entry.path(), &target);
         } else {
-            test_files::write(&target, fs::read(entry.path()).unwrap()).unwrap();
-            test_files::set_permissions(&target, permissions).unwrap();
+            files::write(&target, fs::read(entry.path()).unwrap()).unwrap();
+            files::set_permissions(&target, permissions).unwrap();
         }
     }
 }

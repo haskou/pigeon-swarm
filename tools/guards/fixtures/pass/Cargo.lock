@@ -44,6 +44,10 @@ name = "pigeon-node"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-node-charter"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 

@@ -107,7 +107,8 @@ keeps its yamux assertion adapted to that cap.
   could not be sent because the requester went away are counted
   (`crates/node/src/node/drop_summary.rs`) and written as one `WARN` line per
   protocol every 60 seconds, with two counts and no peer id or address. The
-  counting sender in `drop_summary.rs` is the only caller of
+  counting sender `pigeon_net::answer::CountingSender`, which
+  `DropSummary::send_answer` holds, is the only caller of
   `request_response::Behaviour::send_response` in the node (any other call is a
   `clippy::disallowed_methods` error in `crates/node/clippy.toml`), so the
   failure of a send never reaches a caller that could log it. The lines

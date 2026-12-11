@@ -9,8 +9,9 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::{kdf_slots::exclusive_memory_lock, test_files};
+use crate::kdf_slots::exclusive_memory_lock;
 use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_test_support::files;
 
 use std::{
     fs,
@@ -35,7 +36,7 @@ fn cli() -> Command {
 /// Makes `path` readable by its owner only, as a password file must be.
 fn restrict_to_owner(path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt as _;
-    test_files::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    files::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// A `devices` that blocks on standard input, which the test keeps open: the
@@ -187,7 +188,7 @@ fn a_path_without_a_profile_stops_the_command_without_echoing_stdin_or_creating_
 fn a_password_file_and_an_empty_standard_input_reach_the_profile_without_any_seed_line() {
     let directory = tempfile::tempdir().unwrap();
     let password_file = directory.path().join("password");
-    test_files::write(&password_file, b"a password\n").unwrap();
+    files::write(&password_file, b"a password\n").unwrap();
     restrict_to_owner(&password_file);
     let mut child = cli()
         .args(["send", "--profile", "/nonexistent/profile.db"])

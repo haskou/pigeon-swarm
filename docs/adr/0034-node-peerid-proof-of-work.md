@@ -1,15 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0034 — Proof of work in the `PeerId` of a node of the public network
 
-- Status: **Proposed** (2026-12-10). Nothing here is built; the build is milestone M2.1. Every number below is
-  **proposed, in this ADR until decided**: they stay proposed until this ADR is accepted, and section 5 lists them.
+- Status: **Accepted** (2026-12-10). Nothing here is built; the build is milestone M2.1. Section 5 lists the numbers,
+  fixed on 2026-12-10 from the measured cost of section 3, and section 10 holds the decision rows. Decision source:
+  the measured cost of section 3 (2026-12-10).
 - Custom construction: **yes.** The puzzle (a labelled SHA-256 over the node's public key and a nonce), the 9-byte proof
   message, the stream that carries it and the order of the checks are ours; no standard protocol fixes them. Section 4.6
   holds the checklist. No primitive is new: SHA-256 and the Ed25519 decoder are already in `pigeon-crypto`.
 - Date: 2026-12-10
-- Where the values are: **the values of this page are in this ADR** and are all proposed. What it relies on and does not
-  change: no proof of work for client `PeerId`s ([ADR 0018 section 11](0018-client-peer-id.md)), the stored proof file
-  and the start order ([ADR 0031 section 5.3](0031-node-key-at-rest.md)), the crate graph ([ADR 0004 section
+- Where the values are: **the values of this page are in this ADR.** What it relies on and does not
+  change: no proof of work for client `PeerId`s ([ADR 0018 section 11](0018-client-peer-id.md)), the start order
+  ([ADR 0031 section 5.3](0031-node-key-at-rest.md)), the crate graph ([ADR 0004 section
   13.2](0004-crate-graph.md)), the registry of `pigeon.` strings ([ADR 0001 section
   2.3.1](0001-seed-and-identity-derivation.md)) and the floor rules AG3 and AG4 ([ADR 0012 section
   10.1](0012-crypto-agility-and-pq-roadmap.md)).
@@ -41,9 +42,9 @@ section 4 how little the proof buys against an attacker with a GPU. It is one la
 per-source connection limits and the placement rule of ADR 0033 are the others.
 
 What libp2p gives (the `PeerId` specification; networks design 4.2.3 rule 6 states the same canonical form): the
-`PeerId` of an Ed25519 key is the identity multihash of the protobuf-encoded public key, 36 bytes (`08 01 12 20` and the
-32-byte key); a connection has proved possession of that key when the first stream may open (Noise XX inside the TCP
-stack, TLS 1.3 on QUIC), **except for a key of small order**: `libp2p-identity` 0.3.0 calls the plain `verify` of
+`PeerId` of an Ed25519 key is the identity multihash of the protobuf-encoded public key: 38 bytes, the code `0x00`, the
+length `0x24`, then the 36-byte encoding `08 01 12 20` and the 32-byte key; a connection has proved possession of that
+key when the first stream may open (Noise XX inside the TCP stack, TLS 1.3 on QUIC), **except for a key of small order**: `libp2p-identity` 0.3.0 calls the plain `verify` of
 `ed25519-dalek` 3.0.0, which accepts the signature `R` = identity, `s` = 0 on every message for the identity point or any
 other torsion point, so for such a key the handshake proves nothing and the proof check refuses it (section 2.4).
 
@@ -67,7 +68,7 @@ proof   = version || nonce                                               (9 byte
   from the verifier or the clock, so the node grinds once per key, stores the proof (section 2.6) and shows the same 9
   bytes to every peer. A challenge from the verifier (a fresh value per connection or per epoch) was rejected because it makes
   every node solve a puzzle of the size of the proof at every connection or epoch (minutes of CPU per connection at the
-  proposed difficulty), needs a second round trip before any stream, needs agreed clocks for an epoch, and helps only
+  decided difficulty), needs a second round trip before any stream, needs agreed clocks for an epoch, and helps only
   against a stockpile, which the floor raise bounds instead (section 4.2).
 - **Post-quantum status.** The puzzle is a hash search, so Grover's search applies and gives at most a square-root
   speed-up: about `(pi/4) * 2^(d/2)` serial evaluations of a reversible two-block SHA-256 per identity (derived),
@@ -84,11 +85,12 @@ proof   = version || nonce                                               (9 byte
 - **Is the ML-DSA-87 node key bound by the proof or by the dual node signature?** By the dual node signature, not by the
   proof. The proof prices the creation of an identity, and the identity of a node on the public network is its Ed25519
   `PeerId`; a post-quantum key joins that identity through a signature of the identity key and through the node PQ key
-  hash that the dual node signature carries (ADR 0012 section 2.8; its node-key rows are built by the M3 work). Binding
-  the PQ key into the puzzle would add nothing to the cost of minting a `PeerId` and would force a new proof, and a new
-  `PeerId`, whenever the PQ key changes. What neither the proof nor a PQ key stops is a quantum attacker who derives the
+  hash that the dual node signature carries (the dual-signature rule of ADR 0012 section 2.8; the node-key rows are
+  ADR 0012 section 1.3, row "Node keys", and section 8, R18, closed by the M3 work). Binding the PQ key into the puzzle
+  would add nothing to the cost of minting a `PeerId` and would force a new proof, and a new `PeerId`, whenever the PQ
+  key changes. What neither the proof nor a PQ key stops is a quantum attacker who derives the
   Ed25519 secret key of an existing node from its public key and reuses that node's public proof: that is the
-  impersonation residual of threat model 2.12 for node keys, closed by the dual signature of M3.
+  impersonation residual of [threat model 2.12, "Node keys stay classical"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals), closed by the dual signature of M3.
 
 ### 2.2 (b) The hash, the crate that runs it, the crate that calls it
 
@@ -123,7 +125,10 @@ certificate is the Sybil bound, networks design 4.2.3). A private-network swarm 
 **The proof stream.** The proof travels on one stream, protocol `/pigeon/node-proof/1`, opened by the **dialer** of a
 connection as the first stream and answered on the same stream. The request is the dialer's proof and the response is
 the listener's proof, so one exchange proves both ends. The listener verifies the request first and sends its own proof
-only if that verifies; otherwise it closes the connection and sends nothing.
+only if that verifies; otherwise it closes the connection and sends nothing. The dialer is the initiator of the Noise
+or TLS handshake after any `role_override` (a DCUtR hole-punch dial arrives with `Listener`). Relay, AutoNAT and DCUtR
+streams of the public instance run only on node-class connections; a `/p2p-circuit` connection is a connection of its
+own and makes its own exchange.
 
 **Classes of a connection** (decided per connection, before any other stream; the class is never taken from anything the
 peer sends):
@@ -134,12 +139,20 @@ peer sends):
 | Client | an inbound connection, no proof | its first stream is one of the client request-response protocols (ADR 0018 section 3.3) | only those protocols; never Kademlia, Identify or a node protocol; **never asked for a proof** |
 | DHT-only | an outbound dial made by the Kademlia client of the node to a DHT server, no proof | the dial purpose, set by the node when it dials, never by the peer | Kademlia as dialer, and Identify as dialer only; no inbound stream is accepted on it |
 
-Every other connection without a proof is closed. **One deadline of 5 seconds** (proposed; the `libp2p-quic` handshake
-timeout is 5 s, ADR 0003 section 7) runs from the moment the connection is established until the proof exchange has
-verified (node class) or a client request stream has opened (client class); a connection that has neither by then is
-closed, whatever it has sent. A stream that stays open without ending cannot keep a slot: each side **half-closes** its
-stream after its 9 bytes (the listener too, after its response), and the listener closes the connection at the deadline if the 9 bytes did not arrive. Client-class and
-DHT-only peers never enter the peer cache, the Pigeon routing table or the replica set.
+The limits of the last column hold in both directions: the node itself opens no node-protocol stream on a client-class or
+DHT-only connection; to reach such a peer as a node it dials a new connection and makes the exchange on it.
+
+Before any stream, whatever its class, a connection of the public instance whose remote `PeerId` fails the
+canonical-form and small-order checks of item 2 below is closed; the check costs about 4 µs against the 60 µs of
+handshake work.
+
+Every other connection without a proof is closed. **One deadline of 5 seconds**, validated to 1 to 30 s (decided; the
+`libp2p-quic` handshake timeout is 5 s, ADR 0003 section 7), runs from the moment the connection is established until
+the proof exchange has verified (node class) or a client request stream has opened (client class); a connection that
+has neither by then is closed, whatever it has sent. A stream that stays open without ending cannot keep a slot: each
+side **half-closes** its stream after its 9 bytes (the listener too, after its response), and the listener closes the
+connection at the deadline if the 9 bytes did not arrive. Client-class and DHT-only peers never enter the peer cache,
+the Pigeon routing table or the replica set.
 
 **Identify.** A DHT-only connection needs Identify as dialer only: the spike S8 node learned the addresses of
 Kademlia-capable peers from it, the library's standard pattern. Identify is therefore the one
@@ -154,8 +167,8 @@ handler that reads the stream, before any allocation that grows with input):
    for version `0x01`), refuses an unknown version, **before any hash and before the key is touched**.
 2. **The puzzle key is the key of the authenticated remote `PeerId`, never a field of the message.** The message carries
    no key. The node takes the key from the `PeerId` that the Noise or TLS handshake authenticated for this connection:
-   the identity multihash must be exactly 36 bytes, start with `08 01 12 20` (key type Ed25519), and decode then
-   re-encode to the same bytes (networks design 4.2.3 rule 6); then `pigeon-crypto` decompresses the 32 bytes as an
+   the `PeerId` bytes must be exactly 38: the multihash code `0x00` (identity), the length `0x24`, then `08 01 12 20`
+   (key type Ed25519) and the key, and decode then re-encode to the same bytes (networks design 4.2.3 rule 6); then `pigeon-crypto` decompresses the 32 bytes as an
    Ed25519 point and refuses the key unless re-compressing gives the same bytes (one encoding per key) and the point is
    not of small order (`is_weak`: the identity and the other torsion points; the rule of networks design 4.3.3.5 and of
    ADR 0033 for `node_key`).
@@ -178,14 +191,12 @@ version is closed at the first check, with no hash computed.
 
 ### 2.6 (f) The key-change rule
 
-A new key needs a new proof, because the proof is over the key. The proof is stored with the key: ADR 0031 section 5.3
-rule 9 fixes the file (next to the identity key, in the clear, exactly 9 bytes, public). This ADR keeps only the rule
-that a node holds a verified proof before it listens on the public instance (the start order of ADR 0031 step 7) and the
-rules on re-grinding:
+A new key needs a new proof, because the proof is over the key. The proof is stored with the key; the file (its name,
+its 9 bytes, how it is written and replaced) and the rule for a stored proof that does not verify (ground again for the
+same key, so a floor raise never changes a `PeerId`) are fixed once, in [ADR 0031 section 5.3, rule
+9](0031-node-key-at-rest.md#53-creating-the-files-the-start-order-and-the-refusals). This ADR keeps the rest: a node
+holds a verified proof before it listens on the public instance (the start order of ADR 0031, step 7), and
 
-- a stored proof that does not verify against the stored key at the node's own difficulty (section 2.7) is treated as
-  absent and ground again **for the same key**; the key is never touched (ADR 0031 rule 9), so a floor raise never
-  changes a `PeerId`;
 - the grind runs off the swarm loop, in a thread of its own, and the node listens only after it ends;
 - a proof is never copied between keys or networks; there is no transfer and no rotation of a node key (ADR 0031).
 
@@ -199,7 +210,7 @@ rules on re-grinding:
   the **own difficulty** `OWN_DIFFICULTY` (at least the floor; equal to it except during a raise). The node grinds its
   own proof at the larger of `accepted_difficulty` and `OWN_DIFFICULTY`, so it never demands of others more than it
   holds. The public verify API takes `PowDifficulty`, which cannot hold a value below the floor or above the ceiling.
-- **Proposed values** (until decided, section 5): floor 28, ceiling 40, `OWN_DIFFICULTY` 28, default
+- **Values** (decided on 2026-12-10, section 5): floor 28, ceiling 40, `OWN_DIFFICULTY` 28, default
   `accepted_difficulty` = the floor. Why 28: it is the largest of the measured candidates whose expected 95th percentile
   on one core stays near a minute (about three times the mean of 19 s), the cost of every first start and of every
   end-to-end test node; 30 bits take four times as long (section 3). Each added bit doubles the cost for the honest node
@@ -273,7 +284,7 @@ handshake work stay the same.
 
 ## 4. Security
 
-### 4.1 The Sybil bound: cost per identity at the proposed difficulty
+### 4.1 The Sybil bound: cost per identity at the decided difficulty
 
 An identity costs `2^d` attempts. The table gives the time for one identity on the reference CPU (**measured** rate),
 and on attacker hardware from the cited rates (**derived** from them). The attacker rate for a GPU is the SHA-256
@@ -293,7 +304,7 @@ bound for a custom chip, not an offer on the market.
 | 36 | 82 min | 3 s | 172 µs | 0.601 J |
 | 40 | 22 h | 50 s | 3 ms | 9.62 J |
 
-**The proof raises the cost, does not prevent.** At the proposed floor of 28 bits an identity costs 19 s on one core and
+**The proof raises the cost, does not prevent.** At the floor of 28 bits an identity costs 19 s on one core and
 12 ms on one GPU: the proof stops a casual attacker and costs an attacker with one GPU almost nothing, and no difficulty
 that an honest node can pay once on one core changes that (the GPU is about 1 591 times a core; a node that spends a day
 of one core on its proof, 40 bits, still costs a GPU under a minute). The protection of the public network therefore
@@ -357,11 +368,11 @@ not exist yet is impossible (the key is the input); precomputation of keys and p
 |---|---|
 | DoS cost paid before rejection | Section 4.4: 0.02 µs for a wrong length or version, at most 4.1 µs otherwise, 10 bytes read, no allocation that grows with input, one proof check per connection; one 5-second deadline from establishment until the proof verified or a client request stream opened, and each side half-closes after its 9 bytes. A test: a proof stream with 8 bytes that then stalls is closed at the deadline. |
 | **Exact proof length** | One length per version, fixed by the version byte: 9 bytes for `0x01`. The reader takes at most 10 bytes, refuses any other length and any unknown version before any hash and before the key is decoded. A test per case: 0, 8, 10 and 65 536 bytes, a known version with an unknown length, an unknown version with a known length. |
-| **Binding of the puzzle key to the handshake `PeerId`** | The key is taken only from the remote `PeerId` that the Noise or TLS handshake authenticated for this connection (36-byte identity multihash, key type Ed25519, decode and re-encode equal, then an Ed25519 point that re-compresses to the same bytes and is not of small order), never from the proof message, which has no key field. A proof valid for key A fails on a connection whose authenticated peer is B because the hash input differs. A test replays a valid proof of A on a connection of B, a non-canonical encoding of A's key, and a small-order key (the identity encoding and one order-8 encoding, each with a proof ground for it) refused before the hash. |
-| Bypass paths | The class is chosen by direction, dial purpose and first stream, never by the peer's claim; a client-class or DHT-only connection cannot open a node protocol; a reused connection gets node streams only after a proof verified on it; no relayed, QUIC, TCP or `/p2p-circuit` path skips the handler (it is in the first behaviour that sees the connection). Section 2.4. |
+| **Binding of the puzzle key to the handshake `PeerId`** | The key is taken only from the remote `PeerId` that the Noise or TLS handshake authenticated for this connection (38 bytes: the identity multihash code `0x00`, the length `0x24`, then `08 01 12 20` for key type Ed25519 and the key; decode and re-encode equal, then an Ed25519 point that re-compresses to the same bytes and is not of small order), never from the proof message, which has no key field. A proof valid for key A fails on a connection whose authenticated peer is B because the hash input differs. A test replays a valid proof of A on a connection of B, a non-canonical encoding of A's key, and a small-order key (the identity encoding and one order-8 encoding, each with a proof ground for it) refused before the hash. |
+| Bypass paths | The class is chosen by direction, dial purpose and first stream, never by the peer's claim; a client-class or DHT-only connection cannot open a node protocol; a reused connection gets node streams only after a proof verified on it; no relayed, QUIC, TCP or `/p2p-circuit` path skips the handler (it is in the first behaviour that sees the connection); the node opens no node-protocol stream on a connection of another class. Section 2.4. A test sends a node request to a peer that holds only a client-class connection and sees a new connection with the exchange. |
 | Revocation and expiry timing | None: a proof does not expire and cannot be revoked; a floor raise is the only invalidation (section 2.7). A key that is exposed gets a new key and a new proof (ADR 0031). |
-| Bootstrap and stale-state recovery | A stored proof that fails is ground again for the same key (section 2.6); a crash during the grind leaves no proof file, because the file is written once, whole, after the proof verifies (ADR 0031 rule 5). |
-| Secrets reaching env, disk or logs | None: the proof and the key it covers are public. The key's secret never enters the grinder (it needs the public key only). Logs name the `PeerId` and the refusal kind, never the proof bytes. |
+| Bootstrap and stale-state recovery | A stored proof that fails is ground again for the same key (section 2.6); a crash during the grind leaves no proof file, or the old whole one, because the file is written whole, after the proof verifies, by the atomic replace of ADR 0031 section 5.3 rule 9. |
+| Secrets reaching env, disk or logs | None: the proof and the key it covers are public. The key's secret never enters the grinder (it needs the public key only). A refusal is logged per connection at `DEBUG` only, with the `PeerId` and the refusal kind and never the proof bytes, like the other per-request lines of the node (`docs/security/logging.md`). |
 | Canonical form of hashed inputs | A fixed 67-byte layout, one encoding of every field: the key is checked canonical and not of small order before it is hashed (section 2.4), the version is a byte of a closed set, the nonce is 8 bytes big endian, the label is a constant. |
 | Version window and floor | `[1, 1]` for the version; difficulty floor as section 2.7; AG3 and AG4 of ADR 0012. |
 
@@ -372,7 +383,7 @@ Each has the form of threat model section 2.12: the attacker, the bound today an
 **R1. A GPU or an ASIC attacker mints identities at a small cost.**
 
 - *Attacker:* anyone with GPU hardware who wants many identities in the public network.
-- *Bound today:* the cost of section 4.1: 12 ms per identity at the proposed floor on one RTX 4090, and about 3.4
+- *Bound today:* the cost of section 4.1: 12 ms per identity at the floor on one RTX 4090, and about 3.4
   GPU-hours for a million; a custom ASIC would be thousands of times cheaper. What stays bounded is the number of
   connections per source prefix (16, ADR 0021 section 2.0), the one-key-per-`PeerId` rule, the lookups over disjoint
   paths and the placement rule.
@@ -406,18 +417,18 @@ Each has the form of threat model section 2.12: the attacker, the bound today an
 - *Bound today:* at most the square root of the classical attempts per identity (section 2.1); the cost of one
   reversible SHA-256 evaluation on such a machine is not estimated here.
 - *Closes it:* raising the difficulty (a floor raise); the impersonation of an existing node by a quantum attacker is
-  the node-key residual of threat model 2.12, closed by the dual node signature of milestone M3.
+  the node-key residual of [threat model 2.12, "Node keys stay classical"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals) (ADR 0012 section 8, R18), closed by the dual node signature of milestone M3.
 
-## 5. Open values
+## 5. Values
 
-All values of this ADR are proposed until this ADR is accepted. V1 to V4 are fixed from the numbers of section 3.
+All values of this ADR are decided (2026-12-10). V1 to V4 are fixed from the numbers of section 3.
 
-| # | Value | Proposed | Consumer | Kind | Decides |
+| # | Value | Decided | Consumer | Kind | Decides |
 |---|---|---|---|---|---|
 | V1 | Protocol floor `d` | 28 bits | `node_pow` constant | constant | this ADR |
 | V2 | Ceiling of the accepted range | 40 bits | node config validation | constant | same |
 | V3 | Default `accepted_difficulty`, and `OWN_DIFFICULTY` | the floor, and the floor | node config, `node_pow` | config default, constant | same |
-| V4 | Deadline from connection established until the proof verified or a client request stream opened | 5 s | connection handler | config, validated | same |
+| V4 | Deadline from connection established until the proof verified or a client request stream opened | 5 s, validated to 1 to 30 s (zero and values outside refused at start; 30 s is the request timeout of ADR 0021 section 2.0) | connection handler | config, validated | same |
 
 ## 6. Alternatives rejected
 
@@ -426,7 +437,7 @@ All values of this ADR are proposed until this ADR is accepted. V1 to V4 are fix
 | A **memory-hard puzzle** (Argon2id, `argon2` 0.5.3 is pinned in `pigeon-crypto`) | It narrows the CPU to GPU and ASIC gap, and the verifier pays one full evaluation per proof: **11 ms** at 19 MiB and 2 passes, 57 ms at 64 MiB and 3 passes, 0.6 ms at 1 MiB (measured, one core), against 0.11 µs for the hash: 5 000 to 500 000 times more, and 181 times the 60 µs of signature work the attacker already forces at 19 MiB. 128 handshakes in flight would hold 2.4 GiB at 19 MiB. The proof is checked once per inbound connection before any rejection of a peer, so the verifier's cost is what a flood buys the attacker; section 4.4. The puzzle would also have to be solved `2^d` times at that cost, so `d` would be about 12 bits for a minute of honest CPU, against 30 for the hash at the same wall time (derived). |
 | **Key grinding only** (the static S/Kademlia puzzle: generate keys until `H(label, key)` has `d` zero bits; the `PeerId` is the proof) | No proof message, and a targeted placement would cost `2^d * N/k` key generations. Not taken: (1) it does not price what T3 of [ADR 0033 section 5.2](0033-swarm-placement-capacity-and-loss.md#52-attacks-bounds-and-residuals) needs priced: the effect of a targeted placement is availability and the blob metadata of one key, an altered copy fails the manifest check, and holding all `k` copies needs `k` identities in `k` distinct diversity domains; (2) `c1` is fixed for the life of the key, a raise needs a new key and with it a new `PeerId` (ADR 0031 section 5.3 rule 9 and section 1), so it cannot follow hardware; (3) the attacker's key loop is cheaper than the honest one: `c1 = 20` costs the honest node `2^20 * 22.6 µs`, about 24 s of one core (measured), and a targeted identity at `N = 10 000`, `k = 3` about `2^20 * 3 333 / 44 M keys/s`, about 80 s of one RTX 3090 (derived from one vanity-grinder source, a different loop): no barrier; (4) it adds a loop to key creation (the hedged draws of ADR 0013). |
 | **Both puzzles** (the key puzzle at a small `c1` plus the nonce puzzle of this ADR) | Not taken, for the same reasons (1) to (4): the key part fixes `c1` for the life of a key, changes ADR 0031 step 5 and adds nothing the diversity filter does not already hold; the nonce difficulty rises without a new key anyway. |
-| A **challenge-bound proof** (the verifier's nonce in the input) | Section 2.1: minutes per connection at the proposed difficulty, a round trip before any stream, a clock for an epoch, and it helps only against a stockpile. |
+| A **challenge-bound proof** (the verifier's nonce in the input) | Section 2.1: minutes per connection at the decided difficulty, a round trip before any stream, a clock for an epoch, and it helps only against a stockpile. |
 | The proof **inside the Noise or TLS handshake** | The Noise payload and the TLS certificate of libp2p have a fixed content (the identity key and its signature, and in Noise a short list of extensions); a field for ours would need a patch of both transports (from the libp2p specifications; not re-read in the pinned sources for this ADR). A separate first stream needs no patch. |
 | The proof **in the Identify record** | Identify runs after other protocols may have started, clients and DHT servers do not run Pigeon's, and the record's fields are libp2p's. |
 | An **unbounded or 16-byte nonce** | More bytes for no gain: 2^64 nonces cover every difficulty to 64 bits. |
@@ -436,15 +447,15 @@ All values of this ADR are proposed until this ADR is accepted. V1 to V4 are fix
 
 - A new module `pigeon_crypto::node_pow` and one new stream protocol in
   `crates/node`. No new dependency, no new crate edge.
-- A node's first start takes the grind time of section 3 at its own difficulty (at the proposed floor on one core about
+- A node's first start takes the grind time of section 3 at its own difficulty (at the floor on one core about
   13 s at the median and 58 s at the 95th percentile, expected; the spread is that of an exponential: the 95th
   percentile is about 4.3 times the median). Every later start reads a 9-byte file.
 - The registry of ADR 0001 section 2.3.1 gains one row (`pigeon.node-peerid-pow.v1`) in the build, together with the
-  test of `signing_domains.rs`. ADR 0031 section 2 already lists the proof as a public sibling file; this ADR fixes its
-  length (9 bytes).
-- Other texts that follow when this ADR is accepted (this ADR edits none of them): networks design 4.4 gains a pointer
-  to this ADR; the threat model section 3.1 Sybil bullet gains the numbers of section 4.1 and drops "not built" when the
-  build lands; the node guide documents `accepted_difficulty`; ADR 0033 section 5.2 (T3 and T11) cites sections 4.3 and 4.1.
+  test of `signing_domains.rs`. ADR 0031 section 2 lists the proof as a public sibling file, and its section 5.3
+  rule 9 fixes the file's name, length and replacement.
+- Other texts (this ADR edits none of them): networks design 4.4.1 holds the values and rules; the threat model section
+  3.1 Sybil bullet points to section 4.1 and drops "not built" when the build lands; with the build the node guide
+  documents `accepted_difficulty`; ADR 0033 section 5.2 (T3 and T11) cites sections 4.3 and 4.1.
 - Every inbound connection to a node of the public instance gains a deadline and a class.
 
 ## 8. Sources
@@ -482,3 +493,16 @@ digest, the cold-build time and the measurement lines (`RATE`, `GEN`, `VERIFY`, 
 `ARGON2ID`), and leaves the volume to be removed with `docker volume rm <prefix>-target`. The numbers of section 3 come
 from the two runs of 2026-12-10, started a few seconds apart, and run C of the same day for the check with the small-order refusal;
 the report of the spike holds the three logs.
+
+## 10. Decision rows
+
+The rows of the decision log of the node `PeerId` proof of work, with the answer each one fixes and its date. The rules
+and values are in sections 2 and 5; the reasons are in sections 3, 4 and 6.
+
+| Topic | Decision |
+|---|---|
+| Proof of work in the node `PeerId` (decided on 2026-12-10) | The nonce puzzle over the node's Ed25519 key (section 2.1): `SHA-256("pigeon.node-peerid-pow.v1" \|\| 0x00 \|\| version \|\| key \|\| nonce)` with `d` leading zero bits; the proof is the version byte and an 8-byte nonce, 9 bytes. The dialer sends it as the first stream of a connection, protocol `/pigeon/node-proof/1`, and the listener answers with its own only if the first verified; the check order is the exact length, then the key of the authenticated `PeerId`, then one hash (section 2.4). A peer without a valid proof is closed and never enters the routing table, the peer cache or the replica set (section 2.5). Public instance only: no client, no private network. A new key needs a new proof, ground again for the same key when a stored proof fails (section 2.6) |
+| Difficulty of the proof (decided on 2026-12-10, from the measured numbers of section 3) | Floor **28** bits, ceiling **40** bits, `OWN_DIFFICULTY` **28** (equal to the floor outside a raise), default `accepted_difficulty` the floor. The floor rises in two releases: `OWN_DIFFICULTY` first, the floor next (section 2.7). Reference machine of the numbers: the `pigeon-dev` image on the development Linux box (AMD Ryzen 7 7800X3D) at `--cpus=1` (section 3) |
+| First-stream deadline (decided on 2026-12-10) | **5 seconds**, validated to 1 to 30 s (zero and values outside refused at start), from the connection being established until the proof exchange has verified (node class) or a client request stream has opened (client class); a connection with neither by then is closed (section 2.4) |
+| The static key puzzle of S/Kademlia (decided on 2026-12-10) | Not taken, alone or with the nonce puzzle: it does not price a targeted placement (the effect is availability and blob metadata of one key), it fixes the difficulty for the life of a key, its key loop is cheaper for the attacker than for the honest node and it adds a loop to key creation (sections 4.3 and 6). The GPU rate of that loop is therefore not needed; its cited source stays a source |
+| No proof of work for client `PeerId`s ([ADR 0018 section 11](0018-client-peer-id.md#11-the-decided-row-of-the-spec-no-proof-of-work-for-client-peerids); decided on 2026-10-30) | A client `PeerId` carries none: a client only dials a gateway and never joins the DHT (section 1) |

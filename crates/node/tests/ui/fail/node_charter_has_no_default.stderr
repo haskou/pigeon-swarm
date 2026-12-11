@@ -1,0 +1,5 @@
+error[E0277]: the trait bound `NodeCharter: Default` is not satisfied
+ --> tests/ui/fail/node_charter_has_no_default.rs:7:26
+  |
+7 |     let _: NodeCharter = Default::default();
+  |                          ^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `NodeCharter`

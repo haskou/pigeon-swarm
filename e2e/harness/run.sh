@@ -98,6 +98,18 @@ f01_selftests
 f01_prefix_ok "$F01_PREFIX" || die "F01: E2E_F01_PREFIX='$F01_PREFIX' is not usable (reason above)"
 # The same for F08a: its parsers, and a prefix of its own that cannot be F01's.
 e2e/flows/f08a_recover_identity/selftest.sh || die "F08a parser self-test failed"
+# The M2 red-test contract: its self-test (it also runs NR1, NR2 and the dry
+# selftest of every red directory), then its planted-bug control, which must
+# exit exactly 1.
+e2e/flows/_m2_common/selftest.sh || die "M2 red-test self-test failed (e2e/flows/_m2_common/selftest.sh: the contract, a red runner named run.sh, or a dry selftest)"
+m2_control_log=$(mktemp "${TMPDIR:-/tmp}/e2e-m2-control.XXXXXX") || die "mktemp failed (reason above)"
+m2_control_rc=0
+e2e/flows/_m2_common/selftest.sh --control 2>"$m2_control_log" || m2_control_rc=$?
+if [ "$m2_control_rc" -ne 1 ]; then
+  cat "$m2_control_log" >&2; rm -f "$m2_control_log"
+  die "M2 red-test planted-bug control exited $m2_control_rc, expected 1 (a planted bug passed the self-test cases: they are too weak)"
+fi
+rm -f "$m2_control_log"
 F01_RUN_PREFIX=$F01_PREFIX
 F08_RUN_PREFIX="${E2E_F08_PREFIX:-pigeon-f08}"
 f01_prefix_ok "$F08_RUN_PREFIX" || die "F08a: E2E_F08_PREFIX='$F08_RUN_PREFIX' is not usable (reason above)"

@@ -1,0 +1,20 @@
+error[E0061]: this function takes 3 arguments but 4 arguments were supplied
+  --> tests/opener_ui/fail/connect_takes_no_open_flags.rs:10:13
+   |
+10 |     let _ = SqlCipherBackend::connect(
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+14 |         rusqlite::OpenFlags::SQLITE_OPEN_CREATE,
+   |         --------------------------------------- unexpected argument #4 of type `OpenFlags`
+   |
+note: associated function defined here
+  --> src/backend.rs
+   |
+   |     pub fn connect(path: &Path, key: &DatabaseKey, tables: Tables) -> Result<Self, BackendError> {
+   |            ^^^^^^^
+help: remove the extra argument
+   |
+13 -         Tables::Require,
+14 -         rusqlite::OpenFlags::SQLITE_OPEN_CREATE,
+13 +         Tables::Require,
+   |

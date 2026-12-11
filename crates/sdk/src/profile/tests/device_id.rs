@@ -6,7 +6,7 @@ use crate::error::StoreCause;
 use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
-use crate::test_files::{self, sibling};
+use crate::test_files::sibling;
 use crate::test_seed::device_id as id;
 use std::path::PathBuf;
 
@@ -262,7 +262,7 @@ fn creation_leaves_no_staging_file_behind() {
 fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let new_path = directory.path().join("second.db");
-    test_files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
+    files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
 
     let database = create_database(&new_path, Some(id(3))).unwrap();
 
@@ -277,7 +277,7 @@ fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
 fn a_creation_over_a_directory_at_the_database_path_is_refused_before_it_writes_anything() {
     let directory = tempfile::tempdir().unwrap();
     let new_path = directory.path().join("second.db");
-    test_files::create_dir(&new_path).unwrap();
+    files::create_dir(&new_path).unwrap();
 
     let refused = create_database(&new_path, Some(id(2)));
 
@@ -408,7 +408,7 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
 fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     let directory = tempfile::tempdir().unwrap();
     let new_path = directory.path().join("second.db");
-    test_files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
+    files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
     let files =
         KeyFiles::with_kdf_cost(&new_path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();

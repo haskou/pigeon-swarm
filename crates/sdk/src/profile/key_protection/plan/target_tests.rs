@@ -16,7 +16,7 @@ use pigeon_platform::target_gate::TargetRefused;
 
 use super::{FirstRunChoice, ProfileError, check_first_run_after};
 use crate::profile::environment::ProfileEnvironment;
-use crate::test_files;
+use pigeon_test_support::files;
 
 /// A directory that already holds a key file and a database file, both
 /// unreadable as a profile: any look at them answers something other than the
@@ -24,8 +24,8 @@ use crate::test_files;
 fn directory_with_a_planted_profile() -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().expect("tempdir");
     let database = directory.path().join("profile.db");
-    test_files::write(&database, b"not a database").expect("database file");
-    test_files::write(
+    files::write(&database, b"not a database").expect("database file");
+    files::write(
         directory.path().join("profile.db.rootkey"),
         b"not a key file",
     )
@@ -90,7 +90,7 @@ fn a_refused_target_is_refused_before_the_password_is_read() {
 fn a_cleared_target_still_refuses_an_existing_database() {
     let directory = tempfile::tempdir().expect("tempdir");
     let database = directory.path().join("profile.db");
-    test_files::write(&database, b"not a database").expect("database file");
+    files::write(&database, b"not a database").expect("database file");
 
     let checked = check_with(
         pigeon_platform::target_gate::clear_this_build(),

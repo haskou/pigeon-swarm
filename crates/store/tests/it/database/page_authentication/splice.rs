@@ -100,7 +100,7 @@ impl Versions {
     /// `bytes` as a profile file, opened with the key.
     fn open(&self, bytes: &[u8]) -> Result<Database, StoreError> {
         let path = self.directory.path().join("spliced.db");
-        crate::test_files::write(&path, bytes).unwrap();
+        pigeon_test_support::files::write(&path, bytes).unwrap();
         Database::open(&path, &self.key)
     }
 }

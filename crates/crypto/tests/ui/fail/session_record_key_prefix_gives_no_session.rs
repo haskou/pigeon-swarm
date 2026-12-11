@@ -13,31 +13,35 @@ use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::record::{
-    ExportedSessionRecord, SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore,
+    SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore, StoredRowReader,
 };
 
 fn main() {
     fn import(
+        store: &dyn SessionRecordStore,
         own: &IdentityPrivateKey,
         own_keys: &AccountKeys,
         own_device_id: DeviceId,
         registration_id: RegistrationId,
         prefix: &SessionRecordKeyPrefix,
-        record: ExportedSessionRecord,
         clock: Arc<dyn Clock>,
     ) {
-        let _ = Session::import_record(
+        let _ = Session::import_stored(
+            store,
             own,
             own_keys,
             own_device_id,
             registration_id,
             prefix,
-            record,
             clock,
         );
     }
-    fn read(store: &dyn SessionRecordStore, prefix: &SessionRecordKeyPrefix) {
-        let _ = store.read_record(prefix);
+    fn read(
+        store: &dyn SessionRecordStore,
+        prefix: &SessionRecordKeyPrefix,
+        reader: StoredRowReader<'_>,
+    ) {
+        let _ = store.read_record(prefix, reader);
     }
     fn address(prefix: &SessionRecordKeyPrefix) -> SessionRecordAddress {
         SessionRecordAddress::of(prefix).unwrap()

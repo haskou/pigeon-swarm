@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `SqlCipherBackend: Borrow<Connection>` is not satisfied
+ --> tests/opener_ui/fail/the_backend_lends_no_raw_connection_by_borrow.rs:8:44
+  |
+8 |     Borrow::<rusqlite::Connection>::borrow(backend)
+  |     -------------------------------------- ^^^^^^^ the trait `Borrow<Connection>` is not implemented for `SqlCipherBackend`
+  |     |
+  |     required by a bound introduced by this call

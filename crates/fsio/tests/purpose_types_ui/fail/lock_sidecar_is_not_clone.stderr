@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `LockSidecar: Clone` is not satisfied
+ --> tests/purpose_types_ui/fail/lock_sidecar_is_not_clone.rs:8:19
+  |
+8 |     needs_clone::<LockSidecar>();
+  |                   ^^^^^^^^^^^ the trait `Clone` is not implemented for `LockSidecar`
+  |
+note: required by a bound in `needs_clone`
+ --> tests/purpose_types_ui/fail/lock_sidecar_is_not_clone.rs:5:19
+  |
+5 | fn needs_clone<T: Clone>() {}
+  |                   ^^^^^ required by this bound in `needs_clone`

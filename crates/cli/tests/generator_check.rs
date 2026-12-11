@@ -17,9 +17,8 @@
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod test_files;
-
 use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_test_support::files;
 use std::{
     fs,
     io::Write as _,
@@ -62,7 +61,7 @@ fn build_plant() -> Plant {
     let library = directory.path().join("libplanted_generator.so");
     // Embedded and written out, so the test reads no file of the repository.
     let source = directory.path().join("planted_generator.rs");
-    test_files::write(
+    files::write(
         &source,
         include_str!("generator_check/planted_generator.rs"),
     )

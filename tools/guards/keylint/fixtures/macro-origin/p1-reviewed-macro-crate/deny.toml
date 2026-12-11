@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# The reviewed rows of the planted workspace: the driver reads them from the root of the workspace it judges.
-[bans]
-allow = [
-    { name = "async-trait", version = "=0.1.92", reason = "reviewed: attribute that rewrites async fns of traits and impls into boxed futures; the output is the input item with boxed futures" },
-]

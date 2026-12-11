@@ -75,7 +75,7 @@ fn card_with_only_dead_nodes(account: &OneDevice) -> ContactCard {
 
 fn card_file(folder: &Path, name: &str, card: &ContactCard) -> std::path::PathBuf {
     let path = folder.join(name);
-    crate::test_files::write(&path, card.encode()).unwrap();
+    pigeon_test_support::files::write(&path, card.encode()).unwrap();
     path
 }
 

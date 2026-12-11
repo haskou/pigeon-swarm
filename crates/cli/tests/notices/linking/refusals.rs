@@ -21,7 +21,7 @@ use super::{
     Live, NETWORK_HEX, PASSWORD, Run, SEND_QUESTION_END, SENT_LINE, Scene, W1, WRONG_PASSWORD,
     failure, memory_slot, shown_code, up_to_the_send_question,
 };
-use crate::test_files;
+use pigeon_test_support::files;
 
 /// The refusal of every text that is not a linking code (R1).
 const NOT_A_CODE: &str = "nothing was sent: this is not a valid linking code";
@@ -103,8 +103,8 @@ fn approve_link_sends_nothing_for_a_wrong_password_or_a_gate_with_no_password_li
     // The opening password in `--password-file`, the code and the yes on
     // standard input, then its end.
     let file = scene.account.directory.path().join("password");
-    test_files::write(&file, format!("{PASSWORD}\n")).unwrap();
-    test_files::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+    files::write(&file, format!("{PASSWORD}\n")).unwrap();
+    files::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
     let mut existing = Live::spawn(
         "approve-link",
         &[

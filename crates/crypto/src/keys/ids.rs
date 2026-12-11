@@ -5,8 +5,8 @@
 //! prekey record, never a key byte.
 
 use libsignal_protocol::{KyberPreKeyId, PreKeyId, SignedPreKeyId, Timestamp};
+use pigeon_crypto_base::device::DeviceId;
 
-use crate::device::DeviceId;
 use crate::error::CryptoError;
 
 /// The id of a one-time prekey.

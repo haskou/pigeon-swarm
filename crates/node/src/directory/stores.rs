@@ -17,7 +17,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use libp2p::PeerId;
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
@@ -35,6 +34,11 @@ use crate::records::identity_doc::{
 use crate::records::prekeys::{PrekeyLimits, PrekeyLimitsError};
 use crate::records::profile::SqliteProfileStore;
 use crate::records::verification_gate::VerificationLimitsError;
+
+mod gate;
+
+use gate::node_gate;
+pub use gate::{DirectoryCharter, DirectoryGate, NodeGate};
 
 /// The file of the directory records in the data directory.
 pub const DIRECTORY_DB_FILE: &str = "directory.db";
@@ -99,7 +103,7 @@ impl DirectoryStores {
         admission: IdentityAdmission,
         limits: PrekeyLimits,
         handles: HandleStoreSetup,
-        gate: &Arc<VerificationGate>,
+        gate: &NodeGate,
         publishes_per_prefix: NonZeroUsize,
     ) -> Result<Self, RecordStoreError> {
         let handle_admission = admission.clone();
@@ -161,11 +165,7 @@ impl DirectoryStores {
             config: config.handles.config(config.max_total_bytes)?,
             clock: Arc::new(SystemClock),
         };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the one gate of a node, built here from validated configuration; a store that built its own would have its own limit"
-        )]
-        let gate = VerificationGate::new(verification.limit(), verification.queue());
+        let gate = node_gate(&verification);
         let path = config.data_dir.join(DIRECTORY_DB_FILE);
         Ok(Self::open(
             &path,
@@ -173,7 +173,7 @@ impl DirectoryStores {
             admission,
             limits,
             handles,
-            &Arc::new(gate),
+            &gate,
             publishes_per_prefix,
         )?)
     }

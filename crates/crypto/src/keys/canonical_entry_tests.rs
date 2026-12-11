@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use libsignal_protocol::SessionRecord;
+use pigeon_crypto_base::device::DeviceId;
 
 use super::bundle::{self, BundleParts, SignalPreKeyBundle};
 use super::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
@@ -26,7 +27,6 @@ use super::session_store::{SessionPreKeys, SessionSignedPreKeys};
 use super::test_support::real_curve_public_bytes;
 use super::{CurvePrivateKey, CurvePublicKey, KemPublicKey, KemSecretKey, SIGNATURE_LEN};
 use crate::clock::tests::clock_at_millis;
-use crate::device::DeviceId;
 use crate::error::{CryptoError, IdentityKeyError};
 use crate::framing;
 use crate::mothers;

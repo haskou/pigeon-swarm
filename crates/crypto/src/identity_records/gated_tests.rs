@@ -34,15 +34,16 @@ use crate::prekey_batch::{
 };
 use crate::prekeys::generate_static_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
-use crate::signature_gate::{Gated, Slot, VerificationGate, calls};
+use crate::signature_gate::{Gated, Slot, TestGate, calls};
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 use crate::work_count::{self, WorkCounts};
 
 /// The pause between two looks at the gate, and the number of looks that ends a
-/// wait that would never end (30 s). A count, not a clock read: the crate takes
-/// no time from `Instant` (`clippy.toml`).
+/// wait that would never end (5 s, well under the 20 s that a mutant run gives
+/// a test run). A count, not a clock read: the crate takes no time from
+/// `Instant` (`clippy.toml`).
 const POLL: Duration = Duration::from_millis(1);
-const HANG_POLLS: u32 = 30_000;
+const HANG_POLLS: u32 = 5_000;
 const NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-a-peer-id-bytes-for-tests!!";
 
 /// The clock of the handle entry, Unix seconds: when it is signed and checked.
@@ -68,12 +69,12 @@ fn one() -> NonZeroUsize {
 }
 
 /// A gate with a free permit and a free place.
-fn free_gate() -> VerificationGate {
-    VerificationGate::for_tests(one(), one())
+fn free_gate() -> TestGate {
+    TestGate::for_tests(one(), one())
 }
 
 /// Runs `check` on a full gate, then shows the gate was not touched by it.
-fn with_full_gate<T>(check: impl FnOnce(&VerificationGate) -> T) -> T {
+fn with_full_gate<T>(check: impl FnOnce(&TestGate) -> T) -> T {
     let gate = free_gate();
     let mut holder = gate.slot();
     holder

@@ -15,7 +15,7 @@
 //! second does the same for a session-starting message (its binding signature
 //! is made again each time); the third is the receiver side.
 
-use crate::test_files;
+use pigeon_test_support::files;
 use std::{fs, path::PathBuf};
 
 use pigeon_core::{error::CoreError, padding::PADDED_PLAINTEXT_BYTES};
@@ -75,7 +75,7 @@ impl Party {
         } = self;
         drop(profile);
         for (path, bytes) in &copy.0 {
-            test_files::write(path, bytes).unwrap();
+            files::write(path, bytes).unwrap();
         }
         let profile = {
             Profile::open_or_create(

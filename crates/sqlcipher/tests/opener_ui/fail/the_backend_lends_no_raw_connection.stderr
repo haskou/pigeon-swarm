@@ -1,0 +1,14 @@
+error[E0599]: the method `as_ref` exists for reference `&SqlCipherBackend`, but its trait bounds were not satisfied
+ --> tests/opener_ui/fail/the_backend_lends_no_raw_connection.rs:7:13
+  |
+7 |     backend.as_ref()
+  |             ^^^^^^ method cannot be called on `&SqlCipherBackend` due to unsatisfied trait bounds
+  |
+ ::: src/backend.rs
+  |
+  | pub struct SqlCipherBackend {
+  | --------------------------- doesn't satisfy `SqlCipherBackend: AsRef<_>`
+  |
+  = note: the following trait bounds were not satisfied:
+          `SqlCipherBackend: AsRef<_>`
+          which is required by `&SqlCipherBackend: AsRef<_>`

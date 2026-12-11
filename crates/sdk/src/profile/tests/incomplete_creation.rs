@@ -62,7 +62,7 @@ fn plant_a_profile_whose_database_moved_away(
         .unwrap(),
     );
     let moved = elsewhere.join("profile.db");
-    test_files::rename(database, &moved).unwrap();
+    files::rename(database, &moved).unwrap();
     moved
 }
 
@@ -72,7 +72,7 @@ fn plant_a_profile_whose_database_moved_away(
 /// rename leaves it.
 fn plant_an_incomplete_creation(database: &Path) {
     drop(Profile::open_or_create(database, PASSWORD.as_bytes(), SEED).unwrap());
-    test_files::rename(database, sibling(database, ".creating")).unwrap();
+    files::rename(database, sibling(database, ".creating")).unwrap();
     assert!(sibling(database, ".rootkey").is_file());
 }
 
@@ -135,7 +135,7 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
         assert_eq!(files_of(directory.path()), before, "{tier:?}");
         assert_eq!(store.item_names(), items, "{tier:?}");
         assert_eq!(store.count(is_remove), 0, "{tier:?}");
-        test_files::rename(&moved, &path).unwrap();
+        files::rename(&moved, &path).unwrap();
         let reopened = with_key_store(&store, || {
             Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         });
@@ -195,8 +195,8 @@ fn an_unconfirmed_open_refuses_an_incomplete_creation_and_removes_nothing() {
 fn the_refusal_comes_before_the_key_file_is_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(sibling(&path, ".rootkey"), b"not a key file").unwrap();
-    test_files::write(sibling(&path, ".creating"), b"a staging database").unwrap();
+    files::write(sibling(&path, ".rootkey"), b"not a key file").unwrap();
+    files::write(sibling(&path, ".creating"), b"a staging database").unwrap();
     let before = files_of(directory.path());
 
     let existing =

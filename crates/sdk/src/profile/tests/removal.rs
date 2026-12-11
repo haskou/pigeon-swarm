@@ -9,7 +9,7 @@
 //! credential store is a scripted source, never the real bus.
 
 use crate::profile::environment::ProfileEnvironment;
-use crate::test_files;
+use pigeon_test_support::files;
 use std::cell::RefCell;
 
 use pigeon_platform::{
@@ -40,8 +40,8 @@ const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 fn profile_with_stray_locators(directory: &tempfile::TempDir) -> (PathBuf, Profile) {
     let path = database_path(directory);
     let profile = { Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap() };
-    test_files::write(sibling(&path, ".locator-01"), b"left by a crash").unwrap();
-    test_files::write(
+    files::write(sibling(&path, ".locator-01"), b"left by a crash").unwrap();
+    files::write(
         sibling(&path, ".locator-10"),
         [&[1, 0x10][..], T1_NAME].concat(),
     )

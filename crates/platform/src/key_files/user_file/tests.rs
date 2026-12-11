@@ -44,7 +44,7 @@ fn a_user_file_named_like_a_file_beside_a_profile_is_refused_and_the_file_stays(
     for tail in TAILS {
         for spelling in [tail.to_owned(), mixed_case(tail)] {
             let path = directory.path().join(format!("profile.db{spelling}"));
-            crate::test_files::write(&path, b"a file of the profile").unwrap();
+            pigeon_test_support::files::write(&path, b"a file of the profile").unwrap();
 
             assert!(refused(write_user_file(&path, b"a card")), "{spelling}");
             assert_eq!(fs::read(&path).unwrap(), b"a file of the profile");
@@ -60,8 +60,8 @@ fn a_user_file_named_like_a_file_beside_a_profile_is_refused_and_the_file_stays(
 fn a_user_file_at_a_database_with_a_lock_sidecar_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    crate::test_files::write(&database, b"the database").unwrap();
-    crate::test_files::write(directory.path().join("profile.db.lock"), b"").unwrap();
+    pigeon_test_support::files::write(&database, b"the database").unwrap();
+    pigeon_test_support::files::write(directory.path().join("profile.db.lock"), b"").unwrap();
 
     assert!(refused(write_user_file(&database, b"a card")));
 
@@ -73,10 +73,10 @@ fn a_user_file_at_a_database_with_a_lock_sidecar_is_refused() {
 fn a_symlink_to_a_file_beside_a_profile_is_refused_and_its_target_stays() {
     let directory = tempfile::tempdir().unwrap();
     let key_file = directory.path().join("profile.db.rootkey");
-    crate::test_files::write(&key_file, b"the key file").unwrap();
+    pigeon_test_support::files::write(&key_file, b"the key file").unwrap();
     let database = directory.path().join("profile.db");
-    crate::test_files::write(&database, b"the database").unwrap();
-    crate::test_files::write(directory.path().join("profile.db.lock"), b"").unwrap();
+    pigeon_test_support::files::write(&database, b"the database").unwrap();
+    pigeon_test_support::files::write(directory.path().join("profile.db.lock"), b"").unwrap();
     for (name, target) in [
         ("to-key-file.out", &key_file),
         ("to-database.out", &database),
@@ -139,7 +139,9 @@ fn a_user_file_write_changes_no_file_beside_it() {
     let mut planted = vec!["card.bin.tmp".to_owned()];
     planted.extend((0..8).map(|number| format!("card.bin.tmp-{number}")));
     for name in &planted {
-        let mut file = crate::key_files::create_new_private(&directory.path().join(name)).unwrap();
+        let mut file = crate::key_files::create_new_private(&directory.path().join(name))
+            .unwrap()
+            .into_file();
         file.write_all(name.as_bytes()).unwrap();
     }
 

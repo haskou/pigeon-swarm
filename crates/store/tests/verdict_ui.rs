@@ -13,6 +13,11 @@
 //! requests: the store applies a token that core decided and never builds one, and applies it once.
 //! `tests/base_key_room_ui/fail/*.rs` does the same for the `BaseKeyRoom` of the per-account
 //! lists of seen base keys.
+//!
+//! `tests/stored_row_ui/fail/*.rs` does the same for the `StoredRowReader` of `pigeon-crypto`
+//! (ADR 0011 section 2.6): a stored session row becomes an `ExportedSessionRecord` only inside a
+//! read that crypto started, through the reader crypto lends to that read, once; no crate outside
+//! crypto makes a reader, a record from bytes or an import of a record it holds.
 
 #[test]
 fn the_store_applies_a_verdict_and_never_makes_one() {
@@ -40,4 +45,11 @@ fn the_store_evicts_a_request_from_a_decided_token_and_never_makes_one() {
     let ui = trybuild::TestCases::new();
     ui.pass("tests/request_eviction_ui/pass/*.rs");
     ui.compile_fail("tests/request_eviction_ui/fail/*.rs");
+}
+
+#[test]
+fn a_stored_row_becomes_a_record_only_inside_a_read_that_crypto_started() {
+    let ui = trybuild::TestCases::new();
+    ui.pass("tests/stored_row_ui/pass/*.rs");
+    ui.compile_fail("tests/stored_row_ui/fail/*.rs");
 }

@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `reader`
+ --> tests/stored_row_ui/fail/a_row_reader_makes_one_record.rs:9:18
+  |
+7 | fn probe(reader: StoredRowReader<'_>) -> (ExportedSessionRecord, ExportedSessionRecord) {
+  |          ------ move occurs because `reader` has type `StoredRowReader<'_>`, which does not implement the `Copy` trait
+8 |     let first = reader.record(Zeroizing::new(vec![2_u8]));
+  |                 ------ value moved here
+9 |     let second = reader.record(Zeroizing::new(vec![2_u8]));
+  |                  ^^^^^^ value used here after move

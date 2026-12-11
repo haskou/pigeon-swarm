@@ -1,0 +1,74 @@
+pub mod pigeon_sqlcipher
+pub enum pigeon_sqlcipher::BackendError
+pub pigeon_sqlcipher::BackendError::ContainerAuthentication
+pub pigeon_sqlcipher::BackendError::Fault(core::option::Option<i32>)
+pub pigeon_sqlcipher::BackendError::KeyRefused
+pub pigeon_sqlcipher::BackendError::NoEncryption
+pub pigeon_sqlcipher::BackendError::PolicyNotApplied(&'static str)
+pub pigeon_sqlcipher::BackendError::Protection(pigeon_crypto::error::LocalProtectionError)
+pub pigeon_sqlcipher::BackendError::RecordAuthentication
+pub pigeon_sqlcipher::BackendError::RecordSetAuthentication
+impl core::clone::Clone for pigeon_sqlcipher::BackendError
+pub fn pigeon_sqlcipher::BackendError::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_sqlcipher::BackendError
+impl core::cmp::PartialEq for pigeon_sqlcipher::BackendError
+pub fn pigeon_sqlcipher::BackendError::eq(&self, &Self) -> bool
+impl core::convert::From<pigeon_crypto::error::LocalProtectionError> for pigeon_sqlcipher::BackendError
+pub fn pigeon_sqlcipher::BackendError::from(pigeon_crypto::error::LocalProtectionError) -> Self
+impl core::error::Error for pigeon_sqlcipher::BackendError
+pub fn pigeon_sqlcipher::BackendError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for pigeon_sqlcipher::BackendError
+pub fn pigeon_sqlcipher::BackendError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for pigeon_sqlcipher::BackendError
+pub fn pigeon_sqlcipher::BackendError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_sqlcipher::BackendError
+impl core::marker::StructuralPartialEq for pigeon_sqlcipher::BackendError
+pub enum pigeon_sqlcipher::Tables
+pub pigeon_sqlcipher::Tables::Create
+pub pigeon_sqlcipher::Tables::Require
+impl core::clone::Clone for pigeon_sqlcipher::Tables
+pub fn pigeon_sqlcipher::Tables::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_sqlcipher::Tables
+impl core::cmp::PartialEq for pigeon_sqlcipher::Tables
+pub fn pigeon_sqlcipher::Tables::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_sqlcipher::Tables
+pub fn pigeon_sqlcipher::Tables::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_sqlcipher::Tables
+impl core::marker::StructuralPartialEq for pigeon_sqlcipher::Tables
+pub struct pigeon_sqlcipher::RawHead
+pub pigeon_sqlcipher::RawHead::sum: [u8; 32]
+pub pigeon_sqlcipher::RawHead::writes: u64
+impl pigeon_sqlcipher::RawHead
+pub const pigeon_sqlcipher::RawHead::EMPTY: Self
+impl core::clone::Clone for pigeon_sqlcipher::RawHead
+pub fn pigeon_sqlcipher::RawHead::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_sqlcipher::RawHead
+impl core::cmp::PartialEq for pigeon_sqlcipher::RawHead
+pub fn pigeon_sqlcipher::RawHead::eq(&self, &Self) -> bool
+impl core::marker::Copy for pigeon_sqlcipher::RawHead
+impl core::marker::StructuralPartialEq for pigeon_sqlcipher::RawHead
+pub struct pigeon_sqlcipher::RawRow
+pub pigeon_sqlcipher::RawRow::seq: u64
+pub pigeon_sqlcipher::RawRow::tag: [u8; 32]
+pub pigeon_sqlcipher::RawRow::value: zeroize::Zeroizing<alloc::vec::Vec<u8>>
+pub struct pigeon_sqlcipher::SetScan
+pub pigeon_sqlcipher::SetScan::head: pigeon_sqlcipher::RawHead
+pub pigeon_sqlcipher::SetScan::rows: alloc::vec::Vec<(alloc::vec::Vec<u8>, [u8; 32])>
+pub struct pigeon_sqlcipher::SqlCipherBackend
+impl pigeon_sqlcipher::SqlCipherBackend
+pub fn pigeon_sqlcipher::SqlCipherBackend::begin(&self) -> core::result::Result<(), pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::commit(&self) -> core::result::Result<(), pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::names_with_prefix(&self, &str) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::read_head(&self) -> core::result::Result<pigeon_sqlcipher::RawHead, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::read_row(&self, &str) -> core::result::Result<core::option::Option<pigeon_sqlcipher::RawRow>, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::remove_range(&self, &str, &str) -> core::result::Result<usize, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::remove_row(&self, &str) -> core::result::Result<bool, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::rollback(&self) -> core::result::Result<(), pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::rows_in_range(&self, &str, &str) -> core::result::Result<alloc::vec::Vec<(alloc::string::String, pigeon_sqlcipher::RawRow)>, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::scan_set(&self) -> core::result::Result<pigeon_sqlcipher::SetScan, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::sum_value_lengths(&self, &str, &str) -> core::result::Result<u64, pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::write_head(&self, &pigeon_sqlcipher::RawHead) -> core::result::Result<(), pigeon_sqlcipher::BackendError>
+pub fn pigeon_sqlcipher::SqlCipherBackend::write_row(&self, &str, &pigeon_sqlcipher::RawRow) -> core::result::Result<(), pigeon_sqlcipher::BackendError>
+impl pigeon_sqlcipher::SqlCipherBackend
+pub fn pigeon_sqlcipher::SqlCipherBackend::connect(&std::path::Path, &pigeon_crypto::local_protection::database_key::DatabaseKey, pigeon_sqlcipher::Tables) -> core::result::Result<Self, pigeon_sqlcipher::BackendError>
+pub const pigeon_sqlcipher::TAG_LEN: usize

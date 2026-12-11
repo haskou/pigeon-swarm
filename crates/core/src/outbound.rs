@@ -215,7 +215,7 @@ impl OutboundConversation {
     }
 
     /// Continues the device-bound conversation of `session`, which was imported
-    /// from its stored record (`Session::import_record`): the send reuses the
+    /// from its stored record (`Session::import_stored`): the send reuses the
     /// stored session instead of starting a PQXDH session and spending a
     /// one-time prekey (ADR 0011 section 2.6, "Session persistence").
     ///

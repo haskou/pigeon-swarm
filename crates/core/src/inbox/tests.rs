@@ -20,7 +20,10 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     session::{
         Session,
-        record::{ExportedSessionRecord, SessionStoreFailure},
+        record::{
+            ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionStoreFailure,
+            StoredRowReader,
+        },
         seen_base_key::{SeenBaseKey, SeenBaseKeys},
         stored::StoredSessions,
     },
@@ -59,15 +62,10 @@ impl SessionRecordStore for MemorySessions {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
         let stored = self.0.get(address.as_str());
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6)"
-        )]
-        let record = stored
-            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone())));
-        Ok(record)
+        Ok(stored.map(|bytes| reader.record(Zeroizing::new(bytes.clone()))))
     }
 
     fn write_record(
@@ -261,19 +259,16 @@ fn established_between(
     seen.0.extend(bound.fresh_state());
     bound.commit(&mut sessions).unwrap();
 
-    let stored = sessions
-        .read_record(&SessionRecordAddress::of(&alice.remote).unwrap())
-        .unwrap()
-        .unwrap();
-    let mut at_bob = Session::import_record(
+    let mut at_bob = Session::import_stored(
+        &sessions,
         &identity,
         bob.account.keys().unwrap(),
         bob.account.device_id(),
         bob.account.registration_id(),
         &alice.peer,
-        stored,
         clock(),
     )
+    .unwrap()
     .unwrap();
     let reply = at_bob.encrypt(b"reply").unwrap();
     at_alice.decrypt(&reply).unwrap();
@@ -583,11 +578,12 @@ impl SessionRecordStore for FailingSessions<'_> {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
         if self.reads_fail {
             return Err(SessionStoreFailure);
         }
-        self.inner.read_record(address)
+        self.inner.read_record(address, reader)
     }
 
     fn write_record(

@@ -62,7 +62,12 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # activates dev-dependencies. A dev-only edge (ADR 0004 section 9, `tools/guards`
 # rule `direction`).
 pigeon-sdk = { path = ".", features = ["test-support"] }
+# `plant_row_for_a_test` of the store, for the tests that plant a session row.
+pigeon-store = { workspace = true, features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The file and process helpers of the tests: a dev-only edge (ADR 0004 section 9), never under
+# `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
 # `start_paused` and `advance` for the driver tests: a paused clock runs every tick of a
 # loop inside a sleep window, whatever the host load. Never under `[dependencies]`.
 tokio = { workspace = true, features = ["test-util"] }

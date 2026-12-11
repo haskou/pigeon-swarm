@@ -48,7 +48,7 @@ fn a_made_profile_exists_and_the_probe_changes_no_file() {
 fn a_database_file_without_its_key_file_is_no_profile() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(&path, b"not a database").unwrap();
+    files::write(&path, b"not a database").unwrap();
 
     assert!(!exists(&path).unwrap());
 }
@@ -57,7 +57,7 @@ fn a_database_file_without_its_key_file_is_no_profile() {
 fn a_key_file_that_is_not_one_is_refused_and_not_called_missing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(directory.path().join("profile.db.rootkey"), b"x").unwrap();
+    files::write(directory.path().join("profile.db.rootkey"), b"x").unwrap();
 
     let error = exists(&path).unwrap_err();
 

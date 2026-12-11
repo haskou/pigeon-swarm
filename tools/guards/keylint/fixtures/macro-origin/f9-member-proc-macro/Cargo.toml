@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# F9: a derive written in one member and used by another member. A definition in another member is not
-# a reviewed origin.
-[workspace]
-members = ["crates/macros", "crates/m"]
-resolver = "3"

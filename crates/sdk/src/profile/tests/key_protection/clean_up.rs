@@ -13,7 +13,7 @@ fn a_stray_listed_at_this_open_is_removed_at_this_open() {
     let stray = CountingKeyStore::name(7);
     let mut locator = vec![1, T1_KIND];
     locator.extend_from_slice(&stray);
-    test_files::write(sibling(&path, T1_LOCATOR), &locator).unwrap();
+    files::write(sibling(&path, T1_LOCATOR), &locator).unwrap();
     let store = CountingKeyStore::new(Script::present());
     store.plant_item(&stray, [0x11; 32]);
 
@@ -43,7 +43,7 @@ fn an_open_asks_for_each_listed_name_once_the_stray_of_this_open_included() {
     let stray = CountingKeyStore::name(7);
     let mut locator = vec![1, T1_KIND];
     locator.extend_from_slice(&stray);
-    test_files::write(sibling(&path, T1_LOCATOR), &locator).unwrap();
+    files::write(sibling(&path, T1_LOCATOR), &locator).unwrap();
     let store = CountingKeyStore::new(answering_pending());
 
     drop(open_on(&store, &path).unwrap());
@@ -130,7 +130,7 @@ fn a_clean_up_failure_never_fails_the_open() {
 
     // The first handle holds the profile lock: it is dropped before the second open.
     let opened = open_on(&store, &path).map(drop);
-    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
     let over_a_damaged_list = open_on(&store, &path);
 
     assert!(opened.is_ok());
@@ -183,7 +183,7 @@ fn a_clean_up_failure_warns_only_the_class_and_the_counts() {
 
     // The first handle holds the profile lock: it is dropped before the second open.
     let opened = open_on(&pending, &path).map(drop);
-    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
     let over_a_damaged_list = open_on(&pending, &path);
 
     assert!(opened.is_ok());
@@ -213,7 +213,7 @@ fn a_clean_up_failure_on_a_t1_profile_warns_without_the_item_name_in_any_form() 
     let store = CountingKeyStore::new(Script::present());
     drop(create_on(&store, &path).unwrap());
     let name = created_name(&store);
-    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
     let capture = Capture::install();
 
     let opened = open_on(&store, &path);

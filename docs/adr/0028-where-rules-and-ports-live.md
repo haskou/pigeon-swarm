@@ -103,7 +103,7 @@ stays in that backend too.
    - *Layer 1, the container, is the backend's.* No value reaches the caller from a page, row or record of the medium
      that failed the authentication of the medium; the failure is its own error class (rule 7). On `SQLCipher` that is
      the page authentication, with `cipher_status` read after every statement by one function that every operation
-     and transaction step passes through (`Checked::run` in `crates/store/src/database/sqlcipher/checked.rs`; it
+     and transaction step passes through (`Checked::run` in `crates/sqlcipher/src/checked.rs`; it
      replaced the 17 call sites of [A3]); once a page failed, `SQLCipher` keeps `cipher_status` at 0 on that
      connection, so every later statement of it fails the same way. That is a property of `SQLCipher`, not a clause of the contract.
      The page authentication covers one page and not its version, so it does not refuse a partial restore.
@@ -167,7 +167,7 @@ constructor outside `store` (a path, an alias, a qualified path, a function valu
 for it beside the one of `Database::create` (5 members today [C8]); a compile-fail case of
 `crates/store/tests/key_files_ui` pins it. The change that adds a second backend crate opens the constructor and its
 access to the suite, with its own hold, under security review. A second backend is a crate of its own that depends
-on `store` for the trait: `store` keeps `SQLCipher` only, holds no `cfg(target_arch)` and no `cfg(target_os)` (only
+on `store` for the trait: `store` keeps `SQLCipher` only, whose code is the crate `pigeon-sqlcipher` (`crates/sqlcipher`), holds no `cfg(target_arch)` and no `cfg(target_os)` (only
 `platform` and `win32` may), and a platform primitive of another backend (the OPFS sync handle, for one) lives in `platform`.
 
 **The set of backends is closed.** A product caller never passes a backend. The environment draft of the profile
@@ -195,7 +195,7 @@ whose value is another record's under its own tag fails its read; a head older t
 operation refuses a row that does not match its tag and changes nothing; the failed-authentication case of layer 1
 returns an error and no value. The page-level cases (an old leaf, an overflow page under a current cell, a freelist
 trunk, `quick_check`; `crates/store/tests/it/database/page_authentication/splice.rs` and
-`database/record_set/free_page_tests.rs`) stay tests of the `SQLCipher` backend, because they plant pages. A later
+`crates/sqlcipher/src/backend/tests/page_tests.rs`) stay tests of the `SQLCipher` backend, because they plant pages. A later
 backend runs the same suite; the change that builds it decides how (above). Rule 7 is a type. Rules 3 to 6 are
 claims about a storage medium that no suite proves: `SQLCipher` holds them by its policy tests and by the `Zeroizing`
 read type, and a security review checks every other adapter against them. Passing the suite is necessary, not
@@ -1045,8 +1045,9 @@ record backend trait of `store`".
 2. Ports in `sdk` with no `libp2p` type in the domain code and the adapters in a crate of their own (section 2.4):
    a web client links `sdk` without the native transport; the workspace `libp2p` features are native ones (`tokio`,
    `tcp`, `quic`, `noise`, `yamux`, `request-response`, `identify`, `ping`, `macros`, `ed25519`) [C7].
-3. Platform `cfg` only in `platform` and `win32`, and none in `store` or `sdk` (ADR 0004 section 13.2).
-4. The clock injected through `platform` (ADR 0004 section 4), the one place with the browser clock.
+3. Platform `cfg` only in `platform` and its two leaves `win32` and `fsio`, and none in `store` or `sdk` (ADR 0004
+   section 13.2).
+4. The clock injected through `platform` (ADR 0004 section 4); the browser clocks are in `platform` and its leaf `fsio`.
 
 A web client adds its backend crate and its adapter crate as siblings; the domain code of `sdk` does not change. The
 selector of its backend and its profile lifecycle are the work of the change that builds it (section 2.1, "The set of

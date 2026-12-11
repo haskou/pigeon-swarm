@@ -77,7 +77,7 @@ fn a_listed_name_held_by_a_stray_locator_under_another_header_kind_is_removed() 
     profile.record(&[1]);
     let mut stray = vec![1, 0x10];
     stray.extend_from_slice(name(1).bytes());
-    crate::test_files::write(t1_locator_path(&profile.database), stray).unwrap();
+    pigeon_test_support::files::write(t1_locator_path(&profile.database), stray).unwrap();
     let source = ScriptedSource::answering(&[DELETED]);
     let mut lock = profile.lock();
 
@@ -120,16 +120,18 @@ fn a_clean_up_removes_nothing_when_the_live_state_is_unknown() {
         );
         match state {
             UnknownLiveState::UndecodableKeyFile => {
-                crate::test_files::write(key_file, [1, 2, 3]).unwrap();
+                pigeon_test_support::files::write(key_file, [1, 2, 3]).unwrap();
             }
             UnknownLiveState::UndecodableLocator => {
-                crate::test_files::write(locator, [9, 9, 9]).unwrap();
+                pigeon_test_support::files::write(locator, [9, 9, 9]).unwrap();
             }
-            UnknownLiveState::NoLocator => crate::test_files::remove_file(locator).unwrap(),
+            UnknownLiveState::NoLocator => {
+                pigeon_test_support::files::remove_file(locator).unwrap();
+            }
             UnknownLiveState::OversizedLocator => {
                 let mut oversized = vec![1, 0x10];
                 oversized.resize(LOCATOR_MAX_LEN + 1, 7);
-                crate::test_files::write(locator, oversized).unwrap();
+                pigeon_test_support::files::write(locator, oversized).unwrap();
             }
         }
         let before = profile.read(".t1-attempts");

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0031 — Where the long-lived node secrets live at rest
 
-- Status: **Proposed.** Nothing here is built. It becomes Accepted when the persistent node identity work (milestone
-  M2.1) lands and the design texts of section 4.3 carry the replacement sentences.
+- Status: **Accepted** (2026-12-10; proposed 2026-11-22). Nothing here is built; the build is the persistent node
+  identity work of milestone M2.1. Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
+  2026-12-10 with no open critical, high or medium finding. The design texts of section 4.3 carry the replacement sentences (section 4.3).
 - Decided: option B of section 3 (2026-11-22): the secrets are sealed with an AES-256-GCM wrap under an operator key
   that is read from an owner-only file outside the data directory.
 - Custom construction: **yes.** The sealed node key file of section 5.2 (a layout, an AAD and a nonce rule of ours over
@@ -52,7 +53,7 @@ section 2.3 rule 7, the T1 factor). This ADR records a second one, with its cond
 | Per-network libp2p identity key (Ed25519 seed) | 32 | the node, once per network, through `pigeon-crypto` | authenticates the Noise and TLS handshakes, is the witness key (governance design 4.6.10), signs the rendezvous envelope (4.3.3.5) | yes |
 | Node secret, one per network | 32 | the node, once per network, through `pigeon-crypto` | the input of the node hedge key `NHK` (ADR 0013 section 3.2, row 11); knowing it removes only the hedge of the node's own random values | yes |
 | `pnet` key of a private network | 32 | the network's administrators; the node receives it | the transport secret of TCP with `pnet` (networks design 4.2.1); stealing it lets a stranger reach the handshake layer, not the membership gate | yes |
-| Proof of work of the node `PeerId` | fixed by its own ADR | the node, once per key | public: it is shown to every peer; integrity only | no (section 5.3, rule 9) |
+| Proof of work of the node `PeerId` | 9 bytes (section 5.3, rule 9) | the node, once per key | public: it is shown to every peer; integrity only | no (section 5.3, rule 9) |
 | Operator key | 32 | the operator, with a host command, once per node | seals the three secrets above; the only secret that is not in the data directory | it is the seal, kept in a file outside `/data` |
 
 Not in scope: account secrets (a node never holds them); the mailbox and directory databases (ciphertext and signed
@@ -71,7 +72,7 @@ the node's disk).
 |---|---|---|---|---|
 | Cost | Least: the `key_files` write path of `pigeon-platform` and a read. | One typed sealer and opener in `pigeon-crypto` over the existing AES-256-GCM, one reader in `pigeon-platform`, five registry strings, a second mount for the operator key file, one host command. No dependency, no crate edge. | `pigeon-node` would depend on `pigeon-store`, which depends on `pigeon-core`; ADR 0004 section 13.2 says the node never reaches `core` or `sdk`. The other route enables the `rusqlite` feature `bundled-sqlcipher-vendored-openssl` in the node, a second member in the OpenSSL exception of ADR 0004 section 13.3 and a change of the node's databases. The `SQLCipher` key then needs a home: a file (that is option B with a larger dependency) or a typed password (a node runs unattended). | None, and it is what the node does today. |
 | Risk | Any copy of `/data` is the node key and the witness key. Contradicts ADR 0021 section 2.0 with no control in its place. | A construction of ours (section 6). Protection is exactly the gap between the data directory and the key file (section 7). | The same as B for the key file, plus a larger native build and a second database format. | The `PeerId` changes at every start: no membership, no witness, no stable address, a proof of work at every start (section 1). |
-| (a) disk copy | Gets the key. | Gets nothing usable: a 256-bit AES-GCM key is missing. | As B. | Nothing on disk. |
+| (a) disk copy | Gets the key. | Gets nothing usable from a copy of the data volume alone; a copy of a disk that also holds the operator key file gets the key (section 7, R2). | As B. | Nothing on disk. |
 | (b) backup of `/data` | Gets the key. | As (a), as long as the operator key file is not in the same backup (section 5.1). | As B. | Nothing in the backup. |
 | (c) container escape or host root | Gets the key. | Gets the key: the operator key file is mounted into the container and is readable by the host. B does not help here. | As B. | Gets the key of the running process only (from memory). |
 | Verdict | Rejected: the copy of a volume, a snapshot or a backup is the common leak, and A gives nothing there. | **Chosen.** The smallest change that makes a copy of `/data` useless, in code that exists, claiming no more than that. | Rejected: more cost than B and the same protection. | Rejected: governance and the proof of work need a stable key. |
@@ -101,8 +102,9 @@ start and never makes or overwrites a key.
 
 ### 4.3 The replacement sentences
 
-Four texts change when this ADR is accepted; this ADR does not edit any of them. The design record carries the first
-three, and the project's rule file the fourth.
+Four texts change when this ADR is accepted. The first three are written (2026-12-10): ADR 0021 section 2.0, and
+the two bullets of the governance design (section 4.6.10) with the node guide, "The data directory". The project's
+rule file carries the fourth.
 
 1. ADR 0021 section 2.0, replacing "It never holds plaintext, private keys or passwords.": "It never holds a user's
    plaintext, a user's private keys or passwords. Its own long-lived secrets (the per-network identity key, the node
@@ -117,12 +119,12 @@ three, and the project's rule file the fourth.
 
 ### 4.4 Other texts that follow
 
-| Text | Change when accepted |
+| Text | Change with the build (milestone M2.1) |
 |---|---|
 | Node guide, "Ports and addresses" | The peer id is kept across restarts; the paragraph about a new peer id at every start goes. |
-| Node guide, "The data directory" and the settings table | The operator key file setting (a path only), the host command that makes the file, the rule to back the file up apart from `/data`. |
+| Node guide, "The data directory" and the settings table | "The data directory" states the seal, the rule to back the key file up apart from `/data` and where to keep it (written 2026-12-10). The settings table follows with the build: the operator key file setting (a path only) and the host command that makes the file. |
 | ADR 0013 rows 11, 12, 18 and section 3.4 | Rows 37 to 40 of section 6.2 are added; row 11 becomes per network (the node secret and `NHK` are one per network, section 2); row 12 uses the `NHK` of the network the request arrived on; row 18 no longer lists the node identity as drawn inside libp2p; section 3.4 no longer lists the node's first identity as unhedged. |
-| Threat model 2.8, 3.1 and 2.12 | A paragraph and the rows of section 7 in the form of 2.12; one change-log row. |
+| Threat model 2.8, 3.1 and 2.12 | The 2.8 paragraph, the section 3 entry and the change-log row are written (2026-12-10); R7 of section 7 is the item [threat model 2.12, "Node keys stay classical"](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals) (written 2026-12-10, with ADR 0012 section 8, R18); the row of section 7 for 3.1, in the form of 2.12, follows with the build. |
 | `e2e/README.md`, "Node configuration" | The identity is no longer random at every start; the one-mount check becomes two mounts (section 5.7). |
 
 ## 5. Requirements on the implementation
@@ -136,13 +138,15 @@ three, and the project's rule file the fourth.
 3. **Who makes it.** A host command (a separate subcommand, run by the operator on the host, never by the serving
    node) creates it with `O_CREAT | O_EXCL` at mode `0600`, refuses an existing path and refuses a path inside the data
    directory. The serving node never creates, repairs, replaces or deletes it. If the file is wrong, the node says so
-   and stops (rule 4 of section 5.3).
+   and stops (rule 4 of section 5.3). The create is the exclusive owner-only create of `pigeon-fsio`
+   (`owner_only::create_new`), reached through `pigeon-platform` (ADR 0004 section 3).
 4. **What the node checks, in this order, before it reads a byte.** The file is opened with `O_NOFOLLOW`, and every
    check reads the open descriptor: a regular file; owned by the node's user (`geteuid`); no group or other
    permission bit (`mode & 0o077 == 0`); one hard link; length exactly 32 (read at most 33 bytes). The parent chain
    follows rule 2 of the node guide's data directory rule (every ancestor owned by root or by the node's user and not
    writable by group or others unless it has the sticky bit). Then the bytes are read into a zeroizing block and
-   refused if all zero.
+   refused if all zero. The reader is a function of `pigeon-platform`; its raw open and descriptor calls are
+   purpose-typed functions of its leaf `pigeon-fsio`, which the node never names (ADR 0004 section 3).
 5. **Where it lives in memory.** An `OperatorKey` secret type in `pigeon-crypto`: no `Debug`, `Display`, `Serialize` or
    `Clone`; zeroized on drop; heap storage written in place (ADR 0001 section 2.6.1, "Storage"). The node holds it
    only while it opens or seals files at start; a later seal (the `pnet` key, milestone M3) reads the file again.
@@ -196,7 +200,8 @@ bypassed, by the tag. One secret has one encoding.
 ### 5.3 Creating the files, the start order and the refusals
 
 1. **One process per data directory.** Before it reads or creates a key file, the start takes an exclusive advisory
-   lock on the data directory (the pattern of `pigeon_platform::profile_lock`, `File::try_lock`). Two processes with
+   lock on the data directory (the pattern of `pigeon_platform::profile_lock`, whose sidecar is opened and locked
+   once through `pigeon_fsio::lock`, `File::try_lock`). Two processes with
    one key would sign as one witness twice (governance design 4.6.13, H1).
 2. **Order at start.** (1) Check and read the operator key file (section 5.1). (2) Check the data directory (node
    guide) and take the lock. (3) Classify the files of each network (the table below). (4) First start only: make the
@@ -213,8 +218,9 @@ bypassed, by the tag. One secret has one encoding.
    or overwrites a node key in any of these cases.
 5. **Creating a file.** The exclusive create of `pigeon_platform::key_files` (temporary file `O_CREAT | O_EXCL` at mode
    `0600` in the same directory, `fsync`, link without replacing, `fsync` of the directory), or a sibling in
-   `pigeon-platform`, bound to the data directory lock of rule 1; no second copy of that code in the node. A lost race
-   is not an error: the start reads again and uses what is there.
+   `pigeon-platform`, bound to the data directory lock of rule 1. Its file calls are `owner_only::create_new` and the
+   `link_new` commit of the barrier of `pigeon-fsio`; no second copy of that code in the node or in `pigeon-platform`.
+   A lost race is not an error: the start reads again and uses what is there.
 6. **Permissions at start.** An existing sealed file is opened with `O_NOFOLLOW` and judged on the descriptor: regular,
    owned by the node's user, no group or other bit, one hard link, exact length. A temporary file left by a crash holds
    only sealed bytes, is never read as a key and is removed at the next start.
@@ -232,10 +238,15 @@ bypassed, by the tag. One secret has one encoding.
    A key made over a deleted identity file is a new `PeerId`; for a witness that is a new admission, not a restore
    (governance design 4.6.10, "Rotation"). The `pnet` file, when present, must open; when absent the network has no
    TCP `pnet` yet.
-9. **The proof of work** is stored next to the identity key in a sibling file in the clear, in the length that its own
-   ADR fixes. It is public and any peer verifies it against the public key, so it is not sealed. A proof that does not
-   verify against the stored key is treated as absent and computed again; the key is never touched. A new key always
-   needs a new proof.
+9. **The proof of work** is stored next to the identity key in the file `node-proof.public.v1` (the proof exists on the
+   public instance only), in the clear, exactly 9 bytes ([ADR 0034 section 2.1](0034-node-peerid-proof-of-work.md)). It
+   is public and any peer verifies it against the public key, so it is not sealed. A proof that does not verify against
+   the stored key at the node's own difficulty ([ADR 0034 section 2.7](0034-node-peerid-proof-of-work.md)) is treated
+   as absent and computed again; the key is never touched, so a floor raise never changes a `PeerId`. A new key always
+   needs a new proof. This rule is the one home of the file; ADR 0034 points here. It is the one node file that the
+   start replaces: a new proof is written with the replacing atomic write of `pigeon_platform::key_files` (exclusive
+   temporary file, `fsync`, rename over the old file, `fsync` of the directory) under the data directory lock of rule 1.
+   The sealed files are created only by the exclusive create of rule 5 and are never replaced.
 
 ### 5.4 Environment, arguments and descriptors
 
@@ -294,13 +305,13 @@ The requirements:
    must not hold the plaintext) and, when the process is killed with a fatal signal, any core file, for the canary in
    raw, hex and base64 form.
 3. One start test per refusal of section 5.3, rule 4, and one per row of the state table; a known-answer vector for the
-   seal, a test for every changed byte of the AAD, the nonce, the ciphertext and the tag, and a one test
+   seal, a test for every changed byte of the AAD, the nonce, the ciphertext and the tag, and one test
    for each mismatch between the file and its slot: another kind (the node secret file in the identity slot), another
    network, the public instance's file in a private network's slot and the reverse; each is refused before any AEAD
    work, and a file whose header was edited to match the slot still fails the tag.
 4. A restart test: the same `PeerId` after a restart, and a start with another operator key refuses.
 5. A mechanical check that fails when the `zeroize` feature of the resolved `ed25519-dalek` is off, which is what makes
-   the `SigningKey` that libp2p holds zeroize (section 5.5), with its planted negative control (open value V3).
+   the `SigningKey` that libp2p holds zeroize (section 5.5), with its planted negative control (value V3 of section 8).
 
 ### 5.7 What a restore from backup means for a witness
 
@@ -323,15 +334,18 @@ state. For the witness that state is the vote store, and the rules are those of 
 - **Harness hand-over.** Until the invitation work (milestone M3) there is no source of the `pnet` key except the
   end-to-end harness. The shipped node binary has no code that loads a key from the harness and no switch that turns
   such code on. The harness provisions the sealed `pnet.<instance>.v1` file into the node's data volume before the node
-  starts, with a harness-side tool, a separate package of its own so that feature unification never enables
-  `test-support` in the release node build. The tool calls the sealer of `pigeon-crypto`, which is exposed under the
+  starts, with a harness-side tool, a separate package of its own, outside the root workspace (its own `[workspace]`), so that feature unification never
+  enables `test-support` in the release node build. The tool calls the sealer of `pigeon-crypto`, which is exposed under the
   `test-support` feature only until the invitation work (no product build compiles it). The node then reads the same
   sealed file it will read in production. A harness-only build feature of the node was rejected: the end-to-end node
   image is the release build.
 - **The container.** The operator key file is a second mount: a read-only bind of an owner-only file owned by the
   node's user (`65532` in the image), at a fixed path such as `/run/secrets/pigeon-operator-key`. The end-to-end
   check "exactly one mount" becomes "the data volume read-write and exactly one read-only file mount". The harness makes
-  each node's operator key with the host command in a one-off container.
+  each node's operator key with the host command in a one-off container. Inside a container the check of section 5.1
+  rule 2 sees only the container's paths: a host file inside the host directory or volume that backs `/data` passes it.
+  The node guide tells the operator to keep the host file outside every directory and volume that holds `/data`, and
+  the harness does so.
 
 ## 6. The custom-construction checklist (option B)
 
@@ -339,7 +353,7 @@ state. For the witness that state is the vote store, and the rules are those of 
 |---|---|
 | DoS cost paid before rejection | No network input reaches the loader: it runs at start, on local files. Before any AEAD it does a descriptor check and a read of at most 33 bytes (operator key) or 319 bytes (a sealed file) and a length, version, slot (kind and network id) and `n` check. One AES-GCM decrypt of 48 bytes per file follows; the number of files is bounded by the networks the operator configures. |
 | Bypass paths | No plaintext or libp2p-encoded key file is read: the version byte refuses it, and there is no migration. No environment, flag or compose source exists (section 5.4). A file moved to another network or kind is refused by the slot comparison before any AEAD work, and fails the tag if that were bypassed (the AAD is built from the slot's kind and network id). A file cut or extended fails the exact length. An operator key inside `/data` is refused after links are resolved; a hard link to it is refused by the link count. A read error is never "absent". Two processes are refused by the lock. |
-| Revocation and expiry timing | None for a sealed file: the key lives as long as the node's membership (governance design 4.6.10, "Lifetime and revocation") and is not rotated in v1. A node whose key may be exposed is expelled and its host joins again with a new key. Replacing the operator key does not revoke older copies of `/data`: the node key inside them is unchanged. Only a new node key does (open value V1). |
+| Revocation and expiry timing | None for a sealed file: the key lives as long as the node's membership (governance design 4.6.10, "Lifetime and revocation") and is not rotated in v1. A node whose key may be exposed is expelled and its host joins again with a new key. Replacing the operator key does not revoke older copies of `/data`: the node key inside them is unchanged. Only a new node key does (value V1 of section 8). |
 | Bootstrap and stale-state recovery | The state table of section 5.3, rule 8. A crash between the two writes leaves a node secret and no identity key, which the next start completes. A lost operator key means the node cannot start and has to get a new key (expelled and admitted again for a witness). A rolled-back `pnet` file brings back an older key and costs availability only (R3). |
 | Secrets reaching env, disk or logs | The operator key is never in the environment, an argument or a log, and is held in a zeroizing type only while files are opened or sealed. The node secret, the identity seed and the `pnet` key are on disk only sealed; no plaintext temporary file exists (section 5.3, rule 3). Core dumps are off (`harden_process`, ADR 0001 section 2.7.2 item 4). The status file, logs and errors carry no key bytes. |
 | Canonical form of hashed and signed inputs | A fixed layout, one encoding per value, exact length per kind, version window `[1, 1]`, a reserved kind refused. The AAD has fixed-length fields and a one-byte length before the network id. The `<instance>` name is the SHA-256 of the network id, and only a locator. The `PeerId` taken from the identity key is the canonical identity multihash of the Ed25519 public key (networks design 4.2.3 rule 6). |
@@ -359,6 +373,8 @@ and `HK` (row 6); a node file takes its nonce from the plaintext, the AAD and `O
 | 38 | AES-GCM nonce of a sealed node file (kinds `0x01` to `0x03`) | 12 | `random::hedged`, `R` from the aborting draw path; bound to the plaintext and the AAD | `OHK` / plaintext (32) | `pigeon.random.node-file-nonce.v1` | u16 BE len(AAD) ‖ AAD |
 | 39 | Node secret | 32 | `random::hedged`; the first value of a network, hedged with `OHK` because the operator key exists | `OHK` / none | `pigeon.random.node-secret.v1` | u64 BE process start time (ms) ‖ u64 BE per-domain counter ‖ u8 len(network id) ‖ network id |
 | 40 | Identity key seed | 32 | `random::hedged`, after the node secret exists | `NHK` / none | `pigeon.random.node-identity-key.v1` | as row 39 |
+
+The row numbers after 36 are reserved in the inventory of [ADR 0013 section 3.3](0013-randomness.md#33-inventory-every-random-value-with-a-security-role); this ADR takes rows 37 to 40.
 
 `NHK` is row 11, derived from the node secret of the same network. Rows 39 and 40 replace the libp2p draw that row 18
 lists for the node identity; the `PeerId` is therefore Pigeon-drawn and hedged, and the aborting path covers a failing
@@ -389,7 +405,7 @@ sealed file to an older one. Without these statements B would give the look of p
 
 **R2. A backup that holds the operator key file.**
 
-- *Attacker:* whoever copies a backup or volume that includes both the key file and `/data`.
+- *Attacker:* whoever copies a backup, a volume or a disk that holds both the key file and `/data`.
 - *Bound today:* the same as R1. The operator guide says to keep the key file apart from `/data` backups (section 5.1).
 - *Closes it:* inherent; a hardware-backed source of the operator key narrows it (section 10).
 
@@ -434,15 +450,15 @@ sealed file to an older one. Without these statements B would give the look of p
 - *Closes it:* the per-network ML-DSA-87 node key (milestone M3). Section 5.2 reserves kind `0x04` for it, so it fits
   this layout without a format break.
 
-## 8. Open values
+## 8. Values decided at acceptance
 
-No value is invented here. These need a decision before the status becomes Accepted.
+The four values that were open are decided (2026-12-10); section 11 holds the decision rows.
 
-| # | Question | Recommendation |
+| # | Question | Answer |
 |---|---|---|
 | V1 | Is a host command that re-seals the files under a new operator key built in M2? | No: a rotation is a new node key; one fewer construction to review. |
-| V2 | The exact length and name of the proof file. | Fixed by the ADR on the proof of work; this ADR only says where it sits (section 5.3, rule 9). |
-| V3 | What fails when the resolved `ed25519-dalek` no longer zeroizes the `SigningKey` that libp2p holds. | A `cargo-deny` `[[bans.features]]` entry for `ed25519-dalek` (standard tool configuration) that requires `zeroize`, with a planted negative control. |
+| V2 | The exact length and name of the proof file. | `node-proof.public.v1`, exactly 9 bytes, replaced only by the atomic write of section 5.3, rule 9. |
+| V3 | What fails when the resolved `ed25519-dalek` no longer zeroizes the `SigningKey` that libp2p holds. | A `cargo-deny` `[[bans.features]]` entry for `ed25519-dalek` (standard tool configuration) with `exact = true` and the full allow list of the features that the lock enables, so that a missing `zeroize` fails, with a planted negative control. |
 | V4 | The five registry strings and rows 37 to 40 are proposals; the names may change at registration. | Registered by the implementation work. |
 
 ## 9. Consequences
@@ -451,8 +467,10 @@ No value is invented here. These need a decision before the status becomes Accep
   and the proof of work is paid once.
 - The operator has one more file to make, mount and back up apart from `/data`.
 - `pigeon-crypto` gains one typed sealer and opener, one secret type for the operator key and one for the identity
-  seed. `pigeon-platform` gains the file reader and the data directory lock. `crates/node` gains a key module and the
-  holder of section 5.5. There is no new dependency and no new crate edge, and `pigeon-node` stays without `SQLCipher`.
+  seed. `pigeon-platform` gains the file reader and the data directory lock, whose raw file calls are purpose-typed
+  functions of its leaf `pigeon-fsio` (the open without following a link, the lock sidecar). `crates/node` gains a key
+  module and the holder of section 5.5. There is no new dependency, and no crate edge beyond `pigeon-platform` ->
+  `pigeon-fsio` of ADR 0004 section 3, which the node never names; `pigeon-node` stays without `SQLCipher`.
 - The first three rows of the scope table are never plaintext on disk. Plaintext of them exists only in memory.
 
 ## 10. Alternatives rejected
@@ -464,6 +482,17 @@ No value is invented here. These need a decision before the status becomes Accep
 - **A `Docker` or `Kubernetes` secret store as a separate option.** It is a way to deliver the operator key file (a
   read-only file mount); the rules of section 5.1 apply to the mounted file.
 - **Options A, C and D** are in section 3.
+
+## 11. Decision rows
+
+The rows of the decision log of the node secrets at rest, with the answer each one fixes and its date. The rules are in
+sections 4 to 6 and the residuals in section 7.
+
+| Topic | Decision |
+|---|---|
+| Where the long-lived node secrets live at rest (decided on 2026-11-22: option B of section 3) | The per-network identity key, the node secret and the `pnet` key are on disk only sealed with AES-256-GCM under one 32-byte operator key, which the node reads from an owner-only file outside the data directory, never from an environment variable, a flag value or a compose value. The AAD of each file binds its kind, its network and its format version (section 5.2). The node refuses to start, and never makes or overwrites a key, when the operator key file is missing, loose, owned by another user, inside the data directory, of the wrong length or all zero, or when a sealed file does not open (section 5.3, rule 4). The operator key is made once by a host command and backed up apart from `/data` (section 5.1). The exception to "no secret outside `SQLCipher`" is recorded here (section 4.1) |
+| What the seal guards (decided on 2026-11-22) | Only copies of `/data` taken without the operator key file: a backup, a snapshot, a copied or leaked volume. It guards nothing against host root, a container escape, a reader of the node's memory, a copy that includes the key file, or a rollback to an older sealed file (the seal has no counter). Section 7 states each as a residual and the threat model, section 2.8, states the bound |
+| The proof file and the four values that were open (decided on 2026-12-10; [ADR 0034](0034-node-peerid-proof-of-work.md)) | Proof file: `node-proof.public.v1`, next to `identity.public.v1`, in the clear, exactly 9 bytes, the proof of ADR 0034 section 2.1; public instance only. It is the one node file the start replaces, by the replacing atomic write of `pigeon_platform::key_files` under the data directory lock; sealed files are created only by the exclusive create and never replaced (section 5.3, rule 9). A proof that does not verify at the node's own difficulty is ground again for the same key. V1: no host command that re-seals the files in M2. V3: a `cargo-deny` `[[bans.features]]` entry for `ed25519-dalek` that requires `zeroize` (`exact = true`), with a planted negative control. V4: the five registry strings and rows 37 to 40 are registered by the build |
 
 ## Sources
 

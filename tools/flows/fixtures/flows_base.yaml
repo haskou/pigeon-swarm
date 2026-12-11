@@ -120,10 +120,15 @@ flows:
     milestone: M2
     card: PS-033
     test: pending
-  - id: F22
+  - id: F22a
     title: "A swarm node goes down and the swarm repairs itself"
     milestone: M2
     card: PS-032
+    test: pending
+  - id: F22b
+    title: "Every holder of an object is lost: clients detect it and recover what they hold"
+    milestone: M2
+    card: PS-1935
     test: pending
   - id: F23
     title: "A Node.js bot creates its identity, connects and receives events"
@@ -169,4 +174,9 @@ flows:
     title: "Fixture flow F31"
     milestone: M4
     card: PS-158
+    test: pending
+  - id: F32
+    title: "Fixture flow F32"
+    milestone: M4
+    card: PS-548
     test: pending

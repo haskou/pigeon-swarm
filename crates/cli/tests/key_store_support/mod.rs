@@ -8,7 +8,7 @@ use std::{
     process::Command,
 };
 
-use crate::test_files;
+use pigeon_test_support::files;
 
 /// Starts the keyring of the stage, or fails when the stage is not running:
 /// these tests never skip.
@@ -36,7 +36,7 @@ pub fn in_the_stage() {
 /// answers, the check passes, and the record of the T1 attempt is refused.
 pub fn profile_with_a_damaged_attempt_list(directory: &tempfile::TempDir) -> PathBuf {
     let profile = directory.path().join("profile.db");
-    test_files::write(
+    files::write(
         directory.path().join("profile.db.t1-attempts"),
         b"not a list",
     )

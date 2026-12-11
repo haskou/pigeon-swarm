@@ -13,7 +13,7 @@
 # `tools/guards` watch the dependency edges; this script watches the build
 # itself, so a wrong recipe is caught even when the manifests are right.
 #
-# Six subcommands (the sixth, `notices`, is the third-party notices check of the Linux
+# Seven subcommands (the seventh, `notices`, is the third-party notices check of the Linux
 # binaries; it shares this file because `just product` runs one checker, and is not
 # about `test-support`):
 #   check   <cargo-json-file> <package>...   a `cargo build --message-format=json`
@@ -33,29 +33,32 @@
 #           checks: `product` is a stage, its recipe body runs `build`, `scan`
 #           and `sync`, each alone on its line with plain arguments (no `||`,
 #           `;`, `&`, `$`), plus `product-member-check.sh` alone on its line
-#           without arguments, `notices check` exactly
-#           once (no other `notices` line: a `notices write` before it would make
-#           the check always green), and the body has no other line; each product
-#           Dockerfile is a closed list: only the instructions of
+#           without arguments and `notices check` exactly once (a `notices write`
+#           before it would make the check always green), and no other line; each
+#           product Dockerfile is a closed list: only the instructions of
 #           PAC_DOCKERFILE_INSTRUCTIONS, no exec-form RUN, no `cargo` word in a
 #           RUN or a non-comment line, and every RUN has a shape of
 #           PAC_DOCKERFILE_RUN_PATTERNS / PAC_DOCKERFILE_RUN_EXACT (the build
-#           RUN is the checker `build --release -p <package>` then `&& install`,
-#           nothing else). A mention in a comment never counts;
+#           RUN is `build --release -p <package>` then `&& install`, nothing else).
+#           A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/platform and crates/sdk is named in
+#           `test-support` in crates/crypto, crates/crypto-base, crates/fsio, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
 #           of a closed list of hook modules, each counted as its module:
 #           `crate::work_count::<hook>(<plain arguments>);`,
-#           `crate::kdf_timing::<hook>(<plain arguments>);` and
+#           `crate::kdf_timing::<hook>(<plain arguments>);`,
+#           `crate::call_seam::<hook>(<plain arguments>);` and
 #           `crate::argon2_group::<hook>();` with no argument;
 #   build   [cargo build args...]            runs `cargo build --locked
 #           --message-format=json-render-diagnostics <args>` through clippy-driver with
 #           `CLIPPY_ARGS=-Dwarnings` and then `check` on its log with the packages of PAC_REQUIRED (default
 #           `pigeon-crypto pigeon-platform`). The negative control passes
 #           `--all-targets` here and expects exit 1;
+#   wrap    <command...>                      runs the command (a release test or measurement
+#           build) with the wrapper and flag of `build`, and no log check; any other release
+#           build of a binary crate is a compile error (its main.rs);
 #   notices write|check [root]               the third-party notices of `pigeon-node`
 #           and `pigeon-cli` (PAC_NOTICES_PACKAGES), written by cargo-about
 #           (about.toml, about.hbs) offline and locked. `write` replaces the files
@@ -130,6 +133,12 @@ PAC_MARKERS=(
     for_tests
     permits_out_for_tests
     queued_for_tests
+    # The writer of a session row with no check of its bytes (`pigeon-store`); the
+    # product writes rows only through `SessionRows`.
+    plant_row_for_a_test
+    # The reader of a test double of the session store; the product makes one per read
+    # inside `pigeon-crypto`.
+    for_a_store_double
     # The test-only signers of a conflicting record (ADR 0012 section 2.8):
     # their module, the two associated
     # functions of `RecordSigner` in it and the unpaired signing body; the
@@ -149,7 +158,7 @@ PAC_MARKERS=(
     # and the `0700` temporary directory the node accepts as its data directory.
     # The product opens a data directory only through
     # `data_dir::prepare` and `data_dir::check`.
-    set_permission_bits
+    set_permission_bits set_mode_for_a_test
     private_tempdir
     # The accessors of the SDK for the device key, the intro signer, the mailboxes, the send permit,
     # the received grants and the own-device rows, for its tests (ADR 0028 section 2.5): the product
@@ -160,6 +169,11 @@ PAC_MARKERS=(
     # `target_architecture` keep a symbol, so it carries `7denying` in its path; the
     # runner itself is generic and emits a symbol only in the crate that calls it.
     denying
+    # The call seam of the Secret Service daemon tests (`pigeon-secret-bus`): its hooks are
+    # non-generic `#[inline(never)]` functions, so each symbol carries `9call_seam` in its path.
+    call_seam
+    # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
+    test_hooks
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -168,12 +182,12 @@ PAC_SYNC_EXCLUDED=(
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
-    "set_bits:a private helper of set_permission_bits and private_tempdir, its name is too short to search without false hits"
+    "set_mode:the off-unix body of set_mode_for_a_test, its name is too short to search without false hits"
     "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/platform/src crates/sdk/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/fsio/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -209,23 +223,17 @@ PAC_NOTICES_RULE=$(printf '=%.0s' {1..80})
 pac_say() { printf 'product-artifact-check: %s\n' "$*" >&2; }
 
 # True when <id> names a package of this workspace (a path source); cargo prints
-# `path+file:///dir#name@1.2.3` and, before 1.77, `name 1.2.3 (path+file://...)`.
-pac_is_workspace_package() {
-    [[ $1 == path+file://* || $1 == *"(path+file://"* ]]
-}
+# `path+file:///dir#name@1.2.3`.
+pac_is_workspace_package() { [[ $1 == path+file://* ]]; }
 
 # True when <id> names a package from outside the workspace.
-pac_is_external_package() {
-    [[ $1 == registry+* || $1 == sparse+* || $1 == git+* ||
-        $1 == *"(registry+"* || $1 == *"(sparse+"* || $1 == *"(git+"* ]]
-}
+pac_is_external_package() { [[ $1 == registry+* || $1 == sparse+* || $1 == git+* ]]; }
 
 # True when the cargo `package_id` <id> is the package named <name>
-# (`path+file:///dir#name@1.2.3`, `path+file:///dir/name#1.2.3` when the folder
-# has the package's name, or `name 1.2.3 (...)`).
+# (`path+file:///dir#name@1.2.3`, or `path+file:///dir/name#1.2.3` when the folder has the package's name).
 pac_package_is() {
     local id=$1 name=$2
-    [[ $id == *"#$name@"* || $id == *"/$name#"* || $id == "$name "* ]]
+    [[ $id == *"#$name@"* || $id == *"/$name#"* ]]
 }
 
 # Prints each quoted string of the JSON array text <text>, one per line.
@@ -432,7 +440,7 @@ PAC_DOCKERFILE_RUN_PATTERNS=(
     # The build: the checker with `--release -p <package>`, then the copy out of
     # the cache-mounted target directory, joined by `&&` and nothing else.
     '^bash tools/dev/product-artifact-check\.sh build --release -p [a-z-]+ && install -D -m 0755 target/release/[a-z-]+ /out/[a-z-]+$'
-    '^rustup component add clippy$'
+    '^rustup toolchain install --no-self-update$'
     '^install -d -m 0700 -o 65532 -g 65532 /out/[a-z]+$'
     '^apt-get update && apt-get install -y --no-install-recommends [a-z0-9 .+-]+ && rm -rf /var/lib/apt/lists/\*$'
 )
@@ -842,9 +850,11 @@ pac_gated_items() {
             # - `crate::kdf_timing::<name>(<args>);`, the same
             #   argument rule as `work_count`.
             # - `crate::argon2_group::<name>();`, with no argument at all.
+            # - `crate::call_seam::<name>(<args>);`, the same argument rule as `work_count`.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
             if (text ~ /^crate::kdf_timing::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "kdf_timing"; return }
             if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }
+            if (text ~ /^crate::call_seam::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "call_seam"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)
             else print name
@@ -949,7 +959,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/platform && $crate != crates/sdk ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/fsio && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi
@@ -959,16 +969,21 @@ pac_sync_markers() {
     return "$status"
 }
 
-# pac_run_build [cargo build args...]: builds through clippy-driver (every workspace unit is linted by the
-# compiler that builds it, so a `cfg(not(clippy))` split cannot ship), then checks the log. The wrapper and
-# `-Dwarnings` (no space: `-D warnings` is an unknown lint, clippy exits 0) are set here and nowhere else;
-# registry crates and the vendored `yamux` are built by plain `rustc`.
+# pac_wrap <command...>: runs the command through clippy-driver (every workspace unit is linted by the
+# compiler that builds it, so a `cfg(not(clippy))` split cannot ship). The wrapper and `-Dwarnings` (no
+# space: `-D warnings` is an unknown lint, clippy exits 0) are set here and nowhere else.
+# Registry crates and the vendored `yamux` are built by plain `rustc`.
+pac_wrap() {
+    [[ $# -gt 0 ]] || { pac_say "usage: wrap <command...>"; return 1; }
+    env RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-Dwarnings "$@"
+}
+
+# pac_run_build [cargo build args...]: `cargo build` through `pac_wrap`, then checks the log.
 pac_run_build() {
     local log status=0
     log=$(mktemp "${TMPDIR:-/tmp}/product-artifact-build.XXXXXX") || return 1
     # The JSON goes to the log, rendered diagnostics to stderr (visible, not hidden).
-    if ! RUSTC_WORKSPACE_WRAPPER=clippy-driver CLIPPY_ARGS=-Dwarnings \
-        cargo build --locked --message-format=json-render-diagnostics "$@" >"$log"; then
+    if ! pac_wrap cargo build --locked --message-format=json-render-diagnostics "$@" >"$log"; then
         pac_say "FAIL: cargo build $* failed"
         rm -f "$log"
         return 1
@@ -991,9 +1006,10 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         wiring) pac_check_wiring "$@" ;;
         sync) pac_sync_markers "$@" ;;
         build) pac_run_build "$@" ;;
+        wrap) pac_wrap "$@" ;;
         notices) pac_notices "$@" ;;
         *)
-            pac_say "usage: product-artifact-check.sh check <json-file> <package>... | scan <recipe-file>... | wiring <root> | sync [root] | build [cargo args...] | notices write|check [root]"
+            pac_say "usage: product-artifact-check.sh check <json-file> <package>... | scan <recipe-file>... | wiring <root> | sync [root] | build [cargo args...] | wrap <command...> | notices write|check [root]"
             exit 2
             ;;
     esac

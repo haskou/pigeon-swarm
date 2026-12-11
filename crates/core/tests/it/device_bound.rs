@@ -34,11 +34,8 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     mothers,
     session::{
-        Session,
-        binding::BindingError,
-        peer::SessionPeer,
-        provenance::SessionProvenance,
-        record::{SessionRecordAddress, SessionRecordStore as _},
+        Session, binding::BindingError, peer::SessionPeer, provenance::SessionProvenance,
+        record::SessionRecordAddress,
     },
     write_grant::WriteGrant,
 };
@@ -128,20 +125,17 @@ fn the_outbound_envelope_carries_the_senders_own_pq_key_hash() {
     let mut alice_sessions = support::MemorySessions::default();
     let first = alice.seal(&mut conversation, b"first");
     conversation.commit(&mut alice_sessions).unwrap();
-    let record = alice_sessions
-        .read_record(&SessionRecordAddress::of(&bob.remote).unwrap())
-        .unwrap()
-        .expect("the commit stored the record");
-    let session = Session::import_record(
+    let session = Session::import_stored(
+        &alice_sessions,
         &alice.account.identity().unwrap(),
         alice.account.keys().unwrap(),
         alice.account.device_id(),
         alice.account.registration_id(),
         &bob.remote_with_keys,
-        record,
         clock(),
     )
-    .unwrap();
+    .unwrap()
+    .expect("the commit stored the record");
     let second = alice.seal(
         &mut OutboundConversation::resume(&alice.account, session).unwrap(),
         b"second",
@@ -693,21 +687,17 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused() {
 /// The session of `peer` that `receiver` stored in `inbox`, imported again the
 /// way a send after a restart reads it.
 fn stored_session(receiver: &Peer, inbox: &support::TestInbox, peer: &SessionPeer) -> Session {
-    let record = inbox
-        .sessions
-        .read_record(&SessionRecordAddress::of(peer.device()).unwrap())
-        .unwrap()
-        .expect("a record was stored");
-    Session::import_record(
+    Session::import_stored(
+        &inbox.sessions,
         &receiver.account.identity().unwrap(),
         receiver.account.keys().unwrap(),
         receiver.account.device_id(),
         receiver.account.registration_id(),
         peer,
-        record,
         clock(),
     )
     .unwrap()
+    .expect("a record was stored")
 }
 
 #[test]
@@ -844,20 +834,17 @@ fn a_session_resumed_from_its_stored_record_seals_again_and_commits() {
     let mut alice_sessions = support::MemorySessions::default();
     let first = alice.seal(&mut conversation, b"first");
     conversation.commit(&mut alice_sessions).unwrap();
-    let record = alice_sessions
-        .read_record(&SessionRecordAddress::of(&bob.remote).unwrap())
-        .unwrap()
-        .expect("the commit stored the record");
-    let session = Session::import_record(
+    let session = Session::import_stored(
+        &alice_sessions,
         &alice.account.identity().unwrap(),
         alice.account.keys().unwrap(),
         alice.account.device_id(),
         alice.account.registration_id(),
         &bob.remote_with_keys,
-        record,
         clock(),
     )
-    .unwrap();
+    .unwrap()
+    .expect("the commit stored the record");
     assert_eq!(session.provenance(), SessionProvenance::SendReady);
 
     let mut resumed = OutboundConversation::resume(&alice.account, session).unwrap();

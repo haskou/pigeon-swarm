@@ -41,6 +41,9 @@ pigeon-sdk = { workspace = true, features = ["test-support"] }
 # The databases of the test profiles: a dev-only edge (ADR 0004 section 9, `tools/guards` rule
 # `direction`), because the store opens key files and holds mailbox keys.
 pigeon-store = { workspace = true }
+# The file and process helpers of the tests: a dev-only edge (ADR 0004 section 9), never under
+# `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

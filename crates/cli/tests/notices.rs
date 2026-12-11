@@ -31,7 +31,6 @@ mod notice_support;
 // same reason as `device_commands`, and with helpers of its own.
 #[path = "notices/rotation_lines/mod.rs"]
 mod rotation_lines;
-mod test_files;
 
 use pigeon_crypto::log_forms::{self, Watched};
 use std::{

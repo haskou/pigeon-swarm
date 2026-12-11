@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted direct dependency whose macro is written by its build script, so no source file of the package holds the definition.
+[package]
+name = "outdir-macro"
+version = "1.0.0"
+edition = "2021"
+publish = false
+build = "build.rs"

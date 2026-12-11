@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Every read and change of a row refuses a row that does not match its tag,
 //! and changes nothing then (ADR 0002 section 2.12). A raw SQL statement on
-//! the keyed connection stands in for a page put back from an older copy: it
-//! changes the stored row without the record keys.
+//! the keyed connection (the planting hooks of `pigeon-sqlcipher`) stands in
+//! for a page put back from an older copy: it changes the stored row without
+//! the record keys.
 
-use rusqlite::params;
+use pigeon_sqlcipher::TestValue;
 
 use super::super::{Database, RawRecords};
 use crate::error::StoreError;
@@ -39,33 +40,49 @@ fn fixture(key: &DatabaseKey) -> Fixture {
 /// `(seq, tag, value)` of the row `name`, as stored.
 type RawRow = (i64, Vec<u8>, Vec<u8>);
 
+/// The text value `text` of a planted statement.
+fn text(text: &str) -> TestValue {
+    TestValue::Text(text.to_owned())
+}
+
 fn raw_row(database: &Database, name: &str) -> Option<RawRow> {
-    database
-        .connection()
-        .query_row(
+    let rows = database
+        .sqlcipher()
+        .query_for_a_test(
             "SELECT seq, tag, value FROM records WHERE name = ?1",
-            [name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            &[text(name)],
         )
-        .ok()
+        .expect("row");
+    rows.into_iter().next().map(|row| match row.as_slice() {
+        [
+            TestValue::Integer(seq),
+            TestValue::Blob(tag),
+            TestValue::Blob(value),
+        ] => (*seq, tag.clone(), value.clone()),
+        other => panic!("not a stored row: {other:?}"),
+    })
 }
 
 /// `(writes, sum)` of the head row, as stored.
 fn raw_head(database: &Database) -> (i64, Vec<u8>) {
-    database
-        .connection()
-        .query_row(
-            "SELECT writes, sum FROM record_set WHERE slot = 0",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .expect("head")
+    let rows = database
+        .sqlcipher()
+        .query_for_a_test("SELECT writes, sum FROM record_set WHERE slot = 0", &[])
+        .expect("head");
+    match rows.as_slice() {
+        [row] => match row.as_slice() {
+            [TestValue::Integer(writes), TestValue::Blob(sum)] => (*writes, sum.clone()),
+            other => panic!("not a head: {other:?}"),
+        },
+        other => panic!("not one head row: {other:?}"),
+    }
 }
 
-fn raw(database: &Database, statement: &str) {
+/// Runs `statement` with `values` on the keyed connection, below the store.
+fn raw(database: &Database, statement: &str, values: &[TestValue]) {
     database
-        .connection()
-        .execute_batch(statement)
+        .sqlcipher()
+        .execute_for_a_test(statement, values)
         .expect("raw statement");
 }
 
@@ -75,50 +92,43 @@ type Tamper = fn(&Database, &str);
 
 const TAMPERS: [(&str, Tamper); 5] = [
     ("changed value", |database, name| {
-        database
-            .connection()
-            .execute(
-                "UPDATE records SET value = ?2 WHERE name = ?1",
-                params![name, b"the currenT value".as_slice()],
-            )
-            .expect("update");
+        raw(
+            database,
+            "UPDATE records SET value = ?2 WHERE name = ?1",
+            &[text(name), TestValue::Blob(b"the currenT value".to_vec())],
+        );
     }),
     ("changed sequence number", |database, name| {
-        database
-            .connection()
-            .execute("UPDATE records SET seq = seq + 1 WHERE name = ?1", [name])
-            .expect("update");
+        raw(
+            database,
+            "UPDATE records SET seq = seq + 1 WHERE name = ?1",
+            &[text(name)],
+        );
     }),
     ("changed tag", |database, name| {
         let (_, mut tag, _) = raw_row(database, name).expect("row");
         tag[0] ^= 1;
-        database
-            .connection()
-            .execute(
-                "UPDATE records SET tag = ?2 WHERE name = ?1",
-                params![name, tag],
-            )
-            .expect("update");
+        raw(
+            database,
+            "UPDATE records SET tag = ?2 WHERE name = ?1",
+            &[text(name), TestValue::Blob(tag)],
+        );
     }),
     ("another record's row under this name", |database, name| {
-        database
-            .connection()
-            .execute(
-                "UPDATE records SET (seq, tag, value) = \
-                 (SELECT seq, tag, value FROM records WHERE name = ?2) WHERE name = ?1",
-                [name, OTHER],
-            )
-            .expect("update");
+        raw(
+            database,
+            "UPDATE records SET (seq, tag, value) = \
+             (SELECT seq, tag, value FROM records WHERE name = ?2) WHERE name = ?1",
+            &[text(name), text(OTHER)],
+        );
     }),
     ("a tag of 31 bytes", |database, name| {
-        raw(database, "PRAGMA ignore_check_constraints = ON;");
-        database
-            .connection()
-            .execute(
-                "UPDATE records SET tag = substr(tag, 1, 31) WHERE name = ?1",
-                [name],
-            )
-            .expect("update");
+        raw(database, "PRAGMA ignore_check_constraints = ON", &[]);
+        raw(
+            database,
+            "UPDATE records SET tag = substr(tag, 1, 31) WHERE name = ?1",
+            &[text(name)],
+        );
     }),
 ];
 

@@ -10,7 +10,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::test_files;
+use pigeon_test_support::files;
 
 use std::{
     fs,
@@ -75,7 +75,7 @@ fn a_standard_input_that_is_not_a_terminal_refuses() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let list_path = directory.path().join("profile.db.t1-attempts");
-    test_files::write(&list_path, an_attempt_list()).unwrap();
+    files::write(&list_path, an_attempt_list()).unwrap();
 
     let output = run(&["--profile", database.to_str().unwrap()], b"yes\n");
 

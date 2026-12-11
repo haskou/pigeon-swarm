@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# P1: an attribute of a reviewed registry crate (async-trait, a row of expanded-macro-crates.toml)
-# expands in a member. The unit must pass.
-[workspace]
-members = ["crates/m"]
-resolver = "3"

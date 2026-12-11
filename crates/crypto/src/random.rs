@@ -18,6 +18,7 @@ use std::io::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use pigeon_node_charter::NodeCharter;
 use pigeon_proto::challenge::CHALLENGE_NONCE_BYTES;
 use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
@@ -194,11 +195,10 @@ pub(crate) fn fill(buffer: &mut [u8]) {
 /// One draw per call through the aborting path of ADR 0013 section 3.6, with no
 /// hedge until the persistent node secret exists (row 12; the hedge then goes
 /// behind this same function). A generator failure aborts the process, so the call
-/// always returns fresh bytes. Outside the one test helper of this crate only
-/// `pigeon-node`'s `nonce_source.rs` may call it (the workspace
-/// `disallowed-methods` entry of `tools/guards/clippy-bans.toml`).
+/// always returns fresh bytes. Only a crate that can mint a [`NodeCharter`] can
+/// call it: `pigeon-node` and the tests of this crate (ADR 0004 section 3).
 #[must_use]
-pub fn node_challenge_nonce() -> [u8; CHALLENGE_NONCE_BYTES] {
+pub fn node_challenge_nonce(_charter: &NodeCharter) -> [u8; CHALLENGE_NONCE_BYTES] {
     let mut nonce = [0_u8; CHALLENGE_NONCE_BYTES];
     fill(&mut nonce);
     nonce
@@ -464,15 +464,9 @@ pub(crate) mod tests {
     }
 
     /// The one call of [`node_challenge_nonce`] in this crate: every test goes
-    /// through it, so the workspace ban of that function (ADR 0013 row 12) has
-    /// one reviewed `expect` site here and one in `pigeon-node`.
+    /// through it with a charter minted here (ADR 0013 row 12).
     pub(crate) fn draw_challenge_nonce(out: &mut [u8; CHALLENGE_NONCE_BYTES]) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the one test call of the challenge nonce draw of this crate (ADR 0013 row 12)"
-        )]
-        let nonce = super::node_challenge_nonce();
-        *out = nonce;
+        *out = super::node_challenge_nonce(&NodeCharter::mint());
     }
 
     /// The deterministic derivation, for the row tests in other modules.

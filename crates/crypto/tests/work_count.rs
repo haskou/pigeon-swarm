@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `work_count` seam: exact counts of signature checks,
 //! canonical key checks and hashed bytes, through the public API with real
-//! keys and real signatures. Every hook of `src/work_count.rs` is shown to
+//! keys and real signatures. Every hook of `work_count` is shown to
 //! fire here, so a mutant that drops one, or plants an extra verification,
 //! fails a test. Each signature check is counted on its refused path too (a
 //! signature that does not hold still costs its check), so a hook moved after

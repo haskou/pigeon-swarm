@@ -7,20 +7,14 @@
 //! dependencies, the transitive toolkit walk, the manifest lints of the Win32 leaf and the cargo
 //! configuration of the tree) are `metadata_check.py` of this crate, which the binary runs after
 //! these rules (ADR 0004 sections 3, 6, 9, 11); cargo-deny holds the rest (`deny.toml`).
-//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform` and `pigeon-win32`, a
+//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform` and its three leaves, a
 //!   platform `cfg` in its Rust sources or a build script that reads the target platform or
 //!   emits `rustc-cfg` (the target-specific dependencies of the manifest are the metadata check);
-//! - [`Rule::PlatformTestSupport`]: a `pigeon-platform` entry that enables
-//!   its `test-support` feature (directly, through a platform feature that
-//!   enables it, through `default`, or by a feature forward) in any kind
-//!   but `[dev-dependencies]`, see [`testsupport`];
-//! - [`Rule::CryptoTestSupport`]: a `pigeon-crypto` entry that enables its
-//!   `test-support` feature (the test-only constructors) in any kind
-//!   but `[dev-dependencies]`, by the same four ways, see [`testsupport`];
-//! - [`Rule::SdkTestSupport`]: a `pigeon-sdk` entry that enables its
-//!   `test-support` feature (the device-key accessor of the integration
-//!   tests) in any kind but `[dev-dependencies]`, by the same four ways, see
-//!   [`testsupport`];
+//! - [`Rule::TestSupport`]: an entry on a crate that declares a `test-support` feature (the
+//!   test doubles and test-only constructors of `pigeon-platform`, `pigeon-crypto`,
+//!   `pigeon-sdk`, `pigeon-store` and the leaves) that enables the feature (directly, through a
+//!   feature that enables it or by a feature forward) in any kind but `[dev-dependencies]`, and a
+//!   guarded crate whose own `default` feature enables it, see [`testsupport`];
 //! - [`Rule::SecurityRandom`]: in every crate, `pigeon-crypto` included,
 //!   non-test code that draws from `ThreadRng` (`rand::rng()`,
 //!   `rand::random()`, `ThreadRng`, …), or from `SmallRng`, `Xoshiro*` or a
@@ -156,8 +150,12 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     report.members.sort();
     let workspace_root = lintcheck::workspace_root(metadata)?;
     let tracked = Tracked::list(workspace_root)?;
+    let guarded = testsupport::guarded_crates(&members)?;
+    for guarded in &guarded {
+        testsupport::check_default(guarded, &mut report);
+    }
     for member in &members {
-        check_member(member, &members, &tracked, &mut report)?;
+        check_member(member, &guarded, &tracked, &mut report)?;
     }
     macrorng::check(
         workspace_root,
@@ -176,21 +174,18 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
 
 fn check_member(
     member: &Member<'_>,
-    members: &[Member<'_>],
+    guarded: &[testsupport::Guarded<'_>],
     tracked: &Tracked,
     report: &mut Report,
 ) -> Result<(), Error> {
     let may_have_cfg = rules::may_have_platform_cfg(member.name);
-    let guarded = testsupport::guarded_crates()
-        .map(|guarded| Ok((guarded, testsupport::enabling_features(members, guarded)?)))
-        .collect::<Result<Vec<_>, Error>>()?;
-    for (guarded, enabling) in &guarded {
-        testsupport::check_forwarding(member, guarded, enabling, report)?;
+    for guarded in guarded {
+        testsupport::check_forwarding(member, guarded, report)?;
     }
     for dependency in array_field(member.package, "dependencies")? {
         report.deps_checked += 1;
-        for (guarded, enabling) in &guarded {
-            testsupport::check_dependency(member.name, dependency, guarded, enabling, report)?;
+        for guarded in guarded {
+            testsupport::check_dependency(member.name, dependency, guarded, report)?;
         }
     }
     let rand_names = deps::rand_crate_names(member)?;

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Device identifiers (spec §3.2).
+
+use crate::error::BaseError;
+
+/// Highest valid device id; libsignal's `DeviceId` accepts `1..=127`.
+const MAX_DEVICE_ID: u8 = 127;
+
+/// The id of one device of an account, in `1..=127`.
+///
+/// libsignal's own `DeviceId` never appears in the public API; the key
+/// adapter of `pigeon-crypto` converts this type to it. Ordered by number, the
+/// order of a `DeviceList`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeviceId(u8);
+
+impl DeviceId {
+    /// A device id from its number.
+    ///
+    /// # Errors
+    ///
+    /// [`BaseError::InvalidDeviceId`] unless `id` is in `1..=127`.
+    pub const fn new(id: u8) -> Result<Self, BaseError> {
+        match id {
+            1..=MAX_DEVICE_ID => Ok(Self(id)),
+            _ => Err(BaseError::InvalidDeviceId),
+        }
+    }
+
+    /// The number of this device.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_ids_between_1_and_127_are_accepted() {
+        for id in [1, 2, 64, 127] {
+            assert_eq!(DeviceId::new(id).map(DeviceId::get), Ok(id));
+        }
+    }
+
+    #[test]
+    fn device_id_zero_and_past_127_are_refused() {
+        for id in [0, 128, 255] {
+            assert_eq!(DeviceId::new(id), Err(BaseError::InvalidDeviceId));
+        }
+    }
+}

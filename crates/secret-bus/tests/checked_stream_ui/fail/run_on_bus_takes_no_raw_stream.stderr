@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/checked_stream_ui/fail/run_on_bus_takes_no_raw_stream.rs:9:24
+  |
+9 |     let _ = run_on_bus(stream, |_bus| async { Ok::<(), BusError>(()) });
+  |             ---------- ^^^^^^ expected `CheckedBusStream`, found `UnixStream`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: function defined here
+ --> src/bus.rs
+  |
+  | pub fn run_on_bus<Answer, Failure, Operation, Pending>(
+  |        ^^^^^^^^^^

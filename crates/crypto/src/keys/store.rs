@@ -11,7 +11,8 @@
 //! decide trust together (spec section 3.13.7): a key is trusted only at an
 //! address whose expected key, set from verified state before libsignal runs,
 //! is exactly it; nothing is learned on first use; a verified key moves only
-//! between addresses of one account (`crate::address::same_account`). Notes:
+//! between addresses of one account, by the [`SameAccount`] rule the store
+//! is built with. Notes:
 //! ADR 0001 section 2.7.4, `keys/store.rs`.
 
 use std::collections::HashMap;
@@ -24,7 +25,6 @@ use libsignal_protocol::{
 
 use super::session_store::SignalAddress;
 use super::{CurvePrivateKey, CurvePublicKey};
-use crate::address::same_account;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 
@@ -38,27 +38,40 @@ fn identity_key_pair(
     IdentityKeyPair::try_from(private.to_libsignal_key()?).map_err(|_| CryptoError::Internal)
 }
 
+/// Whether two addresses belong to one account: the rule the store asks before a
+/// verified key moves. Sealed to this crate (a private module), it names Pigeon
+/// types only; its one implementer is the address module, which owns the form
+/// of an address name. `Sync`, so a session that holds a store can move between
+/// threads.
+pub(crate) trait SameAccount: Sync {
+    /// Whether `first` and `second` are two well-formed addresses of one account.
+    fn same_account(&self, first: &SignalAddress, second: &SignalAddress) -> bool;
+}
+
 /// The local identity plus the expected identity key of each remote address.
 pub(crate) struct LocalIdentityStore {
     private_key: IdentityPrivateKey,
     registration_id: u32,
     expected: HashMap<SignalAddress, IdentityPublicKey>,
+    accounts: &'static dyn SameAccount,
 }
 
 impl LocalIdentityStore {
     /// The store of a session with `remote`, whose identity key is `expected`:
     /// a key from verified state (module documentation), set before libsignal
-    /// runs.
+    /// runs. `accounts` decides which addresses a verified key may move to.
     pub(crate) fn new(
         private_key: IdentityPrivateKey,
         registration_id: u32,
         remote: SignalAddress,
         expected: IdentityPublicKey,
+        accounts: &'static dyn SameAccount,
     ) -> Self {
         Self {
             private_key,
             registration_id,
             expected: HashMap::from([(remote, expected)]),
+            accounts,
         }
     }
 
@@ -104,7 +117,7 @@ impl LocalIdentityStore {
         from: &SignalAddress,
         to: &SignalAddress,
     ) -> std::result::Result<(), CryptoError> {
-        if !same_account(from, to) {
+        if !self.accounts.same_account(from, to) {
             return Err(CryptoError::UntrustedIdentity);
         }
         if self.expected.get(to).is_some_and(|held| *held != key) {
@@ -199,12 +212,12 @@ mod tests {
 
     use super::*;
     use crate::account::AccountId;
-    use crate::address::{device_address, protocol_address};
-    use crate::device::DeviceId;
+    use crate::address::{AccountAddresses, device_address, protocol_address};
     use crate::device_auth::DeviceAuthPublicKey;
     use crate::mothers;
     use crate::ready::run_ready;
     use crate::seed::Seed;
+    use pigeon_crypto_base::device::DeviceId;
 
     /// Vector 1's public key with bit 255 set (ADR 0001 section 2.9 test data).
     const NON_CANONICAL_ALIAS: &str =
@@ -259,6 +272,7 @@ mod tests {
             7,
             address_of(&account_b()),
             public_key(&seed_b()),
+            &AccountAddresses,
         )
     }
 
@@ -297,6 +311,7 @@ mod tests {
             7,
             from.clone(),
             public_key(&seed_b()),
+            &AccountAddresses,
         );
         let (to, untrusted) = (address_of(&account_b()), address_of(&account_a()));
         store.move_identity(&from, &to).expect("same account");
@@ -371,6 +386,7 @@ mod tests {
             7,
             protocol_address(&account_a(), DeviceId::new(2).expect("valid")).expect("ok"),
             public_key(&seed_a()),
+            &AccountAddresses,
         );
         assert_eq!(
             copy.copy_identity_from(&store, &from, &to),
@@ -388,6 +404,7 @@ mod tests {
             7,
             from.clone(),
             public_key(&seed_b()),
+            &AccountAddresses,
         );
         let to = address_of(&account_b());
         account_only
@@ -412,6 +429,7 @@ mod tests {
             7,
             address_of(&account_a()),
             public_key(&seed_a()),
+            &AccountAddresses,
         );
         let alias = libsignal_protocol::PublicKey::deserialize(&from_hex(NON_CANONICAL_ALIAS))
             .expect("libsignal alone accepts the alias");

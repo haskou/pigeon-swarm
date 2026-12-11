@@ -7,8 +7,8 @@ error[E0603]: enum `Tables` is private
 note: the enum `Tables` is defined here
  --> src/database.rs
   |
-  | pub(crate) enum Tables {
-  | ^^^^^^^^^^^^^^^^^^^^^^
+  | pub(crate) use pigeon_sqlcipher::Tables;
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0624]: associated function `with_backend` is private
  --> tests/key_files_ui/fail/database_with_backend_is_private.rs:9:23

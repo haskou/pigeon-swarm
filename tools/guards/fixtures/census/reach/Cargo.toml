@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted workspace of the census reachability control: two members, and the packages of deps/ it depends on.
+# deps/ is excluded so that cargo does not take the path dependencies for members.
+[workspace]
+members = ["member", "second"]
+exclude = ["deps"]
+resolver = "3"

@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# F7: a path package called async-trait at the version of a reviewed row defines its own macro. Name
-# and version equal the row, the origin is a path.
-[workspace]
-members = ["crates/async-trait", "crates/m"]
-resolver = "3"

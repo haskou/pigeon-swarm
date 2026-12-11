@@ -91,7 +91,7 @@ fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {
 fn the_staging_database_is_created_at_the_staging_sibling_of_the_canonical_database() {
     let directory = tempfile::tempdir().unwrap();
     let real = directory.path().join("real");
-    crate::test_files::create_dir(&real).unwrap();
+    pigeon_test_support::files::create_dir(&real).unwrap();
     let link = directory.path().join("link");
     if !symlink("real", &link) {
         // No links on this platform: nothing to spell twice.
@@ -126,7 +126,8 @@ fn a_stale_staging_database_is_refused_until_it_is_removed() {
     let database = directory.path().join("profile.db");
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-    crate::test_files::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
+    pigeon_test_support::files::write(sibling(&database, ".creating"), b"a half-written database")
+        .unwrap();
 
     let refused = files.create_staging_database(&mut lock, &database_key());
 
@@ -150,8 +151,8 @@ fn a_directory_at_the_staging_name_is_an_error_and_stays() {
     let database = directory.path().join("profile.db");
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let staging_name = sibling(&database, ".creating");
-    crate::test_files::create_dir(&staging_name).unwrap();
-    crate::test_files::write(staging_name.join("inside"), b"x").unwrap();
+    pigeon_test_support::files::create_dir(&staging_name).unwrap();
+    pigeon_test_support::files::write(staging_name.join("inside"), b"x").unwrap();
 
     let refused = KeyFiles::new(&database, &PlatformFiles)
         .unwrap()
@@ -199,8 +200,9 @@ fn the_staging_database_created_is_the_file_promote_renames() {
 fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    crate::test_files::write(locator_path(&database, 0x01), b"a hardware locator").unwrap();
-    crate::test_files::write(locator_path(&database, 0x10), b"a T1 locator").unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x01), b"a hardware locator")
+        .unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x10), b"a T1 locator").unwrap();
     let hardware_bytes = std::fs::read(locator_path(&database, 0x01)).unwrap();
     let locator_bytes = std::fs::read(locator_path(&database, 0x10)).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();

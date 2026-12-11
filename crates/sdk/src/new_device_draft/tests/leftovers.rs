@@ -21,6 +21,7 @@ use pigeon_platform::{
     profile_lock::ProfileLock,
 };
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
+use pigeon_test_support::files;
 
 use super::{
     Drafted, PASSWORD,
@@ -124,10 +125,10 @@ fn listed_names(left: &LeftoverFiles) -> Vec<String> {
 fn plant_a_journal_that_cannot_be_removed(database: &Path) {
     let journal = sibling(database, ".creating-journal");
     if journal.exists() {
-        test_files::remove_file(&journal).unwrap();
+        files::remove_file(&journal).unwrap();
     }
-    test_files::create_dir(&journal).unwrap();
-    test_files::write(journal.join("inside"), b"x").unwrap();
+    files::create_dir(&journal).unwrap();
+    files::write(journal.join("inside"), b"x").unwrap();
 }
 
 /// A real T2 activation of `drafted` at `database` that ends in `Leftover`.
@@ -406,9 +407,9 @@ fn a_not_checked_path_is_told_with_the_directory_it_was_given_in() {
 fn a_symlinked_database_path_names_the_files_beside_its_target() {
     let directory = tempfile::tempdir().unwrap();
     let (spelled, target_directory) = (directory.path().join("a"), directory.path().join("b"));
-    test_files::create_dir(&spelled).unwrap();
-    test_files::create_dir(&target_directory).unwrap();
-    test_files::write(target_directory.join("x"), b"").unwrap();
+    files::create_dir(&spelled).unwrap();
+    files::create_dir(&target_directory).unwrap();
+    files::write(target_directory.join("x"), b"").unwrap();
     // A failed `ln -s` panics; only a system without `ln` (Windows) has nothing to check.
     let target = target_directory.join("x");
     if !test_files::link_directory(target.to_str().unwrap(), &spelled.join("new.db")) {
@@ -437,9 +438,9 @@ fn an_unreadable_name_reports_not_checked_and_removes_nothing() {
     let drafted = drafted();
     leave_a_leftover(&drafted, &database);
     let key_file = key_file_path(&database);
-    test_files::remove_file(&key_file).unwrap();
-    test_files::create_dir(&key_file).unwrap();
-    test_files::write(key_file.join("inside"), b"x").unwrap();
+    files::remove_file(&key_file).unwrap();
+    files::create_dir(&key_file).unwrap();
+    files::write(key_file.join("inside"), b"x").unwrap();
     let staging = sibling(&database, ".creating");
     let (names_before, staging_before) = (names(&directory), fs::read(&staging).unwrap());
     let Drafted {
@@ -468,10 +469,10 @@ fn a_wipe_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
     let database = database_path(&directory);
     let drafted = drafted();
     leave_a_leftover(&drafted, &database);
-    test_files::remove_file(sibling(&database, ".creating")).unwrap();
+    files::remove_file(sibling(&database, ".creating")).unwrap();
     let journal = sibling(&database, ".creating-journal");
     if journal.exists() {
-        test_files::remove_file(&journal).unwrap();
+        files::remove_file(&journal).unwrap();
     }
     let before = files_of(&directory);
     assert_eq!(names(&directory), ["profile.db.rootkey"]);
@@ -494,7 +495,7 @@ fn a_wipe_at_a_path_that_holds_a_database_keeps_every_file() {
     let database = database_path(&directory);
     let drafted = drafted();
     leave_a_leftover(&drafted, &database);
-    test_files::rename(sibling(&database, ".creating"), &database).unwrap();
+    files::rename(sibling(&database, ".creating"), &database).unwrap();
     let before = files_of(&directory);
 
     let Drafted {

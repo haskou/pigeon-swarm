@@ -5,7 +5,7 @@
 //! deletion of the profile, its T1 item included.
 
 use crate::identifiers::NetworkId as SdkNetworkId;
-use crate::test_files;
+use pigeon_test_support::files;
 use std::{
     future::Future,
     io,
@@ -204,7 +204,7 @@ fn left_after_deleting_with(strays: &[&str]) -> Vec<String> {
     let authorization = authorization(&scene);
     let path = scene.path.clone();
     for tail in strays {
-        test_files::write(path.with_extension(tail), b"left by a crash").unwrap();
+        files::write(path.with_extension(tail), b"left by a crash").unwrap();
     }
     let Scene {
         profile, directory, ..
@@ -515,7 +515,7 @@ const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 /// opened profile at `path` (the profile opens only as T2, so the locator is planted after
 /// the open).
 fn plant_a_t1_locator(path: &Path) {
-    test_files::write(
+    files::write(
         path.with_extension("db.locator-10"),
         [&[1, 0x10][..], T1_NAME].concat(),
     )
@@ -533,7 +533,7 @@ fn deleting_on_a_pending_list_returns_key_store_not_ready_and_leaves_every_file(
     let path = scene.path.clone();
     let list = path.with_extension("db.t1-attempts");
     let pending = [&[1, 1, 1, 0, 24][..], &[7; 24]].concat();
-    test_files::write(&list, &pending).unwrap();
+    files::write(&list, &pending).unwrap();
     let Scene {
         profile, directory, ..
     } = scene;
@@ -598,7 +598,7 @@ fn deleting_with_an_unusable_t1_locator_returns_unusable_locator_kept() {
     let authorization = authorization(&scene);
     let path = scene.path.clone();
     let locator = path.with_extension("db.locator-10");
-    test_files::write(&locator, b"left by a crash").unwrap();
+    files::write(&locator, b"left by a crash").unwrap();
     let Scene {
         profile, directory, ..
     } = scene;

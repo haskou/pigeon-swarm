@@ -67,7 +67,8 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F19 | Propagation between networks by the client |
 | F20 | Propagation by bridge node; with the bridge disabled, nothing propagates |
 | F21 | Quota full: explicit rejection and retry on another node |
-| F22 | A swarm node goes down and the swarm repairs itself |
+| F22a | A swarm node goes down and the swarm repairs itself |
+| F22b | Every holder of an object is lost: clients detect it and recover what they hold |
 | F23 | A Node.js bot creates its identity, connects and receives events |
 | F24 | The web serves the same UI: smoke test of flows F01 and F06 |
 | F25 | A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay |
@@ -77,6 +78,7 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F29 | Add a contact by full handle: the lookup finds only a published handle, the safety number of the new contact matches on both sides and a wrong number does not verify |
 | F30 | Rename the handle once per 24 hours: a verified contact stays verified, the old name is withdrawn and a second rename inside 24 hours is refused |
 | F31 | Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account |
+| F32 | Seal an account: nodes and clients that have seen the seal refuse every later record of it, every contact and device is told, and the sealing device ends in the closing state |
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
 
@@ -474,6 +476,79 @@ them must do it before teardown (`E2E_KEEP=1` leaves the stack up). A canary
 scan is `grep -a -F -f canaries.txt capture.pcap` (also search hex and base64
 forms of each canary). `e2e/.gitignore` keeps `artifacts/` and `.cache/` out
 of git.
+
+## M2 red tests
+
+Thirteen flows of the M2 milestone start as red tests: each is a directory of `e2e/flows/` whose flow cannot pass
+until the work it names exists. A red test fails at one named assertion, so it proves the check works and
+cannot turn the test run of a change red by accident. The shared parts are in `e2e/flows/_m2_common/`:
+
+| File | What it holds |
+| --- | --- |
+| `contract.sh` | the red-test contract (below); sourced, functions only |
+| `topology.sh` | the topology of the flows: `m2_run_node`, `m2_topology_up`, `m2_check_lockdown`, teardown; sourced, functions only |
+| `selftest.sh`, `contract-buggy.sh` | the docker-free self-test of the contract and its planted-bug control |
+| `smoke.sh` | the Docker run that proves the topology (TS1 to TS5, below) |
+
+**The contract.** A runner exits with the codes every runner of `e2e/flows/` uses: 0 the flow passed, 1 a check
+failed, 2 a setup, build, image or usage problem. A run is red only when it exits 1 and its last line on standard
+error is `RED <flow> <assertion-id>: <message>`; `m2_red <flow> <assertion-id> <message>` prints that line and exits 1.
+`m2_is_red <exit code> <last line>` classifies a run, and a setup failure (exit 2), a bare usage error, an empty
+assertion id and an exit 0 are never red. A surface the product does not offer yet is a named red point too:
+`m2_assert_cli_has <flow> <command>` and `m2_assert_node_has <flow> <option or subcommand>` read the `--help` of the
+real `pigeon-cli` and `pigeon-node` of the images and end the run with `SURFACE-<name>` and the flow's own message
+(`m2_surface_has` is the whole-word match). The surface checks come first and every flow assertion follows them: the
+change that makes a flow pass may change the commands of a flow, never its assertion functions or their dry cases. Each assertion is one pure
+function in `assertions.sh`, and `selftest.sh` of the directory holds a `-dry-green` and a `-dry-red` case for it.
+
+**Layout and names.** Each red directory starts with an underscore (`check_flows` ignores it, so the flow stays
+`pending` in `e2e/flows.yaml`) and holds `red.sh` (the entry), `flow.sh` (the Docker steps), `assertions.sh` and
+`selftest.sh`. The entry is never named `run.sh`: the e2e host step runs every `e2e/flows/*/run.sh` by glob and has
+no skip list, so a red `run.sh` would turn every run of that step red. `e2e/harness/run.sh` runs
+`e2e/flows/_m2_common/selftest.sh` (exit 0) and its `--control` (exit exactly 1) before it starts a container, and the
+self-test checks NR1 (no `_*/run.sh`), NR2 (no `red.sh` in a directory without an underscore), DR1 (the `selftest.sh` of
+every `_f*` directory runs and must pass) and DR2 (every `_f*` directory has one).
+
+**The topology.** `m2_topology_up` starts, on one internal network named after `E2E_M2_PREFIX`, the DHT stand-in and
+six nodes: `pub1`, `pub2`, `pub3` (public network), `both` (public and private) and `priv1`, `priv2` (private), each
+dialling the stand-in through `PIGEON_PEERS`, with the capture sidecar of F01 running before the first node. Everything
+is named `$E2E_M2_PREFIX-*` (`pigeon-` and at most 30 characters). The node cannot serve a private network yet, so the
+private part of a flow is a surface check, never a fake. The Docker run that proves the topology:
+
+```
+E2E_M2_PREFIX=pigeon-m2-smoke E2E_IMAGE=pigeon-node:m2-e2e E2E_CLI_IMAGE=pigeon-cli:m2-e2e \
+E2E_ARTIFACTS=<a folder outside the tree> bash e2e/flows/_m2_common/smoke.sh
+```
+
+TS1 the seven containers are healthy, TS2 the lockdown checks of `e2e/harness/checks.sh` pass on each node, TS3 the
+capture holds TCP packets to a node, TS4 teardown leaves no container, volume or network, TS5 the surface checks read
+the real `--help` of both images.
+
+| Flow | Directory | Owning change |
+| --- | --- | --- |
+| F26 | `_f26_invitation_peer_cache` | invitations and the peer cache of a node |
+| F27 | `_f27_private_rendezvous` | the rendezvous point of a private network |
+| F18 | `_f18_network_intersection` | the client's view of node and identity networks |
+| F25 | `_f25_large_file` | large files over the data plane |
+| F02 | `_f02_refused_then_enter` | a node that refuses a new identity, and entering it later |
+| F03 | `_f03_same_state` | the same state through another node of the network |
+| F19 | `_f19_client_propagation` | propagation between networks by the client |
+| F20 | `_f20_bridge_propagation` | propagation by a bridge node |
+| F21 | `_f21_quota_full` | a full node: explicit refusal and retry elsewhere |
+| F22a | `_f22a_swarm_repair` | repair of a swarm after a node goes down |
+| F22b | `_f22b_mass_loss` | recovery of what a client holds after every holder of an object is lost |
+| F28 | `_f28_replication_mode` | the switch between full replication and k copies |
+| F08b | `_f08b_recover_account_state` | recovery of the account state and history on a new device |
+
+**Turning one green.** The change that makes a flow pass does these in one commit: remove the underscore of the
+directory; rename `red.sh` to `run.sh`; set `test` of the flow in `e2e/flows.yaml`; make `run.sh` read its own
+prefix variable `E2E_<FLOW>_PREFIX` and set `E2E_M2_PREFIX` from it (as `e2e/flows/f09_verify_fingerprint/run.sh` sets
+`E2E_F01_PREFIX` from `E2E_F09_PREFIX`); and add `E2E_<FLOW>_PREFIX=pigeon-<name>-<flow>` to the `env -i` list of
+`run_e2e_host_step` in `.forgejo/scripts/ci-job.sh`, because the host step passes no other variable to a runner.
+`.forgejo/` holds gate paths (`.forgejo/gate-paths.txt`): that file needs the review those paths require. The evidence
+that a flow is green is the host-step line `e2e host step: <directory> exit 0` for that exact directory;
+`check_flows` only checks that the directory exists, and the host step runs only `run.sh`. The change keeps the
+assertion functions and their dry cases as they are.
 
 ## Environment
 

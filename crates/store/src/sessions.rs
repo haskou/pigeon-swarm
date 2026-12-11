@@ -4,8 +4,9 @@
 //! A row `session.v1.<address>` holds the opaque export of `pigeon-crypto`
 //! ([`pigeon_crypto::session::record::ExportedSessionRecord`]): the provenance byte, the address
 //! and the libsignal record in one value, so no write changes one without the other (R2). The
-//! store keeps bytes and checks none; `Session::import_record` refuses a bad one and such a row
-//! counts as no record.
+//! store keeps bytes and checks none; `Session::import_stored` refuses a bad one and such a row
+//! counts as no record. A row becomes a record only through the `StoredRowReader` that
+//! `read_record` receives for that read.
 //! Views: [`SessionTable`] (read only, so an open can never store a session), [`SessionRows`]
 //! (reads and writes in the caller's [`Transaction`], step 6 of decrypt-then-bind) and
 //! [`HeldSessionKeys`] (the accounts and keys that have rows, from the names alone).
@@ -20,7 +21,7 @@ use std::collections::BTreeSet;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore,
-    SessionStoreFailure, StoredAddressKey,
+    SessionStoreFailure, StoredAddressKey, StoredRowReader,
 };
 
 use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
@@ -30,11 +31,11 @@ use crate::error::StoreError;
 /// starts with it is closed to the generic writers.
 ///
 /// The first byte of a stored session value says how far the session was
-/// verified, and `Session::import_record` takes the byte as it finds it. A
+/// verified, and `Session::import_stored` takes the byte as it finds it. A
 /// generic writer that could store `session.v1.<address>` could plant a row that
 /// imports as send-ready without the device-list fetch that rule R3 demands
 /// (ADR 0011 section 2.6). Only [`SessionRows`] (through
-/// `Session::commit_record`) and [`plant_row_for_a_test`] write these names. The
+/// `Session::commit_record`) and `plant_row_for_a_test` write these names. The
 /// comparison is byte-exact: `SESSION.V1.x` is another name, which
 /// [`SessionTable`] never reads (R1).
 pub(crate) const NAME_PREFIX: &str = "session.v1.";
@@ -42,7 +43,7 @@ pub(crate) const NAME_PREFIX: &str = "session.v1.";
 /// The name of the row of `address`. Names are not secret; a test that inspects
 /// a row through [`Database::get`] uses it. [`Database::put`] and the other
 /// generic writers refuse this name: a test plants a row with
-/// [`plant_row_for_a_test`].
+/// `plant_row_for_a_test`.
 #[must_use]
 pub fn row_name(address: &SessionRecordAddress) -> String {
     format!("{NAME_PREFIX}{}", address.as_str())
@@ -52,16 +53,14 @@ pub fn row_name(address: &SessionRecordAddress) -> String {
 /// [`Database::put`], so a test can plant a row the sessions table would never
 /// write (a damaged value, a send-ready byte, a neighbour name).
 ///
-/// For tests only. It is a public function because the `sdk` tests plant rows
-/// too and the store has no test-support feature. The crate clippy files of
-/// `pigeon-sdk` and `pigeon-store` ban it and allow it at reviewed sites only.
-/// No other crate has an allowed edge to the store (`tools/guards` rules, ADR
-/// 0004), so none needs the entry; a new edge to the store adds the clippy
-/// entry too.
+/// For tests only: it exists under the `test-support` feature, which a
+/// dev-dependency turns on (the `tools/guards` rule `store-test-support`), so a
+/// product build has no way to plant a row.
 ///
 /// # Errors
 ///
 /// [`StoreError::BackendFault`].
+#[cfg(feature = "test-support")]
 pub fn plant_row_for_a_test(
     database: &Database,
     name: &str,
@@ -70,20 +69,17 @@ pub fn plant_row_for_a_test(
     RawRecords::put(database, name, value)
 }
 
-/// The record of `address` as the table reads it, `None` for a missing row.
+/// The record of `address` as the table reads it, made with `row_reader`, `None` for a
+/// missing row.
 fn read_from(
-    reader: &impl RawRecords,
+    records: &impl RawRecords,
     address: &SessionRecordAddress,
+    row_reader: StoredRowReader<'_>,
 ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-    let stored = reader
+    let stored = records
         .get(&row_name(address))
         .map_err(|_| SessionStoreFailure)?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0011 section 2.6): the one place a stored session row becomes an exported record; it hands back the bytes Session::commit_record wrote, unchanged"
-    )]
-    let record = stored.map(ExportedSessionRecord::from_stored_bytes);
-    Ok(record)
+    Ok(stored.map(|bytes| row_reader.record(bytes)))
 }
 
 /// The sessions of a [`Database`], read only. Every write is refused.
@@ -103,8 +99,9 @@ impl SessionRecordStore for SessionTable<'_> {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        read_from(self.database, address)
+        read_from(self.database, address, reader)
     }
 
     fn write_record(
@@ -137,8 +134,9 @@ impl SessionRecordStore for SessionRows<'_, '_> {
     fn read_record(
         &self,
         address: &SessionRecordAddress,
+        reader: StoredRowReader<'_>,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        read_from(self.transaction, address)
+        read_from(self.transaction, address, reader)
     }
 
     fn write_record(

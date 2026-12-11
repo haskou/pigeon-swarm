@@ -6,14 +6,16 @@
 # check the rule). An entry that does not match the workspace and Cargo.lock
 # makes the guard fail, so it cannot go stale. Two groups, nothing else:
 #
-# 1. OpenSSL under pigeon-store: rusqlite's `bundled-sqlcipher-vendored-openssl`
-#    feature builds it for the page encryption of SQLCipher (ADR 0006 section 2.3).
+# 1. OpenSSL under pigeon-sqlcipher: rusqlite's `bundled-sqlcipher-vendored-openssl`
+#    feature builds it for the page encryption of SQLCipher (ADR 0006 section 2.3);
+#    pigeon-store reaches it only through pigeon-sqlcipher and names no SQLite or
+#    OpenSSL item.
 # 2. The libp2p transport toolkits below the libp2p facade (ADR 0004 section 6):
 #    `ring` (libp2p-noise via snow, libp2p-quic) and `aws-lc-rs` / `aws-lc-sys`
 #    (libp2p-quic through quinn-proto and rustls). They reach pigeon-node,
 #    pigeon-libp2p-client and pigeon-net only; pigeon-cli gets them through
 #    pigeon-libp2p-client, which the walk does not enter.
-allow member=pigeon-store dependency=rusqlite feature=bundled-sqlcipher-vendored-openssl packages=openssl-src,openssl-sys
+allow member=pigeon-sqlcipher dependency=rusqlite feature=bundled-sqlcipher-vendored-openssl packages=openssl-src,openssl-sys
 allow member=pigeon-node dependency=libp2p feature=noise packages=ring
 allow member=pigeon-node dependency=libp2p feature=quic packages=aws-lc-rs,aws-lc-sys
 allow member=pigeon-libp2p-client dependency=libp2p feature=noise packages=ring

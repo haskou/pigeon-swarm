@@ -6,7 +6,7 @@
 # address. Real seeds, records, signatures, profiles (SQLCipher, Argon2id at its
 # production cost) and libsignal sessions, with the one shortcut the test lists
 # at its head: (a) the account's records are copied between nodes until they
-# replicate (the replication flows F22 and F28 are pending). No write key is
+# replicate (the replication flows F22a, F22b and F28 are pending). No write key is
 # handed between devices and no message is composed from the core primitives:
 # every message goes through the product's `Messenger`.
 # The test is crates/libp2p-client/tests/f06_link_device.rs; in order it checks:

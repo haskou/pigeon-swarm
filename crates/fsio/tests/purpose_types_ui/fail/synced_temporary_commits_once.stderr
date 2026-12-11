@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `temporary`
+ --> tests/purpose_types_ui/fail/synced_temporary_commits_once.rs:9:22
+  |
+7 | fn probe(temporary: SyncedTemporary, key_file: &Path, other: &Path) {
+  |          --------- move occurs because `temporary` has type `SyncedTemporary`, which does not implement the `Copy` trait
+8 |     let _ = replace(temporary, key_file);
+  |                     --------- value moved here
+9 |     let _ = link_new(temporary, other);
+  |                      ^^^^^^^^^ value used here after move

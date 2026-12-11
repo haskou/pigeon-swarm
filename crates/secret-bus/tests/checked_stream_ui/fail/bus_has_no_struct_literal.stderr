@@ -1,0 +1,5 @@
+error: cannot construct `Bus` with struct literal syntax due to private fields
+ --> tests/checked_stream_ui/fail/bus_has_no_struct_literal.rs:7:19
+  |
+7 |     let _forged = Bus {};
+  |                   ^^^

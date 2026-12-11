@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::directory::NodeGate;
 use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
@@ -16,7 +17,6 @@ use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_crypto::prekey_batch::{SignedPrekeyBatch, VerifiedPrekeyBatch};
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::directory::{DeviceBundle, DirectoryEncodingError, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
@@ -41,7 +41,7 @@ pub struct SqliteBundleStore {
     node_peer_id: Vec<u8>,
     pub(super) limits: PrekeyLimits,
     /// The node's one verification gate, shared by every record store.
-    gate: Arc<VerificationGate>,
+    gate: NodeGate,
     /// Its writer is always taken before `rate` when both are needed.
     pub(super) database: RecordDatabase,
     pub(super) rate: Mutex<PrekeyRateLimiter>,
@@ -83,7 +83,7 @@ impl SqliteBundleStore {
         device_lists: Arc<dyn DeviceListStore>,
         node_peer_id: &PeerId,
         limits: PrekeyLimits,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             device_lists,

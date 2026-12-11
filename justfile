@@ -297,12 +297,12 @@ card-fmt +crates:
 card-clippy +crates: lint-oracle
     cargo clippy --locked --all-targets {{ replace_regex(crates, '([^ ]+)', '-p $1') }} -- -D warnings
 
-# The wasm row, only when pigeon-platform is in the clippy set: it compiles cfg(not(unix)) code that the host
+# The wasm row of pigeon-platform and its leaf pigeon-fsio, only when pigeon-platform is in the clippy set: it compiles cfg(not(unix)) code that the host
 # target never sees. It has no `lint-oracle` dependency of its own: inside `ci-crate` it runs after `card-clippy`
 # in the same stage environment, so a red oracle already makes the run red; called directly it is not behind the
 # oracle.
 card-clippy-wasm:
-    cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 
 # Every crate of the closure checked ALONE (`cargo check -p <crate> --lib --bins` each), so a name gated
 # behind a feature that only another crate enables cannot compile in a crate that never enables it.
@@ -1363,7 +1363,7 @@ fmt:
 # - No dev profile compiles `cfg(not(debug_assertions))`: the node and cli rows, the workspace row and the wasm row
 #   again with `--release` (`cfg(not(debug_assertions))` code meets every clippy row, key-type rows of `clippy.toml` included).
 # - `cfg(not(unix))` and `cfg(windows)` code of `pigeon-platform` is not compiled on the host target:
-#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` itself). The
+#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` and its leaf `pigeon-fsio`). The
 #   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
 #   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
@@ -1372,15 +1372,15 @@ fmt:
 # - The dependency `lint-oracle` runs first: no row starts when it is red (below).
 clippy: lint-oracle
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-node --locked -- -D warnings
     cargo clippy -p pigeon-cli --locked -- -D warnings
     cargo clippy -p pigeon-node --release --locked -- -D warnings
     cargo clippy -p pigeon-cli --release --locked -- -D warnings
     cargo clippy --workspace --all-targets --release --locked -- -D warnings
-    cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
-    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
-    cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
 # The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). Per (target, profile, all-targets)
@@ -1570,8 +1570,9 @@ key-recipes base:
     bash tools/guards/key-bans/recipe.sh selftest
     bash tools/guards/key-bans/recipe.sh currency
 
-# The census (macro-export packages, `[bans] allow` rows and generator types): `just census [run|selftest|due <base>]`,
-# the script tools/guards/key-bans/census.sh states what it judges. HOST ONLY like `key-recipes`.
+# The census (macro-export packages, `[bans] allow` rows, generator types and the macros a member can reach):
+# `just census [run|selftest|due <base>]`, the script tools/guards/key-bans/census.sh states what it judges.
+# HOST ONLY like `key-recipes`.
 census mode="run" base="-":
     bash tools/guards/key-bans/census.sh {{ quote(mode) }} {{ quote(base) }}
 

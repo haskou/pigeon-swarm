@@ -19,6 +19,7 @@ use libsignal_protocol::{
     ProtocolAddress, PublicKey, SessionRecord, SessionStore, SignalProtocolError, SignedPreKeyId,
     SignedPreKeyRecord, SignedPreKeyStore,
 };
+use pigeon_crypto_base::device::DeviceId;
 
 use super::ids::{OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId, libsignal_device_id};
 use super::records::{pre_key_record, signed_pre_key_record};
@@ -27,7 +28,6 @@ use super::signal_error::{map_protocol_error, session_below_floor};
 use super::{CurvePrivateKey, CurvePublicKey, SIGNATURE_LEN};
 #[cfg(test)]
 use super::{KemPublicKey, KemSecretKey, ids::KyberPrekeyId, records::kyber_pre_key_record};
-use crate::device::DeviceId;
 use crate::error::{CryptoError, internal};
 use crate::ready::run_ready;
 

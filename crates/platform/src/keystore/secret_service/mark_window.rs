@@ -17,9 +17,9 @@
 
 use std::future::Future;
 
+use pigeon_secret_bus::Bus;
 use zbus::OwnedObjectPath;
 
-use super::bus::Bus;
 use super::classify::BusFailure;
 use super::locator::StoreTag;
 use super::store_mark;

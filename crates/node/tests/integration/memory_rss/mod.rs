@@ -3,8 +3,10 @@
 //! mailbox and directory protocols that the byte budgets allow, against the bound
 //! of ADR 0021 section 2.14 ("Memory bound of `/pigeon/mailbox/1`"). Not run with
 //! the suite (hundreds of connections and thousands of streams): run on demand, in
-//! release, on the machine whose figures the ADR names:
-//! `./dev cargo test --release -p pigeon-node --test integration -- rss_ --ignored --nocapture`
+//! release (through `clippy-driver`: a plain release build of the node binary is a compile
+//! error), on the machine whose figures the ADR names:
+//! `./dev bash tools/dev/product-artifact-check.sh wrap cargo test --release -p pigeon-node
+//! --test integration -- rss_ --ignored --nocapture --test-threads 1`
 //!
 //! The figure is the peak (`VmHWM`) of the node, read from `/proc/<pid>/status`; a
 //! missing line fails the test, so it never passes without a number. The tests that

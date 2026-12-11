@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-user"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+pigeon-zeta = { path = "../zeta", features = ["test-support"] }
+
+[build-dependencies]
+pigeon-zeta = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+pigeon-zeta = { path = "../zeta", default-features = false, features = ["test-support"] }
+
+[features]
+fast = ["pigeon-zeta/test-support"]

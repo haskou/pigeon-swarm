@@ -178,7 +178,7 @@ fn a_failing_read_is_an_io_error() {
 fn a_file_is_not_a_terminal_and_a_hidden_read_of_it_is_a_plain_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("input");
-    crate::test_files::write(&path, b"first\nsecond\n").unwrap();
+    pigeon_test_support::files::write(&path, b"first\nsecond\n").unwrap();
     let mut stdin = UnbufferedStdin::from_file(File::open(&path).unwrap());
     assert!(!stdin.is_terminal());
 
@@ -229,7 +229,7 @@ mod pseudo_terminal {
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
         let name = ptsname(&master, Vec::new()).unwrap();
-        let slave = crate::test_files::open_with(
+        let slave = pigeon_test_support::files::open_with(
             File::options().read(true).write(true),
             name.to_str().unwrap(),
         )

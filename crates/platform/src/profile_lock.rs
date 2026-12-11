@@ -4,8 +4,8 @@
 //! A profile keeps exactly one linking state (rule A1 of ADR 0025 section 2.8.4, which holds
 //! the reason): while one handle holds the lock, no other open of the profile succeeds.
 //!
-//! The lock is an advisory whole-file lock (`flock` on unix, `LockFileEx` on Windows, through
-//! [`File::try_lock`]) on the sidecar `<db>.lock`. It is taken per open file description, so it
+//! The lock is an advisory whole-file lock (`flock` on unix, through [`std::fs::File::try_lock`] in
+//! `pigeon_fsio::lock`) on the sidecar `<db>.lock`. It is taken per open file description, so it
 //! refuses a second open in the same process as well as one in another process. The operating
 //! system releases it when the handle is dropped or the process ends, however it ends. The
 //! sidecar is never deleted and holds no data (ADR 0008 section 2.10).
@@ -16,17 +16,19 @@
 //! before any lock is tried: no profile is opened or created there.
 
 use std::fmt;
-use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+
+use pigeon_fsio::lock::{HeldSidecar, TryLockError, open_lock_sidecar};
 
 use crate::target_gate::{self, ClearedTarget, TargetRefused};
 
 pub(crate) mod reserved_names;
 
 /// Suffix of the sidecar file that carries the lock, appended to the database
-/// path. A key-file target never names it (`key_files::KeyFileTarget`).
-pub(crate) const LOCK_SUFFIX: &str = ".lock";
+/// path: the one the sidecar open appends. A key-file target never names it
+/// (`key_files::KeyFileTarget`).
+pub(crate) const LOCK_SUFFIX: &str = pigeon_fsio::lock::LOCK_SUFFIX;
 
 /// Why the lock of a profile file could not be taken.
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +57,7 @@ pub enum LockError {
 /// compared ([`ProfileLock::is_lock_of`]).
 pub struct ProfileLock {
     /// Kept only so the lock lives as long as the handle does.
-    _file: File,
+    _sidecar: HeldSidecar,
     /// The canonical path of the database the lock was taken for, as
     /// [`canonical_database_path`] returned it at acquire.
     canonical_database: PathBuf,
@@ -71,12 +73,11 @@ impl fmt::Debug for ProfileLock {
     }
 }
 
-/// The path of the sidecar that carries the lock of `database_path`.
+/// The path of the sidecar that carries the lock of `database_path`:
+/// `<database_path>.lock`.
 #[must_use]
 pub fn lock_path(database_path: &Path) -> PathBuf {
-    let mut name = database_path.as_os_str().to_owned();
-    name.push(LOCK_SUFFIX);
-    PathBuf::from(name)
+    pigeon_fsio::lock::lock_path(database_path)
 }
 
 /// The canonical path of the database at `database_path`, from which the
@@ -190,14 +191,14 @@ impl ProfileLock {
     ) -> Result<Self, LockError> {
         let _cleared = clearance.map_err(LockError::TargetRefused)?;
         let canonical = canonical_database_path(database_path).map_err(LockError::Io)?;
-        let file = open_sidecar(&lock_path(&canonical)).map_err(LockError::Io)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self {
-                _file: file,
+        let sidecar = open_lock_sidecar(&canonical).map_err(LockError::Io)?;
+        match sidecar.try_lock() {
+            Ok(held) => Ok(Self {
+                _sidecar: held,
                 canonical_database: canonical,
             }),
-            Err(TryLockError::WouldBlock) => Err(LockError::AlreadyHeld),
-            Err(TryLockError::Error(error)) => Err(LockError::Io(error)),
+            Err(TryLockError::AlreadyHeld) => Err(LockError::AlreadyHeld),
+            Err(TryLockError::Io(error)) => Err(LockError::Io(error)),
         }
     }
 
@@ -222,38 +223,6 @@ impl ProfileLock {
         &self.canonical_database
     }
 }
-
-/// Opens the sidecar for writing without truncating it, owner-only; refused
-/// before the open where the owner-only restriction is not supported.
-fn open_sidecar(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.create(true).write(true).truncate(false);
-    restrict_to_owner(&mut options)?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the one opener of the lock sidecar: created owner-only, never truncated"
-    )]
-    let opened = options.open(path);
-    opened
-}
-
-/// Makes the sidecar created by `options` owner-only (mode 0600).
-#[cfg(unix)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "one fallible signature on every platform: off unix the restriction is `Unsupported`"
-)]
-fn restrict_to_owner(options: &mut OpenOptions) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    options.mode(0o600);
-    Ok(())
-}
-
-// Off unix nothing restricts the sidecar to its owner yet: the restriction
-// answers `Unsupported` (module `key_files::off_unix`), and `open_sidecar`
-// propagates it before the open.
-#[cfg(not(unix))]
-use crate::key_files::off_unix::restrict_sidecar as restrict_to_owner;
 
 #[cfg(test)]
 mod target_tests;
@@ -302,7 +271,7 @@ mod tests {
     fn a_database_path_through_a_symlinked_file_shares_the_lock() {
         let directory = tempfile::tempdir().expect("tempdir");
         let database = database_in(&directory);
-        crate::test_files::write(&database, b"").expect("database file");
+        pigeon_test_support::files::write(&database, b"").expect("database file");
         crate::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 
@@ -317,7 +286,7 @@ mod tests {
     fn a_database_path_through_a_symlinked_directory_shares_the_lock() {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        crate::test_files::create_dir(&real).expect("real directory");
+        pigeon_test_support::files::create_dir(&real).expect("real directory");
         crate::test_files::symlink("real", directory.path().join("alias"))
             .expect("symlink to the directory");
 
@@ -360,7 +329,7 @@ mod tests {
     #[test]
     fn the_canonical_path_of_a_symlinked_file_is_its_target() {
         let directory = tempfile::tempdir().expect("tempdir");
-        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        pigeon_test_support::files::write(database_in(&directory), b"").expect("database file");
         crate::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 
@@ -414,7 +383,7 @@ mod tests {
     #[test]
     fn a_symlink_to_a_reserved_name_is_refused_by_its_target_name() {
         let directory = tempfile::tempdir().expect("tempdir");
-        crate::test_files::write(directory.path().join("profile.db.rootkey"), b"")
+        pigeon_test_support::files::write(directory.path().join("profile.db.rootkey"), b"")
             .expect("key file");
         crate::test_files::symlink("profile.db.rootkey", directory.path().join("link.db"))
             .expect("symlink");
@@ -483,7 +452,7 @@ mod tests {
         // resolved then), asked after (the whole path is resolved now).
         let directory = tempfile::tempdir().expect("tempdir");
         let lock = ProfileLock::acquire(&database_in(&directory)).expect("lock");
-        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        pigeon_test_support::files::write(database_in(&directory), b"").expect("database file");
         assert!(lock.is_lock_of(&database_in(&directory)));
     }
 
@@ -522,7 +491,7 @@ mod tests {
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_directory() {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
-        crate::test_files::create_dir(&real).expect("real directory");
+        pigeon_test_support::files::create_dir(&real).expect("real directory");
         crate::test_files::symlink("real", directory.path().join("alias"))
             .expect("symlink to the directory");
 
@@ -534,7 +503,7 @@ mod tests {
     #[test]
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_file() {
         let directory = tempfile::tempdir().expect("tempdir");
-        crate::test_files::write(database_in(&directory), b"").expect("database file");
+        pigeon_test_support::files::write(database_in(&directory), b"").expect("database file");
         crate::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::directory::NodeGate;
 use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
@@ -19,7 +20,6 @@ use pigeon_crypto::prekey_batch::{
 };
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
-use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -188,7 +188,7 @@ pub(in crate::records) struct Node {
     pub(in crate::records) peer: PeerId,
     pub(in crate::records) path: PathBuf,
     /// The one verification gate of this node's stores.
-    pub(in crate::records) gate: Arc<VerificationGate>,
+    pub(in crate::records) gate: NodeGate,
     start: Instant,
     _files: tempfile::TempDir,
 }
@@ -207,7 +207,7 @@ impl Node {
 
     /// As [`with_limits`](Self::with_limits), with the verification `gate` that
     /// every store of the node shares: a test that fills the gate passes its own.
-    pub(in crate::records) fn with_gate(limits: PrekeyLimits, gate: Arc<VerificationGate>) -> Self {
+    pub(in crate::records) fn with_gate(limits: PrekeyLimits, gate: NodeGate) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
         let docs = Arc::new(SqliteIdentityDocStore::open(&path, gate.clone()).unwrap());

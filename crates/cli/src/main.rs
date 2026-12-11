@@ -13,10 +13,11 @@
 //! `tests/generator_check.rs` pin that order.
 
 // A release build of this binary is compiled through `clippy-driver`
-// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli`), so the shipped
-// program is the linted program. A plain release build stops here.
+// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli`; a release test or
+// measurement build: `bash tools/dev/product-artifact-check.sh wrap cargo test --release -p pigeon-cli`),
+// so the shipped program is the linted program. A plain release build stops here.
 #[cfg(all(not(clippy), not(debug_assertions)))]
-compile_error!("release build without clippy-driver: use product-artifact-check.sh build");
+compile_error!("release build without clippy-driver: use tools/dev/product-artifact-check.sh");
 
 mod args;
 mod commands;
@@ -31,8 +32,6 @@ mod notices;
 mod profile;
 #[cfg(test)]
 mod scripted;
-#[cfg(test)]
-mod test_files;
 
 use std::{io::Write, process::ExitCode};
 

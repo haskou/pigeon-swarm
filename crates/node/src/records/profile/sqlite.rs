@@ -6,10 +6,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::directory::NodeGate;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
-use pigeon_crypto::signature_gate::{Slot, VerificationGate};
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, Transaction};
 
@@ -28,7 +29,7 @@ use crate::records::write_path::{self, Decided, Publication};
 pub struct SqliteProfileStore {
     keys: Arc<dyn AccountKeyLookup>,
     /// The node's one verification gate, shared by every record store.
-    gate: Arc<VerificationGate>,
+    gate: NodeGate,
     database: RecordDatabase,
 }
 
@@ -51,7 +52,7 @@ impl SqliteProfileStore {
     pub fn open(
         path: &Path,
         keys: Arc<dyn AccountKeyLookup>,
-        gate: Arc<VerificationGate>,
+        gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             keys,

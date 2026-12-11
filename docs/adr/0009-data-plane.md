@@ -5,6 +5,9 @@
   private networks (section 2.4) and so amends ADR 0003. The private-network performance shortfall of section 3 is a
   known gap, not a pass. As decided on 2026-10-23 (ADR 0003 section 6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" stands (2.4).
+- Amended 2026-12-10: the block protocol also carries the holder probe `Have` and the 69-byte capacity challenge
+  request with its 32-byte answer; their rules are sections 2.1 and 2.4 of
+  [ADR 0033](0033-swarm-placement-capacity-and-loss.md) (Accepted, not built).
 - Spec: the block-protocol configuration is not built yet and its design is not published yet. The conditions are in
   section 2.5, the E1 host rule and the other DoS limits in ADR 0003 section 3.3.1, and the QUIC switch and its default in
   ADR 0003 section 3.6.

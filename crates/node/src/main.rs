@@ -10,10 +10,11 @@
 //! `pigeon_node::health`).
 
 // A release build of this binary is compiled through `clippy-driver`
-// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-node`), so the shipped
-// program is the linted program. A plain release build stops here.
+// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-node`; a release test or
+// measurement build: `bash tools/dev/product-artifact-check.sh wrap cargo test --release -p pigeon-node`),
+// so the shipped program is the linted program. A plain release build stops here.
 #[cfg(all(not(clippy), not(debug_assertions)))]
-compile_error!("release build without clippy-driver: use product-artifact-check.sh build");
+compile_error!("release build without clippy-driver: use tools/dev/product-artifact-check.sh");
 
 use std::{process::ExitCode, sync::Arc};
 

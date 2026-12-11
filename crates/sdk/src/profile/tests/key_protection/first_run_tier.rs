@@ -86,7 +86,7 @@ fn a_refused_password_or_database_file_asks_the_store_nothing() {
     let empty_check = with_key_store(&store, || {
         Profile::check_new_in(&path, b"", &ProfileEnvironment::for_open())
     });
-    test_files::write(&path, b"a database without its key file").unwrap();
+    files::write(&path, b"a database without its key file").unwrap();
     let database_file = create_on(&store, &path);
 
     assert!(matches!(empty, Err(ProfileError::Password(_))));
@@ -240,7 +240,7 @@ fn without_the_choice_a_refusal_before_a_write_is_temporary_and_writes_only_the_
 fn a_record_refused_on_a_damaged_list_is_temporary_and_the_choice_gives_t2() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
     let store = CountingKeyStore::new(Script::present());
 
     let refused = create_on(&store, &path).err().unwrap();
@@ -266,7 +266,7 @@ fn a_record_refused_on_a_damaged_list_is_temporary_and_the_choice_gives_t2() {
 fn an_unusable_stale_t1_locator_refuses_the_record_and_the_choice_gives_t2() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(sibling(&path, T1_LOCATOR), b"left by a crash").unwrap();
+    files::write(sibling(&path, T1_LOCATOR), b"left by a crash").unwrap();
     let store = CountingKeyStore::new(Script::present());
 
     let refused = create_on(&store, &path).err().unwrap();

@@ -24,6 +24,7 @@ use crate::error::CryptoError;
 use crate::hex;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use crate::keys::session_store::SignalAddress;
+use crate::keys::store::SameAccount;
 
 /// Hash prefix of the device part of a [`device_address`] name: 24 ASCII
 /// bytes, no NUL, no length prefix (ADR 0001 section 2.3 [A4], A13; ADR 0011
@@ -157,8 +158,19 @@ pub(crate) fn is_sha256_hex(text: &str) -> bool {
 /// Whether `first` and `second` are two well-formed addresses of one account
 /// (or of one linking temporary identity): the account parts of both names are
 /// equal. The identity store moves a verified key only between such addresses.
-pub(crate) fn same_account(first: &SignalAddress, second: &SignalAddress) -> bool {
+fn same_account(first: &SignalAddress, second: &SignalAddress) -> bool {
     account_part(first).is_some_and(|account| account_part(second) == Some(account))
+}
+
+/// The account rule the identity store is built with (`keys::store`): a
+/// verified key moves only between addresses that [`same_account`] puts in one
+/// account.
+pub(crate) struct AccountAddresses;
+
+impl SameAccount for AccountAddresses {
+    fn same_account(&self, first: &SignalAddress, second: &SignalAddress) -> bool {
+        same_account(first, second)
+    }
 }
 
 #[cfg(test)]
@@ -334,6 +346,18 @@ mod tests {
             &protocol_address(&account_a(), device(1)).expect("ok"),
             &protocol_address(&account_b(), device(1)).expect("ok")
         ));
+    }
+
+    /// The rule the identity store asks is this module's own: two addresses of
+    /// one account pass it, addresses of two accounts do not.
+    #[test]
+    fn the_account_rule_of_the_identity_store_is_same_account() {
+        let first = device_address(&account_a(), &device_key(), device(1)).expect("ok");
+        let second = protocol_address(&account_a(), device(2)).expect("ok");
+        let other = device_address(&account_b(), &device_key(), device(1)).expect("ok");
+        let rule: &dyn SameAccount = &AccountAddresses;
+        assert!(rule.same_account(&first, &second));
+        assert!(!rule.same_account(&first, &other));
     }
 
     #[test]

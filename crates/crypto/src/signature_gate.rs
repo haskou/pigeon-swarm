@@ -11,8 +11,15 @@
 //! when it drops, on an unwind too. A wait parks the thread on a [`Condvar`]:
 //! never on an event loop, never while holding a database reader, writer or
 //! transaction; the browser uses the entries without a slot. Requests are
-//! served by ticket. Reasons: ADR 0014 section 2.6.3, `signature_gate.rs`.
+//! served by ticket.
+//!
+//! A gate is built by the owner of the gate, once: [`VerificationGate::new`]
+//! consumes the [`GateOwner::Charter`] that only the owning crate can make, so
+//! no other code builds a gate of that owner. Reasons: ADR 0014 section 2.6.3,
+//! `signature_gate.rs`.
 
+use std::fmt;
+use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -55,12 +62,20 @@ struct GateState {
     now_serving: usize,
 }
 
-/// The shared limit on concurrent signature checks of one node. Public data: it
-/// holds counts only.
-///
-/// A node holds exactly one, built from its validated configuration.
+/// The crate that owns a gate. Its [`Charter`](GateOwner::Charter) is a linear
+/// token that the owner makes once and [`VerificationGate::new`] consumes, so a
+/// gate of this owner exists once per charter and no other code can build one
+/// (ADR 0014 section 2.6.3).
+pub trait GateOwner {
+    /// The proof of ownership: the owner gives it no `Clone`, `Copy`, `Default`
+    /// or public constructor, and makes it in one place.
+    type Charter;
+}
+
+/// The permits, the queue and their counts, whatever the owner. A [`Slot`] and a
+/// permit refer to it, so they carry no owner type.
 #[derive(Debug)]
-pub struct VerificationGate {
+struct GateCore {
     limit: usize,
     queue: usize,
     state: Mutex<GateState>,
@@ -68,29 +83,56 @@ pub struct VerificationGate {
     turn_changed: Condvar,
 }
 
-impl VerificationGate {
-    /// A gate with `limit` permits and `queue` waiting places. Both sizes are
-    /// the node's validated configuration; a size of zero does not exist here,
-    /// since a queue of zero would erase the wait queue that was decided (spec
-    /// 4.5, decision of 2026-10-24).
+/// The shared limit on concurrent signature checks of one node. Public data: it
+/// holds counts only.
+///
+/// A node holds exactly one, built from its validated configuration and the
+/// charter of its owner `O`.
+pub struct VerificationGate<O: GateOwner> {
+    core: GateCore,
+    owner: PhantomData<fn() -> O>,
+}
+
+impl<O: GateOwner> fmt::Debug for VerificationGate<O> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("VerificationGate")
+            .field("core", &self.core)
+            .finish()
+    }
+}
+
+impl<O: GateOwner> VerificationGate<O> {
+    /// A gate with `limit` permits and `queue` waiting places, for the owner
+    /// whose `charter` this consumes. Both sizes are the node's validated
+    /// configuration; a size of zero does not exist here, since a queue of zero
+    /// would erase the wait queue that was decided (spec 4.5, decision of
+    /// 2026-10-24).
     #[must_use]
-    pub fn new(limit: NonZeroUsize, queue: NonZeroUsize) -> Self {
-        Self {
-            limit: limit.get(),
-            queue: queue.get(),
-            state: Mutex::new(GateState::default()),
-            turn_changed: Condvar::new(),
-        }
+    pub fn new(charter: O::Charter, limit: NonZeroUsize, queue: NonZeroUsize) -> Self {
+        drop(charter);
+        Self::of_sizes(limit, queue)
     }
 
-    /// A gate for a test, with any sizes. The node's own function is the one
-    /// place that calls [`Self::new`]; tests call this instead. Compiled only
-    /// with the `test-support` feature, so it does not resolve in a product build
+    /// A gate for a test, with any sizes and no charter. Compiled only with the
+    /// `test-support` feature, so it does not resolve in a product build
     /// (`tools/dev/product-artifact-check.sh`).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn for_tests(limit: NonZeroUsize, queue: NonZeroUsize) -> Self {
-        Self::new(limit, queue)
+        Self::of_sizes(limit, queue)
+    }
+
+    fn of_sizes(limit: NonZeroUsize, queue: NonZeroUsize) -> Self {
+        Self {
+            core: GateCore {
+                limit: limit.get(),
+                queue: queue.get(),
+                state: Mutex::new(GateState::default()),
+                turn_changed: Condvar::new(),
+            },
+            owner: PhantomData,
+        }
     }
 
     /// The permits held now, so a test can see that a gate is full. Compiled
@@ -98,7 +140,7 @@ impl VerificationGate {
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn permits_out_for_tests(&self) -> usize {
-        self.lock_state().permits_out
+        self.core.lock_state().permits_out
     }
 
     /// The requests waiting now, so a test can see that a queue is full without
@@ -106,7 +148,7 @@ impl VerificationGate {
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn queued_for_tests(&self) -> usize {
-        self.lock_state().queued
+        self.core.lock_state().queued
     }
 
     /// The slot of one request. It holds nothing until a gated entry reaches its
@@ -114,11 +156,13 @@ impl VerificationGate {
     #[must_use]
     pub const fn slot(&self) -> Slot<'_> {
         Slot {
-            gate: self,
+            gate: &self.core,
             admission: Admission::NotAsked,
         }
     }
+}
 
+impl GateCore {
     /// A permit at once, a permit after waiting in the queue, or `None` when the
     /// queue is full.
     fn take_permit(&self) -> Option<Permit<'_>> {
@@ -162,7 +206,7 @@ impl VerificationGate {
 
 /// One held permit. It returns to its gate on drop, an unwind included.
 struct Permit<'gate> {
-    gate: &'gate VerificationGate,
+    gate: &'gate GateCore,
 }
 
 impl Drop for Permit<'_> {
@@ -188,7 +232,7 @@ enum Admission<'gate> {
 /// only this crate's gated entries use it, so no other crate can make an entry
 /// run without asking the gate.
 pub struct Slot<'gate> {
-    gate: &'gate VerificationGate,
+    gate: &'gate GateCore,
     admission: Admission<'gate>,
 }
 
@@ -238,6 +282,19 @@ pub(crate) mod calls {
         CALLS.with(RefCell::take)
     }
 }
+
+/// The owner of the gates of the unit tests.
+#[cfg(test)]
+pub(crate) struct TestOwner;
+
+#[cfg(test)]
+impl GateOwner for TestOwner {
+    type Charter = ();
+}
+
+/// A gate of the unit tests.
+#[cfg(test)]
+pub(crate) type TestGate = VerificationGate<TestOwner>;
 
 #[cfg(test)]
 mod tests;

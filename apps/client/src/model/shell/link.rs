@@ -51,7 +51,7 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
         Ok(report) => Shell {
             link: Link::Open(LinkState::Connected),
             me: Some(report.me),
-            contacts: Contacts::replaced(report.contacts),
+            contacts: Contacts::replaced(report.contacts, &[]),
             ..shell.clone()
         },
         Err(fault) => Shell {

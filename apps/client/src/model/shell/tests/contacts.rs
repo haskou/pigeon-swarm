@@ -3,7 +3,8 @@
 
 use super::{moved, refused, reload, report};
 use crate::model::shell::{
-    Contacts, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UNNAMED_KEPT, UserEvent,
+    Contacts, PortAnswer, REQUEST_CAP, Refusal, Shell, ShellEffect, ShellEvent, UNNAMED_KEPT,
+    UserEvent,
 };
 use crate::port::chat::{ChatEvent, ContactPage, ContactsCursor, ListFault, MessageText};
 use crate::port::doubles::chat::{contact, key};
@@ -42,6 +43,7 @@ fn a_read_list_replaces_the_rows_and_its_count_of_unreadable_contacts() {
             loading: false,
             again: false,
             fault: None,
+            asked: Vec::new(),
         }
     );
 }
@@ -352,4 +354,62 @@ fn a_conversation_with_a_contact_of_a_later_page_stays_open_when_the_list_is_rea
         shell.main,
         crate::model::shell::Main::Conversation(ref chat) if chat.with == key(3)
     ));
+}
+
+fn received(byte: u8) -> ShellEvent {
+    ShellEvent::Runtime(ChatEvent::Received { from: key(byte) })
+}
+
+#[test]
+fn the_same_unlisted_sender_reads_the_list_once_however_many_messages_it_sends() {
+    let mut shell = open();
+    let effect = moved(&mut shell, received(9));
+    assert_eq!(effect, reload(&shell));
+    // The read that ran finds no row for the sender (it is on a page not scrolled to).
+    moved(&mut shell, loaded(Ok(report().contacts)));
+    for _ in 0..3 {
+        assert_eq!(moved(&mut shell, received(9)), ShellEffect::None);
+    }
+    assert!(!shell.contacts.loading);
+}
+
+#[test]
+fn a_contact_on_a_page_not_scrolled_to_does_not_read_the_list_per_message() {
+    let mut shell = with_a_second_page();
+    assert_eq!(moved(&mut shell, received(7)), reload(&shell));
+    let first = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(2, "Bruno")],
+        unreadable: 0,
+        more: Some(ContactsCursor::new(5)),
+    };
+    moved(&mut shell, loaded(Ok(first)));
+    assert_eq!(moved(&mut shell, received(7)), ShellEffect::None);
+    assert!(!shell.contacts.loading);
+}
+
+#[test]
+fn a_sender_a_first_page_read_shows_is_forgotten() {
+    let mut shell = open();
+    moved(&mut shell, received(9));
+    assert_eq!(shell.contacts.asked, [key(9)]);
+    let shown = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(9, "Iris")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(&mut shell, loaded(Ok(shown)));
+    assert_eq!(shell.contacts.asked, []);
+}
+
+#[test]
+fn only_the_newest_senders_asked_about_are_remembered() {
+    let mut shell = open();
+    for byte in 100..100 + u8::try_from(REQUEST_CAP).expect("a small cap") + 3 {
+        moved(&mut shell, received(byte));
+        moved(&mut shell, loaded(Ok(report().contacts)));
+    }
+    assert_eq!(shell.contacts.asked.len(), REQUEST_CAP);
+    assert_eq!(shell.contacts.asked[0], key(103));
+    // The oldest was forgotten: its next message asks again.
+    assert_eq!(moved(&mut shell, received(100)), reload(&shell));
 }

@@ -4,6 +4,10 @@
 use super::{Main, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
+/// How many senders the shell remembers having asked the list about: the
+/// newest.
+pub const REQUEST_CAP: usize = 64;
+
 /// The contacts the side column shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contacts {
@@ -22,6 +26,10 @@ pub struct Contacts {
     pub again: bool,
     /// Why the last read failed; the rows of the read before stay.
     pub fault: Option<ListFault>,
+    /// The senders a message of which already made the shell read the list and
+    /// that no row showed since, oldest first, at most [`REQUEST_CAP`]: a
+    /// sender on a page not scrolled to is asked about once, not per message.
+    pub asked: Vec<AccountKey>,
 }
 
 impl Contacts {
@@ -35,11 +43,18 @@ impl Contacts {
             loading: false,
             again: false,
             fault: None,
+            asked: Vec::new(),
         }
     }
 
-    /// The list the page `page` holds.
-    pub(super) fn replaced(page: ContactPage) -> Self {
+    /// The list the first page `page` holds. A sender that a row shows now is
+    /// no longer remembered as asked.
+    pub(super) fn replaced(page: ContactPage, asked: &[AccountKey]) -> Self {
+        let asked = asked
+            .iter()
+            .copied()
+            .filter(|sender| !page.rows.iter().any(|row| row.account == *sender))
+            .collect();
         Self {
             rows: page.rows,
             unreadable: page.unreadable,
@@ -47,6 +62,7 @@ impl Contacts {
             loading: false,
             again: false,
             fault: None,
+            asked,
         }
     }
 }
@@ -71,7 +87,7 @@ pub(super) fn loaded(
         return (next, ShellEffect::LoadContacts { keep });
     }
     let contacts = match answer {
-        Ok(page) => Contacts::replaced(page),
+        Ok(page) => Contacts::replaced(page, &shell.contacts.asked),
         Err(fault) => Contacts {
             loading: false,
             again: false,
@@ -146,6 +162,7 @@ pub(super) fn more_loaded(
                     loading: false,
                     again: false,
                     fault: None,
+                    asked: shell.contacts.asked.clone(),
                 },
                 ..shell.clone()
             };
@@ -179,11 +196,18 @@ pub(super) fn more_loaded(
 }
 
 /// A message from `from` came in. A sender the list does not hold reads the
-/// list again; while a read runs, one more is queued after it, since the read
-/// that runs may have started before the sender was added.
+/// list again, once: a sender that a read was made for already (it is on a
+/// page not scrolled to, or the library does not list it) reads nothing. While
+/// a read runs, one more is queued after it, since the read that runs may have
+/// started before the sender was added.
 pub(super) fn heard_from(shell: &Shell, from: AccountKey) -> (Shell, ShellEffect) {
-    if shell.holds(from) {
+    if shell.holds(from) || shell.contacts.asked.contains(&from) {
         return (shell.clone(), ShellEffect::None);
     }
-    shell.clone().reloading()
+    let mut next = shell.clone();
+    let asked = &mut next.contacts.asked;
+    asked.push(from);
+    let extra = asked.len().saturating_sub(REQUEST_CAP);
+    asked.drain(..extra);
+    next.reloading()
 }

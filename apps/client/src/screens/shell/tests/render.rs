@@ -277,6 +277,21 @@ fn while_the_next_contacts_are_read_the_link_gives_way_to_a_line_that_says_so() 
 }
 
 #[test]
+fn a_page_that_could_not_be_read_says_so_beside_the_link_that_tries_again() {
+    let mut shell = with_more();
+    shell.contacts.fault = Some(ListFault::Store);
+    let html = Run::at(shell.clone()).html();
+    assert!(html.contains(text::CONTACTS_FAULT), "{html}");
+    assert!(html.contains(text::SHOW_MORE_CONTACTS), "{html}");
+    assert!(html.contains("<bdi>Bruno</bdi>"), "{html}");
+    // The next read runs: the fault stays until a read answers.
+    shell.contacts.loading = true;
+    let html = Run::at(shell).html();
+    assert!(html.contains(text::CONTACTS_FAULT), "{html}");
+    assert!(html.contains(text::LOADING_MORE_CONTACTS), "{html}");
+}
+
+#[test]
 fn a_list_that_could_not_be_read_again_says_so_and_keeps_its_rows() {
     let html = Run::at(with_fault()).html();
     assert!(html.contains(text::CONTACTS_FAULT), "{html}");

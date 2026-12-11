@@ -39,7 +39,7 @@ mod tests;
 
 pub use add::{AddFlow, AddPhase, AddStep, Way};
 pub use card::OwnCard;
-pub use contacts::Contacts;
+pub use contacts::{Contacts, REQUEST_CAP};
 pub use conversation::{
     Composer, ComposerPhase, Conversation, Gate, LocalLine, Origin, Pending, RunSend, SendTicket,
     Sends,

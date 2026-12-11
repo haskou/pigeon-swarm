@@ -13,6 +13,8 @@
 //!   [`MessageText`]; the buffer is dropped at once.
 //! - The quit stops the loop by aborting its task. A read that is cut parks
 //!   its message in the library; nothing is lost.
+//! - A message of the own account, named for a linked device, gives no event:
+//!   it is no contact.
 //! - No line is logged, and no text of an error is read.
 
 use std::rc::Rc;
@@ -24,7 +26,7 @@ use tokio::sync::Mutex;
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
 use super::timing::{BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff};
-use crate::port::chat::{ChatEvent, LinkState, MessageText};
+use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
 
 /// What the loop reads with.
 pub(super) struct Reading {
@@ -188,17 +190,37 @@ fn text_of(bytes: &[u8]) -> Option<MessageText> {
         .map(|text| MessageText::new(text.to_owned()))
 }
 
+/// The event of a message from `from`: none for a message of the own account,
+/// which the library names for a message of a linked device and which is no
+/// contact. `own` is `None` when no account is open.
+fn message_event(
+    own: Option<AccountKey>,
+    from: AccountKey,
+    saved: bool,
+    text: &[u8],
+) -> Option<ChatEvent> {
+    if own == Some(from) {
+        return None;
+    }
+    if saved {
+        Some(ChatEvent::Received { from })
+    } else {
+        text_of(text).map(|text| ChatEvent::ReceivedNotSaved { from, text })
+    }
+}
+
 /// Turns one read into an event and tells the node it can let go of it.
 async fn deliver(reading: &Reading, outcome: InboxOutcome) {
     let event = match outcome {
         InboxOutcome::Message(text, sender) => {
-            let account = sender.account_id();
-            let from = key_of(&account);
-            if sender.history_error().is_none() {
-                Some(ChatEvent::Received { from })
-            } else {
-                text_of(&text).map(|text| ChatEvent::ReceivedNotSaved { from, text })
-            }
+            let from = key_of(&sender.account_id());
+            let own = reading
+                .shared
+                .borrow()
+                .session
+                .as_ref()
+                .map(|session| session.own);
+            message_event(own, from, sender.history_error().is_none(), &text)
         }
         InboxOutcome::UnconfirmedMessage(text) => {
             text_of(&text).map(|text| ChatEvent::Unnamed { text })
@@ -213,3 +235,6 @@ async fn deliver(reading: &Reading, outcome: InboxOutcome) {
     // changes nothing: the next read confirms it.
     let _ = reading.handle.confirm_delivered(reading.rid).await;
 }
+
+#[cfg(test)]
+mod tests;

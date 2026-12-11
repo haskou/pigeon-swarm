@@ -62,6 +62,7 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    The services, by module of `crates/platform/src`:
    - `secure_process` (`startup`): `harden_process` (ADR 0001 section 2.7.2), then the generator check it is given as a `fn()` (ADR 0013 section 3.7), then the start-up refusal of `SSLKEYLOGFILE` (`refuse_key_log_env`), in that order;
    - the wall clock (`clock`, section 4) and the suspend-counting monotonic clock of deadlines (`monotonic`);
+   - the local UTC offset at an instant (`utc_offset`: the `LocalOffset` port, `SystemLocalOffset` and `local_utc_offset`), read by `jiff` and UTC when the system gives none, so a client shows message times without reading the time zone itself;
    - the memory probe of the password KDF (`memory`, ADR 0002 sections 2.4 and 2.5) and the platform
      capabilities of the key protection (`capability`, ADR 0008 section 2.9 rule 1);
    - the owner-only, atomic key files next to the database (`key_files`, ADR 0008 section 2.10) and the

@@ -28,6 +28,7 @@ pub mod terminal;
 #[cfg(test)]
 mod test_files;
 pub mod timer;
+pub mod utc_offset;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use hardening::denying;

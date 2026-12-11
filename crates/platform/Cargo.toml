@@ -85,6 +85,11 @@ js-sys = { workspace = true }
 # `timer::TokioTimer` (feature `tokio-timer`): a sleep on the tokio clock. `time` is on at the workspace root.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, optional = true }
+# The local UTC offset of `utc_offset` for an instant: `jiff` reads the system time zone (`TZ`,
+# `/etc/localtime`, the Windows registry) and applies its rules, with no `unsafe` and no
+# `localtime_r`, so a multi-threaded process may call it. `tzdb-zoneinfo` reads the zone files of
+# the system; `tzdb-bundle-platform` bundles the zone data on Windows only, which has none.
+jiff = { workspace = true }
 
 # Temporary cgroup v2 trees for the memory-probe tests.
 [dev-dependencies]

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test mothers: the fixed test seeds that the tests of every crate share, a
-//! fresh device key, and records with one signature bit flipped, with real
-//! derivations, so the seeds stay out of product code. Compiled only with the
-//! `test-support` feature (`PAC_MARKERS` of
-//! `tools/dev/product-artifact-check.sh`); every public function is non-generic
-//! and `#[inline(never)]` (path `7mothers`); the seed bytes are private
-//! constants.
+//! fresh device key, records with one signature bit flipped and the port
+//! doubles of [`doubles`], with real derivations, so the seeds and the doubles
+//! stay out of product code. Compiled only with the `test-support` feature
+//! (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`); every public
+//! function is non-generic and `#[inline(never)]` (path `7mothers`); the seed
+//! bytes are private constants.
 //!
 //! Invariants: no fake cryptography (every [`Seed`] comes through
 //! [`Seed::from_provisioning`], its keys from [`Seed::identity`] and
@@ -14,6 +14,8 @@
 //! and C are the ADR 0001 section 2.4 vectors); an account's keys come only
 //! from [`RecordSigner::new`] over one seed. Notes: ADR 0001 section 2.7.4,
 //! `mothers.rs`.
+
+pub mod doubles;
 
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::error::{RecordError, SeedError};

@@ -105,7 +105,7 @@ ml-dsa = { workspace = true }
 # implementation (`hash2curve` alone has no `hash_from_bytes`), and no `ecdh`
 # feature: the hardware does the ECDH.
 p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
-# The heap block of the secret types, `DeviceId` and `ACCOUNT_ID_LEN`, in the
+# The locked block of the secret types, `DeviceId` and `ACCOUNT_ID_LEN`, in the
 # crate below this one that names no cryptographic library (ADR 0004 section 3).
 pigeon-crypto-base = { workspace = true }
 # The key adapter, the only crate with an edge to libsignal: curve and KEM keys,

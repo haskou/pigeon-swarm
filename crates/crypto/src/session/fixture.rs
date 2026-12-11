@@ -27,11 +27,11 @@ use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::IdentityPqKey;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::identity_records::{AccountKeys, RecordSigner};
+use crate::mothers::doubles::MemorySeen;
 use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id};
 use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
-use crate::test_directory::SeenSet;
 
 /// A clock the test moves (the injected `now` of the stale-start boundary).
 pub(super) struct MovableClock(AtomicU64);
@@ -75,7 +75,7 @@ pub(crate) struct Party {
     pub(crate) contact: RemoteDevice,
     /// The base keys this party committed as a receiver; empty until a test
     /// commits one.
-    pub(super) seen: SeenSet,
+    pub(super) seen: MemorySeen,
 }
 
 /// What a party publishes and keeps: the verified bundle, the one-time prekey
@@ -174,7 +174,7 @@ impl Party {
             keys,
             list,
             contact,
-            seen: SeenSet::default(),
+            seen: MemorySeen::default(),
         }
     }
 

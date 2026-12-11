@@ -298,7 +298,7 @@ mod tests {
             "bytes past `len` stay zero"
         );
 
-        // The heap block is the same one before and after the writes and after
+        // The locked block is the same one before and after the writes and after
         // moving the value: nothing was reallocated or copied.
         assert_eq!(password.as_bytes().as_ptr(), block);
         let moved = password;

@@ -39,7 +39,7 @@
 //! version window with a floor of 0 or a floor above its newest version does
 //! not compile).
 //!
-//! `base_secret_*` try `Debug`, `Display` and `Serialize` on the heap block
+//! `base_secret_*` try `Debug`, `Display` and `Serialize` on the locked block
 //! `Secret` of `pigeon-crypto-base`, which every secret type of this crate
 //! wraps; `pass/base_secret_is_nameable` is their control.
 //! `same_account_rule_outside_the_crate` keeps the old path of the identity

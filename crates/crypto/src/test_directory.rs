@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Fixtures shared by the unit tests of `device_bundle`, `prekey_batch` and
 //! `identity_records::device_join` (compiled only under `cfg(test)`): real
-//! accounts from test seeds, real device keys, real signed `DeviceList`s. No
-//! doubles.
+//! accounts from test seeds, real device keys, real signed `DeviceList`s. The
+//! one double is the seen-base-key table of a receiver, from the test mothers.
 
-use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use pigeon_proto::directory::OneTimePrekey;
@@ -15,11 +14,11 @@ use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
-use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use crate::identity_records::{AccountKeys, RecordSigner};
+use crate::mothers::doubles::MemorySeen;
 use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id};
 use crate::registration_id::RegistrationId;
@@ -30,7 +29,6 @@ use crate::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
 use crate::session::peer::SessionPeer;
-use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 pub(crate) const SEED_V1: &[u8; 64] =
@@ -38,34 +36,6 @@ pub(crate) const SEED_V1: &[u8; 64] =
 /// ADR 0001 section 2.4 vector 2 seed.
 pub(crate) const SEED_V2: &[u8; 64] =
     b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-
-/// A seen-base-key port over a list the test fills with what a caller
-/// committed, as the sdk's store answers after its commits. It counts the
-/// questions it is asked.
-#[derive(Default)]
-pub(crate) struct SeenSet {
-    committed: RefCell<Vec<SeenBaseKey>>,
-    asks: Cell<usize>,
-}
-
-impl SeenSet {
-    /// What a commit of `key` leaves behind.
-    pub(crate) fn commit(&self, key: SeenBaseKey) {
-        self.committed.borrow_mut().push(key);
-    }
-
-    /// How many lookups this port answered.
-    pub(crate) fn asks(&self) -> usize {
-        self.asks.get()
-    }
-}
-
-impl SeenBaseKeys for SeenSet {
-    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
-        self.asks.set(self.asks.get() + 1);
-        Ok(self.committed.borrow().contains(base_key))
-    }
-}
 
 /// The private keys of a test account.
 pub(crate) struct TestAccount {
@@ -136,7 +106,7 @@ pub(crate) struct DevicePeer {
     /// against before it signs a binding (ADR 0011 section 2.6, I2).
     list: VerifiedDeviceList,
     /// The base keys this device committed as a receiver.
-    seen_base_keys: SeenSet,
+    seen_base_keys: MemorySeen,
 }
 
 impl DevicePeer {
@@ -155,7 +125,7 @@ impl DevicePeer {
             keys,
             contact,
             list,
-            seen_base_keys: SeenSet::default(),
+            seen_base_keys: MemorySeen::default(),
         }
     }
 

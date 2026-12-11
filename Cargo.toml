@@ -90,6 +90,14 @@ libp2p = { version = "=0.57.1", default-features = false, features = [
 # identity feature (no key types) and `multiaddr` keeps its default `url` feature off.
 libp2p-identity = { version = "=0.3.0", default-features = false, features = ["peerid"] }
 multiaddr = { version = "=0.19.1", default-features = false }
+# `memmap2` gives every secret buffer of `pigeon-platform` its own anonymous,
+# page-rounded mapping, locked with `mlock` and, on Linux, left out of core dumps
+# with `MADV_DONTDUMP`, through safe functions, so the platform crate keeps
+# `unsafe_code = "forbid"` (ADR 0001 section 2.7.1 rule 11). Unix only; exact pin,
+# read at this version: `map_anon` is a fresh `mmap(MAP_PRIVATE | MAP_ANON)`,
+# `lock`, `unlock` and `advise` are safe functions, `Drop` is `munmap`. No default
+# feature is used.
+memmap2 = { version = "=0.9.12", default-features = false }
 prost = "0.14.4"
 prost-build = "0.14.4"
 # `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform`:

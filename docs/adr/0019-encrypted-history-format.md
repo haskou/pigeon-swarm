@@ -308,9 +308,10 @@ bytes.
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
 Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
-secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Neither key is held in
-locked memory yet: the locked-allocation port of ADR 0001 section 2.7.1 rule 11 is not built yet
-(`crates/crypto-base/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
+secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Both keys are held in
+locked memory, out of core dumps on Linux: each is a `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`) over the
+locked-allocation port of ADR 0001 section 2.7.1 rule 11. Plaintext buffers inside the crate are `Zeroizing` heap
+blocks, not locked (the variable-length buffers of that rule).
 
 ### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 

@@ -237,12 +237,12 @@ mod tests;
 mod mixed_pair_tests {
     use super::*;
     use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
+    use crate::mothers::doubles::MemorySeen;
     use crate::prekeys::PublicBundle;
     use crate::registration_id::RegistrationId;
     use crate::session::Session;
     use crate::session::binding::BindingError;
     use crate::session::fixture::{Party, SEED_A, SEED_B, clock, receive_first};
-    use crate::test_directory::SeenSet;
 
     /// Bob after one rotation, with Alice's first message to his old bundle
     /// and the static bundle of his new pair.
@@ -358,7 +358,7 @@ mod mixed_pair_tests {
 
     #[test]
     fn the_check_refuses_a_pair_it_does_not_hold_before_the_lookup() {
-        let seen = SeenSet::default();
+        let seen = MemorySeen::default();
         let base_key =
             pigeon_keys::test_support::real_curve_public_key(&mut crate::random::AbortingRng)
                 .expect("a real key");

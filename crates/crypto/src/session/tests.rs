@@ -17,12 +17,12 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use crate::mothers::doubles::MemorySeen;
 use crate::mothers::{self, Account};
 use crate::prekeys::{
     PrivatePrekeys, generate_prekeys_with_registration_id,
     generate_static_prekeys_with_registration_id,
 };
-use crate::test_directory::SeenSet;
 use pigeon_keys::error::KeysError;
 use pigeon_keys::session_store::SessionStores;
 
@@ -94,7 +94,7 @@ fn open_first(
     held: &Vec<Session>,
     ciphertext: &[u8],
 ) -> Result<first_message::BoundFirstMessage, binding::BindingError> {
-    let seen = SeenSet::default();
+    let seen = MemorySeen::default();
     let sender_keys = sender.keys();
     let unbound = first_message::UnboundFirstMessage::open(
         first_message::ReceiverDevice::new(

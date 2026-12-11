@@ -13,11 +13,11 @@ use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::kdf::UnlockBudget;
 use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
+use crate::mothers::doubles::UnknownMemory;
 use crate::password::Password;
 use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::random::tests::{counting, derive_with, with_planted_r};
 use crate::test_support::assert_zeroize_on_drop;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 const VECTORS_PATH: &str = concat!(
@@ -108,21 +108,17 @@ fn the_hedged_vectors_are_pairwise_distinct() {
     }
 }
 
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// With a real root key (the 256 MiB Argon2id of the password-only wrap) the
 /// key is the hedged derivation over `HK`, the domain and the counter, and a
 /// constant `R` still gives distinct keys through the counter.
 #[test]
 fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
     let _lock = crate::test_support::exclusive_memory_lock();
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

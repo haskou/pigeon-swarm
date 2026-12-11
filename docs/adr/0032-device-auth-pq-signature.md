@@ -93,7 +93,7 @@ The `DeviceList` itself keeps its identity-key signatures and moves from `pigeon
   the `XEdDSA` key, so no path creates one without the other. The call takes the root key, never an `Option`: a
   profile is unlocked whenever a device key is made (account creation, linking activation, recovery), so there is no
   OS-only form and no test constructor outside the `test-support` feature.
-- **ξ stays in `DevicePqKey` while the profile is unlocked.** The type holds the 32 bytes in a zeroizing heap block
+- **ξ stays in `DevicePqKey` while the profile is unlocked.** The type holds the 32 bytes in a locked `Secret` block
   (as `IdentityPqKey` does) and the public key computed once at construction. The expanded ML-DSA key is built from ξ
   for one signing call and dropped at its end. ξ has no getter, no `Debug`, no `Display`, no `Clone` and no
   `Serialize`; it is read only by the signing function of its module and by the sealing function of section 2.3.

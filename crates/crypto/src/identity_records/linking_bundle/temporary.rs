@@ -5,7 +5,7 @@
 //! The new device makes a [`TemporaryIdentity`] per invitation; it lives in
 //! memory only and is wiped when the invitation ends. It is the only type that
 //! can sign `pigeon.linking-bundle.v1`, and is never built from a seed. It
-//! holds, each in a wiped heap block, the identity key (ADR 0013 row 14), the
+//! holds, each in a wiped locked block, the identity key (ADR 0013 row 14), the
 //! temporary device key (row 9, its own type [`TemporaryDeviceAuthKey`]), the
 //! signed and Kyber prekeys of device [`LINKING_DEVICE_ID`] (no one-time
 //! prekey) and the 16-byte linking nonce (row 16); the provisioning open

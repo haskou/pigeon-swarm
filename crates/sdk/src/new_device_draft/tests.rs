@@ -23,11 +23,9 @@ mod root_key_hedge;
 mod staged_creation;
 mod vault;
 
+use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::seed::Seed;
-use pigeon_platform::{
-    memory::{MemInfo, MemoryProbe},
-    monotonic::ManualMonotonicClock,
-};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::{MemoryDrafter, ProfileEnvironment, secrets::Shared};
 use crate::linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed};
@@ -39,16 +37,6 @@ pub(super) const SEED_TEXT: &[u8; 64] = pigeon_crypto::mothers::provisioning_a()
 
 /// The password of the drafter the tests make.
 pub(super) use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
-
-/// Memory that is unknown: no advisory check and never a raise (the same
-/// reading `profile::test_environment` gives the profile tests).
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 pub(super) fn seed() -> Seed {
     crate::test_seed::from_provisioning(SEED_TEXT).expect("a canonical seed")

@@ -3,7 +3,7 @@
 //! password chain (`create_password_only` at the test cost of ADR 0002
 //! section 2.3, then `create_database_key`), a database file connected with
 //! it, and the listing of a test directory. No double of cryptography; the
-//! one double is the memory probe, a port of `pigeon-platform`.
+//! one double is the memory probe of the crypto test mothers.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,23 +15,14 @@ use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database
 use pigeon_crypto::local_protection::{
     PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
 };
+use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use crate::backend::{SqlCipherBackend, Tables};
 
 /// The file name of the database in each test directory.
 pub(crate) const DATABASE_FILE: &str = "profile.db";
-
-/// Unknown memory: no advisory check and never a raise of the cost.
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A real database key from the password `password_text`, at the test cost,
 /// on a monotonic clock that advances 1 ms at every read.

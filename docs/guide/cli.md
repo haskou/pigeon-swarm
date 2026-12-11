@@ -223,11 +223,23 @@ for good, delete its items first and its files after.
 
 ### Swap and hibernation
 
-While a command has the profile unlocked, its secrets (the seed, the root key and
-others) sit in ordinary memory pages. The client does not lock those pages yet, so
-the operating system may write them to swap, or to a hibernation image when the
-machine sleeps. Someone who steals the disk can then read them from the written
-pages without the password, unless swap and the image are encrypted.
+While a command has the profile unlocked, its keys (the seed, the root key and
+others) sit in locked memory pages, which the operating system does not write to
+swap or, on Linux, into a core dump. Two things can still reach the disk: message
+text, session state, the password and seed lines as typed and a pasted linking code
+are in ordinary pages, which may go to swap, and a
+hibernation image holds every page, locked ones included. Someone who steals the
+disk can then read them from the written pages without the password, unless swap
+and the image are encrypted.
+
+If the system refuses to lock the pages (a low `ulimit -l`), the command still
+works and prints this line once:
+
+    pigeon: secret memory could not be locked on this host; secrets may reach swap
+
+Raise the locked-memory limit (`ulimit -l`, or `LimitMEMLOCK=` for a systemd
+service). 8 MiB, the Linux default, covers ordinary use; the peak, with every
+limit of the client reached at once, is 10 780 KiB.
 
 To keep that out of reach:
 

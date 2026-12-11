@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
@@ -354,18 +354,14 @@ fn every_use_has_its_own_random_domain() {
     }
 }
 
-/// A memory port that knows nothing (the test cost ignores it).
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A real root key, wrapped at the test cost (16 MiB Argon2id).
 fn real_root_key() -> RootKey {
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    // A memory port that knows nothing (the test cost ignores it).
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

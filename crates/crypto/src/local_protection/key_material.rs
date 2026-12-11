@@ -24,7 +24,7 @@ use crate::random::process_context::ProcessContext;
 use crate::secret::Secret;
 use crate::seed::Seed;
 
-/// The 32 bytes of a root key in a zeroizing heap block. The field is private to
+/// The 32 bytes of a root key in a locked `Secret` block. The field is private to
 /// this file; a read or a write takes a [`RootKeyUse`].
 pub(super) struct RootKeyBlock(Secret<[u8; ROOT_KEY_LEN]>);
 

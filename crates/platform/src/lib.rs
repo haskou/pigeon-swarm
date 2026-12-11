@@ -9,8 +9,14 @@
 //!
 //! Every native target but Linux is refused before any profile file is
 //! created or read ([`target_gate`]).
+//!
+//! Fixed-length secret buffers live in locked memory, out of core dumps on
+//! Linux, through [`locked_memory`] (ADR 0001 section 2.7.1 rule 11).
 
 pub mod capability;
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod child_test;
 pub mod clock;
 pub mod data_dir;
 pub mod error_chain;
@@ -18,6 +24,7 @@ mod hardening;
 pub mod key_files;
 mod key_log;
 pub mod keystore;
+pub mod locked_memory;
 pub mod maybe_send;
 pub mod memory;
 pub mod monotonic;

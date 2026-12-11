@@ -40,7 +40,7 @@ pigeon-win32:
 pigeon-fsio:
 pigeon-secret-bus:
 pigeon-image:
-pigeon-crypto-base:
+pigeon-crypto-base: pigeon-platform
 pigeon-keys: pigeon-crypto-base
 pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-keys
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher

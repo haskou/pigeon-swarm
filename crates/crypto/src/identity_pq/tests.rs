@@ -437,8 +437,8 @@ fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     assert_zeroize_on_drop::<ml_dsa::SigningKey<MlDsa87>>();
     assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa87>>();
     assert_zeroize_on_drop::<shake::Shake256>();
-    // ξ is one pointer wide: its 32 bytes live on the heap, not in the struct
-    // next to the public tag; the kept public key is one heap pointer too.
+    // ξ is one pointer wide: its 32 bytes live in the locked block, not in the
+    // struct next to the public tag; the kept public key is one heap pointer.
     assert_eq!(size_of::<Secret<[u8; XI_LEN]>>(), size_of::<usize>());
     assert_eq!(size_of::<IdentityPqPublicKey>(), size_of::<usize>());
     assert_eq!(

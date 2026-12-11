@@ -54,7 +54,7 @@ pub(crate) struct SealedKeyOpening(());
 ///
 /// Built only by [`Self::generate_hedged`] (hedged with `HK`) and
 /// [`Self::open_sealed`] (the stored key, decrypted in place), each straight
-/// into a zeroizing heap block; 32 bytes, clamped when read, as libsignal's
+/// into the locked block of a `Secret`; 32 bytes, clamped when read, as libsignal's
 /// own `KeyPair::generate` makes them. No `Debug`, `Display`, `Clone`,
 /// `PartialEq`, `Serialize` or `From`.
 pub struct DeviceAuthKey(CurvePrivateKey);

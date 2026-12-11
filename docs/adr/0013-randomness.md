@@ -724,7 +724,7 @@ leak the XOR of two scalars and the GHASH key. The domain is one per kind
 
 Residual risk, as for every secret in this crate: the AES key schedule and
 the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section 2.10
-R1). The opened scalar is decrypted straight into its zeroizing heap block.
+R1). The opened scalar is decrypted straight into its locked `Secret` block.
 
 **Module notes: `crates/crypto/src/local_protection/seal.rs`.**
 

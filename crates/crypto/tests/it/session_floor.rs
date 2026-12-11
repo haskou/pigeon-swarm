@@ -19,9 +19,10 @@
 
 use crate::support;
 
+use pigeon_crypto::mothers::doubles::MemorySessions;
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
-use support::{Peer, SEED_V1, SEED_V2, StoredRows, from_hex, import, import_row};
+use support::{Peer, SEED_V1, SEED_V2, from_hex, import, import_row};
 
 /// The records written by the generator, as `name = hex` lines.
 const RECORDS: &str = crate::vector_files::SESSION_FLOOR_RECORDS;
@@ -66,7 +67,7 @@ fn a_session_the_pinned_libsignal_started_is_exported_imported_and_keeps_talking
     let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
     let published = bob.publish(true);
     let (mut at_alice, mut at_bob, _) = alice.first_exchange(&bob, &published, b"hello");
-    let mut table = StoredRows::default();
+    let mut table = MemorySessions::default();
     at_bob.commit_record(&mut table).expect("commits");
 
     let mut at_bob = import_row(&table, &bob, &alice)
@@ -85,7 +86,7 @@ fn a_stored_record_below_the_floor_counts_as_no_record_on_commit() {
     let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
     let published = bob.publish(false);
     let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
-    let mut table = StoredRows::default();
+    let mut table = MemorySessions::default();
     let address = SessionRecordAddress::of(&bob.contact).expect("address");
     table.rows.insert(
         address.as_str().to_owned(),

@@ -339,6 +339,7 @@ allow = [
     { name = "match-lookup", version = "=0.1.3", reason = "listed-only: proc-macro package" },
     { name = "matchers", version = "=0.2.0" },
     { name = "memchr", version = "=2.8.3", reason = "listed-only: exports macro_rules define_memchr_quickcheck, define_substring_forward_quickcheck, define_substring_reverse_quickcheck" },
+    { name = "memmap2", version = "=0.9.12" },
     { name = "memoffset", version = "=0.9.1", reason = "listed-only: exports macro_rules _memoffset__addr_of, _memoffset__compile_error, _memoffset__field_check, _memoffset__field_check_tuple, _memoffset__field_check_union, _memoffset__let_base_ptr, _memoffset__offset_of_impl, _memoffset__offset_of_tuple_impl, _memoffset__offset_of_union_impl, _memoffset_offset_from_unsafe, offset_of, offset_of_tuple, offset_of_union, raw_field, raw_field_tuple, raw_field_union, span_of" },
     { name = "minicov", version = "=0.3.9" },
     { name = "minimal-lexical", version = "=0.2.1" },

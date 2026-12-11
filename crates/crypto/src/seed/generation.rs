@@ -76,7 +76,7 @@ mod tests {
     }
 
     /// ADR 0001 section 2.6: the pool's text goes through the `fmt::Write`
-    /// sink straight into the caller's zeroizing heap block (the block's
+    /// sink straight into the caller's locked `Secret` block (the block's
     /// address does not change and nothing else holds the text). A counting
     /// global allocator would also prove "no `String`", but it needs `unsafe`,
     /// which the workspace forbids; `write_new_pool` names no heap type.

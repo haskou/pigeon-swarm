@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private prekey keys while they wait for the open of a first message:
-//! one-time, signed and Kyber, each in a wiped heap block (ADR 0001 section 3
+//! one-time, signed and Kyber, each in a wiped locked block (ADR 0001 section 3
 //! `[A15]`).
 //!
 //! libsignal's prekey records keep the private key in a plain `Vec<u8>`, so

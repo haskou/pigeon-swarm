@@ -149,11 +149,12 @@ class Graph(unittest.TestCase):
 
     def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
         # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter
-        # sits on the crypto base types and only `crypto` depends on it.
+        # sits on the crypto base types and only `crypto` depends on it; the crypto base sits only on `platform`.
         for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
                                          ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]),
                                          ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"]),
-                                         ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto"])):
+                                         ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto"]),
+                                         ("pigeon-crypto-base", ["pigeon-platform"], ["pigeon-keys", "pigeon-crypto"])):
             self.assertEqual((m.ALLOWED_EDGES[crate], self.dependants(crate)), (edges, dependants), crate)
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):
@@ -164,7 +165,6 @@ class Graph(unittest.TestCase):
         # `store` reaches it through its edge to `core` (ADR 0004 section 14 item 2, ADR 0028 section 2.6).
         self.assertIn("pigeon-image", self.closure("pigeon-store"))
         self.assertIn("pigeon-image", self.closure("pigeon-sdk"))
-        self.assertNotIn("pigeon-image", m.ALLOWED_EDGES["pigeon-sdk"])
 
     def test_win32_is_a_leaf_that_only_platform_depends_on(self):
         # ADR 0004 section 11: a closed leaf (the table case above); every other crate reaches it only through `platform`.
@@ -172,7 +172,6 @@ class Graph(unittest.TestCase):
             self.assertNotIn("pigeon-win32", self.closure(crate), crate)
         for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
             self.assertIn("pigeon-win32", self.closure(crate), crate)
-            self.assertNotIn("pigeon-win32", m.ALLOWED_EDGES[crate])
 
     def test_new_device_names_no_store_and_no_platform_and_only_sdk_names_it(self):
         # ADR 0004 section 12: no edge to `store` or `platform`, no `store` in its closure, one edge in (from `sdk`).

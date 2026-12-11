@@ -356,7 +356,7 @@ impl PublicBundle {
 /// and at most [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys, no id twice
 /// (every constructor and the merge keep that).
 ///
-/// The one-time, signed and Kyber private keys stay in wiped heap blocks
+/// The one-time, signed and Kyber private keys stay in wiped locked blocks
 /// (`OneTimePrekeySecret`, `SignedPrekeySecret`, `KyberPrekeySecret`)
 /// until the open of a first message
 /// ([`crate::session::first_message::UnboundFirstMessage::open`]) builds the
@@ -462,7 +462,7 @@ impl PrivatePrekeys {
 
 /// The private halves of a batch of one-time prekeys
 /// (`crate::prekey_batch::generate_one_time_prekeys`). Each private key is held
-/// in a wiped heap block (`OneTimePrekeySecret`) until it is added to a
+/// in a wiped locked block (`OneTimePrekeySecret`) until it is added to a
 /// [`PrivatePrekeys`] and accepted; no `Debug`, `Clone` or `Serialize`.
 pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 

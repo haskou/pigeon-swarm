@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The items that `pigeon-crypto` and its key adapter both need, in a crate
-//! below both: the zeroizing heap block of the secret types ([`secret`]), the
-//! device id ([`device`]), the length of an account id ([`account`]), the
-//! error of these items ([`error`]) and, for tests only, the operation counts
-//! of the constant-work checks (`work_count`).
+//! below both: the locked block of the secret types ([`secret`]), the device
+//! id ([`device`]), the length of an account id ([`account`]), the error of
+//! these items ([`error`]) and, for tests only, the operation counts of the
+//! constant-work checks (`work_count`).
 //!
 //! What may live here: plain types and constants with no cryptographic act.
-//! The crate has no edge to a cryptographic library, to `rand`, `rand_core` or
-//! `getrandom`, or to any other member (ADR 0004 section 3; `[crypto]` and
-//! `[direction]` of `tools/guards/metadata_check.py`); `pigeon-crypto` is its
-//! only dependent and keeps the public paths of these items.
+//! The crate has no edge to a cryptographic library or to `rand`, `rand_core`
+//! or `getrandom`, and its only internal edge is `pigeon-platform`, for the
+//! locked-allocation port (ADR 0004 section 3; `[crypto]` and `[direction]` of
+//! `tools/guards/metadata_check.py`); `pigeon-crypto` and `pigeon-keys` are
+//! its only dependents, and `pigeon-crypto` keeps the public paths of these
+//! items.
 #![deny(clippy::pub_use, unreachable_pub, missing_docs)]
 
 pub mod account;

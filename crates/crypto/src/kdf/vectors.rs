@@ -45,7 +45,7 @@ fn unhex<const N: usize>(text: &str) -> [u8; N] {
 fn at_one_mib(typed: &str) -> ([u8; 32], [u8; 32]) {
     let password = Password::for_unlock(typed).expect("valid");
     let pw_key = argon2id(password.test_bytes(), &SALT, 1024).expect("argon2");
-    let pw_key = PwKey::from_test_bytes(*pw_key);
+    let pw_key = PwKey::from_test_bytes(*pw_key.expose());
     let wrap_key = combine::password_and_factor(&pw_key, &factor()).expect("hkdf");
     (*pw_key.test_bytes(), *wrap_key.test_bytes())
 }

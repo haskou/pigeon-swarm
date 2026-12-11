@@ -216,19 +216,44 @@ only" of [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences).
 
 **A restored profile.** Restoring an old copy of the profile reuses ratchet keys, loses the messages the peer refuses and can show old messages again: this stays an accepted residual ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)), since a password-only profile has nowhere to keep a counter a restore cannot rewind. The block leak it allows is not accepted: every plain ratchet message has fresh bytes in its first block ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2); `PADDING_FRESH_BYTES`, `crates/core/src/padding.rs`).
 
-**Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
-buffers are plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types);
-[ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
+**Secret pages can reach swap or a hibernation image.** Narrowed, not closed. Every fixed-length secret block (the
+seed, the identity and root keys, the password and wrap keys, the second factor, the prekey secrets, the history key and
+the rest) sits in a page-rounded mapping of its own that is `mlock`ed and, on Linux, marked `MADV_DONTDUMP`, so the OS
+does not write it to swap or into a core dump; it is zeroed, unlocked and unmapped on drop
+([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types);
+[ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)). What stays outside it is in the bound below.
 
-- *Attacker:* a thief with the disk. While the app is unlocked, the seed, the root key and the other secrets sit in
-  ordinary pages that the OS may write to swap, or to a hibernation image when the machine sleeps. Neither is encrypted
-  unless the user turned on OS disk encryption with encrypted swap, so the thief reads the secrets from the written
+- *Attacker:* a thief with the disk. While the app is unlocked, the secrets that are not in locked pages may reach
+  swap, and every page, locked or not, reaches a hibernation image when the machine hibernates. Neither is encrypted
+  unless the user turned on OS disk encryption with encrypted swap, so the thief reads those secrets from the written
   pages without the password. Severity: MEDIUM.
 - *Bound today:* only a machine whose swap or hibernation image is unencrypted, and only secrets that were in memory
-  while the app was unlocked. The [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap (above).
-  Core dumps are off, and secret buffers are wiped on drop, which shortens the time a secret sits in a page.
-- *Closes it:* the locked-memory port work, before Gate M2, locks the pages of secret buffers and keeps them out of
-  dumps where the OS has a way.
+  while the app was unlocked. Swap can then hold the variable-length secret buffers (`SecretPayload`, `PaddedPlaintext`,
+  decrypted plaintexts, serialized session records, decrypted store rows, and the typed password and seed lines before
+  they are parsed into their fixed-length types), the linking nonce, and a fixed-length block that took the unlocked
+  heap form: a host that refuses the lock (a hard `RLIMIT_MEMLOCK` below the live secret pages; `harden_process` raises
+  the soft limit to the hard one at start; the bounded client rows reach 2 695 pages at every cap at once, above the
+  2 048 of the 8 MiB Linux default, and the received grants of device linking have no bound; past the limit later blocks
+  take the heap form, in allocation order) writes one fixed line to standard error, once per process. Swap can also hold
+  stack copies. Library copies that cannot be wiped are inherent and accepted: libsignal's `Copy` key types ([ADR 0001
+  §2.7.1, rule 6](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)), the stack
+  PRK and last output block of HKDF ([rule
+  10](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)) and the password
+  residues inside libraries ([ADR 0002 §2.10,
+  R1](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). Our own stack temporaries are wiped
+  when dropped, but a by-value move can leave an unwiped copy: the signing randomness of `IdentityPqKey` (one block per
+  signature, our by-value `OneShotBlock`, and the copy that `ml-dsa` draws into its own stack) is not locked, and needs
+  no lock, because the security of an ML-DSA key does not rest on that randomness (FIPS 204, section 3.4). The opened
+  seed is decrypted in place inside its locked block. A hibernation image can hold everything. Windows and macOS refuse
+  at start, so no Windows build without locked pages and no macOS build whose lock path never ran opens a profile. The
+  [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap (above). Core
+  dumps are off, and secret buffers are wiped on drop.
+- *Closes it:* the variable-length buffers and the linking nonce move into locked memory and the hibernation image is
+  covered (an encrypted image, or none), milestone M5; Windows locked pages (`VirtualLock`,
+  `WerRegisterExcludedMemoryBlock`) and the first run of the lock path on macOS come before either platform is admitted
+  at start, milestone MPLAT; device linking opens one received grant at a time, milestone M2.0d. A host whose hard limit
+  refuses the lock stays the user's to fix (raise the hard limit); it is reported, never silent. The library stack
+  copies stay (above).
 
 **Platforms.** Only Linux creates or opens a profile; every other native target refuses before it touches a file.
 Off unix nothing in `pigeon-platform` can yet prove a key file owner-only or make it so, so no such build may treat a key
@@ -356,10 +381,10 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
 Out of scope. Whoever controls the kernel, the hypervisor or the process memory reads the seed, the root key and every
 session key directly ([ADR 0013 §2](../adr/0013-randomness.md#2-threat-model-decision-d1)). Process hardening (core dumps off, `mlock`
 where it exists) lowers the exposure but does not change this ([ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
-As built today, only the core-dump part exists: there is no `mlock` and no `MADV_DONTDUMP` yet, and secret buffers are
-plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)).
-What that leaves open for a thief with the disk is recorded in section 2.2, "Secret pages can reach swap or a
-hibernation image".
+As built today, core dumps are off and every fixed-length secret block is `mlock`ed and, on Linux, marked
+`MADV_DONTDUMP` ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types));
+the variable-length secret buffers are not locked yet. What that leaves open for a thief with the disk is recorded in
+section 2.2, "Secret pages can reach swap or a hibernation image".
 Residues of the password inside libraries that cannot be wiped, and a 256 MiB Argon2 matrix that cannot be locked in
 memory, are accepted risks ([ADR 0002 §2.10, R1 and R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
@@ -1802,8 +1827,8 @@ only remedy, is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-deri
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by decision
 ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)); its anchor is a commitment in the
 `IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). The ways to reach the root key keep
-their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port work,
-before Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
+their own entries: secret pages in swap or a hibernation image (section 2.2, narrowed by the locked fixed-length
+blocks; the rest closes in milestones M5 and MPLAT), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
 rotation work, milestone M2.10, before Gate M2), and the limits of each tier (section 2.3).
 
 ### 2.14 A mistyped or mis-copied seed, and the check letters
@@ -2097,3 +2122,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-10 | [ADR 0035 §2.7](../adr/0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side) and [ADR 0035 §4.2](../adr/0035-history-synchronisation.md#42-residuals) | Section 2.1: the row "Swarm node storing encrypted history" says what the access rule shows (the account and device of every request, the link between an account's objects, the time and kind of every request). Section 2.6: in "History after a revoke" a new device publishes its list first and a node takes the key from the holders of the `DeviceList` key; the two open cases are decided (the list source with the fetch from `m` holders, the revocation push, failing closed), with the bounds R7, R8 and R9 of ADR 0035, and the bound of the residual "Reading history with the seed after a revoke" states them in place of the two open cases; "What a seal does and does not do" gains the purge of the account's swarm history at every node the seal reaches. No other text changed |
 | 2026-12-10 | [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-and-its-scheme), [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees) and [ADR 0035 §4.3](../adr/0035-history-synchronisation.md#43-checklist-of-the-node-side-rules-e-f-and-h) | Section 3: the entry of the encrypted history format states that its amendments of 2026-12-10 (the padding scheme and the access rule) are Accepted after an independent review of its section 5 checklist on the final text; the entry of the history synchronisation also names its node side (the history request and its proof, the identity-signed delete, the `DeviceList` fetch rule, the replica rule for stored proofs, the seal paths) and reads Accepted after an independent review of its checklists on the final text. Section 2.1: the row "Swarm node storing encrypted history" and section 2.6: "History after a revoke" name ADR 0035 as Accepted. No other text changed |
 | 2026-12-10 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory), [ADR 0012 §8, R18](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases), [ADR 0022 §4](../adr/0022-account-seal.md#residual-risks) and [ADR 0032](../adr/0032-device-auth-pq-signature.md) | Section 2.12: the tenth item, "Node keys stay classical" (the node key behind the `PeerId`, the capacity declaration, the rendezvous envelope and the witness votes; its bound from ADR 0033 T12 and R8, ADR 0010 §2.3.9 and assumption A-W of ADR 0024; closer the per-network ML-DSA-87 node key and the dual node signature, milestone M3); the introduction says ten items, nine open. Section 2.6: the seal residuals R2, R4, R8 and R14 of ADR 0022 in the form of section 2.9, and R5 with R1, each with its closer or the reason it is inherent. Section 3: the hybrid device proof of ADR 0032. Section 3.1: the points to verify of ADR 0019 with ADR 0035, ADR 0022 and ADR 0032. No value of an ADR changed |
+| 2026-12-10 | [ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types) and [ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5) | Section 2.2, "Secret pages can reach swap or a hibernation image": narrowed, not closed. Every fixed-length secret block is `mlock`ed and, on Linux, marked `MADV_DONTDUMP`; the bound names what stays outside (variable-length buffers, hibernation images, a host whose hard limit refuses the lock and its one report line, Windows and macOS refused at start), the stack copies (library copies inherent, own temporaries such as the signing randomness, which needs no lock) and the closing work (milestones M2.0d, M5 and MPLAT). Section 2.4: the as-built sentence states the locked blocks. Section 2.13: the swap entry says narrowed. Severity unchanged (MEDIUM) |

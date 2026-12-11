@@ -4,7 +4,7 @@
 //! 1. the header is validated (a [`KdfHeader`] is always inside the window);
 //! 2. advisory free-RAM check with [`RamPolicy::Checked`], without allocating;
 //! 3. the matrix is allocated here, fallibly, every page touched, in
-//!    `Zeroizing`;
+//!    `Zeroizing`; `pw_key` is written in place into a locked `Secret`;
 //! 4. `Argon2::hash_password_into_with_memory`, the only permitted entry point;
 //! 5. the matrix is wiped and freed when it drops;
 //! 6. `pw_key` leaves only as a [`PwKey`], read only by `combine.rs`; the
@@ -26,6 +26,7 @@ use super::header::{KdfHeader, LANES, PASSES};
 use super::{BYTES_PER_KIB, RamPolicy};
 use crate::kdf::KdfError;
 use crate::password::Password;
+use crate::secret::Secret;
 
 /// Length of `pw_key` (ADR 0002 section 2.1).
 pub(crate) const PW_KEY_LEN: usize = 32;
@@ -38,28 +39,30 @@ pub(crate) const UNLOCK_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
 /// here, so no other module reads them through it.
 pub(crate) struct PasswordRead(());
 
-/// The output of Argon2id in a zeroizing block. A secret type: no `Debug`,
+/// The output of Argon2id in a locked block. A secret type: no `Debug`,
 /// `Display`, `Clone`, `Serialize` or `Deref`; only `combine.rs` reads it.
-pub(crate) struct PwKey(Zeroizing<[u8; PW_KEY_LEN]>);
+pub(crate) struct PwKey(Secret<[u8; PW_KEY_LEN]>);
 
 impl ZeroizeOnDrop for PwKey {}
 
 impl PwKey {
     /// The bytes, for the wrap key.
     pub(crate) fn read(&self, _permission: CombineUse) -> &[u8; PW_KEY_LEN] {
-        &self.0
+        self.0.expose()
     }
 
     /// A key of the given bytes, for the vectors of the tests.
     #[cfg(test)]
     pub(crate) fn from_test_bytes(bytes: [u8; PW_KEY_LEN]) -> Self {
-        Self(Zeroizing::new(bytes))
+        let mut block = Secret::zeroed();
+        block.fill_in_place().copy_from_slice(&bytes);
+        Self(block)
     }
 
     /// The bytes, for the vectors of the tests.
     #[cfg(test)]
     pub(crate) fn test_bytes(&self) -> &[u8; PW_KEY_LEN] {
-        &self.0
+        self.0.expose()
     }
 }
 
@@ -135,7 +138,7 @@ pub(super) fn argon2id(
     password: &[u8],
     salt: &[u8],
     memory_kib: u32,
-) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+) -> Result<Secret<[u8; PW_KEY_LEN]>, KdfError> {
     // Under nextest, a derivation outside the `argon2-heavy` group fails
     // the test before the matrix is allocated (`crate::argon2_group`).
     #[cfg(any(test, feature = "test-support"))]
@@ -155,14 +158,14 @@ fn argon2id_core(
     salt: &[u8],
     memory_kib: u32,
     passes: u32,
-) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+) -> Result<Secret<[u8; PW_KEY_LEN]>, KdfError> {
     let params = argon2::Params::new(memory_kib, passes, LANES, Some(PW_KEY_LEN))
         .map_err(|_| KdfError::Argon2)?;
     let mut matrix = allocate_matrix(params.block_count())?;
     let hasher = argon2::Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut pw_key = Zeroizing::new([0_u8; PW_KEY_LEN]);
+    let mut pw_key = Secret::<[u8; PW_KEY_LEN]>::zeroed();
     hasher
-        .hash_password_into_with_memory(password, salt, &mut pw_key[..], &mut matrix[..])
+        .hash_password_into_with_memory(password, salt, pw_key.fill_in_place(), &mut matrix[..])
         .map_err(|_| KdfError::Argon2)?;
     Ok(pw_key)
 }
@@ -187,12 +190,11 @@ mod tests {
     use zeroize::Zeroize;
 
     /// The hand-written `ZeroizeOnDrop` marker is bound to the field type: if
-    /// the field stops being a zeroizing block this does
-    /// not compile.
+    /// the field stops being the locked `Secret` block this does not compile.
     #[test]
     fn a_pw_key_is_held_in_zeroize_on_drop_storage() {
-        const _: fn(PwKey) -> Zeroizing<[u8; PW_KEY_LEN]> = |PwKey(zeroizing)| zeroizing;
-        assert_zeroize_on_drop::<Zeroizing<[u8; PW_KEY_LEN]>>();
+        const _: fn(PwKey) -> Secret<[u8; PW_KEY_LEN]> = |PwKey(secret)| secret;
+        assert_zeroize_on_drop::<Secret<[u8; PW_KEY_LEN]>>();
         assert_zeroize_on_drop::<PwKey>();
     }
 

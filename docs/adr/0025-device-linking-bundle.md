@@ -639,7 +639,7 @@ that can sign the domain `pigeon.linking-bundle.v1`: the account identity
 has no function that does, and a `TemporaryIdentity` is never built from a
 seed.
 
-It holds, each in a wiped heap block: the identity private key (a scalar
+It holds, each in a wiped locked block: the identity private key (a scalar
 drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
 the temporary device authentication key (row 9, OS only; its own type
 `TemporaryDeviceAuthKey`, never a `DeviceAuthKey`), the private halves

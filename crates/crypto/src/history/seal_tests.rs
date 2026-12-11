@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::chunks::{FULL_CHUNK_LEN, TAG_LEN, chunk_count_for_plaintext};
@@ -212,20 +212,16 @@ fn a_clock_before_1970_is_refused_and_does_not_consume_the_start_time() {
     );
 }
 
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// The public writer with a real hedge key, derived from a real root key (the
 /// 256 MiB Argon2id of the password-only wrap, as the local-protection tests do).
 #[test]
 fn the_public_writer_seals_with_a_hedge_key_derived_from_a_root_key() {
     let _lock = crate::test_support::exclusive_memory_lock();
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

@@ -22,7 +22,7 @@ use pigeon_keys::curve::{CurvePrivateKey, CurvePublicKey, PUBLIC_KEY_LEN, SIGNAT
 /// The identity private key, derived on demand from the `Seed` and never persisted.
 ///
 /// Holds the 32 HKDF output bytes (libsignal clamps them when it reads them).
-/// Heap storage `Box<Zeroizing<[u8; 32]>>` inside a `CurvePrivateKey`; no `Debug`, `Display`, `Clone`,
+/// Locked storage `Secret<[u8; 32]>` inside a `CurvePrivateKey`; no `Debug`, `Display`, `Clone`,
 /// `PartialEq` or `Serialize` (ADR 0001 section 2.7 rule 4: equality of secrets
 /// is never `==`, compare [`IdentityPublicKey`]s instead). libsignal's
 /// `PrivateKey` and `IdentityKeyPair` are `Copy` and cannot be wiped, so they

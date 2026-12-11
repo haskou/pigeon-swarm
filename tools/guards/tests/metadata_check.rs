@@ -458,7 +458,7 @@ fn a_build_a_target_specific_or_an_unlisted_dev_edge_to_test_support_fails() {
 }
 
 #[test]
-fn the_test_support_and_crypto_base_leaves_name_no_cryptographic_library() {
+fn the_test_support_and_crypto_base_crates_name_no_cryptographic_library() {
     let signal = "libsignal-protocol = { git = \"https://github.com/signalapp/libsignal\", tag = \"v0.0.0\" }";
     let manifest =
         format!("\n[dependencies]\n{signal}\n[dev-dependencies]\n{signal}\nsha2 = \"0.10\"");
@@ -475,17 +475,6 @@ fn the_test_support_and_crypto_base_leaves_name_no_cryptographic_library() {
         let refused: Vec<String> = crypto.into_iter().chain(adapter).collect();
         check_leaf(leaf, &manifest, &[], 1, &refused);
     }
-}
-
-#[test]
-fn only_crypto_depends_on_the_crypto_base_leaf() {
-    let edges = [
-        ("crates/crypto", "dependencies"),
-        ("crates/core", "dependencies"),
-    ];
-    let refused =
-        ["[direction] pigeon-core: depends on pigeon-crypto-base (normal), against spec 2.2"];
-    check_leaf("crypto-base", "", &edges, 1, &refused);
 }
 
 #[test]

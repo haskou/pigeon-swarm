@@ -252,7 +252,7 @@ pub trait FactorSource: Send + Sync {
 
 ```rust
 // crates/crypto, module `factor` (no Debug, Display, Clone, Serialize; zeroize on drop)
-pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of ADR 0001 section 2.7.1 rule 11 once that port is built */);
+pub struct Factor(/* Secret<[u8; 32]>: the locked-allocation handle of ADR 0001 section 2.7.1 rule 11 */);
 pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<Factor, FactorError>;
 ```
 
@@ -260,16 +260,17 @@ pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<
 `pigeon_platform::capability`. `presence` is the "presence enforced" report of section 2.9 rule 1, asked by `crypto` from
 the adapter of the wrap's kind before any `raw_output` call, so the gate never takes a presence claim from a
 caller; `raw_output` returns the count it wrote; and `create` takes a `NewKey`, whose `Stored` form carries the
-sealed `T1Value` (a boxed `Zeroizing<[u8; 32]>` without `Debug`, `Display`, `Clone`, `Copy`, `Serialize`,
-`Deserialize`, `Default`, `Eq` or `Hash`, rule 5), never a bare `Zeroizing<[u8; 32]>`. The factor module is
+sealed `T1Value` (a `LockedBytes<32>` of the locked-allocation port of ADR 0001 section 2.7.1 rule 11, without
+`Debug`, `Display`, `Clone`, `Copy`, `Serialize`, `Deserialize`, `Default`, `Eq` or `Hash`, rule 5), never a bare
+`Zeroizing<[u8; 32]>`. The factor module is
 `crates/crypto/src/factor.rs` (`Factor`, `derive_factor`); the factor modes of the root-key wrap take the adapter
 itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create_with_factor`,
 `unlock_with_factor`, `change_password_with_factor`), never a factor or a presence value, and run, in this order,
 the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
 
 Rules:
-1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of ADR 0001 section 2.7.1
-   rule 11 once that port is built, `Box<Zeroizing<[u8; 256]>>` until then), sets its length to the kind's raw length
+1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (a `LockedBytes<256>` of the locked-allocation port of
+   ADR 0001 section 2.7.1 rule 11), sets its length to the kind's raw length
    (section 2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
    `crypto` refuses any other count. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
    Copies inside the foreign library (CryptoKit's `SharedSecret`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
@@ -1025,7 +1026,7 @@ Rules carried from ADR 0008:
 - at creation the adapter is asked twice and the two factors must be equal
   in constant time, so a non-deterministic adapter cannot write a wrap that
   never opens again (section 2.8 rule 2);
-- `Factor` is a zeroizing heap block without `Debug`, `Display`, `Clone`,
+- `Factor` is a locked `Secret` block without `Debug`, `Display`, `Clone`,
   `Serialize` or a public byte getter (section 2.7 rule 5); only
   `kdf/combine.rs` reads it. This file has no product child module,
   and its content is held by its reviewed digest in

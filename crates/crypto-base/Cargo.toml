@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-crypto-base"
-description = "The heap block of the secret types, the device id and the account id length, below pigeon-crypto; no cryptographic library."
+description = "The locked block of the secret types, the device id and the account id length, below pigeon-crypto; no cryptographic library."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,10 +17,14 @@ workspace = true
 # build must not compile it (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`).
 test-support = []
 
-# ADR 0004 section 3: a leaf below `pigeon-crypto`, its only dependent. It names no
+# ADR 0004 section 3: a crate below `pigeon-crypto` and `pigeon-keys`, its only
+# dependents. It names no
 # cryptographic library and no random source (`rand`, `rand_core`, `getrandom`): the
 # `[crypto]` and `[direction]` rules of `tools/guards/metadata_check.py` and the
-# `rand` rows of `deny.toml` refuse them.
+# `rand` rows of `deny.toml` refuse them. Its one internal edge is `pigeon-platform`,
+# for the locked-allocation port that holds every `Secret` (ADR 0001 section 2.7.1
+# rule 11); it calls nothing else there and has no platform `cfg` of its own.
 [dependencies]
+pigeon-platform = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }

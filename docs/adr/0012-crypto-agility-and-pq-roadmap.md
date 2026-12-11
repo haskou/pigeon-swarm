@@ -309,7 +309,7 @@ The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
 section 2.8, decision D-SIG and its conditions 3 to 5).
 
 - `IdentityPqKey` holds the 32-byte FIPS 204 seed ξ, derived from the
-  account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
+  account seed under `pigeon.identity-pq.v2`, in a locked `Secret` block, and
   the public pairing tag: the 33-byte serialized identity public key of the
   same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
   2.8), and its ML-DSA-87 public key, computed once when the key is built:

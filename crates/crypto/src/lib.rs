@@ -96,7 +96,7 @@ mod framing;
 #[cfg(test)]
 mod key_probes;
 mod mailbox_scalar;
-// `crate::secret`: the heap block of every secret type (pigeon-crypto-base, ADR 0004 section 3).
+// `crate::secret`: the locked block of every secret type (pigeon-crypto-base, ADR 0004 section 3).
 use pigeon_crypto_base::secret;
 #[cfg(test)]
 mod test_directory;

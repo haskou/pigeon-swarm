@@ -331,6 +331,7 @@ derive Clone for mailbox_write_key::MailboxWritePublicKey
 derive Clone for mailbox_write_proof::BlobDigest
 derive Clone for mailbox_write_proof::MailboxWriteProof
 derive Clone for mothers::SignatureHalf
+derive Clone for mothers::doubles::UnknownMemory
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -425,6 +426,7 @@ derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
 derive Copy for mothers::SignatureHalf
+derive Copy for mothers::doubles::UnknownMemory
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -526,6 +528,7 @@ derive Debug for mailbox_registration::VerifiedMailboxRegistration
 derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
 derive Debug for mothers::SignatureHalf
+derive Debug for mothers::doubles::UnknownMemory
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -550,6 +553,9 @@ derive Default for identity_records::device_list::observation::intended::ListInt
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
+derive Default for mothers::doubles::MemorySeen
+derive Default for mothers::doubles::MemorySessions
+derive Default for mothers::doubles::UnknownMemory
 derive Eq for account::AccountId
 derive Eq for account::IdentityPqKeyHash
 derive Eq for account::claim::ClaimedPqKeyHash
@@ -642,6 +648,7 @@ derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
 derive Eq for mothers::SignatureHalf
+derive Eq for mothers::doubles::UnknownMemory
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -800,6 +807,7 @@ derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
 derive PartialEq for mothers::SignatureHalf
+derive PartialEq for mothers::doubles::UnknownMemory
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -890,6 +898,10 @@ field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
 field log_forms::Leak.form:Form
 field log_forms::Leak.label:String
+field mothers::doubles::MemorySessions.fail_reads:Cell<bool>
+field mothers::doubles::MemorySessions.fail_writes:bool
+field mothers::doubles::MemorySessions.reads:Cell<usize>
+field mothers::doubles::MemorySessions.rows:HashMap<String,Vec<u8>>
 field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
 field prekey_batch::PrekeyBatchContent.device_id:DeviceId
 field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
@@ -1210,6 +1222,10 @@ fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
 fn mothers::device_auth_public_key()->DeviceAuthPublicKey
+fn mothers::doubles::MemorySeen::asks(&self)->usize
+fn mothers::doubles::MemorySeen::commit(&self,base_key:SeenBaseKey)
+fn mothers::doubles::MemorySeen::is_empty(&self)->bool
+fn mothers::doubles::MemorySessions::plant(&mut self,address:&SessionRecordAddress,bytes:&[u8])
 fn mothers::flipped_byte(bytes:&[u8],index:usize)->Vec<u8>
 fn mothers::flipped_device_list(record:&[u8],half:SignatureHalf)->Vec<u8>
 fn mothers::flipped_identity_doc(record:&[u8],half:SignatureHalf)->Vec<u8>
@@ -1348,8 +1364,11 @@ impl From<IndexKind> for handle::index_key::HandleIndexKind
 impl From<RecordError> for signature_gate::Gated<RecordError>
 impl HeldSessions for session::first_message::Vec<Session>
 impl HeldSessions for session::stored::StoredSessions<'_>
+impl MemoryProbe for mothers::doubles::UnknownMemory
 impl PutSigner for mailbox_write_key::MailboxWriteKey
 impl PutSigner for received_write_key::ReceivedWriteKey
+impl SeenBaseKeys for mothers::doubles::MemorySeen
+impl SessionRecordStore for mothers::doubles::MemorySessions
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for factor::Factor
@@ -1478,6 +1497,7 @@ mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
 mod mothers
+mod mothers::doubles
 mod password
 mod prekey_batch
 mod prekeys
@@ -1608,6 +1628,9 @@ struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest
 struct mailbox_write_proof::MailboxWriteProof
 struct mothers::Account
+struct mothers::doubles::MemorySeen
+struct mothers::doubles::MemorySessions
+struct mothers::doubles::UnknownMemory
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
 struct prekey_batch::SignedPrekeyBatch

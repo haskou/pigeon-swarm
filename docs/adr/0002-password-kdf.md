@@ -91,7 +91,7 @@ The type keeps its storage in a fixed `[u8; 1024]` array filled by a bounded wri
 
 `Password` is the only way a password enters `crates/crypto`. Two constructors share one normalizer: `Password::for_set(&str)` (creating or changing a password) and `Password::for_unlock(&str)` (typing an existing one). Both return `Result<Password, PasswordError>` with the variants `Empty`, `TooLong` and `UnassignedCodePoint`. No `Debug`, `Display`, `Clone`, `Serialize` or `PartialEq`; compile-fail tests ([ADR 0001 section 2.7.2](0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5) invariant 3).
 
-Storage is a `Secret<[u8; 1024]>` (a heap block, zeroed first and wiped on drop) plus `len`. It is filled in place by a bounded writer that refuses a write past 1024 bytes and never grows the block: no `String` and no `Vec`, so nothing is reallocated and no unwiped copy is left. The error type carries no character, position or length of the input. `Password::as_bytes()` is crate-private and used only by the Argon2 wrapper of section 2.4.1.
+Storage is a `Secret<[u8; 1024]>` (a locked block, ADR 0001 section 2.7.1 rule 11, zeroed first and wiped on drop) plus `len`. It is filled in place by a bounded writer that refuses a write past 1024 bytes and never grows the block: no `String` and no `Vec`, so nothing is reallocated and no unwiped copy is left. The error type carries no character, position or length of the input. `Password::as_bytes()` is crate-private and used only by the Argon2 wrapper of section 2.4.1.
 
 | Step | Rule |
 |---|---|

@@ -62,7 +62,7 @@ pub(crate) enum ScalarOpening<'record> {
     ReceivedWriteKey(ReceivedWriteKeyOpening, &'record WrappedReceivedWriteKey),
 }
 
-/// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
+/// A 32-byte private scalar in the locked block of a `Secret`. No `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter.
 pub(crate) struct CurveScalar(CurvePrivateKey);
 

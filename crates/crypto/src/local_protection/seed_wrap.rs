@@ -13,8 +13,6 @@
 //! hedged (ADR 0013 row 29; ADR 0001 `[A27]`). Layout, reasons and the residual
 //! risk: ADR 0001 section 2.7.4, `local_protection/seed_wrap.rs`.
 
-use zeroize::Zeroizing;
-
 use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
@@ -128,9 +126,7 @@ impl SealedSeed {
         root_key: &RootKey,
         account_id: &[u8; ACCOUNT_ID_LEN],
     ) -> Result<Seed, LocalProtectionError> {
-        let plaintext = self.decrypt(root_key, account_id)?;
-        let seed =
-            Seed::from_provisioning(&*plaintext).map_err(|_| LocalProtectionError::Malformed)?;
+        let seed = Seed::open_in_place(|block| self.decrypt_into(root_key, account_id, block))?;
         let derived = seed
             .account_id()
             .map_err(|_| LocalProtectionError::Internal)?;
@@ -141,20 +137,29 @@ impl SealedSeed {
         }
     }
 
-    /// Decrypts the body into a wiped buffer and verifies the tag before the
-    /// buffer is returned. On a bad tag the buffer is dropped, and so wiped,
-    /// here.
-    fn decrypt(
+    /// Decrypts the body straight into `block`, the new seed's locked block,
+    /// and verifies the tag. On a bad tag the block is dropped, and so wiped,
+    /// by its maker.
+    fn decrypt_into(
         &self,
         root_key: &RootKey,
         account_id: &[u8; ACCOUNT_ID_LEN],
-    ) -> Result<Zeroizing<[u8; SEED_LEN]>, LocalProtectionError> {
+        block: &mut [u8; SEED_LEN],
+    ) -> Result<(), LocalProtectionError> {
         let (header, rest) = self.0.split_at(HEADER_LEN);
         let (version, nonce) = (header[0], &header[1..]);
         let sealed: &[u8; SEALED_SEED_LEN] = rest
             .try_into()
             .map_err(|_| LocalProtectionError::Internal)?;
-        open_seed(SeedUse(()), root_key, version, account_id, nonce, sealed)
+        open_seed(
+            SeedUse(()),
+            root_key,
+            version,
+            account_id,
+            nonce,
+            sealed,
+            block,
+        )
     }
 }
 

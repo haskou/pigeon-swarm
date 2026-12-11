@@ -170,9 +170,9 @@ fn same_as_tells_equal_factors_from_different_ones() {
     assert!(!one.same_as(&Factor::from_test_bytes(last_differs)));
 }
 
-/// ADR 0008 section 2.7 rule 5: the factor is a pointer-wide zeroizing heap
+/// ADR 0008 section 2.7 rule 5: the factor is a pointer-wide handle to a locked
 /// block (no stack copy when it moves). The field binding stops compiling if
-/// the field stops being the crate's `Secret` (`Box<Zeroizing<_>>`), so the
+/// the field stops being the crate's `Secret` (`LockedBytes<N>`), so the
 /// marker `impl ZeroizeOnDrop for Factor` cannot outlive the real wipe.
 #[test]
 fn a_factor_is_a_zeroizing_heap_block() {

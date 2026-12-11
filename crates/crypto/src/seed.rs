@@ -27,12 +27,14 @@ pub(crate) const SEED_LEN: usize = 64;
 
 /// The recovery seed: the only root secret of an account.
 ///
-/// Heap storage `Box<Zeroizing<[u8; 64]>>` (ADR 0001 section 2.6); no `Debug`,
+/// Locked storage `Secret<[u8; 64]>` (ADR 0001 section 2.6.1); no `Debug`,
 /// `Display`, `Clone`, `PartialEq` or `Serialize`. The seed is filled in place
 /// from the validated input, so moving a `Seed` moves a pointer.
 ///
 /// Read strictly ([`Seed::from_provisioning`]) or typed ([`Seed::parse_typed`]),
-/// it derives the identity ([`Seed::identity`], [`Seed::identity_pq`]) and the
+/// or opened from the store in place (`Seed::open_in_place`, called by
+/// [`SealedSeed::open`], which decrypts into the new block), it derives the
+/// identity ([`Seed::identity`], [`Seed::identity_pq`]) and the
 /// history key (`Seed::history_key`); its exits are the provisioning
 /// ([`Seed::provision_into`]) and the sealed record of the store
 /// (`Seed::seal_for_store`, reached only through [`SealedSeed::seal`]). Both
@@ -66,6 +68,27 @@ impl Seed {
             Ok::<(), SeedError>(())
         })?;
         Ok(Self(block))
+    }
+
+    /// Opens the sealed seed of the store in place (ADR 0001 section 2.5
+    /// \[A27\]): `open` decrypts straight into the new locked block and checks
+    /// the tag, then the block must hold 64 canonical bytes. Only the handle
+    /// moves; no copy of the seed is returned by value. For `seed_wrap.rs`.
+    ///
+    /// # Errors
+    ///
+    /// The error of `open` (the block is wiped), or
+    /// [`LocalProtectionError::Malformed`] for a plaintext that is not a
+    /// canonical seed.
+    pub(crate) fn open_in_place(
+        open: impl FnOnce(&mut [u8; SEED_LEN]) -> Result<(), LocalProtectionError>,
+    ) -> Result<Self, LocalProtectionError> {
+        let block = SeedBlock::filled(open)?;
+        if block.is_canonical() {
+            Ok(Self(block))
+        } else {
+            Err(LocalProtectionError::Malformed)
+        }
     }
 
     /// Reads a seed that a human typed or pasted (recovery, spec §3.13.1,
@@ -288,7 +311,7 @@ mod tests {
         assert_zeroize_on_drop::<SeedBlock>();
         assert_zeroize_on_drop::<Seed>();
         assert_eq!(SEED_LEN, 64);
-        // One pointer wide: the 64 bytes live on the heap.
+        // One pointer wide: the 64 bytes live in the locked block, not inline.
         assert_eq!(size_of::<Seed>(), size_of::<usize>());
     }
 
@@ -329,6 +352,34 @@ mod tests {
         assert_eq!(
             Seed::from_provisioning(&non_ascii).err(),
             Some(SeedError::InvalidCharacter { index: 63 })
+        );
+    }
+
+    /// The canonical check of the store open, alone: the account check of
+    /// `SealedSeed::open` cannot mask it here. Kills a dropped or inverted
+    /// `is_canonical` guard in `Seed::open_in_place`.
+    #[test]
+    fn the_store_open_refuses_a_plaintext_that_is_not_a_canonical_seed() {
+        let mut upper = *VECTOR_ONE;
+        upper[3] = b'D';
+        for refused in [upper, [0_u8; SEED_LEN]] {
+            let opened = Seed::open_in_place(|block| {
+                block.copy_from_slice(&refused);
+                Ok(())
+            });
+            assert_eq!(opened.err(), Some(LocalProtectionError::Malformed));
+        }
+        // Control: the same filler with canonical bytes opens.
+        let seed = Seed::open_in_place(|block| {
+            block.copy_from_slice(VECTOR_ONE);
+            Ok(())
+        })
+        .expect("canonical plaintext");
+        assert_eq!(seed.0.bytes_for_tests(), VECTOR_ONE);
+        // The error of the opener comes back unchanged.
+        assert_eq!(
+            Seed::open_in_place(|_| Err(LocalProtectionError::WrongPasswordOrFactor)).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
         );
     }
 

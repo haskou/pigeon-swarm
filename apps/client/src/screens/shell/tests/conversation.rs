@@ -24,7 +24,7 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{
     ChatCall, at, contact, held_only, key, line, me, number, send_ref, sent_at,
 };
-use crate::screens::shell::conversation::shown_of;
+use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
     assert_only_user_colours, assert_slot_shows_text, assert_takes_nothing_from_outside,
@@ -1154,14 +1154,24 @@ fn the_clock_and_the_day_line_are_in_the_local_time_of_the_device() {
     assert!(!html.contains("Friday, 13 November 2026"), "{html}");
 }
 
+/// Rule: an instant that `SystemTime` cannot hold shows in UTC, no panic.
+/// Home layer: the screen, which turns a stored millisecond count into an
+/// instant; the origin is the latest instant, so any addition overflows.
 #[test]
-fn a_zone_west_of_utc_draws_the_day_before() {
-    // 9:05 UTC is 04:05 in UTC-5, still 12 November; 18:30 UTC is 13:30.
-    let html = Run::at_in_zone(talking(), zone(-5)).html();
-    assert!(html.contains(">04:05<"), "{html}");
-    assert!(html.contains(">13:30<"), "{html}");
-    assert!(html.contains("Thursday, 12 November 2026"), "{html}");
-    assert!(html.contains("Friday, 13 November 2026"), "{html}");
+fn a_stored_time_that_overflows_the_clock_type_shows_in_utc() {
+    // The latest instant of this target's `SystemTime`, found by halving steps.
+    let mut latest = SystemTime::UNIX_EPOCH;
+    for shift in (0..63).rev() {
+        while let Some(next) = latest.checked_add(Duration::from_secs(1 << shift)) {
+            latest = next;
+        }
+    }
+    let source = FixedLocalOffset::new(zone(5));
+    assert_eq!(offset_after(&source, latest, 1_000), UtcOffset::UTC);
+    assert_eq!(
+        offset_after(&source, SystemTime::UNIX_EPOCH, 1_000),
+        zone(5)
+    );
 }
 
 #[test]

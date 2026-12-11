@@ -140,4 +140,18 @@ mod system_reading {
         assert_eq!(child_offset(zone, Some(JANUARY_UNIX_SECS)), -5 * HOUR);
         assert_eq!(child_offset(zone, Some(JULY_UNIX_SECS)), -4 * HOUR);
     }
+
+    #[test]
+    fn a_time_zone_that_names_no_file_answers_utc_without_a_panic() {
+        assert_eq!(child_offset("/nonexistent/zone", None), 0);
+    }
+
+    #[test]
+    fn a_corrupt_zone_file_answers_utc_without_a_panic() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let junk = dir.path().join("junk-zone");
+        pigeon_test_support::files::write(&junk, b"not a TZif file, only junk bytes")
+            .expect("write the junk zone file");
+        assert_eq!(child_offset(junk.to_str().expect("utf-8 path"), None), 0);
+    }
 }

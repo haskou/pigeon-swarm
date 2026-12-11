@@ -26,9 +26,13 @@ pub(super) fn system_offset_seconds(instant: SystemTime) -> Option<i32> {
     // `getTimezoneOffset` counts minutes west of UTC and is NaN for an invalid date.
     let seconds_east = (-date.get_timezone_offset() * 60.0).round();
     // The bound check keeps the cast exact; a NaN fails it too.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the value is within 18 hours, checked on the line above"
-    )]
-    (seconds_east.abs() <= f64::from(super::MAX_OFFSET_SECONDS)).then_some(seconds_east as i32)
+    if seconds_east.abs() <= f64::from(super::MAX_OFFSET_SECONDS) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the cast runs only after the 18-hour bound check, which a NaN fails"
+        )]
+        Some(seconds_east as i32)
+    } else {
+        None
+    }
 }

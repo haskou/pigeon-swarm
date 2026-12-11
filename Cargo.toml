@@ -97,7 +97,7 @@ clap = { version = "4.6.7", features = ["env"] }
 # 0004 section 4); 0.3.85 is the version already in the lockfile.
 js-sys = "0.3.85"
 # `jiff` gives `pigeon-platform` the local UTC offset of an instant (system time zone rules, no
-# `unsafe`, safe in a multi-threaded process); 0.2.46 is the version in the lockfile.
+# `localtime_r`, safe in a multi-threaded process); 0.2.46 is the version in the lockfile.
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 libp2p = { version = "=0.57.1", default-features = false, features = [
     "tokio", "tcp", "quic", "noise", "yamux", "request-response", "identify",

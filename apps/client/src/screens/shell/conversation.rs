@@ -273,7 +273,20 @@ pub fn shown_of(
 /// The local UTC offset of `offsets` at the instant `time_ms` milliseconds
 /// after 1 January 1970 UTC.
 fn offset_at(offsets: &dyn LocalOffset, time_ms: u64) -> UtcOffset {
-    offsets.offset_at(SystemTime::UNIX_EPOCH + Duration::from_millis(time_ms))
+    offset_after(offsets, SystemTime::UNIX_EPOCH, time_ms)
+}
+
+/// The local UTC offset of `offsets` at `time_ms` milliseconds after `origin`;
+/// UTC when `SystemTime` cannot hold that instant (it is narrower than `u64`
+/// milliseconds on some targets).
+pub(super) fn offset_after(
+    offsets: &dyn LocalOffset,
+    origin: SystemTime,
+    time_ms: u64,
+) -> UtcOffset {
+    origin
+        .checked_add(Duration::from_millis(time_ms))
+        .map_or(UtcOffset::UTC, |at| offsets.offset_at(at))
 }
 
 /// One message, written by `writer` whose colour is `colour`.

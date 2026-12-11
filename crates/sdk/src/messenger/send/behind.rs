@@ -23,8 +23,9 @@ use crate::{
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// A message for a device that has copies queued ahead of it: it is sealed and queued behind
     /// them, by the route of the copy ahead (the mailbox when the copy ahead is a `Put` of this
-    /// network and the device holds the grant of it, else the intro queue), and sent only after
-    /// them, by the same resend as the copies it waits for. Reports where that left the new copy.
+    /// network, the device holds the grant of it and `nodes` name the node of the mailbox, else
+    /// the intro queue), and sent only after them, by the same resend as the copies it waits for.
+    /// Reports where that left the new copy.
     pub(super) async fn queue_behind<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -38,7 +39,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             device,
             route: ahead,
         } = ahead;
-        let by_put = matches!(ahead, Route::Mailbox { network } if network.as_slice() == target.network.as_bytes())
+        let by_put = nodes.mailbox.is_some()
+            && matches!(ahead, Route::Mailbox { network } if network.as_slice() == target.network.as_bytes())
             && self.profile.held_grant(device, target.network)?.is_some();
         let (queue, route_is_put) = if by_put {
             let queue = target.copy(CopyRoute::Mailbox {

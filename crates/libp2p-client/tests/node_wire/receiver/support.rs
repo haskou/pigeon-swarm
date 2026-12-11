@@ -200,16 +200,18 @@ where
 }
 
 /// Alice sent a first message to Bob (through his intro queue, no grant exists
-/// yet) and Bob, who read it, accepted her: Alice holds the grant of Bob's
-/// mailbox, and nothing is left in Bob's queues, Alice's answer to his accept
-/// included.
+/// yet) and Bob, who read it, accepted her: each holds the grant of the other,
+/// and nothing is left in the queues of either, the answers included.
 ///
 /// Bob's accept reached Alice through her intro queue (the grant of her first
 /// message, a stranger's on a `0x01` record, was stripped, spec section 4.5.8),
-/// so Alice answered it with one grant-only `Put` into Bob's mailbox (section
-/// 4.5.5, way 2, third bullet). Bob reads it in one poll: a control message that
-/// gives him Alice's grant and that he answers with nothing (it came from his
-/// mailbox), confirmed so it is no replay after a restart.
+/// so Alice answered it with one grant-only message into Bob's intro queue
+/// (section 4.5.5, way 2, third bullet), never by `Put`, though she holds his
+/// grant (ADR 0021 section 2.16). Bob reads it in one poll: an intro-source
+/// control message that gives him Alice's grant and that he answers once, into
+/// Alice's intro queue and never into her mailbox. Alice reads that answer and
+/// answers nothing (bound B1): the exchange stops. Both reads are confirmed, so
+/// neither is a replay after a restart.
 pub async fn bob_has_granted_alice<'a, 'b, A, B>(alice: &mut Device<'a, A>, bob: &mut Device<'b, B>)
 where
     A: NodeConnector + DirectoryConnector,
@@ -245,9 +247,11 @@ where
         "the grant of Alice's first message was stripped"
     );
     let address = alice.card.node_addresses().next().unwrap().to_owned();
-    let alice_queues = (
-        mailbox_blobs(&address, alice.contact).await.len(),
-        intro_blobs(&address, alice.contact).await.len(),
+    let alice_queues = queue_lengths(&address, alice.contact).await;
+    assert_eq!(
+        queue_lengths(&address, bob.contact).await.0,
+        0,
+        "Alice answered with no Put into Bob's mailbox"
     );
     let answer = bob.inbox.poll().await.unwrap();
     assert!(
@@ -257,13 +261,30 @@ where
     bob.inbox.confirm_delivered().await.unwrap();
     assert_eq!(bob_grants(), 1, "the answer carried Alice's grant");
     assert_eq!(
-        (
-            mailbox_blobs(&address, alice.contact).await.len(),
-            intro_blobs(&address, alice.contact).await.len(),
-        ),
-        alice_queues,
-        "a control message from the own mailbox gets no answer: no Put, no intro"
+        queue_lengths(&address, alice.contact).await,
+        (alice_queues.0, alice_queues.1 + 1),
+        "the intro-source control message gets one answer, into Alice's intro queue: no Put"
     );
+    alice.next_control().await;
+    assert_eq!(
+        queue_lengths(&address, alice.contact).await,
+        alice_queues,
+        "Alice read and confirmed Bob's answer"
+    );
+    assert_eq!(
+        queue_lengths(&address, bob.contact).await,
+        (0, 0),
+        "Alice answered Bob's answer with nothing (B1): no Put, no intro"
+    );
+}
+
+/// How many blobs the mailbox and the intro queue of `contact` at `address`
+/// hold, in that order.
+async fn queue_lengths(address: &str, contact: &Contact) -> (usize, usize) {
+    (
+        mailbox_blobs(address, contact).await.len(),
+        intro_blobs(address, contact).await.len(),
+    )
 }
 
 /// The blobs of the mailbox of `contact` at `address`, read with its mailbox key

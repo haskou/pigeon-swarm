@@ -8,7 +8,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet, mothers};
 use pigeon_proto::directory::RecordKind;
 
-use super::{SEED_B, SEED_C, Scene, run};
+use super::{SEED_B, SEED_C, Scene, intros_to, run};
 
 #[tokio::test]
 async fn a_doc_with_the_right_classical_key_and_a_foreign_pq_key_is_refused_before_anything_is_sent()
@@ -66,8 +66,9 @@ async fn a_correspondent_the_node_does_not_hold_stays_pending_and_the_next_one_i
 
     assert_eq!(report.pending(), 1);
     assert_eq!(report.completed(), 1);
-    assert_eq!(scene.mesh.stored_in(missing.mailbox(1)).len(), 0);
-    assert_eq!(scene.mesh.stored_in(held.mailbox(1)).len(), 1);
+    assert_eq!(intros_to(&scene, missing, 1), 0);
+    assert_eq!(intros_to(&scene, held, 1), 1);
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     let left = scene.profile.pending_fanouts().unwrap().records;
     assert_eq!(left.len(), 1);
     assert_eq!(*left[0].account(), missing.bytes());
@@ -83,10 +84,15 @@ async fn a_device_with_no_carried_grant_gets_no_bundle_fetch_no_intro_and_no_put
 
     let report = run(&scene).await;
 
-    assert_eq!(scene.mesh.stored_in(correspondent.mailbox(1)).len(), 1);
+    assert_eq!(intros_to(&scene, correspondent, 1), 1);
     assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 2), 0);
-    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(2)), 0);
-    assert_eq!(scene.mesh.intro_attempts(), 0);
+    assert_eq!(intros_to(&scene, correspondent, 2), 0);
+    assert_eq!(
+        scene.mesh.intro_attempts(),
+        1,
+        "only the device with a grant"
+    );
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(
         report.completed(),
         1,
@@ -105,8 +111,9 @@ async fn a_device_the_served_list_revokes_gets_nothing() {
 
     let report = run(&scene).await;
 
-    assert_eq!(scene.mesh.stored_in(correspondent.mailbox(1)).len(), 1);
-    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(2)), 0);
+    assert_eq!(intros_to(&scene, correspondent, 1), 1);
+    assert_eq!(intros_to(&scene, correspondent, 2), 0);
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 2), 0);
     assert_eq!(report.completed(), 1);
 }
@@ -122,9 +129,10 @@ async fn a_device_that_is_new_in_the_list_and_has_no_carried_grant_is_skipped() 
 
     let report = run(&scene).await;
 
-    assert_eq!(scene.mesh.stored_in(correspondent.mailbox(1)).len(), 1);
+    assert_eq!(intros_to(&scene, correspondent, 1), 1);
     assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 3), 0);
-    assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(3)), 0);
+    assert_eq!(intros_to(&scene, correspondent, 3), 0);
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(report.completed(), 1);
 }
 
@@ -158,7 +166,8 @@ async fn a_damaged_fan_out_record_stays_pending_and_is_neither_read_nor_changed(
 
     assert_eq!(report.pending(), 1, "the damaged record is pending");
     assert_eq!(report.completed(), 1, "the good record is served");
-    assert_eq!(scene.mesh.stored_in(good.mailbox(1)).len(), 1);
+    assert_eq!(intros_to(&scene, good, 1), 1);
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(
         scene.mesh.asks_about(damaged),
         0,
@@ -189,6 +198,7 @@ async fn a_held_grant_whose_key_does_not_open_sends_nothing_and_leaves_the_recor
     let report = run(&scene).await;
 
     assert_eq!(scene.mesh.put_attempts(correspondent.mailbox(1)), 0);
+    assert_eq!(intros_to(&scene, correspondent, 1), 0);
     assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 1), 0);
     assert_eq!(report.completed(), 0);
     assert_eq!(report.pending(), 1);

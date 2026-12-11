@@ -5,6 +5,7 @@
 //! account and device lists: [`identity`], [`recovery`], [`linking_code`], [`linking`],
 //! [`new_device_draft`], [`revocation`], [`own_devices`], `own_list`, [`own_recheck`],
 //! `device_account`; messages and contacts: [`messenger`], [`contacts`], [`contact_card`],
+//! [`messaging_target`] (ADR 0021 section 2.16),
 //! `registration` (ADR 0021 section 2.3), `peer`; the owned `'static` handle for a binding or a
 //! client, which runs a profile on a thread of its own: [`handle`] (ADR 0028 section 2.9); storage:
 //! [`profile`] (spec section 3.3), `mailbox_vault` (ADR 0021 section 2.1); network: [`port`],
@@ -46,6 +47,7 @@ pub mod identity;
 pub mod linking;
 pub mod linking_code;
 pub(crate) mod mailbox_vault;
+pub mod messaging_target;
 pub mod messenger;
 pub mod new_device_draft;
 pub mod node_roles;
@@ -121,6 +123,7 @@ pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
 };
 pub use linking_code::{LinkingCode, LinkingCodeError};
+pub use messaging_target::{AsMessagingTarget, MessagingTarget, TargetProvenance};
 pub use messenger::{
     DeliveryState, DroppedReason, FailedReason, MessageId, Messenger, OutboxCap, QueuedCopyRef,
     Receiver, ResendReport,

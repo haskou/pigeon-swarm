@@ -7,7 +7,7 @@
 //! a blob that must not get one: a second receiver of the same profile open, a
 //! blob read through the own mailbox by `take_grants_from_mailbox`, a token an
 //! earlier open left behind (what keeps a blob the linking state takes, rule A1,
-//! from being answered), two devices whose `Put`s both fail answering each
+//! from being answered), two devices that both answer by intro answering each
 //! other's grant-only messages, and a delivery every node refuses. Every test
 //! has its control: the same scene with the one difference that makes an answer
 //! due, so a test cannot pass because nothing is ever answered.
@@ -669,7 +669,8 @@ async fn a_token_left_by_a_failed_open_is_never_spent_on_the_next_blob() {
     );
 }
 
-// Two devices whose `Put`s both fail: each grant-only answer is a message from
+// Two devices that answer each other: each grant-only answer goes to the intro
+// queue only (never by `Put`, ADR 0021 section 2.16), so it is a message from
 // the other's intro queue. B1 answers each key once, and the exchange ends.
 
 #[tokio::test]
@@ -698,8 +699,8 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         alice_side.1.counts(),
-        (1, 1),
-        "Alice answers Bob: her Put is DENIED, then one intro"
+        (0, 1),
+        "Alice answers Bob with one intro and no Put, though she holds his grant"
     );
     bob_side
         .0
@@ -719,7 +720,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         bob_side.1.counts(),
-        (1, 1),
+        (0, 1),
         "the control: Bob answers a control message from his intro queue once"
     );
     alice_side
@@ -732,7 +733,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         alice_side.1.counts(),
-        (1, 1),
+        (0, 1),
         "Alice answered Bob's device in this open: she answers nothing, the exchange ends"
     );
     drop(alice_receiver);
@@ -753,7 +754,7 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         alice_side.1.counts(),
-        (2, 2),
+        (0, 2),
         "another open of Alice answers Bob again: a second control for Bob's same key"
     );
     bob_side
@@ -768,8 +769,96 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     assert_eq!(
         bob_side.1.counts(),
-        (1, 1),
+        (0, 1),
         "Bob answers no second control message of the same device, network and version in one open"
+    );
+}
+
+// Across opens B1 is empty again, so the held grant ends the exchange: a control
+// message whose grant this device already holds at that version brought nothing
+// new and gets no answer, in any open. A message with text is still answered.
+
+#[tokio::test]
+async fn a_later_open_does_not_answer_a_leftover_control_whose_grant_it_holds() {
+    let (alice, mut to_alice) = peer(mothers::provisioning_a()).await;
+    let (bob, _to_bob) = peer(mothers::provisioning_b()).await;
+    bob.profile.add_correspondent_crypto(&alice.id()).unwrap();
+    alice.profile.add_correspondent_crypto(&bob.id()).unwrap();
+    let alice_side = (Node::default(), Sends::default());
+    let bob_side = (Node::default(), Sends::default());
+    bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"hello alice")
+        .await;
+    let mut first_open = receiver_of(
+        &alice.profile,
+        &alice_side.0,
+        &alice_side.1,
+        records_of(&bob).await.0,
+    );
+    let opened = first_open.poll().await.unwrap();
+    drop(first_open);
+    assert!(is_message(opened.as_ref()), "Bob's message opens");
+    assert_eq!(
+        alice.profile.received_grants().unwrap().len(),
+        1,
+        "Alice keeps the grant Bob's message carried"
+    );
+    assert_eq!(
+        alice_side.1.counts(),
+        (0, 1),
+        "the control: open 1 of Alice answers Bob's message by his intro queue"
+    );
+    alice_side.0.drop_oldest(BlobSource::IntroQueue);
+    bob_side
+        .0
+        .put(BlobSource::IntroQueue, alice_side.1.last_intro());
+    let mut bob_receiver = receiver_of(
+        &bob.profile,
+        &bob_side.0,
+        &bob_side.1,
+        records_of(&alice).await.0,
+    );
+    let control = bob_receiver.poll().await.unwrap();
+    assert!(
+        matches!(control, Some(InboxOutcome::Control)),
+        "Alice's answer opens as a control message"
+    );
+    assert_eq!(
+        bob_side.1.counts(),
+        (0, 1),
+        "the control: Bob held no grant of Alice, so her answer brought one and he answers it"
+    );
+    alice_side
+        .0
+        .put(BlobSource::IntroQueue, bob_side.1.last_intro());
+    let alice_reopened = alice.other_open();
+    let mut later_open = receiver_of(
+        &alice_reopened,
+        &alice_side.0,
+        &alice_side.1,
+        records_of(&bob).await.0,
+    );
+
+    let leftover = later_open.poll().await.unwrap();
+
+    assert!(
+        matches!(leftover, Some(InboxOutcome::Control)),
+        "Bob's answer opens as a control message in a later open of Alice"
+    );
+    assert_eq!(
+        alice_side.1.counts(),
+        (0, 1),
+        "a later open of Alice holds the grant Bob's control carries at its version: \
+         no answer, the exchange ends across opens"
+    );
+    alice_side.0.drop_oldest(BlobSource::IntroQueue);
+    bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"are you there")
+        .await;
+    let next = later_open.poll().await.unwrap();
+    assert!(is_message(next.as_ref()), "Bob's next message opens");
+    assert_eq!(
+        alice_side.1.counts(),
+        (0, 2),
+        "the control: a message with text from the intro queue is still answered in that open"
     );
 }
 
@@ -786,8 +875,8 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
         bob,
         mut to_bob,
     } = bob_accepted_alice().await;
-    // Alice accepts Bob too: her messages carry her grant, so Bob's answer
-    // tries a `Put` first.
+    // Alice accepts Bob too: her messages carry her grant, and still Bob's
+    // answer never tries a `Put` (ADR 0021 section 2.16).
     alice.profile.add_correspondent_crypto(&bob.id()).unwrap();
     let (node, sends) = (Node::default(), Sends::refusing_everything());
     let (directory, asked) = records_of(&alice).await;
@@ -809,12 +898,12 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
     assert_eq!(
         bob.profile.received_grants().unwrap().len(),
         1,
-        "Bob holds Alice's grant: every answer tries a Put first"
+        "Bob holds Alice's grant, and no answer puts with it"
     );
     assert_eq!(
         tries,
-        [(1, 1), (2, 2), (3, 3), (3, 3)],
-        "one Put and one intro per new intro message while no node stores the answer; \
+        [(0, 1), (0, 2), (0, 3), (0, 3)],
+        "no Put and one intro per new intro message while no node stores the answer; \
          the third is stored, and the fourth message gets no answer"
     );
     assert_eq!(

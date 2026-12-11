@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::Session;
 use crate::{
-    ContactCard, InboxOutcome, NetworkId, Receiver,
+    InboxOutcome, MessagingTarget, NetworkId, Receiver,
     error::{SdkError, TransportError},
     handle::{
         command::Reply,
@@ -26,19 +26,19 @@ impl<C> Session<'_, '_, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    /// Seals `text` for the account of the card. The plaintext is read in place, never copied.
+    /// Seals `text` for the account of the target. The plaintext is read in place, never copied.
     pub(super) async fn send(
         &mut self,
         mode: Care,
         receiver: Slot<ReceiverId>,
-        card: Slot<ContactCard>,
+        target: Slot<MessagingTarget>,
         network: Slot<NetworkId>,
         text: Slot<OutgoingText>,
         mut reply: Reply<SendReport>,
     ) {
-        let (messenger, card, network, text) = (
+        let (messenger, target, network, text) = (
             self.messenger,
-            card.into_inner(),
+            target.into_inner(),
             network.into_inner(),
             text.into_inner(),
         );
@@ -51,7 +51,7 @@ where
             .drive(
                 mode,
                 &mut reply,
-                messenger.send(inbox, &card, &network, text.as_bytes()),
+                messenger.send(inbox, &target, &network, text.as_bytes()),
             )
             .await;
         reply.conclude(driven);
@@ -61,18 +61,19 @@ where
         &mut self,
         mode: Care,
         receiver: Slot<ReceiverId>,
-        card: Slot<ContactCard>,
+        target: Slot<MessagingTarget>,
         network: Slot<NetworkId>,
         mut reply: Reply<SendReport>,
     ) {
-        let (messenger, card, network) = (self.messenger, card.into_inner(), network.into_inner());
+        let (messenger, target, network) =
+            (self.messenger, target.into_inner(), network.into_inner());
         let inbox = match self.receivers.get_mut(receiver.into_inner()) {
             Ok(inbox) => inbox,
             Err(error) => return reply.send(Err(error)),
         };
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.accept(inbox, &card, &network))
+            .drive(mode, &mut reply, messenger.accept(inbox, &target, &network))
             .await;
         reply.conclude(driven);
     }

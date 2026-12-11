@@ -27,14 +27,14 @@ use crate::{
 };
 
 /// A clock a test moves forward: the wait of an address is read from it.
-struct StepClock(Mutex<SystemTime>);
+pub(super) struct StepClock(Mutex<SystemTime>);
 
 impl StepClock {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self(Mutex::new(TestClock.now())))
     }
 
-    fn pass(&self, time: Duration) {
+    pub(super) fn pass(&self, time: Duration) {
         *self.0.lock().unwrap() += time;
     }
 }

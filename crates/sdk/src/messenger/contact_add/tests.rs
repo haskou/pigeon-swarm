@@ -185,7 +185,10 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
         let card = claimed.card(&[&node]);
 
         let added = messenger.add_contact(&card).await.err();
-        let confirmed = messenger.confirm_senders_crypto(&card).await.err();
+        let confirmed = messenger
+            .confirm_senders_crypto(&crate::MessagingTarget::from(&card))
+            .await
+            .err();
 
         for refused in [added, confirmed] {
             assert!(

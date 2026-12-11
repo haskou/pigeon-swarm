@@ -331,6 +331,9 @@ async fn bob_between_two_messages(address: &str) -> (Device, Device, Arc<Hold>) 
         .await
         .unwrap();
     alice.next_control().await;
+    // Alice answered the accept into Bob's intro queue, never by `Put` (ADR 0021 section 2.16):
+    // Bob reads that control message first, so only the two messages are left in his mailbox.
+    bob.next_control().await;
     alice.send(&bob.card, b"second").await;
     alice.send(&bob.card, b"third").await;
     assert_eq!(bob.next_message().await, b"second");

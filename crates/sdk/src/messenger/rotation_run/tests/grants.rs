@@ -17,7 +17,7 @@ use pigeon_proto::directory::RecordKind;
 use super::{
     AFTER_EVERY_DEADLINE, SEED_B, SEED_C,
     mesh::Ask,
-    outcomes,
+    outcomes, outcomes_of,
     scene::{Correspondent, Scene},
 };
 use crate::messenger::RoundOutcome;
@@ -180,11 +180,9 @@ async fn a_correspondent_whose_identity_doc_does_not_list_the_network_gets_no_me
 async fn the_grant_in_a_message_is_the_new_write_key_of_the_accepted_registration() {
     let scene = due_scene(&[(SEED_B, 1)]);
 
-    let run = scene.run().await;
+    scene.run_delivering().await.unwrap();
 
-    let messages = run.queue.take_all();
-    assert_eq!(messages.len(), 1);
-    let mut outcome = opened_by(&scene, 0, &messages[0].blob);
+    let mut outcome = opened_by(&scene, 0, &scene.delivered_to(0));
     assert!(outcome.is_control(), "a grant-only message has no text");
     let grant = outcome
         .take_write_grant()
@@ -203,16 +201,14 @@ async fn the_grant_in_a_message_is_the_new_write_key_of_the_accepted_registratio
 async fn a_grant_only_message_opens_on_a_post_quantum_session_that_meets_the_floor() {
     let scene = due_scene(&[(SEED_B, 1)]);
 
-    let run = scene.run().await;
+    scene.run_delivering().await.unwrap();
 
     // The floor is held by the session stores of both parties: every record
     // they keep must meet it (`crates/crypto/src/session/floor.rs`, `meets()` at
     // `store_session`). A message that opens as a bound control message was
     // sealed on a record the sender's store kept and was opened on a record the
     // receiver's store kept, so both met the floor: PQXDH and SPQR.
-    let messages = run.queue.take_all();
-    assert_eq!(messages.len(), 1);
-    let outcome = opened_by(&scene, 0, &messages[0].blob);
+    let outcome = opened_by(&scene, 0, &scene.delivered_to(0));
     assert!(outcome.is_control());
     assert_eq!(
         outcome.provenance(),
@@ -231,9 +227,9 @@ async fn a_second_round_registers_the_next_version_with_a_new_key_and_its_grant_
     // round while the registration of the first one is still the stored one.
     scene.revoke_a_sibling();
     scene.advance(AFTER_EVERY_DEADLINE);
-    let run = scene.run().await;
+    let report = scene.run_delivering().await;
 
-    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+    assert_eq!(outcomes_of(&report), vec![RoundOutcome::Completed]);
     assert_eq!(scene.mesh.registered_versions(), vec![2, 3]);
     let second = scene.accepted_registration();
     assert_eq!(second.version(), 3);
@@ -242,9 +238,7 @@ async fn a_second_round_registers_the_next_version_with_a_new_key_and_its_grant_
         first.write_public_key(),
         "the second round makes a new write key of its own"
     );
-    let messages = run.queue.take_all();
-    assert_eq!(messages.len(), 1);
-    let mut outcome = opened_by(&scene, 0, &messages[0].blob);
+    let mut outcome = opened_by(&scene, 0, &scene.delivered_to(0));
     let grant = outcome
         .take_write_grant()
         .expect("the message carries a grant");
@@ -283,10 +277,14 @@ async fn a_device_that_cannot_be_sealed_for_is_skipped_and_the_round_completes()
         .mesh
         .serve_a_bundle_below_the_floor(*b.id().as_bytes(), 2);
 
-    let run = scene.run().await;
+    let report = scene.run_delivering().await;
 
-    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
-    assert_eq!(run.queue.recipients(), pairs(&[(b, 1)]));
+    assert_eq!(outcomes_of(&report), vec![RoundOutcome::Completed]);
+    assert_eq!(
+        scene.mesh.intro_recipients(),
+        vec![(*b.id().as_bytes(), 1)],
+        "device 2 was passed over at sealing, device 1 got its message"
+    );
 }
 
 #[tokio::test]

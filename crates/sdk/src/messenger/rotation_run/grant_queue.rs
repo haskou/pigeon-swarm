@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The port where the rotation queues its grant-only messages ([`GrantQueue`], with the sealed
-//! [`RotationGrantMessage`]) and its product implementation. There is no outbox (spec section
+//! The port where the rotation queues its grant-only messages ([`GrantQueue`], with the
+//! [`RotationGrantMessage`], which names a device and carries no blob) and its product implementation. There is no outbox (spec section
 //! 3.11.4, R4), so the queue delivers each grant-only message of a round at once, on the one
-//! per-device route of a send (`Messenger::deliver_sealed_grant`, `send/routes.rs`): a `Put` with
-//! the grant held for the device, else the intro queue, on class N connections to the class N node
-//! of the roles, never the class U one (spec section 4.5.7; ADR 0021 sections 2.5, 2.7 and 2.13).
-//! Every `Put` and intro send takes its own `SendPermit` (row D16).
+//! per-device intro route of a send (`Messenger::deliver_grant_by_intro`, `send/routes.rs`): the intro
+//! queue of the device, on class N connections to the class N node of the roles, never the class U
+//! one (spec section 4.5.7; ADR 0021 sections 2.5, 2.7 and 2.13). Never a `Put`: the grant held for
+//! the device names no node, and no card the correspondent issued names the node of its mailbox,
+//! so a `Put` at the class N node would show it the mailbox id beside the account whose list it
+//! just served (ADR 0021 section 2.16). Every intro send takes its own `SendPermit` (row D16).
 //!
 //! The round completes only when its messages are delivered (all or none): a node that does not
 //! answer with a refusal (`crate::error::is_refusal`; an intro route on which no node answered is
-//! such a failure) leaves it pending, and the next run seals and sends again (a receiver that gets
+//! such a failure) leaves it pending, and the next run collects and sends again (a receiver that gets
 //! one message twice keeps one grant). A device whose delivery a node refuses, or that no longer is
 //! the active holder of its id, is passed over: it heals by the intro path of its account (row W8).
 //! Nothing here logs an account, a device, a grant or a blob.
@@ -20,7 +22,6 @@ use pigeon_crypto::account::AccountId;
 
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
-    contact_card::CardNodes,
     error::{SdkError, is_refusal},
     identifiers::{DeviceId, NetworkId},
     messenger::{Delivery, Messenger},
@@ -28,13 +29,12 @@ use crate::{
     port::{DirectoryConnector, NodeConnector},
 };
 
-/// One sealed grant-only message of a round, for one device of a correspondent
+/// One grant-only message of a round, for one device of a correspondent
 /// account: the grant of the new write key of the mailbox in `network`.
 pub struct RotationGrantMessage {
     pub(super) peer: AccountId,
     pub(super) device_id: DeviceId,
     pub(super) network: NetworkId,
-    pub(super) blob: Vec<u8>,
 }
 
 impl RotationGrantMessage {
@@ -50,7 +50,7 @@ impl RotationGrantMessage {
         SdkAccountId::from_crypto(self.peer)
     }
 
-    /// The device of that account the message is sealed for.
+    /// The device of that account the message is for.
     #[must_use]
     pub const fn device_id(&self) -> DeviceId {
         self.device_id
@@ -60,12 +60,6 @@ impl RotationGrantMessage {
     #[must_use]
     pub const fn network(&self) -> &NetworkId {
         &self.network
-    }
-
-    /// The sealed, padded blob.
-    #[must_use]
-    pub fn blob(&self) -> &[u8] {
-        &self.blob
     }
 }
 
@@ -115,17 +109,16 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
 
     /// Delivers every message, and stops at the first one no node answered for.
     async fn deliver_all(&self, messages: &[RotationGrantMessage]) -> Result<(), SdkError> {
-        let addresses = [self.named_node.as_str()];
-        let nodes = CardNodes::of(&addresses)?;
+        // No node of a correspondent's mailbox is proven here: the intro queue only.
+        let intro = [self.named_node.as_str()];
         for message in messages {
             let delivery = self
                 .messenger
-                .deliver_sealed_grant(
-                    &nodes,
+                .deliver_grant_by_intro(
+                    &intro,
                     message.peer_crypto(),
                     message.device_id().to_crypto(),
                     message.network().as_proto(),
-                    message.blob().to_vec(),
                 )
                 .await;
             match delivery {

@@ -9,7 +9,7 @@
 //! 1. the new write key (W5): version + 1 and the link of the round, in one transaction;
 //! 2. the registration (W5) on a class U connection of its own to `roles.own()`;
 //! 3. the grant-only messages (W8, W10) on a class N connection to `roles.named()`, never the class
-//!    U one;
+//!    U one, into the intro queue of each device and never by `Put` (ADR 0021 section 2.16);
 //! 4. the queue ([`GrantQueue`]), all or none; 5. the siblings (W9); 6. the completion. A removed
 //!    device runs nothing (W11, D16): the run refuses before any node is asked, and every send
 //!    takes its own permit. No log line or error carries an account, a device, a grant or a blob.
@@ -50,7 +50,7 @@ pub enum PendingStep {
     /// No node accepted version + 1.
     Registration,
     /// A node accepted version + 1, but the grant-only messages are not all
-    /// sealed and queued.
+    /// delivered.
     GrantMessages,
 }
 
@@ -93,7 +93,7 @@ impl RoundReport {
     /// round because a record the profile keeps of them (the contact or the
     /// correspondent record) could not be read: each is passed over and
     /// counted, and never holds the round. 0 for a round that ended before its
-    /// messages were sealed.
+    /// messages were collected.
     #[must_use]
     pub const fn unreadable_contacts(&self) -> usize {
         self.unreadable_contacts
@@ -193,18 +193,21 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 REGISTRATION_PENDING,
             ));
         };
-        let Some(sealed) = self.seal_grants(roles.named(), network.as_proto()).await? else {
+        let Some(collected) = self
+            .collect_grants(roles.named(), network.as_proto())
+            .await?
+        else {
             return Ok(self.awaiting_the_messages(&round, 0));
         };
         let report = |outcome| RoundReport {
             network: network.clone(),
             outcome,
-            unreadable_contacts: sealed.unreadable_contacts,
+            unreadable_contacts: collected.unreadable_contacts,
         };
-        match queue.queue(&sealed.messages).await {
+        match queue.queue(&collected.messages).await {
             Ok(()) => {}
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
-            Err(_) => return Ok(self.awaiting_the_messages(&round, sealed.unreadable_contacts)),
+            Err(_) => return Ok(self.awaiting_the_messages(&round, collected.unreadable_contacts)),
         }
         let grant = mailbox.write_grant();
         // Row W9: the siblings get what reaches them in this run, and the round
@@ -277,8 +280,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         }
     }
 
-    /// The report of a round whose grant-only messages are not all sealed and
-    /// queued: the round is passed over until the next open (row W8).
+    /// The report of a round whose grant-only messages are not all collected and
+    /// delivered: the round is passed over until the next open (row W8).
     fn awaiting_the_messages(&self, round: &DueRound, unreadable_contacts: usize) -> RoundReport {
         self.rotation.park(round, PendingStep::GrantMessages);
         RoundReport {
@@ -291,7 +294,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 
 impl RoundReport {
     /// The report of a round of the mailbox in `network` that ended with
-    /// `outcome` before its messages were sealed.
+    /// `outcome` before its messages were collected.
     fn before_the_messages(network: &NetworkId, outcome: RoundOutcome) -> Self {
         Self {
             network: network.clone(),

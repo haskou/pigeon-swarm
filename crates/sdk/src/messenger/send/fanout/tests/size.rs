@@ -14,9 +14,19 @@ async fn a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket() 
 
     let report = run(&scene).await;
 
-    let stored = scene.mesh.stored_in(scene.correspondents[0].mailbox(1));
+    let correspondent = &scene.correspondents[0];
+    let stored = scene.mesh.stored_intros();
     assert_eq!(stored.len(), 1);
-    assert!(in_16_kib_bucket(&stored[0]), "{} bytes", stored[0].len());
+    assert_eq!(
+        (stored[0].account, stored[0].device_id),
+        (correspondent.bytes(), 1)
+    );
+    assert!(
+        in_16_kib_bucket(&stored[0].blob),
+        "{} bytes",
+        stored[0].blob.len()
+    );
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(report.completed(), 1);
 }
 
@@ -27,13 +37,15 @@ async fn records_that_need_the_64_kib_bucket_are_sent_and_the_run_completes() {
 
     let report = run(&scene).await;
 
+    let correspondent = &scene.correspondents[0];
     for device_id in [1, 2] {
         let stored = scene
             .mesh
-            .stored_in(scene.correspondents[0].mailbox(device_id));
-        assert_eq!(stored.len(), 1, "device {device_id} was sent to");
-        assert!(in_64_kib_bucket(&stored[0]), "{} bytes", stored[0].len());
+            .intro_blob_for(correspondent.bytes(), device_id)
+            .unwrap_or_else(|| panic!("device {device_id} was sent to"));
+        assert!(in_64_kib_bucket(&stored), "{} bytes", stored.len());
     }
+    assert_eq!(scene.mesh.all_put_attempts(), 0);
     assert_eq!(report.sent(), 2);
     assert_eq!(report.completed(), 1);
     assert_eq!(report.pending(), 0);

@@ -39,6 +39,7 @@
 | 2.12 | wire | 2.12.1 |
 | 2.13 | two-connection rule | 2.13.1 |
 | 2.14 | cost per write | 2.14.1 (byte cap, commit time), 2.14.2 (defaults sized for a 2 GiB host); cost analysis and measurements stay here |
+| 2.16 | where a `Put` goes | 2.16.1 |
 
 ## 1. Context
 
@@ -503,7 +504,8 @@ refused). It travels in two ways:
    - when this device learns that a correspondent is accepted (the user accepted here, or the linking provisioning
      or, from Phase 2, an own-device sync record says so), to every active device of that correspondent's verified
      `DeviceList` that holds no grant of the current version from this device. A newly linked device does this once
-     for its own mailbox, by a normal `Put` into each correspondent's mailbox with the grants it received at linking;
+     for its own mailbox, through each correspondent device's intro queue (section 2.16: a carried grant names no
+     node, so it is never `Put`); the grants it received at linking only decide which devices it sends to;
    - in answer to a message from an accepted correspondent's device that arrived through the intro queue (the
      correspondent had no valid grant, section 2.7.1, "A contact that lost its grant").
 
@@ -538,10 +540,10 @@ holder of its id in the held own list and not revoked in the observed set. A bou
 comes from the held own list, never from the list the message attached. No own-device record is ever promoted; an
 own-device send on a record that is not `0x02` starts a new state from the sibling's verified bundle. Joining a
 device therefore costs its correspondents no intro write and no grant-only message.
-It costs the new device one grant-only message by `Put` per correspondent device (for its own mailbox) and the sessions
-it needs anyway to send. The new device sends them at once after activation; a node refusal or an unreachable
-correspondent leaves the rest pending in the fan-out records of the activation (§3.8.10), resumed at the next open; a
-DENIED carried grant falls to the intro path (section 2.7.1). No pace value applies.
+It costs the new device one grant-only message through the intro queue per correspondent device (for its own mailbox)
+and the sessions it needs anyway to send; it never `Put`s with a carried grant (section 2.16). The new device sends them
+at once after activation; a node refusal or an unreachable correspondent leaves the rest pending in the fan-out records
+of the activation (§3.8.10), resumed at the next open. No pace value applies.
 
 **Rules for sending and accepting a grant.**
 
@@ -1343,10 +1345,11 @@ node-side refusal of a revoked device's reads** (section 5, 15).
   connection links the two (2.13: never on one connection, and on different nodes when two are reachable, Q3); only
   timing could, because a node that holds both, or an observer of both, sees a registration of version + 1 right after a
   revocation. The random delay, or the next app open, spreads the registration away from the `DeviceList`. **It hides
-  only that pairing.** The grant-only messages are class N `Put`s whose v1 envelope header names the sender's account
-  and device in clear, and they go out as soon as the node accepted version + 1, so a node that holds the registration
-  of mailbox M and sees the burst of those `Put`s (or observers that compare them) pairs M with the account and the
-  device by timing, whatever the delay: the delay moves both. Class N grant traffic also shares its class, and so may
+  only that pairing.** The grant-only messages are class N intro writes (section 2.16: the held grant names no node, so
+  they are never `Put`) whose v1 envelope header names the sender's account and device in clear, and they go out as soon
+  as the node accepted version + 1, so a node that holds the registration of mailbox M and sees the burst of those intro
+  writes (or observers that compare them) pairs M with the account and the device by timing, whatever the delay: the
+  delay moves both. Class N grant traffic also shares its class, and so may
   share nodes and the address, with the `DeviceList` traffic. Blocking a contact has the same property. It is a
   residual (item 5 below), **accepted on 2026-10-30 (Q14)** until the adapted sealed sender is built in milestone M2.8; this ADR adds no mechanism and no
   value to decouple the timing. The residual also holds for a network with one reachable node and for nodes that
@@ -1448,11 +1451,12 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
 
 **Cost of a rotation**: one registration write per mailbox of the rotating device, submitted to its class U nodes
 (replication does the rest), plus one grant-only message per device of every accepted correspondent: 4 KiB on a two-way session, and at least 16 KiB when it starts a session, because it then carries the sender records (§3.11.1: 12 263 bytes of frame without its payload and 1 044 bytes of payload room in the 16 KiB bucket, for a grant of at most 329 bytes; a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 27 device entries on). The registration record names
-nothing, but each grant-only message is a `Put` with the clear v1 sender header (account and device), sent at about the
-time of the registration (section 2.6, residual 5). An own-device revoke costs this once per remaining device and network, however many revocations were pending.
+nothing, but each grant-only message is an intro write (section 2.16) with the clear v1 sender header (account and
+device), sent at about the time of the registration (section 2.6, residual 5). The run only names the device; the intro
+route seals the message once, at the intro size (section 2.7.1): one ratchet step per device and round, and none for a device that cannot be sealed for. An own-device revoke costs this once per remaining device and network, however many revocations were pending.
 
 **In flight.** A grantee that writes with the old key after a rotation gets `DENIED`, keeps the message in its outbox,
-reads its own mailbox (where the grant-only message arrives) and retries; if no new grant arrives by its next read, it
+reads its own mailbox and its intro queue (where the grant-only message arrives, section 2.16) and retries; if no new grant arrives by its next read, it
 sends the message through the intro path (section 2.7.1), which the owner answers with a grant (for an accepted correspondent; for a
 sibling, through the intro queues, section 2.6.1). There is no grace period (reason: section 2.6).
 
@@ -1569,7 +1573,7 @@ both as sent.
 | Sent, awaiting | Failed(Unacknowledged) or Failed(Unanswered) | the re-sealed round got no acknowledgement within the wait too, or the queued room was full at the commit of the new seal. Unanswered only when the sender holds no received write grant of any device of the account in any network; a read that fails leaves the copy awaiting |
 | Sent, awaiting | Dropped(Revoked, AccountSealed, DeviceNotActive, ContactGone, HistoryGone) | the triggers of the Queued rows below, applied to the s records of the same range, the deletion of the contact (ContactGone, in the transaction of the delete: the s record goes and the t record `0x04 0x04` is written) and the deletion of the conversation (HistoryGone) |
 | Queued | Failed(Expired) | the age limit, or an enqueue time beyond now plus the max delay; checked for every copy of the account at the start of every resend, before any node is asked, under every address |
-| Queued | Failed(Unreachable) | an intro copy whose bound custodian refused for good (custody ended, ticket spent); never re-sealed for another custodian |
+| Queued | Failed(Unreachable) | an intro copy whose bound custodian refused for good (custody ended, ticket spent); never re-sealed for another custodian; or a control `Put` copy that no node can take, because the target of the send or resend names no node of the mailbox (section 2.16.1, item 3) |
 | Queued | Queued (next route) | the route of the send moved on (a `Put` copy the node refused with `DENIED` after the recovery, replaced by the intro copy; an intro copy replaced by the copy of the next intro node): the copy of the next route keeps the message id, the attempt, the history index and the enqueue time and replaces the old q row in the transaction that stores its session row, so the message keeps one live copy and no state ends. When that transaction fails, the old copy stays live |
 | Queued | Dropped(Revoked) | the revocation of the key is learned, in the transaction that deletes its session rows (2.6.1; own devices in the own-list path) |
 | Queued | Dropped(DeviceNotActive) | the active holder of the device id is not this address, or the id has no holder |
@@ -1587,8 +1591,8 @@ crash after the node took a copy and before the Sent commit sends it once more; 
 **Drain rules** (`crates/sdk/src/messenger/send/outbox.rs`).
 1. Copies of one address go lowest sequence first, and a later copy is not sent while an earlier one of the address is queued,
    because a `SignalMessage` that reaches the receiver before the `PreKeySignalMessage` is a permanent drop. A new send behind any
-   queued copy of the address queues too (behind a `Put` copy of another network it is an intro copy), and reports the real reason of
-   the state it meets.
+   queued copy of the address queues too (behind a `Put` copy of another network, or when the target names no mailbox node (section 2.16),
+   it is an intro copy), and reports the real reason of the state it meets.
 2. The backoff is per address and in memory. At every open every address with queued copies is due, so a reopen after a kill sends
    the copy once.
 3. A drain send is a send: rule R4 of ADR 0011 applies. The first send per address after each open runs the R3 fetch, so a
@@ -1600,7 +1604,8 @@ crash after the node took a copy and before the Sent commit sends it once more; 
 5. The send gate runs again before each send: a contact with a marked identity change keeps its copies queued until it is resolved
    or they expire.
 6. A route-`0x02` copy goes only to the custodian named in its row and is never sealed for another custodian by the drain: when the route of a send moves on, the next route seals a new copy that takes the place of the old one under the same id, in the transaction that stores it, never before. (The re-seal below is the one move to another custodian.) A route-`0x01` copy goes only through the network named in its
-   row: a resend over another network leaves it queued and sends nothing.
+   row: a resend over another network leaves it queued and sends nothing. A route-`0x01` copy goes only to the first node of a card the
+   recipient issued: a resend to a target that names no mailbox node (section 2.16) leaves it queued and sends nothing.
 7. Retries go through the serial transport; no parallel burst.
 8. The pending rows are settled before the queued copies of their address are sent ("Pending" below).
 
@@ -1650,7 +1655,8 @@ class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 
   jittered first delay of the values above (`UniformUse::OutboxRetryJitter`, ADR 0013 row 36), so the moment a text is read is
   not the moment of the `Put`. A later copy to the same device (a reply, a grant-only answer) goes behind it in the queue of
   that device, so a held acknowledgement goes at once ahead of it: the sender learns only that the text was opened before
-  that send, which the send itself already shows. It is queued only while the queued copies are fewer than half the total
+  that send, which the send itself already shows. (Under a target this device made of a held contact no node of that
+  mailbox is proven, so the acknowledgement ends instead of holding the copies behind it: section 2.16.1, item 3.) It is queued only while the queued copies are fewer than half the total
   cap (the values above); otherwise it is owed, never dropped: the id is stored in the owed form and settles later
   ("Seen message ids (receiver)", below).
 - A copy of a text whose id the receiver showed before (a re-seal, or the original arriving after it) is not shown. When it comes
@@ -2159,7 +2165,8 @@ A change of these values for the broadcast needs a new decision; the options and
 
 Residual: the step-3 reply. The provisioning carries the existing device's write grant and every grant the account received
 (2.5, "Received grants are account-wide"; section 2.7.1), so the new device writes its answers of linking step 3 to the
-existing device's mailbox, as an own device, and writes to every correspondent with a normal `Put`. The node that stores the
+existing device's mailbox, as an own device, and writes to every correspondent with a normal `Put` once it holds a card
+that correspondent issued, through the intro queue until then (section 2.16.1). The node that stores the
 existing device's mailbox learns from the clear header that the temporary identity wrote there, when, and from which address
 (ADR 0025 section 9.9; ADR 0025 §2.8.4 keeps this path for the one step-3 reply). The header names the temporary identity, not the
 account, so this is not the link that ADR 0025 rejected as C3 (a write into the new device's mailbox).
@@ -2360,9 +2367,10 @@ own-device grant batch, which the device accepts or drops by the rules of §3.8.
 **A contact that lost its grant.** A correspondent's device with no valid grant (never received one, or `DENIED`
 after a rotation and no new grant by its next read) sends through the intro queue with a ticket, padded as above. The
 owner device answers a message that passes decrypt-then-bind from an accepted correspondent's device with a grant-only
-message (section 2.5.1). A blocked contact gets no answer. The owner device answers at most once per sender device, network and own registration version in one profile open, in memory only, and marks that answer only once a node stored its blob, so two devices whose grants both fail cannot answer each other forever and a delivery no node took is answered again at the next intro message (bound B1).
+message (section 2.5.1), sent through that device's intro queue at the node the message came through and never `Put`,
+even when the owner holds a grant for that device (section 2.16: the grant names no node). A blocked contact gets no answer. The owner device answers at most once per sender device, network and own registration version in one profile open, in memory only, and marks that answer only once a node stored its blob, so a delivery no node took is answered again at the next intro message (bound B1). Every answer is itself an intro message (section 2.16), so the answer of one device is a message from the other's intro queue: within one open B1 ends that exchange. Across opens it ends at the answer token: a grant-only control message whose grant the owner already holds at that registration version or a higher one brought nothing new and gets no answer (`IntroAnswer::minted`, read from the public header of the held grant before the gate stores the new one), so each device answers a given version of the other device's grant at most once. A message with text, and a control message whose grant the owner does not hold yet or holds at a lower version, are answered: that is the heal of a lost or stale grant. Only two devices that each refuse the other's grant (so neither is ever stored) still answer each other once per open each, as before 2.16.
 
-**Linking a device (flow F06).** The temporary bundle's publication also opens a **temporary intro queue** at the node of the QR (§3.8.5), keyed by the same rule from the temporary id and device id and bound to the device authentication key that the temporary bundle carries (in place of a `DeviceList` join). The node accepts the temporary bundle, and with it the binding, only under the identity key whose hash is the temporary id, so nobody can open or bind a temporary queue for a temporary id whose key it does not hold. The queue lives as long as the temporary bundle (§3.8.12, LV1) and is deleted with it; its blobs draw on the linking reserve only, with the per-queue caps. After scan, check, confirm and the password or presence gate the existing device takes a ticket with `ReserveIntro` under the same limiter and purpose rules and puts the provisioning (§3.8.7) with `PutIntro`; the node address and the temporary id are public in the code and nothing secret is added. The provisioning carries the existing device's write grant and every grant the account received (section 2.5.1, "Received grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's mailbox as an own device and writes to every correspondent with a normal `Put`. The new device reads the temporary queue with `ReadIntro`, proven by the temporary bundle's device key, and accepts only a provisioning that passes the linking checks (§3.2). The publication limits (per requester prefix, live bundles per prefix and per node) are in §3.8.5 and §3.8.12. The earmark of the reserve is counted from two in-memory totals (the stored bytes of the reserve and the unused part of the earmarks, kept as one running sum), so it adds no walk over the queues and no store read to a `PutIntro` into a temporary queue; a publish that the reserve cannot hold is refused with the same one in-memory lookup as the global cap, before any signature (§3.8.5).
+**Linking a device (flow F06).** The temporary bundle's publication also opens a **temporary intro queue** at the node of the QR (§3.8.5), keyed by the same rule from the temporary id and device id and bound to the device authentication key that the temporary bundle carries (in place of a `DeviceList` join). The node accepts the temporary bundle, and with it the binding, only under the identity key whose hash is the temporary id, so nobody can open or bind a temporary queue for a temporary id whose key it does not hold. The queue lives as long as the temporary bundle (§3.8.12, LV1) and is deleted with it; its blobs draw on the linking reserve only, with the per-queue caps. After scan, check, confirm and the password or presence gate the existing device takes a ticket with `ReserveIntro` under the same limiter and purpose rules and puts the provisioning (§3.8.7) with `PutIntro`; the node address and the temporary id are public in the code and nothing secret is added. The provisioning carries the existing device's write grant and every grant the account received (section 2.5.1, "Received grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's mailbox as an own device and writes to every correspondent with a normal `Put` once it holds a card that correspondent issued (section 2.16), through the intro queue until then. The new device reads the temporary queue with `ReadIntro`, proven by the temporary bundle's device key, and accepts only a provisioning that passes the linking checks (§3.2). The publication limits (per requester prefix, live bundles per prefix and per node) are in §3.8.5 and §3.8.12. The earmark of the reserve is counted from two in-memory totals (the stored bytes of the reserve and the unused part of the earmarks, kept as one running sum), so it adds no walk over the queues and no store read to a `PutIntro` into a temporary queue; a publish that the reserve cannot hold is refused with the same one in-memory lookup as the global cap, before any signature (§3.8.5).
 
 ### 2.8 Replay window and confirm floor
 
@@ -3136,14 +3144,17 @@ account (`resolve_claimed_account`): the two keys of the `IdentityDoc` that the 
 must name it; a node that connects and then fails does not end the send, and a node that serves another account's
 document gets nothing sent. The recipient becomes an accepted correspondent before anything is sealed (the inline
 grant of a first send goes only to one). A grant of a revoked earlier holder of the same device id is never found: the
-lookup is by the key of the active holder. A held grant is written with `Put` on a class N connection to the first
-node, signed with the write key of the grant. Only `DENIED`, the one answer of a node for a stale grant or a mailbox
-it does not hold (section 2.3), starts the recovery: one read of the own mailbox through the receiver given to the
-send (linking state first, cursor kept, the intake of section 2.5 stores a grant the contact wrote there after it
-rotated), then one more `Put` if the grant held for the device changed, then the intro queue. That recovery is one
-function (`answers.rs`, `Messenger::put_with_recovery`) that the route, the resend of a `Put` copy and the fan-out all
-call; the fan-out and the rotation have no receiver, so for them a `DENIED` is the outcome at once and the intro queue
-follows. The answer of an intro queue is read in one place too (`IntroQueueAnswer`): `BlobSizeRefused`, `TicketRefused`,
+lookup is by the key of the active holder. A send names its recipient with a `MessagingTarget`: a card the recipient
+issued, or the target this device made of a contact it holds (section 2.16); a `ContactCard` passed to the send family
+stands for the first kind. Only for the first kind is a held grant written with `Put` on a class N connection to the
+first node, signed with the write key of the grant; the made target names no mailbox node (`CardNodes::mailbox` is
+`None`), so its route, the resend of a `Put` copy queued for it and a send behind such a copy all go to the intro queue
+or wait, and no `Put` names the mailbox. Only `DENIED`, the one answer of a node for a stale grant or a mailbox it does
+not hold (section 2.3), starts the recovery: one read of the own mailbox through the receiver given to the send
+(linking state first, cursor kept, the intake of section 2.5 stores a grant the contact wrote there after it rotated),
+then one more `Put` if the grant held for the device changed, then the intro queue. That recovery is one function
+(`answers.rs`, `Messenger::put_with_recovery`) that the route and the resend of a `Put` copy call; the fan-out, the
+rotation and the intro answer never `Put` (section 2.16). The answer of an intro queue is read in one place too (`IntroQueueAnswer`): `BlobSizeRefused`, `TicketRefused`,
 `PutRefused` and `QueueFull` are a refusal for good, a transport failure refuses nothing. Any other refusal or
 failure is a typed, retryable `Delivery::Failed` and takes no ticket (the pacing is the outbox's). A device without a
 grant gets an intro blob padded to the 16 KiB bucket at least (section 2.7.1, "Padding of intro blobs"), left in
@@ -3176,9 +3187,10 @@ keeps its own trust); no trust comes from the existing device, and the correspon
 authority to send. A record or list that is refused leaves the fan-out record pending and the run goes on with the
 next account. A device of which this device holds no carried grant for the network gets nothing (no bundle fetch, no
 intro); one already recorded done is skipped. The seal is `Profile::seal_grant_only_for_device` (the send gate, rule
-R4 and the session floor of ADR 0012 section 10.5 apply as to any message). A `DENIED` (the correspondent rotated since)
-falls to the intro path: the blob is sealed again at the intro size and left in the intro queue. The device is
-recorded done only after a node stored the blob; a crash between the answer and the mark repeats one message on the
+R4 and the session floor of ADR 0012 section 10.5 apply as to any message). The blob is sealed at the intro size and
+left in the device's intro queue at the class N node of the roles; it is never `Put`, since the carried grant names no
+node (section 2.16), and the carried grant only decides which devices get a message. The device is recorded done only
+after a node stored the blob; a crash between the answer and the mark repeats one message on the
 session the first one started (no second one-time prekey). Any other refusal of a node leaves that device pending and
 the run goes on; a transport error or no answer ends the run, the rest stays pending, the next open resumes, and no
 pace value applies. The record of an account is deleted when no device has a message left to send
@@ -3267,6 +3279,91 @@ correspondent, the own mailboxes and the held contact; a grant-only message that
 rules (one grant per sender device and network, the mailbox id fixed, a lower version ignored; row G10) judge every grant
 that passes.
 
+### 2.16 Where a `Put` goes: only a node the recipient named
+
+**Why.** A `Put` carries the mailbox id and a write proof (2.5.2), and a node answers `DENIED` only after it holds the
+id. A held grant (`pigeon_store::received_grants`) names no node, and a `ContactCard` is an unsigned claim. The one claim
+of the node of a device's mailbox is a card that device's account issued: its first node (2.15). A front end that holds
+a contact but no card the contact issued (a contact added by its username) could build a card itself, and that card
+names a node of the caller: its directory node, which served the contact's `IdentityDoc` on a class N connection in the
+same send. A `Put` there would hand that node the mailbox id beside the account whose records it just served, the link
+of mailbox and account that 2.13 forbids. The fan-out of a linked device (2.5.1), the grant-only messages of a rotation
+(2.6.1) and the answer to a contact that lost its grant (2.7.1) had the same shape: they wrote a held grant with `Put`
+at a node no card of the recipient named.
+
+#### 2.16.1 Where a `Put` goes (values and rules)
+
+1. **The rule.** A `Put` into another device's mailbox goes only to the first node of a card the caller presents as
+   issued by that device's account (the SDK cannot verify the issuer, item 6). With no such card at hand the route is
+   the intro queue of the device, at the intro node of the target (2.7.1). A send to a card the recipient issued is
+   unchanged.
+2. **The messaging target.** The send family (`Messenger::send`, `accept`, `resend_queued`, `confirm_senders`,
+   `fetch_contact_profile`, and the same calls of the `Handle`) names its recipient with a `MessagingTarget`, of one of
+   two kinds (`TargetProvenance`): `PeerIssued`, a card the recipient issued (a `ContactCard` passed to these calls is
+   this kind, so every existing caller compiles unchanged), and `Synthesized`, the target this device makes of a contact
+   it holds. `Messenger::target_of_contact(account, roles)` (and `Handle::target_of_contact`) is the one maker of the
+   second kind: it reads the store only and dials nothing, refuses an account this profile holds no contact for with
+   `SdkError::ProfileNotAContact`, takes the account from the stored contact (never from the argument) and names
+   `roles.named()` as its one node. A target has no `encode` and lends no card. A synthesized target has no public
+   constructor; a card converts only to `PeerIssued` (`From<ContactCard>`). The `Debug` of a target prints its provenance
+   only, never the account or a node, because a synthesized target exists only for a held contact. The trait the calls
+   take (`AsMessagingTarget`) is sealed, so no other type stands for a target.
+3. **Node roles.** `CardNodes::mailbox` is an `Option`: `CardNodes::of` (a card the recipient issued) names its first node,
+   `CardNodes::intro_only` (a synthesized target, the rotation) names none. With none, the three places that could write
+   the mailbox write nothing there: the route of a send (`put_route`) takes the intro queue; the resend of a `Put` copy
+   leaves the copy queued (`Attempt::Retry`); a send behind a queued `Put` copy queues an intro copy.
+   A queued intro copy is bound to the custodian it was sealed for (2.7.1): one whose custodian the target does not
+   name stays queued (`Attempt::Retry`, `intro_copy`), as one whose node does not answer.
+   **Acknowledgements and queued `Put` copies (R4).** The acknowledgement of a text received from the contact is a
+   control copy queued for the mailbox of the grant held, a `Put` only (2.6.2). A target this device made proves no node
+   of that mailbox, so nothing can send it. Through such a target the control `Put` copies of the network end as
+   `Failed(Unreachable)`: those at the head of the queue of the device before the room check of a send
+   (`release_stuck_controls`), and each one a flush meets behind a copy that moved. So they hold no copy behind them and
+   take no room from a text: the send takes its own route (`Delivery::Intro`) and the intro copies queued behind them
+   go in order. A device that knows a contact by name therefore never sends it an acknowledgement, and the contact's
+   copies of the texts it sent to this device end `Unacknowledged` (2.6.2, "Re-seal"); availability and delivery state only, nothing is exposed. A `Put` copy
+   of a text, which an earlier send to a card the recipient issued left queued, does not end: it keeps the head, every
+   later send to that device through a synthesized target queues an intro copy behind it (`Delivery::Queued`, truthful),
+   and each resend counts as a failed attempt for the wait of the address though no node was dialled. The queue moves
+   again when a resend with a card the recipient issued delivers the head, or when `max_age` (7 days by default,
+   `OutboxSettings`) ends it. A front end should show such copies as stuck, not as pending; the SDK does not report
+   that state yet. *Closes it:* the work where the sealed write grant names the grantor's mailbox node, so a `Put` goes
+   where the grant says, milestone M2.5a, before Gate M2 (the acknowledgement and the text copy can then move).
+4. **The fan-out, the rotation and the intro answer use the intro queue.** The fan-out of a linked device seals each
+   grant-only message at the intro size and leaves it in the device's intro queue at the class N node of the roles; a
+   carried grant only decides which devices get one. The rotation's grant queue delivers through
+   `Messenger::deliver_grant_by_intro`, which takes intro nodes only and has no `Put` arm. The round only collects the
+   device ids and the network (`RotationGrantMessage` carries no blob); the intro route seals each message once at the
+   intro size, and passes over a device that cannot be sealed for. The answer to an accepted correspondent's intro message
+   (row W10, bound B1) is an intro blob on the receiver's class N connection, never a `Put`, even with a grant held for
+   the sender; a grant-only control message whose grant the receiver already holds at that version gets no answer, so
+   two accepted correspondents do not answer each other's answers across opens (2.7.1).
+5. **Residual: intro-only delivery is throttled.** A synthesized target is
+   intro-only for its whole life, so it meets the limits of 2.7.1 (per requester prefix and target device 10 per hour,
+   burst 5; per target device 200 per hour; per requester 100 per hour, burst 20) and every blob is padded to at least
+   16 KiB. A refused ticket is a refusal for good (`DeviceUnreachable`): a message past the burst is lost, not delayed,
+   and a front end must show it as not delivered. It reaches the contact only when `roles.named()` is the custodian of
+   the contact's devices; while handle records and prekeys are never replicated (a client is their only writer), a
+   contact found by its username at that node published there, so it is. When replication carries them, a synthesized
+   target to a contact whose custodian is another node becomes unreachable: availability only, nothing is exposed. The
+   fan-out, the rotation and the intro answer meet the same limits (a run that a limit stops leaves its devices pending,
+   2.5.1 and row W8), and the W10 answers between two accepted correspondents spend the same per-pair ticket budget as
+   the user text of a chat to a synthesized target (at most one answer per version of the other device's grant, 2.7.1).
+   *Closes it:* the work where the sealed write grant names the grantor's mailbox node, so a `Put` goes where the
+   grant says, milestone M2.5a, before Gate M2: the mailbox node is carried authenticated inside the sealed grant (a
+   field of the write grant, stored with the received grant), a change of the wire, the store and the custom
+   construction (CW1), with its own security review.
+6. **Residual: a card the SDK cannot vouch for.** Every `ContactCard` the SDK is handed, built with `ContactCard::new`
+   (public) or read with `ContactCard::decode`, counts as issued by the recipient, and the SDK cannot verify that. A
+   caller can build a card of a node of its own, and a card that came over an unauthenticated channel lets its author
+   choose the node the held grant's mailbox id and write proof are `Put` to (the author of a card already chooses where
+   the client connects, threat model section 2.1). The front end must make a target with `target_of_contact` for a
+   contact it holds, for every call of the send family (`confirm_senders` and `fetch_contact_profile` included), and
+   pass a card only when it came from the contact over a channel the user trusts. No mechanical check keeps a front end
+   from building a card with `ContactCard::new`; a clippy ban of it in the `clippy.toml` of the front end would.
+   *Closes it:* the work where the sealed write grant names the grantor's mailbox node, so a `Put` goes where the grant
+   says, milestone M2.5a, before Gate M2: with the node authenticated inside the grant, no card chooses the node.
+
 ## 3. What each actor learns, before and after
 
 "Before" is the baseline that this decision rejects (1.2): mailbox key = device authentication key, no write check.
@@ -3292,7 +3389,7 @@ that passes.
 | A mailbox and the account, at a node that holds the registration and the `DeviceList` | Linked by the key | **Not linked by any key or record.** Linked only by IP and timing of class N traffic from the same address, or by a request on the same connection (forbidden for an honest client, 2.13) |
 | A mailbox and the device's intro queue | Linked by the device key | Not linked by any key; IP and timing as above |
 | Two connections to one node of one run | IP and timing (ADR 0018 option A) | Unchanged |
-| The `DeviceList` that revokes an own device, and the registration of version + 1 that follows it | Not applicable | Not linked by any key, record or connection (the list is class N, the registration class U, 2.13); linked only by timing, which the random delay or the next app open of 2.6 spreads. The grant-only messages of the same rotation are class N `Put`s with the clear sender header and leave with the registration, so a node that holds the registration and sees them pairs the mailbox with the account and device by timing, delay or not (2.6; accepted until the sealed sender of milestone M2.8, Q14) |
+| The `DeviceList` that revokes an own device, and the registration of version + 1 that follows it | Not applicable | Not linked by any key, record or connection (the list is class N, the registration class U, 2.13); linked only by timing, which the random delay or the next app open of 2.6 spreads. The grant-only messages of the same rotation are class N intro writes (2.16) with the clear sender header and leave with the registration, so a node that holds the registration and sees them pairs the mailbox with the account and device by timing, delay or not (2.6; accepted until the sealed sender of milestone M2.8, Q14) |
 
 ## 4. Consequences
 
@@ -3549,7 +3646,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_blob_is_still_there_just_before_the_30_days_and_gone_just_after` (`crates/node/tests/integration/intro_storage.rs`),
   `the_expiry_is_between_one_and_thirty_days` (`crates/node/src/intro/limits_tests.rs`). **Closed in milestone M2.0a**, as above, before Gate M2. Accepted 2026-11-22.
 - **Put target and intro custody with two nodes (a stated residual; closed in milestone M2.6b; accepted 2026-11-14).** A contact card names the nodes of a device by role: the **first**
-  node is the node of its own mailbox (class U), the only one a sender `Put`s to, because the grant names no node; the
+  node is the node of its own mailbox (class U), the only one a sender `Put`s to, because the grant names no node, and
+  only when the device's account issued the card (a target made of a held contact, the fan-out, the rotation and the
+  intro answer go to the intro queue, 2.16); the
   nodes **after it** are the intro nodes (class N), where the device holds its bundle and its accepted batch of one-time
   prekeys and reads its intro queue (2.13). A card of one node names it once and it does all three. With two or more
   nodes a sender asks the directory, the bundle and the intro of the nodes after the first only: the directory is the
@@ -3568,7 +3667,16 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_denied_put_reads_the_own_mailbox_on_a_class_u_connection_then_falls_back_to_intro`,
   `a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_put` and
   `a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_the_mailbox_node`
-  (`crates/libp2p-client/tests/it/send/nodes.rs`).
+  (`crates/libp2p-client/tests/it/send/nodes.rs`). The `Put` rule of 2.16 is pinned by
+  `a_synthesized_target_never_puts_even_with_a_held_grant`,
+  `a_send_behind_a_queued_put_copy_to_a_synthesized_target_queues_an_intro_copy` and
+  `a_resend_to_a_synthesized_target_leaves_a_put_copy_queued_and_puts_nothing`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/synthesized_target.rs`),
+  `every_carried_correspondent_device_gets_exactly_one_grant_only_intro_and_no_put`
+  (`crates/sdk/src/messenger/send/fanout/tests/happy.rs`),
+  `with_a_grant_held_the_message_goes_to_the_intro_queue_and_nothing_is_put`
+  (`crates/sdk/src/messenger/rotation_run/grant_queue/tests/delivery.rs`) and the counts of
+  `crates/sdk/src/messenger/receiver/tests/intro_answer_counter.rs`.
 - **The type of an intro blob (a stated residual; closed in milestone M2.8; accepted 2026-11-14).** The type tag
   of the ciphertext (3 for a first message, 2 for a ratchet message) sits in clear right after the envelope header, so
   the custodian of an intro queue reads the type of every blob without any size. A fallback ratchet message sent to the
@@ -3709,7 +3817,7 @@ Questions Q1 to Q15 are decided; Q12 to Q14 on 2026-10-30. The value of each dec
 | Q11 | A cap per source prefix inside the intro budget | **Decided 2026-10-24 (option a):** section 2.7.1. Released only on confirm or expiry, never on read; the prefix link is kept in memory only, never the prefix on disk; the cap also covers temporary linking queues. A fill of the budget then needs at least 60 source prefixes. A restart does not zero the accounting: the restored bytes are one unknown-source share that scales every allowance down (section 2.7.1) |
 | Q12 | The bounds of the random delay before a remaining device rotates its mailbox write keys after an own-device revoke | **Decided 2026-10-30.** Section 2.6.1; one draw per mailbox, a validated client setting that holds the pair of bounds. The long maximum spreads the registration far from the `DeviceList` publish (2.6) and lengthens the window in which the revoked device can still write into the remaining mailboxes (2.6, residual 3) |
 | Q13 | How the remaining devices of the account learn each other's rotated write keys | **Decided 2026-10-30:** the rotating device sends the grant of its own mailbox over the ordinary own-device session (ADR 0025 option B3, provenance `0x02`, sibling active in the verified `DeviceList`), written into the sibling's intro queue (option C4). Fallback: a sibling that is `DENIED` asks through the owner's intro queue and gets the grant back through its own queue. Residuals: intro blobs are not replicated and expire, so the fallback covers those cases. The fallback is not built yet; it is built with own-device sync (section 2.6.1, "Fallback"). A custom construction (CW1): it needs a security review with the fallback code |
-| Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device | **Decided 2026-10-30:** accepted as a residual until the adapted sealed sender removes the header, on the condition that the seam check (not built yet) confirms that the header can be replaced without a rewrite of the wire format. The sealed-sender work re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today. The adapted sealed sender is designed in milestone M2.4 and built in milestone M2.8, before Gate M2 |
+| Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device (intro writes, section 2.16: the pairing is seen by the custodian of each correspondent device) | **Decided 2026-10-30:** accepted as a residual until the adapted sealed sender removes the header, on the condition that the seam check (not built yet) confirms that the header can be replaced without a rewrite of the wire format. The sealed-sender work re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today. The adapted sealed sender is designed in milestone M2.4 and built in milestone M2.8, before Gate M2 |
 | Q15 | What the receiver does with a blob it cannot open: delete it or keep it | **Decided 2026-11-15.** The RULE: a refusal is PERMANENT when the blob can never open (decided by the blob bytes or by forward-only state): confirm and delete it in the round it is classed. It is RETRYABLE when the cause is local (contention, database or I/O fault, own keys, clock): keep the blob and reopen it on every poll. An ambiguous refusal that a peer can cause is PERMANENT, so a peer cannot pin a blob in the mailbox. Residual: no automatic resend of a copy that a node took (section 4; the sender side is built, the rest is closed in milestone M2.0a) |
 
 ## 8. Open points

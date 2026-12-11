@@ -26,8 +26,8 @@ use super::{
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
-    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    ContactCard, ContactProfileFetch, ContactTrust, MessagingTarget, NetworkId, NodeRoles,
+    OwnProfile, PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -107,15 +107,16 @@ commands! {
         AddContact { card: ContactCard } -> AddedContact,
         Send {
             receiver: ReceiverId,
-            card: ContactCard,
+            target: MessagingTarget,
             network: NetworkId,
             text: OutgoingText,
         } -> SendReport,
-        Accept { receiver: ReceiverId, card: ContactCard, network: NetworkId } -> SendReport,
-        ConfirmSenders { card: ContactCard } -> AccountId,
+        Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> SendReport,
+        ConfirmSenders { target: MessagingTarget } -> AccountId,
+        TargetOfContact { account: AccountId, roles: NodeRoles } -> MessagingTarget,
         OwnProfile {} -> Option<OwnProfile>,
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
-        FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
+        FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
         DeleteContact { account: AccountId } -> (),
         ContactList {
@@ -159,7 +160,7 @@ commands! {
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
-            card: ContactCard,
+            target: MessagingTarget,
             network: NetworkId,
         } -> ResendReport,
     }
@@ -192,6 +193,7 @@ impl Command {
             | Self::Send { .. }
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
+            | Self::TargetOfContact { .. }
             | Self::OwnProfile { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }

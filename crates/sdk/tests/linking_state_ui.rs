@@ -22,10 +22,13 @@
 //!   (E0616, `cause_lends_no_lower_error`); that no `From` of a lower type exists for the account
 //!   and record types is held by `assert_no_from!` in the unit tests of `identifiers`;
 //! - the classes of what crosses the channel of the owned handle (ADR 0028 section 2.9), including
-//!   `GatePassword` and `LinkingCodeText` as secret only.
+//!   `GatePassword` and `LinkingCodeText` as secret only;
 //! - the node charter (ADR 0013 row 12, ADR 0004 section 3): the SDK cannot name
 //!   `pigeon-node-charter` (E0433, E0463), call the challenge nonce draw without a charter (E0061)
-//!   or get one by inference (E0277), the `node_charter_*` and `node_challenge_nonce_*` cases.
+//!   or get one by inference (E0277), the `node_charter_*` and `node_challenge_nonce_*` cases;
+//! - the messaging target (ADR 0021 section 2.16): a synthesized target is made only by the SDK,
+//!   has no `encode`, lends no card, and the trait of the send family is sealed
+//!   (`messaging_target_*`).
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from

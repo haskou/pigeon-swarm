@@ -33,6 +33,18 @@ fn in_64_kib_bucket(blob: &[u8]) -> bool {
     (16 * 1024 + 1..=64 * 1024).contains(&blob.len())
 }
 
+/// How many grant-only messages the intro queue of device `device_id` of
+/// `correspondent` took: where the fan-out delivers, since a carried grant is
+/// never put (module documentation of `fanout.rs`).
+fn intros_to(scene: &Scene, correspondent: &Correspondent, device_id: u8) -> usize {
+    scene
+        .mesh
+        .intro_recipients()
+        .iter()
+        .filter(|stored| **stored == (correspondent.bytes(), device_id))
+        .count()
+}
+
 /// Runs the fan-out of `scene` for `public` over two nodes.
 async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
     scene

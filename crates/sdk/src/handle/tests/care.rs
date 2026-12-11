@@ -12,7 +12,7 @@ use super::{
     net::{Net, Script},
 };
 use crate::{
-    ContactCard,
+    ContactCard, MessagingTarget,
     handle::{
         ContactListPageSize, GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText,
         OutgoingText, TypedSafetyNumber, TypedSeed,
@@ -41,6 +41,7 @@ type Row = (&'static str, Command, Care);
 fn messenger_rows(card: &ContactCard) -> Vec<Row> {
     let (network, roles, receiver) = (network(b"public"), roles(), receiver());
     let card = || card.clone();
+    let target = || MessagingTarget::from(card());
     vec![
         (
             "ContactCard",
@@ -71,7 +72,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
             "Send",
             Command::Send {
                 receiver: Slot::new(receiver),
-                card: Slot::new(card()),
+                target: Slot::new(target()),
                 network: Slot::new(network.clone()),
                 text: Slot::new(OutgoingText::new(b"text".to_vec()).unwrap()),
                 reply: Reply::channel().0,
@@ -82,7 +83,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
             "Accept",
             Command::Accept {
                 receiver: Slot::new(receiver),
-                card: Slot::new(card()),
+                target: Slot::new(target()),
                 network: Slot::new(network.clone()),
                 reply: Reply::channel().0,
             },
@@ -91,7 +92,20 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
         (
             "ConfirmSenders",
             Command::ConfirmSenders {
-                card: Slot::new(card()),
+                target: Slot::new(target()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "TargetOfContact",
+            Command::TargetOfContact {
+                account: Slot::new(AccountId::from_crypto(
+                    *pigeon_crypto::mothers::account_keys_b()
+                        .unwrap()
+                        .account_id(),
+                )),
+                roles: Slot::new(roles.clone()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -131,7 +145,7 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
         (
             "FetchContactProfile",
             Command::FetchContactProfile {
-                card: Slot::new(card()),
+                target: Slot::new(MessagingTarget::from(card())),
                 reply: Reply::channel().0,
             },
             Care::Interruptible,
@@ -402,7 +416,7 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             Command::ResendQueued {
                 receiver: Slot::new(receiver()),
                 account: Slot::new(*account),
-                card: Slot::new(card.clone()),
+                target: Slot::new(MessagingTarget::from(card)),
                 network: Slot::new(network(b"public")),
                 reply: Reply::channel().0,
             },
@@ -592,7 +606,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 51, "one row per command");
+    assert_eq!(table.len(), 52, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

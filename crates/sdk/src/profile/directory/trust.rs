@@ -118,7 +118,20 @@ impl Profile {
         &self,
         card: &ContactCard,
     ) -> Result<Option<AccountId>, SdkError> {
-        Ok(held_account_of_claim(&self.database, card.account_bytes())?)
+        self.held_account_of_claim_crypto(card.account_bytes())
+    }
+
+    /// The account of the contact this profile holds for the account bytes `claim`, or `None`:
+    /// the stored id, never the claim (as [`Profile::held_contact_account`]). Writes nothing and
+    /// reads no node.
+    ///
+    /// # Errors
+    /// `SdkError::Store`: `ContactMalformed` for a stored contact that gives no account.
+    pub(crate) fn held_account_of_claim_crypto(
+        &self,
+        claim: &[u8; 32],
+    ) -> Result<Option<AccountId>, SdkError> {
+        Ok(held_account_of_claim(&self.database, claim)?)
     }
 
     /// The account of the contact this profile holds for the account `card`

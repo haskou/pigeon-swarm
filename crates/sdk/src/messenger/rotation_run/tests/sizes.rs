@@ -6,7 +6,7 @@
 //! sent, never refused, and the round still completes.
 
 use super::{
-    AFTER_EVERY_DEADLINE, SEED_B, in_16_kib_bucket, in_64_kib_bucket, outcomes, scene::Scene,
+    AFTER_EVERY_DEADLINE, SEED_B, in_16_kib_bucket, in_64_kib_bucket, outcomes_of, scene::Scene,
 };
 use crate::messenger::RoundOutcome;
 
@@ -17,16 +17,11 @@ async fn a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket() 
     scene.revoke_a_sibling();
     scene.advance(AFTER_EVERY_DEADLINE);
 
-    let run = scene.run().await;
+    let report = scene.run_delivering().await;
 
-    let messages = run.queue.take_all();
-    assert_eq!(messages.len(), 1);
-    assert!(
-        in_16_kib_bucket(&messages[0].blob),
-        "{} bytes",
-        messages[0].blob.len()
-    );
-    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+    let blob = scene.delivered_to(0);
+    assert!(in_16_kib_bucket(&blob), "{} bytes", blob.len());
+    assert_eq!(outcomes_of(&report), vec![RoundOutcome::Completed]);
 }
 
 #[tokio::test]
@@ -36,17 +31,18 @@ async fn records_that_need_the_64_kib_bucket_are_sent_and_the_round_completes() 
     scene.grow_own_list(100);
     scene.advance(AFTER_EVERY_DEADLINE);
 
-    let run = scene.run().await;
+    let report = scene.run_delivering().await;
 
-    let messages = run.queue.take_all();
-    assert_eq!(messages.len(), 2, "both devices are sent to, none refused");
-    for message in &messages {
-        assert!(
-            in_64_kib_bucket(&message.blob),
-            "{} bytes",
-            message.blob.len()
-        );
+    let peer = *scene.correspondents[0].id().as_bytes();
+    assert_eq!(
+        scene.mesh.intro_recipients(),
+        vec![(peer, 1), (peer, 2)],
+        "both devices are sent to, none refused"
+    );
+    for device_id in [1, 2] {
+        let blob = scene.mesh.intro_blob_for(peer, device_id).unwrap();
+        assert!(in_64_kib_bucket(&blob), "{} bytes", blob.len());
     }
-    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+    assert_eq!(outcomes_of(&report), vec![RoundOutcome::Completed]);
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 }

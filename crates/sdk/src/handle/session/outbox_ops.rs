@@ -4,7 +4,7 @@
 
 use super::Session;
 use crate::{
-    ContactCard, NetworkId,
+    MessagingTarget, NetworkId,
     handle::{
         command::Reply, error::HandleError, interrupts::Care, receivers::ReceiverId, wire::Slot,
     },
@@ -45,7 +45,7 @@ where
         );
     }
 
-    /// Sends again the queued copies of the contact of `card`: [`Messenger::resend_queued`].
+    /// Sends again the queued copies of the contact of `target`: [`Messenger::resend_queued`].
     ///
     /// [`Messenger::resend_queued`]: crate::Messenger::resend_queued
     pub(super) async fn resend_queued(
@@ -53,14 +53,14 @@ where
         mode: Care,
         receiver: Slot<ReceiverId>,
         account: Slot<AccountId>,
-        card: Slot<ContactCard>,
+        target: Slot<MessagingTarget>,
         network: Slot<NetworkId>,
         mut reply: Reply<ResendReport>,
     ) {
-        let (messenger, account, card, network) = (
+        let (messenger, account, target, network) = (
             self.messenger,
             account.into_inner(),
-            card.into_inner(),
+            target.into_inner(),
             network.into_inner(),
         );
         let inbox = match self.receivers.get_mut(receiver.into_inner()) {
@@ -72,7 +72,7 @@ where
             .drive(
                 mode,
                 &mut reply,
-                messenger.resend_queued(inbox, &account, &card, &network),
+                messenger.resend_queued(inbox, &account, &target, &network),
             )
             .await;
         reply.conclude(driven);

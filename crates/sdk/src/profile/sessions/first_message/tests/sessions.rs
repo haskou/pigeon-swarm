@@ -71,6 +71,7 @@ mod seen_messages;
 mod send_conflict;
 mod sender;
 mod sender_time;
+mod synthesized_target;
 mod watermark;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.

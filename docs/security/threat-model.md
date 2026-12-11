@@ -91,6 +91,28 @@ connects, loopback and LAN addresses included. The handshake (Noise over TCP, TL
 author of the card does not learn the result. That the address of the client reaches the nodes of the card is the design
 ([ADR 0021 section 4](../adr/0021-mailbox-write-permission.md#4-consequences), "Put target and intro custody").
 
+A card is a claim, and a held grant names no node, so a `Put` (the mailbox id and a write proof) goes only to the first
+node of a card the caller presents as issued by the recipient
+([ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules)). A contact held with no card it issued (one added by its username) is sent to through a `MessagingTarget`
+that the sdk makes (`target_of_contact`): it names the directory node of the sender and no mailbox node, so every send to
+it goes through the intro queue and no node the recipient did not name sees its mailbox id beside its account. The
+fan-out of a linked device, the grant-only messages of a rotation and the answer to a contact that lost its grant use the
+intro queue too, and two accepted correspondents do not answer each other's grant-only answers across opens.
+Residuals:
+- that delivery meets the intro limits, which the W10 answers between accepted correspondents share (a message past the
+  burst is lost, and the front end must say so);
+- every card the sdk is handed, built or decoded, counts as issued by the recipient, and the sdk cannot verify that: a
+  caller can build a card of its own node, and a card that came over an unauthenticated channel lets its author choose
+  the node of the `Put`; the front end must make a target of every held contact and pass a card only when it came from
+  the contact over a channel the user trusts;
+- the acknowledgement of a text received from a contact reached by a made target is never sent (it is a `Put` only and
+  the target names no mailbox node), so it ends instead of holding the copies behind it, and the contact's copies of
+  its texts end as not acknowledged; a `Put` copy of a text that an earlier send left queued does not move under a made
+  target, so later sends to that device queue behind it until a resend with a card the recipient issued, or `max_age`
+  (7 days by default); availability and delivery state only.
+
+*Closes it:* the work where the sealed write grant names the grantor's mailbox node, so a `Put` goes where the grant says, milestone M2.5a, before Gate M2: the mailbox node is carried authenticated inside the grant, so no card chooses it, and the acknowledgement and the queued text copy can move.
+
 Denial of service: each incoming QUIC handshake costs asymmetric cryptography before the node can reject it, and a
 flood with spoofed addresses is limited only by the host's global cap, until address validation (Retry) exists; that is
 why QUIC is off by default in private networks ([threat model §3.1](#31-risks-and-points-to-verify); [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic)).
@@ -561,15 +583,16 @@ signed residual "Reading history with the seed after a revoke", below.
     revoke on the contact's side). It can use them for spam up to the per-mailbox cap. Contacts that learned the
     revocation drop its sessions and refuse its messages at the session layer; a contact that has not learned it yet
     accepts them (the F07 window).
-  - **The grant-only messages link the new registration to the account and the device.** They are class N `Put`s with the
-    clear v1 sender header and leave with the registration, so a node that holds the registration and sees them pairs
+  - **The grant-only messages link the new registration to the account and the device.** They are class N intro writes
+    (never `Put`s, [ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules))
+    with the clear v1 sender header and leave with the registration, so a node that holds the registration and sees them pairs
     the mailbox with the account and device by timing, whatever the random delay, which hides only the pairing with the
     `DeviceList`. Blocking a contact (not built yet) has the same property. It was accepted on 2026-10-30 until the
     adapted sealed sender removes the header, on the condition that the seam check confirms that the header can be
     replaced without a rewrite of the wire format
     ([ADR 0021 §7, Q14](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions)).
     *Closes it:* the sealed sender work: its design is in milestone M2.4 and it is built in milestone M2.8, before Gate M2;
-    once built, no clear account or device appears in any `Put` header, the grant-only messages included.
+    once built, no clear account or device appears in any `Put` or intro blob header, the grant-only messages included.
   - The account's remaining devices get each new key as a grant over the own-device session, written into the sibling's
     intro queue, at most one blob per sibling and network in each run. The completion of the round does not wait for
     the siblings: the round completes right after the sibling step, whatever it reached, so a sibling the step missed
@@ -1893,6 +1916,14 @@ These are the security tests of the claims. The spec places them in the end-to-e
   - a `Put` signed with the mailbox write key that a revoked own device holds, once a node holds registration version + 1 of that mailbox: `DENIED` (flow F07, [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)), with the same `Put` accepted before the rotation as the control, and the old and the new private write keys, the mailbox keys and the seed found in no profile directory, node disk, log or captured traffic of the flow;
   - *Not built.* writing to a mailbox with a write key replaced after a block (blocking a contact is not built yet, [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules));
   - writing to a mailbox without a valid write proof: none, a proof by another key, for another mailbox or another blob, with a timestamp outside the replay window or at or below the confirm floor, or a replayed blob; registering a mailbox id whose key does not hash to it; a client request carrying the replica flag (refused), and a replicated `Put` or registration from a peer that is not an authenticated node of the mailbox's swarm; an intro write without a valid ticket of that node: none, expired, issued to another connection or for another device, used twice, or a read challenge presented as a ticket and a ticket presented as a read challenge; tickets past any of the intro limits; intro writes past the intro storage budget or past the per-queue byte cap or past one source prefix's share of 1/64 of the budget (also through many queues, and counted across the linking reserve) while contact writes and linking writes still succeed; a stranger's intro write drawing on the linking reserve; an unread intro blob still served after 30 days; a temporary linking queue opened or bound under a key whose hash is not its temporary id; a confirmed-digest set growing past `max_blobs_per_mailbox` entries; reading an intro queue with a revoked device key (ADR 0021);
+  - a `Put` naming a contact's mailbox at a node no card of the contact names: nothing is `Put`, even with a grant held.
+    A send or an accept to a target made of a held contact, the fan-out of a linked device, the grant-only messages of a
+    rotation and the answer to a contact that lost its grant reach the device through its intro queue; a resend to such
+    a target leaves a queued `Put` copy queued; a send behind such a copy queues an intro copy
+    ([ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules);
+    `crates/sdk/src/profile/sessions/first_message/tests/sessions/synthesized_target.rs`, the fan-out tests of
+    `crates/sdk/src/messenger/send/fanout/tests/`, `crates/sdk/src/messenger/rotation_run/grant_queue/tests/delivery.rs`
+    and `crates/sdk/src/messenger/receiver/tests/intro_answer_counter.rs`);
   - draining the one-time prekeys above the limit: a requester past 10 per hour (burst 5) per target device, and all requesters past 200 per hour per target device, get the bundle without a one-time prekey, indistinguishable from an empty pool, and a requester over its limit does not use up the target's budget ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit));
   - handing out one one-time prekey twice, replaying a captured one-time prekey batch (to the same node after a key was consumed, or to another node), or retrying a batch that was already applied;
   - a bundle or a prekey batch written by a revoked key, a standby key, a key not in the `DeviceList`, or with the signature of another device or account;
@@ -2118,3 +2149,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-10 | [ADR 0035 §2.7](../adr/0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side) and [ADR 0035 §4.2](../adr/0035-history-synchronisation.md#42-residuals) | Section 2.1: the row "Swarm node storing encrypted history" says what the access rule shows (the account and device of every request, the link between an account's objects, the time and kind of every request). Section 2.6: in "History after a revoke" a new device publishes its list first and a node takes the key from the holders of the `DeviceList` key; the two open cases are decided (the list source with the fetch from `m` holders, the revocation push, failing closed), with the bounds R7, R8 and R9 of ADR 0035, and the bound of the residual "Reading history with the seed after a revoke" states them in place of the two open cases; "What a seal does and does not do" gains the purge of the account's swarm history at every node the seal reaches. No other text changed |
 | 2026-12-10 | [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-and-its-scheme), [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees) and [ADR 0035 §4.3](../adr/0035-history-synchronisation.md#43-checklist-of-the-node-side-rules-e-f-and-h) | Section 3: the entry of the encrypted history format states that its amendments of 2026-12-10 (the padding scheme and the access rule) are Accepted after an independent review of its section 5 checklist on the final text; the entry of the history synchronisation also names its node side (the history request and its proof, the identity-signed delete, the `DeviceList` fetch rule, the replica rule for stored proofs, the seal paths) and reads Accepted after an independent review of its checklists on the final text. Section 2.1: the row "Swarm node storing encrypted history" and section 2.6: "History after a revoke" name ADR 0035 as Accepted. No other text changed |
 | 2026-12-10 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory), [ADR 0012 §8, R18](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases), [ADR 0022 §4](../adr/0022-account-seal.md#residual-risks) and [ADR 0032](../adr/0032-device-auth-pq-signature.md) | Section 2.12: the tenth item, "Node keys stay classical" (the node key behind the `PeerId`, the capacity declaration, the rendezvous envelope and the witness votes; its bound from ADR 0033 T12 and R8, ADR 0010 §2.3.9 and assumption A-W of ADR 0024; closer the per-network ML-DSA-87 node key and the dual node signature, milestone M3); the introduction says ten items, nine open. Section 2.6: the seal residuals R2, R4, R8 and R14 of ADR 0022 in the form of section 2.9, and R5 with R1, each with its closer or the reason it is inherent. Section 3: the hybrid device proof of ADR 0032. Section 3.1: the points to verify of ADR 0019 with ADR 0035, ADR 0022 and ADR 0032. No value of an ADR changed |
+| 2026-12-11 | [ADR 0021 §2.16](../adr/0021-mailbox-write-permission.md#216-where-a-put-goes-only-a-node-the-recipient-named) | Section 2.1, after the card paragraph: a `Put` goes only to the first node of a card the recipient issued; a contact held with no such card is sent to through a target the sdk makes (`target_of_contact`), which names no mailbox node, and the fan-out, the rotation and the intro answer use the intro queue; the residuals (intro limits shared with the W10 answers, a card the sdk cannot vouch for, an acknowledgement that a made target never sends and a queued `Put` copy ahead of it) and the closer (the work where the sealed write grant names the grantor's mailbox node, milestone M2.5a, before Gate M2). Section 2.6: the grant-only messages of a rotation are intro writes, and the sealed sender removes the clear header of intro blobs too. Section 2.15: the attack item of a `Put` at a node no card of the contact names (a resend leaves a queued `Put` copy queued). No other text changed |

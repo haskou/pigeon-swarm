@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Step 3 of a rotation round (rows W8 and W10 of spec section 3.2.1; spec
-//! section 4.5.7): the grant-only messages of the rotated mailbox, sealed on a
-//! class N directory connection for every grantee of `Profile::grantees`. Per
+//! section 4.5.7): the grant-only messages of the rotated mailbox, collected on
+//! a class N directory connection for every grantee of `Profile::grantees`. Per
 //! grantee, in this order: the grant gate on the contact the profile holds
 //! (`Profile::held_contact_grant_refusal`), so an account no grant of the
 //! mailbox may go to causes no request; one learning fetch of its `DeviceList`;
-//! one message per active device of that list, sealed by
-//! `Profile::seal_grant_only_for_device`. A grantee whose stored contact can no
-//! longer be read is passed over and counted; a device that cannot be sealed
-//! for is skipped; a node that does not answer with a refusal leaves the round
-//! waiting for its messages.
-
-use std::sync::Arc;
+//! one message to send per active device of that list. Nothing is sealed here:
+//! the delivery seals each message at the intro size, and passes a device that
+//! cannot be sealed for over (`grant_queue.rs`). A grantee whose stored contact
+//! can no longer be read is passed over and counted; a node that does not
+//! answer with a refusal leaves the round waiting for its messages.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::NetworkId;
@@ -21,35 +19,34 @@ use super::RotationGrantMessage;
 use crate::{
     contacts::StoredContact,
     directory::DirectoryClient,
-    error::{SdkError, StoreCause, is_refusal},
+    error::{SdkError, StoreCause},
     identifiers::{DeviceId, NetworkId as SdkNetworkId},
     messenger::Messenger,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    size_class::SizeClass,
 };
 
-/// The sealed grant-only messages of one round, and how many grantees were
+/// The grant-only messages of one round, and how many grantees were
 /// passed over because a record of theirs could not be read.
-pub(super) struct SealedGrants {
+pub(super) struct CollectedGrants {
     pub(super) messages: Vec<RotationGrantMessage>,
     pub(super) unreadable_contacts: usize,
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
-    /// Step 3: the grant-only messages of the mailbox in `network`, sealed on a
+    /// Step 3: the grant-only messages of the mailbox in `network`, collected on a
     /// class N directory connection to `address`, or `None` when a node did not
     /// answer.
-    pub(super) async fn seal_grants(
+    pub(super) async fn collect_grants(
         &self,
         address: &str,
         network: &NetworkId,
-    ) -> Result<Option<SealedGrants>, SdkError> {
+    ) -> Result<Option<CollectedGrants>, SdkError> {
         let Ok(node) = self.connector.connect_directory(address).await else {
             return Ok(None);
         };
         let mut directory = DirectoryClient::new(node);
         let grantees = self.profile.grantees()?;
-        let mut sealed = SealedGrants {
+        let mut collected = CollectedGrants {
             messages: Vec::new(),
             unreadable_contacts: grantees.skipped,
         };
@@ -58,7 +55,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 Ok(Some(contact)) => contact,
                 Ok(None) => continue,
                 Err(error) if is_unreadable_contact(&error) => {
-                    sealed.unreadable_contacts += 1;
+                    collected.unreadable_contacts += 1;
                     continue;
                 }
                 // `learn_contact_list` turns a refusal into the held list, so
@@ -67,40 +64,14 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 Err(other) => return Err(other),
             };
             for (device_id, _key) in contact.device_list_crypto().devices().active() {
-                let blob = self
-                    .profile
-                    .seal_grant_only_for_device(
-                        &self.account,
-                        &mut directory,
-                        &peer,
-                        DeviceId::from_crypto(device_id),
-                        &SdkNetworkId::from_proto(network.clone()),
-                        SizeClass::MailboxPut,
-                        Arc::clone(&self.clock),
-                        // The rotation keeps its own pending record and seals
-                        // again on a retry: no copy is queued here.
-                        None,
-                    )
-                    .await;
-                match blob {
-                    Ok(blob) => sealed.messages.push(RotationGrantMessage {
-                        peer,
-                        device_id: DeviceId::from_crypto(device_id),
-                        network: SdkNetworkId::from_proto(network.clone()),
-                        blob,
-                    }),
-                    Err(SdkError::Transport(error)) if !is_refusal(&error) => return Ok(None),
-                    Err(error @ (SdkError::OwnDeviceRemoved | SdkError::Store(_))) => {
-                        return Err(error);
-                    }
-                    // Row W8: a device that cannot be sealed for (no session at
-                    // the floor, not confirmed, not an active holder, no grant
-                    // may go) is skipped, and the round completes.
-                    Err(_) => {}
-                }
+                collected.messages.push(RotationGrantMessage {
+                    peer,
+                    device_id: DeviceId::from_crypto(device_id),
+                    network: SdkNetworkId::from_proto(network.clone()),
+                });
             }
         }
-        Ok(Some(sealed))
+        Ok(Some(collected))
     }
 
     /// The contact of `peer` for a grant of the mailbox in `network`: the grant

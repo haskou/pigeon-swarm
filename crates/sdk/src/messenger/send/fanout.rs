@@ -2,32 +2,30 @@
 //! The one grant-only message of a linked device to each carried correspondent device (spec section
 //! 4.5.5, "New device"; section 3.8.10; further reasoning: ADR 0021 section 2.15).
 //!
-//! After activation the device sends each active device of each carried correspondent one
-//! grant-only message of its own mailbox by a normal `Put` with the carried grant and records it
-//! per device, so a restart repeats nothing. A run is for one network, on class N connections to
-//! the intro node only:
+//! After activation the device sends each active device of each carried correspondent that granted
+//! it a mailbox one grant-only message of its own mailbox, through the intro queue of that device
+//! at the intro node, and records it per device, so a restart repeats nothing. A run is for one
+//! network, on class N connections to the intro node only:
 //! 1. First sight: the carried bytes are a claim. The fetched `IdentityDoc` must name exactly that
 //!    account (`resolve_claimed_account`, spec section 3.13.7) before any signature is checked; the
 //!    contact is stored unverified when new, so no trust comes from the existing device.
-//! 2. Per active device: no carried grant, nothing (the intro path heals it); else seal
-//!    (`Profile::seal_grant_only_for_device`) and `Put` with the grant; `DENIED` falls to the intro
-//!    path (spec section 4.5.8).
+//! 2. Per active device: no carried grant, nothing (the intro path heals it); else seal at the
+//!    intro size (`Profile::seal_grant_only_for_device`) and leave it in the intro queue.
+//!
+//! The carried grant is never written with a `Put`: it names no node, and no card the
+//! correspondent issued names the node of its mailbox, so a `Put` at the intro node would show that
+//! node the mailbox id beside the account it just served (ADR 0021 sections 2.13 and 2.16).
 //!
 //! No log line or error carries an account, device, grant or blob.
 
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{
-    grant_fanout::{DoneEntry, FanoutRecord},
-    received_grants::ReceivedGrant,
-};
+use pigeon_store::grant_fanout::{DoneEntry, FanoutRecord};
 
 use super::super::Messenger;
-use super::answers::PutOutcome;
 use super::routes::IntroSent;
 use super::{Content, Target, resolve_claimed_account};
 use crate::{
-    contact_card::CardNodes,
     contacts::StoredContact,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
@@ -35,7 +33,6 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    size_class::SizeClass,
 };
 
 /// What one run of the fan-out did, in counts only: it names no account, device
@@ -48,8 +45,7 @@ pub struct FanoutReport {
 }
 
 impl FanoutReport {
-    /// The grant-only messages a node stored in this run, by `Put` or by the
-    /// intro queue.
+    /// The grant-only messages a node stored in this run, in the intro queue.
     #[must_use]
     pub const fn sent(&self) -> usize {
         self.sent
@@ -85,7 +81,6 @@ enum Step {
 struct Recipient<'a> {
     target: Target<'a>,
     device: &'a RemoteDevice,
-    grant: &'a ReceivedGrant,
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
@@ -116,15 +111,13 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             ..FanoutReport::default()
         };
         let own = self.account.account_id_crypto()?;
-        let addresses = [roles.named()];
-        let nodes = CardNodes::of(&addresses)?;
+        let named = roles.named();
         let total = pending.records.len();
         for (index, record) in pending.records.into_iter().enumerate() {
             let step = if record.account() == own.as_bytes() {
                 self.settle(&record)?
             } else {
-                self.fan_out_to(record, network, &nodes, &mut report)
-                    .await?
+                self.fan_out_to(record, network, named, &mut report).await?
             };
             match step {
                 Step::Done => report.completed += 1,
@@ -151,10 +144,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         record: FanoutRecord,
         network: &NetworkId,
-        nodes: &CardNodes<'_>,
+        named: &str,
         report: &mut FanoutReport,
     ) -> Result<Step, SdkError> {
-        let Ok(node) = self.connector.connect_directory(nodes.mailbox).await else {
+        let Ok(node) = self.connector.connect_directory(named).await else {
             return Ok(Step::Stop);
         };
         let mut directory = DirectoryClient::new(node);
@@ -164,9 +157,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         };
         let mut record = record;
         for device in contact.active_holders() {
-            let Ok(Some(grant)) = self.profile.held_grant(&device, network) else {
+            // A device that granted no mailbox gets nothing: the intro path heals it.
+            if !matches!(self.profile.held_grant(&device, network), Ok(Some(_))) {
                 continue;
-            };
+            }
             let hash = device.key().device_address_hash();
             if record.is_done(&hash, network) {
                 continue;
@@ -179,9 +173,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                     content: Content::GrantOnly,
                 },
                 device: &device,
-                grant: &grant,
             };
-            match self.send_grant(&mut directory, nodes, &recipient).await? {
+            match self.leave_in_intro_queue(named, &recipient).await? {
                 Step::Done => {
                     record = self.mark_done(&record, hash, network, &contact)?;
                     report.sent += 1;
@@ -224,48 +217,16 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         self.profile.mark_fanout_done(record, entry, contact)
     }
 
-    /// One grant-only message to one device: sealed, put into the mailbox of the
-    /// carried grant, and by the intro queue when the node answers `DENIED`.
-    async fn send_grant<N: DirectoryNode>(
-        &self,
-        directory: &mut DirectoryClient<N>,
-        nodes: &CardNodes<'_>,
-        recipient: &Recipient<'_>,
-    ) -> Result<Step, SdkError> {
-        let blob = match self
-            .seal(directory, &recipient.target, SizeClass::MailboxPut, None)
-            .await
-        {
-            Ok(blob) => blob,
-            Err(error) => return Ok(step_after(&error)),
-        };
-        let outcome = self
-            .put_with_recovery(
-                None,
-                nodes.mailbox,
-                recipient.device,
-                recipient.target.network,
-                recipient.grant,
-                &blob,
-            )
-            .await?;
-        match outcome {
-            PutOutcome::Taken => Ok(Step::Done),
-            PutOutcome::Denied => self.leave_in_intro_queue(nodes, recipient).await,
-            PutOutcome::Failed(error) => Ok(step_after(&error)),
-        }
-    }
-
-    /// The path of a `DENIED` carried grant (spec section 4.5.8): the one path
-    /// of the route to the intro queue of the device (`routes.rs`), at the one
-    /// node of this run, read by the rules of the fan-out.
+    /// One grant-only message to one device: the one path of the route to the
+    /// intro queue of the device (`routes.rs`), sealed at the intro size at the
+    /// one node of this run, read by the rules of the fan-out.
     async fn leave_in_intro_queue(
         &self,
-        nodes: &CardNodes<'_>,
+        named: &str,
         recipient: &Recipient<'_>,
     ) -> Result<Step, SdkError> {
         let sent = self
-            .intro_at(nodes.mailbox, &recipient.target, recipient.device, None)
+            .intro_at(named, &recipient.target, recipient.device, None)
             .await?;
         Ok(match sent {
             IntroSent::Taken => Step::Done,

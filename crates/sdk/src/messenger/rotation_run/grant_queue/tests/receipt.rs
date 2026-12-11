@@ -11,7 +11,10 @@ use std::sync::Arc;
 use pigeon_core::payload::BlobSource;
 use pigeon_crypto::{clock::Clock, mothers, write_grant::ReceivedWriteGrant};
 
-use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, outcomes};
+use super::{
+    delivery::run_delivering,
+    people::{Correspondent, PUBLIC, Rotating, outcomes},
+};
 use crate::{
     messenger::RoundOutcome,
     profile::{
@@ -25,7 +28,7 @@ use crate::{
 };
 
 /// A due round, one accepted correspondent of one device that accepted this
-/// account too, and the one message the run queued for it.
+/// account too, and the one message the run delivered to its intro queue.
 async fn a_rotation_message() -> (Rotating, Correspondent, Vec<u8>) {
     let mut rotating = Rotating::new();
     let correspondent = Correspondent::new(&rotating, mothers::provisioning_b(), 1);
@@ -33,14 +36,15 @@ async fn a_rotation_message() -> (Rotating, Correspondent, Vec<u8>) {
     rotating.revoke_a_sibling();
     correspondent.accept(&rotating);
     rotating.pass_every_deadline();
-    let queue = TakingQueue::default();
-    let report = rotating.run_into(&queue).await;
+    let report = run_delivering(&rotating).await;
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    let mut taken = queue.taken();
-    assert_eq!(taken.len(), 1);
-    let message = taken.remove(0);
-    assert_eq!((message.peer, message.device_id), (correspondent.id(), 1));
-    (rotating, correspondent, message.blob)
+    let peer = *correspondent.id().as_bytes();
+    assert_eq!(rotating.nodes.intro_recipients(), vec![(peer, 1)]);
+    let blob = rotating
+        .nodes
+        .intro_blob_for(peer, 1)
+        .expect("the message reached the intro queue");
+    (rotating, correspondent, blob)
 }
 
 fn clock_of(rotating: &Rotating) -> Arc<dyn Clock> {
@@ -53,7 +57,7 @@ fn opened_holding(rotating: &Rotating, correspondent: &Correspondent, blob: &[u8
     let (received, held) = correspondent
         .profile
         .inbox(clock_of(rotating))
-        .open_from(&correspondent.account, blob, BlobSource::Mailbox)
+        .open_from(&correspondent.account, blob, BlobSource::IntroQueue)
         .unwrap();
     assert!(
         matches!(received, Received::Control),

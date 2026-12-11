@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Step 3 of a round, the sealing of the grant-only messages
-//! (`rotation_run/grant_seal.rs`; rows W8 and W10 of spec section 3.2.1),
+//! Step 3 of a round, the collecting of the grant-only messages
+//! (`rotation_run/grant_seal.rs`) and their sealing at delivery (`grant_queue.rs`;
+//! rows W8 and W10 of spec section 3.2.1),
 //! told apart by the answer of the node: a refusal is an answer, a node that
 //! does not answer is not. On the learning `DeviceList` fetch, a refusal leaves
 //! the held list and the round completes, while silence leaves the round
@@ -88,6 +89,6 @@ async fn a_bundle_the_node_refuses_skips_that_device_and_the_others_get_their_me
     assert_eq!(
         rotating.nodes.intro_recipients(),
         vec![(peer, 1)],
-        "device 2 was skipped at sealing, device 1 got its message"
+        "device 2 was passed over at sealing, device 1 got its message"
     );
 }

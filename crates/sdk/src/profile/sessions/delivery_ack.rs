@@ -14,7 +14,9 @@
 //!   class N directory connection ([`AckQueuer`]), which seals the
 //!   acknowledgement on the session stored for the sender device and queues it
 //!   as a control copy in the same commit. It goes by a `Put` only: with no
-//!   grant of that device's mailbox held, nothing is queued. The receiver
+//!   grant of that device's mailbox held, nothing is queued. A send or resend through a target
+//!   this device made of the contact names no node of that mailbox, so the copy ends unsent
+//!   there (`Messenger::release_stuck_controls`; ADR 0021 section 2.16.1). The receiver
 //!   holds the first try back by the jittered first delay of the outbox, so
 //!   the moment of a read is not the moment of a `Put`.
 //! - An acknowledgement that cannot be queued now stays owed, in the seen

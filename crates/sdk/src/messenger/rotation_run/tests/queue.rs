@@ -25,7 +25,6 @@ pub(super) struct Queued {
     pub(super) peer: AccountId,
     pub(super) device_id: u8,
     pub(super) network: NetworkId,
-    pub(super) blob: Vec<u8>,
 }
 
 /// The queue of a test.
@@ -93,7 +92,6 @@ impl Queue {
                 peer: *message.peer_crypto(),
                 device_id: message.device_id().get(),
                 network: message.network().clone().as_proto().clone(),
-                blob: message.blob().to_vec(),
             })
             .collect();
         self.batches

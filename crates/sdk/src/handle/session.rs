@@ -138,8 +138,8 @@ where
             Command::PublishOwnProfile { roles, edit, reply } => {
                 self.publish_own_profile(mode, roles, edit, reply).await;
             }
-            Command::FetchContactProfile { card, reply } => {
-                self.fetch_contact_profile(mode, card, reply).await;
+            Command::FetchContactProfile { target, reply } => {
+                self.fetch_contact_profile(mode, target, reply).await;
             }
             Command::ContactProfile { account, reply } => self.contact_profile(account, reply),
             Command::Username(command) => self.username(mode, command).await,
@@ -155,22 +155,28 @@ where
             Command::CheckPaperSeed { typed, reply } => self.check_paper_seed(typed, reply),
             Command::Send {
                 receiver,
-                card,
+                target,
                 network,
                 text,
                 reply,
             } => {
-                self.send(mode, receiver, card, network, text, reply).await;
+                self.send(mode, receiver, target, network, text, reply)
+                    .await;
             }
             Command::Accept {
                 receiver,
-                card,
+                target,
                 network,
                 reply,
-            } => self.accept(mode, receiver, card, network, reply).await,
-            Command::ConfirmSenders { card, reply } => {
-                self.confirm_senders(mode, card, reply).await;
+            } => self.accept(mode, receiver, target, network, reply).await,
+            Command::ConfirmSenders { target, reply } => {
+                self.confirm_senders(mode, target, reply).await;
             }
+            Command::TargetOfContact {
+                account,
+                roles,
+                reply,
+            } => self.target_of_contact(account, roles, reply),
             Command::RunDueRotations {
                 network,
                 roles,
@@ -242,11 +248,11 @@ where
             Command::ResendQueued {
                 receiver,
                 account,
-                card,
+                target,
                 network,
                 reply,
             } => {
-                self.resend_queued(mode, receiver, account, card, network, reply)
+                self.resend_queued(mode, receiver, account, target, network, reply)
                     .await;
             }
         }

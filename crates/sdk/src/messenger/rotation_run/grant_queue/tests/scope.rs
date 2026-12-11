@@ -140,3 +140,41 @@ async fn a_correspondent_whose_stored_records_cannot_be_read_is_passed_over_and_
     assert_eq!(recipients, vec![sound.id()]);
     assert_eq!(rotating.links(), Vec::new(), "the round is gone");
 }
+
+#[tokio::test]
+async fn a_correspondent_whose_stored_list_no_longer_verifies_is_passed_over_and_counted_by_the_round()
+ {
+    let mut rotating = Rotating::new();
+    let broken = Correspondent::new(&rotating, mothers::provisioning_b(), 1);
+    let sound = Correspondent::new(&rotating, mothers::provisioning_c(), 1);
+    for correspondent in [&broken, &sound] {
+        rotating.befriend(correspondent);
+    }
+    rotating.revoke_a_sibling();
+    rotating.pass_every_deadline();
+    // The record still decodes and names its account, so the listing of the grantees reads it
+    // and only the load of the contact in the round finds that it does not verify.
+    rotating
+        .scene
+        .profile
+        .break_stored_list_signature_for_tests(&broken.id());
+    let queue = TakingQueue::default();
+
+    let report = rotating.run_into(&queue).await;
+
+    assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
+    let counted: Vec<usize> = report
+        .as_ref()
+        .unwrap()
+        .rounds()
+        .iter()
+        .map(RoundReport::unreadable_contacts)
+        .collect();
+    assert_eq!(
+        counted,
+        vec![1],
+        "the correspondent that no longer verifies is counted"
+    );
+    let recipients: Vec<AccountId> = queue.taken().iter().map(|taken| taken.peer).collect();
+    assert_eq!(recipients, vec![sound.id()]);
+}

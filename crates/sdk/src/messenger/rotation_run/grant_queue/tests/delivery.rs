@@ -2,12 +2,12 @@
 //! The product queue of the rotation, `RotationGrantDelivery`, behind a
 //! whole run (spec section 4.5.7, "The mark is cleared when the node accepted
 //! version + 1 and the grant-only messages are queued"; rows W8 and W10; ADR
-//! 0021 sections 2.5 and 2.7). A device this account holds a grant of gets a
-//! `Put`; with no grant, or a `Put` the node answers `DENIED`, the message goes
-//! to its intro queue. A node that refuses one device, on the `Put` with
-//! another code than `DENIED` or on the intro route (one refusing intro node
-//! beside a silent one included), passes that device over and the round
-//! completes; a node that does not answer, on the `Put` or on the intro route,
+//! 0021 sections 2.5, 2.7 and 2.16). Every message goes to the intro queue of
+//! its device, also when this account holds a grant of it: the grant names no
+//! node, and no card the correspondent issued names the node of its mailbox, so
+//! no `Put` is made. A node that refuses one device on the intro route (one
+//! refusing intro node beside a silent one included) passes that device over
+//! and the round completes; a node that does not answer on the intro route
 //! leaves the round waiting for its messages.
 
 use crate::identifiers::{
@@ -20,7 +20,6 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 use super::people::{Correspondent, PUBLIC, Rotating, outcomes, roles};
 use crate::test_network::network;
 use crate::{
-    contact_card::CardNodes,
     error::{IntroSendError, SdkError, TransportError},
     linking::{GrantSender, test_support::received_write_grant},
     messenger::{
@@ -86,7 +85,7 @@ async fn with_no_grant_held_the_message_goes_to_the_intro_queue_and_the_round_co
 }
 
 #[tokio::test]
-async fn with_a_grant_held_the_message_is_put_into_that_mailbox_and_not_sent_to_the_intro_queue() {
+async fn with_a_grant_held_the_message_goes_to_the_intro_queue_and_nothing_is_put() {
     let (rotating, correspondent) = due_with_correspondent(1);
     hold_a_grant_from_device_one(&rotating, &correspondent);
 
@@ -95,13 +94,17 @@ async fn with_a_grant_held_the_message_is_put_into_that_mailbox_and_not_sent_to_
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
     assert_eq!(
         rotating.nodes.put_mailboxes(),
-        vec![*received_write_grant(b"public").mailbox_id()]
+        Vec::new(),
+        "the held grant names no node: no node is shown its mailbox id"
     );
-    assert_eq!(rotating.nodes.intro_recipients(), Vec::new());
+    assert_eq!(
+        rotating.nodes.intro_recipients(),
+        vec![(*correspondent.id().as_bytes(), 1)]
+    );
 }
 
 #[tokio::test]
-async fn a_denied_put_sends_the_message_to_the_intro_queue_and_the_round_completes() {
+async fn a_put_answer_the_node_would_give_is_never_asked_for_and_the_round_completes() {
     let (rotating, correspondent) = due_with_correspondent(1);
     hold_a_grant_from_device_one(&rotating, &correspondent);
     rotating
@@ -111,7 +114,7 @@ async fn a_denied_put_sends_the_message_to_the_intro_queue_and_the_round_complet
     let report = run_delivering(&rotating).await;
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    assert_eq!(rotating.nodes.put_mailboxes().len(), 1, "one put, no retry");
+    assert_eq!(rotating.nodes.all_put_attempts(), 0, "no put at any node");
     assert_eq!(
         rotating.nodes.intro_recipients(),
         vec![(*correspondent.id().as_bytes(), 1)]
@@ -136,12 +139,12 @@ async fn a_device_the_node_refuses_is_passed_over_and_the_others_still_get_their
 }
 
 #[tokio::test]
-async fn a_put_the_node_refuses_with_another_code_than_denied_passes_the_device_over() {
+async fn an_intro_the_node_refuses_with_a_grant_held_passes_the_device_over() {
     let (rotating, correspondent) = due_with_correspondent(1);
     hold_a_grant_from_device_one(&rotating, &correspondent);
     rotating
         .nodes
-        .answer_puts([Err(TransportError::Rejected(ErrorCode::QuotaExceeded))]);
+        .answer_intros([Err(IntroSendError::TicketRefused)]);
 
     let report = run_delivering(&rotating).await;
 
@@ -150,19 +153,17 @@ async fn a_put_the_node_refuses_with_another_code_than_denied_passes_the_device_
         vec![RoundOutcome::Completed],
         "a refusal is an answer: the device is passed over, the round does not wait"
     );
-    assert_eq!(rotating.nodes.put_mailboxes().len(), 1, "one put, no retry");
-    assert_eq!(
-        rotating.nodes.intro_recipients(),
-        Vec::new(),
-        "only a `DENIED` goes on to the intro queue"
-    );
+    assert_eq!(rotating.nodes.all_put_attempts(), 0, "no put, no retry");
+    assert_eq!(rotating.nodes.intro_recipients(), Vec::new());
 }
 
 #[tokio::test]
-async fn a_put_the_node_does_not_answer_leaves_the_round_waiting_for_its_messages() {
+async fn an_intro_the_node_does_not_answer_with_a_grant_held_leaves_the_round_waiting() {
     let (rotating, correspondent) = due_with_correspondent(1);
     hold_a_grant_from_device_one(&rotating, &correspondent);
-    rotating.nodes.answer_puts([Err(TransportError::TimedOut)]);
+    rotating
+        .nodes
+        .answer_intros([Err(IntroSendError::Transport(TransportError::TimedOut))]);
 
     let report = run_delivering(&rotating).await;
 
@@ -172,7 +173,12 @@ async fn a_put_the_node_does_not_answer_leaves_the_round_waiting_for_its_message
     let report = run_delivering(&rotating).await;
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    assert_eq!(rotating.nodes.put_mailboxes().len(), 2, "sent again");
+    assert_eq!(rotating.nodes.intro_attempts(), 2, "sent again");
+    assert_eq!(
+        rotating.nodes.intro_recipients(),
+        vec![(*correspondent.id().as_bytes(), 1)]
+    );
+    assert_eq!(rotating.nodes.all_put_attempts(), 0);
     assert_eq!(rotating.nodes.registrations_sent(), vec![2], "one version");
 }
 
@@ -201,17 +207,11 @@ async fn an_intro_route_with_one_refusing_and_one_silent_node_makes_the_device_u
         .answer_intros([Err(IntroSendError::QueueFull)]);
     rotating.nodes.silence("silent-node");
     let messenger = rotating.messenger();
-    let addresses = ["mailbox-node", "refusing-node", "silent-node"];
+    let intro = ["refusing-node", "silent-node"];
     let device = DeviceId::new(1).unwrap();
 
     let delivery = messenger
-        .deliver_sealed_grant(
-            &CardNodes::of(&addresses).unwrap(),
-            &correspondent.id(),
-            device,
-            &network(PUBLIC),
-            b"no grant is held: the intro queue seals its own blob".to_vec(),
-        )
+        .deliver_grant_by_intro(&intro, &correspondent.id(), device, &network(PUBLIC))
         .await;
 
     assert_eq!(

@@ -231,16 +231,23 @@ impl ContactCard {
 /// The nodes of a card by role: the one place that
 /// tells the node of the mailbox from the intro nodes, for the send and for
 /// adding a contact.
+///
+/// A `Put` goes only to a node a card the recipient issued names first (ADR 0021
+/// section 2.16): a held grant names no node, so that card is the one proof of
+/// the node of the recipient's mailbox. With no such card the mailbox node is
+/// `None` and every route is the intro queue.
 pub(crate) struct CardNodes<'a> {
-    /// The first node: the one that keeps the mailbox, where a `Put` goes.
-    pub(crate) mailbox: &'a str,
+    /// The node of the recipient's mailbox, where a `Put` goes: the first node of
+    /// a card the recipient issued; `None` when no node of the mailbox is proven.
+    pub(crate) mailbox: Option<&'a str>,
     /// The nodes of the directory, the bundle and the intro queue: every node
     /// after the first when the card has two or more, the one node otherwise.
     pub(crate) intro: &'a [&'a str],
 }
 
 impl<'a> CardNodes<'a> {
-    /// The roles of `addresses`, the node addresses of a card in card order.
+    /// The roles of `addresses`, the node addresses of a card the recipient
+    /// issued, in card order: the first holds the mailbox.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no address (a card always names one).
@@ -248,7 +255,7 @@ impl<'a> CardNodes<'a> {
         let mailbox = addresses.first().ok_or(SdkError::NoNodeAddress)?;
         let intro = addresses.get(1..).filter(|rest| !rest.is_empty());
         Ok(Self {
-            mailbox,
+            mailbox: Some(mailbox),
             intro: intro.unwrap_or(addresses),
         })
     }
@@ -269,6 +276,21 @@ impl<'a> CardNodes<'a> {
             .iter()
             .copied()
             .find(|address| Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian))
+    }
+
+    /// The roles of `addresses` when none of them is proven to hold the
+    /// recipient's mailbox: no mailbox node, and every address is an intro node.
+    ///
+    /// # Errors
+    /// [`SdkError::NoNodeAddress`] for no address.
+    pub(crate) fn intro_only(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
+        if addresses.is_empty() {
+            return Err(SdkError::NoNodeAddress);
+        }
+        Ok(Self {
+            mailbox: None,
+            intro: addresses,
+        })
     }
 }
 

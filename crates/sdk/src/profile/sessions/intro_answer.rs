@@ -10,10 +10,17 @@
 //! opened and no node asked before it passed; bound B1, at most one answer per
 //! (sender device address, network, own registration version) per open, in
 //! memory, with the version read from the store now (without B1 two devices
-//! whose grants both fail would answer each other forever); a `MailboxPut` blob
-//! on the stored session, then on `DENIED` an `IntroQueue` blob into the intro
-//! queue (two classes need two seals, spec section 4.5.8). The key is marked
-//! only once a node stored a blob.
+//! would answer each other's answers within one open); an `IntroQueue` blob on
+//! the stored session into the intro queue of the sender's device. The key is
+//! marked only once a node stored the blob. Across opens the exchange ends at
+//! the token: a control message whose grant this device already held at its
+//! version mints none (`IntroAnswer::minted`).
+//!
+//! The answer goes to the intro queue only, never by `Put` with a grant held for
+//! the sender: the grant names no node, and the node the answer is sent on has
+//! just handed over the sender's intro blob, whose clear header names the
+//! sender's account, so a `Put` there would tie the sender's mailbox to it (ADR
+//! 0021 sections 2.13 and 2.16).
 
 use std::sync::Arc;
 
@@ -29,7 +36,6 @@ use super::device_send::Sealed;
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
-    error::SdkError,
     port::DirectoryNode,
     profile::{
         Profile,
@@ -63,41 +69,12 @@ impl Profile {
         let Some(turn) = self.begin_intro_answer(&sender, network) else {
             return;
         };
-        let Ok(grant) = self.held_grant(&sender, network) else {
-            return;
-        };
-        let content = |class| SendContent::grant_only(network, class);
-        if let Some(grant) = grant {
-            let Some(blob) = self
-                .seal_answer(
-                    directory,
-                    account,
-                    &sender,
-                    content(SizeClass::MailboxPut),
-                    clock,
-                )
-                .await
-            else {
-                return;
-            };
-            let Ok(permit) = self.refuse_sending_when_removed() else {
-                return;
-            };
-            let put = node
-                .put(grant.mailbox_id(), blob, grant.write_key(), permit.into())
-                .await;
-            match after_put(put) {
-                AfterPut::Stored => return turn.stored(),
-                AfterPut::IntroQueue => {}
-                AfterPut::Dropped => return,
-            }
-        }
         let Some(blob) = self
             .seal_answer(
                 directory,
                 account,
                 &sender,
-                content(SizeClass::IntroQueue),
+                SendContent::grant_only(network, SizeClass::IntroQueue),
                 clock,
             )
             .await
@@ -158,26 +135,3 @@ impl Profile {
         }
     }
 }
-
-/// What the answer does after its `Put`.
-#[derive(Debug, PartialEq, Eq)]
-enum AfterPut {
-    /// A node stored the blob: the answer is done.
-    Stored,
-    /// The node refused the grant with `DENIED`: the answer goes to the intro queue instead.
-    IntroQueue,
-    /// Any other failure: the answer is dropped and the next intro message retries.
-    Dropped,
-}
-
-/// Reads the outcome of the `Put` of an answer: only `DENIED` falls to the intro queue.
-fn after_put(put: Result<(), SdkError>) -> AfterPut {
-    match put {
-        Ok(()) => AfterPut::Stored,
-        Err(error) if error.is_denied() => AfterPut::IntroQueue,
-        Err(_) => AfterPut::Dropped,
-    }
-}
-
-#[cfg(test)]
-mod tests;

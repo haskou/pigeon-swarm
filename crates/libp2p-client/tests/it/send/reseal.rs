@@ -232,6 +232,10 @@ async fn a_copy_a_node_took_and_the_receiver_lost_reaches_it_once_through_a_new_
     )
     .await;
     granted(&mut alice_device, &mut bob_device).await;
+    // Alice answered Bob's accept into his intro queue, never by `Put` (ADR 0021 section 2.16): Bob
+    // reads her grant before the text and answers it once into hers, and Alice reads that answer.
+    bob_device.next_control().await;
+    alice_device.next_control().await;
     let second = alice_device.send(&bob_device.card, b"second").await;
     assert_eq!(second.devices(), &[(bob.device, Delivery::Put)]);
     let id = second.copies()[0].id;

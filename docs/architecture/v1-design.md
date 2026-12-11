@@ -669,7 +669,10 @@ Not built yet.
 
 #### 4.5.5 The write permission: holders, grants, accepting a grant, the store rules
 
-[ADR 0021 section 2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules)
+[ADR 0021 section 2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules).
+Where a held grant is written (a `Put` only to the first node of a card the recipient issued; the fan-out of a linked
+device, the rotation and the intro answer use the intro queue):
+[ADR 0021 section 2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules)
 
 #### 4.5.6 What the node checks on every `Put`; replica treatment
 

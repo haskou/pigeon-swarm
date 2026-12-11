@@ -23,7 +23,10 @@ use std::time::Duration;
 
 use pigeon_crypto::mothers;
 
-use crate::messenger::{RoundOutcome, RoundReport};
+use crate::{
+    error::SdkError,
+    messenger::{RotationRunReport, RoundOutcome, RoundReport},
+};
 use queue::Run;
 
 /// The seeds of the correspondents: the test mothers B and C.
@@ -48,7 +51,12 @@ fn due_scene() -> scene::Scene {
 
 /// How the rounds of a run ended; empty when the run failed or nothing was due.
 fn outcomes(run: &Run) -> Vec<RoundOutcome> {
-    run.report.as_ref().map_or_else(
+    outcomes_of(&run.report)
+}
+
+/// How the rounds of `report` ended; empty when the run failed or nothing was due.
+fn outcomes_of(report: &Result<RotationRunReport, SdkError>) -> Vec<RoundOutcome> {
+    report.as_ref().map_or_else(
         |_| Vec::new(),
         |report| report.rounds().iter().map(RoundReport::outcome).collect(),
     )

@@ -22,14 +22,13 @@ use pigeon_crypto::clock::Clock;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
 use super::pacing::OutboxPacing;
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
-    port::{IntroNode, OutboundNode, OwnMailboxNode},
+    port::{IntroNode, OwnMailboxNode},
     profile::{Profile, ReceiverDirectory, SweepSeat},
 };
 
@@ -64,10 +63,6 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The class N connection: the own intro queue, and the delivery of the
     /// answer to an accepted correspondent's intro message (`answer`).
     intro_node: I,
-    /// The `Put` of `intro_node` when it writes into mailboxes: set only by
-    /// [`Receiver::over`]; `None` in the tests that build a receiver from parts,
-    /// whose answers go through the intro queue.
-    put: Option<PutOn<I>>,
     account: Arc<DeviceAccount>,
     /// The clock of the confirm time of the own mailbox (ADR 0021 section 2.11).
     clock: Arc<dyn Clock>,
@@ -166,15 +161,12 @@ enum Read {
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
-    pub(super) fn over(parts: ReceiverParts<'profile, N, I>) -> Self
-    where
-        I: OutboundNode,
-    {
+    pub(super) fn over(parts: ReceiverParts<'profile, N, I>) -> Self {
         let opens = Box::new(ProfileOpens::new(
             parts.profile.inbox(Arc::clone(&parts.clock)),
         ));
         let linking = parts.profile.linking().clone();
-        Self::assemble(parts, Some(put_on::<I>), opens, linking)
+        Self::assemble(parts, opens, linking)
     }
 
     /// A receiver over the given parts, for the tests that play the two sources
@@ -200,14 +192,13 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             directory: None,
             pacing: Arc::new(OutboxPacing::new()),
         };
-        Self::assemble(parts, None, opens, linking)
+        Self::assemble(parts, opens, linking)
     }
 
-    /// The receiver of `parts` with its writer, its handler and its linking
+    /// The receiver of `parts` with its handler and its linking
     /// state given: every cursor and flag starts empty.
     fn assemble(
         parts: ReceiverParts<'profile, N, I>,
-        put: Option<PutOn<I>>,
         opens: Box<dyn Opens + 'profile>,
         linking: OwnLinking,
     ) -> Self {
@@ -224,7 +215,6 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         Self {
             mailbox_node,
             intro_node,
-            put,
             account,
             clock,
             profile,

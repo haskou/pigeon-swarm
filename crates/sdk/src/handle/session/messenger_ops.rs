@@ -4,8 +4,8 @@
 
 use super::Session;
 use crate::{
-    ContactCard, ContactProfileFetch, NetworkId, NodeRoles, OwnProfile, PendingRotation,
-    ProfileEdit, PublicProfile, RecheckSettings, StoredNode,
+    ContactCard, ContactProfileFetch, MessagingTarget, NetworkId, NodeRoles, OwnProfile,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, StoredNode,
     handle::{
         command::Reply, error::HandleError, interrupts::Care, payload::LinkingStatus,
         receivers::ReceiverId, wire::Slot,
@@ -83,15 +83,27 @@ where
     pub(super) async fn confirm_senders(
         &mut self,
         mode: Care,
-        card: Slot<ContactCard>,
+        target: Slot<MessagingTarget>,
         mut reply: Reply<AccountId>,
     ) {
-        let (messenger, card) = (self.messenger, card.into_inner());
+        let (messenger, target) = (self.messenger, target.into_inner());
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.confirm_senders(&card))
+            .drive(mode, &mut reply, messenger.confirm_senders(&target))
             .await;
         reply.conclude(driven);
+    }
+
+    /// Makes the target of the held contact `account`; reads the store only, so it cannot be cut
+    /// short.
+    pub(super) fn target_of_contact(
+        &mut self,
+        account: Slot<AccountId>,
+        roles: Slot<NodeRoles>,
+        reply: Reply<MessagingTarget>,
+    ) {
+        let (account, roles) = (account.into_inner(), roles.into_inner());
+        reply.send_sdk(self.messenger.target_of_contact(&account, &roles));
     }
 
     pub(super) fn own_profile(&mut self, reply: Reply<Option<OwnProfile>>) {
@@ -124,13 +136,13 @@ where
     pub(super) async fn fetch_contact_profile(
         &mut self,
         mode: Care,
-        card: Slot<ContactCard>,
+        target: Slot<MessagingTarget>,
         mut reply: Reply<ContactProfileFetch>,
     ) {
-        let (messenger, card) = (self.messenger, card.into_inner());
+        let (messenger, target) = (self.messenger, target.into_inner());
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.fetch_contact_profile(&card))
+            .drive(mode, &mut reply, messenger.fetch_contact_profile(&target))
             .await;
         reply.conclude(driven);
     }

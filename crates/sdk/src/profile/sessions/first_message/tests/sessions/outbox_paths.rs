@@ -70,7 +70,7 @@ fn plant_put_copy(owner: &Party, peer: &Party, network: &[u8]) -> QueueCopy {
 }
 
 /// A copy that waits for a `Put` by the grant of `public`, queued now.
-fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
+pub(super) fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
     plant_put_copy(owner, peer, b"public")
 }
 

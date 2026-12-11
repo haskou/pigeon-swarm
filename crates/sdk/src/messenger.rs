@@ -18,6 +18,7 @@
 mod contact_add;
 mod contact_list;
 mod contact_profile;
+mod contact_target;
 mod own_profile;
 mod pacing;
 mod receiver;

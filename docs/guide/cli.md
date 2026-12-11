@@ -1281,7 +1281,8 @@ grant this device holds gets the message in the mailbox it granted (spec
 §4.5.5); every other device gets it in its intro queue (spec §4.5.8). When a
 device could not be reached, `send` exits with code 1 and the reason `the
 message was not delivered to every device of the recipient`. The card of the
-recipient names its mailbox node first (the only node `send` writes a `Put` to)
+recipient names its mailbox node first (the only node `send` writes a `Put` to,
+because the recipient issued the card; ADR 0021 section 2.16)
 and its intro nodes after it (where `send` asks for the directory, the bundle and
 the intro queue). The log of `send` (standard error) says, for each device, the
 route it took: `route="put"`, `route="intro"`, `route="unreachable"` or

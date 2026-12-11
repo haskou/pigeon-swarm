@@ -72,11 +72,9 @@ pub(super) fn write_key_of(mailbox: &OwnMailbox) -> MailboxWritePublicKey {
     MailboxWriteKey::public_key(mailbox.write_key()).unwrap()
 }
 
-/// One sealed message the queue took, as it was handed over.
+/// One message the queue took, as it was handed over.
 pub(super) struct Taken {
     pub(super) peer: AccountId,
-    pub(super) device_id: u8,
-    pub(super) blob: Vec<u8>,
 }
 
 /// A queue that takes every batch and keeps the messages.
@@ -96,11 +94,7 @@ impl GrantQueue for TakingQueue {
     ) -> impl Future<Output = Result<(), SdkError>> {
         self.0
             .borrow_mut()
-            .extend(messages.iter().map(|message| Taken {
-                peer: message.peer,
-                device_id: message.device_id.get(),
-                blob: message.blob.clone(),
-            }));
+            .extend(messages.iter().map(|message| Taken { peer: message.peer }));
         std::future::ready(Ok(()))
     }
 }

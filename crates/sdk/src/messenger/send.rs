@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Sending a message to a contact card (ADR 0021 sections 2.5, 2.7, 2.13, 2.15; ADR 0011 section
-//! 2.6). A card names an account and its nodes: the first holds the mailbox, the others are intro
-//! nodes. Per send:
+//! Sending a message to a messaging target (ADR 0021 sections 2.5, 2.7, 2.13, 2.15, 2.16; ADR 0011
+//! section 2.6): a contact card the recipient issued, whose first node holds the mailbox and whose
+//! others are intro nodes, or the target this device made of a held contact
+//! ([`crate::MessagingTarget`]), which names no mailbox node. Per send:
 //! 1. The `IdentityDoc` of the first intro node that answers must name the claimed account; only
 //!    then is the `DeviceList` stored. An identity change refuses a verified contact
 //!    ([`SdkError::VerifiedIdentityChanged`]) and warns for an unverified one.
-//! 2. Each active device gets its own sealed message: a `Put` when a grant is held (a `DENIED`
-//!    starts the recovery of ADR 0021 section 2.15, then the intro queue; any other failure is a
-//!    retryable [`Delivery::Failed`]), else an intro blob, node by node in card order.
+//! 2. Each active device gets its own sealed message: a `Put` when a grant is held and the target
+//!    names a mailbox node (a `DENIED` starts the recovery of ADR 0021 section 2.15, then the intro
+//!    queue; any other failure is a retryable [`Delivery::Failed`]), else an intro blob, node by
+//!    node in card order.
 //!
 //! The text is written once to the local chat history, in the transaction that stores the first
 //! copy of the send, whichever device it is for; every later copy carries the index of that row.
@@ -58,6 +60,7 @@ use crate::{
     error::SdkError,
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
+    messaging_target::{AsMessagingTarget, MessagingTarget},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
     profile::{ContentKind, CopyRoute, QueueCopy, SentRow},
 };
@@ -160,9 +163,15 @@ impl Target<'_> {
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
-    /// Seals `text` for every active device of the account `card` names and
+    /// Seals `text` for every active device of the account `target` names and
     /// delivers it (see the module documentation). A grant of this device's
     /// mailbox in `network` goes with the text when the send gate lets one go.
+    ///
+    /// `target` is a [`ContactCard`] the recipient issued or a [`MessagingTarget`]:
+    /// a target this device made of a held contact
+    /// ([`Messenger::target_of_contact`]) names no mailbox node, so every copy
+    /// to it goes through the intro queue, also when a grant is held (ADR 0021
+    /// section 2.16).
     ///
     /// `inbox` is the [`Receiver`] of this device that
     /// [`Messenger::publish_inbox`] returned: a `Put` that the node refuses with
@@ -183,18 +192,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull` for a text that would
     /// pass a bound of the local history (nothing is sent, sealed or deleted). A failure for one
     /// device is in its [`Delivery`], not here.
-    pub async fn send(
+    pub async fn send<T: AsMessagingTarget + ?Sized>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
-        card: &ContactCard,
+        target: &T,
         network: &SdkNetworkId,
         text: &[u8],
     ) -> Result<SendReport, SdkError> {
-        self.deliver(inbox, card, network.as_proto(), Some(text))
+        let target = target.messaging_target();
+        self.deliver(inbox, &target, network.as_proto(), Some(text))
             .await
     }
 
-    /// The user accepted the message request of the account `card` names (ADR
+    /// The user accepted the message request of the account `target` names (ADR
     /// 0021 section 2.5): makes it an accepted correspondent and sends a
     /// grant-only message of this device's mailbox in `network` to each of its
     /// active devices, by the route [`Messenger::send`] takes. A device that is
@@ -202,29 +212,30 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// # Errors
     /// As [`Messenger::send`].
-    pub async fn accept(
+    pub async fn accept<T: AsMessagingTarget + ?Sized>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
-        card: &ContactCard,
+        target: &T,
         network: &SdkNetworkId,
     ) -> Result<SendReport, SdkError> {
-        self.deliver(inbox, card, network.as_proto(), None).await
+        let target = target.messaging_target();
+        self.deliver(inbox, &target, network.as_proto(), None).await
     }
 
-    /// The account `card` names, as the lower type: the body of
+    /// The account `target` names, as the lower type: the body of
     /// [`Messenger::confirm_senders`], which holds the rules and the errors.
     pub(crate) async fn confirm_senders_crypto(
         &self,
-        card: &ContactCard,
+        target: &MessagingTarget,
     ) -> Result<AccountId, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
-        let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
-        let (_directory, peer, _contact) = self.fetch_contact(card, &nodes).await?;
+        let addresses: Vec<&str> = target.card().node_addresses().collect();
+        let nodes = target.nodes(&addresses)?;
+        let (_directory, peer, _contact) = self.fetch_contact(target.card(), &nodes).await?;
         Ok(peer)
     }
 
-    /// Fetches the `DeviceList` of the account `card` names the way step 1 of a
+    /// Fetches the `DeviceList` of the account `target` names the way step 1 of a
     /// send does (see the module documentation), and seals and sends nothing:
     /// the list is stored as the contact, and its active devices count as
     /// fetched in this open of the profile. A message that one of them sends
@@ -234,8 +245,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// R7 receive side). This is how a program that only receives, such as one
     /// run of the command-line `receive`, confirms the sender it expects.
     ///
-    /// Returns the account the card's node proved, never the card's claim
-    /// alone. The account does not become an accepted correspondent.
+    /// Returns the account the target's node proved, never the claim alone.
+    /// The account does not become an accepted correspondent. `target` is a
+    /// [`ContactCard`] or a [`MessagingTarget`], as for [`Messenger::send`].
     ///
     /// # Errors
     /// As step 1 of [`Messenger::send`]: [`SdkError::OwnDeviceRemoved`],
@@ -244,8 +256,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// that do not verify or a fork, [`SdkError::OwnListAsContactList`] for a
     /// card of this account, and [`SdkError::Store`]. Nothing is recorded as
     /// fetched then.
-    pub async fn confirm_senders(&self, card: &ContactCard) -> Result<SdkAccountId, SdkError> {
-        self.confirm_senders_crypto(card)
+    pub async fn confirm_senders<T: AsMessagingTarget + ?Sized>(
+        &self,
+        target: &T,
+    ) -> Result<SdkAccountId, SdkError> {
+        self.confirm_senders_crypto(&target.messaging_target())
             .await
             .map(SdkAccountId::from_crypto)
     }
@@ -254,7 +269,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     async fn deliver(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
-        card: &ContactCard,
+        target: &MessagingTarget,
         network: &NetworkId,
         text: Option<&[u8]>,
     ) -> Result<SendReport, SdkError> {
@@ -264,6 +279,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // A removed device seals and connects nothing, and its copies are dropped; each put and
         // intro takes its own permit right before it is sent.
         self.refuse_when_removed_dropping()?;
+        let card = target.card();
         // A text that cannot be stored is refused before any node is asked or anything is sealed;
         // the claim is the account the send proves (resolution refuses another one).
         if let Some(text) = text {
@@ -278,7 +294,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             None => Content::GrantOnly,
         };
         let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
+        let nodes = target.nodes(&addresses)?;
         // A text whose account or list no node served is kept, when the failure is the wire's.
         let (mut directory, peer, document) =
             match self.resolve_at_answering_node(card, &nodes).await {

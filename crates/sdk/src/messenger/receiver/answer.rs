@@ -10,80 +10,26 @@
 //!
 //! The answer is delivered on the class N connection the receiver reads its
 //! intro queue on (ADR 0021 section 2.13), never on the class U connection of
-//! the own mailbox. That connection can `Put` only when the receiver was made
-//! over a node connector ([`Receiver::over`]): the bound that makes it a
-//! mailbox writer is kept there as [`PutOn`], so the read path keeps its type
-//! parameters.
+//! the own mailbox, and only into the intro queue of the sender's device: never
+//! by `Put` (ADR 0021 section 2.16).
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin};
 
-use pigeon_crypto::{
-    clock::Clock, identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner,
-};
-use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_crypto::identity_records::device_list::RemoteDevice;
 
 use super::Receiver;
 use crate::{
-    error::{IntroSendError, SdkError, TransportError},
-    messenger::timestamp_ms,
-    port::{IntroNode, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+    error::IntroSendError,
+    port::{IntroNode, OwnMailboxNode, SendPermit},
     profile::devices::grants::gate::{AnswerNode, IntroAnswer},
 };
 
-/// The `Put` of the class N connection `I`, kept by a receiver whose connection
-/// writes into mailboxes.
-pub(super) type PutOn<I> =
-    for<'call> fn(
-        &'call mut I,
-        &'call MailboxId,
-        Vec<u8>,
-        &'call dyn PutSigner,
-        u64,
-        PutPermit<'call>,
-    ) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + 'call>>;
-
-/// The `Put` of a connection that writes into mailboxes, as a [`PutOn`].
-pub(super) fn put_on<'call, I: OutboundNode>(
-    node: &'call mut I,
-    mailbox: &'call MailboxId,
-    blob: Vec<u8>,
-    write_key: &'call dyn PutSigner,
-    timestamp_ms: u64,
-    permit: PutPermit<'call>,
-) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + 'call>> {
-    Box::pin(node.put(mailbox, blob, write_key, timestamp_ms, permit))
-}
-
-/// The class N connection of a receiver as the gate's [`AnswerNode`]: the
-/// timestamp of a `Put` comes from the receiver's clock.
+/// The class N connection of a receiver as the gate's [`AnswerNode`].
 struct IntroConnection<'receiver, I> {
     node: &'receiver mut I,
-    put: Option<PutOn<I>>,
-    clock: &'receiver Arc<dyn Clock>,
 }
 
 impl<I: IntroNode> AnswerNode for IntroConnection<'_, I> {
-    fn put<'call>(
-        &'call mut self,
-        mailbox: &'call MailboxId,
-        blob: Vec<u8>,
-        write_key: &'call dyn PutSigner,
-        permit: PutPermit<'call>,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>> {
-        // Only a receiver built from parts in a test has no `Put`: its answer
-        // with a grant ends here, unmarked.
-        let Some(put) = self.put else {
-            return Box::pin(std::future::ready(Err(SdkError::Transport(
-                TransportError::UnexpectedResponse,
-            ))));
-        };
-        let timestamp = timestamp_ms(self.clock.as_ref());
-        Box::pin(async move {
-            put(self.node, mailbox, blob, write_key, timestamp?, permit).await?;
-            Ok(())
-        })
-    }
-
     fn send_intro<'call>(
         &'call mut self,
         device: &'call RemoteDevice,
@@ -109,8 +55,6 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         };
         let mut node = IntroConnection {
             node: &mut self.intro_node,
-            put: self.put,
-            clock: &self.clock,
         };
         answerer
             .answer_intro(

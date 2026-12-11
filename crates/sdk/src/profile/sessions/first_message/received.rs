@@ -119,7 +119,9 @@ impl Profile {
     /// returns what is left to hand out: the sender only with `standing`
     /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
     /// the replies minted for the device the open bound: the answer token for
-    /// an intro-queue message (`from`) and the acknowledgement due for a text.
+    /// an intro-queue message (`from`), none for a control message whose grant
+    /// this device already held at its version ([`IntroAnswer::minted`]), and the
+    /// acknowledgement due for a text.
     /// A message with a confirmed sender is also written to the history of its
     /// conversation, here and nowhere else: the one place every contact message
     /// passes after the ratchet step was stored, and no message of the own
@@ -144,6 +146,8 @@ impl Profile {
         standing: Option<ConfirmedSender<SpentListFetch>>,
     ) -> Result<(Received, Replies), ShownBefore> {
         let grant = opened.take_write_grant();
+        // Read before the gate stores the grant: whether it brought anything new.
+        let repeat = opened.is_control() && self.holds_grant_of(source.sender, grant.as_ref());
         let provenance = opened.provenance();
         let acked = opened.delivery_ack().copied();
         let id = opened.message_id().copied();
@@ -180,7 +184,7 @@ impl Profile {
         }
         let replies = Replies {
             held,
-            answer: IntroAnswer::minted(self, source.sender, from),
+            answer: IntroAnswer::minted(self, source.sender, from, repeat),
             // A text whose id could not be recorded has no entry to settle: it is shown and
             // not acknowledged.
             ack: due.filter(|_| state == IdState::Recorded),

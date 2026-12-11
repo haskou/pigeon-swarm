@@ -1140,8 +1140,11 @@ Source: `pigeon-proto` `signing_domains` (the lists and the tests), `session_bin
 Two CLIs exchange messages through nodes. `pigeon-cli receive` registers a mailbox, writes a
 contact card and waits. `pigeon-cli send` reads that card, proves the account it names, starts a
 session with every active device of the account and delivers one message per device. A device
-whose write grant the sender holds gets the message in the mailbox it granted, with a `Put`. Any
-other device gets it in its intro queue. A first message therefore goes by the intro queue and
+whose write grant the sender holds gets the message in the mailbox it granted, with a `Put` at the
+first node of a card that the recipient issued. Any other device gets it in its intro queue. A contact
+that the sender holds without such a card (one added by its username) is sent to through a target the
+SDK makes, which names no mailbox node, so every message to it goes by the intro queue (ADR 0021
+section 2.16). A first message therefore goes by the intro queue and
 carries no grant, because a grant in a first message is dropped. The receiver reads its intro
 queue and opens the message, and a reply to it carries a grant of the replier's mailbox. From
 then on the first sender holds a grant and the next message is a `Put`. The end-to-end test of
@@ -1153,7 +1156,9 @@ same transaction that moves the ratchet; a copy that no node took stays queued, 
 older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
 Every text carries the id of its copy inside the session. The receiving device acknowledges each
 text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
-sent into the sender's mailbox after a jittered delay; a copy of a text a node took shows as sent
+sent into the sender's mailbox after a jittered delay (a contact reached by a target made of a held
+contact is sent no acknowledgement: the copy ends and the contact's text stays not acknowledged, ADR
+0021 section 2.16.1); a copy of a text a node took shows as sent
 until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
@@ -1701,8 +1706,8 @@ key (section 7.2).
 
 A revocation by one device is followed by a **rotation** of the own mailbox: the revoked device
 may still hold the write key, so every remaining device registers its mailbox again with a new
-write key, at a time drawn at random some hours later, and sends the new grant to every active
-device of each accepted correspondent and, through their intro queues, to its own other devices.
+write key, at a time drawn at random some hours later, and sends the new grant, through the intro
+queue, to every active device of each accepted correspondent and to its own other devices.
 `receive` runs the rotation that is due, retries it on a doubling schedule when a node does not
 answer, and writes each change of its state on standard error. A contact that has not yet seen the
 new list still accepts the messages of the revoked device.

@@ -28,11 +28,11 @@ use pigeon_store::{
 
 use super::Messenger;
 use crate::{
-    contact_card::{CardNodes, ContactCard},
     directory::{DirectoryClient, FetchKind},
     error::{ProfileRecordCause, RecordCause, SdkError, TransportError},
     identifiers::AccountId as SdkAccountId,
     mailbox_vault::MailboxVault as _,
+    messaging_target::AsMessagingTarget,
     port::{DirectoryConnector, NodeConnector},
     public_profile::{ContactProfileFetch, PublicProfile},
 };
@@ -58,9 +58,10 @@ enum NodeSaid {
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
-    /// Asks the directory nodes of `card`, in card order, for the profile of the contact it names,
-    /// and holds the first newer one that verifies (see the module documentation). The held
-    /// profile is shown by [`Messenger::contact_profile`].
+    /// Asks the directory nodes of `target`, in card order, for the profile of the contact it
+    /// names, and holds the first newer one that verifies (see the module documentation). The held
+    /// profile is shown by [`Messenger::contact_profile`]. `target` is a
+    /// [`ContactCard`](crate::ContactCard) or a [`MessagingTarget`](crate::MessagingTarget).
     ///
     /// Nothing is sent but the fetch of each node asked, and the asking stops at the first node
     /// that gives a verdict. A node that fails or serves a record the reader refuses is skipped; a
@@ -68,15 +69,17 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError::ProfileNotAContact`] when
-    /// this profile holds no contact for the account of `card` (no node is asked);
+    /// this profile holds no contact for the account of `target` (no node is asked);
     /// [`SdkError::PeerRecord`] with the first refusal of a served record (`WrongAccount`,
     /// `NotNewer`, `InvalidSignature`, a refused encoding); [`SdkError::Transport`] when no node
     /// answered; [`SdkError::Store`] when the held profile cannot be kept or was changed by
     /// another task.
-    pub async fn fetch_contact_profile(
+    pub async fn fetch_contact_profile<T: AsMessagingTarget + ?Sized>(
         &self,
-        card: &ContactCard,
+        target: &T,
     ) -> Result<ContactProfileFetch, SdkError> {
+        let target = target.messaging_target();
+        let card = target.card();
         let _ = self.profile.refuse_when_removed()?;
         let account_id = self
             .profile
@@ -88,7 +91,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .ok_or(SdkError::ProfileNotAContact)?;
         let keys = contact.identity_doc_crypto().keys();
         let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
+        let nodes = target.nodes(&addresses)?;
         let mut first_refusal: Option<SdkError> = None;
         let mut first_transport: Option<SdkError> = None;
         let mut not_published = false;

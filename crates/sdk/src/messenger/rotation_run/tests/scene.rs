@@ -36,7 +36,7 @@ use crate::{
     error::SdkError,
     identity::AccountCreation,
     mailbox_vault::MailboxVault as _,
-    messenger::{Messenger, RotationRunReport},
+    messenger::{Messenger, RotationGrantDelivery, RotationRunReport},
     new_device_draft::ProfileEnvironment,
     node_roles::NodeRoles,
     profile::Profile,
@@ -547,6 +547,30 @@ impl Scene {
         let queue = Queue::default().logging_into(self.mesh.clone());
         let report = self.run_with(&two_node_roles(), &queue).await;
         Run { report, queue }
+    }
+
+    /// One run over two nodes that delivers through the product queue: the
+    /// grant-only messages reach the intro queue of the mesh, sealed there.
+    pub(super) async fn run_delivering(&self) -> Result<RotationRunReport, SdkError> {
+        let roles = two_node_roles();
+        let messenger = self.messenger();
+        let queue = RotationGrantDelivery::new(&messenger, &roles);
+        messenger
+            .run_due_rotations(
+                &SdkNetworkId::from_proto(self.network.clone()),
+                &roles,
+                &queue,
+            )
+            .await
+    }
+
+    /// The grant-only message the intro queue of the mesh holds for device 1 of
+    /// correspondent `index`.
+    pub(super) fn delivered_to(&self, index: usize) -> Vec<u8> {
+        let peer = *self.correspondents[index].id().as_bytes();
+        self.mesh
+            .intro_blob_for(peer, 1)
+            .expect("the grant-only message was delivered")
     }
 
     /// The own mailbox in the network, as stored.

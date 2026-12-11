@@ -73,7 +73,7 @@ pub enum UtcOffsetError {
 /// A source of the local UTC offset at an instant.
 ///
 /// Implementations must be cheap, must not block and must not panic. A test
-/// supplies [`FixedLocalOffset`]; the app supplies [`SystemLocalOffset`].
+/// supplies `FixedLocalOffset`; the app supplies [`SystemLocalOffset`].
 pub trait LocalOffset: Send + Sync {
     /// The offset of the local time zone at `instant`, daylight saving
     /// included.

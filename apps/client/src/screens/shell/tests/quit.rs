@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatDouble, ChatScript};
-use crate::screens::shell::{ChatHandle, ShellScreen};
+use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen};
 
 #[component]
 fn Window() -> Element {
@@ -27,7 +27,9 @@ fn closing_the_window_drops_the_chat_backend_and_calls_nothing_after() {
     let record = double.drop_record();
     let log = double.call_log();
     let port: Rc<dyn ChatBackend> = Rc::new(double);
-    let mut page = VirtualDom::new(Window).with_root_context(ChatHandle(port));
+    let mut page = VirtualDom::new(Window)
+        .with_root_context(ChatHandle(port))
+        .with_root_context(OffsetHandle::utc());
     page.rebuild_in_place();
     // The tasks of the shell run, as the window runs them after the first draw.
     page.mark_dirty(ScopeId::APP);

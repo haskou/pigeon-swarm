@@ -4,7 +4,7 @@
 //! [`TodoMarker`] is drawn on or beside every control the client does not build
 //! yet: an icon, the words "Not built yet" and the id of the card that builds
 //! the part, so it never relies on colour. It is a tab stop named
-//! "Not built yet: <what>". The control beside it is a sibling, is described by
+//! "Not built yet: `<what>`". The control beside it is a sibling, is described by
 //! the marker and does nothing when used. The code beside every marker has a
 //! `TODO` comment with the same card id. A part that protects the person is
 //! never a marker (see [`crate::card`]).

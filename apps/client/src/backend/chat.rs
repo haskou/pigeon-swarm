@@ -2,7 +2,7 @@
 //! The chat port, served by the account library.
 //!
 //! [`SdkChatBackend`] has two halves. The UI half is this type: it sends each
-//! call as a [`ChatCommand`] to the runtime thread and hands back a future of
+//! call as a `ChatCommand` to the runtime thread and hands back a future of
 //! the answer, and it reads the events of the runtime. The other half is the
 //! runtime thread (`thread`): a `current_thread` runtime of its own, which
 //! holds the open account once the first run handed it over ([`ChatInbox`]).

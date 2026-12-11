@@ -20,7 +20,10 @@
 //!   the own account included (PS-1810). Decoration only: the name and the
 //!   safety number say who it is.
 
+use std::time::{Duration, SystemTime};
+
 use dioxus::prelude::*;
+use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use super::parts::{FramedLine, NamedNote, TrustChip};
@@ -55,6 +58,9 @@ pub struct Shown {
     pub direction: Direction,
     /// When it was stored; `None` for a message this device could not store.
     pub time_ms: Option<u64>,
+    /// The local UTC offset at `time_ms`, for its clock and its day line; UTC
+    /// when there is no time.
+    pub offset: UtcOffset,
     /// It is the first stored message of its day: the day line goes over it.
     pub first_of_day: bool,
     /// The text. `Debug` prints its length only.
@@ -143,7 +149,10 @@ pub fn ConversationView(
                 for (place, one) in shown.into_iter().enumerate() {
                     Message {
                         key: "{place}",
-                        day: one.time_ms.filter(|_| one.first_of_day).map(day_line),
+                        day: one
+                            .time_ms
+                            .filter(|_| one.first_of_day)
+                            .map(|time_ms| day_line(time_ms, one.offset)),
                         writer: if one.direction == Direction::Sent { me.clone() } else { name.clone() },
                         colour: if one.direction == Direction::Sent { own } else { Some(colour) },
                         name: name.clone(),
@@ -187,9 +196,11 @@ fn IntroCard(name: String, colour: UserColour) -> Element {
 /// then `pending`, the own messages sent from this window and not stored
 /// yet, in the order they were sent. `delivery` is the delivery line of the
 /// own message at a place, and `retrying` says whether a retry of it is
-/// pending or was refused.
+/// pending or was refused. The clock and the day of each stored message are
+/// in the local time that `offsets` gives for its instant.
 pub fn shown_of(
     chat: &Conversation,
+    offsets: &dyn LocalOffset,
     local: &[LocalLine],
     pending: &[&Pending],
     delivery: impl Fn(HistoryPosition) -> Option<Delivery>,
@@ -200,13 +211,15 @@ pub fn shown_of(
         .lines
         .values()
         .map(|line| {
-            let day = day_number(line.time_ms);
+            let offset = offset_at(offsets, line.time_ms);
+            let day = day_number(line.time_ms, offset);
             let first_of_day = previous_day != Some(day);
             previous_day = Some(day);
             Shown {
                 at: Some(line.at),
                 direction: line.direction,
                 time_ms: Some(line.time_ms),
+                offset,
                 first_of_day,
                 text: line.text.clone(),
                 delivery: match line.direction {
@@ -222,6 +235,7 @@ pub fn shown_of(
         at: None,
         direction: local.direction,
         time_ms: None,
+        offset: UtcOffset::UTC,
         first_of_day: false,
         text: local.text.clone(),
         delivery: local.delivery.map(|(_, state)| state),
@@ -232,6 +246,7 @@ pub fn shown_of(
         at: None,
         direction: Direction::Sent,
         time_ms: None,
+        offset: UtcOffset::UTC,
         first_of_day: false,
         text: row.text.clone(),
         delivery: None,
@@ -253,6 +268,12 @@ pub fn shown_of(
         }
     }
     shown
+}
+
+/// The local UTC offset of `offsets` at the instant `time_ms` milliseconds
+/// after 1 January 1970 UTC.
+fn offset_at(offsets: &dyn LocalOffset, time_ms: u64) -> UtcOffset {
+    offsets.offset_at(SystemTime::UNIX_EPOCH + Duration::from_millis(time_ms))
 }
 
 /// One message, written by `writer` whose colour is `colour`.
@@ -280,7 +301,7 @@ fn Message(
                 p { class: "message-head",
                     WriterName { writer, colour }
                     if let Some(time_ms) = one.time_ms {
-                        span { class: "message-time", "{clock(time_ms)}" }
+                        span { class: "message-time", "{clock(time_ms, one.offset)}" }
                     }
                 }
                 MessageBody { text: one.text.as_text().to_owned() }

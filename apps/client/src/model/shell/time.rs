@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The time of a message, from the milliseconds the account library stored
 //! with it: the clock in the head of a message and the day line over the
-//! first message of a day. Both in UTC and labelled so: the client has no
-//! time-zone data, and the model reads no clock.
+//! first message of a day. Both in the local time of the device: the caller
+//! passes the UTC offset of the message instant (read through the platform
+//! port, daylight saving included), and the model reads no clock and no time
+//! zone.
+
+use pigeon_platform::utc_offset::UtcOffset;
 
 /// The milliseconds of one day.
 const DAY_MS: u64 = 86_400_000;
@@ -36,23 +40,37 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// The day `time_ms` falls on, counted from 1 January 1970 (UTC).
-#[must_use]
-pub const fn day_number(time_ms: u64) -> u64 {
-    time_ms / DAY_MS
+/// The wall-clock milliseconds since 1 January 1970 00:00 of `time_ms` (UTC
+/// milliseconds) in a zone `offset` east of UTC. An instant that the offset
+/// moves before 1970 reads as the start of 1970.
+fn local_ms(time_ms: u64, offset: UtcOffset) -> u64 {
+    let shift = u64::from(offset.seconds().unsigned_abs()) * 1_000;
+    if offset.seconds() < 0 {
+        time_ms.saturating_sub(shift)
+    } else {
+        time_ms.saturating_add(shift)
+    }
 }
 
-/// The clock of `time_ms`: `HH:MM UTC`.
+/// The day `time_ms` falls on in the zone `offset`, counted from 1 January
+/// 1970 of that zone.
 #[must_use]
-pub fn clock(time_ms: u64) -> String {
-    let minutes = (time_ms % DAY_MS) / MINUTE_MS;
-    format!("{:02}:{:02} UTC", minutes / 60, minutes % 60)
+pub fn day_number(time_ms: u64, offset: UtcOffset) -> u64 {
+    local_ms(time_ms, offset) / DAY_MS
 }
 
-/// The day line of `time_ms`: `Thursday, 12 November 2026 (UTC)`.
+/// The clock of `time_ms` in the zone `offset`: `HH:MM`.
 #[must_use]
-pub fn day_line(time_ms: u64) -> String {
-    let days = day_number(time_ms);
+pub fn clock(time_ms: u64, offset: UtcOffset) -> String {
+    let minutes = (local_ms(time_ms, offset) % DAY_MS) / MINUTE_MS;
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// The day line of `time_ms` in the zone `offset`: `Thursday, 12 November
+/// 2026`.
+#[must_use]
+pub fn day_line(time_ms: u64, offset: UtcOffset) -> String {
+    let days = day_number(time_ms, offset);
     // 1 January 1970 was a Thursday: the fourth day from Monday.
     let weekday = WEEKDAYS
         .get(usize::try_from((days + 3) % 7).unwrap_or(0))
@@ -63,7 +81,7 @@ pub fn day_line(time_ms: u64) -> String {
         .get(usize::try_from(month.saturating_sub(1)).unwrap_or(0))
         .copied()
         .unwrap_or_default();
-    format!("{weekday}, {day} {month} {year} (UTC)")
+    format!("{weekday}, {day} {month} {year}")
 }
 
 /// The year, the month (1 to 12) and the day of the month of the day `days`

@@ -16,14 +16,16 @@
 
 use dioxus::prelude::*;
 use dioxus_desktop::{Config, EmbeddedAsset, LogicalSize, WindowBuilder};
+use pigeon_platform::utc_offset::SystemLocalOffset;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
 use crate::model::first_run::FirstRun;
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
-use crate::screens::shell::{ChatHandle, ShellScreen};
+use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen};
 
 /// The title of the window: a constant.
 pub const WINDOW_TITLE: &str = "Pigeon Swarm";
@@ -91,8 +93,9 @@ pub fn config() -> Config {
 /// Call it on the main thread, after the process guards and the start
 /// arguments. It never returns: the process ends when the window is closed.
 ///
-/// The backends are the two values of the root context. The first-run flow
-/// takes the first-run backend from there, the shell the chat backend;
+/// The backends are two values of the root context, and the system source of
+/// the local UTC offset the third. The first-run flow takes the first-run
+/// backend from there, the shell the chat backend and the offset source;
 /// nothing else of the page reaches them. Closing the window drops the page,
 /// and with it both: the chat backend stops its runtime and closes the
 /// account it holds before its drop returns.
@@ -100,7 +103,8 @@ pub fn launch(backends: Backends) -> ! {
     let Backends { first_run, chat } = backends;
     let page = VirtualDom::new(Root)
         .with_root_context(BackendHandle(Rc::new(first_run)))
-        .with_root_context(ChatHandle(Rc::new(chat)));
+        .with_root_context(ChatHandle(Rc::new(chat)))
+        .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)));
     dioxus_desktop::launch::launch_virtual_dom(page, config())
 }
 
@@ -115,7 +119,8 @@ pub fn StyleSheets() -> Element {
 }
 
 /// The root of the page: the style sheets, then the app. The first-run flow
-/// needs a [`BackendHandle`] in the root context, the shell a [`ChatHandle`].
+/// needs a [`BackendHandle`] in the root context, the shell a [`ChatHandle`]
+/// and an [`OffsetHandle`].
 /// At the launch the root looks at the profile folder once
 /// ([`first_run::launch`]).
 #[component]

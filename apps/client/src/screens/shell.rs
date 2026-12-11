@@ -15,8 +15,12 @@
 //! pressed or which form was sent; the handler runs in the root.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use dioxus::prelude::*;
+use pigeon_platform::utc_offset::LocalOffset;
+#[cfg(test)]
+use pigeon_platform::utc_offset::{FixedLocalOffset, UtcOffset};
 
 use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
@@ -52,6 +56,25 @@ use handlers::{FieldForm, ShellControl};
 /// from there. It cannot be printed.
 #[derive(Clone)]
 pub struct ChatHandle(pub Rc<dyn ChatBackend>);
+
+/// The source of the local UTC offset, as a value of the root context: the
+/// clock and the day line of a message are drawn in local time through it, and
+/// nothing else of the page reads the time zone. It cannot be printed.
+#[derive(Clone)]
+pub struct OffsetHandle(pub Arc<dyn LocalOffset>);
+
+#[cfg(test)]
+impl OffsetHandle {
+    /// A source that answers `offset` for every instant.
+    pub(crate) fn fixed(offset: UtcOffset) -> Self {
+        Self(Arc::new(FixedLocalOffset::new(offset)))
+    }
+
+    /// A source that answers UTC: the local time of a test is the stored one.
+    pub(crate) fn utc() -> Self {
+        Self::fixed(UtcOffset::UTC)
+    }
+}
 
 /// The id of the root element of the shell.
 pub const SHELL_ROOT: &str = "shell";
@@ -123,6 +146,7 @@ pub fn ShellScreen(tier: Option<Tier>) -> Element {
 pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
     let mut shell = shell;
     let backend = use_context::<ChatHandle>().0;
+    let offsets = use_context::<OffsetHandle>().0;
     use_hook({
         let backend = Rc::clone(&backend);
         move || {
@@ -196,6 +220,7 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                             conversation::ConversationView {
                                 shown: conversation::shown_of(
                                     &chat,
+                                    offsets.as_ref(),
                                     state.local_of(chat.with),
                                     &state.pending_shown(chat.with),
                                     |at| state.delivery_at(chat.with, at),

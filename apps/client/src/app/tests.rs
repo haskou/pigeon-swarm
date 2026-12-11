@@ -19,7 +19,7 @@ use crate::port::doubles::chat::{ChatCall, ChatDouble};
 use crate::port::doubles::{Call, Script, ScriptedBackend, account_number, node_address};
 use crate::port::first_run::{FirstRunBackend, ProfileStart, Tier};
 use crate::screens::first_run::BackendHandle;
-use crate::screens::shell::ChatHandle;
+use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::test_probes::{Page, classes_of, has_rule_for, render, without_comments};
 
 /// The root as the window draws it, over a scripted backend in the place of
@@ -278,6 +278,7 @@ fn body_at(stage: Stage, chat: Rc<ChatDouble>) -> Page {
         });
         let port: Rc<dyn ChatBackend> = chat.clone();
         use_context_provider(|| ChatHandle(port));
+        use_context_provider(OffsetHandle::utc);
         let model = use_signal(|| FirstRun::at(stage.clone(), full_session()));
         rsx! {
             AppBody { model }
@@ -342,7 +343,8 @@ fn dropping_the_page_releases_the_chat_backend_too() {
     let port: Rc<dyn ChatBackend> = Rc::new(chat);
     let mut page = VirtualDom::new(Root)
         .with_root_context(first_run)
-        .with_root_context(ChatHandle(port));
+        .with_root_context(ChatHandle(port))
+        .with_root_context(OffsetHandle::utc());
     page.rebuild_in_place();
     assert!(!record.dropped.get());
     drop(page);
@@ -360,6 +362,7 @@ fn open_pigeon_swarm_hands_the_account_over_and_the_shell_takes_the_window() {
             use_context_provider(|| BackendHandle(backend));
             let port: Rc<dyn ChatBackend> = chat.clone();
             use_context_provider(|| ChatHandle(port));
+            use_context_provider(OffsetHandle::utc);
             let model = use_signal(|| FirstRun::at(ready(ReadyPhase::Shown), full_session()));
             rsx! {
                 AppBody { model }
@@ -392,6 +395,7 @@ fn root_over(start: ProfileStart) -> (Page, Rc<ScriptedBackend>) {
             use_context_provider(|| BackendHandle(backend));
             let port: Rc<dyn ChatBackend> = Rc::new(ChatDouble::opened());
             use_context_provider(|| ChatHandle(port));
+            use_context_provider(OffsetHandle::utc);
             rsx! {
                 Root {}
             }

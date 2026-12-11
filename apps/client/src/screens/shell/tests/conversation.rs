@@ -4,6 +4,9 @@
 //! and the planted payloads of every slot a conversation adds.
 
 use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
+
+use pigeon_platform::utc_offset::{FixedLocalOffset, LocalOffset, UtcOffset};
 
 use super::{Run, open_with};
 use crate::app::{ASSETS, STYLESHEET_PATH};
@@ -32,6 +35,30 @@ use crate::test_probes::{
 const NOV_12_0905: u64 = 1_794_474_300_000;
 /// The next day, 18:30 UTC.
 const NOV_13_1830: u64 = NOV_12_0905 + 86_400_000 + 9 * 3_600_000 + 25 * 60_000;
+
+/// A zone `hours` east of UTC.
+fn zone(hours: i32) -> UtcOffset {
+    UtcOffset::from_seconds(hours * 3_600).expect("a zone within 18 hours")
+}
+
+/// The local time is the stored one.
+fn utc() -> FixedLocalOffset {
+    FixedLocalOffset::new(UtcOffset::UTC)
+}
+
+/// A zone that moves its clock one hour forward at `change_ms`: daylight
+/// saving, as the platform source answers it per instant.
+struct SpringForward {
+    /// The instant of the change, in milliseconds since 1970 UTC.
+    change_ms: u64,
+}
+
+impl LocalOffset for SpringForward {
+    fn offset_at(&self, instant: SystemTime) -> UtcOffset {
+        let change = SystemTime::UNIX_EPOCH + Duration::from_millis(self.change_ms);
+        zone(if instant < change { 1 } else { 2 })
+    }
+}
 
 /// The cards of the markers on the page.
 fn cards(html: &str) -> BTreeSet<&str> {
@@ -315,18 +342,26 @@ fn an_empty_conversation_says_who_can_read_it() {
 #[test]
 fn messages_show_oldest_first_with_the_day_the_writer_and_the_clock() {
     let html = Run::at(talking()).html();
-    let first_day = html.find(&day_line(NOV_12_0905)).expect("the first day");
+    let first_day = html
+        .find(&day_line(NOV_12_0905, UtcOffset::UTC))
+        .expect("the first day");
     let first = html.find("Hi Sam").expect("the first message");
-    let second_day = html.find(&day_line(NOV_13_1830)).expect("the second day");
+    let second_day = html
+        .find(&day_line(NOV_13_1830, UtcOffset::UTC))
+        .expect("the second day");
     let second = html.find("Hi Ada").expect("the second message");
     assert!(
         first_day < first && first < second_day && second_day < second,
         "{html}"
     );
-    assert_eq!(day_line(NOV_12_0905), "Thursday, 12 November 2026 (UTC)");
-    assert!(html.contains(&clock(NOV_12_0905)), "{html}");
-    assert!(html.contains(">09:05 UTC<"), "{html}");
-    assert!(html.contains(">18:30 UTC<"), "{html}");
+    assert_eq!(
+        day_line(NOV_12_0905, UtcOffset::UTC),
+        "Thursday, 12 November 2026"
+    );
+    assert!(html.contains(&clock(NOV_12_0905, UtcOffset::UTC)), "{html}");
+    assert!(html.contains(">09:05<"), "{html}");
+    assert!(html.contains(">18:30<"), "{html}");
+    assert!(!html.contains("UTC"), "{html}");
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
     assert!(html.contains("class=\"message own\""), "{html}");
     assert!(html.contains("<p dir=\"auto\">Hi Sam</p>"), "{html}");
@@ -904,7 +939,7 @@ fn a_message_as_the_view_draws_it_prints_no_text() {
     let planted = pending_row(0, "pending secret", None);
     let printed = format!(
         "{:?}",
-        shown_of(&chat, &local, &[&planted], |_| None, |_| false)
+        shown_of(&chat, &utc(), &local, &[&planted], |_| None, |_| false)
     );
     assert!(!printed.contains("secret"), "{printed}");
 }
@@ -924,7 +959,14 @@ fn sent_shows_under_the_newest_own_message_only_also_when_it_was_not_stored() {
             delivery: Some((send_ref(3), Delivery::Sent)),
         },
     ];
-    let shown = shown_of(&chat, &local, &[], |_| Some(Delivery::Sent), |_| false);
+    let shown = shown_of(
+        &chat,
+        &utc(),
+        &local,
+        &[],
+        |_| Some(Delivery::Sent),
+        |_| false,
+    );
     let lines: Vec<Option<Delivery>> = shown.iter().map(|one| one.delivery).collect();
     assert_eq!(lines, [None, None, Some(Delivery::Sent)]);
 }
@@ -934,7 +976,14 @@ fn a_refused_own_message_never_takes_sent_from_a_stored_one_after_it() {
     // 'a' was refused and stays shown; 'b' went out after it.
     let chat = read(vec![line(1, Direction::Sent, "b", NOV_12_0905)]);
     let refused = pending_row(0, "a", Some(SendFault::Unreachable));
-    let shown = shown_of(&chat, &[], &[&refused], |_| Some(Delivery::Sent), |_| false);
+    let shown = shown_of(
+        &chat,
+        &utc(),
+        &[],
+        &[&refused],
+        |_| Some(Delivery::Sent),
+        |_| false,
+    );
     let lines: Vec<(Option<Delivery>, bool)> = shown
         .iter()
         .map(|one| (one.delivery, one.pending.is_some()))
@@ -1092,6 +1141,52 @@ fn the_composer_is_the_box_and_the_round_send_button_of_the_design() {
 }
 
 #[test]
+fn the_clock_and_the_day_line_are_in_the_local_time_of_the_device() {
+    // 9:05 UTC is 14:35 in UTC+5:30 and 18:30 UTC the next day is 00:00 of the
+    // day after: the day line moves with the clock.
+    let india = UtcOffset::from_seconds(5 * 3_600 + 30 * 60).expect("a zone");
+    let html = Run::at_in_zone(talking(), india).html();
+    assert!(html.contains(">14:35<"), "{html}");
+    assert!(html.contains(">00:00<"), "{html}");
+    assert!(!html.contains("UTC"), "{html}");
+    assert!(html.contains(&day_line(NOV_12_0905, india)), "{html}");
+    assert!(html.contains("Saturday, 14 November 2026"), "{html}");
+    assert!(!html.contains("Friday, 13 November 2026"), "{html}");
+}
+
+#[test]
+fn a_zone_west_of_utc_draws_the_day_before() {
+    // 9:05 UTC is 04:05 in UTC-5, still 12 November; 18:30 UTC is 13:30.
+    let html = Run::at_in_zone(talking(), zone(-5)).html();
+    assert!(html.contains(">04:05<"), "{html}");
+    assert!(html.contains(">13:30<"), "{html}");
+    assert!(html.contains("Thursday, 12 November 2026"), "{html}");
+    assert!(html.contains("Friday, 13 November 2026"), "{html}");
+}
+
+#[test]
+fn each_message_takes_the_offset_of_its_own_instant() {
+    // The clocks go forward between the two messages: 09:05 UTC at +1 is
+    // 10:05, 18:30 UTC at +2 is 20:30.
+    let chat = read(vec![
+        line(0, Direction::Received, "Hi Sam", NOV_12_0905),
+        line(1, Direction::Sent, "Hi Ada", NOV_13_1830),
+    ]);
+    let source = SpringForward {
+        change_ms: NOV_12_0905 + 3_600_000,
+    };
+    let shown = shown_of(&chat, &source, &[], &[], |_| None, |_| false);
+    let seen: Vec<(String, UtcOffset)> = shown
+        .iter()
+        .map(|one| (clock(one.time_ms.expect("stored"), one.offset), one.offset))
+        .collect();
+    assert_eq!(
+        seen,
+        [("10:05".to_owned(), zone(1)), ("20:30".to_owned(), zone(2))]
+    );
+}
+
+#[test]
 fn the_name_of_a_contact_in_a_message_has_the_contact_colour() {
     assert!(rule(".message-name").contains("color: var(--text-contact)"));
     assert!(rule(".message.own .message-name").contains("color: var(--text-brand)"));
@@ -1103,7 +1198,7 @@ fn the_day_line_is_a_label_between_two_dividers() {
     assert!(
         html.contains(&format!(
             "<div class=\"chat-day\"><p class=\"chat-day-label\">{}</p></div>",
-            day_line(NOV_12_0905)
+            day_line(NOV_12_0905, UtcOffset::UTC)
         )),
         "{html}"
     );

@@ -2,7 +2,7 @@
 //! The seed on screen: the node that shows it and the place that holds that
 //! node.
 //!
-//! The seed text exists in the UI in one place: the node [`seed_grid`] builds
+//! The seed text exists in the UI in one place: the node `seed_grid` builds
 //! inside the one call of the backend that shows a seed. The node is put into
 //! a [`SeedSlot`] and drawn from there until the seed screen is left. The slot
 //! is no signal, no prop, no context value and no model field: it cannot be

@@ -2,7 +2,7 @@
 //! The real backends of the client: the ports, served by the account library.
 //!
 //! This module tree is the only one that names the account library, and
-//! [`connector`] is the only file that names the transport adapter. The client
+//! `connector` is the only file that names the transport adapter. The client
 //! is a composition root here, as the command-line client is: it builds the
 //! connector, the clock and the runtimes, and hands them to the library.
 //!

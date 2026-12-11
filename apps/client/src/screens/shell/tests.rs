@@ -16,9 +16,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
+use pigeon_platform::utc_offset::UtcOffset;
 
 use super::handlers::ShellControl;
-use super::{ChatHandle, ShellView};
+use super::{ChatHandle, OffsetHandle, ShellView};
 use crate::model::shell::{Link, Shell};
 use crate::port::chat::{
     ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
@@ -41,6 +42,11 @@ impl Run {
     /// The shell at `start`, over a double that answers from `script`, on a
     /// device of `tier`.
     fn with(start: Shell, script: ChatScript, tier: Option<Tier>) -> Self {
+        Self::in_zone(start, script, tier, UtcOffset::UTC)
+    }
+
+    /// As [`Run::with`], on a device whose local time is `offset` from UTC.
+    fn in_zone(start: Shell, script: ChatScript, tier: Option<Tier>, offset: UtcOffset) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
         let mut page = Page::open({
@@ -48,6 +54,7 @@ impl Run {
             move || {
                 let port: Rc<dyn ChatBackend> = chat.clone();
                 use_context_provider(|| ChatHandle(port));
+                use_context_provider(|| OffsetHandle::fixed(offset));
                 let shell = use_signal(|| start.clone());
                 seen.replace(shell.read().clone());
                 rsx! {
@@ -68,6 +75,11 @@ impl Run {
     /// The shell at `start`; the double opens nothing it is not asked to.
     fn at(start: Shell) -> Self {
         Self::with(start, held(), Some(Tier::SystemLogin))
+    }
+
+    /// The shell at `start`, on a device whose local time is `offset` from UTC.
+    fn at_in_zone(start: Shell, offset: UtcOffset) -> Self {
+        Self::in_zone(start, held(), Some(Tier::SystemLogin), offset)
     }
 
     /// Presses `control`. Returns `true` when the page stopped the navigation.

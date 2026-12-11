@@ -2,7 +2,7 @@
 //! The recovery seed, shown.
 //!
 //! The seed is drawn from the node the root of the flow holds. The root hands
-//! it to [`seed_shown_view`] for one draw: this is a plain function and no
+//! it to `seed_shown_view` for one draw: this is a plain function and no
 //! component, so the node is no prop and no context value, and no state here
 //! holds seed text. The grid cannot be selected, the screen has no copy
 //! control and no way back, and the root of the flow stops Copy and Cut for
